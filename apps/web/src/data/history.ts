@@ -120,10 +120,13 @@ export async function loadOwnHistory(
       const completed =
         options.offline || options.accepted
           ? null
-          : (await getManifest({ signal, peer })).snapshot;
+          : await getManifest({ signal, peer });
       const firstPage = options.offline
         ? null
-        : await identityHeads(identity, completed, null, { signal, peer });
+        : await identityHeads(identity, completed?.snapshot ?? null, null, {
+            signal,
+            peer,
+          });
       const snapshot = firstPage?.snapshot ?? null;
       const verified = new Map<string, Envelope>();
       const invalidActions = new Set<string>();
@@ -288,6 +291,7 @@ export async function loadOwnHistory(
             // us if the server still recognizes continuity at this snapshot.
             const status = await getIdentity(retired, {
               snapshot,
+              view: completed?.view,
               signal,
               peer,
             });

@@ -1003,6 +1003,7 @@ test("own registers inherit only the accepted transfer ancestry across two hando
   const { deriveRegisters } = await import("../../src/data/history.ts");
   const currentSeed = new Uint8Array(32).fill(7);
   const current = core.identityFromSeed(currentSeed);
+  const view = "jve1:" + "5".repeat(64);
   const target = "jve1:" + "a".repeat(64);
   const judge = (
     key: Uint8Array,
@@ -1064,7 +1065,7 @@ test("own registers inherit only the accepted transfer ancestry across two hando
   let head = secondAccept.id;
   let linked = true;
   serve({
-    "/api/v1/manifest": manifest,
+    "/api/v1/manifest": () => ({ ...manifest(), view }),
     "/api/v1/identity-heads/": () => ({
       snapshot,
       identity: current,
@@ -1079,9 +1080,11 @@ test("own registers inherit only the accepted transfer ancestry across two hando
     },
     "/api/v1/identities/": (url) => {
       assert.equal(url.searchParams.get("snapshot"), snapshot);
+      assert.equal(url.searchParams.get("view"), view);
       const issuer = decodeURIComponent(url.pathname.split("/").at(-1)!);
       return {
         snapshot,
+        view,
         identity: issuer,
         actor: identity(),
         successor: linked
