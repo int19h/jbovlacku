@@ -323,7 +323,10 @@ test("word score details open by keyboard and list every supplied incoming ident
       .querySelector("main")!
       .append(
         scoreDetails(
-          { own: { registers: async () => null }, session: {} } as any,
+          {
+            own: { registers: async () => null, subscribe: () => () => {} },
+            session: {},
+          } as any,
           { id: "test", word: "test", describe: () => "test" },
           { score, unavailable: false } as any,
         ),
@@ -378,7 +381,27 @@ test("conflicted judgments expose both branches and Clear even when scores are u
       delivery: { items: async () => [] },
       signer: {
         publish: async (records: any[]) => {
-          (window as any).resolved = records[0].action;
+          const history = {
+            complete: true,
+            events: new Map(
+              ids.map((id, index) => [
+                id,
+                {
+                  id,
+                  header: {
+                    previous: [],
+                    action: {
+                      kind: "judgment.set",
+                      target: "test",
+                      value: index ? "curse" : "bless",
+                    },
+                  },
+                },
+              ]),
+            ),
+          };
+          records[0].checkHistory(history);
+          (window as any).resolved = records[0].action.value;
           return [{ peers: { mirror: { state: "refused" } } }];
         },
       },
@@ -412,9 +435,9 @@ test("conflicted judgments expose both branches and Clear even when scores are u
       .getByRole("button", { name: "Oppose", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Clear my judgment" }).click();
-  expect(await page.evaluate(() => (window as any).resolved.value)).toBe(
-    "clear",
-  );
+  await expect
+    .poll(() => page.evaluate(() => (window as any).resolved))
+    .toBe("clear");
   await expect(page.getByRole("status")).toContainText(
     "Delivery is not finished",
   );

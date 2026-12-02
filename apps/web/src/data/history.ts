@@ -7,6 +7,7 @@ import { utf8, verifyEnvelope } from "../../../../packages/core/src/browser.ts";
 import {
   getEnvelope,
   getManifest,
+  getIdentity,
   RequestError,
   identityHeads,
   selfPeer,
@@ -16,6 +17,7 @@ import {
 import type { LocalStore, OutboxItem } from "./store.ts";
 import {
   eventId,
+  identityId,
   type Envelope,
   type JudgmentValue,
   type Transport,
@@ -25,7 +27,8 @@ import {
 
 /**
  * The largest own history this client handles. The limit covers the verified
- * events of one identity. It is a capacity limit of this browser client, and
+ * events reached by the read, including any accepted handover ancestry.
+ * It is a capacity limit of this browser client, and
  * the message below states it. A larger history needs a client without it.
  */
 export const WORK_LIMIT = 4096;
@@ -43,6 +46,11 @@ export interface OwnHistory {
   storedHeads: string[];
   /** Every authenticated own envelope by ID. */
   events: Map<string, Envelope>;
+  /** Accepted cross-key links for register ancestry only. */
+  inherited?: ReadonlyMap<string, string>;
+  invalidActions?: ReadonlySet<string>;
+  /** Actors for subjects whose literal trust registers can overlap. */
+  trustActors?: ReadonlyMap<string, string>;
   /** True when every reachable predecessor was loaded. */
   complete: boolean;
 }
@@ -60,11 +68,16 @@ export async function loadOwnHistory(
   identity: string,
   options: {
     offline?: boolean;
+    registers?: boolean;
     accepted?: boolean;
     signal?: AbortSignal;
     peer?: Peer;
   } = {},
 ): Promise<OwnHistory> {
+  if (options.registers && (options.peer || options.accepted))
+    throw new Error(
+      "Register history needs the home server’s completed snapshot.",
+    );
   const peer = options.peer ?? selfPeer;
   const historyTimeout = AbortSignal.timeout(120000);
   const signal = options.signal
@@ -89,14 +102,15 @@ export async function loadOwnHistory(
   const localHeads = new Set(remembered);
   const local = new Map<string, Envelope>();
   for (const item of await timed(store.list<OutboxItem>("outbox")))
-    if (item.identity === identity)
+    if (options.registers || item.identity === identity)
       local.set(item.id, (JSON.parse(item.transport) as Transport).envelope);
   // Branches fetched and verified from other peers during a handover. They
   // are known history, so traversal starts from them as well as from the heads.
   for (const envelope of await timed(store.list<Envelope>("ownhistory")))
-    if (envelope?.header?.issuer === identity && !local.has(envelope.id)) {
-      local.set(envelope.id, envelope);
-      localHeads.add(envelope.id);
+    if (envelope?.header && !local.has(envelope.id)) {
+      if (options.registers || envelope.header.issuer === identity)
+        local.set(envelope.id, envelope);
+      if (envelope.header.issuer === identity) localHeads.add(envelope.id);
     }
   // Attempts share the deadline and work budget. Failed captures never enter local storage.
   let work = 0;
@@ -108,19 +122,27 @@ export async function loadOwnHistory(
       const completed =
         options.offline || options.accepted
           ? null
-          : (await getManifest({ signal, peer })).snapshot;
+          : await getManifest({ signal, peer });
       const firstPage = options.offline
         ? null
-        : await identityHeads(identity, completed, null, { signal, peer });
+        : await identityHeads(identity, completed?.snapshot ?? null, null, {
+            signal,
+            peer,
+          });
       const snapshot = firstPage?.snapshot ?? null;
       const verified = new Map<string, Envelope>();
+      const invalidActions = new Set<string>();
       /** Envelopes fetched from the server in this load. They are kept locally afterwards. */
       const fetched: Envelope[] = [];
       let complete = true;
-      const read = async (id: string): Promise<Envelope | null> => {
+      const read = async (
+        id: string,
+        issuer: string | null = identity,
+      ): Promise<Envelope | null> => {
         check();
         const cached = verified.get(id);
-        if (cached) return cached;
+        if (cached && (!issuer || cached.header.issuer === issuer))
+          return cached;
         if (++work > WORK_LIMIT) throw workLimit();
         let envelope = local.get(id) ?? null;
         const fromServer = !envelope && Boolean(snapshot);
@@ -130,11 +152,12 @@ export async function loadOwnHistory(
           complete = false;
           return null;
         }
-        verifyEnvelope(utf8(JSON.stringify(envelope)));
-        if (envelope.id !== id || envelope.header.issuer !== identity)
+        const action = verifyEnvelope(utf8(JSON.stringify(envelope)));
+        if (!action.action_valid) invalidActions.add(id);
+        if (envelope.id !== id || (issuer && envelope.header.issuer !== issuer))
           throw new Error("Own history did not match the signing identity.");
         verified.set(id, envelope);
-        if (fromServer) fetched.push(envelope);
+        if (fromServer && issuer === identity) fetched.push(envelope);
         return envelope;
       };
       if (snapshot) {
@@ -214,6 +237,165 @@ export async function loadOwnHistory(
         throw new Error(
           "Own history has more than 64 branches, which is the format limit for one record. Signing with this key is unavailable here. Export the outbox from Not delivered to keep your signed records.",
         );
+      const inherited = new Map<string, string>();
+      if (options.registers) {
+        const key = `own-continuity:${identity}`;
+        const saved = snapshot
+          ? undefined
+          : await timed(store.get<[string, string][]>("meta", key));
+        const links = new Map(saved);
+        const roots = [...verified.values()].filter(
+          (event) => !event.header.previous.length,
+        );
+        let root = roots.length === 1 ? roots[0] : undefined;
+        const issuers = new Set([identity]);
+        const foreign = new Map<string, Envelope[]>();
+        while (root?.header.action.kind === "identity.accept") {
+          const transferId = root.header.action.transfer;
+          if (!eventId(transferId) || invalidActions.has(root.id)) break;
+          if (!snapshot && links.get(root.id) !== transferId) {
+            complete = false;
+            break;
+          }
+          let transfer: Envelope | null;
+          try {
+            transfer = await read(transferId, null);
+          } catch (error) {
+            if (!(error instanceof RequestError && error.status === 404))
+              throw error;
+            complete = false;
+            break;
+          }
+          if (!transfer) break;
+          const retired = transfer.header.issuer;
+          if (
+            invalidActions.has(transferId) ||
+            transfer.header.action.kind !== "identity.transfer" ||
+            transfer.header.action.successor !== root.header.issuer ||
+            issuers.has(retired)
+          ) {
+            verified.delete(transferId);
+            break;
+          }
+          if (snapshot) {
+            // A saved root can precede its appearance in the snapshot.
+            if (local.has(root.id))
+              try {
+                await getEnvelope(root.id, snapshot, { signal, peer });
+              } catch (error) {
+                if (!(error instanceof RequestError && error.status === 404))
+                  throw error;
+                verified.delete(transferId);
+                complete = false;
+                break;
+              }
+            // The signed pair supplies the link. The evaluated answer tells
+            // us if the server still recognizes continuity at this snapshot.
+            const status = await getIdentity(retired, {
+              snapshot,
+              view: completed?.view,
+              signal,
+              peer,
+            });
+            if (
+              !(status.successor === null || identityId(status.successor)) ||
+              typeof status.suspended !== "boolean"
+            )
+              throw new Error("The server returned invalid continuity state.");
+            if (status.successor !== root.header.issuer) {
+              verified.delete(transferId);
+              break;
+            }
+            if (status.suspended) {
+              verified.delete(transferId);
+              complete = false;
+              break;
+            }
+          }
+          issuers.add(retired);
+          inherited.set(root.id, transferId);
+          const branch = [transfer];
+          const seen = new Set([transferId]);
+          const todo = [...transfer.header.previous];
+          const branchRoots: Envelope[] = [];
+          while (todo.length) {
+            const id = todo.pop()!;
+            if (seen.has(id)) continue;
+            seen.add(id);
+            const event = await read(id, retired);
+            if (!event) continue;
+            branch.push(event);
+            if (!event.header.previous.length) branchRoots.push(event);
+            for (const parent of event.header.previous) todo.push(parent);
+          }
+          foreign.set(retired, branch);
+          root = branchRoots.length === 1 ? branchRoots[0] : undefined;
+        }
+        if (
+          snapshot &&
+          complete &&
+          (inherited.size ||
+            roots.some(
+              (event) => event.header.action.kind === "identity.accept",
+            ))
+        ) {
+          // Keep only proved transfer links for later offline reads.
+          for (const [issuer, branch] of foreign)
+            await timed(store.rememberOwn(issuer, branch));
+          await timed(store.put("meta", key, [...inherited]));
+        }
+      }
+      const trustActors = new Map<string, string>();
+      if (options.registers && complete) {
+        const subjects = new Map<string, Set<string>>();
+        for (const event of verified.values()) {
+          const action = event.header.action;
+          if (invalidActions.has(event.id) || action.kind !== "trust.set")
+            continue;
+          const key = scopeKey(action.scope as TrustScope);
+          let group = subjects.get(key);
+          if (!group) subjects.set(key, (group = new Set()));
+          group.add(String(action.subject));
+        }
+        // Only subjects within one scope can share a register.
+        const overlapping = [
+          ...new Set(
+            [...subjects.values()]
+              .filter((group) => group.size > 1)
+              .flatMap((group) => [...group]),
+          ),
+        ];
+        if (overlapping.length) {
+          const key = `own-trust-actors:${identity}`;
+          if (snapshot) {
+            for (let i = 0; i < overlapping.length; i += 4) {
+              const actors = await Promise.all(
+                overlapping.slice(i, i + 4).map(async (subject) => {
+                  const status = await getIdentity(subject, {
+                    snapshot,
+                    view: completed?.view,
+                    signal,
+                    peer,
+                  });
+                  return [subject, status.actor] as const;
+                }),
+              );
+              for (const [subject, actor] of actors)
+                trustActors.set(subject, actor);
+            }
+            await timed(store.put("meta", key, [...trustActors]));
+          } else {
+            const saved = new Map(
+              await timed(store.get<[string, string][]>("meta", key)),
+            );
+            for (const subject of overlapping) {
+              const actor = saved.get(subject);
+              if (!identityId(actor)) complete = false;
+              else trustActors.set(subject, actor);
+            }
+          }
+        }
+      }
       // Every ancestor was walked, so the fetched records are authenticated
       // history. Restore server evidence and any matching discard markers together.
       // A failed restore leaves those markers in place, so saving a descendant still fails safely.
@@ -233,10 +415,12 @@ export async function loadOwnHistory(
         storedHeads = committedHeads;
       }
       // Older browser caches can contain lifecycle evidence without its signing restriction.
-      const lifecycle = [...verified.values()].filter((envelope) =>
-        ["identity.transfer", "identity.compromise"].includes(
-          envelope.header.action.kind,
-        ),
+      const lifecycle = [...verified.values()].filter(
+        (envelope) =>
+          envelope.header.issuer === identity &&
+          ["identity.transfer", "identity.compromise"].includes(
+            envelope.header.action.kind,
+          ),
       );
       if (lifecycle.length) await timed(store.rememberOwn(identity, lifecycle));
       return {
@@ -245,6 +429,9 @@ export async function loadOwnHistory(
         frontier,
         storedHeads,
         events: verified,
+        inherited,
+        invalidActions,
+        trustActors,
         complete,
       };
     } catch (error) {
@@ -274,6 +461,25 @@ export const unknownRegister = { known: false } as const;
 export function scopeKey(scope: TrustScope) {
   return `${scope.kind}|${scope.word}|${scope.language}`;
 }
+/** The format groups trust subjects by accepted continuity. */
+export function trustRegisterKey(
+  history: OwnHistory,
+  subject: string,
+  scope: TrustScope,
+): string {
+  return `${history.trustActors?.get(subject) ?? subject}|${scopeKey(scope)}`;
+}
+/** Confirms that the register still names the events shown to the reader. */
+export function matchesRegister(
+  state: RegisterState<unknown> | undefined,
+  events: readonly string[],
+): boolean {
+  return (
+    state?.known === true &&
+    state.events.length === events.length &&
+    state.events.every((id, index) => id === events[index])
+  );
+}
 export interface OwnRegisters {
   complete: boolean;
   judgments: Map<string, RegisterState<JudgmentValue>>;
@@ -286,14 +492,23 @@ export interface OwnRegisters {
  * Resolves this identity's own registers. For each register, the maximal
  * events without a causally later event for the same register are retained.
  */
-export function deriveRegisters(history: OwnHistory): OwnRegisters {
+export function deriveRegisters(
+  history: OwnHistory,
+  only?: { kind: "judgment" | "trust"; key: string },
+): OwnRegisters {
   const events = history.events;
+  const parents = (id: string) => {
+    const previous = events.get(id)?.header.previous ?? [];
+    const transfer = history.inherited?.get(id);
+    return transfer ? [...previous, transfer] : previous;
+  };
   const groups = new Map<
     string,
     { kind: "judgment" | "trust" | "profile"; key: string; ids: string[] }
   >();
   const publications: string[] = [];
   for (const envelope of events.values()) {
+    if (history.invalidActions?.has(envelope.id)) continue;
     const action = envelope.header.action;
     let key: string | null = null;
     let kind: "judgment" | "trust" | "profile" | null = null;
@@ -301,7 +516,11 @@ export function deriveRegisters(history: OwnHistory): OwnRegisters {
       key = String(action.target);
       kind = "judgment";
     } else if (action.kind === "trust.set") {
-      key = `${String(action.subject)}|${scopeKey(action.scope as TrustScope)}`;
+      key = trustRegisterKey(
+        history,
+        String(action.subject),
+        action.scope as TrustScope,
+      );
       kind = "trust";
     } else if (action.kind === "identity.profile") {
       key = "profile";
@@ -312,7 +531,8 @@ export function deriveRegisters(history: OwnHistory): OwnRegisters {
     ) {
       publications.push(envelope.id);
     }
-    if (!key || !kind) continue;
+    if (!key || !kind || (only && (kind !== only.kind || key !== only.key)))
+      continue;
     const groupKey = `${kind}|${key}`;
     const group = groups.get(groupKey) ?? { kind, key, ids: [] };
     group.ids.push(envelope.id);
@@ -327,13 +547,12 @@ export function deriveRegisters(history: OwnHistory): OwnRegisters {
     if (ids.length < 2) return ids;
     const members = new Set(ids);
     const reached = new Set<string>();
-    const stack = ids.flatMap((id) => events.get(id)?.header.previous ?? []);
+    const stack = ids.flatMap(parents);
     while (stack.length) {
       const next = stack.pop()!;
       if (reached.has(next)) continue;
       reached.add(next);
-      for (const previous of events.get(next)?.header.previous ?? [])
-        stack.push(previous);
+      for (const previous of parents(next)) stack.push(previous);
     }
     return ids.filter((id) => members.has(id) && !reached.has(id));
   };

@@ -105,7 +105,6 @@ async function start() {
   const session = new Session(store);
   const delivery = new DeliveryEngine(store);
   const offlineSigning = { value: false };
-  const signer = new Signer(session, delivery, () => offlineSigning.value);
   const sessionLoad = session.load();
   let coreError: string | null = null;
   const coreReady = initializeCore().then(
@@ -131,6 +130,7 @@ async function start() {
   applyTheme(session.preferences.theme);
   const shell = buildShell(root, session, delivery);
   const own = new OwnState(store, session, () => offlineSigning.value);
+  const signer = new Signer(session, delivery, () => offlineSigning.value, own);
   // The core resolves the current identity's effective public shuns from the
   // calculation's own snapshot. The context names that identity only.
   const personal = new PersonalCalculator(store, async () => ({
