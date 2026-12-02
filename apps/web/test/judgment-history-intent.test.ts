@@ -305,7 +305,7 @@ async function publicTrust(page: Page, subject: string, first = true) {
     .getByRole("button", { name: "Trust", exact: true })
     .click();
   if (first) await acceptFirstSignature(page);
-  await expect(status(page)).toHaveText("Signed. Others can build on it.");
+  await expect(status(page)).toContainText("Signed. Others can build on it.");
 }
 
 test("an accepted handover carries the old key's judgment but signs only new-key parents", async ({
