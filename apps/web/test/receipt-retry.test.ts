@@ -358,27 +358,20 @@ test("a failed publication receipt save reports a result that still needs saving
   expect(posts.filter((post) => post === first.transport)).toHaveLength(1);
   expect(lookups).toEqual([]);
   await saved.getByRole("button", { name: "Try now" }).click();
-  await expect(page.locator("#app > [role=status]")).toContainText(
-    "still needs to save a delivery result",
+  await expect(page.locator("#app > [role=status]")).toHaveText(
+    "This browser still needs to save a delivery result. It keeps trying.",
   );
   await releaseOutboxAborts(page);
-  await page.clock.fastForward(30_000);
-  await expect
-    .poll(
-      async () =>
-        (await readOutbox(page)).find((row) => row.id === first.id)?.peers.self
-          .state,
-    )
-    .toBe("accepted");
   // The local write needed no request. Every record of the group went
   // once, also the later ones that went ahead meanwhile.
   await expect
-    .poll(async () =>
-      (await readOutbox(page)).every(
+    .poll(async () => {
+      await page.clock.fastForward(30_000);
+      return (await readOutbox(page)).filter(
         (row) => row.peers.self.state === "accepted",
-      ),
-    )
-    .toBe(true);
+      ).length;
+    })
+    .toBe(4);
   expect(lookups).toEqual([]);
   expect(posts).toHaveLength(4);
   expect(new Set(posts).size).toBe(posts.length);
