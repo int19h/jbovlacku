@@ -1278,3 +1278,15 @@ for (const field of ["view", "body_hash", "envelope_hash"] as const)
     assert.equal(saved.verifyReceipt, true);
     assert.ok(saved.nextAttempt! > Date.now());
   });
+
+test("a child retry does not restart a stopped predecessor", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10000 });
+  const parent = rowFor(profile(11), ["a"]);
+  parent.stopped = true;
+  const child = rowFor(profile(12, [parent.id]), ["a"], "g", 1);
+  const w = world(t, [parent, child], {});
+  await w.engine.tryNow(child.id);
+  assert.equal(w.posts(parent.id), 0);
+  assert.equal(w.posts(child.id), 1);
+  assert.equal(w.records.get(parent.id)?.stopped, true);
+});

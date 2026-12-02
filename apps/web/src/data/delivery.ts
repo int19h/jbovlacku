@@ -426,7 +426,7 @@ export type RecordView = {
   saving: boolean;
   /** A result is not known yet: an open check, a send without outcome, or unknown. */
   unconfirmed: boolean;
-  /** This tab runs an attempt for the record now. */
+  /** A POST is in progress for a recipient in this tab. */
   sending: boolean;
   /** The record belongs on the Not delivered page. */
   notDelivered: boolean;
@@ -1233,6 +1233,11 @@ export class DeliveryEngine {
     // A second caller waits for the attempt in progress instead of racing it.
     const running = this.inFlight.get(id);
     if (running) return running;
+    // Discard joins work that already started. Only new work waits behind it.
+    if (this.locked.has(id)) {
+      await this.commands.get(id);
+      return this.deliver(id, explicit, recipients);
+    }
     this.recordRetryAt.delete(id);
     const work = this.deliverNow(id, explicit, recipients)
       .catch((error) => {
@@ -1272,17 +1277,35 @@ export class DeliveryEngine {
     // reachable server still receives the record when the browser
     // reports offline. A network failure decides the outcome below.
     // Earlier records of the same group go first so dependencies arrive in order.
-    const earlier = this.earlierIn(this.groupsOf(await this.items()), item);
-    const selected = Object.keys(item.peers).filter(
+    const groupRows = await this.items();
+    const saved = groupRows.find((row) => row.id === id);
+    if (!saved) return undefined;
+    if (recipients && saved.stopped) return saved;
+    const earlier = this.earlierIn(this.groupsOf(groupRows), saved);
+    const selected = Object.keys(saved.peers).filter(
       (peerId) =>
         (!recipients || recipients.has(peerId)) &&
-        item.peers[peerId].state !== "accepted",
+        saved.peers[peerId].state !== "accepted",
+    );
+    const eligible = selected.filter(
+      (peerId) =>
+        !this.liveWrite(id, peerId, saved.peers[peerId]) &&
+        (explicit ||
+          (!saved.stopped &&
+            this.networkDue(id, peerId, saved.peers[peerId]) <= Date.now())),
     );
     for (const dependency of earlier) {
-      const shared = selected.filter(
+      if (
+        dependency.stopped ||
+        (!explicit && (this.recordRetryAt.get(dependency.id) ?? 0) > Date.now())
+      )
+        continue;
+      const shared = eligible.filter(
         (peerId) =>
           dependency.peers[peerId] &&
-          dependency.peers[peerId].state !== "accepted",
+          dependency.peers[peerId].state !== "accepted" &&
+          this.liveWrite(dependency.id, peerId, dependency.peers[peerId])
+            ?.outcome.state !== "accepted",
       );
       if (shared.length) {
         await this.commands.get(dependency.id);
@@ -1318,7 +1341,6 @@ export class DeliveryEngine {
         this.networkDue(id, peerId, peer) > now
       )
         continue;
-      if (this.locked.has(id)) continue;
       const started = Date.now();
       // Random, so two attempts that start in the same millisecond differ.
       const attemptId = crypto.randomUUID();
@@ -1864,9 +1886,9 @@ export class DeliveryEngine {
    */
   async discard(id: string) {
     return this.command(id, async () => {
-      await this.settle(id);
       this.locked.add(id);
       try {
+        await this.settle(id);
         try {
           await this.commitPending(id);
         } catch {
