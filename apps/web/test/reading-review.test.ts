@@ -378,7 +378,26 @@ test("conflicted judgments expose both branches and Clear even when scores are u
       delivery: { items: async () => [] },
       signer: {
         publish: async (records: any[]) => {
-          (window as any).resolved = records[0].action;
+          const history = {
+            complete: true,
+            events: new Map(
+              ids.map((id, index) => [
+                id,
+                {
+                  id,
+                  header: {
+                    previous: [],
+                    action: {
+                      kind: "judgment.set",
+                      target: "test",
+                      value: index ? "curse" : "bless",
+                    },
+                  },
+                },
+              ]),
+            ),
+          };
+          (window as any).resolved = records[0].chooseValue(history);
           return [{ peers: { mirror: { state: "refused" } } }];
         },
       },
@@ -412,9 +431,7 @@ test("conflicted judgments expose both branches and Clear even when scores are u
       .getByRole("button", { name: "Oppose", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Clear my judgment" }).click();
-  expect(await page.evaluate(() => (window as any).resolved.value)).toBe(
-    "clear",
-  );
+  expect(await page.evaluate(() => (window as any).resolved)).toBe("clear");
   await expect(page.getByRole("status")).toContainText(
     "Delivery is not finished",
   );

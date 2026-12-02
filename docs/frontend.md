@@ -472,7 +472,7 @@ After reader input, the order stays, and the page offers “Show in score order�
 While a judgment for a target is being signed or delivered, every control that can sign a judgment for that target stays disabled. This includes Endorse and Oppose, and the actions in Score details.
 The arrows choose the signed value from the same authenticated history that supplies the new record's parents.
 When a judgment succeeds, the arrows show its result. An earlier history read cannot replace that result.
-If the history for signing is incomplete, the app refuses the judgment.
+If the history for signing is incomplete, the app refuses the judgment. If the app signs offline, an arrow needs a known judgment for that target.
 An open Score details disclosure starts to follow history changes before its first read finishes.
 After any judgment action for a target succeeds, every action in Score details for that target stays disabled, in each open disclosure and in each one opened later, until the page has read the new judgment from the signer's history. Only that read can offer another action.
 When scores arrive while focus is in the note about unavailable personal scores, the note stays until focus leaves it. Its text changes at once to “Personal scores for this snapshot are shown.” When the page then displays no score, for example because no definition loaded, the text is “The personal calculation for this snapshot finished.”

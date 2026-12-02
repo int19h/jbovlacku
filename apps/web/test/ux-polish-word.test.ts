@@ -2527,3 +2527,55 @@ test("an incomplete local judgment history refuses to sign", async ({
     }),
   ).toBe(0);
 });
+
+test("an offline arrow needs a known judgment for its own target", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await establishOwnHistory(page);
+  await page.getByText("Offline signing", { exact: true }).click();
+  await page.getByLabel("Sign from history saved in this browser only").check();
+  await openWord(page, "vlacku");
+  const entry = block(page, fixture().definitions.vlacku);
+  await expect(entry).toContainText("Your judgment is unknown here");
+  await entry.getByRole("button", { name: "Oppose" }).click();
+  await expect(page.getByRole("status")).toHaveText(
+    "Your judgment is unknown here. Nothing was signed.",
+  );
+  expect(
+    await page.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      return (await new LocalStore().list("outbox")).length;
+    }),
+  ).toBe(0);
+});
+
+test("a later clear replaces an earlier pending endorsement on the word page", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  const entry = block(page, fixture().definitions.cukta1);
+  const endorse = entry.getByRole("button", { name: "Endorse" });
+  await page.route(
+    "**/api/v1/events",
+    async (route) => {
+      const response = await route.fetch();
+      expect(response.status()).toBe(201);
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await endorse.click();
+  await acceptFirstSignature(page);
+  await expect(entry).toContainText("Your endorsement is not delivered yet");
+  await endorse.click();
+  await expect(page.getByRole("status")).toHaveText(
+    "Your judgment is cleared.",
+  );
+  await page.reload();
+  await expect(endorse).toHaveAttribute("aria-pressed", "false");
+  await expect(entry).not.toContainText(
+    "Your endorsement is not delivered yet",
+  );
+});

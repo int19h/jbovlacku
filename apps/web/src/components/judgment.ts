@@ -66,28 +66,18 @@ function ownValue(
   state: RegisterState<JudgmentValue>;
   pending: OutboxItem | null;
 }> {
-  const pendingItem =
-    pending
-      .filter(
-        (item) =>
-          item.label &&
-          isActive(item) &&
-          item.identity === app.session.identity,
-      )
-      .map((item) => ({
-        item,
-        action: JSON.parse(item.transport).envelope.header.action,
-      }))
-      .filter(
-        ({ action }) => action.kind === "judgment.set" && action.target === id,
-      )
-      .map(({ item }) => item)
-      .at(-1) ?? null;
   return app.own.registers().then((registers) => {
     // A register that the authenticated history does not name is a known
     // absence only when that history is complete. History saved in this
     // browser alone never proves completeness against the server.
     const found = registers?.judgments.get(id);
+    // An older record can still need delivery after a later judgment succeeds.
+    const pendingItem =
+      found?.known && !found.conflicted
+        ? pending.find(
+            (item) => found.events.includes(item.id) && isActive(item),
+          )
+        : undefined;
     const complete = Boolean(registers?.complete) && !app.offlineSigning.value;
     return {
       state: found
@@ -95,7 +85,7 @@ function ownValue(
         : registers && complete
           ? { known: true, value: null, conflicted: false, events: [] }
           : { known: false },
-      pending: pendingItem,
+      pending: pendingItem ?? null,
     };
   });
 }
@@ -162,12 +152,16 @@ async function signJudgment(
               kind: "judgment",
               key: target.id,
             }).judgments.get(target.id);
-            if ("arrow" in choice)
+            if ("arrow" in choice) {
+              if (!history.snapshot && !current?.known)
+                throw new Error(
+                  "Your judgment is unknown here. Nothing was signed.",
+                );
               value =
                 current?.known && current.value === choice.arrow
                   ? "clear"
                   : choice.arrow;
-            else {
+            } else {
               if (!matchesRegister(current, choice.events))
                 throw new Error("Your judgment changed. Nothing was signed.");
               value = choice.value;
