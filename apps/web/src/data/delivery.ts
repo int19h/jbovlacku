@@ -949,9 +949,11 @@ export class DeliveryEngine {
     if (phase) {
       const status = peer.verifyReceipt
         ? "verifying"
-        : peer.state === "queued" && peer.sendStarted !== undefined
-          ? "unconfirmed"
-          : peer.state;
+        : peer.state === "queued" && phase === "post"
+          ? "sending"
+          : peer.state === "queued" && peer.sendStarted !== undefined
+            ? "unconfirmed"
+            : peer.state;
       const operation =
         phase === "post"
           ? "A send started. Its outcome is not confirmed yet."
@@ -960,9 +962,9 @@ export class DeliveryEngine {
             : "Delivery is in progress.";
       return {
         phase,
-        status: status === "queued" ? "sending" : status,
+        status,
         text:
-          status === "queued"
+          status === "queued" || phase === "post"
             ? operation
             : `${describePeer(peer)} ${operation}`,
         next: null,
@@ -1041,7 +1043,7 @@ export class DeliveryEngine {
       accepted,
       saving,
       unconfirmed,
-      sending: this.isDelivering(item.id),
+      sending: views.some((view) => view.phase === "post"),
       notDelivered:
         !delivered &&
         (views.length === 0 ||

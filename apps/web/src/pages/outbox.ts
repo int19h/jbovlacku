@@ -317,7 +317,8 @@ function row(
     parts.push(
       // A timeout keeps its own text. The browser's offline report does
       // not show that a request that timed out was never sent.
-      ["queued", "unknown", "missing-body"].includes(view.status) &&
+      !view.phase &&
+        ["queued", "unknown", "missing-body"].includes(view.status) &&
         !navigator.onLine &&
         peer.failure !== "timeout"
         ? "Waiting for a connection."
