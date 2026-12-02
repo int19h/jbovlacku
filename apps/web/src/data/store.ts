@@ -1762,6 +1762,7 @@ export class LocalStore {
   async queueGroup(
     items: OutboxItem[],
     publication?: Publication,
+    expectedHeads?: readonly string[],
   ): Promise<void> {
     if (!items.length) return;
     const identity = items[0].identity;
@@ -1833,6 +1834,19 @@ export class LocalStore {
           abort();
           return;
         }
+        const current: string[] = request.result ?? [];
+        if (
+          expectedHeads &&
+          (current.length !== expectedHeads.length ||
+            [...current]
+              .sort()
+              .some((id, index) => id !== expectedHeads[index]))
+        ) {
+          failure = new Error(
+            "Your signing history changed in this browser. Nothing was saved or sent.",
+          );
+          return abort();
+        }
         if (publication) {
           const existing = recordRequest!.result as
             | PublicationRecord
@@ -1870,7 +1884,6 @@ export class LocalStore {
           drafts.delete(publication.draftKey);
         }
         for (const item of items) outbox.put(item, item.id);
-        const current: string[] = request.result ?? [];
         heads.put(
           [
             ...new Set([

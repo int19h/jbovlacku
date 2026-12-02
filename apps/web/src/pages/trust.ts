@@ -170,13 +170,12 @@ export async function trustPage(
             `Clearing public trust for ${subject.slice(8, 16)}`,
             async () => {
               if (!(await app.session.firstSignatureDisclosure())) return;
-              if (!undo.isConnected || identity !== app.session.identity)
-                return;
+              if (identity !== app.session.identity) return;
               const results = await app.signer.publish([
                 {
-                  action: { kind: "trust.set", subject, scope },
+                  action: { kind: "trust.set", subject, scope, value: "clear" },
                   body: null,
-                  chooseValue(history) {
+                  checkHistory(history) {
                     const current = deriveRegisters(history, {
                       kind: "trust",
                       key,
@@ -185,7 +184,6 @@ export async function trustPage(
                       throw new Error(
                         "Your public trust changed or is unknown here. Nothing was signed.",
                       );
-                    return "clear";
                   },
                 },
               ]);
@@ -233,6 +231,7 @@ export async function trustPage(
     conflicts.length && app.session.identity
       ? await loadOwnHistory(app.store, app.session.identity, {
           offline: app.offlineSigning.value,
+          registers: true,
         }).catch(() => null)
       : null;
   for (const [key, state] of conflicts) {

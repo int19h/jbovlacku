@@ -114,8 +114,8 @@ function showJudgmentResult(
 }
 
 type JudgmentChoice =
-  | { arrow: "bless" | "curse" }
-  | { value: JudgmentValue; events: string[]; current: () => boolean };
+  | { arrow: "bless" | "curse"; value: JudgmentValue }
+  | { value: JudgmentValue; events: string[] };
 
 /** Checks the choice against the history used for the signature. */
 async function signJudgment(
@@ -123,27 +123,24 @@ async function signJudgment(
   target: JudgmentTarget,
   options: JudgmentOptions,
   choice: JudgmentChoice,
-  description: JudgmentValue,
 ) {
   if (busy.has(target.id)) return;
   const identity = app.session.identity;
   const canUseChoice = () =>
-    !busy.has(target.id) &&
-    (!identity || identity === app.session.identity) &&
-    ("arrow" in choice || choice.current());
-  await app.session.requireUnlocked(target.describe(description), async () => {
+    !busy.has(target.id) && (!identity || identity === app.session.identity);
+  await app.session.requireUnlocked(target.describe(choice.value), async () => {
     if (!canUseChoice() || !(await app.session.firstSignatureDisclosure()))
       return;
     if (!canUseChoice()) return;
     setBusy(target.id, true);
-    let value = description;
+    const { value } = choice;
     try {
       const results = await app.signer.publish([
         {
-          action: { kind: "judgment.set", target: target.id },
+          action: { kind: "judgment.set", target: target.id, value },
           body: null,
           label: target.spelling ? { subject: target.spelling } : undefined,
-          chooseValue(history) {
+          checkHistory(history) {
             if (!history.complete)
               throw new Error(
                 "Your judgment is unknown here. Nothing was signed.",
@@ -157,16 +154,18 @@ async function signJudgment(
                 throw new Error(
                   "Your judgment is unknown here. Nothing was signed.",
                 );
-              value =
+              const now =
                 current?.known && current.value === choice.arrow
                   ? "clear"
                   : choice.arrow;
+              if (now !== value)
+                throw new Error(
+                  "Your judgment changed. Nothing was signed. Check the arrows and try again.",
+                );
             } else {
               if (!matchesRegister(current, choice.events))
                 throw new Error("Your judgment changed. Nothing was signed.");
-              value = choice.value;
             }
-            return value;
           },
         },
       ]);
@@ -296,7 +295,8 @@ export function judgmentControl(
         value === "clear"
           ? "Your clear is not delivered yet"
           : `Your ${value === "bless" ? "endorsement" : "opposition"} is not delivered yet`;
-    } else if (!state.known) {
+    }
+    if (!state.known) {
       ownNote.textContent = app.session.identity
         ? "Your judgment is unknown here"
         : "";
@@ -352,13 +352,10 @@ export function judgmentControl(
   );
   void applyOwn();
   const act = (arrow: "bless" | "curse") => () =>
-    signJudgment(
-      app,
-      target,
-      options,
-      { arrow },
-      displayed.known && displayed.value === arrow ? "clear" : arrow,
-    );
+    signJudgment(app, target, options, {
+      arrow,
+      value: displayed.known && displayed.value === arrow ? "clear" : arrow,
+    });
   endorse.addEventListener("click", act("bless"));
   oppose.addEventListener("click", act("curse"));
   return wrapper;
@@ -798,13 +795,10 @@ function renderOwnActions(
             label,
             () => {
               if (!current() || !slot.isConnected) return;
-              return signJudgment(
-                app,
-                target,
-                options,
-                { value, events: state.events, current },
+              return signJudgment(app, target, options, {
                 value,
-              );
+                events: state.events,
+              });
             },
             { class: "btn btn-quiet" },
           ),
