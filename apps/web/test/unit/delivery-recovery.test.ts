@@ -1360,3 +1360,130 @@ test("Signer.publish returns the saved record after a failed outcome save", asyn
   assert.equal(outbox.get(results[0].id)!.peers.self.state, "accepted");
   assert.equal(posts, 1);
 });
+
+for (const probe of ["repair", "offline"] as const)
+  test(`a failed send mark keeps the ${probe} lookup deadline`, async (t) => {
+    const f = harness(t);
+    if (probe === "repair") unknownRow(f);
+    else nav.onLine = false;
+    f.control.respond = () => json(probe === "repair" ? 404 : 503, {}, "120");
+    f.control.failWrite = (_id, next) =>
+      next.peers.self.sendAttempt !== f.item.peers.self.sendAttempt;
+    await assert.rejects(f.engine.tryNow(f.item.id));
+    assert.deepEqual(
+      f.requests.map((r) => r.kind),
+      ["receipt"],
+    );
+    nav.onLine = true;
+    f.control.failWrite = () => false;
+    f.control.respond = (r) =>
+      r.kind === "receipt" ? notFound() : Response.json(receiptFor(f.item));
+    await f.advance(15_000);
+    await f.engine.tick();
+    assert.equal(f.requests.length, 1);
+    await f.advance(104_999);
+    assert.equal(f.requests.length, 1);
+    await f.advance(1);
+    assert.equal(f.peer().state, "accepted");
+  });
+
+test("a resumed predecessor holds the child at its next recipient", async (t) => {
+  const f = harness(t, { peers: ["a", "b"] });
+  f.item.stopped = true;
+  const child = outboxItem(
+    core.createEvent(
+      new Uint8Array(32).fill(35),
+      [f.item.id],
+      "1".repeat(32),
+      { kind: "identity.profile" },
+      { name: "Child", bio: [], links: [] },
+    ),
+    "main",
+    1,
+    f.item.recipients!,
+  );
+  f.records.set(child.id, child);
+  const held = barrier();
+  f.control.respond = async (r) => {
+    if (r.id === child.id && r.peer === "a") await held.opened;
+    if (r.id === f.item.id && r.peer === "b") return json(503, {});
+    return Response.json(receiptFor(f.records.get(r.id)!));
+  };
+  f.control.failWrite = (id, next) =>
+    id === f.item.id &&
+    next.peers.b.state === "unknown" &&
+    !next.peers.b.sendAttempt;
+  const sending = f.engine.tryNow(child.id);
+  await flush();
+  await assert.rejects(f.engine.resume(f.item.id));
+  assert.equal(f.engine.hasPendingWrite(f.item.id), true);
+  held.open();
+  await sending;
+  assert.equal(f.peer("b", child.id).state, "queued");
+  assert.equal(
+    f.requests.some((r) => r.id === child.id && r.peer === "b"),
+    false,
+  );
+  f.control.failWrite = () => false;
+  await f.advance(1_000);
+  assert.equal(f.peer("b", child.id).state, "accepted");
+});
+
+for (const result of ["accepted", "unknown", "refused"] as const)
+  test(`handover names a pending ${result} result with another recipient waiting`, async (t) => {
+    const f = harness(t, { peers: ["a", "b"] });
+    const { handoverStatusLine } = await import("../../src/pages/handover.ts");
+    f.control.respond = () =>
+      result === "accepted"
+        ? Response.json(receiptFor(f.item))
+        : json(result === "refused" ? 422 : 503, refusedBody);
+    f.control.failWrite = (_id, next) =>
+      next.peers.a.state === result && !next.peers.a.sendAttempt;
+    await assert.rejects(f.engine.deliver(f.item.id, true, new Set(["a"])));
+    for (const stopped of [false, true]) {
+      if (stopped) await f.engine.stop(f.item.id);
+      const line = handoverStatusLine(f.engine, {
+        transfer: f.records.get(f.item.id)!,
+        accept: null,
+        transferDone: false,
+        acceptDone: false,
+      });
+      assert.match(line, /saving a delivery result/);
+      if (stopped) assert.match(line, /stopped/);
+    }
+  });
+
+test("a manual retry with a shorter wait keeps the first header for automatic work", async (t) => {
+  const f = harness(t);
+  unknownRow(f);
+  f.control.respond = () => json(503, {}, "240");
+  await f.engine.tryNow(f.item.id);
+  f.control.respond = () => json(503, {}, "10");
+  await f.engine.resume(f.item.id);
+  assert.equal(f.requests.length, 2);
+  await f.advance(120_000);
+  await f.engine.tick();
+  assert.equal(f.requests.length, 2);
+  await f.advance(120_000);
+  assert.equal(f.requests.length, 3);
+});
+
+test("a manual repair stores the lookup deadline before its POST finishes", async (t) => {
+  const f = harness(t);
+  unknownRow(f);
+  const held = barrier();
+  f.control.respond = async (r) => {
+    if (r.kind === "receipt") return json(404, {}, "120");
+    await held.opened;
+    return Response.json(receiptFor(f.item));
+  };
+  const attempt = f.engine.tryNow(f.item.id);
+  try {
+    await flush();
+    assert.equal(f.requests.at(-1)?.kind, "post");
+    assert.equal(f.peer().nextAttempt, 130_000);
+  } finally {
+    held.open();
+    await attempt;
+  }
+});

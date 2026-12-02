@@ -104,19 +104,18 @@ export async function outboxPage(
     const waiting = active.filter((item) => !item.stopped);
     const stopped = active.filter((item) => item.stopped);
     // The summary reads the same facts as the rows.
-    const kinds = new Set<string>(
-      waiting.flatMap((item) =>
-        Object.values(app.delivery.view(item).peers).map((view) =>
-          view.status.startsWith("saving")
-            ? "saving"
-            : view.status === "verifying" || view.status === "unconfirmed"
-              ? "unconfirmed"
-              : view.status,
-        ),
-      ),
-    );
-    if (stopped.some((item) => app.delivery.view(item).saving))
-      kinds.add("saving");
+    const kinds = new Set<string>();
+    let unknownOffline = false;
+    for (const item of active) {
+      const summary = app.delivery.view(item);
+      if (summary.saving) kinds.add("saving");
+      if (summary.stopped) continue;
+      for (const [id, view] of Object.entries(summary.peers)) {
+        kinds.add(view.status === "verifying" ? "unconfirmed" : view.status);
+        if (view.status === "unknown" && item.peers[id].failure === "offline")
+          unknownOffline = true;
+      }
+    }
     const reasons: string[] = [];
     if (kinds.has("unresolved"))
       reasons.push(
@@ -136,11 +135,7 @@ export async function outboxPage(
       );
     if (kinds.has("unknown"))
       reasons.push(
-        waiting.some((item) =>
-          Object.values(item.peers).some(
-            (peer) => peer.state === "unknown" && peer.failure === "offline",
-          ),
-        )
+        unknownOffline
           ? "Some delivery outcomes are unknown. No connection to the server was reported for some records. The client asks for receipts before it sends the same bytes again."
           : "Some delivery outcomes are unknown. The client asks for receipts before it sends the same bytes again.",
       );
@@ -335,7 +330,7 @@ function row(
               : "Next try"
         } ${inDuration(view.next.at - Date.now())}.`,
       );
-    if (peer.failure === "unresolved" || view.status === "unresolved")
+    if (view.status === "unresolved")
       // A migrated record saved no address. Preferences never supply one.
       parts.push(
         "This browser cannot send it. Export is the only path: save the record as a file and submit it with another client, then stop retrying here.",
@@ -355,7 +350,11 @@ function row(
               "Delivery resumed with the same signed bytes and recipients.",
             );
           } catch (error) {
-            app.announce(describe(error));
+            app.announce(
+              app.delivery.hasPendingWrite(item.id)
+                ? "This browser still needs to save a delivery result. The row shows the latest state."
+                : describe(error),
+            );
           }
         },
         {

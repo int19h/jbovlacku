@@ -369,7 +369,7 @@ type PendingWrite = {
 type AttemptResult =
   | { kind: "outcome"; outcome: PeerDelivery }
   | { kind: "none" }
-  | { kind: "mark-failed"; error: unknown };
+  | { kind: "mark-failed"; error: unknown; deadline: number | null };
 /** What a running attempt does now. The page names only that step. */
 type AttemptPhase = "lookup" | "mark" | "post";
 
@@ -442,7 +442,7 @@ export class DeliveryEngine {
   private listRetryAt = 0;
   /** A failed read of one record delays that record alone. */
   private recordRetryAt = new Map<string, number>();
-  /** A failed send-mark write or an unexpected error delays one recipient. */
+  /** Earliest automatic request in this tab after response headers or a storage failure. */
   private peerWaits = new Map<string, Map<string, number>>();
   /** Records whose last failure came from a recipient, not from the record. */
   private recipientFailed = new Set<string>();
@@ -1281,7 +1281,10 @@ export class DeliveryEngine {
     const saved = groupRows.find((row) => row.id === id);
     if (!saved) return undefined;
     if (recipients && saved.stopped) return saved;
-    const earlier = this.earlierIn(this.groupsOf(groupRows), saved);
+    // Group membership survives Stop. Eligibility can change between recipients.
+    const earlier = groupRows.filter(
+      (row) => row.group === saved.group && row.order < saved.order,
+    );
     const selected = Object.keys(saved.peers).filter(
       (peerId) =>
         (!recipients || recipients.has(peerId)) &&
@@ -1359,12 +1362,32 @@ export class DeliveryEngine {
           (phase) => phases.set(peerId, phase),
         );
         if (result.kind === "mark-failed") {
-          // Nothing was sent and nothing new was learned. A later attempt
-          // rereads the row.
-          this.waitPeer(id, peerId);
+          // The mark failed before the POST. Keep any wait from the lookup.
+          const retryAt = this.waitPeer(id, peerId);
+          if (result.deadline !== null && peer.nextAttempt !== null) {
+            await this.saveOutcome(
+              id,
+              peerId,
+              peer,
+              {
+                ...peer,
+                attempt: attemptId,
+                nextAttempt: Math.max(
+                  peer.nextAttempt ?? 0,
+                  result.deadline,
+                  retryAt,
+                ),
+              },
+              attemptId,
+            );
+          }
           storageFailure ??= { error: result.error };
         } else if (result.kind === "outcome") {
-          this.peerWaits.get(id)?.delete(peerId);
+          if (
+            result.outcome.state === "accepted" ||
+            (this.peerWaits.get(id)?.get(peerId) ?? 0) <= Date.now()
+          )
+            this.peerWaits.get(id)?.delete(peerId);
           const failure = await this.saveOutcome(
             id,
             peerId,
@@ -1391,10 +1414,16 @@ export class DeliveryEngine {
     }
     return this.fresh(id);
   }
-  private waitPeer(id: string, peerId: string) {
+  private waitPeer(
+    id: string,
+    peerId: string,
+    until = Date.now() + BASE_DELAY,
+  ) {
     let waits = this.peerWaits.get(id);
     if (!waits) this.peerWaits.set(id, (waits = new Map()));
-    waits.set(peerId, Date.now() + BASE_DELAY);
+    const next = Math.max(waits.get(peerId) ?? 0, until);
+    waits.set(peerId, next);
+    return next;
   }
   /** Merges one outcome. A failed write becomes a pending write in this tab. */
   private async saveOutcome(
@@ -1546,10 +1575,14 @@ export class DeliveryEngine {
     explicit: boolean,
     phase: (phase: AttemptPhase) => void,
   ): Promise<AttemptResult> {
-    const done = (outcome: PeerDelivery): AttemptResult => ({
-      kind: "outcome",
-      outcome,
-    });
+    const done = (outcome: PeerDelivery): AttemptResult => {
+      if (outcome.nextAttempt != null)
+        outcome.nextAttempt = Math.max(
+          outcome.nextAttempt,
+          this.peerWaits.get(item.id)?.get(peerId) ?? 0,
+        );
+      return { kind: "outcome", outcome };
+    };
     const target = savedPeer(item, peerId);
     if (!target)
       return done({
@@ -1563,7 +1596,9 @@ export class DeliveryEngine {
     let deadline: number | null = null;
     const request = {
       peer: target,
-      onRetryAfter(at: number) {
+      onRetryAfter: (at: number) => {
+        // A later storage error or a superseded mark cannot shorten this wait.
+        this.waitPeer(item.id, peerId, at);
         deadline = Math.max(deadline ?? 0, at);
       },
     };
@@ -1763,7 +1798,15 @@ export class DeliveryEngine {
             return stored;
           }
           maySend = true;
-          const mark = { sendAttempt: attemptId, sendStarted: started };
+          const priorTime =
+            current.state === "queued" ? current.nextAttempt : started;
+          const floor = this.peerWaits.get(item.id)?.get(peerId);
+          const mark = {
+            sendAttempt: attemptId,
+            sendStarted: started,
+            nextAttempt:
+              floor === undefined ? priorTime : Math.max(priorTime ?? 0, floor),
+          };
           // A send starts only after verification ended or never began.
           const { verifyReceipt: _ended, ...base } = current;
           return {
@@ -1778,7 +1821,6 @@ export class DeliveryEngine {
                       state: "unknown",
                       attempts: Math.max(current.attempts, attempts),
                       lastAttempt: started,
-                      nextAttempt: started,
                       error: "A send started. Its outcome is unknown.",
                       failure: null,
                       ...mark,
@@ -1788,7 +1830,9 @@ export class DeliveryEngine {
         });
       } catch (error) {
         // A failed mark grants no send, but the receipt's evidence stays.
-        return evidence ? done(evidence) : { kind: "mark-failed", error };
+        return evidence
+          ? done(evidence)
+          : { kind: "mark-failed", error, deadline };
       }
       if (!maySend)
         return stopped && evidence ? done(evidence) : { kind: "none" };
@@ -1946,7 +1990,6 @@ export class DeliveryEngine {
           ]),
         ),
       }));
-      this.peerWaits.delete(id);
       this.recordRetryAt.delete(id);
       try {
         await this.notify();

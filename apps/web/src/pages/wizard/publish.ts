@@ -841,17 +841,23 @@ export async function publishPage(
             // Each saved record gets its own explicit turn. The first
             // failure is reported after the others had theirs.
             const results: OutboxItem[] = [];
-            let failure: { error: unknown } | undefined;
+            let failure: { id: string; error: unknown } | undefined;
             for (const item of signed.items) {
               const delivered = await app.delivery
                 .deliver(item.id, true)
                 .catch((error) => {
-                  failure ??= { error };
+                  failure ??= { id: item.id, error };
                   return undefined;
                 });
               results.push(delivered ?? item);
             }
-            if (failure) throw failure.error;
+            if (failure) {
+              if (app.delivery.hasPendingWrite(failure.id))
+                throw new Error(
+                  "This browser still needs to save a delivery result.",
+                );
+              throw failure.error;
+            }
             if (!context.live()) return;
             const definitionAccepted = results.some(
               (item) =>
@@ -1144,12 +1150,17 @@ function savedPublicationView(
     paint();
     try {
       // Each record gets its turn. A failure of one does not skip the rest.
-      let failure: { error: unknown } | undefined;
+      let failure: { id: string; error: unknown } | undefined;
       for (const item of unfinished)
         await app.delivery.tryNow(item.id).catch((error) => {
-          failure ??= { error };
+          failure ??= { id: item.id, error };
         });
-      if (failure) app.announce(describe(failure.error));
+      if (failure)
+        app.announce(
+          app.delivery.hasPendingWrite(failure.id)
+            ? "This browser still needs to save a delivery result. It keeps trying."
+            : describe(failure.error),
+        );
     } finally {
       await refresh();
       retrying = false;

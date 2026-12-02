@@ -329,17 +329,7 @@ test("a failed publication receipt save reports a result that still needs saving
   });
   await page.goto("/new/publish");
   const { posts, lookups } = deliveryRequests(page);
-  await page.evaluate(() => {
-    const put = IDBObjectStore.prototype.put;
-    IDBObjectStore.prototype.put = function (value, key) {
-      const request = put.call(this, value, key);
-      if (this.name === "outbox" && value.peers?.self?.state === "accepted") {
-        IDBObjectStore.prototype.put = put;
-        this.transaction.abort();
-      }
-      return request;
-    };
-  });
+  await abortOutboxWrites(page, "accepted", 1000);
   await page
     .locator("aside")
     .getByRole("button", { name: "Publish", exact: true })
@@ -348,7 +338,9 @@ test("a failed publication receipt save reports a result that still needs saving
   await page.getByRole("button", { name: "Unlock", exact: true }).click();
   await freeze(page);
   await acceptFirstSignature(page);
-  await expect(page.getByText(/A step after saving failed:/)).toBeVisible();
+  await expect
+    .soft(page.getByRole("status"))
+    .toContainText("still needs to save a delivery result");
   const saved = page.getByRole("region", { name: "Saved publication" });
   await expect(saved).toContainText(
     "Saved. A delivery result still needs saving.",
@@ -365,7 +357,12 @@ test("a failed publication receipt save reports a result that still needs saving
   // records of the group can go ahead. The first record is sent once.
   expect(posts.filter((post) => post === first.transport)).toHaveLength(1);
   expect(lookups).toEqual([]);
-  await page.clock.fastForward(2_000);
+  await saved.getByRole("button", { name: "Try now" }).click();
+  await expect(page.getByRole("status")).toContainText(
+    "still needs to save a delivery result",
+  );
+  await releaseOutboxAborts(page);
+  await page.clock.fastForward(30_000);
   await expect
     .poll(
       async () =>
@@ -1607,10 +1604,27 @@ test("a pending missing-address result does not say that a server answered", asy
     };
     const engine = new DeliveryEngine(store);
     await engine.tryNow(item.id).catch(() => {});
-    IDBObjectStore.prototype.put = put;
     const [row] = await store.list("outbox");
+    const { renderExisting } = await import(String("/src/pages/handover.ts"));
+    const container = document.createElement("div");
+    document.body.append(container);
+    renderExisting(
+      container,
+      { delivery: engine },
+      {
+        old: item.identity,
+        successor: item.identity,
+        transfer: item.id,
+        accept: "jve1:" + "f".repeat(64),
+        createdAt: Date.now(),
+      },
+    );
     return savedGroupState([row as never], engine);
   }, corePath);
+  const handover = page.getByRole("region", { name: "Handover status" });
+  await expect(handover.getByText(/^Transfer:/)).toContainText(
+    "This browser still needs to save this result",
+  );
   expect(state.explanation).not.toContain("A server answered");
   expect(state.lines.join(" ")).toContain("not configured in this record");
 });
@@ -1867,4 +1881,77 @@ test("an older successful handover read retains the newer error notice", async (
   expect(notices.text).toContain(
     "Transfer unavailable in this browser, acceptance unavailable in this browser",
   );
+});
+
+test("an active addressless save appears in the outbox summary and Resume feedback", async ({
+  page,
+}) => {
+  await page.goto("/outbox");
+  const item = await queueProfile(page, {
+    attempts: 1,
+    nextAttempt: Date.now() + 3_600_000,
+  });
+  await page.evaluate(async (id) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().mergeOutbox(id, (row: OutboxItem) => ({
+      ...row,
+      recipients: {},
+    }));
+  }, item.id);
+  await page.reload();
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      const request = put.call(this, value, key);
+      if (this.name === "outbox" && value.peers?.self?.failure === "unresolved")
+        this.transaction.abort();
+      return request;
+    };
+  });
+  await page.getByRole("button", { name: "Try now" }).click();
+  await expect(page.getByText(/Export is the only path/)).toBeVisible();
+  await expect
+    .soft(page.getByText(/could not save some delivery results yet/))
+    .toBeVisible();
+  // A stop writes the record-wide flag, even while the addressless outcome needs saving.
+  await page.getByRole("button", { name: "Stop retrying" }).click();
+  await page.getByRole("button", { name: "Resume" }).click();
+  await expect(page.getByRole("status")).toContainText(
+    "still needs to save a delivery result",
+  );
+});
+
+test("a pending acceptance hides the older offline failure in the outbox summary", async ({
+  page,
+}) => {
+  await page.goto("/outbox");
+  const future = Date.now() + 3_600_000;
+  const stale = await queueProfile(page, {
+    state: "unknown",
+    failure: "offline",
+    nextAttempt: future,
+  });
+  await queueProfile(page, {
+    state: "unknown",
+    failure: "server",
+    nextAttempt: future,
+  });
+  await page.reload();
+  await expect(
+    page.getByText(/No connection to the server was reported/),
+  ).toBeVisible();
+  await abortOutboxWrites(page, "accepted", 1000);
+  await page
+    .locator(`[data-outbox-record="${stale.id}"]`)
+    .getByRole("button", { name: "Try now" })
+    .click();
+  await expect(page.getByRole("status")).toContainText(
+    "could not save a delivery result",
+  );
+  await expect(
+    page.getByText(/No connection to the server was reported/),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText(/Some delivery outcomes are unknown/),
+  ).toBeVisible();
 });

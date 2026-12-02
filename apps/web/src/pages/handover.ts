@@ -959,33 +959,29 @@ export function handoverStatusLine(
     item ? delivery.view(item) : null;
   const transfer = summary(state.transfer);
   const accept = summary(state.accept);
-  const word = (item: OutboxItem | null, view: ReturnType<typeof summary>) =>
-    !item
-      ? "unavailable in this browser"
-      : view?.accepted
-        ? "accepted, saving the receipt"
-        : view?.stopped
-          ? "stopped"
-          : Object.values(view?.peers ?? {}).some(
-                (peer) =>
-                  peer.status === "refused" || peer.status === "saving-refused",
-              )
-            ? "refused"
-            : view?.unconfirmed
-              ? "unconfirmed"
-              : "waiting";
+  const word = (view: ReturnType<typeof summary>) => {
+    if (!view) return "unavailable in this browser";
+    if (view.accepted) return "accepted, saving the receipt";
+    if (view.saving)
+      return view.stopped
+        ? "stopped, saving a delivery result"
+        : "saving a delivery result";
+    if (view.stopped) return "stopped";
+    if (Object.values(view.peers).some((peer) => peer.status === "refused"))
+      return "refused";
+    return view.unconfirmed ? "unconfirmed" : "waiting";
+  };
   return state.transferDone && state.acceptDone
     ? "Handover complete. The new key is active, and the old key is retired."
     : transfer?.accepted && accept?.accepted
       ? "Both events were accepted. This browser still needs to save a receipt."
       : state.transferDone
-        ? `Old key retired, acceptance ${word(state.accept, accept)}.`
+        ? `Old key retired, acceptance ${word(accept)}.`
         : state.acceptDone
-          ? `Acceptance delivered, transfer ${word(state.transfer, transfer)}.`
-          : word(state.transfer, transfer) === "waiting" &&
-              word(state.accept, accept) === "waiting"
+          ? `Acceptance delivered, transfer ${word(transfer)}.`
+          : word(transfer) === "waiting" && word(accept) === "waiting"
             ? "Old key retired locally. Both events are waiting to upload."
-            : `Old key retired locally. Transfer ${word(state.transfer, transfer)}, acceptance ${word(state.accept, accept)}.`;
+            : `Old key retired locally. Transfer ${word(transfer)}, acceptance ${word(accept)}.`;
 }
 
 export function renderExisting(
@@ -1056,17 +1052,11 @@ export function renderExisting(
         `${name}: ${Object.entries(item.peers)
           .map(([id]) => {
             const view = app.delivery.peerView(item, id);
-            if (view.phase)
+            if (view.phase || view.next?.kind === "save")
               return `${savedPeer(item, id)?.label ?? id}: ${view.text}`;
-            return `${savedPeer(item, id)?.label ?? id} ${
-              view.status === "saving-accepted"
-                ? "accepted, receipt not saved yet"
-                : view.status.startsWith("saving")
-                  ? "result not saved yet"
-                  : view.status === "verifying" || view.status === "unconfirmed"
-                    ? "unconfirmed"
-                    : view.status
-            }`;
+            const status =
+              view.status === "verifying" ? "unconfirmed" : view.status;
+            return `${savedPeer(item, id)?.label ?? id} ${status}`;
           })
           .join(", ")}.`,
         "meta",
