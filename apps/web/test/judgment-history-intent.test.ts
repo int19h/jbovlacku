@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import {
   acceptFirstSignature,
@@ -19,6 +20,7 @@ const details = (entry: ReturnType<typeof block>) =>
 const busy = (route: Route) =>
   route.fulfill({ status: 503, json: { message: "Temporary failure." } });
 const heads = "**/api/v1/identity-heads/**";
+const trustSubject = () => `ed25519:${randomBytes(32).toString("hex")}`;
 
 function posts(page: Page) {
   const events: Envelope[] = [];
@@ -342,7 +344,7 @@ test("an accepted handover carries public trust and Undo clears its inherited he
   page,
 }) => {
   const signed = posts(page);
-  const subject = fixture().identities.author;
+  const subject = trustSubject();
   await createIdentity(page);
   await publicTrust(page, subject);
   const accept = await handover(page, signed);
@@ -365,10 +367,9 @@ test("offline Undo keeps the other known public trust row visible", async ({
   page,
   context,
 }) => {
-  const { author, curator } = fixture().identities;
   await createIdentity(page);
-  await publicTrust(page, author);
-  await publicTrust(page, curator, false);
+  await publicTrust(page, trustSubject());
+  await publicTrust(page, trustSubject(), false);
   await page.getByRole("link", { name: /^Trust:/ }).click();
   const undo = page.getByRole("button", { name: "Undo", exact: true });
   await expect(undo).toHaveCount(2);
