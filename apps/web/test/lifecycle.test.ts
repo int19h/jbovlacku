@@ -6,6 +6,7 @@ import {
   fixture,
   openWord,
   PASSPHRASE,
+  failLifecycleListener,
 } from "./helpers.ts";
 
 async function outboxItems(page: Page) {
@@ -87,7 +88,12 @@ test("a planned handover persists both events and the new key before upload, sur
   await expect(sign).toBeDisabled();
   for (const box of await page.getByRole("checkbox").all()) await box.check();
   await expect(sign).toBeEnabled();
+  await failLifecycleListener(page, "identity");
   await sign.click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-failed-subscriber",
+    "identity",
+  );
   await expect(page.locator("#app > [role=status]")).toContainText(
     "Old key retired",
   );
@@ -217,7 +223,12 @@ test("a compromise notice previews retained and excluded records, needs approval
     .getByRole("checkbox", { name: /cannot prove which holder/ })
     .check();
   await expect(sign).toBeEnabled();
+  await failLifecycleListener(page, "history");
   await sign.click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-failed-subscriber",
+    "history",
+  );
   await expect(page.locator("#app > [role=status]")).toContainText(
     "compromise notice is saved",
   );

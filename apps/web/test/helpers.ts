@@ -227,3 +227,29 @@ export async function transferFixture(
   }
   return data;
 }
+
+/** Installs a failing page subscriber on the next saved lifecycle change. */
+export async function failLifecycleListener(
+  page: Page,
+  source: "identity" | "history" | "delivery",
+) {
+  await page.evaluate(async (source) => {
+    const target =
+      source === "identity"
+        ? (await import(String("/src/app/session.ts"))).Session.prototype
+        : source === "history"
+          ? (await import(String("/src/app/context.ts"))).OwnState.prototype
+          : (await import(String("/src/data/delivery.ts"))).DeliveryEngine
+              .prototype;
+    const method = source === "identity" ? "adoptSuccessor" : "invalidate";
+    const original = target[method];
+    target[method] = function (...args: unknown[]) {
+      target[method] = original;
+      this.subscribe(() => {
+        document.documentElement.dataset.failedSubscriber = source;
+        throw new Error("The page could not draw.");
+      });
+      return original.apply(this, args);
+    };
+  }, source);
+}

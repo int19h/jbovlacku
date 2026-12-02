@@ -8,6 +8,7 @@ import {
   openWord,
   acceptFirstSignature,
   transferFixture,
+  failLifecycleListener,
 } from "./helpers.ts";
 
 test("private trust needs a key while private Ignore stays available", async ({
@@ -261,7 +262,12 @@ test("a complete negative acceptance scan allows one warned recovery and retires
   await expect(sign).toBeDisabled();
   for (const checkbox of await form.getByRole("checkbox").all())
     await checkbox.check();
+  await failLifecycleListener(page, "delivery");
   await sign.dblclick();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-failed-subscriber",
+    "delivery",
+  );
   await expect(page.locator("#app > [role=status]")).toContainText(
     "One recovery acceptance is saved",
   );

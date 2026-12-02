@@ -33,6 +33,7 @@ import type {
   PeerDelivery,
   PeerState,
 } from "./store.ts";
+import { notifyListener } from "../lib/notify.ts";
 import type { Envelope, Receipt, Transport } from "../model/types.ts";
 
 const REFUSAL_STATUSES = [400, 403, 404, 405, 409, 413, 422, 451];
@@ -505,16 +506,10 @@ export class DeliveryEngine {
       readFailure = { error };
     }
     for (const listener of this.listeners) {
-      try {
-        const onReadError = this.readErrors.get(listener);
-        const result =
-          readFailure && onReadError
-            ? onReadError(readFailure.error)
-            : listener(items);
-        void Promise.resolve(result).catch(() => {});
-      } catch {
-        // A page failure cannot undo a saved change or skip another page.
-      }
+      const onReadError = this.readErrors.get(listener);
+      if (readFailure && onReadError)
+        notifyListener(onReadError, readFailure.error);
+      else notifyListener(listener, items);
     }
   }
   /** Reads every record from storage. Other tabs can write at any time, so nothing is cached. */
