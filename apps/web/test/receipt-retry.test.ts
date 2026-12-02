@@ -1754,17 +1754,65 @@ test("a prompt POST rejection stays handled while the page reads storage", async
     };
     try {
       await engine.tryNow(row.id);
-      return {
-        unhandled,
-        posted,
-        state: (await store.get("outbox", row.id)).peers.self.state,
+      const saved = await store.get("outbox", row.id);
+      const { savedGroupState } = await import(
+        String("/src/pages/wizard/publish.ts")
+      );
+      const { handoverStatusLine } = await import(
+        String("/src/pages/handover.ts")
+      );
+      let release!: () => void;
+      let entered!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const started = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      window.fetch = async (input, init) => {
+        if (!decodeURIComponent(String(input)).includes(row.id))
+          return fetch(input, init);
+        entered();
+        await gate;
+        return Response.json({}, { status: 503 });
       };
+      const retry = engine.tryNow(row.id);
+      await started;
+      try {
+        const publication = savedGroupState([saved], engine);
+        const handover = handoverStatusLine(engine, {
+          transfer: saved,
+          accept: null,
+          transferDone: false,
+          acceptDone: false,
+        });
+        return {
+          unhandled,
+          posted,
+          state: saved.peers.self.state,
+          publication: publication.headline,
+          details: publication.lines,
+          handover,
+        };
+      } finally {
+        release();
+        await retry;
+      }
     } finally {
       window.removeEventListener("unhandledrejection", onRejection);
       window.fetch = fetch;
     }
   }, corePath);
-  expect(result).toEqual({ unhandled: [], posted: true, state: "unknown" });
+  expect.soft(result.unhandled).toEqual([]);
+  expect(result.posted).toBe(true);
+  expect(result.state).toBe("unknown");
+  expect.soft(result.publication).toBe("Saved. Outcome unconfirmed.");
+  expect
+    .soft(result.details.join(" "))
+    .toContain("Checking whether the server already has this record.");
+  expect(result.handover).toContain(
+    "Transfer unconfirmed, acceptance unavailable in this browser",
+  );
 });
 
 test("an older successful handover read retains the newer error notice", async ({
