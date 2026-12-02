@@ -65,6 +65,73 @@ Static hosting supports reading, local signing, drafts, and deterministic word b
 Persistent shared submissions require a writable peer or file export. The app remains usable with AI and semantic search disabled.
 Long calculations use bounded jobs and explicit resource errors. Job execution never changes the signed format.
 
+### Trust boundaries
+
+A home server is a server that the client trusts for computed answers.
+The origin that supplies the client code is a home server. A server that the client is configured to read dictionary answers from is also a home server.
+Under static hosting, the client trusts the files at the origin that supplies the code.
+A configured delivery peer that is not also a home server is another peer. This holds for the receipts and own-history scans that the client reads from it.
+A client check cannot protect a reader against a malicious code origin, because that origin can supply different client code.
+The reader also trusts each server that they choose for dictionary reading. A reader who does not trust a server uses another server or runs one.
+
+The client accepts every answer that a home server computes. Examples are word and search responses, scores, publication and virtual statuses, account evidence, search packages, virtual previews, identity summaries, and receipts.
+The client does not need to recompute or cross-check these answers to check the server.
+A home-server answer can have a valid shape and still hold content that the server's own code cannot produce. A finding that needs such content is not a defect.
+The shape of an answer is its field types, its required fields, and the references between parts of that one answer.
+A reference to a part that the answer does not hold is a wrong shape. The client then rejects the answer or shows that part as unavailable.
+The client checks the shape of each answer that it processes or renders. An answer with a wrong shape must not crash the page.
+A proxy error or a version mismatch can cause such an answer. A crash on a wrong shape is a defect.
+
+Trust in a home server covers its computed answers. It does not cover the content of records that it relays.
+Other people wrote that content. The client renders and parses it as untrusted text, in the same way as provider output.
+
+When the client reads raw signed records, it verifies the event ID, the canonical JSON, the header signature, and the body hash and byte length.
+It does this for records from a home server too, because signed records move between peers.
+Within one evaluated read and its follow-up requests, such as pagination and account evidence, the client keeps one snapshot and one view.
+A page that combines separate sources labels the snapshot and view of each source and never mixes them silently.
+These rules protect against cache and request races in the client. They are not checks of the server.
+
+The client does not trust data from other peers. It accepts a signed record from another peer only after it verifies that record.
+It treats an unsigned answer from another peer as that peer's claim.
+Before the client uses a record that such an answer names, it fetches and verifies that record.
+A multi-page scan of another peer keeps the snapshot that its first page found.
+
+Local ranking for the personal view exists to keep private trust choices on the device. It is not a check of the home server.
+The optional site-view comparison, “Recompute from records,” helps a reader inspect scores. A malicious home server can defeat it.
+
+A server has no home server, and it trusts no other server's evaluated state.
+It admits records from a peer through record admission and recomputes every digest.
+An operator can trust a vector producer or a peer's embedding cache by configuration. That trust covers vector values only. The receiving server still applies the artifact checks at entry.
+
+Each program trusts the storage that it and its own tools write.
+For the browser, this storage is the storage of the app origin, such as IndexedDB and service-worker caches, in all tabs, workers, and builds.
+For the server, this storage is its data directory and its configured object store.
+The server, the offline loader, the backfill command, and the semantic indexing command write this storage under the same lock.
+Code that can change that storage can also read or replace the signing keys and the other data in it. So a check against a deliberate edit protects nothing.
+A program does not check its own storage for deliberate edits.
+It checks the version of each stored format that can change between builds.
+It checks integrity where a partial write or corruption can give a wrong result without an error.
+SQLite and IndexedDB transactions prevent partial writes. They do not detect later corruption.
+Races between tabs, workers, or concurrent requests over the same storage are ordinary defects. This rule does not cover them.
+
+If a check fails on a derived or downloaded item, the program discards that item and gets it again.
+The browser downloads the item again. The server rebuilds the item from its original records.
+If a check fails on an item that exists only in that storage, the program keeps the item and reports the failure.
+Examples of such items are keys, drafts, private trust choices, and records that wait for delivery in the browser, and original records and receipts on the server.
+Damage to the server's original records needs a restore from a trusted backup.
+
+A deliberate edit of browser storage can give wrong results only to the person who made it.
+Anything that such a browser sends to a server is untrusted input at the server API.
+Other sections require more checks of a program's own storage. Examples are the saved package checks and the semantic index checks.
+Those checks and their failure handling are allowed.
+This section takes precedence over them. A finding about a missing check of that kind is not a defect.
+
+Checks against untrusted input belong at the places where that input enters a program.
+These places are record admission, peer exchange, responses from other peers, and imports.
+They also include files, links, URL parameters, and pasted text that a user supplies, and requests to the server API.
+They also include responses to outbound requests from the server or the browser, such as AI providers and the Lensisku bridge.
+Command-line tools apply the same checks to the carrier files, directories, Git repositories, and dumps that they read.
+
 ### Service contracts
 
 | Port                  | Required behavior                                                                                |
@@ -307,18 +374,44 @@ Inline or historical reads that must construct a package still include that work
 The server's existing package and evaluation lifetimes bound those prepared indexes.
 
 Browser storage version 4 records a revision marker beside each language package in the same transaction as its write or deletion.
-Every package read checks that marker, including reads from another connection or tab.
-Each connection retains at most two package objects. A changed revision invalidates that connection's retained data, even when the snapshot ID stays equal.
+`LocalStore.get` checks the revision marker and, when needed, reads the stored package in one readonly transaction.
+Each `LocalStore` instance retains at most two language snapshots that have a string revision, evicting the least recently used entry when a third language is cached.
+While a language stays in that two-language cache and its stored revision is unchanged, repeat `LocalStore.get` calls can reuse the retained snapshot without reading the package again.
+This tab's writes and deletions, a new revision written by another tab, and eviction by a third language all drop cached data so the next read reads fresh from storage.
+A database version change clears the cache and closes the connection.
+Later reads in that page fail until the page reloads.
+`LocalStore.listPackages` reads all stored packages without revision markers and supplies no reuse evidence.
+A missing legacy revision supplies no reuse evidence.
+A page uses a freshly read package only after the package header, storage-key language tag, and every row pass validation for that language. No whole-package verdict is persisted in storage.
+Settings, the rafsi pair route, the saved version 1 check in rafsi package loading, the `/rafsi` and `/claim` lookups, the Meaning typed-word check, and the wizard conflict inventory apply the full package and row rules on the main thread without a request budget. Those rules include exact field sets, strictly ascending event order, version 2 attribution shapes, `search_status` and `search_view` pairing, spelling checks, dense list shapes, and rafsi claim limits.
+Search and Meaning nearby check only the package header, storage-key language tag, dense list shapes, and row field shapes on the main thread during client transfer (lujvo part lookup searches a package that already passed the wizard inventory).
+The search worker then applies the full package and row rules (including spellings, rafsi claim limits, exact field sets, strictly ascending event order, and `search_status` and `search_view` pairing) under the request budget after the list-shape pass before returning results.
 A failed download leaves the saved package and revision unchanged.
 
 A package save reads the revision before its download starts. It writes only when that revision is still the current one, and the check and the write are one transaction. So a save never overwrites a Remove or another save that finished after it started. A Remove always wins over a save that started earlier.
 A Refresh acts only on a package that is still saved when the Refresh starts. When the package is gone, the Refresh downloads nothing and says that the package is no longer saved. Download is the way to add it again.
 A rafsi lookup downloads the current package for each of its languages. When browser storage is available, it saves a version 2 package under the same revision check. It does not save a package that the reader removed. A later Download saves it again.
 
+A saved package list must have a value at every index and no extra properties.
+This rule covers entries, glosses, selma'o names, and rafsi.
+Attribution dates form a map from names to strings.
+Client transfer, structural reuse comparison, the search worker, Settings, the saved version 1 check in rafsi package loading, `/rafsi` and `/claim` lookups, and the conflict inventory check the outer `entries` list and every row's `glosses`, `selmaho`, and `rafsi` lists in one pass before any budget charge or content measurement.
+Saved version 2 packages on the rafsi pair route and `packageWordEntries` (`createPackageWordIndex`) have no request budget, check the outer `entries` list up front, check each row's nested lists during the row walk, and withhold all results if any row fails.
+For lists with a format cap (`glosses` up to 8,192 items and `rafsi` up to 64 items), the list check rejects an over-cap length before inspecting own keys.
+For lists without a format cap (`entries` and `selmaho`), and for capped lists within their cap, the list check inspects actual own keys rather than sampling indices, so any hole, extra own property, or sparse huge length rejects the entire package as invalid rather than reporting a budget failure.
+After that list-shape pass succeeds, the worker and client transfer charge per-row content work to the request budget, checking each row's own field shapes before charging that row and metering uncapped `selmaho` lists and attribution date maps, while direct readers apply the same row rules without a request budget.
+
+In a version 2 package, all rows for one canonical word ID can list up to 64 distinct rafsi.
+Each rafsi can use up to 128 UTF-8 bytes and must have no lone surrogate.
+The app counts the exact strings during row validation.
+The lujvo builder also checks the 128-byte component spelling limit before it saves a source.
+A longer dictionary spelling remains eligible for search.
+An unusable source leaves the draft available for manual editing.
+
 One static module worker validates and searches saved packages outside the main thread.
 Download hashing and entry checks retain their existing download path.
-It retains two prepared packages, keyed by database name, language, and durable revision. Separate connections can reuse the same prepared revision.
-Page reload closes that worker and its caches. The first search after reload reads, transfers, validates, and prepares the saved package again.
+It retains two prepared packages by distinct in-memory identity. Within one page session, repeated queries on a retained snapshot reuse its prepared index directly with no new full IndexedDB read and no structural comparison while that snapshot remains in the two-entry caches. A distinct fresh clone with the same durable revision shares that preparation only after content equality against the trusted snapshot succeeds within the request budget, checking row order, exact container prototypes, own array keys, holes, and worker fields. Comparison walks both copies per reference with no pair memo, charges only the cold path's per-row units (zero units for an empty package), and caps each row's walk at the cold path's per-row bound, so comparison and fallback stay within twice the cold path's work for the same input, including zero rows. Equal content with a different internal sharing pattern still counts as equal within that cap, and a hand-edited package with shared parts costs the same per-reference work as the cold path, so a small configured work limit can refuse it. An unequal copy, or a comparison that exceeds the per-row cap, declines reuse and takes the cold path to validate and prepare the package under a new in-memory identity. Only an exhausted request budget ends the request with a preparation-limit error.
+Page reload closes that worker and clears the session package cache. The first search after reload reads, transfers, validates, and prepares the saved package again, catching out-of-band storage edits made while an earlier page stayed open that fail validation.
 
 Nearby lookup in the meaning step and part lookup in the lujvo builder use the same worker and prepared index.
 Each nearby call reads the package for its current language, including an empty meaning. A missing package never disables later local lookups.
@@ -355,7 +448,7 @@ The response and interface expose either limit through `segmentation: "limited"`
 The interface preserves that notice through pagination and browser Back.
 
 One work budget and one deadline cover a whole ordinary local-search request, in the style of the pattern-search bounds: package validation, index preparation, map building, query parsing, scanning, grouping, and sorting.
-The default budget is 200,000,000 work units. A validated, prepared, transferred, or scanned entry costs `1 + items + ceil(chars / 64)`, where items counts its glosses, rafsi spellings, selmaho names, and attribution dates, and chars counts the characters of its spelling, plain text, event ID, issuer, gloss texts and senses, rafsi spellings, selmaho names, and attribution strings. All other work costs one unit each: a component comparison, a map insertion, a sort comparison, a morphology parser step, or a mapped reply reference. The query itself costs `ceil(length / 64)` units, and the reply transfer charges each mapped reference once more, plus `max(1, ceil(length / 64))` units for each matching rafsi string. A component-comparison block reserves its upper bound before it runs, and each comparison that runs is also counted. Nearby ranking, response mapping, and the page-side reference rebuild charge the same budget. That budget is a bound, not an exact meter: every unit of work is either charged before it runs, or bounded by a constant factor of work already charged in the same request, or bounded by a fixed per-request or per-item cap. Uncharged overhead inside those classes does not block a request. A local search query accepts at most 4,096 UTF-16 code units, counted on the spelling that the reader typed, before lowercasing or normalization. A longer query is refused with a typed too-long error before any detector, transfer, parsing, or matching reads it, so every per-query step is bounded by that fixed cap. Lowercasing and normalization make a string longer by at most a small constant factor. Search, nearby lookup, and part lookup refuse only after the worker accepts the saved package, so an unusable package keeps its own error and, on the search page, its server fallback. The rafsi page has no server fallback, so it refuses an over-long rafsi before it looks for a package. Server search keeps its own query limits. For example, measuring an entry walks its fields in proportion to the charged content units (and stops an exhausted walk partway); splitting the query reads at most the capped query above; the grouped hit set holds at most one entry per returned row (and the definitions group, which never uses it, skips building it); each rendered preview reads at most 480 units.
+The default budget is 200,000,000 work units. Before the first work charge, the unbudgeted list-shape pass checks the outer `entries` list and every row's `glosses`, `selmaho`, and `rafsi` lists across all rows, as specified in the saved-package list rules above, so a sparse or non-dense list fails as invalid rather than reporting a budget limit. After that list-shape pass, a validated, prepared, transferred, or scanned entry costs `1 + items + ceil(chars / 64)`, where items counts its glosses, rafsi spellings, selmaho names, and attribution dates, and chars counts the characters of its spelling, plain text, event ID, issuer, gloss texts and senses, rafsi spellings, selmaho names, and attribution strings. All other work costs one unit each: a component comparison, a map insertion, a sort comparison, a morphology parser step, or a mapped reply reference. The query itself costs `ceil(length / 64)` units, and the reply transfer charges each mapped reference once more, plus `max(1, ceil(length / 64))` units for each matching rafsi string. A component-comparison block reserves its upper bound before it runs, and each comparison that runs is also counted. Nearby ranking, response mapping, and the page-side reference rebuild charge the same budget. That budget is a bound, not an exact meter: after the list-shape pass, every budgeted unit of work is either charged before it runs, or bounded by a constant factor of work already charged in the same request, or bounded by a fixed per-request or per-item cap. Uncharged overhead inside those classes does not block a request. A local search query accepts at most 4,096 UTF-16 code units, counted on the spelling that the reader typed, before lowercasing or normalization. A longer query is refused with a typed too-long error before any detector, transfer, parsing, or matching reads it, so every per-query step is bounded by that fixed cap. Lowercasing and normalization make a string longer by at most a small constant factor. Search, nearby lookup, and part lookup refuse only after the worker accepts the saved package, so an unusable package keeps its own error and, on the search page, its server fallback. The rafsi page has no server fallback, so it refuses an over-long rafsi before it looks for a package. Server search keeps its own query limits. For example, measuring an entry walks its fields in proportion to the charged content units (and stops an exhausted walk partway); splitting the query reads at most the capped query above; the grouped hit set holds at most one entry per returned row (and the definitions group, which never uses it, skips building it); each rendered preview reads at most 480 units.
 The default deadline is 300,000 milliseconds from the start of the request, including any package transfer the request carries.
 The defaults complete an ordinary query on a package five times the base data. A configured `workLimit` or `deadlineMs` value overrides them.
 A scan, grouping pass, sort, nearby ranking, or response mapping that exceeds either reports “Local search reached its work or time limit. Use a shorter or more specific query.”
@@ -470,7 +563,7 @@ Reading language lists show names instead of raw tags, including Lojban, Klingon
 Language tabs show counts. Each block includes a permanent revision link, reviewer disclosure, place strip, and “Revise” action.
 A proposed revision includes a notice and “Compare.” A place strip without descriptions offers “Add descriptions.”
 After the definitions, offer “Add a definition,” “Add a translation,” and related word links.
-A closed Source and scores disclosure follows the word content. It contains snapshot and view IDs. In the site view it also contains “Check the scores locally”, whose “Recompute from records” action compares a local site-view calculation with the server scores. The personal view has no such comparison, because its scores already come from the local calculation.
+A closed Source and scores disclosure follows the word content. It contains snapshot and view IDs. In the site view it also contains the optional “Check the scores locally”, whose “Recompute from records” action compares a local site-view calculation with the server scores. The personal view has no such comparison, because its scores already come from the local calculation.
 Personal calculation controls and score-availability warnings remain visible without opaque identifiers. Detailed identifiers remain in the disclosure.
 Source disclosures retain original text, Lensisku attribution, numeric account evidence when known, and the importer signer.
 No “official” badge appears. Organizations use ordinary identities and endorsements.
@@ -631,8 +724,8 @@ Local ordering requires the same snapshot-bound morphology evidence and `search_
 Missing evidence keeps the ordinary Definitions-first notice and never triggers a query upload.
 
 Search packages use the version 3 contract below. They retain the descriptor, exact base body hash, converted fields, and sufficient morphology evidence.
-The client recomputes a virtual from its authenticated base before treating it as verified content or signing a judgment.
-Derived package bytes remain server assertions until that recomputation. No synthetic event, body hash, or issuer stands in for a virtual.
+Before it signs a judgment on a virtual, the client computes the virtual from its authenticated base.
+A home server's package rows are trusted answers. No synthetic event, body hash, or issuer stands in for a virtual.
 Earlier prelaunch packages must be rebuilt for this feature. There is no compatibility fallback that guesses missing places.
 A missing package still permits a consented download or manual reading. It never silently uploads a local query.
 
@@ -1833,7 +1926,7 @@ A deprecated target does not make a judgment upload fail. The receipt describes 
 Dependencies can arrive later. The server revisits pending events without changing their IDs.
 
 Materialized word and search responses name their snapshot and view. Immutable-object reads carry no ranking context. Scores also name the local-overlay digest, calculation profile, work count, and exact or bounded status.
-An API score is a server assertion until a client recomputes it. The UI calls the action “Recompute from records,” not “Prove correctness.”
+An API score is the home server's calculation. The UI calls the optional comparison action “Recompute from records,” not “Prove correctness.”
 Local recomputation needs all relevant trust and lifecycle events for the chosen inventory, not just a definition and its blessings.
 The app identifies incomplete input instead of treating unrequested events as absent.
 
@@ -1875,7 +1968,7 @@ State unclaimed requires no current or historical certificate. It preserves the 
 
 The response has a 16 MiB uncompressed limit. An exceeded response or evaluation limit returns HTTP 503 with code resource_unavailable.
 It never returns a silently truncated certificate list. The client can also retrieve the underlying snapshot through ordinary inventory and event routes.
-These summaries remain server assertions until reconstructed from the signed records. They do not prove network-wide completeness.
+These summaries come from the server's own snapshot. They do not prove network-wide completeness.
 
 ### Response objects and pagination
 
@@ -2091,11 +2184,10 @@ Account_authority_applied is true if the account pass applies the enabled policy
 With a disabled policy, an attributed import still refers to the account row. Its account_authority_applied is false.
 
 For evidence, request /account-control on demand with the reference and the word response snapshot and view. Reuse the result for that exact account and pin. Concurrent readers share the request. A reader can cancel its own wait.
-If a non-null reference receives row_present false, report an inconsistent export.
-The prototype browser checks only part of the rules that an account row and its join with a status meet. Issue #188 tracks the full rule set that checkpoint restore applies.
+The browser accepts account rows and statuses from its home server. It checks only the fields that it needs to render them.
 If the snapshot expires, show that the evidence is unavailable for that request. Use the publication state alone to show a status badge.
 Read contributions from the account row whenever a reference exists. Read controller_candidates and current_observations only when account_authority_applied is true.
-Elsewhere those lists are empty. A null reference gives empty lists. A missing referenced row makes the export inconsistent.
+Elsewhere those lists are empty. A null reference gives empty lists.
 Each candidate claim links to its signed previous and carry fields through the ordinary event API.
 
 The current observation list and each certificate's observation list contain sorted, distinct event IDs. Certificates can refer to older witness policies.
@@ -2103,7 +2195,8 @@ Choose a causally maximal matching present observation for each group. If severa
 The choice of equivalent evidence never orders claims or status values.
 
 An uncertain or unavailable definition status receives no numerical Score. Its ID appears in unavailable_scores instead.
-All server-derived fields remain assertions until recomputed. An API response alone never proves account control or authorizes a signature.
+Server-derived fields are the home server's answers. They are not signed records, and another server can give different answers.
+An API response never authorizes a signature. Only the user's action does.
 Only eligible pairs receive a Score, with status active. Inactive pairs expose no numerical score and retain their historical judgments.
 
 Unknown pairs appear in unavailable_scores. A claim publisher never controls the whole pair's status alone.
@@ -2251,8 +2344,8 @@ These fields remain derived assertions. They do not change source authorship, si
 
 Rows sort by full target ID without duplicates. The package retains competing stored and virtual definitions and creates no chosen universal sense.
 Its generation pins the snapshot, selected view, conversion rule, and morphology evidence that determine eligibility and placements.
-A client can reconstruct a row from authenticated records and flag any mismatch.
-A descriptor, source hash, or computed-content mismatch rejects the row and reports incomplete coverage. It never activates a guessed virtual.
+A program that receives the package from another peer reconstructs each row from authenticated records.
+There, a descriptor, source hash, or computed-content mismatch rejects the row and reports incomplete coverage. It never activates a guessed virtual.
 An unsupported rule or missing base remains unavailable. The client never fills missing places from an earlier prelaunch package.
 
 ## 12. Admission, privacy, and rendering
@@ -2349,7 +2442,7 @@ The implementer must demonstrate these end-to-end cases before public release:
 41. Keep virtual judgments on their exact old base after a revision. Show a newer-base notice without changing the old target or copying its judgments.
 42. Deactivate and restore virtual judgments with base eligibility. Distinguish missing content, invalid conversion, source-author blocks, and unrelated reviewer influence.
 43. Share one virtual ID across converted spelling aliases. Keep ambiguous short-rafsi bases separate and use canonical converted score contexts.
-44. Authenticate version 3 virtual package rows against their exact base. Reject invented virtual bodies, mismatched descriptors, and mixed-snapshot inputs.
+44. Authenticate version 3 virtual package rows from another peer against their exact base. Reject invented virtual bodies, mismatched descriptors, and mixed-snapshot inputs.
 45. Index virtual semantic vectors from their exact converted recipe. Preserve target associations during exact-input deduplication and expose incomplete virtual coverage.
 46. Place virtual spelling matches in Lojban words, converted gloss and text matches in Definitions, and vector matches in Similar in meaning.
 47. Keep virtual identities across search groups and aliases. Bind known-word ordering to the package's view and snapshot without expanding virtual pattern candidates.

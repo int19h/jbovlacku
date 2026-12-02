@@ -56,7 +56,7 @@ The first write after restart reconstructs retained envelopes from private event
 A versioned golden fixture guards extraction changes. Undecodable derived rows emit diagnostics and trigger parse-only repair.
 The SQL loader stages changed projections in bounded batches and commits them with accepted events.
 
-The [development guide](development.md#initial-lensisku-data) explains the trust assumption and the offline backfill command.
+The [trust boundaries](frontend.md#trust-boundaries) state the trust assumption. The [development guide](development.md#initial-lensisku-data) explains the offline backfill command.
 
 The evaluated checkpoint contains results and search packages. Its record inputs come from the separate compact store on restore.
 The adapter uses separate Node worker threads for completed reads and new evaluation.
@@ -129,14 +129,18 @@ Long lists offer "Show all". Case and acute headword stress marks do not change 
 
 Queries permit 512 recognized words and 300,000 parser steps, with 128 phonemes per run. The index covers dictionary headwords through 256 bytes.
 A limit notice preserves ordinary text search and states incomplete sequence coverage.
-One work budget (200,000,000 work units) and one deadline (300,000 milliseconds) cover a whole local-search request in the style of the pattern-search bounds: package validation, index preparation, map building, query parsing, scanning, grouping, sorting, nearby ranking, response mapping and transfer, and the page-side reference rebuild. Each stage charges its work before doing it, so an exhausted budget stops the next unit instead of letting a batch run past it. Scans, grouping, sorting, ranking, and mapping failures report the local-search limit message; preparation and validation failures report that the package index is too costly to build. The defaults complete an ordinary query on a package five times the base data. A configured `workLimit` or `deadlineMs` value overrides them. A valid large package is never reported as malformed: malformed input reports an invalid package, a package the device cannot fit reports that it does not fit (an allocation-failure message — `Array buffer allocation failed` or `out of memory` — or a storage quota error; an `invalid array length`, an engine string-capacity failure, or any other crash keeps the startup message), and a configured quota reports the quota. The server does not use this product budget: package building and remote search keep the existing server execution policy with the budget explicitly off.
+One work budget (200,000,000 work units) and one deadline (300,000 milliseconds) cover a whole local-search request in the style of the pattern-search bounds: package validation, index preparation, map building, query parsing, scanning, grouping, sorting, nearby ranking, response mapping and transfer, and the page-side reference rebuild. Before the first work charge, the unbudgeted list-shape pass checks the outer `entries` list and every row's `glosses`, `selmaho`, and `rafsi` lists across all rows so sparse or non-dense lists report an invalid package instead of a budget limit. After that list-shape pass, each budgeted stage charges its work before doing it, so an exhausted budget stops the next unit instead of letting a batch run past it. Scans, grouping, sorting, ranking, and mapping failures report the local-search limit message; preparation and validation failures report that the package index is too costly to build. The defaults complete an ordinary query on a package five times the base data. A configured `workLimit` or `deadlineMs` value overrides them. A valid large package is never reported as malformed: malformed input reports an invalid package, a package the device cannot fit reports that it does not fit (an allocation-failure message — `Array buffer allocation failed` or `out of memory` — or a storage quota error; an `invalid array length`, an engine string-capacity failure, or any other crash keeps the startup message), and a configured quota reports the quota. The server does not use this product budget: package building and remote search keep the existing server execution policy with the budget explicitly off.
 
-Saved-package validation and search run in a static module worker. Search pages, nearby lookup, and lujvo part lookup share two prepared package revisions.
+Saved-package validation and search run in a static module worker. Search pages, nearby lookup, and lujvo part lookup share two prepared packages by distinct in-memory identity.
 Local search transfers references for 20 results per group initially. Show all fetches only the remaining results through the 1,000-word browser limit. Displays cap what they render: part lookup shows at most 1,000 entries of one hit and names how many more the hit carries, the rafsi page shows at most 1,000 matching pairs, and the typed-word check shows the first 100 definitions with a Show all action that renders the rest in batches of 50. Actions use the whole set: lujvo Add records every definition and claim of the hit in one synchronous step, and the typed-word Show all renders every remaining definition.
 Nearby lookup ignores late results after meaning or language edits and recovers when the current language package returns.
+If no local package is usable, or if local search cannot start or cannot prepare the package, consent lets nearby lookup use the server. Overlong queries and search-phase budget limits stay local.
+The panel reports a server search while that request is in progress.
 
 The server prepares lexical indexes during package materialization, before completed snapshots become readable.
-Storage reads check durable revision markers, so same-snapshot changes and another tab's writes invalidate retained data.
+Within one page session, `LocalStore.get` checks durable revision markers and retains at most two language snapshots in memory.
+App writes and deletions write a new revision marker, so this tab's writes, another tab's app writes, and eviction by a third language cause the next read to read fresh from storage even when the snapshot ID is unchanged.
+Page reload clears the session cache, so the next package read after reload reads fresh from storage, and every row passes the checks before a page uses the package. This catches raw storage edits that kept the revision marker and fail the checks that apply to that page.
 The [search specification](frontend.md#4-search-and-reading) defines the bounds, ranking, and fallback rules.
 
 Local and server search also share bounded pattern matching in WebAssembly.
@@ -361,6 +365,10 @@ A combination above 128 bytes leaves shorter candidates available.
 The bounded rejected list shows parse failures before examples of overlong spellings.
 If several parts share the same competing rafsi claim, the builder shows one acknowledgment for that claim.
 A word entered on Meaning gets local form detection and an exact identity lookup in the selected language package.
+Saved package readers reject lists with empty slots or extra properties.
+They also reject packages with more than 64 distinct rafsi for one word ID or a rafsi longer than 128 UTF-8 bytes.
+The lujvo builder checks its source limits before it saves component evidence.
+
 Headword analysis lowercases author input, so capitals do not mark stress. Authors must write word breaks explicitly.
 Acute accents mark cmevla display stress on vowels or consonants, as in `dján`, `ĺénan`, and `ḿa'an`.
 Definitions and imported source records keep their accented spelling. Identity, search, matching, and morphology ignore those marks.

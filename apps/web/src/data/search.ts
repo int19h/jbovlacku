@@ -5,6 +5,7 @@
 import {
   canonicalize,
   contentHash,
+  initializeCore,
   wordId,
 } from "../../../../packages/core/src/browser.ts";
 import {
@@ -16,6 +17,7 @@ import {
   isPatternQuery,
   comparePatternSpelling,
   searchMetrics,
+  SearchBudgetError,
   SearchRequestBudget,
   type SearchOptions,
   type SegmentationStatus,
@@ -28,9 +30,19 @@ export {
 } from "../../../../packages/search/src/index.ts";
 import {
   fields,
-  INVALID_PACKAGE_MESSAGE,
+  fitsComponentSpelling,
+  isV2,
   PACKAGE_RAFSI_LIMIT,
+  PackageValidationError,
+  requireDenseList,
+  requirePackageListShapes,
+  savedPackage,
+  savedRafsiClaims,
+  savedRafsiUnion,
   savedRow,
+  savedRowReader,
+  savedSpellingChecks,
+  savedWordId,
 } from "./saved-package.ts";
 import {
   getManifest,
@@ -43,8 +55,6 @@ import {
   eventId,
   hashId,
   languageTag,
-  lexicalKinds,
-  identityId,
   type PackageEntry,
   type PackageEntryV2,
   type SearchHit,
@@ -52,38 +62,73 @@ import {
 
 /**
  * Package objects are immutable snapshots. Reuse their identity index across
- * renders. A row that fails `savedRow`, or whose word the core rejects, is
- * left out of the index and counted by `invalidEntryCount`.
+ * renders in the same language. Any invalid row or claim union discards
+ * the whole index. The package keeps the failure for later reads.
  */
 export function createPackageWordIndex(identify: typeof wordId = wordId) {
   const indexes = new WeakMap<
     CachedPackage,
-    { words: Map<string, PackageEntry[]>; invalidEntries: number }
+    {
+      language: string;
+      words: Map<string, PackageEntry[]>;
+      invalidEntries: number;
+    }
   >();
-  const indexFor = (pkg: CachedPackage) => {
+  const indexFor = (pkg: CachedPackage, language: string) => {
     let index = indexes.get(pkg);
-    if (!index) {
-      index = { words: new Map(), invalidEntries: 0 };
+    if (index?.language !== language) {
+      index = { language, words: new Map(), invalidEntries: 0 };
+      if (!languageTag(language)) {
+        index.invalidEntries = 1;
+        indexes.set(pkg, index);
+        return index;
+      }
+      try {
+        requireDenseList(pkg.entries);
+      } catch (error) {
+        if (!(error instanceof PackageValidationError)) throw error;
+        index.invalidEntries = 1;
+        indexes.set(pkg, index);
+        return index;
+      }
+      const countRafsi = savedRafsiUnion();
+      const readRow = savedRowReader(pkg, language);
       for (const entry of pkg.entries) {
+        let row;
         let id;
         try {
-          id = identify(savedRow(entry, pkg.version).word);
+          row = readRow(entry);
+          id = identify(row.word);
         } catch {
           index.invalidEntries++;
           continue;
         }
+        try {
+          countRafsi(id, row);
+        } catch (error) {
+          if (!(error instanceof PackageValidationError)) throw error;
+          index.invalidEntries++;
+          break;
+        }
         const rows = index.words.get(id) ?? [];
-        rows.push(entry);
+        rows.push(row);
         index.words.set(id, rows);
       }
+      if (index.invalidEntries) index.words.clear();
       indexes.set(pkg, index);
     }
     return index;
   };
   return Object.assign(
-    (pkg: CachedPackage, identity: string): readonly PackageEntry[] =>
-      indexFor(pkg).words.get(identity) ?? [],
-    { invalidEntryCount: (pkg: CachedPackage) => indexFor(pkg).invalidEntries },
+    (
+      pkg: CachedPackage,
+      language: string,
+      identity: string,
+    ): readonly PackageEntry[] => indexFor(pkg, language).words.get(identity) ?? [],
+    {
+      invalidEntryCount: (pkg: CachedPackage, language: string) =>
+        indexFor(pkg, language).invalidEntries,
+    },
   );
 }
 export const packageWordEntries = createPackageWordIndex();
@@ -102,10 +147,7 @@ export interface CachedPackage {
    */
   downgrade?: string | null;
 }
-export { PACKAGE_RAFSI_LIMIT };
-export function isV2(entry: PackageEntry): entry is PackageEntryV2 {
-  return "issuer" in entry;
-}
+export { isV2, PACKAGE_RAFSI_LIMIT };
 /**
  * Per-artifact bounds (W07). A package manifest is one HTTP object of at most
  * 1 MiB. A part is one HTTP object of at most 4 MiB and 2,000 entries. There
@@ -127,7 +169,7 @@ const count = (value: unknown, maximum: number): value is number =>
  * (storage full, out of memory) reports PackageStorageError instead, and a
  * configured quota reports PackageQuotaError.
  */
-export const invalidPackage = () => new Error(INVALID_PACKAGE_MESSAGE);
+export const invalidPackage = () => new PackageValidationError();
 /** A package download or save that the device cannot fit. */
 export class PackageStorageError extends Error {
   constructor(
@@ -172,166 +214,54 @@ export interface PackageDownloadOptions extends RequestOptions {
   packageQuota?: PackageQuota;
   /** Called after the package index and after each part that passed its checks. */
   onProgress?: (progress: PackageProgress) => void;
+  /** Inspect a checked version 2 row during download. Use it only after download succeeds. */
+  onVersion2Entry?: (entry: PackageEntryV2, id: string) => void;
 }
-const V1_FIELDS = [
-  "event",
-  "word",
-  "language",
-  "glosses",
-  "plain_text",
-  "classification",
-  "body",
-];
-const V2_FIELDS = [...V1_FIELDS, "issuer", "notes", "rafsi", "attribution"];
-/** A server that bounds the rafsi list also says whether it is complete. */
-const V2_BOUNDED_FIELDS = [...V2_FIELDS, "rafsi_complete"];
 export function validateEntry(
   value: unknown,
   language: string,
   version: 1 | 2 = 1,
   packageView?: string,
-): asserts value is PackageEntry {
-  if (
-    version === 2 &&
-    value &&
-    typeof value === "object" &&
-    "search_status" in value
-  ) {
-    const { search_status, ...base } = value as Record<string, any>;
-    if (
-      packageView !== undefined
-        ? !eventId(packageView) ||
-          !["active", "retired", "ineligible"].includes(search_status)
-        : !fields(search_status, ["view", "status"]) ||
-          !eventId(search_status.view) ||
-          !["active", "retired", "ineligible"].includes(search_status.status)
-    )
-      throw invalidPackage();
-    validateEntry(base, language, version);
-    return;
-  }
-  if (version === 2) {
-    if (
-      !(fields(value, V2_FIELDS) || fields(value, V2_BOUNDED_FIELDS)) ||
-      !identityId(value.issuer) ||
-      typeof value.notes !== "boolean" ||
-      !Array.isArray(value.rafsi) ||
-      value.rafsi.length > PACKAGE_RAFSI_LIMIT ||
-      value.rafsi.some((r: unknown) => typeof r !== "string") ||
-      !(
-        value.rafsi_complete === undefined ||
-        typeof value.rafsi_complete === "boolean"
-      ) ||
-      !(
-        value.attribution === null ||
-        (fields(value.attribution, ["source", "author", "account", "dates"]) &&
-          typeof value.attribution.source === "string" &&
-          (value.attribution.author === null ||
-            typeof value.attribution.author === "string") &&
-          (value.attribution.account === null ||
-            (fields(value.attribution.account, ["origin", "account"]) &&
-              typeof value.attribution.account.origin === "string" &&
-              Number.isSafeInteger(value.attribution.account.account))) &&
-          value.attribution.dates !== null &&
-          typeof value.attribution.dates === "object" &&
-          Object.values(value.attribution.dates).every(
-            (d) => typeof d === "string",
-          ))
-      )
-    )
-      throw invalidPackage();
-    const { issuer, notes, rafsi, rafsi_complete, attribution, ...base } =
-      value;
-    void issuer;
-    void notes;
-    void rafsi;
-    void rafsi_complete;
-    void attribution;
-    validateEntry(base, language, 1);
-    return;
-  }
-  if (
-    !fields(value, V1_FIELDS) ||
-    !eventId(value.event) ||
-    value.language !== language ||
-    !languageTag(value.language) ||
-    !fields(value.word, ["language", "spelling"]) ||
-    value.word.language !== "jbo" ||
-    typeof value.word.spelling !== "string" ||
-    typeof value.plain_text !== "string" ||
-    !(value.body === null || hashId(value.body)) ||
-    !Array.isArray(value.glosses) ||
-    value.glosses.length > 8192 ||
-    value.glosses.some(
-      (gloss: unknown) =>
-        !fields(gloss, ["language", "text", "sense"]) ||
-        !languageTag(gloss.language) ||
-        typeof gloss.text !== "string" ||
-        !(gloss.sense === null || typeof gloss.sense === "string"),
-    ) ||
-    !fields(value.classification, ["kind", "selmaho"]) ||
-    !lexicalKinds.includes(value.classification.kind) ||
-    !Array.isArray(value.classification.selmaho) ||
-    value.classification.selmaho.some(
-      (item: unknown) => typeof item !== "string",
-    )
-  )
-    throw invalidPackage();
-  try {
-    wordId({ language: "jbo", spelling: value.word.spelling });
-  } catch {
-    throw invalidPackage();
-  }
+  budget?: SearchRequestBudget,
+): string {
+  const row = savedRow(value, version, language, packageView, budget);
+  budget?.reserve(1 + entryContentUnits(row, budget, "prepare"), "prepare");
+  return savedWordId(row.word);
 }
 export function validateCachedPackage(
   value: unknown,
   language: string,
   budget?: SearchRequestBudget,
 ): asserts value is CachedPackage {
-  if (
-    !(
-      fields(value, ["snapshot", "entries"]) ||
-      fields(value, ["snapshot", "version", "entries"]) ||
-      fields(value, ["snapshot", "version", "entries", "downgrade"]) ||
-      fields(value, ["snapshot", "version", "entries", "search_view"]) ||
-      fields(value, [
-        "snapshot",
-        "version",
-        "entries",
-        "search_view",
-        "downgrade",
-      ])
-    ) ||
-    !hashId(value.snapshot) ||
-    !Array.isArray(value.entries) ||
-    !(
-      value.version === undefined ||
-      value.version === 1 ||
-      value.version === 2
-    ) ||
-    (Object.hasOwn(value, "search_view") &&
-      (value.version !== 2 || !eventId(value.search_view))) ||
-    !(
-      value.downgrade === undefined ||
-      value.downgrade === null ||
-      typeof value.downgrade === "string"
-    )
-  )
-    throw invalidPackage();
-  const version = value.version === 2 ? 2 : 1;
-  let previous = "";
-  for (const entry of value.entries) {
-    // One validated entry costs one unit plus its content, charged before
-    // the entry is read so a bloated package refuses up front. The unit is
-    // ensured before measuring, so an exhausted budget walks nothing.
-    budget?.ensure(1, "prepare");
-    budget?.reserve(1 + entryContentUnits(entry, budget, "prepare"), "prepare");
-    validateEntry(entry, language, version, value.search_view);
-    if (value.search_view && typeof entry.search_status !== "string")
-      throw invalidPackage();
-    if (entry.event <= previous) throw invalidPackage();
-    previous = entry.event;
+  const pkg = savedPackage(value, language);
+  if (!pkg) throw invalidPackage();
+  requirePackageListShapes(pkg);
+  if (pkg.entries.length) budget?.ensure(1, "prepare");
+  const readRow = savedRowReader(pkg, language, budget, true);
+  const claims = savedRafsiClaims();
+  const spellings = savedSpellingChecks();
+  try {
+    for (const entry of pkg.entries) {
+      // One validated entry costs one unit plus its content, charged before
+      // the entry is indexed so a bloated package refuses up front. The unit is
+      // ensured before measuring, so an exhausted budget walks nothing.
+      budget?.ensure(1, "prepare");
+      const row = readRow(entry);
+      if (isV2(row) && row.rafsi.length) claims.add(row);
+      else spellings.add(row.word.spelling);
+      budget?.reserve(1 + entryContentUnits(row, budget, "prepare"), "prepare");
+    }
+  } catch (error) {
+    if (error instanceof SearchBudgetError) {
+      // Resolve any buffered claims or fallback spellings from rows already
+      // read so batching never lets a later budget refusal hide an invalid row.
+      claims.finish();
+      spellings.finish();
+    }
+    throw error;
   }
+  claims.finish();
+  spellings.finish();
 }
 /**
  * Downloads a search package. Version 2 is requested when the manifest offers it,
@@ -461,6 +391,7 @@ async function downloadEntries(
     MANIFEST_BYTE_LIMIT,
     { ...options, signal },
   );
+  await initializeCore();
   if (raw.length !== advertised.bytes || contentHash(raw) !== advertised.hash)
     throw new Error(
       "The search package hash did not match. Search this server or download another package.",
@@ -510,6 +441,7 @@ async function downloadEntries(
       throw quotaMessage("entries", totalEntries, quota.entries);
   }
   const entries: PackageEntry[] = [];
+  const countRafsi = savedRafsiUnion();
   let previous = "";
   const progress: PackageProgress = {
     parts: 0,
@@ -533,11 +465,13 @@ async function downloadEntries(
       if (!Array.isArray(data) || data.length !== part.count)
         throw invalidPackage();
       for (const entry of data) {
-        validateEntry(entry, language, version, pkg.search_view);
+        const id = validateEntry(entry, language, version, pkg.search_view);
+        countRafsi(id, entry);
         if (pkg.search_view && typeof entry.search_status !== "string")
           throw invalidPackage();
         if (entry.event <= previous) throw invalidPackage();
         previous = entry.event;
+        if (version === 2) options.onVersion2Entry?.(entry, id);
         entries.push(entry);
       }
       progress.parts++;
@@ -559,6 +493,8 @@ async function downloadEntries(
 export interface LocalHit extends SearchHit {
   /** Every matching entry of the word, strongest first. */
   entries: PackageEntry[];
+  /** First entry whose spelling fits the 128-byte lujvo builder limit, or null when none fits. */
+  fittingEntry?: PackageEntry | null;
   matchingRafsi?: string[];
 }
 /** Groups matching entries by word, ordered by match class and stable word ID. */
@@ -633,6 +569,7 @@ export function localSearch(
       status: "unavailable",
     };
     const old = grouped.get(id);
+    const entryFits = fitsComponentSpelling(entry.word.spelling);
     if (old) {
       old.definitions.push(entry.event);
       old.entries.push(entry);
@@ -645,6 +582,7 @@ export function localSearch(
         old.position = position;
         old.preview = preview;
         old.word = entry.word;
+        if (entryFits) old.fittingEntry = entry;
         // Move the preview entry first, keeping the rest stable. Each
         // comparison costs one unit, charged before the comparison runs.
         old.entries.sort((a, b) => {
@@ -655,6 +593,8 @@ export function localSearch(
               ? 1
               : 0;
         });
+      } else if (!old.fittingEntry && entryFits) {
+        old.fittingEntry = entry;
       }
     } else {
       if (rafsi) takeRafsi(id, rafsi);
@@ -666,6 +606,7 @@ export function localSearch(
         position,
         preview,
         entries: [entry],
+        fittingEntry: entryFits ? entry : null,
         ...(rafsi ? { matchingRafsi: rafsi } : {}),
       });
     }

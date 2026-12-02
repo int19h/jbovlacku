@@ -28,6 +28,7 @@ test("package search survives fresh storage reads and invalidates same-snapshot 
     await writer.put("packages", "en", pkg("old meaning"));
     const first = await store.get("packages", "en");
     const cold = await searchPackage(first, "en", ["old"]);
+    const sameSnapshot = await searchPackage(first, "en", ["old"]);
     const second = await store.get("packages", "en");
     const warm = await searchPackage(second, "en", ["old"]);
     const otherRead = await writer.get("packages", "en");
@@ -39,6 +40,7 @@ test("package search survives fresh storage reads and invalidates same-snapshot 
       await writer.put("packages", "en", () => {});
     } catch {}
     const afterFailure = await store.get("packages", "en");
+    const afterFailureSearch = await searchPackage(afterFailure, "en", ["new"]);
     const random = crypto.getRandomValues;
     crypto.getRandomValues = () => {
       throw new Error("Synthetic revision failure.");
@@ -54,35 +56,267 @@ test("package search survives fresh storage reads and invalidates same-snapshot 
       crypto.getRandomValues = random;
     }
     const afterNonceFailure = await store.get("packages", "en");
+    const afterNonceFailureSearch = await searchPackage(
+      afterNonceFailure,
+      "en",
+      ["new"],
+    );
     await writer.delete("packages", "en");
     const deleted = await store.get("packages", "en");
     return {
       retained: first === second,
+      freshAcrossConnections: otherRead !== first,
       replaced: first !== replacement,
       sameSnapshot: first.snapshot === replacement.snapshot,
       cold: cold.hits[0].length,
+      sameSnapshotWarm: !sameSnapshot.prepared,
+      sameSnapshotParses: sameSnapshot.metrics.headwordsParsed,
       warm: warm.hits[0].length,
+      warmPrepared: warm.prepared,
       warmParses: warm.metrics.headwordsParsed,
       reusedAcrossConnections: !shared.prepared,
-      keptAfterNonceFailure: afterNonceFailure === replacement,
+      keptAfterNonceFailure:
+        afterNonceFailure === replacement &&
+        !afterNonceFailureSearch.prepared &&
+        afterNonceFailureSearch.hits[0][0]?.preview?.plain_text ===
+          "new meaning",
       updated: updated.hits.map((rows: any[]) =>
         rows.map((hit: any) => hit.preview?.plain_text),
       ),
-      keptAfterFailure: afterFailure === replacement,
+      keptAfterFailure:
+        afterFailure === replacement &&
+        !afterFailureSearch.prepared &&
+        afterFailureSearch.hits[0][0]?.preview?.plain_text === "new meaning",
       deleted: deleted === undefined,
     };
   });
   expect(result).toEqual({
     retained: true,
+    freshAcrossConnections: true,
     replaced: true,
     sameSnapshot: true,
     cold: 1,
+    sameSnapshotWarm: true,
+    sameSnapshotParses: 0,
     warm: 1,
+    warmPrepared: false,
     warmParses: 0,
     reusedAcrossConnections: true,
     keptAfterNonceFailure: true,
     updated: [["new meaning"], []],
     keptAfterFailure: true,
+    deleted: true,
+  });
+});
+
+test("session reads reuse one snapshot, pick up app and cross-tab writes, and catch raw IndexedDB edits on reload", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const firstPhase = await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { searchPackage, PackageValidationError } = await import(
+      String("/src/data/package-search.ts")
+    );
+    const dbName = "raw-idb-verdict-135";
+    const store = new LocalStore(dbName);
+    const other = new LocalStore(dbName);
+    const row = (id: string, spelling: string, text: string, lang = "en") => ({
+      event: "jve1:" + id.repeat(64),
+      word: { language: "jbo", spelling },
+      language: lang,
+      glosses: [{ language: lang, text, sense: null }],
+      plain_text: text,
+      classification: { kind: "gismu", selmaho: [] },
+      body: null,
+    });
+    const makePkg = (entries: unknown[]) => ({
+      snapshot: "sha256:" + "a".repeat(64),
+      version: 1,
+      entries,
+    });
+    const rawPut = async (value: unknown) => {
+      const db = await store.database;
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("packages", "readwrite");
+        tx.objectStore("packages").put(value, "en");
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+    };
+    const initial = makePkg([
+      row("1", "klama", "come"),
+      row("2", "cukta", "book"),
+    ]);
+    await store.put("packages", "en", initial);
+    const revBefore = await store.packageRevisionOf("en");
+    const snap1 = await store.get("packages", "en");
+    const cold = await searchPackage(snap1, "en", ["come"]);
+    // Repeat get within one session reuses the exact same snapshot object.
+    const snap2 = await store.get("packages", "en");
+    const sameTwice = await searchPackage(snap2, "en", ["book"]);
+
+    // App's own write is picked up immediately in the open session.
+    await store.put(
+      "packages",
+      "en",
+      makePkg([
+        row("1", "cukta", "own write volume"),
+        row("2", "klama", "come"),
+      ]),
+    );
+    const afterOwnWrite = await store.get("packages", "en");
+    const ownWriteSearch = await searchPackage(afterOwnWrite, "en", ["own"]);
+
+    // Another connection's write (new revision) is picked up immediately.
+    await other.put(
+      "packages",
+      "en",
+      makePkg([
+        row("1", "cukta", "other tab volume"),
+        row("2", "klama", "travel"),
+      ]),
+    );
+    const afterOtherWrite = await store.get("packages", "en");
+    const otherWriteSearch = await searchPackage(afterOtherWrite, "en", [
+      "other",
+    ]);
+
+    // A second connection reading the same revision gets a fresh clone that
+    // reuses worker preparation after structural equality, and then reuses its alias.
+    const freshOther = await other.get("packages", "en");
+    const freshOtherSearch = await searchPackage(freshOther, "en", ["travel"]);
+    const freshOtherAlias = await searchPackage(freshOther, "en", ["other"]);
+
+    // Raw IndexedDB edit keeping the same revision: invalid late row.
+    const revBeforeRaw = await store.packageRevisionOf("en");
+    await rawPut(
+      makePkg([row("1", "klama", "come"), row("2", "cukta", "livre", "fr")]),
+    );
+    const revAfterRaw = await store.packageRevisionOf("en");
+    // A fresh connection reading storage catches the invalid raw edit directly.
+    const third = new LocalStore(dbName);
+    let freshConnRejected = false;
+    try {
+      await searchPackage(await third.get("packages", "en"), "en", ["come"]);
+    } catch (error) {
+      freshConnRejected =
+        error instanceof PackageValidationError ||
+        (error as Error).constructor.name === "PackageValidationError";
+    }
+
+    return {
+      revChangedOnWrites: revBefore !== revBeforeRaw,
+      sameRevisionOnRaw: revBeforeRaw === revAfterRaw,
+      sameSnapshotReused: snap1 === snap2,
+      coldWord: cold.hits[0][0]?.word.spelling,
+      sameTwicePrepared: sameTwice.prepared,
+      sameTwiceParses: sameTwice.metrics.headwordsParsed,
+      sameTwiceWord: sameTwice.hits[0][0]?.word.spelling,
+      ownWritePrepared: ownWriteSearch.prepared,
+      ownWriteText: ownWriteSearch.hits[0][0]?.preview?.plain_text,
+      otherWritePrepared: otherWriteSearch.prepared,
+      otherWriteText: otherWriteSearch.hits[0][0]?.preview?.plain_text,
+      freshOtherReused: !freshOtherSearch.prepared,
+      freshOtherAliasReused: !freshOtherAlias.prepared,
+      freshConnRejected,
+    };
+  });
+  expect(firstPhase).toEqual({
+    revChangedOnWrites: true,
+    sameRevisionOnRaw: true,
+    sameSnapshotReused: true,
+    coldWord: "klama",
+    sameTwicePrepared: false,
+    sameTwiceParses: 0,
+    sameTwiceWord: "cukta",
+    ownWritePrepared: true,
+    ownWriteText: "own write volume",
+    otherWritePrepared: true,
+    otherWriteText: "other tab volume",
+    freshOtherReused: true,
+    freshOtherAliasReused: true,
+    freshConnRejected: true,
+  });
+
+  // Reload catches the raw IndexedDB invalid edit that preserved the revision.
+  await page.reload();
+  const afterInvalidReload = await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { searchPackage, PackageValidationError } = await import(
+      String("/src/data/package-search.ts")
+    );
+    const dbName = "raw-idb-verdict-135";
+    const store = new LocalStore(dbName);
+    let rejected = false;
+    try {
+      await searchPackage(await store.get("packages", "en"), "en", ["come"]);
+    } catch (error) {
+      rejected =
+        error instanceof PackageValidationError ||
+        (error as Error).constructor.name === "PackageValidationError";
+    }
+    // Now overwrite raw IndexedDB with a valid row-order/meaning change keeping the revision.
+    const db = await store.database;
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("packages", "readwrite");
+      tx.objectStore("packages").put(
+        {
+          snapshot: "sha256:" + "a".repeat(64),
+          version: 1,
+          entries: [
+            {
+              event: "jve1:" + "1".repeat(64),
+              word: { language: "jbo", spelling: "cukta" },
+              language: "en",
+              glosses: [{ language: "en", text: "revised volume", sense: null }],
+              plain_text: "revised volume",
+              classification: { kind: "gismu", selmaho: [] },
+              body: null,
+            },
+            {
+              event: "jve1:" + "2".repeat(64),
+              word: { language: "jbo", spelling: "klama" },
+              language: "en",
+              glosses: [{ language: "en", text: "travel", sense: null }],
+              plain_text: "travel",
+              classification: { kind: "gismu", selmaho: [] },
+              body: null,
+            },
+          ],
+        },
+        "en",
+      );
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+    return { rejected };
+  });
+  expect(afterInvalidReload).toEqual({ rejected: true });
+
+  // Next reload reads and prepares the raw-edited valid package fresh, then delete removes it.
+  await page.reload();
+  const afterReload = await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { searchPackage } = await import(
+      String("/src/data/package-search.ts")
+    );
+    const store = new LocalStore("raw-idb-verdict-135");
+    const pkg = await store.get("packages", "en");
+    const res = await searchPackage(pkg, "en", ["revised"]);
+    await store.delete("packages", "en");
+    const gone = await store.get("packages", "en");
+    return {
+      prepared: res.prepared,
+      word: res.hits[0][0]?.word.spelling,
+      text: res.hits[0][0]?.preview?.plain_text,
+      deleted: gone === undefined,
+    };
+  });
+  expect(afterReload).toEqual({
+    prepared: true,
+    word: "cukta",
+    text: "revised volume",
     deleted: true,
   });
 });
@@ -314,22 +548,109 @@ test("download, saved cache, and search worker retain the package view once", as
   expect(result.downgrade).toBeNull();
 });
 
-test("a zero-unit transfer walks no attribution dates", async ({ page }) => {
-  // The review input: 100 valid version-2 entries with 128 attribution
-  // dates each. A request with workLimit 0 must refuse before walking any
-  // date map on the page thread, while the default budget still returns
-  // the one hit with all 100 entries.
+test("a zero-unit transfer checks list shapes first and walks no attribution dates", async ({ page }) => {
+  // 100 valid version-2 entries with 128 attribution dates each. The unbudgeted
+  // list-shape pass checks all 100 rows before the first budget check, and then
+  // workLimit 0 refuses before inspecting any attribution date map, while the
+  // default budget inspects the date maps and returns one hit with 100 entries.
   await page.goto("/");
   const result = await page.evaluate(async () => {
     const { searchPackage } = await import(
       String("/src/data/package-search.ts")
     );
-    const dates = () =>
-      Object.fromEntries(
-        Array.from({ length: 128 }, (_, index) => [
-          `d${index}`,
-          "2020-01-01",
-        ]),
+    let dateOwnKeys = 0;
+    let dateReads = 0;
+    const proxiedDates = () =>
+      new Proxy(
+        Object.fromEntries(
+          Array.from({ length: 128 }, (_, index) => [
+            `d${index}`,
+            "2020-01-01",
+          ]),
+        ),
+        {
+          ownKeys(target) {
+            dateOwnKeys++;
+            return Reflect.ownKeys(target);
+          },
+          get(target, prop, receiver) {
+            if (typeof prop === "string" && prop.startsWith("d")) dateReads++;
+            return Reflect.get(target, prop, receiver);
+          },
+        },
+      );
+    const rawEntries = Array.from({ length: 100 }, (_, index) => ({
+      event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
+      word: { language: "jbo", spelling: "broda" },
+      language: "en",
+      glosses: [],
+      plain_text: "book",
+      classification: { kind: "gismu", selmaho: [] },
+      body: null,
+      issuer: "ed25519:" + "a".repeat(64),
+      notes: false,
+      rafsi: [],
+      attribution: {
+        source: "test",
+        author: null,
+        account: null,
+        dates: proxiedDates(),
+      },
+    }));
+    let rowReads = 0;
+    const entries = new Proxy(rawEntries, {
+      get(target, prop, receiver) {
+        if (typeof prop === "string" && /^\d+$/.test(prop)) rowReads++;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const pkg = { snapshot: "sha256:" + "a".repeat(64), version: 2, entries };
+    try {
+      await searchPackage(pkg as never, "en", ["book"], { workLimit: 0 });
+      return { refused: false, rowReads, dateOwnKeys, dateReads };
+    } catch (error) {
+      return {
+        refused: true,
+        constructor: (error as Error).constructor.name,
+        phase: (error as { phase?: string }).phase ?? null,
+        rowReads,
+        dateOwnKeys,
+        dateReads,
+      };
+    }
+  });
+  expect(result).toEqual({
+    refused: true,
+    constructor: "SearchBudgetError",
+    phase: "prepare",
+    rowReads: 100,
+    dateOwnKeys: 0,
+    dateReads: 0,
+  });
+  const spyControl = await page.evaluate(async () => {
+    const { searchPackage } = await import(
+      String("/src/data/package-search.ts")
+    );
+    let dateOwnKeys = 0;
+    let dateReads = 0;
+    const proxiedDates = () =>
+      new Proxy(
+        Object.fromEntries(
+          Array.from({ length: 128 }, (_, index) => [
+            `d${index}`,
+            "2020-01-01",
+          ]),
+        ),
+        {
+          ownKeys(target) {
+            dateOwnKeys++;
+            return Reflect.ownKeys(target);
+          },
+          get(target, prop, receiver) {
+            if (typeof prop === "string" && prop.startsWith("d")) dateReads++;
+            return Reflect.get(target, prop, receiver);
+          },
+        },
       );
     const entries = Array.from({ length: 100 }, (_, index) => ({
       event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
@@ -342,55 +663,41 @@ test("a zero-unit transfer walks no attribution dates", async ({ page }) => {
       issuer: "ed25519:" + "a".repeat(64),
       notes: false,
       rafsi: [],
-      attribution: { source: "test", author: null, account: null, dates: dates() },
+      attribution: {
+        source: "test",
+        author: null,
+        account: null,
+        dates: proxiedDates(),
+      },
     }));
-    const pkg = { snapshot: "sha256:" + "a".repeat(64), version: 2, entries };
-    const maps = new WeakSet<object>(
-      entries.map((entry) => entry.attribution.dates),
-    );
-    let visits = 0;
-    let pairs = 0;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const original: any = Object.entries;
-    const hooked = function (obj: object): [string, unknown][] {
-      const result = original(obj) as [string, unknown][];
-      if (maps.has(obj)) {
-        visits++;
-        pairs += result.length;
-      }
-      return result;
-    };
-    Object.entries = hooked as typeof Object.entries;
     try {
-      try {
-        await searchPackage(pkg as never, "en", ["book"], { workLimit: 0 });
-        return { refused: false, visits, pairs };
-      } catch (error) {
-        return {
-          refused: true,
-          constructor: (error as Error).constructor.name,
-          visits,
-          pairs,
-        };
-      }
-    } finally {
-      Object.entries = original;
+      await searchPackage(
+        { snapshot: "sha256:" + "a".repeat(64), version: 2, entries } as never,
+        "en",
+        ["book"],
+        { workLimit: 50 },
+      );
+      return { refused: false, dateChecked: dateOwnKeys > 0 && dateReads > 0 };
+    } catch (error) {
+      return {
+        refused: true,
+        constructor: (error as Error).constructor.name,
+        dateChecked: dateOwnKeys > 0 && dateReads > 0,
+      };
     }
   });
-  expect(result.refused).toBe(true);
-  expect(result.constructor).toBe("SearchBudgetError");
-  expect(result.visits).toBe(0);
-  expect(result.pairs).toBe(0);
+  expect(spyControl).toEqual({
+    refused: true,
+    constructor: "SearchBudgetError",
+    dateChecked: true,
+  });
   const control = await page.evaluate(async () => {
     const { searchPackage } = await import(
       String("/src/data/package-search.ts")
     );
-    const dates = () =>
+    const plainDates = () =>
       Object.fromEntries(
-        Array.from({ length: 128 }, (_, index) => [
-          `d${index}`,
-          "2020-01-01",
-        ]),
+        Array.from({ length: 128 }, (_, index) => [`d${index}`, "2020-01-01"]),
       );
     const entries = Array.from({ length: 100 }, (_, index) => ({
       event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
@@ -403,14 +710,22 @@ test("a zero-unit transfer walks no attribution dates", async ({ page }) => {
       issuer: "ed25519:" + "a".repeat(64),
       notes: false,
       rafsi: [],
-      attribution: { source: "test", author: null, account: null, dates: dates() },
+      attribution: {
+        source: "test",
+        author: null,
+        account: null,
+        dates: plainDates(),
+      },
     }));
     const hits = await searchPackage(
       { snapshot: "sha256:" + "a".repeat(64), version: 2, entries } as never,
       "en",
       ["book"],
     );
-    return { hits: hits.hits[0].length, entries: hits.hits[0][0]?.entries.length };
+    return {
+      hits: hits.hits[0].length,
+      entries: hits.hits[0][0]?.entries.length,
+    };
   });
   expect(control).toEqual({ hits: 1, entries: 100 });
 });
