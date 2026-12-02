@@ -1127,17 +1127,32 @@ test("own registers inherit only the accepted transfer ancestry across two hando
   head = clear.id;
   const next = await loadOwnHistory(store as any, current, { registers: true });
   assert.deepEqual(next.frontier, [clear.id]);
-  assert.equal(deriveRegisters(next).judgments.get(target)?.value, "clear");
+  assert.deepEqual(deriveRegisters(next).judgments.get(target), {
+    known: true,
+    value: "clear",
+    conflicted: false,
+    events: [clear.id],
+  });
   const offline = await loadOwnHistory(store as any, current, {
     registers: true,
     offline: true,
   });
   assert.equal(offline.complete, true);
-  assert.equal(deriveRegisters(offline).judgments.get(target)?.value, "clear");
+  assert.deepEqual(deriveRegisters(offline).judgments.get(target), {
+    known: true,
+    value: "clear",
+    conflicted: false,
+    events: [clear.id],
+  });
   linked = false;
   const separate = await loadOwnHistory(store as any, current, {
     registers: true,
   });
   assert(!separate.events.has(first.id));
-  assert.equal(deriveRegisters(separate).judgments.get(target)?.value, "clear");
+  assert.deepEqual(deriveRegisters(separate).judgments.get(target), {
+    known: true,
+    value: "clear",
+    conflicted: false,
+    events: [clear.id],
+  });
 });
