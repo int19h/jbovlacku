@@ -108,7 +108,10 @@ for (const path of ["word", "definition"] as const)
     await createIdentity(page);
     await endorseCukta(page, target);
     const count = await localActions(page);
-    await page.route(heads, busy, { times: 1 });
+    let refuseHistory = true;
+    await page.route(heads, (route) =>
+      refuseHistory ? busy(route) : route.continue(),
+    );
     await page.goto(
       path === "word"
         ? "/word/cukta"
@@ -126,6 +129,7 @@ for (const path of ["word", "definition"] as const)
     await expect(
       page.getByRole("dialog", { name: "Unlock your key" }),
     ).toContainText("Endorsing cukta needs your signature.");
+    refuseHistory = false;
     await unlock(page);
     await expect(status(page)).toHaveText(changed);
     await expect(endorse(entry)).toHaveAttribute("aria-pressed", "true");
@@ -344,6 +348,7 @@ test("an accepted handover carries public trust and Undo clears its inherited he
   const accept = await handover(page, signed);
   await page.getByRole("link", { name: /^Trust:/ }).click();
   const undo = page.getByRole("button", { name: "Undo", exact: true });
+  await expect(undo).toBeVisible();
   await undo.click();
   await expect(status(page)).toContainText("Signed a clear.");
   const clear = signed.at(-1)!;
