@@ -1426,7 +1426,7 @@ test("a resumed predecessor holds the child at its next recipient", async (t) =>
     false,
   );
   f.control.failWrite = () => false;
-  await f.advance(1_000);
+  await f.run(2_000);
   assert.equal(f.peer("b", child.id).state, "accepted");
 });
 
