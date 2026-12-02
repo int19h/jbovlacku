@@ -1,3 +1,13 @@
+import type {
+  PublicationStatus,
+  STATE_EXPORT_VERSION,
+} from "../../../../packages/core/src/browser.ts";
+export type {
+  AccountControl,
+  AccountControlResponse,
+  AccountKey,
+  PublicationStatus,
+} from "../../../../packages/core/src/browser.ts";
 /** Shared record and API shapes. Field names follow the format and frontend specifications. */
 import type { Interval, Rational } from "../lib/format.ts";
 
@@ -325,20 +335,8 @@ export interface PackageEntryV2 extends PackageEntry {
     dates: Record<string, string>;
   } | null;
 }
-export interface PublicationStatus {
-  event: string;
-  state: "active" | "deprecated" | "conflicted" | "uncertain" | "unavailable";
-  frontier: string[];
-  reasons: string[];
-  controller_candidates: string[];
-  deciding_claim: string | null;
-  witness_contributions: unknown[];
-  authority: "native" | "source-account" | "none" | "uncertain";
-  controller: string | null;
-  claim: string | null;
-  observations: string[];
-}
 export interface WordResponse {
+  status_version: typeof STATE_EXPORT_VERSION;
   snapshot: string;
   view: string;
   calculation: Calculation | null;
@@ -471,16 +469,53 @@ export interface TrustScope {
 export type JudgmentValue = "bless" | "curse" | "clear";
 export type TrustValue = "heed" | "shun" | "clear";
 export const allScope: TrustScope = { kind: "*", word: "*", language: "*" };
+const LOWER_HEX = new Uint8Array(128);
+for (let code = 48; code <= 57; code++) LOWER_HEX[code] = 1;
+for (let code = 97; code <= 102; code++) LOWER_HEX[code] = 1;
+
+function isLowerHex64(value: string, offset: number): boolean {
+  for (let i = offset; i < offset + 64; i += 8) {
+    if (
+      (LOWER_HEX[value.charCodeAt(i)] &
+        LOWER_HEX[value.charCodeAt(i + 1)] &
+        LOWER_HEX[value.charCodeAt(i + 2)] &
+        LOWER_HEX[value.charCodeAt(i + 3)] &
+        LOWER_HEX[value.charCodeAt(i + 4)] &
+        LOWER_HEX[value.charCodeAt(i + 5)] &
+        LOWER_HEX[value.charCodeAt(i + 6)] &
+        LOWER_HEX[value.charCodeAt(i + 7)]) !==
+      1
+    )
+      return false;
+  }
+  return true;
+}
+
 export const eventId = (value: unknown): value is string =>
-  typeof value === "string" && /^jve1:[0-9a-f]{64}$/.test(value);
+  typeof value === "string" &&
+  value.length === 69 &&
+  value.startsWith("jve1:") &&
+  isLowerHex64(value, 5);
 export const wordIdValid = (value: unknown): value is string =>
-  typeof value === "string" && /^jvw1:[0-9a-f]{64}$/.test(value);
+  typeof value === "string" &&
+  value.length === 69 &&
+  value.startsWith("jvw1:") &&
+  isLowerHex64(value, 5);
 export const pairIdValid = (value: unknown): value is string =>
-  typeof value === "string" && /^jvr1:[0-9a-f]{64}$/.test(value);
+  typeof value === "string" &&
+  value.length === 69 &&
+  value.startsWith("jvr1:") &&
+  isLowerHex64(value, 5);
 export const hashId = (value: unknown): value is string =>
-  typeof value === "string" && /^sha256:[0-9a-f]{64}$/.test(value);
+  typeof value === "string" &&
+  value.length === 71 &&
+  value.startsWith("sha256:") &&
+  isLowerHex64(value, 7);
 export const identityId = (value: unknown): value is string =>
-  typeof value === "string" && /^ed25519:[0-9a-f]{64}$/.test(value);
+  typeof value === "string" &&
+  value.length === 72 &&
+  value.startsWith("ed25519:") &&
+  isLowerHex64(value, 8);
 export const languageTag = (value: unknown): value is string =>
   typeof value === "string" &&
   value.length <= 63 &&

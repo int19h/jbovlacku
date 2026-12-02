@@ -16,17 +16,24 @@ import {
   type RafsiInventoryClaim,
 } from "../../../../packages/core/src/browser.ts";
 import type { CachedPackage } from "../data/search.ts";
+import type { LocalStore } from "../data/store.ts";
 import {
+  isV2,
   PackageValidationError,
   savedPackage,
-  savedRow,
-  savedWordId,
+  savedRafsiUnion,
+  requirePackageListShapes,
+  savedRowReader,
+  savedSpellingChecks,
+  savedWordIdBatcher,
 } from "../data/saved-package.ts";
-import type {
-  Compound,
-  Formation,
-  FormationSource,
-  RichText,
+import {
+  languageTag,
+  type Compound,
+  type Formation,
+  type FormationSource,
+  type PackageEntry,
+  type RichText,
 } from "./types.ts";
 import { textToRichText } from "./richtext.ts";
 
@@ -387,37 +394,45 @@ export interface PackageInventory {
 }
 /** The saved packages that the wizard pages can read. */
 export interface SavedPackages {
-  /** Usable packages, best first: version 2 before version 1, then the most entries. */
-  packages: CachedPackage[];
-  /** True when a saved package is unusable. Such a package is left out of `packages`. */
+  /** Packages whose headers passed, sorted by version and then by number of rows. */
+  packages: SavedLanguagePackage[];
+  /** True when a saved package failed its header check. */
   invalid: boolean;
 }
+interface SavedLanguagePackage {
+  language: string;
+  pkg: CachedPackage;
+}
 /**
- * Every saved package, read as on main and checked by `savedPackage`. A
- * package that fails is left out, so it does not hide a usable package of
- * another language. A store that cannot be read counts as no package.
+ * Read each package with its language key. A store that cannot be read
+ * counts as no package.
  */
-export async function savedPackages(store: {
-  list<T>(name: string): Promise<T[]>;
-}): Promise<SavedPackages> {
-  let all: unknown[];
+export async function savedPackages(
+  store: Pick<LocalStore, "listPackages">,
+): Promise<SavedPackages> {
+  let all: [IDBValidKey, unknown][];
   try {
-    all = await store.list<unknown>("packages");
+    all = await store.listPackages();
   } catch {
     return { packages: [], invalid: false };
   }
-  const packages: CachedPackage[] = [];
+  const packages: SavedLanguagePackage[] = [];
   let invalid = false;
-  for (const value of all)
+  for (const [language, value] of all) {
+    if (!languageTag(language)) {
+      invalid = true;
+      continue;
+    }
     try {
       const pkg = savedPackage(value);
-      if (pkg) packages.push(pkg);
+      if (pkg) packages.push({ language, pkg });
     } catch (error) {
       if (!(error instanceof PackageValidationError)) throw error;
       invalid = true;
     }
+  }
   packages.sort(
-    (a, b) =>
+    ({ pkg: a }, { pkg: b }) =>
       (b.version ?? 1) - (a.version ?? 1) ||
       b.entries.length - a.entries.length,
   );
@@ -425,9 +440,9 @@ export async function savedPackages(store: {
 }
 /** The package that the wizard pages use, with its conflict inventory. */
 export interface SavedInventory {
-  pkg: CachedPackage | null;
+  selected: SavedLanguagePackage | null;
   inventory: PackageInventory;
-  /** True when a saved package is unusable. `pkg` is then the best usable one, or null. */
+  /** True when any package failed the header or inventory check. */
   invalid: boolean;
 }
 /**
@@ -436,24 +451,27 @@ export interface SavedInventory {
  */
 export function savedInventory(saved: SavedPackages): SavedInventory {
   let invalid = saved.invalid;
-  for (const pkg of saved.packages)
+  for (const selected of saved.packages)
     try {
-      return { pkg, inventory: inventoryFromPackage(pkg), invalid };
+      return { selected, inventory: inventoryFromPackage(selected), invalid };
     } catch (error) {
       if (!(error instanceof PackageValidationError)) throw error;
       invalid = true;
     }
-  return { pkg: null, inventory: inventoryFromPackage(null), invalid };
+  return { selected: null, inventory: inventoryFromPackage(null), invalid };
 }
 /**
  * The conflict inventory from the local package, which must pass
- * `savedPackage`. Each row is read through `savedRow` and `savedWordId`,
- * so an unusable row raises `PackageValidationError`.
+ * `savedPackage`. All outer and nested list shapes pass
+ * `requirePackageListShapes`, each row passes `savedRowReader`, claims pass
+ * `savedRafsiUnion`, gismu, claim, and incomplete-rafsi rows derive canonical
+ * IDs in core batches through `savedWordIdBatcher`, and remaining rows pass
+ * `savedSpellingChecks`. Any failure raises `PackageValidationError`.
  */
 export function inventoryFromPackage(
-  cached: CachedPackage | null,
+  saved: SavedLanguagePackage | null,
 ): PackageInventory {
-  if (!cached)
+  if (!saved)
     return {
       snapshot: null,
       claims: [],
@@ -462,34 +480,56 @@ export function inventoryFromPackage(
       incompleteWords: [],
       complete: true,
     };
+  const { language, pkg } = saved;
   const claims = new Map<string, RafsiInventoryClaim>();
   const gismu = new Map<string, string>();
   const incomplete = new Map<string, string>();
   let hasClaims = false;
-  for (const row of cached.entries) {
-    const entry = savedRow(row, cached.version);
-    const id = savedWordId({ language: "jbo", spelling: entry.word.spelling });
-    const kind = (entry.classification as { kind?: string } | null)?.kind;
-    if (kind === "gismu") gismu.set(id, entry.word.spelling);
-    if ("rafsi" in entry && Array.isArray(entry.rafsi)) {
-      hasClaims = true;
-      if ((entry as { rafsi_complete?: boolean }).rafsi_complete === false)
-        incomplete.set(id, entry.word.spelling);
-      for (const rafsi of entry.rafsi) {
-        // An empty array slot is no rafsi, as in the worker's checks.
-        if (rafsi === undefined) continue;
-        const pair = rafsiPairId(id, rafsi);
-        claims.set(pair, {
-          rafsi,
-          word: id,
-          spelling: entry.word.spelling,
-          pair,
-        });
-      }
+  requirePackageListShapes(pkg);
+  const readRow = savedRowReader(pkg, language, undefined, true);
+  const countRafsi = savedRafsiUnion();
+  const wordIds = savedWordIdBatcher<{
+    entry: PackageEntry;
+    isGismu: boolean;
+    rafsiList: readonly string[];
+    isIncomplete: boolean;
+  }>(({ entry, isGismu, rafsiList, isIncomplete }, id) => {
+    if (rafsiList.length > 0) countRafsi(id, entry);
+    if (isGismu) gismu.set(id, entry.word.spelling);
+    if (isIncomplete) incomplete.set(id, entry.word.spelling);
+    for (const rafsi of rafsiList) {
+      const pair = rafsiPairId(id, rafsi);
+      claims.set(pair, {
+        rafsi,
+        word: id,
+        spelling: entry.word.spelling,
+        pair,
+      });
+    }
+  });
+  const spellings = savedSpellingChecks();
+  for (const row of pkg.entries) {
+    const entry = readRow(row);
+    const isGismu = entry.classification.kind === "gismu";
+    const isVersion2 = isV2(entry);
+    const rafsiList = isVersion2 ? entry.rafsi : [];
+    const isIncomplete = isVersion2 && entry.rafsi_complete === false;
+    if (isVersion2) hasClaims = true;
+    if (isGismu || rafsiList.length > 0 || isIncomplete) {
+      wordIds.add(entry.word.spelling, {
+        entry,
+        isGismu,
+        rafsiList,
+        isIncomplete,
+      });
+    } else {
+      spellings.add(entry.word.spelling);
     }
   }
+  wordIds.finish();
+  spellings.finish();
   return {
-    snapshot: cached.snapshot,
+    snapshot: pkg.snapshot,
     claims: [...claims.values()],
     gismu: [...gismu.entries()].map(([word, spelling]) => ({ spelling, word })),
     hasClaims,
@@ -503,7 +543,7 @@ export function inventoryFromPackage(
 /** The limits of the downloaded rafsi inventory, shared by builders and Publish. */
 export function inventoryCoverage(inventory: PackageInventory): string {
   if (!inventory.snapshot)
-    return "No local package is downloaded, so conflict coverage is unknown.";
+    return "No usable local package is available. Conflict coverage is unknown.";
   if (!inventory.hasClaims)
     return "The local package carries no rafsi claims, so rafsi conflict coverage is unknown.";
   return `Competing claims come from the local package of snapshot ${inventory.snapshot.slice(7, 19)}…. They cover retained claims in that package only.${

@@ -326,7 +326,23 @@ Keep the proposal journal and external source archive available for retries and 
 The SQL archive records the digest and path of the external dump instead of copying it into the proposal.
 Rights remain unknown in this extraction. Local loading grants no publication authority.
 
-The default state work budget grows linearly with the input (`10,000,000 + 256 * records + 16 * predecessors + selection_ids`, where `predecessors` counts every `previous` ID of every record, present or absent, and `selection_ids` counts each distinct valid import selection referenced by the selected view once), and an explicit traversal limit (`--state-traversal-limit`, `state_traversal_limit`, `JVC_STATE_TRAVERSAL_LIMIT`, or `Limits.traversal`) overrides that default. This is the budget whenever the selection scan completes, also when a later work-budget or range-cap check refuses the evaluation. Two kinds of refused state can report a smaller selection term: if the selection resolver stops early on invalid selections, the state counts only the valid selections that it reached before the stop; and if the event quota or a record arena error refuses the state, the state counts no selection.
+The default work budget is `10,000,000 + 256 * records + 16 * predecessors + selection_ids`.
+The `predecessors` term counts each `previous` ID on each record, whether the named record is present or absent.
+If several records name the same missing record, each reference adds to the allowance.
+The `selection_ids` term counts the IDs in each distinct valid import selection that the selected view names.
+
+The full formula applies when the selection scan completes, even if the work budget or range cap later causes refusal.
+If invalid selections stop the scan early, the allowance includes only the valid selections that the scan reached.
+If the event quota or a record arena error prevents evaluation, the allowance includes no selection IDs.
+An explicit traversal limit overrides the default.
+Use `--state-traversal-limit`, `loaded-view.json` `state_traversal_limit`, `JVC_STATE_TRAVERSAL_LIMIT`, or `Limits.traversal` to set it.
+
+A complete chain of 600,000 merge records fit the default budget in a native release run.
+Each merge named the preceding 64 records of the same issuer once that many records existed.
+Its work grew by 649 units per added merge after startup, with an allowance of 1,280 units per merge.
+Fragmented ancestry, missing IDs, and account, policy, or status work can exhaust the budget, even when total work grows linearly.
+See the [wide predecessor measurement](../crates/jvc-state/VALIDATION.md#wide-predecessor-lists) for the fixture and its memory use.
+
 The traversal flag changes the work limit only.
 The loader sets no event-count limit. An operator can set `--max-admitted-events` and `--max-carrier-records` quotas on the load command. Both quotas are off by default.
 The loader completes admission before the server builds its snapshot, indexes, and search packages.
@@ -354,13 +370,19 @@ The shared raw Wasm artifact still contains host exports. The facade and source 
 No API route exports the private compact records as verification evidence.
 The server reconstructs exact canonical envelope text from each stored header, event ID, and decoded SSHSIG blob.
 Admission requires canonical base64, so this reconstruction preserves every signature variant and snapshot hash.
+The full state export uses state_export_version 2. An attributed publication refers to account_controls if the evaluation has a row for its account. The raw account rows omit copies of that evidence.
+Judgment patches use the same version. A reader requests full state if the patch does not match its parent.
+
 Cold evaluation and checkpoint restore fill the envelope cache from these private fields.
 The first admission after a restart needs no retained envelope reads.
 
 An extraction format or body-validation change requires another projection of existing data.
 Compact extraction version 8 and semantic extraction version 5 also admit the signed float calculation profile.
 They retain the current acute-accent word identity and body rules.
-Evaluation checkpoint version 2 rejects state derived under the earlier profile schema.
+Restore requires the current checkpoint format for the saved state.
+The full checkpoint tag is `jvc-evaluation-checkpoint-v13`. The results checkpoint tag is `jvc-evaluation-results-v14`.
+Both restore paths derive the layout guard from records before they admit an append.
+The evaluator defines the full and results format versions in [incremental.rs](../crates/jvc-state/src/incremental.rs).
 Earlier derived rows require backfill before reuse. Original signed records remain unchanged.
 Missing or older compact records trigger a parse-only backfill from private original bytes.
 Backfill does not repeat signature checks, body hashing, or canonical JSON checks.
@@ -386,7 +408,8 @@ The command requires an existing data directory and coordinator database before 
 The command holds the same exclusive data directory lock as the server and loader.
 A repeat run skips records with the current extraction format version.
 Ordinary startup also fills missing compact rows as evaluation needs them.
-Storage damage is outside this trust model. Restore private records and original objects from a trusted backup after such damage.
+The [trust boundaries](frontend.md#trust-boundaries) cover damage to the server's derived state, including compact rows that the server rebuilds from original bytes.
+Damage to original objects or the receipt journal needs a restore from a trusted backup.
 
 The persistent checkpoint stores evaluated results separately from these private records.
 Checkpoint restoration loads record inputs from the compact store. A core or view change discards results and keeps those records.
@@ -410,8 +433,15 @@ An unavailable restored base also constructs ancestry once.
 The rebuilt evaluation and work budget match full evaluation. Diagnostic statistics omit discarded incremental work.
 An unavailable base reports `base_unavailable`.
 
-Forks share immutable ancestor payloads. After 64 appended records, a rebuild incorporates the new IDs into the ancestor universe.
-The evaluator retains the full logical work charge. Uncertain work at an ancestor-width boundary forces a rebuild.
+Forks share immutable ancestor payloads. A local append charges any copies it makes of shared structures.
+Earlier copy charges stay in the work total until a full rebuild.
+After 64 records have used the fast path, the next eligible record triggers a rebuild and reports `ancestry_rebase`.
+This rebuild incorporates the new IDs into the ancestor layout.
+It reports `layout_split` if the parents leave out any of the issuer history.
+It also reports `layout_split` if the insertion splits a stored range or separates adjacent ranges in a priced union.
+The same guard covers status, carry, register, and account evidence merges.
+The guard is input handling. It takes no units from the work budget or from the append eligibility allowance.
+A rebuild uses the full work budget to decide availability.
 
 Judgment updates can return a patch of at most 1 MiB for the exact parent session.
 The facade applies that patch to immutable result maps. Other changes return the full result.
@@ -1216,9 +1246,35 @@ Resource errors must expose unavailable results instead of fabricated zero score
 
 The state evaluator also has a work budget for history traversal, ancestor sets, and evaluator inner loops.
 The budget counts logical units across layout, dependency setup, closure construction, lifecycle, registers, retention, accounts, certificates, and downstream passes. The charge counts the exact interval layout and evaluator loop iterations - its records, edges, ranges, and loop steps - and no bitset words or pointer sizes, so the same input charges the same total in native and Wasm builds.
-The default budget grows linearly with the input (`10,000,000 + 256 * records + 16 * predecessors + selection_ids`, where `predecessors` counts every `previous` ID of every record, present or absent, and `selection_ids` counts each distinct valid import selection referenced by the selected view once). This is the budget whenever the selection scan completes, also when a later work-budget or range-cap check refuses the evaluation. Two kinds of refused state can report a smaller selection term: if the selection resolver stops early on invalid selections, the state counts only the valid selections that it reached before the stop; and if the event quota or a record arena error refuses the state, the state counts no selection. An explicit `Limits.traversal` value, `loaded-view.json` `state_traversal_limit`, `JVC_STATE_TRAVERSAL_LIMIT`, or the Node loader flag overrides that default.
+The default work budget is `10,000,000 + 256 * records + 16 * predecessors + selection_ids`.
+The `predecessors` term counts each `previous` ID on each record, whether the named record is present or absent.
+If several records name the same missing record, each reference adds to the allowance.
+The `selection_ids` term counts the IDs in each distinct valid import selection that the selected view names.
+
+The full formula applies when the selection scan completes, even if the work budget or range cap later causes refusal.
+If invalid selections stop the scan early, the allowance includes only the valid selections that the scan reached.
+If the event quota or a record arena error prevents evaluation, the allowance includes no selection IDs.
+An explicit traversal limit overrides the default.
+Use `--state-traversal-limit`, `loaded-view.json` `state_traversal_limit`, `JVC_STATE_TRAVERSAL_LIMIT`, or `Limits.traversal` to set it.
 Ancestry range metadata also has a hard cap. A history whose ranges pass the cap fails with `resource_unavailable` at any budget. The cap counts the range storage that the closures the graph keeps would have in a fresh full build of the same records. Those closures are the ones in the ancestry caches and the compromise cutoffs. In that layout, a closure with at most one range is stored inline and counts nothing, and a closure with more ranges counts 16 bytes plus 8 bytes per range. A live state keeps its original layout and holds appended records separately, so one of its closures can hold a different number of ranges than the count assumes. A live append still charges each new closure at its range count in a fresh layout, which is why a live state and a restored state report the same total. Temporary sets do not count: the unions inside one closure computation, `maxima` merges and carry closures. The cap is 64 MiB plus 1,024 bytes per record (`67,108,864 + 1,024 * records`). A record that a session appends raises the cap by its own 1,024 bytes, as a full evaluation of the same records would. No limit or host setting changes the cap. Because the cap grows with the record count, padding a history with plain records lets a larger part whose ranges grow faster than linearly evaluate. Each padding record raises the cap by 1,024 bytes, so the extra room is linear in the input, and the design accepts it. A padding record can raise the counted storage by more than 1,024 bytes when its key sorts between two blocks that existing closures join, because it splits the ranges of those closures. These figures assume that the old key's history and the successor's history are each a single chain without side branches. For other histories the count follows the number of ranges in each closure, under the per-closure rule. For example, take a key whose block comes right before its successor's block, with the transfer last in the old block and the acceptance first in the successor's block. One root record whose key sorts between those two keys then adds 2,112 bytes to a history in which the successor signs its acceptance and 32 more records. For example, two chains of one key whose record IDs alternate evaluate alone up to 1,913 pairs, with 46.5 MiB resident. Next to a 300,000-record plain chain of another key they evaluate up to 5,437 pairs, where the work budget refuses the next pair. That state keeps 689.5 MiB resident, and the plain chain alone keeps 431.4 MiB. The cap is computed in 64-bit arithmetic. On a 32-bit target it stops at 4 GiB minus 1 byte from 4,128,768 records, and a 32-bit build runs out of memory before its count of kept storage reaches that value.
-Super-linear history shapes reach the work budget sooner, while ordinary histories grow linearly and fit the default work budget. The layout keeps the records of each issuer in one block, in dependency order. So a closure usually has one range for each issuer that it reaches. Its kept size does not depend on how many predecessors a record names, on `maxima` calls, or on the numbers of accounts, view revisions and witness groups. Measured per record: a plain chain counts nothing. So does a history in which every record names many earlier records of one chain of its own key, for example the previous 64 records. Branches that a merge combines at each step count 32 bytes for most records in each kept cache: such a record keeps the earlier steps as one range and its own position as a second. For example, 16 devices of one key in lockstep, where each record names all 16 records of the step before, keep about 30 bytes per record with one cache. A chain on a key after that key's transfer counts nothing, because its closures stay in the key's own block. These figures assume that the old key's history and the successor's history are each a single chain without side branches. For other histories the count follows the number of ranges in each closure, under the per-closure rule. A record on the successor key after one accepted transfer reaches two intervals, one per key, in each of two link modes. If the two intervals touch in the fresh layout, they form one range and the record counts nothing. That happens when the old key's block comes right before the successor's block, the transfer is the last record of the old block, and the acceptance is the first record of the successor's block. If a gap separates them, each of the two link modes keeps two ranges, and the record counts 64 bytes. Further transfers follow the same per-closure rule: a closure counts 0 bytes with at most one range and 16 + 8r bytes with r ranges otherwise. So a further transfer that leaves each of the two closures with one range more costs 64 bytes per later record when the closures go from one range to two, and 16 bytes when they already have two or more. The cap stays ahead of these charges at any size while each record's kept closures hold fewer than about 120 ranges together. For example, one actor can have up to about 60 accepted key transfers whose intervals stay separate. With more such transfers, a long enough history refuses. The other records decide whether the cap or the work budget refuses it first. A history whose ranges grow with its record count still refuses. For example, take a chain of 3,500 records in which each record has one child that is never merged, and give each child an ID that sorts right after its parent's ID. Each chain closure then skips every earlier child, and the 7,000 records fill the cap. If all chain IDs sort before all child IDs, and the child IDs sort in the order of their parents, each chain closure keeps one range and counts nothing. Each child closure keeps two ranges, its parent's chain and itself, and counts 32 bytes, so the 7,000 records keep 112,000 bytes and evaluate. If the child of the last chain record sorts first among the children instead, that child follows its parent directly and keeps one range, so the records keep 111,968 bytes.
+
+A complete chain of 600,000 merge records fit the default budget in a native release run.
+Each merge named the preceding 64 records of the same issuer once that many records existed.
+Its work grew by 649 units per added merge after startup, with an allowance of 1,280 units per merge.
+Fragmented ancestry, missing IDs, and account, policy, or status work can exhaust the budget, even when total work grows linearly.
+See the [wide predecessor measurement](../crates/jvc-state/VALIDATION.md#wide-predecessor-lists) for the fixture and its memory use.
+
+In a fresh full layout, each issuer occupies one block.
+Within a complete chain, the layout places each predecessor before the records that name it.
+In that layout, if an issuer has one complete chain and no links to other issuers, each ancestry cache stores one contiguous range per record.
+This holds even if a record names up to 64 earlier records on the chain.
+The cap counts zero bytes for these inline ranges.
+
+A live append can store new record IDs outside the ranges.
+A compromise cutoff with an empty `safe` list has zero ranges.
+The examples below use the fresh full layout to count bytes against the cap.
+
+Branches that a merge combines at each step count 32 bytes for most records in each kept cache: such a record keeps the earlier steps as one range and its own position as a second. For example, 16 devices of one key in lockstep, where each record names all 16 records of the step before, keep about 30 bytes per record with one cache. A chain on a key after that key's transfer counts nothing, because its closures stay in the key's own block. These figures assume that the old key's history and the successor's history are each a single chain without side branches. For other histories the count follows the number of ranges in each closure, under the per-closure rule. A record on the successor key after one accepted transfer reaches two intervals, one per key, in each of two link modes. If the two intervals touch in the fresh layout, they form one range and the record counts nothing. That happens when the old key's block comes right before the successor's block, the transfer is the last record of the old block, and the acceptance is the first record of the successor's block. If a gap separates them, each of the two link modes keeps two ranges, and the record counts 64 bytes. Further transfers follow the same per-closure rule: a closure counts 0 bytes with at most one range and 16 + 8r bytes with r ranges otherwise. So a further transfer that leaves each of the two closures with one range more costs 64 bytes per later record when the closures go from one range to two, and 16 bytes when they already have two or more. The cap stays ahead of these charges at any size while each record's kept closures hold fewer than about 120 ranges together. For example, one actor can have up to about 60 accepted key transfers whose intervals stay separate. With more such transfers, a long enough history refuses. The other records decide whether the cap or the work budget refuses it first. A history whose ranges grow with its record count still refuses. For example, take a chain of 3,500 records in which each record has one child that is never merged, and give each child an ID that sorts right after its parent's ID. Each chain closure then skips every earlier child, and the 7,000 records fill the cap. If all chain IDs sort before all child IDs, and the child IDs sort in the order of their parents, each chain closure keeps one range and counts nothing. Each child closure keeps two ranges, its parent's chain and itself, and counts 32 bytes, so the 7,000 records keep 112,000 bytes and evaluate. If the child of the last chain record sorts first among the children instead, that child follows its parent directly and keeps one range, so the records keep 111,968 bytes.
 `Limits.events` is absent by default and serves as an optional event-count quota when configured.
 [Issue 11](https://github.com/int19h/jbovlacku/issues/11) tracks state evaluation beyond the local corpus.
 Use the [state validation guide](../crates/jvc-state/VALIDATION.md) for its tested corpus and limits.
@@ -1265,6 +1321,16 @@ After that review passes, the change gets at least one independent review before
 
 Each review must name the exact commit or complete working diff under review.
 A later substantive change requires a new review of the affected behavior.
+
+Judge findings against the [trust boundaries](frontend.md#trust-boundaries).
+A finding that needs a malicious home server is not a defect.
+A finding that needs a shape-valid home-server answer with content that its own code cannot produce is not a defect. A crash on a wrong shape is a defect.
+A finding that needs a deliberate edit of a program's own storage is not a defect.
+If a browser with edited storage can crash a server, the finding is a defect.
+If it can change what a server stores or serves for other readers, except through records that pass admission, the finding is a defect.
+A finding about input at one of the entry points that the trust boundaries list remains in scope.
+A race between tabs, workers, or concurrent requests remains in scope.
+Unsafe rendering of record content that other people wrote remains in scope, even when a home server relays it.
 
 Resolve review findings and rerun the relevant tests before handoff.
 Run thorough tests before local acceptance tests.

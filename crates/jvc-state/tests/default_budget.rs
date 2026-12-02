@@ -255,6 +255,117 @@ fn records_with_64_absent_predecessors_fit_the_default_budget() {
     assert_fits_at_any_size("64 absent predecessors", &small, &large);
 }
 
+fn chain_with_64_predecessors(merges: usize) -> Vec<HostVerifiedRecord> {
+    let issuer = identity(2);
+    let ids: Vec<_> = (0..merges).map(|i| id(1_000_000 + i)).collect();
+    let mut records = vec![view(vec![], &[])];
+    records.extend(ids.iter().enumerate().map(|(i, record_id)| {
+        record(
+            record_id,
+            &issuer,
+            ids[i.saturating_sub(64)..i].to_vec(),
+            json!({"kind": "identity.merge"}),
+            None,
+        )
+    }));
+    records
+}
+
+#[test]
+fn present_predecessors_supply_the_steady_state_budget() {
+    let selections = BTreeMap::new();
+    let small = chain_with_64_predecessors(128);
+    let large = chain_with_64_predecessors(256);
+    let small_state = evaluate(&small, &selections, None);
+    let large_state = evaluate(&large, &selections, None);
+    for (records, state) in [(&small, &small_state), (&large, &large_state)] {
+        assert!(
+            state.evaluation().available,
+            "{:?}",
+            state.evaluation().reasons
+        );
+        let merges = records.len() - 1;
+        // The first 64 merges name fewer than 64 predecessors each.
+        let predecessors = 64 * merges - 64 * 65 / 2;
+        let record_budget = 10_000_000 + 256 * records.len();
+        let edge_budget = 16 * predecessors;
+        println!(
+            "{} records, {predecessors} predecessors, {} work, {} budget, {edge_budget} expected edge allowance",
+            records.len(),
+            state.consumed_work(),
+            state.traversal_budget()
+        );
+        assert_eq!(state.traversal_budget(), record_budget + edge_budget);
+    }
+
+    let added = large.len() - small.len();
+    let work = large_state.consumed_work() - small_state.consumed_work();
+    let allowance = large_state.traversal_budget() - small_state.traversal_budget();
+    println!("{added} added records, {work} added work, {allowance} added allowance");
+    assert!(
+        work > 256 * added,
+        "the record allowance alone covers the work"
+    );
+    assert!(
+        work < allowance,
+        "the default allowance falls behind the work"
+    );
+
+    let mut delta = PreparedEvaluationInput::new(EvaluationOptions {
+        selected_view: id(VIEW),
+        import_selections: selections.clone(),
+        overlay: None,
+        limits: Limits::default(),
+    });
+    for record in &large[small.len()..] {
+        delta.add_host_verified_record(record.clone());
+    }
+    let appended = small_state.advance(delta, &[]);
+    assert!(appended.statistics().rebuilt);
+    assert_eq!(
+        appended.statistics().reason.as_deref(),
+        Some("global_action")
+    );
+    assert_eq!(appended.evaluation(), large_state.evaluation());
+    assert_eq!(appended.consumed_work(), large_state.consumed_work());
+    assert_eq!(appended.traversal_budget(), large_state.traversal_budget());
+}
+
+#[test]
+fn present_predecessor_budget_boundary_survives_both_checkpoints() {
+    let records = chain_with_64_predecessors(128);
+    let selections = BTreeMap::new();
+    let default = evaluate(&records, &selections, None);
+    assert!(default.evaluation().available);
+    let work = default.consumed_work();
+    let binding = "present-predecessors";
+    for (limit, available) in [(work - 1, false), (work, true)] {
+        let state = evaluate(&records, &selections, Some(limit));
+        assert_eq!(state.evaluation().available, available, "limit={limit}");
+        assert_eq!(state.traversal_budget(), limit);
+        assert_eq!(state.consumed_work(), limit);
+        if available {
+            assert_eq!(state.evaluation(), default.evaluation());
+        } else {
+            assert!(refused(&state));
+            assert!(state.evaluation().receipts.is_empty());
+        }
+
+        let full = state.checkpoint(binding).unwrap();
+        let results = state.result_checkpoint(binding).unwrap();
+        let full = EvaluatedState::restore_host_checkpoint(&full, binding).unwrap();
+        let results =
+            EvaluatedState::restore_host_result_checkpoint(&results, binding, records.clone())
+                .unwrap();
+        for restored in [full, results] {
+            assert_eq!(restored.evaluation(), state.evaluation());
+            assert_eq!(restored.traversal_budget(), limit);
+            assert_eq!(restored.consumed_work(), limit);
+        }
+        println!("limit={limit}: available={available} in fresh state and both restores");
+    }
+}
+
 /// One account claim that `witnesses` witnesses each observe, and
 /// `imports` imported definitions credited to the account.
 fn account_fixture(
@@ -382,6 +493,73 @@ fn sealed(mut value: Value) -> Vec<u8> {
 }
 
 #[test]
+fn evaluation_options_use_defaults_for_omitted_limits_and_overlay() {
+    let mut value = json!({"selected_view": id(1), "import_selections": {}});
+    let options: EvaluationOptions = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(options.limits, Limits::default());
+    assert_eq!(options.overlay, None);
+
+    value["limits"] = json!({"traversal": 400});
+    let options: EvaluationOptions = serde_json::from_value(value).unwrap();
+    assert_eq!(
+        options.limits,
+        Limits {
+            traversal: Some(400),
+            ..Limits::default()
+        }
+    );
+    assert_eq!(
+        serde_json::from_str::<Limits>("{}").unwrap(),
+        Limits::default()
+    );
+}
+
+#[test]
+fn checkpoint_options_require_fields_that_evaluation_options_default() {
+    let options: EvaluationOptions =
+        serde_json::from_value(json!({"selected_view": id(1), "import_selections": {}})).unwrap();
+    let state = PreparedEvaluationInput::new(options).into_state();
+    for results_only in [false, true] {
+        let saved = if results_only {
+            state.result_checkpoint("required-options").unwrap()
+        } else {
+            state.checkpoint("required-options").unwrap()
+        };
+        let saved: Value = serde_json::from_slice(&saved).unwrap();
+        for (parent, field) in [
+            ("/options", "overlay"),
+            ("/options", "limits"),
+            ("/options/limits", "events"),
+            ("/options/limits", "traversal"),
+            ("/options/limits", "claim_depth"),
+        ] {
+            let mut edited = saved.clone();
+            edited
+                .pointer_mut(parent)
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+            let bytes = sealed(edited);
+            let restored = if results_only {
+                EvaluatedState::restore_host_result_checkpoint(&bytes, "required-options", vec![])
+            } else {
+                EvaluatedState::restore_host_checkpoint(&bytes, "required-options")
+            };
+            let Err(error) = restored else {
+                panic!(
+                    "checkpoint accepted missing {parent}/{field} (results_only={results_only})"
+                );
+            };
+            assert!(
+                error.message.contains(&format!("missing field `{field}`")),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn checkpoints_store_each_account_map_once_and_refuse_a_publication_copy() {
     let (records, selections) = account_fixture(8, 8, 40);
     let state = evaluate(&records, &selections, None);
@@ -438,30 +616,59 @@ fn checkpoints_store_each_account_map_once_and_refuse_a_publication_copy() {
 }
 
 #[test]
-fn the_borrowed_status_export_writes_the_same_json_as_the_owned_status() {
-    // Many observations of one claim by one witness, and many claims
-    // observed by many witnesses.
+fn status_exports_resolve_shared_witness_rows() {
     for (claims, witnesses, imports) in [(1, 1, 30), (40, 1, 30), (8, 8, 30)] {
         let (records, selections) = account_fixture(claims, witnesses, imports);
         let state = evaluate(&records, &selections, None);
-        let e = state.evaluation();
-        let mut observations = 0;
-        for id in e.publications.keys() {
-            let owned = publication_status(e, id).unwrap();
-            observations += owned
-                .witness_contributions
-                .iter()
-                .map(|c| c.observations.len())
-                .sum::<usize>();
-            let borrowed = publication_status_ref(e, id).unwrap();
+        let evaluation = state.evaluation();
+        let account = evaluation.accounts.values().next().unwrap();
+        let control = jvc_state::account_control(evaluation, "", ORIGIN, 41);
+        let control_json = serde_json::to_value(&control).unwrap();
+        assert_eq!(
+            control_json["current_observations"],
+            json!(account.current_observations)
+        );
+        for (id, publication) in &evaluation.publications {
+            let owned = serde_json::to_value(publication_status(evaluation, id).unwrap()).unwrap();
+            let borrowed =
+                serde_json::to_value(publication_status_ref(evaluation, id).unwrap()).unwrap();
+            assert_eq!(owned, borrowed, "{id}");
             assert_eq!(
-                serde_json::to_string(&borrowed).unwrap(),
-                serde_json::to_string(&owned).unwrap(),
-                "{id}"
+                borrowed["account_control"],
+                json!({"origin":ORIGIN,"account":41})
             );
+            assert_eq!(borrowed["account_authority_applied"], true);
+            assert!(borrowed.get("witness_contributions").is_none());
+            assert!(borrowed.get("controller_candidates").is_none());
+            assert!(borrowed.get("observations").is_none());
+            assert_eq!(
+                control.controller_candidates,
+                publication.controller_candidates
+            );
+            assert_eq!(
+                control_json["current_observations"],
+                json!(publication.observations)
+            );
+            for contribution in &control.contributions {
+                assert_eq!(
+                    contribution.claims,
+                    account.contributions[&contribution.witness]
+                );
+                assert_eq!(
+                    contribution.observations,
+                    account.observation_evidence[&contribution.witness]
+                );
+            }
         }
-        assert!(observations > 0, "{claims} claims: no exported observation");
-        assert!(publication_status_ref(e, &id(7)).is_none());
+        assert_eq!(
+            control
+                .contributions
+                .iter()
+                .map(|row| row.observations.len())
+                .sum::<usize>(),
+            claims * witnesses
+        );
+        assert!(publication_status_ref(evaluation, &id(7)).is_none());
     }
 }
 

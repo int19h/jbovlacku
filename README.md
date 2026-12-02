@@ -7,6 +7,7 @@ This repository holds an early local prototype, and it is not ready for public u
 ## What the prototype does
 
 A shared Rust core implements canonical records, SSHSIG signatures, causal state, identity continuity, imported account controls, and exact ranking bounds. It builds both natively and to WebAssembly, so the server, the browser, and the native `jvc` command apply the same format rules.
+The state export stores witness evidence once per account. An attributed publication refers to that evidence if the evaluation has a row for its account. The reference applies only to the snapshot and view of that evaluation.
 
 The Node.js server stores records in local object files and SQLite. It admits signed records, issues receipts, evaluates snapshots, builds search packages, and serves the dictionary API. The `jvc` command reads, writes, validates, and merges dictionary carriers.
 
@@ -17,6 +18,8 @@ The browser app covers reading, contributing, and personal ranking:
 - Local keys with encrypted backups, signed delivery with per-server receipts, and flows that hand a key over to a successor or mark it as compromised.
 - A guided authoring wizard and a full editor with accessible rich-text fields, a lujvo builder, and a gismu generator.
 - A personal view that verifies the snapshot records in a Web Worker and ranks words locally with the reader's private trust choices.
+
+The app checks every saved row before it uses a package for results or names it as a search source. A row with a different definition language, a malformed list, or claims beyond the saved package limits makes the package invalid.
 
 The importer turns pinned Lensisku JSON captures and SQL snapshots into signed proposals and keeps their source evidence. Optional AI assistance suggests types, components, places, glosses, and existing words, and it can run meaning search over embeddings. It is off by default, the server operator controls it, and the browser asks for consent before it sends draft text.
 
