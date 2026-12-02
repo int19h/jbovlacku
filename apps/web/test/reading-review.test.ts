@@ -323,7 +323,10 @@ test("word score details open by keyboard and list every supplied incoming ident
       .querySelector("main")!
       .append(
         scoreDetails(
-          { own: { registers: async () => null }, session: {} } as any,
+          {
+            own: { registers: async () => null, subscribe: () => () => {} },
+            session: {},
+          } as any,
           { id: "test", word: "test", describe: () => "test" },
           { score, unavailable: false } as any,
         ),
