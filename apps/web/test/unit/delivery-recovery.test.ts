@@ -17,6 +17,7 @@ import type { Session } from "../../src/app/session.ts";
 const nav = { onLine: true };
 Object.defineProperties(globalThis, {
   location: { value: { origin: "http://peer.test", host: "peer.test" } },
+  history: { value: { state: null } },
   navigator: { value: nav },
 });
 

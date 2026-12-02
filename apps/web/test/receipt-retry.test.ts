@@ -339,7 +339,7 @@ test("a failed publication receipt save reports a result that still needs saving
   await freeze(page);
   await acceptFirstSignature(page);
   await expect
-    .soft(page.getByRole("status"))
+    .soft(page.locator("#app > [role=status]"))
     .toContainText("still needs to save a delivery result");
   const saved = page.getByRole("region", { name: "Saved publication" });
   await expect(saved).toContainText(
@@ -358,7 +358,7 @@ test("a failed publication receipt save reports a result that still needs saving
   expect(posts.filter((post) => post === first.transport)).toHaveLength(1);
   expect(lookups).toEqual([]);
   await saved.getByRole("button", { name: "Try now" }).click();
-  await expect(page.getByRole("status")).toContainText(
+  await expect(page.locator("#app > [role=status]")).toContainText(
     "still needs to save a delivery result",
   );
   await releaseOutboxAborts(page);
@@ -1936,6 +1936,12 @@ test("a pending acceptance hides the older offline failure in the outbox summary
     failure: "server",
     nextAttempt: future,
   });
+  // The server accepted the bytes earlier, but the browser saved an offline failure.
+  const posted = await page.request.post("/api/v1/events", {
+    headers: { "content-type": "application/json" },
+    data: stale.transport,
+  });
+  expect(posted.status()).toBe(201);
   await page.reload();
   await expect(
     page.getByText(/No connection to the server was reported/),
