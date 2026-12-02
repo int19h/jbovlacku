@@ -1614,3 +1614,209 @@ test("a pending missing-address result does not say that a server answered", asy
   expect(state.explanation).not.toContain("A server answered");
   expect(state.lines.join(" ")).toContain("not configured in this record");
 });
+
+test("Discard waits for an earlier retry to obtain the receipt", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  const result = await page.evaluate(async (path) => {
+    const core = await import(path);
+    await core.initializeCore();
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { DeliveryEngine, storedEnvelopeHash } = await import(
+      String("/src/data/delivery.ts")
+    );
+    const { outboxItem } = await import(String("/src/data/lifecycle.ts"));
+    const store = new LocalStore("ordered-discard");
+    const engine = new DeliveryEngine(store);
+    const signed = core.createEvent(
+      new Uint8Array(32).fill(6),
+      [],
+      "4".repeat(32),
+      { kind: "identity.profile" },
+      { name: "One", bio: [], links: [] },
+    );
+    const row = outboxItem(signed, "group", 0, {
+      self: { origin: location.origin, base: "/api/v1", label: "self" },
+    });
+    row.stopped = true;
+    Object.assign(row.peers.self, {
+      state: "unknown",
+      attempts: 1,
+      nextAttempt: Date.now(),
+    });
+    await store.queueGroup([row]);
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const firstGet = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let gets = 0;
+    const fetch = window.fetch;
+    window.fetch = async (input, init) => {
+      if (!decodeURIComponent(String(input)).includes(row.id))
+        return fetch(input, init);
+      if (++gets === 1) {
+        entered();
+        await gate;
+        return Response.json({}, { status: 503 });
+      }
+      return Response.json({
+        id: row.id,
+        admission: "accepted",
+        interpretation: "effective",
+        body_status: "present",
+        body_hash: signed.envelope.header.content.hash,
+        envelope_hash: storedEnvelopeHash(row.transport),
+        cursor: null,
+        snapshot: null,
+        view: "jve1:" + "a".repeat(64),
+        reasons: [],
+      });
+    };
+    try {
+      const first = engine.tryNow(row.id);
+      await firstGet;
+      const second = engine.tryNow(row.id);
+      const discarded = engine.discard(row.id).then(
+        () => true,
+        () => false,
+      );
+      release();
+      await Promise.all([first, second]);
+      return {
+        discarded: await discarded,
+        gets,
+        id: row.id,
+        heads: await store.get("heads", row.identity),
+        marker: !!(await store.get("keys", "discarded:" + row.id)),
+        state: (await store.get("outbox", row.id))?.peers.self.state,
+      };
+    } finally {
+      window.fetch = fetch;
+    }
+  }, corePath);
+  expect(result).toEqual({
+    discarded: false,
+    gets: 2,
+    id: result.id,
+    heads: [result.id],
+    marker: false,
+    state: "accepted",
+  });
+});
+
+test("a prompt POST rejection stays handled while the page reads storage", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  const result = await page.evaluate(async (path) => {
+    const core = await import(path);
+    await core.initializeCore();
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { DeliveryEngine } = await import(String("/src/data/delivery.ts"));
+    const { outboxItem } = await import(String("/src/data/lifecycle.ts"));
+    const store = new LocalStore("post-rejection");
+    const engine = new DeliveryEngine(store);
+    const row = outboxItem(
+      core.createEvent(
+        new Uint8Array(32).fill(7),
+        [],
+        "3".repeat(32),
+        { kind: "identity.profile" },
+        { name: "Two", bio: [], links: [] },
+      ),
+      "group",
+      0,
+      { self: { origin: location.origin, base: "/api/v1", label: "self" } },
+    );
+    await store.queueGroup([row]);
+    const fetch = window.fetch;
+    let posted = false;
+    const unhandled: string[] = [];
+    const onRejection = (event: PromiseRejectionEvent) => {
+      unhandled.push(String(event.reason));
+      event.preventDefault();
+    };
+    window.addEventListener("unhandledrejection", onRejection);
+    window.fetch = async (input, init) => {
+      if (init?.body !== row.transport) return fetch(input, init);
+      posted = true;
+      throw new TypeError("interrupted");
+    };
+    const list = store.list.bind(store);
+    store.list = async (...args: unknown[]) => {
+      if (posted) await new Promise((resolve) => setTimeout(resolve, 80));
+      return list(...args);
+    };
+    try {
+      await engine.tryNow(row.id);
+      return {
+        unhandled,
+        posted,
+        state: (await store.get("outbox", row.id)).peers.self.state,
+      };
+    } finally {
+      window.removeEventListener("unhandledrejection", onRejection);
+      window.fetch = fetch;
+    }
+  }, corePath);
+  expect(result).toEqual({ unhandled: [], posted: true, state: "unknown" });
+});
+
+test("an older successful handover read retains the newer error notice", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  const notices = await page.evaluate(async () => {
+    const { renderExisting } = await import(String("/src/pages/handover.ts"));
+    let finish!: (rows: unknown[]) => void;
+    let notify!: () => void;
+    let reads = 0;
+    const first = new Promise<unknown[]>((resolve) => {
+      finish = resolve;
+    });
+    const container = document.createElement("div");
+    document.body.append(container);
+    renderExisting(
+      container,
+      {
+        delivery: {
+          items: async () => {
+            reads++;
+            if (reads === 1) return first;
+            if (reads === 2) throw Error("read failed");
+            return [];
+          },
+          subscribe: (fn: () => void) => {
+            notify = fn;
+            return () => {};
+          },
+        },
+      },
+      { old: "old", successor: "new", transfer: "transfer", accept: "accept" },
+    );
+    const shown = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return !!container.querySelector("[data-handover-read-error]");
+    };
+    notify();
+    const failed = await shown();
+    finish([]);
+    const late = await shown();
+    const text = container.innerText;
+    notify();
+    const recovered = await shown();
+    container.remove();
+    return { failed, late, recovered, text };
+  });
+  expect(notices.failed).toBe(true);
+  expect(notices.late).toBe(true);
+  expect(notices.recovered).toBe(false);
+  expect(notices.text).toContain(
+    "Transfer unavailable in this browser, acceptance unavailable in this browser",
+  );
+});

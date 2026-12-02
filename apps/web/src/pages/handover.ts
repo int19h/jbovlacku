@@ -961,7 +961,7 @@ export function handoverStatusLine(
   const accept = summary(state.accept);
   const word = (item: OutboxItem | null, view: ReturnType<typeof summary>) =>
     !item
-      ? "waiting"
+      ? "unavailable in this browser"
       : view?.accepted
         ? "accepted, saving the receipt"
         : view?.stopped
@@ -1002,6 +1002,7 @@ export function renderExisting(
   container.append(box);
   let updateGeneration = 0;
   let shownGeneration = 0;
+  let failedGeneration = 0;
   const update = async () => {
     const mine = ++updateGeneration;
     let state: Awaited<ReturnType<typeof handoverState>>;
@@ -1011,6 +1012,7 @@ export function renderExisting(
       // A failed read keeps the last shown state with a notice. It must not
       // cancel an older successful read that is still to be shown.
       if (box.isConnected && mine > shownGeneration) {
+        failedGeneration = Math.max(failedGeneration, mine);
         box.querySelector("[data-handover-read-error]")?.remove();
         box.prepend(
           el("p", {
@@ -1031,7 +1033,9 @@ export function renderExisting(
     // had focus decides which replacement gets it back.
     const active = document.activeElement;
     const focusKind = active && box.contains(active) ? active.tagName : null;
+    const notice = box.querySelector("[data-handover-read-error]");
     box.replaceChildren();
+    if (notice && mine < failedGeneration) box.append(notice);
     const line = handoverStatusLine(app.delivery, state);
     const statusLine = el("p", {
       class: "small",
@@ -1052,6 +1056,8 @@ export function renderExisting(
         `${name}: ${Object.entries(item.peers)
           .map(([id]) => {
             const view = app.delivery.peerView(item, id);
+            if (view.phase)
+              return `${savedPeer(item, id)?.label ?? id}: ${view.text}`;
             return `${savedPeer(item, id)?.label ?? id} ${
               view.status === "saving-accepted"
                 ? "accepted, receipt not saved yet"

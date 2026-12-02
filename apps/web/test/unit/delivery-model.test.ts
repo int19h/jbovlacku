@@ -17,6 +17,7 @@
 // - Each scenario names the POSTs it permits.
 import { before, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { readFile } from "node:fs/promises";
 import { base64url } from "jose";
 import type {
@@ -141,6 +142,7 @@ function world(
   });
   const start = Date.now();
   const records = new Map(rows.map((row) => [row.id, row]));
+  const original = new Map(rows.map((row) => [row.id, row.transport]));
   const truth = new Map<string, Truth>();
   for (const row of rows)
     for (const peer of Object.keys(row.peers))
@@ -154,12 +156,12 @@ function world(
       });
   const violations: Violation[] = [];
   const log: string[] = [];
-  const pending = new Map<string, string>();
+  const pending = new Map<string, PeerDelivery>();
   const committedMarks = new Set<string>();
   const usedMarks = new Set<string>();
   const deadlines = new Map<string, number>();
-  let stoppedAt = new Map<string, number>();
-  let explicit = 0;
+  const stoppedAt = new Map<string, number>();
+  const overrides = new AsyncLocalStorage<Set<string>>();
   const fault = {
     outcome: (_id: string, _peer: string, _next: PeerDelivery) => false,
     mark: (_id: string, _peer: string) => false,
@@ -173,7 +175,7 @@ function world(
     peer: string,
     kind: Kind,
   ): Response | Promise<Response> => {
-    const row = records.get(id)!;
+    const row = { ...records.get(id)!, transport: original.get(id)! };
     const server = truth.get(key(id, peer))!;
     const scripted = server.script[kind]?.shift();
     if (scripted) return scripted(at());
@@ -224,17 +226,18 @@ function world(
       log.push(label);
       if (pending.has(k))
         violations.push(`${label} while its outcome write is pending`);
-      if (explicit === 0 && (deadlines.get(k) ?? 0) > Date.now())
+      const manual = overrides.getStore()?.has(k);
+      if (!manual && (deadlines.get(k) ?? 0) > Date.now())
         violations.push(`${label} before the server's Retry-After deadline`);
       if (kind === "post") {
         const row = records.get(id)!;
-        assert.equal(options!.body, row.transport);
+        assert.equal(options!.body, original.get(id));
         const mark = row.peers[peer].sendAttempt;
         if (!mark || !committedMarks.has(k + mark) || usedMarks.has(k + mark))
           violations.push(`${label} without its own committed mark`);
         if (mark) usedMarks.add(k + mark);
         const stopped = stoppedAt.get(id);
-        if (stopped !== undefined && explicit === 0)
+        if (stopped !== undefined && !manual)
           violations.push(`${label} after Stop resolved`);
       }
       const delay = truth.get(k)!.hold[kind] ?? 0;
@@ -260,6 +263,7 @@ function world(
       const next = mutate(current);
       if (next === current) return current;
       // Classify the write by the recipient that it changes.
+      const commit: (() => void)[] = [];
       for (const [peer, after] of Object.entries(next.peers)) {
         const before = current.peers[peer];
         if (JSON.stringify(before) === JSON.stringify(after)) continue;
@@ -271,17 +275,27 @@ function world(
           fault.changes() ||
           (isMark ? fault.mark(id, peer) : fault.outcome(id, peer, after));
         if (failed) {
-          if (!isMark && after.attempt) pending.set(k, after.attempt);
+          if (!isMark && after.attempt) pending.set(k, after);
           throw quota();
         }
-        if (isMark) committedMarks.add(k + after.sendAttempt);
-        else if (pending.get(k) === after.attempt) pending.delete(k);
+        commit.push(() => {
+          if (isMark) committedMarks.add(k + after.sendAttempt);
+          else if (pending.get(k)?.attempt === after.attempt) pending.delete(k);
+        });
       }
       if (fault.changes()) throw quota();
       records.set(id, next);
+      if (current.stopped && !next.stopped) stoppedAt.delete(id);
+      for (const apply of commit) apply();
       return next;
     },
     async discardOutbox(id: string) {
+      const row = records.get(id)!;
+      if (
+        !row.stopped ||
+        Object.values(row.peers).every((peer) => peer.state === "accepted")
+      )
+        throw new Error("The saved record cannot be discarded.");
       records.delete(id);
     },
   };
@@ -295,6 +309,8 @@ function world(
   };
   return {
     engine,
+    store,
+    original,
     records,
     truth,
     violations,
@@ -312,29 +328,44 @@ function world(
       });
       if (next.sendAttempt)
         committedMarks.add(key(id, peer) + next.sendAttempt);
-      pending.delete(key(id, peer));
+      const failed = pending.get(key(id, peer));
+      if (
+        next.state === "accepted" ||
+        (failed?.state !== "accepted" &&
+          ((next.sendAttempt !== undefined &&
+            next.sendAttempt !== row.peers[peer].sendAttempt) ||
+            (next.attempt !== undefined &&
+              next.attempt !== row.peers[peer].attempt)))
+      )
+        pending.delete(key(id, peer));
     },
-    async explicitly<T>(run: () => Promise<T>) {
-      explicit++;
+    async explicitly<T>(row: OutboxItem, run: () => Promise<T>) {
+      const allowed = new Set(
+        Object.keys(row.peers).map((peer) => key(row.id, peer)),
+      );
       try {
-        return await run();
+        return await overrides.run(allowed, run);
       } finally {
-        explicit--;
+        allowed.clear();
       }
     },
     async stop(id: string) {
       await engine.stop(id);
       stoppedAt.set(id, at());
     },
-    started(id: string) {
-      stoppedAt.delete(id);
-    },
     /** Liveness: every recipient matches the server's truth. */
     settled() {
       for (const [k, server] of truth) {
         const [id, peer] = k.split("|");
         const state = records.get(id)?.peers[peer]?.state;
-        const expected = server.refuse ? "refused" : "accepted";
+        const expected =
+          server.holds === "full"
+            ? "accepted"
+            : server.holds === "header"
+              ? "missing-body"
+              : server.refuse
+                ? "refused"
+                : "unknown";
         if (state !== expected)
           violations.push(
             `${k} ends ${state}, the server truth is ${expected}`,
@@ -459,7 +490,9 @@ for (const saved of ["refused", "verifying", "unknown"] as const)
         let marks = 1;
         w.fault.mark = () => marks-- > 0;
         if (driver === "Try now")
-          await w.explicitly(() => w.engine.tryNow(row.id).catch(() => {}));
+          await w.explicitly(row, () =>
+            w.engine.tryNow(row.id).catch(() => {}),
+          );
         else w.engine.start();
         // No user action follows. A timed recovery must repair the record.
         await w.advance(600_000);
@@ -516,20 +549,28 @@ for (const [name, script] of Object.entries(malformed))
           nextAttempt: Date.now(),
         },
       });
+      let injected = 0;
       const w = world(t, [row], {
         self: {
           holds: "full",
           variant: true,
-          script: {
-            ...script,
-            receipt: (script.receipt ?? []).map((answer) => answer),
-          },
+          script: Object.fromEntries(
+            Object.entries(script).map(([kind, answers]) => [
+              kind,
+              answers.map((answer) => (now: number) => {
+                injected++;
+                return answer(now);
+              }),
+            ]),
+          ),
         },
       });
       let writes = failSave ? 1 : 0;
       w.fault.outcome = () => writes-- > 0;
       w.engine.start();
       await w.advance(300_000);
+      assert.equal(injected, 1);
+      if (failSave) assert.ok(writes < 1);
       finish(w, `B ${name}`, 0);
     });
 
@@ -564,8 +605,8 @@ for (const order of [
     const w = world(t, [row], { self: { hold: { receipt: 2_000 } } });
     const calls = order.map((command) =>
       command === "stop"
-        ? w.engine.stop(row.id)
-        : w.explicitly(() =>
+        ? w.stop(row.id)
+        : w.explicitly(row, () =>
             (command === "resume"
               ? w.engine.resume(row.id)
               : w.engine.tryNow(row.id)
@@ -574,6 +615,7 @@ for (const order of [
     );
     await w.advance(10_000);
     await Promise.all(calls);
+    assert.deepEqual(w.violations, [], w.log.join(" "));
     const last = order.at(-1);
     assert.equal(
       w.records.get(row.id)!.stopped,
@@ -613,6 +655,7 @@ test("model D: explicit group publish while the browser reports offline, parent 
     async queueGroup(signed: OutboxItem[]) {
       for (const row of signed) {
         outbox.set(row.id, row);
+        w.original.set(row.id, row.transport);
         w.truth.set(key(row.id, "self"), {
           holds: "none",
           refuse: false,
@@ -623,22 +666,11 @@ test("model D: explicit group publish while the browser reports offline, parent 
       }
       heads.set(identity, [signed.at(-1)!.id]);
     },
-    async mergeOutbox(id: string, mutate: (s: OutboxItem) => OutboxItem) {
-      const current = outbox.get(id)!;
-      const next = mutate(current);
-      const peer = next.peers.self;
-      // The parent's acceptance write fails. Everything else works.
-      if (
-        peer.state === "accepted" &&
-        [...outbox.keys()].indexOf(id) === 0 &&
-        current.peers.self.state !== "accepted"
-      )
-        throw quota();
-      outbox.set(id, next);
-      return next;
-    },
+    mergeOutbox: w.store.mergeOutbox,
     async discardOutbox() {},
   };
+  w.fault.outcome = (id, _, next) =>
+    id === [...outbox.keys()][0] && next.state === "accepted";
   const session = {
     store,
     storageAvailable: true,
@@ -689,6 +721,7 @@ test("model D: explicit group publish while the browser reports offline, parent 
   assert.equal(ids.length, 2);
   // The child was already authorized by the explicit call. It gets its turn.
   assert.equal(w.posts(ids[1]), 1, `child posts: ${w.log.join(" ")}`);
+  assert.deepEqual(w.violations, [], w.log.join(" "));
 });
 test("model D: a parent whose record reads fail does not hold a child at a recipient it finished", async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
@@ -826,7 +859,9 @@ test("page facts: a held first lookup is not a send, and an unknown outcome is u
   const row = rowFor(variants[1], ["self"]);
   const w = world(t, [row], { self: { hold: { receipt: 5_000 } } });
   nav.onLine = false;
-  const trying = w.explicitly(() => w.engine.tryNow(row.id).catch(() => {}));
+  const trying = w.explicitly(row, () =>
+    w.engine.tryNow(row.id).catch(() => {}),
+  );
   await w.advance(1_000);
   const held = w.engine.peerView(w.records.get(row.id)!, "self");
   assert.equal(held.status, "sending");
@@ -891,3 +926,353 @@ test("an idle outbox reads group keys in linear time", async (t) => {
   for (const row of proxies) engine.view(row);
   assert.ok(reads <= 8 * count, `${reads} group reads for ${count} records`);
 });
+
+for (const action of ["tryNow", "resume"] as const)
+  test(`command order: ${action} obtains the saved receipt before Discard`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
+    const row = rowFor(variants[1], ["self"], "g", 0, { self: SENT });
+    row.stopped = true;
+    const w = world(t, [row], { self: { holds: "full" } });
+    const trying = w.engine[action](row.id);
+    const stopping = action === "resume" ? w.stop(row.id) : undefined;
+    const discarded = w.engine.discard(row.id).then(
+      () => true,
+      () => false,
+    );
+    await Promise.all([trying, stopping]);
+    assert.equal(await discarded, false);
+    assert.equal(w.records.get(row.id)?.peers.self.state, "accepted");
+    finish(w, action, 0);
+  });
+
+test("a replacement failure during the parent turn holds the child at the same recipient", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
+  const parent = rowFor(profile(5), ["a"]);
+  const child = rowFor(profile(6, [parent.id]), ["a"], "g", 1);
+  const busy = () => json(503, {});
+  const w = world(t, [parent, child], {
+    [key(parent.id, "a")]: { script: { post: [busy, busy] } },
+  });
+  let saves = 0;
+  w.fault.outcome = (id, _, next) =>
+    id === parent.id && next.state === "unknown" && ++saves !== 2;
+  await w.engine.tryNow(parent.id).catch(() => {});
+  await w.engine.tryNow(child.id).catch(() => {});
+  assert.ok(w.pending.has(key(parent.id, "a")));
+  assert.equal(w.posts(child.id), 0, w.log.join(" "));
+});
+
+test("child retry gives no override to a different parent recipient", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
+  const parent = rowFor(profile(4), ["a", "b"], "g", 0, {
+    a: { state: "accepted", nextAttempt: null },
+    b: { ...SENT, nextAttempt: Date.now() + 600_000 },
+  });
+  const child = rowFor(profile(5, [parent.id]), ["a"], "g", 1);
+  const w = world(t, [parent, child], {});
+  await w.engine.tryNow(child.id);
+  assert.equal(
+    w.log.filter((line) => line.includes(":b:")).length,
+    0,
+    w.log.join(" "),
+  );
+  assert.equal(w.posts(child.id, "a"), 1);
+});
+
+for (const phase of ["receipt", "post", "envelope", "open", "offline"] as const)
+  test(`unfinished ${phase} response keeps its deadline`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
+    const row = rowFor(
+      variants[1],
+      ["self"],
+      "g",
+      0,
+      phase === "post"
+        ? {}
+        : { self: phase === "open" || phase === "envelope" ? VERIFYING : SENT },
+    );
+    const headers = { "Retry-After": "120" };
+    const answer = () => {
+      if (phase === "offline") {
+        nav.onLine = false;
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new TypeError("interrupted"));
+            },
+          }),
+          { headers },
+        );
+      }
+      if (phase === "envelope") return new Response("{", { headers });
+      return json(
+        phase === "post" ? 201 : 200,
+        receiptFor(
+          row,
+          phase === "open"
+            ? { body_hash: null }
+            : { body_status: "missing", body_hash: null },
+        ),
+        headers,
+      );
+    };
+    const kind = phase === "offline" || phase === "open" ? "receipt" : phase;
+    const w = world(t, [row], {
+      self: {
+        holds: "full",
+        variant: phase === "envelope",
+        script: { [kind]: [answer] },
+      },
+    });
+    await w.engine.tick();
+    nav.onLine = true;
+    await w.engine.tick();
+    await w.advance(121_000);
+    finish(w, phase, phase === "post" ? 1 : 0);
+  });
+
+for (const field of ["admission", "interpretation", "body_status"] as const)
+  for (const kind of ["receipt", "post"] as const)
+    test(`a ${kind} with an array for ${field} supplies no acceptance`, async (t) => {
+      t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
+      const row = rowFor(
+        variants[1],
+        ["self"],
+        "g",
+        0,
+        kind === "receipt" ? { self: VERIFYING } : {},
+      );
+      const receipt = receiptFor(row);
+      const w = world(t, [row], {
+        self: {
+          script: {
+            [kind]: [
+              () => json(200, { ...receipt, [field]: [receipt[field]] }),
+            ],
+          },
+        },
+      });
+      await w.engine.tick();
+      const saved = w.records.get(row.id)!.peers.self;
+      assert.equal(saved.state, "unknown");
+      if (kind === "receipt") assert.equal(saved.verifyReceipt, true);
+      assert.match(saved.error ?? "", /invalid receipt/);
+      assert.ok(saved.nextAttempt! > Date.now());
+    });
+
+for (const action of ["stop", "resume", "discard"] as const)
+  test(`a throwing subscriber cannot reverse ${action}`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
+    const row = rowFor(variants[1], ["self"]);
+    row.stopped = action !== "stop";
+    const w = world(t, [row], {});
+    w.engine.subscribe(() => {
+      throw Error("draw failed");
+    });
+    await w.engine[action](row.id);
+    if (action === "discard") assert.equal(w.records.has(row.id), false);
+    else if (action === "resume") finish(w, action, 1);
+    else assert.equal(w.records.get(row.id)?.stopped, true);
+  });
+
+test("a receipt check shows the saved unknown outcome", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
+  const row = rowFor(variants[1], ["self"], "g", 0, { self: SENT });
+  const w = world(t, [row], {
+    self: { holds: "full", hold: { receipt: 5000 } },
+  });
+  const trying = w.engine.tryNow(row.id);
+  await flush();
+  const view = w.engine.view(row);
+  await w.advance(5000);
+  await trying;
+  assert.equal(view.unconfirmed, true);
+  assert.match(view.peers.self.text, /Checking/);
+});
+
+test("the terminal oracle rejects accepted rows when the server lacks the full record", (t) => {
+  for (const holds of ["none", "header", "full"] as const) {
+    const row = rowFor(variants[1], ["self"], "g", 0, {
+      self: { state: "accepted" },
+    });
+    const w = world(t, [row], { self: { holds } });
+    w.settled();
+    assert.equal(w.violations.length, holds === "full" ? 0 : 1, holds);
+  }
+});
+
+test("a two-digit HTTP year uses the time when the headers arrived", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date", "setTimeout"],
+    now: Date.UTC(2026, 10, 26),
+  });
+  const row = rowFor(variants[1], ["self"]);
+  const w = world(t, [row], {
+    self: {
+      script: {
+        post: [
+          () =>
+            json(
+              503,
+              {},
+              { "Retry-After": "Thursday, 01-Jan-60 00:00:00 GMT" },
+            ),
+        ],
+      },
+    },
+  });
+  await w.engine.tick();
+  assert.equal(
+    w.records.get(row.id)?.peers.self.nextAttempt,
+    Date.UTC(2060, 0, 1),
+  );
+});
+
+test("a manual override does not excuse automatic requests for another record", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
+  const manual = rowFor(profile(7), ["a"], "one");
+  const automatic = rowFor(profile(8), ["a"], "two");
+  const w = world(t, [manual, automatic], {
+    [key(automatic.id, "a")]: {
+      script: { post: [() => json(503, {}, { "retry-after": "120" })] },
+    },
+  });
+  await w.engine.deliver(automatic.id, false);
+  await w.stop(automatic.id);
+  await w.explicitly(manual, async () => {
+    // Feed the observer a forbidden request while the other command is active.
+    await fetch("http://a.test/api/v1/events", {
+      method: "POST",
+      body: automatic.transport,
+    });
+  });
+  assert.ok(
+    w.violations.some((message) =>
+      message.includes("before the server's Retry-After"),
+    ),
+  );
+  assert.ok(
+    w.violations.some((message) => message.includes("after Stop resolved")),
+  );
+});
+
+test("a replacement mark cannot supersede an unsaved acceptance", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
+  const row = rowFor(profile(9), ["a"]);
+  const w = world(t, [row], {});
+  w.fault.outcome = () => true;
+  await w.engine.tryNow(row.id).catch(() => {});
+  w.install(row.id, "a", { ...SENT, sendAttempt: "replacement" });
+  assert.equal(w.pending.get(key(row.id, "a"))?.state, "accepted");
+  w.fault.outcome = () => false;
+  await w.advance(2000);
+  finish(w, "pending acceptance", 1);
+});
+
+test("an aborted transaction grants no send mark to an earlier sibling", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
+  const row = rowFor(profile(10), ["a", "b"]);
+  const w = world(t, [row], {});
+  w.fault.mark = (_, peer) => peer === "b";
+  await assert.rejects(
+    w.store.mergeOutbox(row.id, (current) => ({
+      ...current,
+      peers: Object.fromEntries(
+        Object.entries(current.peers).map(([id, peer]) => [
+          id,
+          { ...peer, sendAttempt: "aborted" },
+        ]),
+      ),
+    })),
+  );
+  assert.equal(w.records.get(row.id)?.peers.a.sendAttempt, undefined);
+  // Put the aborted token on the wire without granting it in the model.
+  w.records.set(row.id, {
+    ...row,
+    peers: { ...row.peers, a: { ...row.peers.a, sendAttempt: "aborted" } },
+  });
+  await fetch("http://a.test/api/v1/events", {
+    method: "POST",
+    body: row.transport,
+  });
+  assert.ok(
+    w.violations.some((message) =>
+      message.includes("without its own committed mark"),
+    ),
+  );
+});
+
+for (const open of [false, true])
+  test(`interrupted envelope after headers while offline, prior verification ${open}`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
+    const row = rowFor(variants[1], ["a"], "g", 0, {
+      a: open ? VERIFYING : SENT,
+    });
+    const w = world(t, [row], {
+      a: {
+        holds: "full",
+        variant: true,
+        script: {
+          envelope: [
+            () => {
+              nav.onLine = false;
+              return new Response(
+                new ReadableStream({
+                  start(controller) {
+                    controller.error(new TypeError("interrupted"));
+                  },
+                }),
+                { headers: { "Retry-After": "120" } },
+              );
+            },
+          ],
+        },
+      },
+    });
+    await w.engine.tick();
+    assert.equal(w.records.get(row.id)?.peers.a.verifyReceipt, true);
+    nav.onLine = true;
+    await w.engine.tick();
+    await w.advance(121000);
+    finish(w, "offline envelope", 0);
+  });
+
+test("a receipt deadline also holds the following automatic envelope read", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10000 });
+  const row = rowFor(variants[1], ["a"], "g", 0, { a: VERIFYING });
+  const w = world(t, [row], {
+    a: {
+      holds: "full",
+      variant: true,
+      script: {
+        receipt: [
+          () =>
+            json(200, receiptFor(row, { envelope_hash: variantHash }), {
+              "Retry-After": "120",
+            }),
+        ],
+      },
+    },
+  });
+  await w.engine.tick();
+  await w.advance(121000);
+  finish(w, "delayed envelope", 0);
+});
+
+for (const field of ["view", "body_hash", "envelope_hash"] as const)
+  test(`a malformed ${field} cannot prove a refusal`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
+    const row = rowFor(variants[1], ["a"], "g", 0, { a: VERIFYING });
+    const receipt = {
+      ...receiptFor(row, { admission: "refused" }),
+      [field]: "malformed",
+    };
+    const w = world(t, [row], {
+      a: { script: { receipt: [() => json(200, receipt)] } },
+    });
+    await w.engine.tick();
+    const saved = w.records.get(row.id)!.peers.a;
+    assert.equal(saved.state, "unknown");
+    assert.equal(saved.verifyReceipt, true);
+    assert.ok(saved.nextAttempt! > Date.now());
+  });

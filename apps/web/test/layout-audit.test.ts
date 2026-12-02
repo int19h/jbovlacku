@@ -1593,7 +1593,7 @@ for (const viewport of [
         page.getByRole("region", { name: "Acceptance recovery", exact: true }),
       ).toContainText("authenticated acceptance");
       await check("handover-authenticated-acceptance");
-      // A saved status with no outbox rows represents an unfinished local retry.
+      // A saved handover with no outbox rows cannot show either delivery outcome.
       await page.evaluate(
         (record) =>
           new Promise<void>((resolve, reject) => {
@@ -1620,7 +1620,9 @@ for (const viewport of [
       await open(page, "/identity/transfer");
       await expect(
         page.getByRole("region", { name: "Handover status", exact: true }),
-      ).toContainText("waiting to upload");
+      ).toContainText(
+        "Transfer unavailable in this browser, acceptance unavailable in this browser",
+      );
       await expect(
         page
           .locator("main")

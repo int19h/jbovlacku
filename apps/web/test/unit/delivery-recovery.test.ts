@@ -150,6 +150,10 @@ function harness(
     failRead: (): boolean => false,
     failList: (): boolean => false,
     beforeMerge: async (_id: string): Promise<void> => {},
+    observeMerge: (
+      _next: OutboxItem,
+      _mutate: (s: OutboxItem) => OutboxItem,
+    ): void => {},
   };
   let engine!: InstanceType<typeof DeliveryEngine>;
   t.mock.method(
@@ -201,6 +205,7 @@ function harness(
       const current = records.get(id);
       if (!current) return undefined;
       const next = mutate(current);
+      control.observeMerge(next, mutate);
       const failed = control.failWrite(id, next);
       writes.push({ id, next, failed });
       for (const [peer, after] of Object.entries(next.peers)) {
@@ -255,6 +260,7 @@ function harness(
       records.clear();
     },
     reopen() {
+      failedOutcomes.clear();
       engine = new DeliveryEngine(store as unknown as LocalStore);
       return engine;
     },
@@ -499,6 +505,12 @@ for (const kind of outcomes)
   for (const failures of [1, 3, Infinity])
     test(`paired trace: ${kind} with ${failures === Infinity ? "persistent" : failures} failed outcome writes`, async (t) => {
       const control = harness(t);
+      const originalTokens = {
+        attempt: "previous result",
+        sendAttempt: "previous mark",
+        sendStarted: 1,
+      };
+      Object.assign(control.item.peers.self, originalTokens);
       control.control.respond = answer(control, kind);
       await control.engine.tick();
       const expected = durable(control.peer());
@@ -506,7 +518,40 @@ for (const kind of outcomes)
       t.mock.timers.reset();
 
       const f = harness(t);
+      Object.assign(f.item.peers.self, originalTokens);
       f.control.respond = answer(f, kind);
+      let firstAttempt: string | undefined;
+      const comparisons: boolean[] = [];
+      f.control.observeMerge = (next, mutate) => {
+        const outcome = next.peers.self;
+        if (outcome.sendAttempt || !outcome.attempt) return;
+        firstAttempt ??= outcome.attempt;
+        if (firstAttempt !== outcome.attempt) return;
+        // Exercise the real transaction callback against both original tokens,
+        // each token changed alone, and this attempt's own mark.
+        for (const [attempt, sendAttempt] of [
+          [originalTokens.attempt, originalTokens.sendAttempt],
+          ["another result", originalTokens.sendAttempt],
+          [originalTokens.attempt, "another mark"],
+          ["another result", outcome.attempt],
+        ]) {
+          const probe = {
+            ...f.item,
+            peers: { self: { ...f.item.peers.self, attempt, sendAttempt } },
+          };
+          const merged = mutate(probe).peers.self;
+          const applies =
+            outcome.state === "accepted" ||
+            sendAttempt === outcome.attempt ||
+            (attempt === originalTokens.attempt &&
+              sendAttempt === originalTokens.sendAttempt);
+          comparisons.push(
+            merged.attempt === (applies ? outcome.attempt : attempt) &&
+              merged.sendAttempt ===
+                (applies ? outcome.sendAttempt : sendAttempt),
+          );
+        }
+      };
       let left = failures;
       let failedAttempt: string | undefined;
       f.control.failWrite = (_id, next) => {
@@ -536,6 +581,10 @@ for (const kind of outcomes)
           !write.failed && write.next.peers.self.attempt === failedAttempt,
       );
       assert.ok(replay, "the original write committed");
+      assert.ok(
+        comparisons.length >= 8 && comparisons.every(Boolean),
+        "both original tokens on every local replay",
+      );
       assert.deepEqual(durable(replay.next.peers.self), expected);
       assert.deepEqual(f.violations, []);
       assert.equal(f.row().transport, f.item.transport);
@@ -742,6 +791,16 @@ for (const kind of [...outcomes, "missing address"] as const)
         assert.equal(engine.hasPendingWrite(f.item.id), false);
         if (kind !== "missing address")
           assert.ok(f.peer().sendAttempt, "the saved mark survives a reload");
+        const before = f.requests.length;
+        f.control.respond = () => Response.json(receiptFor(f.item));
+        await engine.tick();
+        assert.deepEqual(
+          f.requests.slice(before).map((request) => request.kind),
+          kind === "missing address" ? [] : ["receipt"],
+        );
+        if (kind !== "missing address")
+          assert.equal(f.peer().state, "accepted");
+        else assert.equal(f.peer().failure, "unresolved");
       }
       assert.deepEqual(f.violations, []);
       assert.equal(

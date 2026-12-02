@@ -128,6 +128,7 @@ export async function readBounded(
 export interface RequestOptions extends RequestInit {
   peer?: Peer;
   timeoutMs?: number;
+  onRetryAfter?: (deadline: number) => void;
 }
 /**
  * The absolute Retry-After deadline. Seconds count from `received`, the time
@@ -157,7 +158,17 @@ export function retryDeadline(
     new RegExp(`^${day} ${month} [ \\d]\\d ${time} \\d{4}$`),
   ];
   if (!forms.some((form) => form.test(text))) return null;
-  const at = Date.parse(text.endsWith("GMT") ? text : `${text} GMT`);
+  let date = text;
+  if (forms[1].test(text)) {
+    const year = Number(text.match(/-(\d{2}) /)![1]);
+    const limit = new Date(received);
+    limit.setUTCFullYear(limit.getUTCFullYear() + 50);
+    let full = limit.getUTCFullYear() - (limit.getUTCFullYear() % 100) + year;
+    const expanded = (value: number) => text.replace(/-(\d{2}) /, `-${value} `);
+    if (Date.parse(expanded(full)) > limit.getTime()) full -= 100;
+    date = expanded(full);
+  }
+  const at = Date.parse(date.endsWith("GMT") ? date : `${date} GMT`);
   return Number.isSafeInteger(at) ? Math.max(at, received) : null;
 }
 /** Adds the server's deadline to an error from a response that had one. */
@@ -184,6 +195,7 @@ async function objectBytesWithDeadline(
   limit: number,
   options: RequestOptions = {},
 ): Promise<{ bytes: Uint8Array; retryAt: number | null }> {
+  const { onRetryAfter, ...fetchOptions } = options;
   const peer = options.peer ?? selfPeer;
   const signals = [AbortSignal.timeout(options.timeoutMs ?? 20000)];
   if (options.signal) signals.push(options.signal);
@@ -192,7 +204,7 @@ async function objectBytesWithDeadline(
   try {
     signal.throwIfAborted();
     response = await fetch(`${peer.base}${path}`, {
-      ...options,
+      ...fetchOptions,
       credentials: "omit",
       signal,
     });
@@ -210,6 +222,7 @@ async function objectBytesWithDeadline(
   // keeps it.
   const received = Date.now();
   const retryAt = retryDeadline(response.headers.get("retry-after"), received);
+  if (retryAt !== null) onRetryAfter?.(retryAt);
   let bytes: Uint8Array;
   try {
     bytes = await readBounded(response, limit, signal);
@@ -412,21 +425,29 @@ export function validateReceipt(value: unknown): Receipt {
   if (
     !isObject(value) ||
     !eventId(value.id) ||
-    !["accepted", "duplicate", "refused"].includes(String(value.admission)) ||
+    typeof value.admission !== "string" ||
+    !["accepted", "duplicate", "refused"].includes(value.admission) ||
+    typeof value.interpretation !== "string" ||
     !["effective", "pending", "suspended", "inert", "unavailable"].includes(
-      String(value.interpretation),
+      value.interpretation,
     ) ||
+    typeof value.body_status !== "string" ||
     !["none", "present", "missing", "withheld", "invalid"].includes(
-      String(value.body_status),
+      value.body_status,
     ) ||
     !Array.isArray(value.reasons) ||
     value.reasons.some((reason) => typeof reason !== "string") ||
     !(value.cursor === null || typeof value.cursor === "string") ||
     !(value.snapshot === null || hashId(value.snapshot)) ||
-    typeof value.view !== "string"
+    !eventId(value.view) ||
+    !(value.body_hash === null || hashId(value.body_hash))
   )
     throw new Error(
       "The server returned an invalid receipt. Delivery remains unknown.",
+    );
+  if (!(value.envelope_hash === null || hashId(value.envelope_hash)))
+    throw new Error(
+      "The receipt does not name the stored envelope. Delivery remains unknown.",
     );
   return value as unknown as Receipt;
 }

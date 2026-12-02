@@ -354,6 +354,7 @@ const LOCAL_RETRY_MAX = 15000;
  * merge. Only the local retry time and the failure count change.
  */
 type PendingWrite = {
+  readonly revision: number;
   readonly outcome: Readonly<PeerDelivery>;
   readonly seen: Readonly<PeerDelivery>;
   readonly attempt: string;
@@ -407,6 +408,7 @@ export type PeerStatus =
 /** The next operation for one recipient, and when it runs. */
 export type NextOperation = { kind: "save" | "receipt" | "send"; at: number };
 export type PeerView = {
+  phase?: AttemptPhase;
   status: PeerStatus;
   text: string;
   next: NextOperation | null;
@@ -443,6 +445,8 @@ export class DeliveryEngine {
   private peerWaits = new Map<string, Map<string, number>>();
   /** Records whose last failure came from a recipient, not from the record. */
   private recipientFailed = new Set<string>();
+  private pendingRevision = 0;
+  private readRevision = new WeakMap<PeerDelivery, number>();
   private pendingWrites = new Map<string, Map<string, PendingWrite>>();
   /** Recipients with an attempt running in this tab, and its phase. */
   private activePeers = new Map<string, Map<string, AttemptPhase>>();
@@ -500,7 +504,6 @@ export class DeliveryEngine {
     } catch (error) {
       readFailure = { error };
     }
-    let listenerFailure: { error: unknown } | undefined;
     for (const listener of this.listeners) {
       try {
         const onReadError = this.readErrors.get(listener);
@@ -509,15 +512,16 @@ export class DeliveryEngine {
             ? onReadError(readFailure.error)
             : listener(items);
         void Promise.resolve(result).catch(() => {});
-      } catch (error) {
-        listenerFailure ??= { error };
+      } catch {
+        // A page failure cannot undo a saved change or skip another page.
       }
     }
-    if (listenerFailure) throw listenerFailure.error;
   }
   /** Reads every record from storage. Other tabs can write at any time, so nothing is cached. */
   async items(): Promise<OutboxItem[]> {
+    const revision = this.pendingRevision;
     const items = await this.store.list<OutboxItem>("outbox");
+    for (const item of items) this.recordRead(item, revision);
     return items.sort(
       (a, b) =>
         a.signedAt - b.signedAt ||
@@ -778,9 +782,16 @@ export class DeliveryEngine {
       (item) => item.stopped && !isFinished(item),
     );
   }
+  private recordRead(item: OutboxItem, revision: number) {
+    for (const peer of Object.values(item.peers))
+      this.readRevision.set(peer, revision);
+  }
   /** Reads one record from storage, bypassing the cache. */
   private async fresh(id: string): Promise<OutboxItem | undefined> {
-    return this.store.get<OutboxItem>("outbox", id);
+    const revision = this.pendingRevision;
+    const item = await this.store.get<OutboxItem>("outbox", id);
+    if (item) this.recordRead(item, revision);
+    return item;
   }
   /** Drops the cached list after an external write and tells listeners. */
   async invalidate() {
@@ -812,6 +823,9 @@ export class DeliveryEngine {
     if (!write || !stored) return write;
     if (stored.state === "accepted") return undefined;
     if (write.outcome.state === "accepted") return write;
+    // An older snapshot cannot prove that a later pending outcome was superseded.
+    if ((this.readRevision.get(stored) ?? Infinity) < write.revision)
+      return write;
     return stored.sendAttempt === write.attempt ||
       unchangedSince(stored, write.seen)
       ? write
@@ -937,17 +951,28 @@ export class DeliveryEngine {
       };
     }
     const phase = this.activePeers.get(item.id)?.get(peerId);
-    if (phase)
+    if (phase) {
+      const status = peer.verifyReceipt
+        ? "verifying"
+        : peer.state === "queued" && peer.sendStarted !== undefined
+          ? "unconfirmed"
+          : peer.state;
+      const operation =
+        phase === "post"
+          ? "A send started. Its outcome is not confirmed yet."
+          : phase === "lookup"
+            ? "Checking whether the server already has this record."
+            : "Delivery is in progress.";
       return {
-        status: "sending",
+        phase,
+        status: status === "queued" ? "sending" : status,
         text:
-          phase === "post"
-            ? "A send started. Its outcome is not confirmed yet."
-            : phase === "lookup"
-              ? "Checking whether the server already has this record."
-              : "Delivery is in progress.",
+          status === "queued"
+            ? operation
+            : `${describePeer(peer)} ${operation}`,
         next: null,
       };
+    }
     let network: NextOperation | null = null;
     if (!stopped && !this.isDelivering(item.id)) {
       const due = Math.max(
@@ -1206,12 +1231,13 @@ export class DeliveryEngine {
   async deliver(
     id: string,
     explicit: boolean,
+    recipients?: ReadonlySet<string>,
   ): Promise<OutboxItem | undefined> {
     // A second caller waits for the attempt in progress instead of racing it.
     const running = this.inFlight.get(id);
     if (running) return running;
     this.recordRetryAt.delete(id);
-    const work = this.deliverNow(id, explicit)
+    const work = this.deliverNow(id, explicit, recipients)
       .catch((error) => {
         this.scheduleGeneration++;
         // A recipient failure already has its own wait or pending write.
@@ -1231,14 +1257,16 @@ export class DeliveryEngine {
   private async deliverNow(
     id: string,
     explicit: boolean,
+    recipients?: ReadonlySet<string>,
   ): Promise<OutboxItem | undefined> {
-    let item = await this.fresh(id);
+    const item = await this.fresh(id);
     if (!item) return undefined;
     let storageFailure: { error: unknown } | undefined;
     // Local writes for this record go first. An explicit action retries
     // each one once, without waiting for its local retry time.
     for (const [peerId, write] of [...(this.pendingWrites.get(id) ?? [])])
       if (
+        (!recipients || recipients.has(peerId)) &&
         (explicit || write.retryAt <= Date.now()) &&
         !(await this.commitWrite(id, peerId))
       )
@@ -1248,11 +1276,25 @@ export class DeliveryEngine {
     // reports offline. A network failure decides the outcome below.
     // Earlier records of the same group go first so dependencies arrive in order.
     const earlier = this.earlierIn(this.groupsOf(await this.items()), item);
-    for (const dependency of earlier)
-      await this.deliver(dependency.id, explicit).catch(() => {});
-    item = (await this.fresh(id)) ?? item;
-    const now = Date.now();
-    for (const peerId of Object.keys(item.peers)) {
+    const selected = Object.keys(item.peers).filter(
+      (peerId) =>
+        (!recipients || recipients.has(peerId)) &&
+        item.peers[peerId].state !== "accepted",
+    );
+    for (const dependency of earlier) {
+      const shared = selected.filter(
+        (peerId) =>
+          dependency.peers[peerId] &&
+          dependency.peers[peerId].state !== "accepted",
+      );
+      if (shared.length) {
+        await this.commands.get(dependency.id);
+        await this.deliver(dependency.id, explicit, new Set(shared)).catch(
+          () => {},
+        );
+      }
+    }
+    for (const peerId of selected) {
       const current = await this.fresh(id);
       if (!current) return undefined;
       const peer = current.peers[peerId];
@@ -1263,7 +1305,11 @@ export class DeliveryEngine {
         if (explicit) storageFailure ??= { error: pending.lastError };
         continue;
       }
-      if (this.holdUntil(earlier, peerId, now) > now) continue;
+      const parents = earlier.length
+        ? this.earlierIn(this.groupsOf(await this.items()), item)
+        : [];
+      const now = Date.now();
+      if (this.holdUntil(parents, peerId, now) > now) continue;
       if (
         !explicit &&
         (current.stopped || this.networkDue(id, peerId, peer) > now)
@@ -1346,6 +1392,7 @@ export class DeliveryEngine {
       let writes = this.pendingWrites.get(id);
       if (!writes) this.pendingWrites.set(id, (writes = new Map()));
       writes.set(peerId, {
+        revision: ++this.pendingRevision,
         outcome: Object.freeze({ ...outcome }),
         seen: Object.freeze({ ...seen }),
         attempt,
@@ -1438,22 +1485,16 @@ export class DeliveryEngine {
     await this.notify().catch(() => {});
     if (failure) throw failure.error;
   }
-  /**
-   * Runs record commands in the order called, one queue per record. A
-   * command lets the next one start once it reached its own decision: Try
-   * now at once, Resume after its stored change, Stop and Discard when they
-   * end. Try now, Resume and Discard first wait for the attempt in progress.
-   */
+  /** A command retains its turn until it finishes or registers its explicit attempt. */
   private command<T>(
     id: string,
     run: (release: () => void) => Promise<T>,
   ): Promise<T> {
     const before = this.commands.get(id) ?? Promise.resolve();
     let release!: () => void;
-    const released = new Promise<void>((resolve) => {
+    const decision = new Promise<void>((resolve) => {
       release = resolve;
     });
-    // Automatic work for the record waits while a command is queued or runs.
     this.busy.set(id, (this.busy.get(id) ?? 0) + 1);
     const next = before
       .then(() => run(release))
@@ -1461,15 +1502,9 @@ export class DeliveryEngine {
         const left = (this.busy.get(id) ?? 1) - 1;
         if (left) this.busy.set(id, left);
         else this.busy.delete(id);
+        release();
       });
-    // The chain itself never rejects. The caller gets the command's result.
-    const tracked: Promise<void> = Promise.race([
-      released,
-      next.then(
-        () => {},
-        () => {},
-      ),
-    ]).then(() => {
+    const tracked = decision.then(() => {
       if (this.commands.get(id) === tracked) this.commands.delete(id);
     });
     this.commands.set(id, tracked);
@@ -1506,6 +1541,21 @@ export class DeliveryEngine {
         attempt: attemptId,
       });
     const attempts = peer.attempts + 1;
+    let deadline: number | null = null;
+    const request = {
+      peer: target,
+      onRetryAfter(at: number) {
+        deadline = Math.max(deadline ?? 0, at);
+      },
+    };
+    const offlineRead = (): AttemptResult =>
+      deadline === null
+        ? { kind: "none" }
+        : done({
+            ...peer,
+            attempt: attemptId,
+            nextAttempt: Math.max(peer.nextAttempt ?? 0, deadline),
+          });
     const verifying = peer.verifyReceipt === true;
     const neverSent = peer.state === "queued" && peer.sendStarted === undefined;
     const message = (error: unknown) =>
@@ -1524,7 +1574,7 @@ export class DeliveryEngine {
         state,
         attempts,
         lastAttempt: started,
-        nextAttempt: nextNetworkTime(started, attempts, retryAtOf(error)),
+        nextAttempt: nextNetworkTime(started, attempts, deadline),
         error: message(error),
         failure: error instanceof TransportError ? error.kind : "server",
         receipt: peer.receipt,
@@ -1535,9 +1585,15 @@ export class DeliveryEngine {
       let envelopeError: unknown;
       const classified = await classifyReceipt(item, receipt, async (id) => {
         try {
-          return await objectBytes(`/events/${encodeURIComponent(id)}`, 20480, {
-            peer: target,
-          });
+          if (!explicit && (deadline ?? 0) > Date.now())
+            throw new Error(
+              "The server asked the browser to wait before reading the envelope.",
+            );
+          return await objectBytes(
+            `/events/${encodeURIComponent(id)}`,
+            20480,
+            request,
+          );
         } catch (error) {
           envelopeError = error;
           throw error;
@@ -1550,7 +1606,6 @@ export class DeliveryEngine {
     const settled = (
       receipt: Receipt,
       classified: Classified,
-      deadline: number | null,
     ): PeerDelivery => {
       const { state, error, verifyReceipt } = classified;
       if (state === "accepted") rememberAcceptedReceipt(receipt, target);
@@ -1586,12 +1641,12 @@ export class DeliveryEngine {
       phase("lookup");
       let receipt: Receipt | undefined;
       try {
-        receipt = await getReceipt(item.id, { peer: target });
+        receipt = await getReceipt(item.id, request);
       } catch (error) {
         // Offline, a network failure before the POST adds no evidence. The
-        // saved outcome and its schedule stay as they are.
+        // saved outcome stays. Headers can still extend its deadline.
         if (error instanceof TransportError && !navigator.onLine)
-          return { kind: "none" };
+          return offlineRead();
         // An open check stays open. A 404, a malformed answer or a failed
         // GET cannot grant a POST.
         if (verifying) return failedBefore(error, "unknown", true);
@@ -1622,21 +1677,22 @@ export class DeliveryEngine {
         // Envelope phase.
         const { classified, envelopeError } = await classify(receipt);
         if (classified.state === "accepted" || classified.state === "refused")
-          return done(settled(receipt, classified, null));
+          return done(settled(receipt, classified));
         if (classified.verifyReceipt) {
           if (envelopeError instanceof TransportError && !navigator.onLine) {
             // An open check learned nothing new.
-            if (verifying) return { kind: "none" };
+            if (verifying) return offlineRead();
             // The receipt is new safety evidence. Keep it, with any future
             // deadline, or retry when the connection returns.
-            const outcome = settled(receipt, classified, null);
-            outcome.nextAttempt =
-              peer.nextAttempt !== null && peer.nextAttempt > Date.now()
-                ? peer.nextAttempt
-                : Date.now();
+            const outcome = settled(receipt, classified);
+            outcome.nextAttempt = Math.max(
+              peer.nextAttempt ?? 0,
+              Date.now(),
+              deadline ?? 0,
+            );
             return done(outcome);
           }
-          return done(settled(receipt, classified, retryAtOf(envelopeError)));
+          return done(settled(receipt, classified));
         }
         // Only positive evidence about this record ends an open check: a
         // missing body or an authenticated different envelope. An unusable
@@ -1650,7 +1706,8 @@ export class DeliveryEngine {
         // A completed check that proves a missing body or a mismatch, or
         // an unusable receipt without an open check, permits the identical
         // retry below.
-        evidence = settled(receipt, classified, null);
+        evidence = settled(receipt, classified);
+        if (!explicit && (deadline ?? 0) > Date.now()) return done(evidence);
       }
     }
     // Store that delivery is uncertain before the POST starts. If the page
@@ -1719,7 +1776,8 @@ export class DeliveryEngine {
       // POST phase. Its own answer decides the outcome. The request starts
       // before Stop can report success.
       phase("post");
-      const posting = postEvent(item.transport, { peer: target });
+      const posting = postEvent(item.transport, request);
+      void posting.catch(() => {});
       dispatched();
       // Open pages show the mark, for example the saved publication row.
       await this.notify().catch(() => {});
@@ -1750,15 +1808,15 @@ export class DeliveryEngine {
           state: "unknown",
           attempts,
           lastAttempt: started,
-          nextAttempt: nextNetworkTime(started, attempts, retryAtOf(error)),
+          nextAttempt: nextNetworkTime(started, attempts, deadline),
           error: message(error),
           failure: error instanceof TransportError ? error.kind : "server",
           receipt: peer.receipt,
           attempt: attemptId,
         });
       }
-      const { classified, envelopeError } = await classify(receipt);
-      return done(settled(receipt, classified, retryAtOf(envelopeError)));
+      const { classified } = await classify(receipt);
+      return done(settled(receipt, classified));
     } finally {
       dispatched();
     }
@@ -1767,7 +1825,7 @@ export class DeliveryEngine {
    * Registers an attempt that is about to save its send mark. The returned
    * function ends the registration once the POST starts or the attempt
    * gives up. Stop waits for these, so it reports success only when no
-   * further POST can start.
+   * further automatic POST can start.
    */
   private beginMarking(id: string): () => void {
     let end!: () => void;
@@ -1809,9 +1867,9 @@ export class DeliveryEngine {
    */
   async discard(id: string) {
     return this.command(id, async () => {
+      await this.settle(id);
       this.locked.add(id);
       try {
-        await this.settle(id);
         try {
           await this.commitPending(id);
         } catch {
@@ -1837,50 +1895,45 @@ export class DeliveryEngine {
   async resume(id: string) {
     return this.command(id, async (release) => {
       await this.settle(id);
-      try {
-        await this.commitPending(id);
-      } catch (error) {
-        release();
-        throw error;
-      }
-      await this.store
-        .mergeOutbox(id, (item) => ({
-          ...item,
-          stopped: false,
-          peers: Object.fromEntries(
-            Object.entries(item.peers).map(([peerId, peer]) => [
-              peerId,
-              peer.state === "accepted"
-                ? peer
-                : peer.state === "refused"
-                  ? // Resume retries a refused record, so its outcome is unknown
-                    // until the attempt asks for the receipt.
-                    ({
-                      ...peer,
-                      state: "unknown",
-                      nextAttempt: Date.now(),
-                      error:
-                        "A server refused this record before. Resume retries it.",
-                      failure: null,
-                    } as PeerDelivery)
-                  : // Every other outcome stays, also an open verification. The
-                    // attempt asks for the receipt first after an unknown or
-                    // header-only outcome.
-                    ({
-                      ...peer,
-                      nextAttempt: Date.now(),
-                      failure:
-                        peer.failure === "unresolved" ? null : peer.failure,
-                    } as PeerDelivery),
-            ]),
-          ),
-        }))
-        .finally(release);
+      await this.commitPending(id);
+      await this.store.mergeOutbox(id, (item) => ({
+        ...item,
+        stopped: false,
+        peers: Object.fromEntries(
+          Object.entries(item.peers).map(([peerId, peer]) => [
+            peerId,
+            peer.state === "accepted"
+              ? peer
+              : peer.state === "refused"
+                ? // Resume retries a refused record, so its outcome is unknown
+                  // until the attempt asks for the receipt.
+                  ({
+                    ...peer,
+                    state: "unknown",
+                    nextAttempt: Date.now(),
+                    error:
+                      "A server refused this record before. Resume retries it.",
+                    failure: null,
+                  } as PeerDelivery)
+                : // Every other outcome stays, also an open verification. The
+                  // attempt asks for the receipt first after an unknown or
+                  // header-only outcome.
+                  ({
+                    ...peer,
+                    nextAttempt: Date.now(),
+                    failure:
+                      peer.failure === "unresolved" ? null : peer.failure,
+                  } as PeerDelivery),
+          ]),
+        ),
+      }));
       this.peerWaits.delete(id);
       this.recordRetryAt.delete(id);
       try {
         await this.notify();
-        await this.deliver(id, true);
+        const work = this.deliver(id, true);
+        release();
+        await work;
       } finally {
         this.schedule();
       }
@@ -1893,10 +1946,10 @@ export class DeliveryEngine {
     // Pending writes retry once first. The attempt itself asks for a
     // receipt first where the saved row needs one.
     return this.command(id, async (release) => {
-      // A later command, such as Stop, need not wait for this attempt.
-      release();
       await this.settle(id);
-      return this.deliver(id, true);
+      const work = this.deliver(id, true);
+      release();
+      return work;
     });
   }
   /** Signed records and their bodies as JSON lines, for export. */

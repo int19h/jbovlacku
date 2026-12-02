@@ -532,7 +532,7 @@ for (const action of ["invalidate", "discard", "resume"] as const) {
     });
     await flush();
     failNotice = true;
-    await assert.rejects(f.engine[action](f.item.id), /Test listener failure/);
+    await f.engine[action](f.item.id);
     await f.advance(250);
     assert.deepEqual(f.requests, ["post"]);
     assert.equal(f.saved.peers.self.state, "accepted");
