@@ -49,6 +49,8 @@ export interface OwnHistory {
   /** Accepted cross-key links for register ancestry only. */
   inherited?: ReadonlyMap<string, string>;
   invalidActions?: ReadonlySet<string>;
+  /** Actors for subjects whose literal trust registers can overlap. */
+  trustActors?: ReadonlyMap<string, string>;
   /** True when every reachable predecessor was loaded. */
   complete: boolean;
 }
@@ -343,6 +345,57 @@ export async function loadOwnHistory(
           await timed(store.put("meta", key, [...inherited]));
         }
       }
+      const trustActors = new Map<string, string>();
+      if (options.registers && complete) {
+        const subjects = new Map<string, Set<string>>();
+        for (const event of verified.values()) {
+          const action = event.header.action;
+          if (invalidActions.has(event.id) || action.kind !== "trust.set")
+            continue;
+          const key = scopeKey(action.scope as TrustScope);
+          let group = subjects.get(key);
+          if (!group) subjects.set(key, (group = new Set()));
+          group.add(String(action.subject));
+        }
+        // Only subjects within one scope can share a register.
+        const overlapping = [
+          ...new Set(
+            [...subjects.values()]
+              .filter((group) => group.size > 1)
+              .flatMap((group) => [...group]),
+          ),
+        ];
+        if (overlapping.length) {
+          const key = `own-trust-actors:${identity}`;
+          if (snapshot) {
+            for (let i = 0; i < overlapping.length; i += 4) {
+              const actors = await Promise.all(
+                overlapping.slice(i, i + 4).map(async (subject) => {
+                  const status = await getIdentity(subject, {
+                    snapshot,
+                    view: completed?.view,
+                    signal,
+                    peer,
+                  });
+                  return [subject, status.actor] as const;
+                }),
+              );
+              for (const [subject, actor] of actors)
+                trustActors.set(subject, actor);
+            }
+            await timed(store.put("meta", key, [...trustActors]));
+          } else {
+            const saved = new Map(
+              await timed(store.get<[string, string][]>("meta", key)),
+            );
+            for (const subject of overlapping) {
+              const actor = saved.get(subject);
+              if (!identityId(actor)) complete = false;
+              else trustActors.set(subject, actor);
+            }
+          }
+        }
+      }
       // Every ancestor was walked, so the fetched records are authenticated
       // history. Restore server evidence and any matching discard markers together.
       // A failed restore leaves those markers in place, so saving a descendant still fails safely.
@@ -378,6 +431,7 @@ export async function loadOwnHistory(
         events: verified,
         inherited,
         invalidActions,
+        trustActors,
         complete,
       };
     } catch (error) {
@@ -406,6 +460,14 @@ export type RegisterState<V> =
 export const unknownRegister = { known: false } as const;
 export function scopeKey(scope: TrustScope) {
   return `${scope.kind}|${scope.word}|${scope.language}`;
+}
+/** The format groups trust subjects by accepted continuity. */
+export function trustRegisterKey(
+  history: OwnHistory,
+  subject: string,
+  scope: TrustScope,
+): string {
+  return `${history.trustActors?.get(subject) ?? subject}|${scopeKey(scope)}`;
 }
 /** Confirms that the register still names the events shown to the reader. */
 export function matchesRegister(
@@ -454,7 +516,11 @@ export function deriveRegisters(
       key = String(action.target);
       kind = "judgment";
     } else if (action.kind === "trust.set") {
-      key = `${String(action.subject)}|${scopeKey(action.scope as TrustScope)}`;
+      key = trustRegisterKey(
+        history,
+        String(action.subject),
+        action.scope as TrustScope,
+      );
       kind = "trust";
     } else if (action.kind === "identity.profile") {
       key = "profile";

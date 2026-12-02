@@ -1498,6 +1498,7 @@ Own judgment and public trust history follow an accepted handover. A retired key
 The home server supplies the continuity decision for the same snapshot. The browser verifies the signed transfer, acceptance and ancestors that it reads.
 Offline, the browser can use saved continuity evidence and saved records. An incomplete signing history cannot authorize a judgment.
 Only records from the current signing key can be parents in the new record header.
+Public trust rules also use accepted handovers to identify the subject. Undo checks the same register for either key.
 The controls expose accessible names and `aria-pressed` for an unambiguous known judgment.
 A known clear or absent judgment leaves both arrows unpressed. Unknown evidence is not a known absence.
 Conflicted judgments show conflict without arbitrarily pressing either arrow.

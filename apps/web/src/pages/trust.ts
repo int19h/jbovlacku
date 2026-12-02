@@ -18,6 +18,7 @@ import {
   loadOwnHistory,
   matchesRegister,
   scopeKey,
+  trustRegisterKey,
 } from "../data/history.ts";
 import { renderRichText } from "../model/richtext.ts";
 import { describeScope } from "../components/trustpanel.ts";
@@ -176,10 +177,11 @@ export async function trustPage(
                   action: { kind: "trust.set", subject, scope, value: "clear" },
                   body: null,
                   checkHistory(history) {
+                    const register = trustRegisterKey(history, subject, scope);
                     const current = deriveRegisters(history, {
                       kind: "trust",
-                      key,
-                    }).trust.get(key);
+                      key: register,
+                    }).trust.get(register);
                     if (!history.complete || !matchesRegister(current, events))
                       throw new Error(
                         "Your public trust changed or is unknown here. Nothing was signed.",

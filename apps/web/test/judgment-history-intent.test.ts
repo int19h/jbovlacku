@@ -439,3 +439,45 @@ test("a local commit in another tab blocks a stale signing transaction", async (
     await other.close();
   }
 });
+
+test("Undo refuses a stale public trust row when its subject changed keys", async ({
+  page,
+  context,
+  browser,
+}) => {
+  const subjectContext = await browser.newContext();
+  try {
+    const subjectPage = await subjectContext.newPage();
+    const original = (await createIdentity(subjectPage)) as {
+      identity: string;
+    };
+    const subjectPosts = posts(subjectPage);
+    await endorseCukta(subjectPage, fixture().definitions.cukta1);
+    await createIdentity(page);
+    await publicTrust(page, original.identity);
+    await page.getByRole("link", { name: /^Trust:/ }).click();
+    const undo = page.getByRole("button", { name: "Undo", exact: true });
+    await expect(undo).toHaveCount(1);
+
+    const accepted = await handover(subjectPage, subjectPosts);
+    const other = await context.newPage();
+    try {
+      await other.goto("/identity");
+      await unlock(other);
+      await publicTrust(other, accepted.header.issuer, false);
+      const before = await localActions(page);
+      const actions = posts(page);
+      await undo.click();
+      await expect(status(page)).toHaveText(
+        /Your public trust changed or is unknown here/,
+      );
+      expect(actions).toHaveLength(0);
+      expect(await localActions(page)).toBe(before);
+      await expect(undo).toHaveCount(1);
+    } finally {
+      await other.close();
+    }
+  } finally {
+    await subjectContext.close();
+  }
+});
