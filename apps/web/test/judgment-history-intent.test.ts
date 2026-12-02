@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { generateKeyPairSync } from "node:crypto";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import {
   acceptFirstSignature,
@@ -20,7 +20,11 @@ const details = (entry: ReturnType<typeof block>) =>
 const busy = (route: Route) =>
   route.fulfill({ status: 503, json: { message: "Temporary failure." } });
 const heads = "**/api/v1/identity-heads/**";
-const trustSubject = () => `ed25519:${randomBytes(32).toString("hex")}`;
+function trustSubject() {
+  const { publicKey } = generateKeyPairSync("ed25519");
+  const point = publicKey.export({ format: "jwk" }).x!;
+  return `ed25519:${Buffer.from(point, "base64url").toString("hex")}`;
+}
 
 function posts(page: Page) {
   const events: Envelope[] = [];
