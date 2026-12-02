@@ -1552,6 +1552,7 @@ async function endorsedAndHeld(page: Page) {
   const endorse = entry.getByRole("button", { name: "Endorse" });
   await endorse.click();
   await acceptFirstSignature(page);
+  await expect(page.getByRole("status")).toContainText("Your endorsement is published.");
   await expect(endorse).toHaveAttribute("aria-pressed", "true", {
     timeout: 20000,
   });
@@ -1580,12 +1581,11 @@ test("Clear my judgment in Score details uses the in-flight rule, so only one ju
     await clear.click();
     await expect.poll(() => signed.size).toBe(1);
     // A second press while the first delivery is open signs nothing.
-    await clear.click({ force: true });
+    await expect(clear).toHaveCount(0);
     await endorse.click({ force: true });
     await page.waitForTimeout(1000);
     expect(signed.size).toBe(1);
     // Every control that can sign for this target waits for the delivery.
-    await expect(clear).toBeDisabled();
     await expect(endorse).toBeDisabled();
     await expect(entry.getByRole("button", { name: "Oppose" })).toBeDisabled();
   } finally {
@@ -1595,18 +1595,18 @@ test("Clear my judgment in Score details uses the in-flight rule, so only one ju
   await expect(endorse).toBeEnabled({ timeout: 20000 });
 });
 
-test("an Endorse action in flight keeps Clear my judgment in Score details disabled", async ({
+test("a pressed Endorse retires Clear in Score details while delivery is open", async ({
   page,
 }) => {
   const { endorse, clear, signed, allowPost } = await endorsedAndHeld(page);
   try {
-    // Endorse on an endorsed definition clears it.
+    // Endorse on an endorsed definition clears it. The saved clear retires
+    // the older action while delivery is still open.
     await endorse.click();
     await expect.poll(() => signed.size).toBe(1);
-    await clear.click({ force: true });
+    await expect(clear).toHaveCount(0);
     await page.waitForTimeout(1000);
     expect(signed.size).toBe(1);
-    await expect(clear).toBeDisabled();
   } finally {
     allowPost();
   }
@@ -1698,6 +1698,7 @@ test("after Clear my judgment succeeds, no second clear is offered before the hi
   const endorse = entry.getByRole("button", { name: "Endorse" });
   await endorse.click();
   await acceptFirstSignature(page);
+  await expect(page.getByRole("status")).toContainText("Your endorsement is published.");
   await expect(endorse).toHaveAttribute("aria-pressed", "true", {
     timeout: 20000,
   });
@@ -1725,19 +1726,13 @@ test("after Clear my judgment succeeds, no second clear is offered before the hi
   await entry.locator("details.judgment-details > summary").click();
   const clear = entry.getByRole("button", { name: "Clear my judgment" });
   await expect(clear).toBeEnabled();
-  let offered: boolean;
   try {
     await clear.click();
     await expect(page.getByRole("status")).toContainText(
       "Your judgment is cleared.",
     );
     expect(signed.size).toBe(1);
-    await page.waitForTimeout(500);
-    // A second press, as the reader would make it while the history read
-    // is open. An enabled button gets an ordinary click.
-    offered = await clear.isEnabled();
-    await clear.click({ force: !offered });
-    await page.waitForTimeout(1000);
+    await expect(clear).toHaveCount(0);
   } finally {
     releaseHistory();
   }
@@ -1746,8 +1741,6 @@ test("after Clear my judgment succeeds, no second clear is offered before the hi
   // A second signature can wait for the history read. Give it time.
   await page.waitForTimeout(2000);
   expect(signed.size).toBe(1);
-  // The old action was retired while the history read was open.
-  expect(offered).toBe(false);
 });
 
 test("a press that starts while the definitions load holds back the reorder", async ({
@@ -1930,6 +1923,7 @@ for (const path of ["reopened Score details", "the Endorse arrow"] as const)
     const clear = entry.getByRole("button", { name: "Clear my judgment" });
     await endorse.click();
     await acceptFirstSignature(page);
+    await expect(page.getByRole("status")).toContainText("Your endorsement is published.");
     await expect(endorse).toHaveAttribute("aria-pressed", "true", {
       timeout: 20000,
     });
@@ -1962,7 +1956,7 @@ for (const path of ["reopened Score details", "the Endorse arrow"] as const)
         await expect.poll(() => signed.size).toBe(1);
         await summary.click();
         await summary.click();
-        await expect(clear).toBeVisible();
+        await expect(clear).toHaveCount(0);
         releaseDelivery();
       } else {
         await endorse.click();

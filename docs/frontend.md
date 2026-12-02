@@ -473,7 +473,7 @@ While a judgment for a target is being signed or delivered, every control that c
 The arrow and unlock prompt show the action that a press approves. The signer compares that action with the authenticated history that supplies its parents.
 If the history changes what the press means, the app shows the current judgment and says that it signed nothing.
 The arrows and Score details keep the last known judgment when a read fails. A saved local judgment updates both controls. An older read cannot replace it.
-A pending judgment shows its choice and its unfinished delivery. A later judgment can replace that choice.
+A pending judgment shows its choice and its unfinished delivery. A saved clear removes the obsolete Clear action.
 If the history for signing is incomplete, the app refuses the judgment. If the app signs offline, an arrow needs a known judgment for that target.
 An open Score details disclosure starts to follow history changes before its first read finishes.
 Score details uses the same known judgment as the arrows. Before signing a Clear or conflict choice, the signer checks that the approved register heads still match.
