@@ -52,7 +52,10 @@ export default defineConfig({
     },
     {
       name: "firefox-offline",
-      testMatch: /(?:offline-publish|receipt-retry)\.test\.ts/,
+      testMatch:
+        /(?:offline-publish|receipt-retry|lifecycle|reading-trust)\.test\.ts/,
+      grepInvert:
+        /(?:lifecycle\.test\.ts (?!one planned handover gives each failed record one turn)|reading-trust\.test\.ts (?!a complete negative acceptance scan))/,
       use: { browserName: "firefox" },
     },
     {

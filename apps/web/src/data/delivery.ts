@@ -474,6 +474,8 @@ export class DeliveryEngine {
   private listeners = new Set<DeliveryListener>();
   private readErrors = new Map<DeliveryListener, (error: unknown) => void>();
   private inFlight = new Map<string, DeliveryWork>();
+  /** Newly saved groups take their first turn through the signing action. */
+  private initialDelivery = new Map<string, number>();
   constructor(private store: LocalStore) {
     window.addEventListener("online", () => {
       void this.notify().catch(() => {});
@@ -802,6 +804,22 @@ export class DeliveryEngine {
       void this.tick();
     }
   }
+  /** Holds automatic work during one initial signing action. Local saves still run. */
+  holdAutomatic(ids: string[]): () => void {
+    for (const id of ids)
+      this.initialDelivery.set(id, (this.initialDelivery.get(id) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      for (const id of ids) {
+        const remaining = (this.initialDelivery.get(id) ?? 1) - 1;
+        if (remaining) this.initialDelivery.set(id, remaining);
+        else this.initialDelivery.delete(id);
+      }
+      this.schedule();
+    };
+  }
   /** Starts the retry loop. Called after the app has storage. */
   start() {
     void this.tick();
@@ -899,7 +917,11 @@ export class DeliveryEngine {
   }
   /** The next automatic network time for one saved recipient. */
   private networkDue(id: string, peerId: string, peer: PeerDelivery): number {
-    if (peer.state === "accepted" || peer.failure === "unresolved")
+    if (
+      this.initialDelivery.has(id) ||
+      peer.state === "accepted" ||
+      peer.failure === "unresolved"
+    )
       return Infinity;
     // A pending write suppresses network work for its own recipient.
     if (this.liveWrite(id, peerId, peer)) return Infinity;

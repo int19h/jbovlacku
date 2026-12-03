@@ -986,3 +986,49 @@ test("a compromise notice refuses a 65th safe record before any unlock, and save
   await expect(boxes.nth(64)).toBeEnabled();
   await expect(page.locator("main")).toContainText("63 of 64 records named.");
 });
+
+test("one planned handover gives each failed record one turn", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await endorseFirst(page);
+  await acceptFirstSignature(page);
+  await expect(page.locator("#app > [role=status]")).toHaveText(
+    "Your endorsement is published.",
+  );
+  await page.getByRole("link", { name: /key (unlocked|locked)/ }).click();
+  await page.getByRole("link", { name: "Start" }).click();
+  await createSuccessor(page);
+  const sign = page.getByRole("button", { name: "Sign the handover" });
+  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  const sends: string[] = [];
+  await page.route("**/api/v1/receipts/**", (route) =>
+    route.fulfill({
+      status: 404,
+      json: { message: "Missing." },
+    }),
+  );
+  await page.route("**/api/v1/events", (route) => {
+    sends.push(route.request().postDataJSON().envelope.header.action.kind);
+    return route.fulfill({
+      status: 503,
+      headers: { "Retry-After": "600" },
+      json: { message: "Busy." },
+    });
+  });
+  await sign.click();
+  await expect(page.locator("#app > [role=status]")).toContainText(
+    "Old key retired",
+  );
+  await expect
+    .poll(
+      async () =>
+        (await outboxItems(page)).filter(
+          (row: { peers: { self: { state: string; sendStarted?: number } } }) =>
+            row.peers.self.state === "unknown" &&
+            row.peers.self.sendStarted === undefined,
+        ).length,
+    )
+    .toBe(2);
+  expect(sends).toEqual(["identity.transfer", "identity.accept"]);
+});

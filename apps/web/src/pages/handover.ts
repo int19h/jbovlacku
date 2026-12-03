@@ -712,23 +712,20 @@ export async function handoverPage(
           transfer: fresh.transfer.id,
         });
         const { recipients } = configuredPeers(app);
-        const record = await queueRecoveryAcceptance(
-          app.store,
-          fresh.transfer,
-          outboxItem(transport, crypto.randomUUID(), 0, recipients),
-          old,
-          backup,
+        const transfer = fresh.transfer;
+        const accept = outboxItem(
+          transport,
+          crypto.randomUUID(),
+          0,
+          recipients,
         );
-        session.adoptSuccessor(backup, key);
-        app.own.invalidate();
-        await app.delivery.invalidate();
-        void app.delivery
-          .deliver(record.transfer, true)
-          .catch(() => {})
-          // The acceptance gets its own turn. Group order still holds it
-          // where it depends on an unfinished transfer.
-          .then(() => app.delivery.deliver(record.accept, true))
-          .catch(() => {});
+        await saveAndDeliverHandover(
+          app,
+          [transfer.id, accept.id],
+          () =>
+            queueRecoveryAcceptance(app.store, transfer, accept, old, backup),
+          () => session.adoptSuccessor(backup, key),
+        );
         navigate("/identity");
         app.announce(
           "One recovery acceptance is saved and uploading. The old key stays retired.",
@@ -880,24 +877,20 @@ export async function handoverPage(
           { kind: "identity.accept", transfer: transfer.envelope.id },
         );
         const group = crypto.randomUUID();
-        const record = await queueHandover(app.store, {
-          transfer: outboxItem(transfer, group, 0, recipients),
-          accept: outboxItem(accept, group, 1, recipients),
-          successor: successor!.backup,
-          old,
-          successorTested,
-          expectedHeads: fresh.storedHeads,
-        });
-        session.adoptSuccessor(successor!.backup, successor!.key);
-        app.own.invalidate();
-        await app.delivery.invalidate();
-        void app.delivery
-          .deliver(record.transfer, true)
-          .catch(() => {})
-          // The acceptance gets its own turn. Group order still holds it
-          // where it depends on an unfinished transfer.
-          .then(() => app.delivery.deliver(record.accept, true))
-          .catch(() => {});
+        await saveAndDeliverHandover(
+          app,
+          [transfer.envelope.id, accept.envelope.id],
+          () =>
+            queueHandover(app.store, {
+              transfer: outboxItem(transfer, group, 0, recipients),
+              accept: outboxItem(accept, group, 1, recipients),
+              successor: successor!.backup,
+              old,
+              successorTested,
+              expectedHeads: fresh.storedHeads,
+            }),
+          () => session.adoptSuccessor(successor!.backup, successor!.key),
+        );
         navigate("/identity");
         app.announce("Old key retired. The handover is saved and uploading.");
       });
@@ -944,8 +937,37 @@ export async function handoverPage(
   renderRecovery();
   renderApprove();
 }
-/** The status of a stored handover, for the key page and this page. */
-/** The handover headline. It reads the same delivery summary as the record lines. */
+/** Saves the handover and gives each member its first explicit delivery turn. */
+async function saveAndDeliverHandover(
+  app: App,
+  ids: string[],
+  save: () => Promise<HandoverRecord>,
+  adopt: () => void,
+) {
+  const release = app.delivery.holdAutomatic(ids);
+  try {
+    const record = await save();
+    adopt();
+    app.own.invalidate();
+    await app.delivery.invalidate();
+    void app.delivery
+      .items()
+      .then((rows) =>
+        app.delivery.deliverGroup(
+          rows.filter(
+            (row) => row.id === record.transfer || row.id === record.accept,
+          ),
+        ),
+      )
+      .finally(release)
+      .catch(() => {});
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+/** The headline reads the same delivery summary as the record lines. */
 export function handoverStatusLine(
   delivery: App["delivery"],
   state: {

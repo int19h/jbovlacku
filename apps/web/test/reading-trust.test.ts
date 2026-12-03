@@ -244,8 +244,20 @@ test("a complete negative acceptance scan allows one warned recovery and retires
   page,
 }) => {
   const data = await transferFixture(page);
-  await page.route("**/api/v1/events", (route) =>
-    route.fulfill({ status: 503, json: { code: "busy", message: "Later." } }),
+  const sends: string[] = [];
+  await page.route("**/api/v1/events", (route) => {
+    sends.push(route.request().postDataJSON().envelope.header.action.kind);
+    return route.fulfill({
+      status: 503,
+      headers: { "Retry-After": "600" },
+      json: { code: "busy", message: "Later." },
+    });
+  });
+  await page.route("**/api/v1/receipts/**", (route) =>
+    route.fulfill({
+      status: 404,
+      json: { message: "Missing." },
+    }),
   );
   await page.goto("/identity/transfer");
   const form = page.getByRole("form", { name: "Recover a lost acceptance" });
@@ -271,6 +283,20 @@ test("a complete negative acceptance scan allows one warned recovery and retires
   await expect(page.locator("#app > [role=status]")).toContainText(
     "One recovery acceptance is saved",
   );
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const { LocalStore } = await import(String("/src/data/store.ts"));
+        const rows = await new LocalStore().list("outbox");
+        return rows.filter(
+          (row: any) =>
+            row.peers.self.state === "unknown" &&
+            row.peers.self.sendStarted === undefined,
+        ).length;
+      }),
+    )
+    .toBe(2);
+  expect(sends).toEqual(["identity.transfer", "identity.accept"]);
   const result = await page.evaluate(
     async ({ old, transfer }) => {
       const { LocalStore } = await import(String("/src/data/store.ts"));

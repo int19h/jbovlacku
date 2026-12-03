@@ -1391,7 +1391,7 @@ The app persists the whole intended group, complete immutable envelopes, bodies,
 It then sends those records in dependency order. Every record and peer has an independent receipt.
 This group does not form an atomic network transaction. Retry reuses the stored records, never replacement signatures.
 
-After all group members take their turn, read their current saved outcomes.
+The signing action holds this group's automatic delivery until its initial turns end. After all group members take their turn, read their current saved outcomes.
 If a saved receipt confirms the definition envelope and its required body, navigate to the word page.
 Report unfinished outcomes from that read.
 Accepted records with pending dependencies or index lag never appear as fully interpreted, published results.

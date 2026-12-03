@@ -35,6 +35,7 @@ export interface SignedGroup {
   group: string;
   items: OutboxItem[];
   ids: string[];
+  releaseDelivery: () => void;
 }
 export class Signer {
   constructor(
@@ -181,13 +182,19 @@ export class Signer {
     }
     const signedLabels = labelIndex(signed);
     for (const item of signed) item.label = resolvedLabel(item, signedLabels);
-    await session.store.queueGroup(signed, publication);
+    const releaseDelivery = this.delivery.holdAutomatic(ids);
+    try {
+      await session.store.queueGroup(signed, publication);
+    } catch (error) {
+      releaseDelivery();
+      throw error;
+    }
     // The commit is the boundary. A failure after it never reports an unsaved group.
     try {
       await this.delivery.invalidate();
     } catch {}
     session.touch();
-    return { group, items: signed, ids };
+    return { group, items: signed, ids, releaseDelivery };
   }
   /** Signs, persists, then dispatches the group in order. Reads the stored outcomes after all group members take their turns. */
   async publish(
@@ -199,9 +206,13 @@ export class Signer {
     // leaves the records in the outbox, where the retry loop continues.
     // The caller still gets the saved items, so it updates its view and
     // does not offer to sign the same change again.
-    const { items: results } = await this.delivery.deliverGroup(signed.items);
-    for (const item of items)
-      if (typeof item.action.word === "string") forgetWord(item.action.word);
-    return results;
+    try {
+      const { items: results } = await this.delivery.deliverGroup(signed.items);
+      for (const item of items)
+        if (typeof item.action.word === "string") forgetWord(item.action.word);
+      return results;
+    } finally {
+      signed.releaseDelivery();
+    }
   }
 }

@@ -835,43 +835,46 @@ export async function publishPage(
               }
               throw error;
             }
-            bindSaved();
-            app.own.invalidate();
-            renderSaved(signed.items);
-            const { items: results, failure } = await app.delivery.deliverGroup(
-              signed.items,
-            );
-            if (failure) {
-              if (app.delivery.hasPendingWrite(failure.id))
-                throw new Error(
-                  "This browser still needs to save a delivery result.",
+            try {
+              bindSaved();
+              app.own.invalidate();
+              renderSaved(signed.items);
+              const { items: results, failure } =
+                await app.delivery.deliverGroup(signed.items);
+              if (failure) {
+                if (app.delivery.hasPendingWrite(failure.id))
+                  throw new Error(
+                    "This browser still needs to save a delivery result.",
+                  );
+                throw failure.error;
+              }
+              if (!context.live()) return;
+              const definitionAccepted = results.some(
+                (item) =>
+                  item.id === signed.ids[0] &&
+                  Object.values(item.peers).some(
+                    (peer) => peer.state === "accepted",
+                  ),
+              );
+              if (definitionAccepted) {
+                navigate(
+                  `${routes.word(body.word.spelling, body.language)}&fresh=1`,
                 );
-              throw failure.error;
-            }
-            if (!context.live()) return;
-            const definitionAccepted = results.some(
-              (item) =>
-                item.id === signed.ids[0] &&
-                Object.values(item.peers).some(
-                  (peer) => peer.state === "accepted",
-                ),
-            );
-            if (definitionAccepted) {
-              navigate(
-                `${routes.word(body.word.spelling, body.language)}&fresh=1`,
-              );
-              const unfinished = results.filter(
-                (item) => !app.delivery.view(item).delivered,
-              );
-              app.announce(
-                unfinished.length
-                  ? `Published ${body.word.spelling}. ${unfinished.length} signed record${unfinished.length === 1 ? " has" : "s have"} unfinished delivery. See Not delivered.`
-                  : `Published ${body.word.spelling} with your endorsement${claims.length ? ` and ${claims.length} rafsi claim${claims.length === 1 ? "" : "s"}` : ""}.`,
-              );
+                const unfinished = results.filter(
+                  (item) => !app.delivery.view(item).delivered,
+                );
+                app.announce(
+                  unfinished.length
+                    ? `Published ${body.word.spelling}. ${unfinished.length} signed record${unfinished.length === 1 ? " has" : "s have"} unfinished delivery. See Not delivered.`
+                    : `Published ${body.word.spelling} with your endorsement${claims.length ? ` and ${claims.length} rafsi claim${claims.length === 1 ? "" : "s"}` : ""}.`,
+                );
 
-              return;
+                return;
+              }
+              renderSaved(results);
+            } finally {
+              signed.releaseDelivery();
             }
-            renderSaved(results);
           },
         );
       } catch (error) {
