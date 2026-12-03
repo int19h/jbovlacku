@@ -1317,7 +1317,7 @@ for (const mixed of [false, true]) {
     await page.reload();
     const intro = page.locator("main > p.muted");
     await expect(intro).toContainText(
-      "Stopped records stay in this browser and are not sent again until you select Resume.",
+      "Stopped records stay in this browser. Automatic sends stay paused until you select Resume. A send you already requested can still start.",
     );
     await expect(intro).not.toContainText("Some delivery outcomes are unknown");
     if (mixed) {

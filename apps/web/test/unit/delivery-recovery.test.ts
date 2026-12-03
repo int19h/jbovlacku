@@ -201,12 +201,20 @@ function harness(
       if (control.failList()) throw quota();
       return [...records.values()];
     },
-    async mergeOutbox(id: string, mutate: (s: OutboxItem) => OutboxItem) {
+    async mergeOutbox(
+      id: string,
+      mutate: (s: OutboxItem, group: OutboxItem[]) => OutboxItem,
+      predecessors: readonly string[] = [],
+    ) {
       await control.beforeMerge(id);
       const current = records.get(id);
       if (!current) return undefined;
-      const next = mutate(current);
-      control.observeMerge(next, mutate);
+      const parents = predecessors.flatMap((id) => {
+        const row = records.get(id);
+        return row ? [row] : [];
+      });
+      const next = mutate(current, parents);
+      control.observeMerge(next, (item) => mutate(item, parents));
       const failed = control.failWrite(id, next);
       writes.push({ id, next, failed });
       for (const [peer, after] of Object.entries(next.peers)) {
@@ -1293,8 +1301,11 @@ test("Signer.publish returns the saved record after a failed outcome save", asyn
       for (const row of signed) outbox.set(row.id, row);
       heads.set(identity, [signed.at(-1)!.id]);
     },
-    async mergeOutbox(id: string, mutate: (s: OutboxItem) => OutboxItem) {
-      const next = mutate(outbox.get(id)!);
+    async mergeOutbox(
+      id: string,
+      mutate: (s: OutboxItem, group: OutboxItem[]) => OutboxItem,
+    ) {
+      const next = mutate(outbox.get(id)!, []);
       if (next.peers.self.state === "accepted" && failAccept-- > 0)
         throw quota();
       outbox.set(id, next);
@@ -1487,4 +1498,332 @@ test("a manual repair stores the lookup deadline before its POST finishes", asyn
     held.open();
     await attempt;
   }
+});
+
+for (const sameRecipients of [false, true])
+  test(`concurrent children get their parent's turn at each recipient (same list: ${sameRecipients})`, async (t) => {
+    const f = harness(t, { peers: ["a", "b"] });
+    nav.onLine = false;
+    const parent = f.item;
+    const children = (["b", "a"] as const).map((peer, index) => {
+      const child = outboxItem(
+        core.createEvent(
+          new Uint8Array(32).fill(35),
+          [parent.id],
+          String(index + 1).repeat(32),
+          { kind: "identity.profile" },
+          { name: "Child", bio: [], links: [] },
+        ),
+        parent.group,
+        index + 1,
+        sameRecipients
+          ? parent.recipients!
+          : { [peer]: parent.recipients![peer] },
+      );
+      if (sameRecipients) {
+        const other = peer === "a" ? "b" : "a";
+        child.peers[other] = {
+          ...child.peers[other],
+          state: "accepted",
+          nextAttempt: null,
+          receipt: receiptFor(child),
+        };
+      }
+      f.records.set(child.id, child);
+      return child;
+    });
+    const held = barrier();
+    f.control.respond = async (request) => {
+      if (
+        request.id === parent.id &&
+        request.peer === "b" &&
+        request.kind === "receipt"
+      )
+        await held.opened;
+      return request.kind === "post"
+        ? Response.json(receiptFor(f.records.get(request.id)!))
+        : notFound();
+    };
+    const first = f.engine.tryNow(children[0].id);
+    await flush();
+    assert.equal(f.requests[0]?.peer, "b");
+    const second = f.engine.tryNow(children[1].id);
+    await flush();
+    held.open();
+    await Promise.all([first, second]);
+    assert.deepEqual(
+      f.requests.filter((r) => r.peer === "a").map((r) => [r.id, r.kind]),
+      [
+        [parent.id, "receipt"],
+        [parent.id, "post"],
+        [children[1].id, "receipt"],
+        [children[1].id, "post"],
+      ],
+    );
+    assert.deepEqual(f.violations, []);
+  });
+
+test("a parent's failed write during the child's lookup holds the repair POST", async (t) => {
+  const f = harness(t);
+  const parent = f.item;
+  parent.stopped = true;
+  const child = outboxItem(profile(53), parent.group, 1, parent.recipients!);
+  Object.assign(child.peers.self, {
+    state: "unknown",
+    attempts: 1,
+    attempt: "older",
+  });
+  f.records.set(child.id, child);
+  const held = barrier();
+  f.control.respond = async (request) => {
+    if (request.id === parent.id) return json(503, {});
+    if (request.kind === "receipt") {
+      await held.opened;
+      return notFound();
+    }
+    return Response.json(receiptFor(child));
+  };
+  f.control.failWrite = (id, next) =>
+    id === parent.id &&
+    next.peers.self.state === "unknown" &&
+    !next.peers.self.sendAttempt;
+  const retry = f.engine.tryNow(child.id);
+  await flush();
+  assert.equal(f.requests[0]?.id, child.id);
+  await assert.rejects(f.engine.resume(parent.id));
+  held.open();
+  await retry;
+  assert.equal(f.engine.hasPendingWrite(parent.id), true);
+  assert.equal(
+    f.requests.some((r) => r.id === child.id && r.kind === "post"),
+    false,
+  );
+  f.control.failWrite = () => false;
+  await f.run(2_000);
+  assert.equal(f.peer("self", child.id).state, "accepted");
+});
+
+for (const action of ["Try now", "Resume", "direct dispatch"] as const)
+  test(`one ${action} visits each failed predecessor once per recipient`, async (t) => {
+    const f = harness(t, { peers: ["a", "b"] });
+    const rows = [f.item];
+    for (let order = 1; order < 4; order++) {
+      const row = outboxItem(
+        core.createEvent(
+          new Uint8Array(32).fill(35),
+          [rows.at(-1)!.id],
+          String(order).repeat(32),
+          { kind: "identity.profile" },
+          { name: "Later record", bio: [], links: [] },
+        ),
+        f.item.group,
+        order,
+        f.item.recipients!,
+      );
+      rows.push(row);
+      f.records.set(row.id, row);
+    }
+    f.control.respond = (request) =>
+      request.kind === "post" ? json(503, {}, "600") : notFound();
+    const last = rows.at(-1)!;
+    if (action === "Resume") {
+      last.stopped = true;
+      await f.engine.resume(last.id);
+    } else if (action === "Try now") await f.engine.tryNow(last.id);
+    else await f.engine.deliver(last.id, true);
+    for (const row of rows)
+      for (const peer of ["a", "b"])
+        assert.equal(
+          f.requests.filter((r) => r.id === row.id && r.peer === peer).length,
+          1,
+          `${row.order}: ${peer}`,
+        );
+    assert.deepEqual(f.violations, []);
+  });
+
+for (const input of [
+  "missing body",
+  "absent receipt",
+  "receipt variant",
+  "POST variant",
+  "POST missing body",
+] as const)
+  test(`a repeated deadline leaves time for the postponed request after ${input}`, async (t) => {
+    const f = harness(t);
+    const firstIsPost = input.startsWith("POST");
+    if (!firstIsPost) {
+      Object.assign(f.item.peers.self, {
+        state: "unknown",
+        attempts: 1,
+        attempt: "older",
+        nextAttempt: Date.now(),
+      });
+    }
+    const variant = input.endsWith("variant");
+    f.control.respond = (r) => {
+      if (r.kind === "envelope") return new Response(variantBytes());
+      if ((!firstIsPost && r.kind === "receipt") || f.requests.length === 1) {
+        if (input === "absent receipt") return json(404, {}, "10");
+        return json(
+          200,
+          receiptFor(
+            f.item,
+            variant
+              ? { envelope_hash: variantHash() }
+              : { body_status: "missing", body_hash: null },
+          ),
+          "10",
+        );
+      }
+      return Response.json(receiptFor(f.item), { status: 201 });
+    };
+    await f.engine.tick();
+    const first = firstIsPost ? "post" : "receipt";
+    assert.deepEqual(f.log(), [`0:${first}`]);
+    await f.run(9_000);
+    assert.deepEqual(f.log(), [`0:${first}`]);
+    await f.run(1_000);
+    assert.deepEqual(f.log(), [
+      `0:${first}`,
+      `10000:${variant ? "envelope" : "post"}`,
+    ]);
+    assert.equal(f.peer().state, "accepted");
+    assert.deepEqual(f.violations, []);
+  });
+
+test("a superseding send mark invalidates a postponed repair", async (t) => {
+  const f = harness(t);
+  Object.assign(f.item.peers.self, {
+    state: "unknown",
+    attempts: 1,
+    nextAttempt: Date.now(),
+  });
+  f.control.respond = () => json(404, {}, "10");
+  await f.engine.tick();
+  await f.store.mergeOutbox(f.item.id, (row) => ({
+    ...row,
+    peers: {
+      self: {
+        ...row.peers.self,
+        sendAttempt: "newer",
+        sendStarted: Date.now(),
+      },
+    },
+  }));
+  f.control.respond = () => Response.json(receiptFor(f.item));
+  await f.run(31_000);
+  assert.deepEqual(
+    f.requests.map((r) => r.kind),
+    ["receipt", "receipt"],
+  );
+  assert.equal(f.peer().state, "accepted");
+});
+
+test("offline Resume clears local send-mark backoff", async (t) => {
+  const f = harness(t);
+  f.control.failWrite = (_, next) => !!next.peers.self.sendAttempt;
+  await f.engine.tick();
+  await f.engine.stop(f.item.id);
+  nav.onLine = false;
+  f.control.failWrite = () => false;
+  f.control.respond = () => {
+    throw new TypeError("Network unavailable");
+  };
+  await f.engine.resume(f.item.id);
+  nav.onLine = true;
+  f.control.respond = () => Response.json(receiptFor(f.item));
+  await f.engine.tick();
+  assert.equal(f.peer().state, "accepted");
+});
+
+test("a receipt and its envelope can postpone two different requests", async (t) => {
+  const f = harness(t);
+  Object.assign(f.item.peers.self, {
+    state: "unknown",
+    nextAttempt: Date.now(),
+  });
+  f.control.respond = (request) => {
+    if (request.kind === "receipt")
+      return json(
+        200,
+        receiptFor(f.item, {
+          envelope_hash: variantHash(),
+          body_status: "missing",
+          body_hash: null,
+        }),
+        "10",
+      );
+    if (request.kind === "envelope")
+      return new Response(variantBytes(), { headers: { "Retry-After": "10" } });
+    return Response.json(receiptFor(f.item), { status: 201 });
+  };
+  await f.engine.tick();
+  assert.deepEqual(f.log(), ["0:receipt"]);
+  await f.run(10_000);
+  assert.deepEqual(f.log(), ["0:receipt", "10000:envelope"]);
+  await f.run(9_000);
+  assert.equal(f.requests.length, 2);
+  await f.run(1_000);
+  assert.deepEqual(f.log(), ["0:receipt", "10000:envelope", "20000:post"]);
+  assert.equal(f.peer().state, "accepted");
+  assert.deepEqual(f.violations, []);
+});
+
+test("a postponed repair waits for its local commit and a new mark", async (t) => {
+  const f = harness(t);
+  Object.assign(f.item.peers.self, {
+    state: "unknown",
+    nextAttempt: Date.now(),
+  });
+  f.control.respond = (request) =>
+    request.kind === "receipt"
+      ? json(404, {}, "10")
+      : Response.json(receiptFor(f.item), { status: 201 });
+  let failSave = true;
+  f.control.failWrite = (_, next) => {
+    const fail = failSave && !next.peers.self.sendAttempt;
+    if (fail) failSave = false;
+    return fail;
+  };
+  await f.engine.tick();
+  assert.equal(f.engine.hasPendingWrite(f.item.id), true);
+  await f.run(9_000);
+  assert.equal(f.engine.hasPendingWrite(f.item.id), false);
+  assert.deepEqual(f.log(), ["0:receipt"]);
+  await f.run(1_000);
+  assert.deepEqual(f.log(), ["0:receipt", "10000:post"]);
+  assert.equal(f.peer().state, "accepted");
+  assert.deepEqual(f.violations, []);
+});
+
+test("the send mark uses predecessor state read in its transaction", async (t) => {
+  const f = harness(t);
+  f.item.stopped = true;
+  const child = outboxItem(profile(54), f.item.group, 1, f.item.recipients!);
+  f.records.set(child.id, child);
+  const mark = barrier();
+  let reachedMark = false;
+  f.control.beforeMerge = async (id) => {
+    if (id === child.id && !reachedMark) {
+      reachedMark = true;
+      await mark.opened;
+    }
+  };
+  f.control.respond = (r) =>
+    r.id === f.item.id ? json(503, {}) : Response.json(receiptFor(child));
+  f.control.failWrite = (id, next) =>
+    id === f.item.id &&
+    next.peers.self.state === "unknown" &&
+    !next.peers.self.sendAttempt;
+  const sending = f.engine.tryNow(child.id);
+  await flush();
+  assert.equal(reachedMark, true);
+  await assert.rejects(f.engine.resume(f.item.id));
+  mark.open();
+  await sending;
+  assert.equal(f.engine.hasPendingWrite(f.item.id), true);
+  assert.equal(
+    f.requests.some((request) => request.id === child.id),
+    false,
+  );
 });

@@ -145,31 +145,55 @@ export function retryDeadline(
     const at = received + Number(text) * 1000;
     return Number.isSafeInteger(at) ? at : null;
   }
-  // Only the three HTTP-date forms count. Other dates, such as an ISO date
-  // that Date.parse also reads, are malformed.
-  const day = "(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)";
-  const month = "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)";
-  const time = "\\d{2}:\\d{2}:\\d{2}";
-  const forms = [
-    new RegExp(`^${day}, \\d{2} ${month} \\d{4} ${time} GMT$`),
-    new RegExp(
-      `^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), \\d{2}-${month}-\\d{2} ${time} GMT$`,
-    ),
-    new RegExp(`^${day} ${month} [ \\d]\\d ${time} \\d{4}$`),
+  // Accept the three HTTP-date forms. Check the calendar date after parsing
+  // because Date.parse normalizes dates such as February 31.
+  const shortDay = "(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)";
+  const fullDay =
+    "(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)";
+  const day = "(?<day>[0-9]{2})";
+  const month = "(?<month>[A-Z][a-z]{2})";
+  const time = "(?<time>[0-9]{2}:[0-9]{2}:[0-9]{2})";
+  const year = "(?<year>[0-9]{4})";
+  const parts =
+    text.match(new RegExp(`^${shortDay}, ${day} ${month} ${year} ${time} GMT$`))
+      ?.groups ??
+    text.match(
+      new RegExp(`^${fullDay}, ${day}-${month}-(?<year>[0-9]{2}) ${time} GMT$`),
+    )?.groups ??
+    text.match(
+      new RegExp(`^${shortDay} ${month} (?<day>[ 0-9][0-9]) ${time} ${year}$`),
+    )?.groups;
+  if (!parts) return null;
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
   ];
-  if (!forms.some((form) => form.test(text))) return null;
-  let date = text;
-  if (forms[1].test(text)) {
-    const year = Number(text.match(/-(\d{2}) /)![1]);
+  const number = months.indexOf(parts.month) + 1;
+  if (!number) return null;
+  const iso = (year: number) =>
+    `${String(year).padStart(4, "0")}-${String(number).padStart(2, "0")}-${parts.day.padStart(2, "0").replace(" ", "0")}T${parts.time}.000Z`;
+  let full = Number(parts.year);
+  if (parts.year.length === 2) {
     const limit = new Date(received);
     limit.setUTCFullYear(limit.getUTCFullYear() + 50);
-    let full = limit.getUTCFullYear() - (limit.getUTCFullYear() % 100) + year;
-    const expanded = (value: number) => text.replace(/-(\d{2}) /, `-${value} `);
-    if (Date.parse(expanded(full)) > limit.getTime()) full -= 100;
-    date = expanded(full);
+    full += limit.getUTCFullYear() - (limit.getUTCFullYear() % 100);
+    if (Date.parse(iso(full)) > limit.getTime()) full -= 100;
   }
-  const at = Date.parse(date.endsWith("GMT") ? date : `${date} GMT`);
-  return Number.isSafeInteger(at) ? Math.max(at, received) : null;
+  const expected = iso(full);
+  const at = Date.parse(expected);
+  return Number.isSafeInteger(at) && new Date(at).toISOString() === expected
+    ? Math.max(at, received)
+    : null;
 }
 /** Adds the server's deadline to an error from a response that had one. */
 function withDeadline(error: unknown, retryAt: number | null): unknown {

@@ -838,19 +838,9 @@ export async function publishPage(
             bindSaved();
             app.own.invalidate();
             renderSaved(signed.items);
-            // Each saved record gets its own explicit turn. The first
-            // failure is reported after the others had theirs.
-            const results: OutboxItem[] = [];
-            let failure: { id: string; error: unknown } | undefined;
-            for (const item of signed.items) {
-              const delivered = await app.delivery
-                .deliver(item.id, true)
-                .catch((error) => {
-                  failure ??= { id: item.id, error };
-                  return undefined;
-                });
-              results.push(delivered ?? item);
-            }
+            const { items: results, failure } = await app.delivery.deliverGroup(
+              signed.items,
+            );
             if (failure) {
               if (app.delivery.hasPendingWrite(failure.id))
                 throw new Error(
@@ -870,10 +860,8 @@ export async function publishPage(
               navigate(
                 `${routes.word(body.word.spelling, body.language)}&fresh=1`,
               );
-              const unfinished = results.filter((item) =>
-                Object.values(item.peers).some(
-                  (peer) => peer.state !== "accepted",
-                ),
+              const unfinished = results.filter(
+                (item) => !app.delivery.view(item).delivered,
               );
               app.announce(
                 unfinished.length
@@ -1149,12 +1137,10 @@ function savedPublicationView(
     retrying = true;
     paint();
     try {
-      // Each record gets its turn. A failure of one does not skip the rest.
-      let failure: { id: string; error: unknown } | undefined;
-      for (const item of unfinished)
-        await app.delivery.tryNow(item.id).catch((error) => {
-          failure ??= { id: item.id, error };
-        });
+      const { failure } = await app.delivery.deliverGroup(
+        unfinished,
+        currentItems,
+      );
       if (failure)
         app.announce(
           app.delivery.hasPendingWrite(failure.id)

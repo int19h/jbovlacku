@@ -123,6 +123,64 @@ function receiptFor(item: OutboxItem, over: Partial<Receipt> = {}): Receipt {
 type Violation = string;
 const key = (id: string, peer: string) => `${id}|${peer}`;
 
+// The observer reads the header independently of the delivery API.
+function observedDeadline(header: string | null, now: number): number | null {
+  if (!header) return null;
+  if (/^\d+$/.test(header)) {
+    const wait = now + Number(header) * 1000;
+    return Number.isSafeInteger(wait) ? wait : null;
+  }
+  const standard =
+    /^[A-Z][a-z]{2}, (\d{2}) ([A-Z][a-z]{2}) (\d{4}) (\d{2}:\d{2}:\d{2}) GMT$/.exec(
+      header,
+    );
+  const old =
+    /^[A-Z][a-z]+, (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d{2}:\d{2}:\d{2}) GMT$/.exec(
+      header,
+    );
+  const asctime =
+    /^[A-Z][a-z]{2} ([A-Z][a-z]{2}) ([ \d]\d) (\d{2}:\d{2}:\d{2}) (\d{4})$/.exec(
+      header,
+    );
+  const parts =
+    standard ??
+    old ??
+    (asctime && [header, asctime[2], asctime[1], asctime[4], asctime[3]]);
+  if (!parts) return null;
+  const [, day, month, year, time] = parts;
+  const monthIndex = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ].indexOf(month);
+  if (monthIndex < 0) return null;
+  const [hour, minute, second] = time.split(":").map(Number);
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  const at = new Date(0);
+  at.setUTCHours(hour, minute, second);
+  let full = Number(year);
+  if (old) {
+    const limit = new Date(now);
+    limit.setUTCFullYear(limit.getUTCFullYear() + 50);
+    full += Math.floor(limit.getUTCFullYear() / 100) * 100;
+    at.setUTCFullYear(full, monthIndex, Number(day));
+    if (at > limit) full -= 100;
+  }
+  at.setUTCFullYear(full, monthIndex, Number(day));
+  return at.getUTCMonth() === monthIndex && at.getUTCDate() === Number(day)
+    ? at.getTime()
+    : null;
+}
+
 /**
  * Records, a scripted server with its own truth, and a scripted store.
  * The oracle state lives here and never reads the engine.
@@ -244,8 +302,9 @@ function world(
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
       const response = await answerFor(id, peer, kind);
       const header = response.headers.get("retry-after");
-      if (header && /^\d+$/.test(header))
-        deadlines.set(k, Date.now() + Number(header) * 1000);
+      const observed = observedDeadline(header, Date.now());
+      if (observed !== null)
+        deadlines.set(k, Math.max(deadlines.get(k) ?? 0, observed));
       return response;
     },
   );
@@ -257,10 +316,18 @@ function world(
     async list() {
       return [...records.values()];
     },
-    async mergeOutbox(id: string, mutate: (s: OutboxItem) => OutboxItem) {
+    async mergeOutbox(
+      id: string,
+      mutate: (s: OutboxItem, group: OutboxItem[]) => OutboxItem,
+      predecessors: readonly string[] = [],
+    ) {
       const current = records.get(id);
       if (!current) return undefined;
-      const next = mutate(current);
+      const parents = predecessors.flatMap((id) => {
+        const row = records.get(id);
+        return row ? [row] : [];
+      });
+      const next = mutate(current, parents);
       if (next === current) return current;
       // Classify the write by the recipient that it changes.
       const commit: (() => void)[] = [];
@@ -1021,7 +1088,7 @@ for (const phase of ["receipt", "post", "envelope", "open", "offline"] as const)
     const kind = phase === "offline" || phase === "open" ? "receipt" : phase;
     const w = world(t, [row], {
       self: {
-        holds: "full",
+        holds: phase === "receipt" || phase === "post" ? "header" : "full",
         variant: phase === "envelope",
         script: { [kind]: [answer] },
       },
@@ -1030,7 +1097,7 @@ for (const phase of ["receipt", "post", "envelope", "open", "offline"] as const)
     nav.onLine = true;
     await w.engine.tick();
     await w.advance(121_000);
-    finish(w, phase, phase === "post" ? 1 : 0);
+    finish(w, phase, phase === "post" ? 2 : phase === "receipt" ? 1 : 0);
   });
 
 for (const field of ["admission", "interpretation", "body_status"] as const)
@@ -1290,3 +1357,49 @@ test("a child retry does not restart a stopped predecessor", async (t) => {
   assert.equal(w.posts(child.id), 1);
   assert.equal(w.records.get(parent.id)?.stopped, true);
 });
+
+test("the observer rejects an automatic request before the longest seen header", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
+  const row = rowFor(variants[1], ["self"], "g", 0, { self: SENT });
+  const w = world(t, [row], {
+    self: {
+      script: {
+        receipt: [
+          () =>
+            json(503, {}, { "Retry-After": new Date(130_000).toUTCString() }),
+          () => json(503, {}, { "Retry-After": "1" }),
+          () => json(503, {}),
+        ],
+      },
+    },
+  });
+  const url = `http://self.test/api/v1/receipts/${encodeURIComponent(row.id)}`;
+  await w.explicitly(row, () => fetch(url));
+  await w.explicitly(row, () => fetch(url));
+  t.mock.timers.setTime(12_000);
+  await fetch(url);
+  assert.equal(w.violations.length, 1);
+  assert.match(w.violations[0], /before the server's Retry-After deadline/);
+});
+
+for (const bad of [
+  "Sat, 31 Feb 2035 00:00:00 GMT",
+  "Saturday, 31-Feb-35 00:00:00 GMT",
+  "Sat Feb 31 00:00:00 2035",
+  "Thu, 01 Mar 2035 24:00:00 GMT",
+])
+  test(`an impossible Retry-After date uses ordinary backoff: ${bad}`, async (t) => {
+    t.mock.timers.enable({
+      apis: ["Date", "setTimeout"],
+      now: Date.UTC(2026, 10, 26),
+    });
+    const row = rowFor(variants[1], ["self"]);
+    const w = world(t, [row], {
+      self: { script: { post: [() => json(503, {}, { "Retry-After": bad })] } },
+    });
+    await w.engine.tick();
+    assert.equal(
+      w.records.get(row.id)?.peers.self.nextAttempt,
+      Date.now() + 15_000,
+    );
+  });

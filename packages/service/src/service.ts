@@ -2121,6 +2121,7 @@ export class DictionaryService {
       await request.body.cancel().catch(() => {});
     if (origin && (this.options.corsOrigins ?? []).includes(origin)) {
       response.headers.set("access-control-allow-origin", origin);
+      response.headers.append("access-control-expose-headers", "Retry-After");
       response.headers.set("vary", "Origin");
     }
     return response;

@@ -823,20 +823,32 @@ export class LocalStore {
    */
   async mergeOutbox(
     id: string,
-    mutate: (current: OutboxItem) => OutboxItem,
+    mutate: (current: OutboxItem, group: OutboxItem[]) => OutboxItem,
+    predecessors: readonly string[] = [],
   ): Promise<OutboxItem | undefined> {
     const db = await this.database;
     return new Promise((resolve, reject) => {
       const tx = db.transaction("outbox", "readwrite");
       const outbox = tx.objectStore("outbox");
       const request = outbox.get(id);
+      const rows = predecessors.map((id) => outbox.get(id));
+      let remaining = rows.length + 1;
       let result: OutboxItem | undefined;
       let failure: unknown;
-      request.onsuccess = () => {
+      const merge = () => {
+        if (--remaining) return;
         const current = request.result as OutboxItem | undefined;
         if (!current) return;
         try {
-          result = mutate(current);
+          const group = rows
+            .map((row) => row.result as OutboxItem | undefined)
+            .filter(
+              (row): row is OutboxItem =>
+                !!row &&
+                row.group === current.group &&
+                row.order < current.order,
+            );
+          result = mutate(current, group);
           // The same object means that the transaction changes nothing.
           if (result !== current) outbox.put(result, id);
         } catch (error) {
@@ -848,6 +860,8 @@ export class LocalStore {
           }
         }
       };
+      request.onsuccess = merge;
+      for (const row of rows) row.onsuccess = merge;
       tx.oncomplete = () => resolve(result);
       tx.onabort = () =>
         reject(
@@ -878,7 +892,10 @@ export class LocalStore {
         try {
           const records = items.result as OutboxItem[];
           const item = records.find((record) => record.id === id);
-          if (!item) return;
+          if (!item)
+            throw new Error(
+              "This record is no longer in this browser's outbox.",
+            );
           if (
             Object.values(item.peers).length > 0 &&
             Object.values(item.peers).every((peer) => peer.state === "accepted")

@@ -155,7 +155,7 @@ export async function outboxPage(
       );
     if (stopped.length)
       reasons.push(
-        "Stopped records stay in this browser and are not sent again until you select Resume.",
+        "Stopped records stay in this browser. Automatic sends stay paused until you select Resume. A send you already requested can still start.",
       );
     intro.hidden = active.length === 0;
     intro.textContent = reasons.join(" ");
@@ -327,7 +327,9 @@ function row(
             ? "Next save attempt"
             : view.next.kind === "receipt"
               ? "Next receipt check"
-              : "Next try"
+              : view.next.kind === "envelope"
+                ? "Next envelope check"
+                : "Next try"
         } ${inDuration(view.next.at - Date.now())}.`,
       );
     if (view.status === "unresolved")

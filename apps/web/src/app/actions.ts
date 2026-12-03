@@ -189,7 +189,7 @@ export class Signer {
     session.touch();
     return { group, items: signed, ids };
   }
-  /** Signs, persists, then dispatches the group in order. Returns the stored items after the first attempt. */
+  /** Signs, persists, then dispatches the group in order. Reads the stored outcomes after all group members take their turns. */
   async publish(
     items: GroupItem[],
     peerIds: string[] = this.session.preferences.peers.map((peer) => peer.id),
@@ -199,22 +199,7 @@ export class Signer {
     // leaves the records in the outbox, where the retry loop continues.
     // The caller still gets the saved items, so it updates its view and
     // does not offer to sign the same change again.
-    // Each record gets its own explicit turn. A failure of an earlier
-    // record holds only the recipients that still depend on it.
-    const results: OutboxItem[] = [];
-    for (const item of signed.items) {
-      let delivered: OutboxItem | undefined;
-      try {
-        delivered = await this.delivery.deliver(item.id, true);
-      } catch {
-        // The record stays in the outbox with its own retry.
-      }
-      if (!delivered)
-        delivered = await this.session.store
-          .get<OutboxItem>("outbox", item.id)
-          .catch(() => undefined);
-      results.push(delivered ?? item);
-    }
+    const { items: results } = await this.delivery.deliverGroup(signed.items);
     for (const item of items)
       if (typeof item.action.word === "string") forgetWord(item.action.word);
     return results;

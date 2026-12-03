@@ -1,4 +1,13 @@
 import { readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  FileObjectStore,
+  SqliteCoordinator,
+} from "../../server/src/storage.ts";
+import { DictionaryService } from "../../../packages/service/src/service.ts";
 import { expect, test, type Page } from "@playwright/test";
 import type { OutboxItem } from "../src/data/store.ts";
 import type { Transport } from "../src/model/types.ts";
@@ -1953,4 +1962,341 @@ test("a pending acceptance hides the older offline failure in the outbox summary
   await expect(
     page.getByText(/Some delivery outcomes are unknown/),
   ).toBeVisible();
+});
+
+async function publishDraft(page: Page) {
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { newDraft } = await import(String("/src/model/draft.ts"));
+    await new LocalStore().put(
+      "drafts",
+      "current",
+      newDraft({
+        spelling: "brodu",
+        kind: "gismu",
+        meaning: "A disposable example definition.",
+        text: "A disposable example definition.",
+        structured: false,
+        frameMode: "none",
+        step: 5,
+      }),
+    );
+  });
+  await page.goto("/new/publish");
+}
+
+for (const entry of ["wizard", "rafsi claim"] as const)
+  test(`the ${entry} announces acceptance saved during the last group member`, async ({
+    page,
+    context,
+  }) => {
+    await createIdentity(page);
+    if (entry === "wizard") await publishDraft(page);
+    else {
+      await page.goto("/claim/vlacku");
+      await page.getByLabel("Rafsi spelling").fill("vlak");
+      await page
+        .getByRole("button", { name: "Check claims and preview" })
+        .click();
+    }
+    const other = await context.newPage();
+    await other.goto("/about");
+    await expect(other.locator("main h1")).toBeAttached();
+    let firstId: string | undefined;
+    let oldLookups = 0;
+    let postCount = 0;
+    await page.route("**/api/v1/receipts/**", async (route) => {
+      if (
+        postCount === 1 &&
+        decodeURIComponent(route.request().url()).endsWith("/" + firstId)
+      ) {
+        oldLookups++;
+        return route.fulfill({ status: 503, json: { message: "Busy." } });
+      }
+      return route.continue();
+    });
+    await page.route("**/api/v1/events", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      const timing = ++postCount;
+      if (timing === 1) {
+        firstId = (route.request().postDataJSON() as Transport).envelope.id;
+        expect((await route.fetch()).status()).toBe(201);
+        return route.fulfill({
+          status: 503,
+          json: { message: "Answer lost." },
+        });
+      }
+      if (timing === 2) {
+        await other.evaluate(
+          async ({ id, corePath }) => {
+            const core = await import(corePath);
+            await core.initializeCore();
+            const { LocalStore } = await import(String("/src/data/store.ts"));
+            const { DeliveryEngine } = await import(
+              String("/src/data/delivery.ts")
+            );
+            const row = await new DeliveryEngine(new LocalStore()).tryNow(id);
+            if (row?.peers.self.state !== "accepted")
+              throw new Error("Receipt did not save.");
+          },
+          { id: firstId!, corePath },
+        );
+      }
+      return route.continue();
+    });
+    const publish =
+      entry === "wizard"
+        ? page
+            .locator("aside")
+            .getByRole("button", { name: "Publish", exact: true })
+        : page.getByRole("button", { name: "Sign and publish the claim" });
+    await publish.click();
+    await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+    await page.getByRole("button", { name: "Unlock", exact: true }).click();
+    await freeze(page);
+    await acceptFirstSignature(page);
+    await expect
+      .poll(async () =>
+        (await readOutbox(page)).map((row) => row.peers.self.state).sort(),
+      )
+      .toEqual(["accepted", "accepted"]);
+    await expect(page.locator("#app > [role=status]")).toContainText(
+      entry === "wizard"
+        ? "Published brodu with your endorsement."
+        : "Published the claim vlak for vlacku with your endorsement.",
+    );
+    await expect(page).toHaveURL(
+      entry === "wizard" ? /\/word\/brodu/ : /\/word\/vlacku/,
+    );
+    expect(postCount).toBe(2);
+    expect(oldLookups).toBe(0);
+  });
+
+test("one saved-group Try now gives each failed record one network turn", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await publishDraft(page);
+  const { posts, lookups } = deliveryRequests(page);
+  await page.route("**/api/v1/events", (route) =>
+    route.fulfill({
+      status: 503,
+      headers: { "retry-after": "600" },
+      json: { message: "Busy." },
+    }),
+  );
+  await page.route("**/api/v1/receipts/**", (route) =>
+    route.fulfill({
+      status: 404,
+      json: { message: "Missing." },
+    }),
+  );
+  await page
+    .locator("aside")
+    .getByRole("button", { name: "Publish", exact: true })
+    .click();
+  await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+  await page.getByRole("button", { name: "Unlock", exact: true }).click();
+  await acceptFirstSignature(page);
+  const saved = page.getByRole("region", { name: "Saved publication" });
+  await expect(saved).toContainText("Saved. Outcome unconfirmed.");
+  const rows = () => readOutbox(page);
+  await expect
+    .poll(async () => (await rows()).map((row) => row.peers.self.state).sort())
+    .toEqual(["unknown", "unknown"]);
+  expect.soft(posts).toHaveLength(2);
+  expect.soft(lookups).toHaveLength(0);
+  const before = posts.length;
+  const beforeLookups = lookups.length;
+  await saved.getByRole("button", { name: "Try now" }).click();
+  await expect
+    .poll(async () =>
+      (await rows()).every((row) => row.peers.self.attempts >= 2),
+    )
+    .toBe(true);
+  await expect(saved.getByRole("button", { name: "Try now" })).toBeEnabled();
+  expect(posts.slice(before)).toHaveLength(2);
+  expect(lookups.slice(beforeLookups)).toHaveLength(2);
+});
+
+for (const action of ["Resume", "Discard", "Stop retrying"] as const)
+  test(`outbox ${action} reports a row discarded in another page`, async ({
+    page,
+    context,
+  }) => {
+    await page.goto("/about");
+    const id = await page.evaluate(
+      async ({ corePath, action }) => {
+        const core = await import(corePath);
+        await core.initializeCore();
+        const { LocalStore } = await import(String("/src/data/store.ts"));
+        const { outboxItem } = await import(String("/src/data/lifecycle.ts"));
+        const item = outboxItem(
+          core.createEvent(
+            crypto.getRandomValues(new Uint8Array(32)),
+            [],
+            "1".repeat(32),
+            { kind: "identity.profile" },
+            { name: "Stale action", bio: [], links: [] },
+          ),
+          "stale",
+          0,
+          {
+            self: {
+              origin: location.origin,
+              base: "/api/v1",
+              label: "This server",
+            },
+          },
+        );
+        item.stopped = action !== "Stop retrying";
+        Object.assign(item.peers.self, {
+          state: "unknown",
+          nextAttempt: Date.now() + 600_000,
+        });
+        await new LocalStore().queueGroup([item]);
+        return item.id;
+      },
+      { corePath, action },
+    );
+    await page.goto("/outbox");
+    const button = page.getByRole("button", { name: action, exact: true });
+    await expect(button).toBeVisible();
+    if (action === "Resume")
+      await expect
+        .soft(page.locator("main"))
+        .toContainText(
+          "Automatic sends stay paused until you select Resume. A send you already requested can still start.",
+        );
+    const other = await context.newPage();
+    await other.goto("/about");
+    await other.evaluate(async (id) => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const { DeliveryEngine } = await import(String("/src/data/delivery.ts"));
+      const engine = new DeliveryEngine(new LocalStore());
+      await engine.stop(id);
+      await engine.discard(id);
+    }, id);
+    if (action === "Discard") page.once("dialog", (dialog) => dialog.accept());
+    await expect(button).toBeAttached();
+    await button.evaluate((node) => (node as HTMLButtonElement).click());
+    await expect(page.locator("#app > [role=status]")).toContainText(
+      "This record is no longer in this browser's outbox.",
+    );
+    expect(await readOutbox(page)).toEqual([]);
+  });
+
+test("bundled cross-origin peers expose Retry-After on both reads and POST", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  const appOrigin = new URL(page.url()).origin;
+  const directory = await mkdtemp(join(tmpdir(), "delivery-headers-"));
+  const coordinator = new SqliteCoordinator(join(directory, "records.sqlite"));
+  const service = new DictionaryService(
+    new FileObjectStore(join(directory, "objects")),
+    coordinator,
+    {
+      serverId: "delivery-headers",
+      policyUrl: "https://example.invalid/policy",
+      corsOrigins: [appOrigin],
+    },
+  );
+  const server = createServer(async (incoming, outgoing) => {
+    try {
+      const chunks: Buffer[] = [];
+      for await (const bytes of incoming) chunks.push(bytes);
+      const body = chunks.length ? Buffer.concat(chunks) : undefined;
+      const response = await service.fetch(
+        new Request(`http://${incoming.headers.host}${incoming.url}`, {
+          method: incoming.method,
+          headers: Object.entries(incoming.headers).flatMap<[string, string]>(
+            ([name, value]) =>
+              value === undefined ? [] : [[name, String(value)]],
+          ),
+          body,
+        }),
+      );
+      const headers = Object.fromEntries(response.headers);
+      if (incoming.method === "OPTIONS") {
+        outgoing.writeHead(response.status, headers).end();
+      } else {
+        // The proxy adds the same delay to all three response shapes.
+        await response.body?.cancel();
+        outgoing
+          .writeHead(503, {
+            ...headers,
+            "retry-after": "120",
+            "content-type": "application/json",
+          })
+          .end(JSON.stringify({ message: "Busy." }));
+      }
+    } catch (error) {
+      outgoing.destroy(error as Error);
+    }
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(
+        Number(process.env.JVC_TEST_PEER_PORT ?? 0),
+        "127.0.0.1",
+        resolve,
+      );
+    });
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("No peer port.");
+    const results = await page.evaluate(async (port) => {
+      const { getReceipt, objectBytes, postEvent, retryAtOf } = await import(
+        String("/src/data/api.ts")
+      );
+      const peer = {
+        id: "other",
+        label: "Other",
+        base: `http://127.0.0.1:${port}/api/v1`,
+      };
+      const id = "jve1:" + "a".repeat(64);
+      const operations = [
+        (options: { peer: typeof peer }) => getReceipt(id, options),
+        (options: { peer: typeof peer }) =>
+          objectBytes(`/events/${encodeURIComponent(id)}`, 20480, options),
+        (options: { peer: typeof peer }) => postEvent("{}", options),
+      ];
+      return Promise.all(
+        operations.map(async (operation) => {
+          const start = Date.now();
+          let floor: number | undefined;
+          const options = {
+            peer,
+            onRetryAfter(at: number) {
+              floor = at;
+            },
+          };
+          try {
+            await operation(options);
+            throw new Error("The proxy did not reply 503.");
+          } catch (error) {
+            return {
+              status: (error as { status?: number }).status,
+              floor: floor === undefined ? null : floor - start,
+              deadline: retryAtOf(error) === floor,
+            };
+          }
+        }),
+      );
+    }, address.port);
+    expect(results).toHaveLength(3);
+    for (const result of results) {
+      expect(result).toMatchObject({ status: 503, deadline: true });
+      expect(result.floor).toBeGreaterThanOrEqual(120_000);
+    }
+  } finally {
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+    coordinator.close();
+    await rm(directory, { recursive: true, force: true });
+  }
 });

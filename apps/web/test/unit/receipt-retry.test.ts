@@ -114,9 +114,14 @@ function fixture(t: TestContext, signed = signedProfile()) {
     },
     async mergeOutbox(
       id: string,
-      mutate: (snapshot: typeof item) => typeof item,
+      mutate: (snapshot: typeof item, parents: OutboxItem[]) => typeof item,
+      predecessors: readonly string[] = [],
     ) {
-      const next = mutate(records.get(id)!);
+      const parents = predecessors.flatMap((id) => {
+        const row = records.get(id);
+        return row ? [row] : [];
+      });
+      const next = mutate(records.get(id)!, parents);
       const peer = next.peers.self;
       if (id === item.id && peer.state === "accepted" && fail.outcome > 0) {
         fail.outcome--;
