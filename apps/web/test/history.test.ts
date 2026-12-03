@@ -30,6 +30,7 @@ test("a failed local write never reports a saved group and sends nothing", async
     await core.initializeCore();
     const { createKey } = await import(String("/src/data/keys.ts"));
     const { Signer } = await import(String("/src/app/actions.ts"));
+    const { DeliveryEngine } = await import(String("/src/data/delivery.ts"));
     const created = await createKey("storage failure");
     let calls = 0;
     const oldFetch = window.fetch;
@@ -58,7 +59,8 @@ test("a failed local write never reports a saved group and sends nothing", async
       touch() {},
       signingDisabled: async () => null,
     };
-    const signer = new Signer(session as any, {} as any, () => true);
+    const delivery = new DeliveryEngine(store as any);
+    const signer = new Signer(session as any, delivery, () => true);
     try {
       await signer.publish([
         {
@@ -74,7 +76,7 @@ test("a failed local write never reports a saved group and sends nothing", async
     } catch (error) {
       const offlineCalls = calls;
       // This probe uses the ordinary self peer, so a peer or offline bypass cannot hide a fetch.
-      const onlineSigner = new Signer(session as any, {} as any, () => false);
+      const onlineSigner = new Signer(session as any, delivery, () => false);
       await onlineSigner
         .publish([
           {

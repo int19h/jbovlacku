@@ -1,4 +1,5 @@
 /** Shared application services handed to every page. */
+import { notifyListener } from "../lib/notify.ts";
 import type { LocalStore } from "../data/store.ts";
 import type { DeliveryEngine } from "../data/delivery.ts";
 import type { Session } from "./session.ts";
@@ -49,7 +50,7 @@ export class OwnState {
   invalidate() {
     this.cache = null;
     this.lastError = null;
-    for (const listener of this.listeners) listener();
+    for (const listener of this.listeners) notifyListener(listener);
   }
 }
 export interface App {

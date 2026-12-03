@@ -48,6 +48,10 @@ export class RequestError extends Error {
     message: string,
     public code: string | null = null,
     public retryAfterMs: number | null = null,
+    /** The absolute time from Retry-After, fixed when the headers arrived. */
+    public retryAt: number | null = retryAfterMs === null
+      ? null
+      : Date.now() + retryAfterMs,
   ) {
     super(message);
   }
@@ -124,18 +128,98 @@ export async function readBounded(
 export interface RequestOptions extends RequestInit {
   peer?: Peer;
   timeoutMs?: number;
+  onRetryAfter?: (deadline: number) => void;
 }
-function parseRetryAfter(value: string | null): number | null {
+/**
+ * The absolute Retry-After deadline. Seconds count from `received`, the time
+ * the headers arrived. A date is already absolute. An unrepresentable or
+ * malformed value gives null, so ordinary backoff applies.
+ */
+export function retryDeadline(
+  value: string | null,
+  received: number,
+): number | null {
   if (!value) return null;
-  if (/^\d+$/.test(value)) return Number(value) * 1000;
-  const date = Date.parse(value);
-  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
+  const text = value.trim();
+  if (/^\d+$/.test(text)) {
+    const at = received + Number(text) * 1000;
+    return Number.isSafeInteger(at) ? at : null;
+  }
+  // Accept the three HTTP-date forms. Check the calendar date after parsing
+  // because Date.parse normalizes dates such as February 31.
+  const shortDay = "(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)";
+  const fullDay =
+    "(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)";
+  const day = "(?<day>[0-9]{2})";
+  const month = "(?<month>[A-Z][a-z]{2})";
+  const time = "(?<time>[0-9]{2}:[0-9]{2}:[0-9]{2})";
+  const year = "(?<year>[0-9]{4})";
+  const parts =
+    text.match(new RegExp(`^${shortDay}, ${day} ${month} ${year} ${time} GMT$`))
+      ?.groups ??
+    text.match(
+      new RegExp(`^${fullDay}, ${day}-${month}-(?<year>[0-9]{2}) ${time} GMT$`),
+    )?.groups ??
+    text.match(
+      new RegExp(`^${shortDay} ${month} (?<day>[ 0-9][0-9]) ${time} ${year}$`),
+    )?.groups;
+  if (!parts) return null;
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ];
+  const number = months.indexOf(parts.month) + 1;
+  if (!number) return null;
+  const iso = (year: number) =>
+    `${String(year).padStart(4, "0")}-${String(number).padStart(2, "0")}-${parts.day.padStart(2, "0").replace(" ", "0")}T${parts.time}.000Z`;
+  let full = Number(parts.year);
+  if (parts.year.length === 2) {
+    const limit = new Date(received);
+    limit.setUTCFullYear(limit.getUTCFullYear() + 50);
+    full += limit.getUTCFullYear() - (limit.getUTCFullYear() % 100);
+    if (Date.parse(iso(full)) > limit.getTime()) full -= 100;
+  }
+  const expected = iso(full);
+  const at = Date.parse(expected);
+  return Number.isSafeInteger(at) && new Date(at).toISOString() === expected
+    ? Math.max(at, received)
+    : null;
+}
+/** Adds the server's deadline to an error from a response that had one. */
+function withDeadline(error: unknown, retryAt: number | null): unknown {
+  if (retryAt !== null && error !== null && typeof error === "object")
+    Object.assign(error, { retryAt });
+  return error;
+}
+/** The absolute Retry-After deadline that an error carries, if any. */
+export function retryAtOf(error: unknown): number | null {
+  const at = (error as { retryAt?: unknown } | null)?.retryAt;
+  return typeof at === "number" && Number.isFinite(at) ? at : null;
 }
 export async function objectBytes(
   path: string,
   limit: number,
   options: RequestOptions = {},
 ): Promise<Uint8Array> {
+  return (await objectBytesWithDeadline(path, limit, options)).bytes;
+}
+/** Reads a response and its absolute Retry-After deadline, if it has one. */
+async function objectBytesWithDeadline(
+  path: string,
+  limit: number,
+  options: RequestOptions = {},
+): Promise<{ bytes: Uint8Array; retryAt: number | null }> {
+  const { onRetryAfter, ...fetchOptions } = options;
   const peer = options.peer ?? selfPeer;
   const signals = [AbortSignal.timeout(options.timeoutMs ?? 20000)];
   if (options.signal) signals.push(options.signal);
@@ -144,7 +228,7 @@ export async function objectBytes(
   try {
     signal.throwIfAborted();
     response = await fetch(`${peer.base}${path}`, {
-      ...options,
+      ...fetchOptions,
       credentials: "omit",
       signal,
     });
@@ -158,20 +242,36 @@ export async function objectBytes(
     if (options.signal?.aborted) throw error;
     throw new TransportError("No connection to the server.", "offline");
   }
+  // Fix the server's deadline when the headers arrive. A later body failure
+  // keeps it.
+  const received = Date.now();
+  const retryAt = retryDeadline(response.headers.get("retry-after"), received);
+  if (retryAt !== null) onRetryAfter?.(retryAt);
   let bytes: Uint8Array;
   try {
     bytes = await readBounded(response, limit, signal);
   } catch (error) {
-    if ((error as { name?: string } | null)?.name === "QuotaExceededError")
-      throw error;
-    if ((error as { name?: string } | null)?.name === "TimeoutError")
-      throw new TransportError("The server did not answer in time.", "timeout");
-    if (options.signal?.aborted) throw error;
-    if (error instanceof TypeError)
-      throw new TransportError("No connection to the server.", "offline");
-    // An error answer keeps its status when its body is too large. The body
-    // is discarded, and the error uses the plain status message.
-    if (!(error instanceof ByteLimitError) || response.ok) throw error;
+    const name = (error as { name?: string } | null)?.name;
+    if (name === "QuotaExceededError") throw error;
+    if (response.ok) {
+      // A damaged body never proves acceptance. The deadline still holds.
+      if (name === "TimeoutError")
+        throw withDeadline(
+          new TransportError("The server did not answer in time.", "timeout"),
+          retryAt,
+        );
+      if (options.signal?.aborted) throw error;
+      if (error instanceof TypeError)
+        throw withDeadline(
+          new TransportError("No connection to the server.", "offline"),
+          retryAt,
+        );
+      throw withDeadline(error, retryAt);
+    }
+    // An error answer keeps its status and deadline when its body is too
+    // large, interrupted or late. The body is discarded, and the error uses
+    // the plain status message. A damaged body never proves acceptance.
+    if (name !== "TimeoutError" && options.signal?.aborted) throw error;
     bytes = new Uint8Array();
   }
   if (!response.ok) {
@@ -186,18 +286,48 @@ export async function objectBytes(
       response.status,
       message,
       code,
-      parseRetryAfter(response.headers.get("retry-after")),
+      retryAt === null ? null : Math.max(0, retryAt - received),
+      retryAt,
     );
   }
-  return bytes;
+  return { bytes, retryAt };
 }
 export async function api<T = unknown>(
   path: string,
   options: RequestOptions = {},
 ): Promise<T> {
-  return JSON.parse(
-    new TextDecoder().decode(await objectBytes(path, 16777216, options)),
-  ) as T;
+  return (await apiWithDeadline<T>(path, options)).value;
+}
+/** Parses a JSON answer. A parse error keeps the response's deadline. */
+async function apiWithDeadline<T>(
+  path: string,
+  options: RequestOptions,
+): Promise<{ value: T; retryAt: number | null }> {
+  const { bytes, retryAt } = await objectBytesWithDeadline(
+    path,
+    16777216,
+    options,
+  );
+  try {
+    return {
+      value: JSON.parse(new TextDecoder().decode(bytes)) as T,
+      retryAt,
+    };
+  } catch (error) {
+    throw withDeadline(error, retryAt);
+  }
+}
+/** Validates a receipt answer. An unusable receipt keeps the deadline. */
+async function receiptWithDeadline(
+  path: string,
+  options: RequestOptions,
+): Promise<Receipt> {
+  const { value, retryAt } = await apiWithDeadline(path, options);
+  try {
+    return validateReceipt(value);
+  } catch (error) {
+    throw withDeadline(error, retryAt);
+  }
 }
 /** Fetches and verifies one signed envelope. */
 export async function getEnvelope(
@@ -319,28 +449,34 @@ export function validateReceipt(value: unknown): Receipt {
   if (
     !isObject(value) ||
     !eventId(value.id) ||
-    !["accepted", "duplicate", "refused"].includes(String(value.admission)) ||
+    typeof value.admission !== "string" ||
+    !["accepted", "duplicate", "refused"].includes(value.admission) ||
+    typeof value.interpretation !== "string" ||
     !["effective", "pending", "suspended", "inert", "unavailable"].includes(
-      String(value.interpretation),
+      value.interpretation,
     ) ||
+    typeof value.body_status !== "string" ||
     !["none", "present", "missing", "withheld", "invalid"].includes(
-      String(value.body_status),
+      value.body_status,
     ) ||
     !Array.isArray(value.reasons) ||
     value.reasons.some((reason) => typeof reason !== "string") ||
     !(value.cursor === null || typeof value.cursor === "string") ||
     !(value.snapshot === null || hashId(value.snapshot)) ||
-    typeof value.view !== "string"
+    !eventId(value.view) ||
+    !(value.body_hash === null || hashId(value.body_hash))
   )
     throw new Error(
       "The server returned an invalid receipt. Delivery remains unknown.",
     );
+  if (!(value.envelope_hash === null || hashId(value.envelope_hash)))
+    throw new Error(
+      "The receipt does not name the stored envelope. Delivery remains unknown.",
+    );
   return value as unknown as Receipt;
 }
 export async function getReceipt(id: string, options: RequestOptions = {}) {
-  return validateReceipt(
-    await api(`/receipts/${encodeURIComponent(id)}`, options),
-  );
+  return receiptWithDeadline(`/receipts/${encodeURIComponent(id)}`, options);
 }
 // This page session tracks only records whose local delivery it confirmed.
 const acceptedAwaitingView = new Map<string, Receipt>();
@@ -1451,12 +1587,10 @@ export async function postEvent(
   transport: string,
   options: RequestOptions = {},
 ) {
-  return validateReceipt(
-    await api("/events", {
-      ...options,
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: transport,
-    }),
-  );
+  return receiptWithDeadline("/events", {
+    ...options,
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: transport,
+  });
 }

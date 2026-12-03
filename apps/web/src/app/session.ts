@@ -3,6 +3,7 @@
  * working key stays in memory and locks after 15 idle minutes unless the
  * session setting applies.
  */
+import { notifyListener } from "../lib/notify.ts";
 import { setPreferredView } from "../data/api.ts";
 import {
   el,
@@ -103,7 +104,7 @@ export class Session {
     return () => this.listeners.delete(listener);
   }
   private changed() {
-    for (const listener of this.listeners) listener(this);
+    for (const listener of this.listeners) notifyListener(listener, this);
   }
   get unlocked() {
     return Boolean(this.backup && this.workingKey);

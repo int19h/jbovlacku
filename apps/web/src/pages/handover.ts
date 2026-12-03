@@ -33,7 +33,7 @@ import {
   type HandoverRecord,
   type PeerKnowledge,
 } from "../data/lifecycle.ts";
-import { savedPeer } from "../data/delivery.ts";
+import { isFinished, savedPeer } from "../data/delivery.ts";
 import type { Envelope } from "../model/types.ts";
 import type { KeyBackup, OutboxItem, SavedRecipient } from "../data/store.ts";
 import type { Peer } from "../data/api.ts";
@@ -73,9 +73,8 @@ export async function handoverState(
   const items = await app.delivery.items();
   const transfer = items.find((i) => i.id === record.transfer) ?? null;
   const accept = items.find((i) => i.id === record.accept) ?? null;
-  const done = (item: OutboxItem | null) =>
-    item !== null &&
-    Object.values(item.peers).every((peer) => peer.state === "accepted");
+  // A row without recipients is no evidence of delivery.
+  const done = (item: OutboxItem | null) => item !== null && isFinished(item);
   return {
     transfer,
     accept,
@@ -713,19 +712,20 @@ export async function handoverPage(
           transfer: fresh.transfer.id,
         });
         const { recipients } = configuredPeers(app);
-        const record = await queueRecoveryAcceptance(
-          app.store,
-          fresh.transfer,
-          outboxItem(transport, crypto.randomUUID(), 0, recipients),
-          old,
-          backup,
+        const transfer = fresh.transfer;
+        const accept = outboxItem(
+          transport,
+          crypto.randomUUID(),
+          0,
+          recipients,
         );
-        session.adoptSuccessor(backup, key);
-        app.own.invalidate();
-        await app.delivery.invalidate();
-        void app.delivery
-          .deliver(record.transfer, true)
-          .then(() => app.delivery.deliver(record.accept, true));
+        await saveAndDeliverHandover(
+          app,
+          [transfer.id, accept.id],
+          () =>
+            queueRecoveryAcceptance(app.store, transfer, accept, old, backup),
+          () => session.adoptSuccessor(backup, key),
+        );
         navigate("/identity");
         app.announce(
           "One recovery acceptance is saved and uploading. The old key stays retired.",
@@ -877,20 +877,20 @@ export async function handoverPage(
           { kind: "identity.accept", transfer: transfer.envelope.id },
         );
         const group = crypto.randomUUID();
-        const record = await queueHandover(app.store, {
-          transfer: outboxItem(transfer, group, 0, recipients),
-          accept: outboxItem(accept, group, 1, recipients),
-          successor: successor!.backup,
-          old,
-          successorTested,
-          expectedHeads: fresh.storedHeads,
-        });
-        session.adoptSuccessor(successor!.backup, successor!.key);
-        app.own.invalidate();
-        await app.delivery.invalidate();
-        void app.delivery
-          .deliver(record.transfer, true)
-          .then(() => app.delivery.deliver(record.accept, true));
+        await saveAndDeliverHandover(
+          app,
+          [transfer.envelope.id, accept.envelope.id],
+          () =>
+            queueHandover(app.store, {
+              transfer: outboxItem(transfer, group, 0, recipients),
+              accept: outboxItem(accept, group, 1, recipients),
+              successor: successor!.backup,
+              old,
+              successorTested,
+              expectedHeads: fresh.storedHeads,
+            }),
+          () => session.adoptSuccessor(successor!.backup, successor!.key),
+        );
         navigate("/identity");
         app.announce("Old key retired. The handover is saved and uploading.");
       });
@@ -937,7 +937,75 @@ export async function handoverPage(
   renderRecovery();
   renderApprove();
 }
-/** The status of a stored handover, for the key page and this page. */
+/** Saves the handover and gives each member its first explicit delivery turn. */
+async function saveAndDeliverHandover(
+  app: App,
+  ids: string[],
+  save: () => Promise<HandoverRecord>,
+  adopt: () => void,
+) {
+  const release = app.delivery.holdAutomatic(ids);
+  try {
+    const record = await save();
+    adopt();
+    app.own.invalidate();
+    await app.delivery.invalidate();
+    void app.delivery
+      .items()
+      .then((rows) =>
+        app.delivery.deliverGroup(
+          rows.filter(
+            (row) => row.id === record.transfer || row.id === record.accept,
+          ),
+        ),
+      )
+      .finally(release)
+      .catch(() => {});
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+/** The headline reads the same delivery summary as the record lines. */
+export function handoverStatusLine(
+  delivery: App["delivery"],
+  state: {
+    transfer: OutboxItem | null;
+    accept: OutboxItem | null;
+    transferDone: boolean;
+    acceptDone: boolean;
+  },
+): string {
+  const summary = (item: OutboxItem | null) =>
+    item ? delivery.view(item) : null;
+  const transfer = summary(state.transfer);
+  const accept = summary(state.accept);
+  const word = (view: ReturnType<typeof summary>) => {
+    if (!view) return "unavailable in this browser";
+    if (view.accepted) return "accepted, saving the receipt";
+    if (view.saving)
+      return view.stopped
+        ? "stopped, saving a delivery result"
+        : "saving a delivery result";
+    if (view.stopped) return "stopped";
+    if (Object.values(view.peers).some((peer) => peer.status === "refused"))
+      return "refused";
+    return view.unconfirmed ? "unconfirmed" : "waiting";
+  };
+  return state.transferDone && state.acceptDone
+    ? "Handover complete. The new key is active, and the old key is retired."
+    : transfer?.accepted && accept?.accepted
+      ? "Both events were accepted. This browser still needs to save a receipt."
+      : state.transferDone
+        ? `Old key retired, acceptance ${word(accept)}.`
+        : state.acceptDone
+          ? `Acceptance delivered, transfer ${word(transfer)}.`
+          : word(transfer) === "waiting" && word(accept) === "waiting"
+            ? "Old key retired locally. Both events are waiting to upload."
+            : `Old key retired locally. Transfer ${word(transfer)}, acceptance ${word(accept)}.`;
+}
+
 export function renderExisting(
   container: HTMLElement,
   app: App,
@@ -952,14 +1020,26 @@ export function renderExisting(
   container.append(box);
   let updateGeneration = 0;
   let shownGeneration = 0;
+  let failedGeneration = 0;
   const update = async () => {
     const mine = ++updateGeneration;
     let state: Awaited<ReturnType<typeof handoverState>>;
     try {
       state = await handoverState(app, record);
     } catch {
-      // A failed read keeps the last shown state. It must not cancel an
-      // older successful read that is still to be shown.
+      // A failed read keeps the last shown state with a notice. It must not
+      // cancel an older successful read that is still to be shown.
+      if (box.isConnected && mine > shownGeneration) {
+        failedGeneration = Math.max(failedGeneration, mine);
+        box.querySelector("[data-handover-read-error]")?.remove();
+        box.prepend(
+          el("p", {
+            class: "small notice",
+            "data-handover-read-error": "",
+            text: "This browser could not read the handover records. The last known state stays below.",
+          }),
+        );
+      }
       return;
     }
     // Show the most recent successful result. Only a result that a newer
@@ -970,17 +1050,11 @@ export function renderExisting(
     // elsewhere during the read keeps that choice. The kind of element that
     // had focus decides which replacement gets it back.
     const active = document.activeElement;
-    const focusKind =
-      active && box.contains(active) ? active.tagName : null;
+    const focusKind = active && box.contains(active) ? active.tagName : null;
+    const notice = box.querySelector("[data-handover-read-error]");
     box.replaceChildren();
-    const line =
-      state.transferDone && state.acceptDone
-        ? "Handover complete. The new key is active, and the old key is retired."
-        : state.transferDone
-          ? "Old key retired, acceptance waiting."
-          : state.acceptDone
-            ? "Acceptance delivered, transfer waiting."
-            : "Old key retired locally. Both events are waiting to upload.";
+    if (notice && mine < failedGeneration) box.append(notice);
+    const line = handoverStatusLine(app.delivery, state);
     const statusLine = el("p", {
       class: "small",
       style: "font-weight:650;margin:0",
@@ -998,9 +1072,14 @@ export function renderExisting(
       if (!item) return p(`${name}: not in this browser's outbox.`, "meta");
       return p(
         `${name}: ${Object.entries(item.peers)
-          .map(
-            ([id, peer]) => `${savedPeer(item, id)?.label ?? id} ${peer.state}`,
-          )
+          .map(([id]) => {
+            const view = app.delivery.peerView(item, id);
+            if (view.phase || view.next?.kind === "save")
+              return `${savedPeer(item, id)?.label ?? id}: ${view.text}`;
+            const status =
+              view.status === "verifying" ? "unconfirmed" : view.status;
+            return `${savedPeer(item, id)?.label ?? id} ${status}`;
+          })
           .join(", ")}.`,
         "meta",
       );

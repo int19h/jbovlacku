@@ -1766,7 +1766,14 @@ test("a press that starts while the definitions load holds back the reorder", as
       await route.continue();
     },
   );
+  const word = page.waitForResponse(
+    `**/api/v1/words/${encodeURIComponent(f.words.cukta)}*`,
+  );
   await page.goto("/word/cukta");
+  const { definitions } = (await (await word).json()) as {
+    definitions: string[];
+  };
+  expect(definitions).toContain(f.definitions.cukta1);
   const copy = page.getByRole("button", { name: "Copy cukta" });
   await expect(copy).toBeVisible();
   await expect(page.locator("article.definition")).toHaveCount(0);
@@ -1775,7 +1782,9 @@ test("a press that starts while the definitions load holds back the reorder", as
   let before: (string | undefined)[] = [];
   try {
     releaseDefinition();
-    await expect(page.locator("article.definition")).toHaveCount(4);
+    await expect
+      .poll(async () => (await order(page)).sort())
+      .toEqual([...definitions].sort());
     before = await order(page);
     releaseScores();
     // The calculation finishes while the button is down. The scores wait
@@ -1814,8 +1823,15 @@ test("a word whose definitions all fail to load shows only the failure notices",
       : route.continue();
   });
   await page.goto("/word/cukta");
-  await expect(page.getByText(/^Definition .* is unavailable:/)).toHaveCount(4);
-  expect(definitions.has(f.definitions.cukta1)).toBe(true);
+  await expect.poll(() => definitions.has(f.definitions.cukta1)).toBe(true);
+  const notices = page.getByText(/^Definition .* is unavailable:/);
+  await expect(notices).toHaveCount(definitions.size);
+  for (const id of definitions)
+    await expect(
+      notices.filter({
+        hasText: `Definition ${id.slice(0, 20)}… is unavailable:`,
+      }),
+    ).toHaveCount(1);
   const list = page.locator(".definition-list");
   expect(await list.evaluate((node) => node.childNodes.length)).toBe(0);
   await expect(page.locator("main")).not.toContainText("undefined");

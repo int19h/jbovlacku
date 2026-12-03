@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setRichNodes, typeRichText, expectRichText } from "./rich-helpers.ts";
 import { test, expect, type Page } from "@playwright/test";
+import type { OutboxItem } from "../src/data/store.ts";
 import {
   acceptFirstSignature,
   establishOwnHistory,
@@ -751,7 +752,7 @@ test("a requested rafsi claim is signed even when every lookup fails, and a know
     .getByRole("button", { name: "Publish", exact: true })
     .click();
   const saved = page.getByRole("region", { name: "Saved publication" });
-  await expect(saved).toContainText("Saved. Not delivered yet.");
+  await expect(saved).toContainText("Saved. Outcome unconfirmed.");
   const records = await outboxRecords(page);
   expect(records.map((r: any) => r.kind).sort()).toEqual(
     [
@@ -829,7 +830,7 @@ test("after the group is saved, a lost delivery response offers delivery of the 
   await unlock.getByRole("button", { name: "Unlock" }).click();
   await acceptFirstSignature(page);
   const saved = page.getByRole("region", { name: "Saved publication" });
-  await expect(saved).toContainText("Saved. Not delivered yet.");
+  await expect(saved).toContainText("Saved. Outcome unconfirmed.");
   await expect(saved).toContainText(
     "Publishing again would create a second definition",
   );
@@ -976,7 +977,7 @@ test("a fully disconnected author signs a complete definition into storage and l
     .getByRole("button", { name: "Publish", exact: true })
     .click();
   const saved = page.getByRole("region", { name: "Saved publication" });
-  await expect(saved).toContainText("Saved. Not delivered yet.");
+  await expect(saved).toContainText("Saved. Outcome unconfirmed.");
   // Keep the whole first attempt disconnected before restoring manual delivery.
   await expect
     .poll(() =>
@@ -1144,17 +1145,14 @@ test("a failure right after the group commits still recovers the same group afte
     DeliveryEngine.prototype.invalidate = async () => {
       throw new Error("Injected refresh failure");
     };
-    const originalDeliver = DeliveryEngine.prototype.deliver;
-    DeliveryEngine.prototype.deliver = async function (
-      id: string,
-      explicit: boolean,
+    const originalDeliverGroup = DeliveryEngine.prototype.deliverGroup;
+    DeliveryEngine.prototype.deliverGroup = async function (
+      items: OutboxItem[],
+      group?: OutboxItem[],
     ) {
-      const result = await originalDeliver.call(this, id, explicit);
-      if (explicit) {
-        DeliveryEngine.prototype.deliver = originalDeliver;
-        throw new Error("Injected later step failure");
-      }
-      return result;
+      DeliveryEngine.prototype.deliverGroup = originalDeliverGroup;
+      await originalDeliverGroup.call(this, items, group);
+      throw new Error("Injected later step failure");
     };
     const originalDelete = IDBObjectStore.prototype.delete;
     IDBObjectStore.prototype.delete = function (
@@ -1173,7 +1171,7 @@ test("a failure right after the group commits still recovers the same group afte
     .getByRole("button", { name: "Publish", exact: true })
     .click();
   const saved = page.getByRole("region", { name: "Saved publication" });
-  await expect(saved).toContainText("Saved. Not delivered yet.");
+  await expect(saved).toContainText("Saved. Outcome unconfirmed.");
   await expect(
     saved.getByRole("button", { name: "Try now", exact: true }),
   ).toBeVisible();
@@ -1216,7 +1214,7 @@ test("a failure right after the group commits still recovers the same group afte
   ).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Saved publication" }),
-  ).toContainText("Saved. Not delivered yet.");
+  ).toContainText("Saved. Outcome unconfirmed.");
   await expect(
     page.getByRole("button", { name: "Publish", exact: true }),
   ).toHaveCount(0);
@@ -1261,7 +1259,14 @@ test("two tabs that publish the same reviewed revision keep one group, and a new
     .click();
   await expect(
     page.getByRole("region", { name: "Saved publication" }),
-  ).toContainText("Saved. Not delivered yet.");
+  ).toContainText("Saved. Outcome unconfirmed.");
+  // Let the first tab finish its sends, so that no record holds only its
+  // send mark when the second tab reads the outbox.
+  await expect
+    .poll(async () =>
+      (await outboxRecords(page)).map((record: any) => record.state),
+    )
+    .toEqual(["unknown", "unknown", "unknown", "unknown"]);
   const first = await outboxRecords(page);
   expect(first).toHaveLength(4);
   // The second tab's commit finds the revision already published and shows that group.
@@ -1281,7 +1286,7 @@ test("two tabs that publish the same reviewed revision keep one group, and a new
   );
   await expect(
     other.getByRole("region", { name: "Saved publication" }),
-  ).toContainText("Saved. Not delivered yet.");
+  ).toContainText("Saved. Outcome unconfirmed.");
   await expect(
     other
       .locator("aside")
@@ -1391,7 +1396,7 @@ test("a second tab that navigates after the first tab publishes does not bring t
     .click();
   await expect(
     page.getByRole("region", { name: "Saved publication" }),
-  ).toContainText("Saved. Not delivered yet.");
+  ).toContainText("Saved. Outcome unconfirmed.");
   const committed = await draftState(page);
   expect(committed.revision).toBeNull();
   expect(committed.last?.revision).toBe(revision);
@@ -3266,7 +3271,7 @@ test("a held first publication shows neutral progress until the send fails", asy
   } finally {
     release();
   }
-  await expect(saved).toContainText("Saved. Not delivered yet.");
+  await expect(saved).toContainText("Saved. Outcome unconfirmed.");
   await expect(saved.getByRole("button", { name: "Try now" })).toBeVisible();
   await expect(
     page.getByRole("link", { name: "4 not delivered" }),
@@ -3328,7 +3333,7 @@ for (const outcome of ["failure", "acceptance"] as const) {
       release();
     }
     if (outcome === "failure") {
-      await expect(saved).toContainText("Saved. Not delivered yet.");
+      await expect(saved).toContainText("Saved. Outcome unconfirmed.");
       await expect(
         saved.getByRole("button", { name: "Try now", exact: true }),
       ).toBeVisible();
