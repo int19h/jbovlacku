@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setRichNodes, typeRichText, expectRichText } from "./rich-helpers.ts";
 import { test, expect, type Page } from "@playwright/test";
+import type { OutboxItem } from "../src/data/store.ts";
 import {
   acceptFirstSignature,
   establishOwnHistory,
@@ -1144,17 +1145,14 @@ test("a failure right after the group commits still recovers the same group afte
     DeliveryEngine.prototype.invalidate = async () => {
       throw new Error("Injected refresh failure");
     };
-    const originalDeliver = DeliveryEngine.prototype.deliver;
-    DeliveryEngine.prototype.deliver = async function (
-      id: string,
-      explicit: boolean,
+    const originalDeliverGroup = DeliveryEngine.prototype.deliverGroup;
+    DeliveryEngine.prototype.deliverGroup = async function (
+      items: OutboxItem[],
+      group?: OutboxItem[],
     ) {
-      const result = await originalDeliver.call(this, id, explicit);
-      if (explicit) {
-        DeliveryEngine.prototype.deliver = originalDeliver;
-        throw new Error("Injected later step failure");
-      }
-      return result;
+      DeliveryEngine.prototype.deliverGroup = originalDeliverGroup;
+      await originalDeliverGroup.call(this, items, group);
+      throw new Error("Injected later step failure");
     };
     const originalDelete = IDBObjectStore.prototype.delete;
     IDBObjectStore.prototype.delete = function (

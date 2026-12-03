@@ -91,13 +91,15 @@ async function savedView(page: Page, failure = "none") {
       };
       const calls: string[] = [];
       const releases: (() => void)[] = [];
-      delivery.tryNow = async (id: string) => {
-        calls.push(id);
-        const item = items.find((item) => item.id === id)!;
-        item.peers.self.error = `Retry failure ${calls.length}.`;
-        await delivery.invalidate();
-        await new Promise<void>((resolve) => releases.push(resolve));
-        return item;
+      delivery.deliverGroup = async (requested: typeof items) => {
+        for (const item of requested) {
+          calls.push(item.id);
+          const stored = items.find((row) => row.id === item.id)!;
+          stored.peers.self.error = `Retry failure ${calls.length}.`;
+          await delivery.invalidate();
+          await new Promise<void>((resolve) => releases.push(resolve));
+        }
+        return { items: structuredClone(items) };
       };
       (window as any).savedHarness = {
         calls,
