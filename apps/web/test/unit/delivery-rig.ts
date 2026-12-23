@@ -316,7 +316,11 @@ export const reported = (work: Promise<ActionResult>) =>
     if (error) throw error.error;
   });
 
-export function rig(t: TestContext, options: { now?: number } = {}) {
+export function rig(
+  t: TestContext,
+  /** With `early`, each third timer runs 1 ms early, as some do in Firefox. */
+  options: { now?: number; early?: boolean } = {},
+) {
   closePage();
   nav.onLine = true;
   t.after(() => {
@@ -333,8 +337,9 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: start });
   t.mock.method(globalThis, "setTimeout", (run: () => void, ms = 0) => {
     const tab = context.getStore() ?? page.tab;
-    const at = Date.now() + Math.max(1, ms);
     timer++;
+    const early = options.early && ms > 1 && timer % 3 === 0 ? 1 : 0;
+    const at = Date.now() + Math.max(1, ms) - early;
     if (tab.open) timers.set(timer, { at, run, tab });
     return timer;
   });

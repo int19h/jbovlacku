@@ -1279,6 +1279,8 @@ export class DeliveryEngine {
     for (const id of this.pendingWrites.ids())
       for (const [peerId, write] of this.pendingWrites.entries(id))
         if (write.retryAt <= now) await this.commitWrite(id, peerId);
+    // A browser can run a timer a moment early. The news arms it again.
+    this.touch();
   }
   /** Saves what is due, reads the list and gives each due record its turn. */
   async tick() {

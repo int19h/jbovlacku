@@ -208,6 +208,18 @@ test("the page drops the wait for an unreadable record while another send runs",
   assert.equal(count, 0);
 });
 
+test("an unsaved result is saved also when the browser runs timers early", async (t) => {
+  const w = rig(t, { early: true });
+  w.control.failOutcome = first(8);
+  const { done } = await publish(w, ["first"]);
+  await done;
+  // The page has no other event, so only the timer of the save can end this.
+  while (look(w).count && w.tick(Date.now() + 20_000)) await w.flush();
+  assert.equal(look(w).count, 0);
+  assert.equal(w.requests.length, 1);
+  assert.equal(w.writes.filter(({ failed }) => failed).length, 8);
+});
+
 test("no automatic retry of a record runs during its signing action", async (t) => {
   const w = rig(t);
   w.control.respond = (request) =>

@@ -470,7 +470,7 @@ export async function runSeed(t: TestContext, seed: number, length = 25) {
   let ids = 0;
   t.mock.method(crypto, "randomUUID", () => `${seed}-${++ids}`);
 
-  const w = rig(t);
+  const w = rig(t, { early: true });
   const events: string[] = [];
   const broken: string[] = [];
   const breaks = (rule: string, text: string) => {
