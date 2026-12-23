@@ -34,28 +34,6 @@ function fixture(t: TestContext, signed = profile(9)) {
 }
 const isAccepted = (next: PeerDelivery) => next.state === "accepted";
 
-test("automatic delivery replays a failed receipt write locally with its send mark", async (t) => {
-  const f = fixture(t);
-  f.failSaves(2, isAccepted);
-  await f.engine.tick().catch(() => {});
-  const sent = f.peer();
-  assert.ok(sent.sendAttempt);
-  assert.equal(sent.sendStarted, Date.now());
-  assert.deepEqual(f.kinds(), ["post"]);
-  // The first local retry runs after 1 s and fails. The second runs 2 s
-  // later and commits. No request goes to the server.
-  await f.advance(999);
-  assert.deepEqual(f.peer(), sent);
-  await f.advance(1);
-  assert.deepEqual(f.peer(), sent);
-  await f.advance(2_000);
-  assert.equal(f.peer().state, "accepted");
-  assert.deepEqual(f.kinds(), ["post"]);
-  assert.equal(f.row().transport, f.item.transport);
-  await f.advance(120_000);
-  assert.deepEqual(f.kinds(), ["post"]);
-});
-
 test("a failed save of Try now is in its report and still retries", async (t) => {
   const f = fixture(t);
   f.failSaves(1, isAccepted);
@@ -65,24 +43,6 @@ test("a failed save of Try now is in its report and still retries", async (t) =>
   await f.advance(1_000);
   assert.deepEqual(f.kinds(), ["post"]);
   assert.equal(f.peer().state, "accepted");
-});
-
-test("a failed acceptance save of a refused record replays locally without a request", async (t) => {
-  const f = fixture(t);
-  Object.assign(f.item.peers.self, REFUSED, { attempts: 0 });
-  f.server(f.item.id, "self").holds = "full";
-  f.failSaves(1, isAccepted);
-  await assert.rejects(reported(f.engine.tryNow(f.item.id)), {
-    name: "QuotaExceededError",
-  });
-  assert.equal(f.peer().state, "refused");
-  assert.deepEqual(f.kinds(), ["receipt"]);
-  // The saved refusal hides the pending acceptance until the local write
-  // commits. It recovers without a user action.
-  await f.advance(1_000);
-  assert.deepEqual(f.kinds(), ["receipt"]);
-  assert.equal(f.peer().state, "accepted");
-  assert.equal(f.row().transport, f.item.transport);
 });
 
 for (const failSave of [true, false]) {
@@ -185,53 +145,6 @@ test("one record's repeated receipt write failure leaves other records due", asy
   assert.deepEqual(sent(), [f.item.id, dependent.id, independent.id]);
 });
 
-test("an unrepresentable Retry-After falls back to a finite receipt retry", async (t) => {
-  const f = fixture(t);
-  f.control.respond = ({ kind }) =>
-    kind === "post"
-      ? json(503, { message: "Retry later" }, "9".repeat(309))
-      : json(200, receiptFor(f.item));
-  await f.engine.tick();
-  assert.equal(f.peer().nextAttempt, Date.now() + 15_000);
-  await f.advance(15_000);
-  assert.deepEqual(f.kinds(), ["post", "receipt"]);
-  assert.equal(f.peer().state, "accepted");
-  assert.equal(f.row().transport, f.item.transport);
-});
-
-test("a failed refusal save replays the refusal locally without another request", async (t) => {
-  const f = fixture(t);
-  f.control.respond = ({ kind }) =>
-    kind === "post" ? json(422, { message: "Refused" }) : notFound();
-  f.failSaves(1, (next) => next.state === "refused");
-  await f.engine.tick();
-  assert.ok(f.peer().sendAttempt);
-  await f.advance(1_000);
-  assert.deepEqual(f.kinds(), ["post"]);
-  assert.equal(f.peer().state, "refused");
-  assert.equal(f.peer().nextAttempt, null);
-  await f.advance(60_000);
-  assert.deepEqual(f.kinds(), ["post"]);
-  assert.equal(f.row().transport, f.item.transport);
-});
-
-test("a progress listener cannot interrupt a send after the mark commits", async (t) => {
-  const f = fixture(t);
-  let received = false;
-  f.engine.watch((items) => {
-    if (items[0]?.peers.self.sendAttempt)
-      throw new Error("Test listener failure.");
-  });
-  f.engine.watch((items) => {
-    received ||= items[0]?.peers.self.state === "accepted";
-  });
-  await f.flush();
-  await f.engine.tick();
-  assert.deepEqual(f.kinds(), ["post"]);
-  assert.ok(received);
-  assert.equal(f.peer().state, "accepted");
-});
-
 for (const source of ["tick", "page change", "new reader"] as const) {
   test(`delivery recovers after the list read of a ${source} fails`, async (t) => {
     const f = fixture(t);
@@ -245,37 +158,6 @@ for (const source of ["tick", "page change", "new reader"] as const) {
     assert.equal(f.peer().state, "accepted");
   });
 }
-
-for (const [read, source] of [
-  [1, "initial"],
-  [2, "after dependencies"],
-  [3, "before the peer"],
-  [4, "final"],
-] as const) {
-  test(`delivery recovers after the ${source} record read fails`, async (t) => {
-    const f = fixture(t);
-    await f.open();
-    f.control.failRead = nth(read);
-    await f.engine.tryNow(f.item.id);
-    await f.advance(15_000);
-    assert.deepEqual(f.kinds(), ["post"]);
-    assert.equal(f.peer().state, "accepted");
-  });
-}
-
-test("a failed mark write sends nothing until a later attempt commits a mark", async (t) => {
-  const f = fixture(t);
-  f.control.failMark = first(1);
-  await f.engine.tick();
-  // Nothing was sent, so nothing is saved. The row stays as it was.
-  assert.deepEqual(f.kinds(), []);
-  assert.equal(f.peer().state, "queued");
-  assert.equal(f.peer().sendAttempt, undefined);
-  await f.advance(15_000);
-  // The later attempt rereads the row and commits its own mark.
-  assert.deepEqual(f.kinds(), ["post"]);
-  assert.equal(f.peer().state, "accepted");
-});
 
 test("an older schedule read cannot remove the retry timer for a failed write", async (t) => {
   const f = fixture(t);

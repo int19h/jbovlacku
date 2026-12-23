@@ -373,39 +373,8 @@ test("model F: a malformed Retry-After date uses ordinary backoff", async (t) =>
 });
 
 // ---------------------------------------------------------------------------
-// Regressions outside the model: page facts and scan cost.
+// Single cases, and the checks of the rig itself.
 
-test("page facts: a held first lookup is not a send, and an unknown outcome is unconfirmed", async (t) => {
-  const w = rig(t);
-  const row = rowFor(variants[1], ["self"]);
-  world(w, [row], { self: { hold: { receipt: 5_000 } } });
-  nav.onLine = false;
-  const trying = w.engine.tryNow(row.id).catch(() => {});
-  await w.run(1_000);
-  const [held] = w.engine.summary(w.records.get(row.id)!).pairs;
-  assert.equal(held.outcome, "never sent");
-  assert.equal(held.work, "lookup");
-  assert.doesNotMatch(held.text, /send started/);
-  assert.match(
-    held.text,
-    /Checking whether the server already has this record/,
-  );
-  await w.run(5_000);
-  await trying;
-  nav.onLine = true;
-  const unknown = rowFor(variants[1], ["self"], "g", 0, {
-    self: { ...SENT, nextAttempt: Date.now() + 60_000 },
-  });
-  const summary = w.engine.summary(unknown);
-  assert.equal(summary.unconfirmed, true);
-  assert.equal(summary.pairs[0].next?.kind, "receipt");
-});
-test("page facts: a record without recipients is not delivered", (t) => {
-  const { engine } = rig(t);
-  const empty = { ...rowFor(variants[1], ["self"]), peers: {} };
-  assert.equal(engine.summary(empty).delivered, false);
-  assert.equal(engine.summary(empty).listed, true);
-});
 test("an idle outbox reads group keys in linear time", async (t) => {
   const w = rig(t);
   const count = 160;
@@ -577,33 +546,6 @@ for (const action of ["stop", "resume", "discard"] as const)
     else assert.equal(w.records.get(row.id)?.stopped, true);
   });
 
-test("a receipt check shows the saved unknown outcome", async (t) => {
-  const w = rig(t);
-  const row = rowFor(variants[1], ["self"], "g", 0, { self: SENT });
-  world(w, [row], {
-    self: { holds: "full", hold: { receipt: 5000 } },
-  });
-  const trying = w.engine.tryNow(row.id);
-  await w.flush();
-  const summary = w.engine.summary(row);
-  await w.run(5000);
-  await trying;
-  assert.equal(summary.unconfirmed, true);
-  assert.match(summary.pairs[0].text, /Checking/);
-});
-
-test("the terminal oracle rejects accepted rows when the server lacks the full record", (t) => {
-  for (const holds of ["none", "header", "full"] as const) {
-    const row = rowFor(variants[1], ["self"], "g", 0, {
-      self: { state: "accepted" },
-    });
-    const w = world(rig(t), [row], { self: { holds } });
-    w.settled();
-    const broken = w.violations.splice(0);
-    assert.equal(broken.length, holds === "full" ? 0 : 1, holds);
-  }
-});
-
 test("a two-digit HTTP year uses the time when the headers arrived", async (t) => {
   const w = rig(t, { now: Date.UTC(2026, 10, 26) });
   const row = rowFor(variants[1], ["self"]);
@@ -621,29 +563,6 @@ test("a two-digit HTTP year uses the time when the headers arrived", async (t) =
   );
 });
 
-test("a manual override does not excuse automatic requests for another record", async (t) => {
-  const w = rig(t);
-  const manual = rowFor(profile(7), ["a"], "one");
-  const automatic = rowFor(profile(8), ["a"], "two");
-  world(w, [manual, automatic], {
-    [pair(automatic.id, "a")]: {
-      script: { post: [() => json(503, {}, "120")] },
-    },
-  });
-  await w.engine.tick();
-  await w.engine.stop(automatic.id);
-  await w.explicitly([manual.id], async () => {
-    // Feed the observer a forbidden request while the other command is active.
-    await fetch("http://a.test/api/v1/events", {
-      method: "POST",
-      body: automatic.transport,
-    });
-  });
-  const broken = w.violations.splice(0).join();
-  assert.match(broken, /before the server's Retry-After/);
-  assert.match(broken, /after Stop resolved/);
-});
-
 test("a replacement mark cannot supersede an unsaved acceptance", async (t) => {
   const w = rig(t);
   const row = rowFor(profile(9), ["a"]);
@@ -655,36 +574,6 @@ test("a replacement mark cannot supersede an unsaved acceptance", async (t) => {
   w.control.failOutcome = () => false;
   await w.run(2000);
   finish(w, "pending acceptance", 1);
-});
-
-test("an aborted transaction grants no send mark to an earlier sibling", async (t) => {
-  const w = rig(t);
-  const row = rowFor(profile(10), ["a", "b"]);
-  world(w, [row], {});
-  w.control.failMark = (_, peer) => peer === "b";
-  await assert.rejects(
-    w.store.mergeOutbox(row.id, (current) => ({
-      ...current,
-      peers: Object.fromEntries(
-        Object.entries(current.peers).map(([id, peer]) => [
-          id,
-          { ...peer, sendAttempt: "aborted" },
-        ]),
-      ),
-    })),
-  );
-  assert.equal(w.records.get(row.id)?.peers.a.sendAttempt, undefined);
-  // Put the aborted token on the wire without granting it in the model.
-  w.records.set(row.id, {
-    ...row,
-    peers: { ...row.peers, a: { ...row.peers.a, sendAttempt: "aborted" } },
-  });
-  await fetch("http://a.test/api/v1/events", {
-    method: "POST",
-    body: row.transport,
-  });
-  const broken = w.violations.splice(0).join();
-  assert.match(broken, /without its own committed mark/);
 });
 
 for (const open of [false, true])
@@ -767,14 +656,18 @@ test("a child retry does not restart a stopped predecessor", async (t) => {
 
 test("the rig names each forbidden request", async (t) => {
   const w = rig(t);
-  const [parent, child, other] = w.add(
+  const [parent, child, other, late, unmarked] = w.add(
     rowFor(profile(13)),
     rowFor(profile(14), ["self"], "g", 1),
     rowFor(profile(15), ["self"], "other"),
+    rowFor(profile(16), ["self"], "late", 0, { self: SENT }),
+    rowFor(profile(17), ["self", "copy"], "unmarked"),
   );
   const api = `${originOf("self")}/api/v1`;
   const lookup = (row: OutboxItem) =>
     fetch(`${api}/receipts/${encodeURIComponent(row.id)}`);
+  const send = (row: OutboxItem) =>
+    fetch(`${api}/events`, { method: "POST", body: row.transport });
   const breaks = async (rule: RegExp, run: () => Promise<unknown>) => {
     assert.deepEqual(w.violations, []);
     await run();
@@ -790,6 +683,34 @@ test("the rig names each forbidden request", async (t) => {
       await lookup(other);
     }),
   );
+  // The longest header counts, and an action frees only its own records.
+  w.server(late.id, "self").script.receipt = ["130", "1"].map(
+    (header) => () => json(503, {}, header),
+  );
+  await w.explicitly([late.id], () => lookup(late));
+  await w.explicitly([late.id], () => lookup(late));
+  t.mock.timers.setTime(Date.now() + 2_000);
+  await breaks(/before the server's Retry-After deadline/, () =>
+    w.explicitly([other.id], () => lookup(late)),
+  );
+  await w.engine.stop(late.id);
+  await breaks(/after Stop resolved/, () => lookup(late));
+  // An aborted transaction leaves no mark, at no recipient.
+  const mark = (row: OutboxItem) => ({
+    ...row,
+    peers: Object.fromEntries(
+      Object.entries(row.peers).map(([peer, saved]) => [
+        peer,
+        { ...saved, sendAttempt: "aborted" },
+      ]),
+    ),
+  });
+  w.control.failMark = (_, peer) => peer === "copy";
+  await assert.rejects(w.store.mergeOutbox(unmarked.id, mark));
+  assert.deepEqual(w.records.get(unmarked.id), unmarked);
+  w.records.set(unmarked.id, mark(unmarked));
+  await breaks(/without its own committed mark/, () => send(unmarked));
+  w.control.failMark = () => false;
   w.server(other.id, "self").holds = "full";
   await lookup(other);
   await w.flush();
@@ -799,32 +720,19 @@ test("the rig names each forbidden request", async (t) => {
   await w.engine.tryNow(parent.id);
   await breaks(/while its outcome is not saved/, () => lookup(parent));
   await breaks(/before an earlier record's outcome is saved/, () =>
-    fetch(`${api}/events`, { method: "POST", body: child.transport }),
+    send(child),
   );
 });
 
-test("the observer rejects an automatic request before the longest seen header", async (t) => {
-  const w = rig(t);
-  const row = rowFor(variants[1], ["self"], "g", 0, { self: SENT });
-  world(w, [row], {
-    self: {
-      script: {
-        receipt: [
-          () => json(503, {}, new Date(130_000).toUTCString()),
-          () => json(503, {}, "1"),
-          () => json(503, {}),
-        ],
-      },
-    },
-  });
-  const url = `${originOf("self")}/api/v1/receipts/${encodeURIComponent(row.id)}`;
-  await w.explicitly([row.id], () => fetch(url));
-  await w.explicitly([row.id], () => fetch(url));
-  t.mock.timers.setTime(12_000);
-  await fetch(url);
-  const broken = w.violations.splice(0);
-  assert.equal(broken.length, 1);
-  assert.match(broken[0], /before the server's Retry-After deadline/);
+test("the rig finds an accepted row that its server does not hold in full", (t) => {
+  for (const holds of ["none", "header", "full"] as const) {
+    const row = rowFor(variants[1], ["self"], "g", 0, {
+      self: { state: "accepted" },
+    });
+    const w = world(rig(t), [row], { self: { holds } });
+    w.settled();
+    assert.equal(w.violations.splice(0).length, holds === "full" ? 0 : 1);
+  }
 });
 
 for (const bad of [

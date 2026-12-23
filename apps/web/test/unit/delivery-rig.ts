@@ -510,6 +510,8 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
       )
         broken("while the browser is offline");
     }
+    if (kind !== "envelope" && !explicit && stopped.has(id))
+      broken("after Stop resolved");
     if (kind !== "post") return;
     if (!row) return broken("of a record that is gone");
     if (body !== row.transport) broken("with other bytes than the stored ones");
@@ -520,7 +522,6 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
     if ((state !== "queued" || verifyReceipt) && !asked.has(key))
       broken("without a lookup before it");
     asked.delete(key);
-    if (!explicit && stopped.has(id)) broken("after Stop resolved");
     for (const earlier of earlierThan(row)) {
       const outcome = unsaved.get(pair(earlier.id, peer));
       if (outcome && outcome.state !== "accepted" && !earlier.stopped)

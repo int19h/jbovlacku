@@ -141,6 +141,14 @@ test("the text names the last result, and then what happens now or next", () => 
       text(refused, { obstacle: { kind: "refused" } }),
       "Too long. Retries are paused until you try again.",
     ],
+    [
+      text({}, { work: "lookup" }),
+      "Checking whether the server already has this record.",
+    ],
+    [
+      text(timeout, { work: "lookup" }),
+      `${unknown} Checking whether the server already has this record.`,
+    ],
     // A running lookup does not ask for another try.
     [
       text(refused, { obstacle: { kind: "refused" }, work: "lookup" }),
@@ -153,6 +161,10 @@ test("the text names the last result, and then what happens now or next", () => 
     [
       text(SENT, unsaved(accepted), { stopped: true }),
       "The server accepted this record. This browser still needs to save the receipt. Automatic delivery is stopped. Next save attempt in 4 seconds.",
+    ],
+    [
+      text({ state: "missing-body", error: "No body." }, unsaved(accepted)),
+      "The server accepted this record. This browser still needs to save the receipt. Next save attempt in 4 seconds.",
     ],
     [
       text({}, unsaved(refused)),
@@ -235,6 +247,7 @@ test("a group has one state, and the first match wins", () => {
   const missing = groupSummary([done], [done.row.id, "gone"]);
   assert.equal(missing.status, "missing");
   assert.equal(missing.failed, true);
+  assert.equal(missing.headline, "Saved. Some records are missing here.");
   assert.match(missing.explanation, /^1 of 2 signed records/);
   assert.equal(status(done, other({}, { work: "turn" })), "in progress");
   // One failed member does not end the progress of the action.
@@ -249,6 +262,20 @@ test("a group has one state, and the first match wins", () => {
   assert.equal(status(one(SENT), other(REFUSED)), "unconfirmed");
   assert.equal(status(done, other(REFUSED)), "not delivered");
   assert.equal(group(done, other(REFUSED)).failed, true);
+  const mixed = group(
+    record({ self: [SENT] }, { stopped: true }),
+    other(VERIFYING),
+  );
+  assert.equal(mixed.headline, "Saved. Outcome unconfirmed.");
+  assert.match(
+    mixed.explanation,
+    /keeps the exact signed bytes and will check the receipt again when online/,
+  );
+  // A missing address is an answer of this browser, not of a server.
+  assert.doesNotMatch(
+    group(one({}, unsaved({ failure: "unresolved" }))).explanation,
+    /A server answered/,
+  );
   assert.match(
     groupSummary([record({ self: [SENT] }, { stopped: true })], [done.row.id])
       .explanation,
@@ -338,9 +365,25 @@ test("the paragraph names each reason once, from the same facts as the rows", ()
     reasons(one({ ...SENT, failure: "offline" })),
     /No connection to the server was reported for some records/,
   );
-  const saving = reasons(one(REFUSED, unsaved(accepted)));
-  assert.match(saving, /could not save some delivery results/);
-  assert.doesNotMatch(saving, /A server refused/);
+  // A result that waits for its save hides the older saved reason.
+  const missing = { state: "missing-body" } as const;
+  const offline = { ...SENT, failure: "offline" } as const;
+  for (const [saved, reason] of [
+    [REFUSED, /A server refused/],
+    [missing, /stored a signed header without its required body/],
+    [offline, /No connection to the server was reported/],
+  ] as const) {
+    const other = record({ self: [SENT] }, {}, second);
+    assert.match(reasons(one(saved), other), reason);
+    const saving = reasons(one(saved, unsaved(accepted)), other);
+    assert.match(saving, /could not save some delivery results/);
+    assert.match(saving, /Some delivery outcomes are unknown/);
+    assert.doesNotMatch(saving, reason);
+  }
+  assert.match(
+    reasons(one({}, unsaved({ failure: "unresolved" }))),
+    /could not save some delivery results/,
+  );
   const stop = reasons(record({ self: [REFUSED] }, { stopped: true }));
   assert.match(stop, /^Stopped records stay in this browser/);
 });
@@ -373,6 +416,30 @@ test("a handover is complete only with both saved acceptances", () => {
     headline([REFUSED], [accepted]),
     "Acceptance delivered, transfer refused.",
   );
+  const refusal = "Transfer refused, acceptance refused.";
+  assert.equal(
+    headline([REFUSED], [REFUSED]),
+    `Old key retired locally. ${refusal}`,
+  );
+  assert.match(
+    headline([SENT, { work: "lookup" }], undefined),
+    /Transfer unconfirmed, acceptance unavailable in this browser/,
+  );
+  const empty = record({});
+  assert.doesNotMatch(handoverModel(empty, empty).headline, /complete/);
+  const stopped = record({ self: [{}] }, { stopped: true });
+  assert.equal(
+    handoverModel(stopped, stopped).headline,
+    "Old key retired locally. Transfer stopped, acceptance stopped.",
+  );
+  // The other recipient still waits.
+  for (const saved of [accepted, SENT, REFUSED])
+    for (const stopped of [false, true]) {
+      const pairs: Record<string, Pair> = { a: [{}, unsaved(saved)], b: [{}] };
+      const text = handoverModel(record(pairs, { stopped }), undefined);
+      assert.match(text.headline, /saving a delivery result/);
+      if (stopped) assert.match(text.headline, /stopped/);
+    }
   assert.deepEqual(handoverModel(one(accepted), undefined).lines, [
     "Transfer: self: Delivered.",
     "Acceptance: not in this browser's outbox.",

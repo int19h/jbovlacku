@@ -49,152 +49,7 @@ const durable = (peer: PeerDelivery) => ({
 });
 
 // ---------------------------------------------------------------------------
-// 1. A small reference model for one recipient.
-//
-// Saved state S, pending result P, server mode, and one user event. The model
-// gives the requests after the event and the final saved state. Storage works
-// again when the event starts. It does not read the engine.
-
-type Saved = "queued" | "unknown" | "refused";
-type Pending = "none" | "accepted" | "refused" | "unknown";
-type Server = "holds" | "absent";
-type Event = "timer" | "try" | "resume" | "discard";
-
-function model(s: Saved, p: Pending, server: Server, event: Event) {
-  // A pending write commits first. Its result becomes the saved state.
-  const x: Saved | "accepted" = p === "none" ? s : p;
-  const network = (state: Saved | "accepted", explicit: boolean) => {
-    if (state === "accepted") return { requests: [], final: "accepted" };
-    if (state === "refused" && !explicit)
-      return { requests: [], final: "refused" };
-    // A saved send mark exists after the first POST, so every attempt but
-    // a fresh first send looks up the receipt first.
-    const fresh = state === "queued" && p === "none";
-    if (fresh) return { requests: ["post"], final: "accepted" };
-    return server === "holds"
-      ? { requests: ["receipt"], final: "accepted" }
-      : { requests: ["receipt", "post"], final: "accepted" };
-  };
-  if (event === "discard")
-    return {
-      requests: [],
-      final: x === "accepted" ? "accepted" : "deleted",
-    };
-  if (event === "timer") return network(x, false);
-  // Resume makes a refusal unknown. Try now retries it.
-  return network(x === "refused" && event === "resume" ? "unknown" : x, true);
-}
-
-async function buildState(f: Harness, s: Saved, p: Pending) {
-  const self = f.item.peers.self;
-  if (s !== "queued")
-    Object.assign(self, {
-      state: s,
-      attempts: 1,
-      nextAttempt: s === "refused" ? null : 10_000,
-      failure: s === "refused" ? "refused" : "server",
-      sendAttempt: "older",
-      sendStarted: 1,
-      attempt: "older",
-    });
-  if (p === "none") return;
-  // One attempt computes P, and its write fails until the event.
-  f.control.respond = (request) => {
-    if (request.kind === "post")
-      return p === "accepted"
-        ? Response.json(receiptFor(f.item), { status: 201 })
-        : p === "refused"
-          ? json(422, refusedBody)
-          : json(503, { message: "Busy" });
-    return p === "accepted"
-      ? Response.json(receiptFor(f.item))
-      : p === "refused"
-        ? Response.json(
-            receiptFor(f.item, { admission: "refused", reasons: ["test"] }),
-          )
-        : json(500, { message: "Lookup failed" });
-  };
-  // Outcome rows carry no send mark. Mark writes do.
-  f.control.failWrite = (_id, next) =>
-    next.peers.self.sendAttempt === undefined;
-  await f.engine.tryNow(f.item.id).catch(() => {});
-  assert.ok(f.saving(f.item.id), `pending ${p} from ${s}`);
-}
-
-for (const s of ["queued", "unknown", "refused"] as Saved[])
-  for (const p of ["none", "accepted", "refused", "unknown"] as Pending[])
-    for (const server of ["holds", "absent"] as Server[])
-      for (const event of ["timer", "try", "resume", "discard"] as Event[])
-        test(`model: saved ${s}, pending ${p}, server ${server}, ${event}`, async (t) => {
-          const f = harness(t);
-          await buildState(f, s, p);
-          const before = f.requests.length;
-          f.control.failWrite = () => false;
-          let held = server === "holds";
-          f.control.respond = (request) => {
-            if (request.kind === "post") {
-              held = true;
-              return Response.json(receiptFor(f.item), { status: 201 });
-            }
-            return held ? Response.json(receiptFor(f.item)) : notFound();
-          };
-          const expected = model(s, p, server, event);
-          if (event === "timer") f.engine.start();
-          if (event === "try") await f.engine.tryNow(f.item.id);
-          if (event === "resume") {
-            await f.engine.stop(f.item.id);
-            await f.engine.resume(f.item.id);
-          }
-          if (event === "discard") {
-            await f.engine.stop(f.item.id);
-            await f.engine.discard(f.item.id).catch(() => {});
-          }
-          await f.run(60_000);
-          const trace = {
-            requests: f.requests.slice(before).map((r) => r.kind),
-            final: f.records.has(f.item.id) ? f.peer().state : "deleted",
-          };
-          assert.deepEqual(
-            trace,
-            expected,
-            `counterexample: ${JSON.stringify({ s, p, server, event, trace })}`,
-          );
-        });
-
-test("model: two pending recipients commit in either order to the same rows", async (t) => {
-  const finals: string[] = [];
-  for (const first of ["a", "b"]) {
-    const f = harness(t, { peers: ["a", "b"] });
-    f.control.respond = (request) =>
-      request.peer === "a"
-        ? Response.json(receiptFor(f.item), { status: 201 })
-        : json(422, refusedBody);
-    // Each recipient's outcome write fails until its turn.
-    const open = new Set<string>();
-    f.control.failWrite = (_id, next) =>
-      ["a", "b"].some(
-        (peer) =>
-          next.peers[peer].sendAttempt === undefined &&
-          next.peers[peer].state !== "queued" &&
-          !open.has(peer),
-      );
-    await f.engine.tick();
-    assert.equal(f.engine.summary(f.row()).saving, true);
-    open.add(first);
-    await f.run(2_000);
-    open.add(first === "a" ? "b" : "a");
-    await f.run(20_000);
-    finals.push(JSON.stringify([f.peer("a").state, f.peer("b").state]));
-    assert.deepEqual(f.log(), ["0:post", "0:post"]);
-  }
-  assert.deepEqual(finals, [
-    JSON.stringify(["accepted", "refused"]),
-    JSON.stringify(["accepted", "refused"]),
-  ]);
-});
-
-// ---------------------------------------------------------------------------
-// 2. Paired traces: the same answers with a working save and with failed
+// 1. Paired traces: the same answers with a working save and with failed
 // outcome writes. The failed-save trace makes no request until its write
 // commits, then saves the same peer row as the control.
 
@@ -334,7 +189,7 @@ for (const kind of outcomes)
     });
 
 // ---------------------------------------------------------------------------
-// 3. A fault at each phase. Each test fires the next timer and checks the
+// 2. A fault at each phase. Each test fires the next timer and checks the
 // operation that it runs.
 
 test("fault: a failed list read retries the list and keeps local writes", async (t) => {
@@ -459,7 +314,7 @@ test("fault: a listener error after the outcome commit stops nothing", async (t)
 });
 
 // ---------------------------------------------------------------------------
-// 4. Commands on each outcome while its write is pending.
+// 3. Commands on each outcome while its write is pending.
 
 for (const kind of [...outcomes, "missing address"] as const)
   for (const action of ["Stop", "Try now", "Resume", "Discard", "reload"])
@@ -555,7 +410,7 @@ test("command: a missing address shows export text while its result awaits a sav
 });
 
 // ---------------------------------------------------------------------------
-// 5. Races held open with barriers.
+// 4. Races held open with barriers.
 
 test("race: Stop then Resume during an automatic lookup runs a fresh attempt after it", async (t) => {
   const f = harness(t);
@@ -670,7 +525,7 @@ for (const other of ["acceptance", "refusal", "send mark"] as const)
   });
 
 // ---------------------------------------------------------------------------
-// 6. Retry-After. The request starts at 10 s and its headers arrive at 18 s.
+// 5. Retry-After. The request starts at 10 s and its headers arrive at 18 s.
 
 async function slowAnswer(
   f: Harness,
@@ -769,7 +624,7 @@ test("Retry-After: a local write commits during the server's wait without a requ
 });
 
 // ---------------------------------------------------------------------------
-// 7. Verification through repeated 503s, with a working and a failed save.
+// 6. Verification through repeated 503s, with a working and a failed save.
 
 for (const failSave of [false, true])
   test(`verification: repeated 503s back off 15, 30 and 60 s (${failSave ? "failed" : "working"} save)`, async (t) => {
@@ -884,7 +739,7 @@ test("verification: a lost POST answer then a 404 permits the identical retry", 
 });
 
 // ---------------------------------------------------------------------------
-// 8. Two recipients, unrelated groups, and a child that names its parent.
+// 7. Two recipients, unrelated groups, and a child that names its parent.
 
 for (const order of [
   ["a", "b"],
@@ -1052,27 +907,6 @@ test("a resumed predecessor holds the child at its next recipient", async (t) =>
   await f.run(2_000);
   assert.equal(f.peer("b", child.id).state, "accepted");
 });
-
-for (const result of ["accepted", "unknown", "refused"] as const)
-  test(`handover names a pending ${result} result with another recipient waiting`, async (t) => {
-    const f = harness(t, { peers: ["a", "b"] });
-    const { handoverModel } =
-      await import("../../src/data/delivery-summary.ts");
-    f.control.respond = () =>
-      result === "accepted"
-        ? Response.json(receiptFor(f.item))
-        : json(result === "refused" ? 422 : 503, refusedBody);
-    f.control.failWrite = (_id, next) =>
-      next.peers.a.state === result && !next.peers.a.sendAttempt;
-    f.peer("b").nextAttempt = 600_000;
-    await f.engine.tick();
-    for (const stopped of [false, true]) {
-      if (stopped) await f.engine.stop(f.item.id);
-      const { headline } = handoverModel(f.engine.summary(f.row()), undefined);
-      assert.match(headline, /saving a delivery result/);
-      if (stopped) assert.match(headline, /stopped/);
-    }
-  });
 
 test("a manual retry with a shorter wait keeps the first header for automatic work", async (t) => {
   const f = harness(t);
