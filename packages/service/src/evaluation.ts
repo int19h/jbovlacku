@@ -2,6 +2,7 @@ import type {
   Evaluation,
   EvaluationPackageRecord,
   EvaluationSessionOptions,
+  WordInputs,
 } from "../../core/src/index.ts";
 
 type Result<T> = T | Promise<T>;
@@ -19,6 +20,8 @@ export interface EvaluationSession {
   readonly state: Evaluation;
   isAvailable?(): boolean;
   rankWord(word: string, reviewers?: number): Result<any>;
+  rankingBase(): Result<string>;
+  rankingInputs(word: string): Result<WordInputs>;
   fork(options: EvaluationSessionOptions): Result<EvaluationBuilder>;
   checkpoint(binding: string, resultsOnly?: boolean): Result<Uint8Array>;
   free(): void;

@@ -137,6 +137,8 @@ test("the browser exposes authenticated preparation without host restore or inse
         "actors",
         "withOverlay",
         "rankWord",
+        "rankingBase",
+        "rankingInputs",
         "rankingDescriptor",
         "prepareRanking",
         "rankingPreparation",

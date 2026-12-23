@@ -262,6 +262,11 @@ test("Node judgment forks share unchanged state and match full evaluation after 
         await child.rankWord(target.word),
         full.rankWord(target.word),
       );
+      assert.equal(await child.rankingBase(), full.rankingBase());
+      assert.deepEqual(
+        await child.rankingInputs(target.word),
+        full.rankingInputs(target.word),
+      );
       assert.throws(() => {
         child.state.receipts[judgment.envelope.id].body = "forged";
       }, TypeError);
