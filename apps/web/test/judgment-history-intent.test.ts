@@ -2,6 +2,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import {
   acceptFirstSignature,
+  corePath,
   createIdentity,
   fixture,
   openWord,
@@ -35,12 +36,41 @@ function posts(page: Page) {
   return events;
 }
 
-async function localActions(page: Page) {
+/** The records that this browser signed, in signing order. */
+async function savedRecords(page: Page): Promise<Envelope[]> {
   return page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
-    return (await new LocalStore().list("outbox")).length;
+    const items = await new LocalStore().list("outbox");
+    items.sort(
+      (a: any, b: any) => a.signedAt - b.signedAt || a.order - b.order,
+    );
+    return items.map((item: any) => JSON.parse(item.transport).envelope);
   });
 }
+const localActions = async (page: Page) => (await savedRecords(page)).length;
+const lastAction = async (page: Page) =>
+  (await savedRecords(page)).at(-1)!.header.action;
+const savedHere = /signed and saved here|Signed and saved here/;
+const unknown = "Your judgment is unknown here";
+const personPath = (key: string) => `/identity/${encodeURIComponent(key)}`;
+const openTrust = async (page: Page) => {
+  await page.getByRole("link", { name: /^Trust:/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "Site view", exact: true }),
+  ).toBeVisible();
+};
+/** The row that links to a key on the Trust page. */
+const trustRow = (page: Page, key: string) =>
+  page
+    .locator("main .row")
+    .filter({ has: page.locator(`a[href="${personPath(key)}"]`) });
+/** The rows between a section heading of the Trust page and the next one. */
+const trustSection = (page: Page, heading: string) =>
+  page
+    .getByRole("heading", { name: heading, exact: true })
+    .locator("xpath=following-sibling::div[1]");
+const undo = (scope: Page | ReturnType<typeof trustRow>) =>
+  scope.getByRole("button", { name: "Undo", exact: true });
 
 async function openInApp(page: Page, href: string) {
   await page.evaluate((url) => {
@@ -107,40 +137,59 @@ test("importing a backup leaves the endorsement that the unpressed arrow never p
 });
 
 for (const path of ["word", "definition"] as const)
-  test(`unlock after a failed first read keeps the promise on the ${path} page`, async ({
+  test(`a reload with failing history reads keeps a pending endorsement on the ${path} page`, async ({
     page,
   }) => {
-    const target = fixture().definitions.cukta2;
+    const { cukta1, cukta2 } = fixture().definitions;
     await createIdentity(page);
-    await endorseCukta(page, target);
-    const count = await localActions(page);
-    let refuseHistory = true;
-    await page.route(heads, (route) =>
-      refuseHistory ? busy(route) : route.continue(),
+    await openWord(page, "cukta");
+    await expect(endorse(block(page, cukta1))).toHaveAttribute(
+      "aria-pressed",
+      "false",
     );
-    await page.goto(
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/api/v1/events", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      await held;
+      await route.abort().catch(() => {});
+    });
+    const open = (id: string) =>
+      path === "word" ? "/word/cukta" : `/definition/${encodeURIComponent(id)}`;
+    const entry = (id: string) =>
       path === "word"
-        ? "/word/cukta"
-        : `/definition/${encodeURIComponent(target)}`,
-    );
-    const entry =
-      path === "word"
-        ? block(page, target)
+        ? block(page, id)
         : page.locator("article.definition").first();
-    await expect(entry.locator(".own-judgment")).toHaveText(
-      "Your judgment is unknown here",
-    );
-    const signed = posts(page);
-    await endorse(entry).click();
-    await expect(
-      page.getByRole("dialog", { name: "Unlock your key" }),
-    ).toContainText("Endorsing cukta needs your signature.");
-    refuseHistory = false;
-    await unlock(page);
-    await expect(status(page)).toHaveText(changed);
-    await expect(endorse(entry)).toHaveAttribute("aria-pressed", "true");
-    expect(signed).toHaveLength(0);
-    expect(await localActions(page)).toBe(count);
+    try {
+      await endorse(block(page, cukta1)).click();
+      await acceptFirstSignature(page);
+      await expect.poll(() => localActions(page)).toBe(1);
+      await page.route(heads, busy);
+      await page.goto(open(cukta1));
+      await expect(endorse(entry(cukta1))).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await expect(entry(cukta1).locator(".own-judgment")).toHaveText(
+        "Your endorsement is not delivered yet",
+      );
+      if (path === "definition") await openInApp(page, open(cukta2));
+      const other = entry(cukta2);
+      await expect(other.locator(".own-judgment")).toHaveText(unknown);
+      await expect(endorse(other)).not.toHaveAttribute("aria-pressed");
+      // The server answers again. The next page in the app asks it.
+      await page.unroute(heads, busy);
+      await openInApp(page, "/about");
+      await expect(page).toHaveTitle(/About/);
+      await openInApp(page, open(cukta2));
+      for (const name of ["Endorse", "Oppose"])
+        await expect(
+          other.getByRole("button", { name, exact: true }).first(),
+        ).toHaveAttribute("aria-pressed", "false");
+      await expect(other.locator(".own-judgment")).toHaveText("");
+    } finally {
+      release();
+    }
   });
 
 for (const reader of ["search", "rafsi", "rafsi-pair"] as const)
@@ -204,11 +253,11 @@ test("a failed refresh keeps a published judgment in the arrows and Score detail
   const entry = block(page, target);
   const arrow = endorse(entry);
   await expect(arrow).toHaveAttribute("aria-pressed", "false");
-  await page.route("**/api/v1/events", async (route) => {
-    if (route.request().method() === "POST")
-      await page.route(heads, busy, { times: 1 });
-    await route.continue();
-  });
+  // The read for signing passes. Every later history read fails.
+  let reads = 0;
+  await page.route(heads, (route) =>
+    ++reads > 1 ? busy(route) : route.continue(),
+  );
   const failure = page.waitForResponse(
     (response) =>
       response.url().includes("/identity-heads/") && response.status() === 503,
@@ -304,18 +353,36 @@ async function handover(page: Page, signed: Envelope[]) {
   return accepted;
 }
 
-async function publicTrust(page: Page, subject: string, first = true) {
-  await openInApp(page, `/identity/${encodeURIComponent(subject)}`);
-  await page.getByRole("button", { name: "Trust their judgments" }).click();
-  const panel = page.getByRole("region", { name: /^Trust\b/ });
+async function publicTrust(
+  page: Page,
+  subject: string,
+  first = true,
+  {
+    mode = "Trust",
+    rafsi = false,
+    outcome = /Signed\. Others can build on it\./ as RegExp | null,
+  } = {},
+) {
+  await openInApp(page, personPath(subject));
+  await page.getByRole("button", { name: `${mode} their judgments` }).click();
+  const panel = page.getByRole("region", { name: new RegExp(`^${mode}\\b`) });
   await panel.getByRole("radio", { name: /Publicly/ }).check();
-  await panel.getByRole("button", { name: "Trust", exact: true }).click();
+  if (rafsi) {
+    await panel
+      .getByRole("button", { name: "limit by language, word, or rafsi" })
+      .click();
+    await panel.getByLabel("Kind").selectOption("rafsi");
+  }
+  await panel.getByRole("button", { name: mode, exact: true }).click();
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: "Trust", exact: true })
+    .getByRole("button", {
+      name: mode === "Trust" ? "Trust" : "Ignore publicly",
+      exact: true,
+    })
     .click();
   if (first) await acceptFirstSignature(page);
-  await expect(status(page)).toContainText("Signed. Others can build on it.");
+  if (outcome) await expect(status(page)).toContainText(outcome);
 }
 
 test("an accepted handover carries the old key's judgment but signs only new-key parents", async ({
@@ -479,10 +546,365 @@ test("Undo refuses a stale public trust row when its subject changed keys", asyn
       expect(actions).toHaveLength(0);
       expect(await localActions(page)).toBe(before);
       await expect(undo).toHaveCount(1);
+      await expect(trustRow(page, accepted.header.issuer)).toHaveCount(1);
+      await expect(trustRow(page, original.identity)).toHaveCount(0);
     } finally {
       await other.close();
     }
   } finally {
     await subjectContext.close();
+  }
+});
+
+test("actions on saved history need no information about trusted people", async ({
+  page,
+}) => {
+  const { cukta1, cukta2 } = fixture().definitions;
+  const [narrow, first, second, later] = Array.from(
+    { length: 4 },
+    trustSubject,
+  );
+  await createIdentity(page);
+  await endorseCukta(page, cukta1);
+  const other = endorse(block(page, cukta2));
+  await other.click();
+  await expect(other).toHaveAttribute("aria-pressed", "true");
+  await publicTrust(page, narrow, false, { rafsi: true });
+  await publicTrust(page, first, false);
+  // No page that reads actors opens after the second rule in this scope.
+  await publicTrust(page, second, false);
+  // The word stays readable, but no history read and no upload gets through.
+  await page.route(heads, (route) => route.abort());
+  await page.route("**/api/v1/events", (route) =>
+    route.request().method() === "POST" ? route.abort() : route.continue(),
+  );
+  await openInApp(page, "/word/cukta");
+  const arrow = endorse(block(page, cukta1));
+  await expect(arrow).toHaveAttribute("aria-pressed", "true");
+  await arrow.click();
+  await expect(status(page)).toContainText(savedHere);
+  expect(await lastAction(page)).toMatchObject({
+    target: cukta1,
+    value: "clear",
+  });
+  await expect(arrow).toHaveAttribute("aria-pressed", "false");
+
+  await details(block(page, cukta2)).click();
+  await block(page, cukta2)
+    .getByRole("button", { name: "Clear my judgment" })
+    .click();
+  await expect(other).toHaveAttribute("aria-pressed", "false");
+  await expect
+    .poll(() => lastAction(page))
+    .toMatchObject({ target: cukta2, value: "clear" });
+
+  await openTrust(page);
+  for (const [subject, kind, left] of [
+    [narrow, "rafsi", 2],
+    [first, "*", 1],
+  ] as const) {
+    await undo(trustRow(page, subject)).click();
+    await expect(undo(page)).toHaveCount(left);
+    await expect(trustRow(page, subject)).toHaveCount(0);
+    expect(await lastAction(page)).toEqual({
+      kind: "trust.set",
+      subject,
+      scope: { kind, word: "*", language: "*" },
+      value: "clear",
+    });
+  }
+  await publicTrust(page, later, false, { outcome: savedHere });
+  expect(await lastAction(page)).toMatchObject({
+    subject: later,
+    value: "heed",
+  });
+});
+
+test("public trust names the key that the reader signed after that person's handover", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(180_000);
+  const contexts = [await browser.newContext(), await browser.newContext()];
+  const [person, reader] = await Promise.all(
+    contexts.map((context) => context.newPage()),
+  );
+  const choices = async (tab: Page, key: string, shown: boolean) => {
+    await openInApp(tab, personPath(key));
+    await expect(
+      tab.getByRole("button", { name: "Trust their judgments" }),
+    ).toBeVisible();
+    await expect(tab.getByText(/Trusted publicly for/)).toHaveCount(
+      shown ? 1 : 0,
+    );
+  };
+  try {
+    const old = ((await createIdentity(person)) as { identity: string })
+      .identity;
+    const signed = posts(person);
+    await endorseCukta(person, fixture().definitions.cukta1);
+    await createIdentity(page);
+    await publicTrust(page, old);
+    const current = (await handover(person, signed)).header.issuer;
+
+    // This reader signed a rule for the old key only.
+    await choices(page, current, true);
+    await choices(page, old, true);
+    await openTrust(page);
+    await expect(trustRow(page, old)).toHaveCount(1);
+    await expect(trustRow(page, current)).toHaveCount(0);
+    await undo(page).click();
+    await expect(status(page)).toContainText("Signed a clear.");
+    expect(await lastAction(page)).toMatchObject({
+      subject: old,
+      value: "clear",
+    });
+    await choices(page, current, false);
+
+    // Rules for both keys are one rule, and the later one names it.
+    await publicTrust(page, old, false);
+    await publicTrust(page, current, false);
+    await openTrust(page);
+    await expect(undo(page)).toHaveCount(1);
+    await expect(trustRow(page, current)).toHaveCount(1);
+    await undo(page).click();
+    await expect(status(page)).toContainText("Signed a clear.");
+    expect(await lastAction(page)).toMatchObject({
+      subject: current,
+      value: "clear",
+    });
+    await expect(undo(page)).toHaveCount(0);
+
+    // Another reader signed the new key, and another person in that scope.
+    const stranger = trustSubject();
+    await createIdentity(reader);
+    await publicTrust(reader, current);
+    await publicTrust(reader, stranger, false);
+    await choices(reader, current, true);
+    await choices(reader, old, true);
+    await openTrust(reader);
+    await expect(undo(reader)).toHaveCount(2);
+    await expect(trustRow(reader, old)).toHaveCount(0);
+    await undo(trustRow(reader, current)).click();
+    await expect(status(reader)).toContainText("Signed a clear.");
+    expect(await lastAction(reader)).toMatchObject({
+      subject: current,
+      value: "clear",
+    });
+    await expect(undo(reader)).toHaveCount(1);
+    await expect(trustRow(reader, stranger)).toHaveCount(1);
+  } finally {
+    for (const context of contexts) await context.close();
+  }
+});
+
+test("Undo of a conflict between two keys of one person clears each key", async ({
+  page,
+}) => {
+  const [first, second] = [trustSubject(), trustSubject()];
+  const backup = await createIdentity(page);
+  // The branches of two devices that never saw each other's rule.
+  await page.evaluate(
+    async ({ backup, subjects, passphrase, corePath }) => {
+      const core = await import(corePath);
+      await core.initializeCore();
+      const { unlockKey } = await import(String("/src/data/keys.ts"));
+      const { signWith } = await import(String("/src/data/lifecycle.ts"));
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const key = await unlockKey(backup, passphrase);
+      const events = [];
+      for (const [index, subject] of subjects.entries())
+        events.push(
+          (
+            await signWith(key, backup.identity, [], {
+              kind: "trust.set",
+              subject,
+              scope: { kind: "*", word: "*", language: "*" },
+              value: index ? "shun" : "heed",
+            })
+          ).envelope,
+        );
+      await new LocalStore().recordBranch(backup.identity, events);
+    },
+    {
+      backup: backup as any,
+      subjects: [first, second],
+      passphrase: PASSPHRASE,
+      corePath,
+    },
+  );
+  // The home server reports one person for both keys.
+  await page.route(
+    `**/api/v1/identities/${encodeURIComponent(second)}**`,
+    async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), actor: first },
+      });
+    },
+  );
+  await openTrust(page);
+  const row = page
+    .locator("main .row")
+    .filter({ hasText: "your devices disagree" });
+  await expect(row).toHaveCount(1);
+  for (const key of [first, second])
+    await expect(row.locator(`a[href="${personPath(key)}"]`)).toHaveCount(1);
+  await undo(row).click();
+  await acceptFirstSignature(page);
+  await expect(status(page)).toContainText("Signed a clear.");
+  const clears = (await savedRecords(page)).map((event) => event.header.action);
+  expect(clears.map((action) => action.value)).toEqual(["clear", "clear"]);
+  expect(clears.map((action) => action.subject).sort()).toEqual(
+    [first, second].sort(),
+  );
+  await expect(undo(page)).toHaveCount(0);
+});
+
+test("offline Ignore and Make public show on the Trust page at once", async ({
+  page,
+  context,
+}) => {
+  const [ignored, shared] = [trustSubject(), trustSubject()];
+  await createIdentity(page);
+  await publicTrust(page, ignored);
+  await openInApp(page, personPath(shared));
+  await page.getByRole("button", { name: "Trust their judgments" }).click();
+  await page
+    .getByRole("region", { name: /^Trust\b/ })
+    .getByRole("button", { name: "Trust", exact: true })
+    .click();
+  await expect(status(page)).toContainText("Saved as a private rule");
+  await openTrust(page);
+  await expect(undo(page)).toHaveCount(1);
+  const saved = page.getByText(
+    "This list comes from the history saved in this browser. The server did not confirm it.",
+  );
+  await expect(saved).toHaveCount(0);
+  await context.setOffline(true);
+  try {
+    await publicTrust(page, ignored, false, {
+      mode: "Ignore",
+      outcome: savedHere,
+    });
+    await openTrust(page);
+    await expect(saved).toBeVisible();
+    await expect(
+      trustSection(page, "People I trust").locator(
+        `a[href="${personPath(ignored)}"]`,
+      ),
+    ).toHaveCount(0);
+    await expect(
+      trustSection(page, "People I ignore").locator(
+        `a[href="${personPath(ignored)}"]`,
+      ),
+    ).toHaveCount(1);
+    await page.getByRole("button", { name: "Make public" }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Trust", exact: true })
+      .click();
+    await expect(status(page)).toContainText(savedHere);
+    await expect(undo(trustRow(page, shared))).toHaveCount(1);
+    await undo(trustRow(page, ignored)).click();
+    await expect(trustRow(page, ignored)).toHaveCount(0);
+    expect(await lastAction(page)).toMatchObject({
+      subject: ignored,
+      value: "clear",
+    });
+    await expect(undo(trustRow(page, shared))).toHaveCount(1);
+  } finally {
+    await context.setOffline(false);
+  }
+});
+
+test("a published rafsi claim shows its endorsement when later history reads fail", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await openInApp(page, "/claim/cukta");
+  await page.getByLabel("Rafsi spelling").fill("cuk");
+  await page.getByRole("button", { name: "Check claims and preview" }).click();
+  const publish = page.getByRole("button", {
+    name: "Sign and publish the claim",
+  });
+  await expect(publish).toBeVisible();
+  // The read for signing passes. Every later history read fails.
+  let reads = 0;
+  await page.route(heads, (route) =>
+    ++reads > 1 ? busy(route) : route.continue(),
+  );
+  await publish.click();
+  await acceptFirstSignature(page);
+  await expect(status(page)).toHaveText(
+    "Published the claim cuk for cukta with your endorsement.",
+  );
+  await expect(
+    page
+      .getByRole("region", { name: "Rafsi claims" })
+      .locator("div.definition", { hasText: "cuk for cukta" })
+      .getByRole("button", { name: "Endorse" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  expect(reads).toBeGreaterThan(1);
+});
+
+test("a discarded judgment leaves every control when history reads fail", async ({
+  page,
+}) => {
+  const { cukta1, cukta2 } = fixture().definitions;
+  await createIdentity(page);
+  await endorseCukta(page, cukta1);
+  await page.route("**/api/v1/events", (route) =>
+    route.request().method() === "POST" ? route.abort() : route.continue(),
+  );
+  const entry = block(page, cukta2);
+  const arrow = endorse(entry);
+  await arrow.click();
+  await expect(status(page)).toContainText(savedHere);
+  await expect(arrow).toHaveAttribute("aria-pressed", "true");
+  await page.route(heads, busy);
+  await openInApp(page, "/outbox");
+  await page.getByRole("button", { name: "Stop retrying" }).click();
+  await expect(status(page)).toContainText("Stopped.");
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(status(page)).toContainText("Discarded the local signed record");
+  await openInApp(page, "/word/cukta");
+  await expect(entry.locator(".own-judgment")).toHaveText(unknown);
+  await expect(arrow).not.toHaveAttribute("aria-pressed");
+  await expect(endorse(block(page, cukta1))).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await details(entry).click();
+  await details(block(page, cukta1)).click();
+  await expect(
+    block(page, cukta1).getByRole("button", { name: "Clear my judgment" }),
+  ).toBeEnabled();
+  await expect(
+    entry.getByRole("button", { name: "Clear my judgment" }),
+  ).toHaveCount(0);
+});
+
+test("a public trust rule shows on the Trust page while its upload is open", async ({
+  page,
+}) => {
+  const subject = trustSubject();
+  await createIdentity(page);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const signed = posts(page);
+  await page.route("**/api/v1/events", async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.continue().catch(() => {});
+  });
+  try {
+    await publicTrust(page, subject, true, { outcome: null });
+    await expect.poll(() => signed.length).toBe(1);
+    await openTrust(page);
+    await expect(undo(trustRow(page, subject))).toHaveCount(1);
+  } finally {
+    release();
   }
 });

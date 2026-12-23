@@ -1,6 +1,7 @@
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { serve } from "./server.ts";
 
 // The API module reads the page origin at load time. Give it one before importing.
 (globalThis as { location?: unknown }).location = {
@@ -27,41 +28,6 @@ const identity = () => core.identityFromSeed(seed);
 const successor = () => core.identityFromSeed(otherSeed);
 const snapshot = "sha256:" + "a".repeat(64);
 const peer = { id: "mirror", base: "http://peer.test/api/v1", label: "mirror" };
-type Route = (url: URL) => unknown;
-/** Serves JSON routes through a mocked fetch. Unknown paths answer 404. */
-function serve(routes: Record<string, Route>, accepted = true) {
-  globalThis.fetch = (async (input: string | URL | Request) => {
-    const url = new URL(
-      String(input instanceof Request ? input.url : input),
-      location.origin,
-    );
-    const key = Object.keys(routes).find((prefix) =>
-      url.pathname.startsWith(prefix),
-    );
-    if (!key)
-      return new Response(
-        JSON.stringify({ code: "missing", message: "No route." }),
-        {
-          status: 404,
-          headers: { "content-type": "application/json" },
-        },
-      );
-    const body = routes[key](url);
-    if (body instanceof Response) return body;
-    if (
-      accepted &&
-      url.searchParams.get("accepted") === "1" &&
-      body &&
-      typeof body === "object" &&
-      "items" in body
-    )
-      (body as Record<string, unknown>).history = "accepted";
-    return new Response(JSON.stringify(body), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    });
-  }) as typeof fetch;
-}
 function manifest() {
   return {
     snapshot,
