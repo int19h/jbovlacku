@@ -103,8 +103,6 @@ class Ledger {
   private tried = new Map<string, { at: number; run?: Run }>();
   /** Signed groups whose first turns started. */
   started = new Set<string>();
-  /** The rows that the page got during each open read of the list. */
-  private meanwhile = new Map<Work, Set<string>>();
   constructor(private w: Rig) {}
 
   rows() {
@@ -145,7 +143,6 @@ class Ledger {
     const sends = work.type === "request" || change?.kind === "mark";
     if (work.open) {
       this.open.add(work);
-      if (work.type === "list") this.meanwhile.set(work, new Set());
       if (run && work.type === "request") this.passes(run, id!, peer!);
       if (key && sends) this.tried.set(key, { at: this.clock, run });
       if (run && id && work.action!.ids.includes(id)) {
@@ -169,12 +166,7 @@ class Ledger {
     }
     this.open.delete(work);
     if (key && sends) this.tried.set(key, { at: this.clock, run });
-    // A row that the page got during the read of the list stays. Another tab
-    // can have changed it between the two, and the next read shows that.
-    const newer = this.meanwhile.get(work);
-    this.meanwhile.delete(work);
-    for (const [id, version, row] of seen)
-      if (!newer?.has(id)) this.learn(id, version, row);
+    for (const [id, version, row] of seen) this.learn(id, version, row);
     if (run && run.reached < run.ids.length - 1) run.turn = this.clock;
     const now = Date.now();
     if (work.type === "read") {
@@ -229,7 +221,6 @@ class Ledger {
     }
   }
   private learn(id: string, version: number, row?: OutboxItem) {
-    for (const ids of this.meanwhile.values()) ids.add(id);
     this.looked.set(id, this.clock);
     if (row?.stopped) for (const run of this.runs.values()) run.stopped.add(id);
     const known = this.known.get(id);

@@ -430,8 +430,6 @@ export class DeliveryEngine {
   /** The full read that runs now, and the one that must follow it. */
   private reading: Promise<boolean> | undefined;
   private following: Promise<boolean> | undefined;
-  /** Rows since the start of the full read. An absent record is undefined. */
-  private newer: Map<string, OutboxItem | undefined> | undefined;
   /** Set after a failed full read. Automatic work waits for the next one. */
   private listRetryAt = 0;
   /** What the next microtask tells the listeners. */
@@ -564,7 +562,6 @@ export class DeliveryEngine {
       if (this.pendingWrites.has(row.id)) this.touch();
       return;
     }
-    this.newer?.set(row.id, row);
     this.stamp(row, revision);
     this.note(row.id, row);
     this.place(row);
@@ -573,7 +570,6 @@ export class DeliveryEngine {
   }
   /** Drops a record that a read or a transaction did not find. */
   private forget(id: string) {
-    this.newer?.set(id, undefined);
     this.note(id, "gone");
     const known = this.open.get(id);
     this.open.delete(id);
@@ -598,21 +594,17 @@ export class DeliveryEngine {
     if (row) this.learn(row, revision);
     else this.forget(id);
   }
-  /** Takes in a full read. Rows that this tab got meanwhile are newer. */
-  private install(rows: OutboxItem[], revision: number) {
-    const newer = this.newer!;
-    const items = rows.flatMap((row) => {
-      if (!newer.has(row.id)) this.stamp(row, revision);
-      const latest = newer.has(row.id) ? newer.get(row.id) : row;
-      newer.delete(row.id);
-      return latest ? [latest] : [];
-    });
-    // A record that this tab committed during the read is not in the list.
-    for (const row of newer.values()) if (row) items.push(row);
-    items.sort(byAge);
+  /**
+   * Takes in a full read. A browser runs the reads and writes of one store in
+   * order, so no row that this tab got before is newer than the list.
+   */
+  private install(items: OutboxItem[], revision: number) {
     this.open.clear();
     this.groups.clear();
-    for (const row of items) this.place(row);
+    for (const row of items) {
+      this.stamp(row, revision);
+      this.place(row);
+    }
     const present = new Set(items.map(({ id }) => id));
     for (const id of new Set([
       ...this.recordRetryAt.keys(),
@@ -655,7 +647,6 @@ export class DeliveryEngine {
   }
   private async readNow(): Promise<boolean> {
     const revision = this.pendingRevision;
-    this.newer = new Map();
     try {
       this.install(await this.items(), revision);
       return true;
@@ -665,7 +656,7 @@ export class DeliveryEngine {
       this.news!.unreadable = true;
       return false;
     } finally {
-      this.newer = this.reading = undefined;
+      this.reading = undefined;
     }
   }
   /** Every record, for a caller that needs the records and not their state. */
