@@ -838,9 +838,10 @@ export async function publishPage(
             try {
               bindSaved();
               app.own.invalidate();
+              // The action starts first, so the first paint shows its progress.
+              const delivery = app.delivery.deliverGroup(signed.items);
               renderSaved(signed.items);
-              const { items: results, failure } =
-                await app.delivery.deliverGroup(signed.items);
+              const { items: results, failure } = await delivery;
               if (failure) {
                 if (app.delivery.hasPendingWrite(failure.id))
                   throw new Error(
@@ -963,8 +964,10 @@ export function savedGroupState(
   const missing = Math.max(0, expected - items.length);
   const saving = pending.some((view) => view.saving);
   const unconfirmed = pending.filter((view) => view.unconfirmed);
-  const failed = missing > 0 || pending.some((view) => view.notDelivered);
-  const sending = !failed && pending.some((view) => view.sending);
+  // A member that a running action works on, or will, did not fail yet.
+  const failed =
+    missing > 0 || pending.some((view) => view.notDelivered && !view.inAction);
+  const sending = !failed && unfinished.length > 0;
   const labels = labelIndex(items);
   return {
     unfinished,
@@ -981,16 +984,14 @@ export function savedGroupState(
             : unconfirmed.length
               ? "Saved. Outcome unconfirmed."
               : unfinished.length
-                ? failed
-                  ? "Saved. Not delivered yet."
-                  : "Saved. Waiting to send."
+                ? "Saved. Not delivered yet."
                 : "Published.",
     explanation: !items.length
       ? "This browser could not find these signed records in its outbox. Open Not delivered to check them."
       : missing
         ? `${missing} of ${expected} signed records of this publication are no longer in this browser's outbox. This page cannot confirm their delivery.`
         : sending
-          ? `All ${items.length} signed records are saved in this browser. Their first delivery is in progress.`
+          ? `All ${items.length} signed records are saved in this browser. Delivery is in progress.`
           : saving
             ? "This browser could not save a delivery result yet. It keeps the exact signed bytes and keeps trying to save the result. Publishing again would create a second definition. Use the saved records to continue delivery."
             : unconfirmed.length
@@ -1066,13 +1067,14 @@ function savedPublicationView(
       lines: state.lines,
       failed: state.failed,
       open: items[0]?.id,
-      retryDisabled: retrying || readFailed,
+      retrying,
+      readFailed,
     });
     if (signature === previous) return;
     previous = signature;
     content.replaceChildren();
     if (currentItems)
-      renderSavedGroup(content, items, state, retry, retrying || readFailed);
+      renderSavedGroup(content, items, state, retry, retrying, readFailed);
     if (
       focused &&
       action &&
@@ -1138,12 +1140,11 @@ function savedPublicationView(
       ids.length,
     ).unfinished;
     retrying = true;
-    paint();
     try {
-      const { failure } = await app.delivery.deliverGroup(
-        unfinished,
-        currentItems,
-      );
+      // The action starts first, so this paint shows its progress.
+      const delivery = app.delivery.deliverGroup(unfinished, currentItems);
+      paint();
+      const { failure } = await delivery;
       if (failure)
         app.announce(
           app.delivery.hasPendingWrite(failure.id)
@@ -1213,7 +1214,8 @@ function renderSavedGroup(
   items: OutboxItem[],
   state: ReturnType<typeof savedGroupState>,
   retry: () => Promise<void>,
-  retryDisabled: boolean,
+  retrying: boolean,
+  readFailed: boolean,
 ) {
   const definition = items[0];
   if (!definition) {
@@ -1231,11 +1233,11 @@ function renderSavedGroup(
   const list = el("ul", { class: "small", style: "margin:8px 0 0" });
   for (const line of state.lines) list.append(el("li", { text: line }));
   const actions = el("div", { class: "actions", style: "margin-top:8px" });
-  if (state.failed)
+  if (state.failed || retrying)
     actions.append(
       button("Try now", retry, {
         class: "btn",
-        disabled: retryDisabled,
+        disabled: retrying || readFailed,
         "data-saved-action": "retry",
       }),
     );

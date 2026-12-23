@@ -1827,3 +1827,104 @@ test("the send mark uses predecessor state read in its transaction", async (t) =
     false,
   );
 });
+
+/** A group whose records form one chain, as a signing action saves it. */
+function chain(f: Harness, count: number) {
+  const rows = [f.item];
+  for (let order = 1; order < count; order++) {
+    const row = outboxItem(
+      profile(60 + order),
+      f.item.group,
+      order,
+      f.item.recipients!,
+    );
+    rows.push(row);
+    f.records.set(row.id, row);
+  }
+  return rows;
+}
+/** Counts reads of the whole outbox. */
+function countLists(f: Harness) {
+  const reads = { count: 0 };
+  f.control.failList = () => {
+    reads.count++;
+    return false;
+  };
+  return reads;
+}
+
+for (const [records, peers, limit] of [
+  [2, ["self"], 9],
+  [4, ["self"], 15],
+  [4, ["a", "b"], 23],
+] as const)
+  test(`cost: a publication of ${records} records to ${peers.length} recipients makes at most ${limit} full outbox reads`, async (t) => {
+    const f = harness(t, { peers: [...peers] });
+    const rows = chain(f, records);
+    f.control.respond = ({ id }) =>
+      Response.json(receiptFor(f.records.get(id)!));
+    f.engine.subscribe(() => {});
+    await flush();
+    const reads = countLists(f);
+    const release = f.engine.holdAutomatic(rows.map((row) => row.id));
+    await f.engine.invalidate();
+    const { items, failure } = await f.engine.deliverGroup(rows);
+    release();
+    await flush();
+    assert.equal(failure, undefined);
+    assert.ok(items.every((item) => f.engine.view(item).delivered));
+    assert.equal(f.requests.length, records * peers.length);
+    assert.ok(reads.count <= limit, `${reads.count} full reads`);
+  });
+
+for (const command of [
+  "Try now",
+  "Try now on a group",
+  "Resume",
+  "Discard",
+] as const)
+  test(`cost: ${command} with a held request makes no reads while it waits, and its end arms the timer`, async (t) => {
+    const f = harness(t);
+    const rows = chain(f, command === "Try now on a group" ? 2 : 1);
+    unknownRow(f);
+    // The automatic retry of the row passes during the held request.
+    f.peer().nextAttempt = 15_000;
+    for (const row of rows.slice(1)) row.peers.self = { ...f.peer() };
+    f.item.stopped = command === "Resume";
+    const held = barrier();
+    f.control.respond = async () => {
+      await held.opened;
+      return json(503, { message: "Busy" });
+    };
+    f.engine.start();
+    await f.advance(3_000);
+    const work =
+      command === "Resume"
+        ? f.engine.resume(f.item.id)
+        : command === "Try now on a group"
+          ? f.engine.deliverGroup(rows)
+          : f.engine.tryNow(f.item.id);
+    // Discard waits for the open attempt. Storage then refuses it.
+    const discarded =
+      command === "Discard"
+        ? assert.rejects(f.engine.discard(f.item.id))
+        : undefined;
+    const reads = countLists(f);
+    await f.run(4_000);
+    const early = reads.count;
+    await f.run(8_000);
+    assert.equal(reads.count, early, "reads grow with the wait");
+    assert.ok(early <= 1, `${early} reads around the retry time`);
+    assert.deepEqual(f.log(), ["3000:receipt"]);
+    held.open();
+    await work;
+    await discarded;
+    // The failed attempt started at 3 s, and it was the second one.
+    assert.equal(f.engine.nextTryAt(f.row(), "self"), 43_000);
+    await f.run(18_000);
+    assert.deepEqual(
+      f.requests.filter((r) => r.id === f.item.id).map((r) => r.at),
+      [3_000, 33_000],
+    );
+    f.close();
+  });

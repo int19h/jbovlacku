@@ -373,13 +373,29 @@ type DeferredRequest =
   | { kind: "envelope"; receipt: Receipt }
   | { kind: "send" };
 type Continuation = { seen: PeerDelivery; request: DeferredRequest };
-type DeliveryTurns = Map<string, Set<string>>;
+/** The turns of one action or one automatic pass. */
+type DeliveryTurns = {
+  /** The recipients of each record that had their turn. */
+  visited: Map<string, Set<string>>;
+  /** Unfinished rows by group. One full read supplies them for all turns. */
+  groups?: Map<string, OutboxItem[]>;
+};
 type DeliveryWork = {
   served: Set<string>;
   result: Promise<OutboxItem | undefined>;
 };
 /** What a running attempt does now. The page names only that step. */
 type AttemptPhase = "lookup" | "mark" | "post";
+/**
+ * The one answer for a recipient of a record: what runs now, what comes next
+ * and when, or what holds it. A held recipient has no time. The end of the
+ * hold wakes it.
+ */
+type PairStep =
+  | { kind: "none" }
+  | { kind: "attempt"; phase: AttemptPhase | "turn" }
+  | NextOperation
+  | { kind: "held"; by: "work" | "user" | "connection" | "earlier record" };
 
 /**
  * The next network time after a failed attempt: the later of ordinary
@@ -412,7 +428,10 @@ export type NextOperation = {
   at: number;
 };
 export type PeerView = {
-  phase?: AttemptPhase;
+  /** "turn" means that an explicit action did not reach this recipient yet. */
+  phase?: AttemptPhase | "turn";
+  /** An explicit action works on this recipient, or will. */
+  inAction?: true;
   status: PeerStatus;
   text: string;
   next: NextOperation | null;
@@ -429,8 +448,8 @@ export type RecordView = {
   saving: boolean;
   /** A result is not known yet: an open check, a send without outcome, or unknown. */
   unconfirmed: boolean;
-  /** A POST is in progress for a recipient in this tab. */
-  sending: boolean;
+  /** An explicit action works on every unfinished recipient, or will. */
+  inAction: boolean;
   /** The record belongs on the Not delivered page. */
   notDelivered: boolean;
 };
@@ -461,7 +480,7 @@ export class DeliveryEngine {
   private marking = new Map<string, Set<Promise<void>>>();
   /** The timer for local writes. It never waits for network work. */
   private localTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Group order for the last known list. */
+  /** Unfinished rows by group, from the last full read. */
   private knownGroups = new Map<string, OutboxItem[]>();
   /** Record commands in order. A queued command goes before new automatic work. */
   private commands = new Map<string, Promise<unknown>>();
@@ -469,13 +488,13 @@ export class DeliveryEngine {
   private busy = new Map<string, number>();
   /** Records that a Discard is about to delete. No new attempt starts. */
   private locked = new Set<string>();
-  /** The last list that a schedule read, for group order in page views. */
-  private known: OutboxItem[] = [];
   private listeners = new Set<DeliveryListener>();
   private readErrors = new Map<DeliveryListener, (error: unknown) => void>();
   private inFlight = new Map<string, DeliveryWork>();
   /** Newly saved groups take their first turn through the signing action. */
   private initialDelivery = new Map<string, number>();
+  /** Records in explicit actions, with the recipients that had their turn. */
+  private explicitTurns = new Map<string, Set<ReadonlySet<string>>>();
   constructor(private store: LocalStore) {
     window.addEventListener("online", () => {
       void this.notify().catch(() => {});
@@ -505,20 +524,42 @@ export class DeliveryEngine {
       this.readErrors.delete(listener);
     };
   }
-  private async notify() {
-    let items: OutboxItem[] = [];
-    let readFailure: { error: unknown } | undefined;
-    try {
-      items = await this.items();
-    } catch (error) {
-      readFailure = { error };
-    }
+  private tell(items: OutboxItem[], readFailure?: { error: unknown }) {
     for (const listener of this.listeners) {
       const onReadError = this.readErrors.get(listener);
       if (readFailure && onReadError)
         notifyListener(onReadError, readFailure.error);
       else notifyListener(listener, items);
     }
+  }
+  /** Shows a change while work continues. The end of the work refreshes. */
+  private async notify() {
+    let items: OutboxItem[];
+    try {
+      items = await this.items();
+    } catch (error) {
+      this.tell([], { error });
+      return;
+    }
+    this.knownGroups = this.groupsOf(items);
+    this.tell(items);
+  }
+  /** After work ends, one read arms the next timer and updates the pages. */
+  private async refresh(tell = true) {
+    this.armLocal();
+    // A newer schedule or a storage failure can set a timer during this read.
+    const generation = ++this.scheduleGeneration;
+    let items: OutboxItem[];
+    try {
+      items = await this.items();
+    } catch (error) {
+      if (generation === this.scheduleGeneration) this.deferListRead();
+      if (tell) this.tell([], { error });
+      return;
+    }
+    this.knownGroups = this.groupsOf(items);
+    if (generation === this.scheduleGeneration) this.arm(items);
+    if (tell) this.tell(items);
   }
   /** Reads every record from storage. Other tabs can write at any time, so nothing is cached. */
   async items(): Promise<OutboxItem[]> {
@@ -817,15 +858,12 @@ export class DeliveryEngine {
         if (remaining) this.initialDelivery.set(id, remaining);
         else this.initialDelivery.delete(id);
       }
-      this.schedule();
+      void this.refresh();
     };
   }
   /** Starts the retry loop. Called after the app has storage. */
   start() {
     void this.tick();
-  }
-  isDelivering(id: string): boolean {
-    return this.inFlight.has(id);
   }
   private pendingWrite(id: string, peerId: string) {
     return this.pendingWrites.get(id)?.get(peerId);
@@ -854,33 +892,20 @@ export class DeliveryEngine {
   hasPendingWrite(id: string): boolean {
     return (this.pendingWrites.get(id)?.size ?? 0) > 0;
   }
-  /** Recipients that are not accepted, saved or awaiting a local save. */
-  private unfinishedPeers(item: OutboxItem): string[] {
-    return Object.entries(item.peers)
-      .filter(
-        ([peerId, peer]) =>
-          peer.state !== "accepted" &&
-          this.liveWrite(item.id, peerId, peer)?.outcome.state !== "accepted",
-      )
-      .map(([peerId]) => peerId);
-  }
   /**
    * The records of each group that can still hold a later record, in one
-   * pass over the list. Group order then costs the size of the group.
+   * pass over the list. Group order then costs the size of the group. A
+   * stopped record stays, because a Resume can give it work again.
    */
   private groupsOf(items: OutboxItem[]): Map<string, OutboxItem[]> {
     const groups = new Map<string, OutboxItem[]>();
     for (const item of items) {
-      if (item.stopped || this.unfinishedPeers(item).length === 0) continue;
+      if (isFinished(item)) continue;
       let members = groups.get(item.group);
       if (!members) groups.set(item.group, (members = []));
       members.push(item);
     }
     return groups;
-  }
-  private setKnown(items: OutboxItem[]) {
-    this.known = items;
-    this.knownGroups = this.groupsOf(items);
   }
   private earlierIn(
     groups: Map<string, OutboxItem[]>,
@@ -905,6 +930,7 @@ export class DeliveryEngine {
   ): number {
     let until = 0;
     for (const parent of earlier) {
+      if (parent.stopped) continue;
       const stored = parent.peers[peerId];
       if (!stored || stored.state === "accepted") continue;
       const write = this.liveWrite(parent.id, peerId, stored);
@@ -915,22 +941,84 @@ export class DeliveryEngine {
     }
     return until;
   }
-  /** The next automatic network time for one saved recipient. */
-  private networkDue(id: string, peerId: string, peer: PeerDelivery): number {
-    if (
-      this.initialDelivery.has(id) ||
-      peer.state === "accepted" ||
-      peer.failure === "unresolved"
-    )
-      return Infinity;
+  /**
+   * Reads the earlier records of the group that are unfinished at one
+   * recipient, by ID. An acceptance is final, so it needs no second read. A
+   * failed read holds the later record until that read retries.
+   */
+  private async readEarlier(
+    group: OutboxItem[],
+    item: OutboxItem,
+    peerId: string,
+  ): Promise<OutboxItem[]> {
+    await Promise.all(
+      group.map(async (row, index) => {
+        const peer = row.peers[peerId];
+        if (row.order >= item.order || !peer || peer.state === "accepted")
+          return;
+        try {
+          group[index] = (await this.fresh(row.id)) ?? { ...row, peers: {} };
+        } catch {
+          this.recordRetryAt.set(row.id, Date.now() + BASE_DELAY);
+        }
+      }),
+    );
+    return group.filter((row) => row.order < item.order && !row.stopped);
+  }
+  /**
+   * The next step of one recipient. The timer, the automatic pass, the
+   * record's own turn and the pages all read this answer. `inTurn` asks for
+   * the record whose turn runs, so its own work does not hold it.
+   */
+  private step(
+    item: OutboxItem,
+    peerId: string,
+    earlier: () => OutboxItem[],
+    inTurn = false,
+  ): PairStep {
+    const { id } = item;
+    const peer = item.peers[peerId];
+    if (!peer || peer.state === "accepted") return { kind: "none" };
     // A pending write suppresses network work for its own recipient.
-    if (this.liveWrite(id, peerId, peer)) return Infinity;
-    if (peer.state === "refused" || peer.nextAttempt === null) return Infinity;
-    return Math.max(
+    const write = this.liveWrite(id, peerId, peer);
+    if (write) return { kind: "save", at: write.retryAt };
+    if (!inTurn) {
+      const phase = this.activePeers.get(id)?.get(peerId);
+      if (phase) return { kind: "attempt", phase };
+      for (const visited of this.explicitTurns.get(id) ?? [])
+        if (!visited.has(peerId)) return { kind: "attempt", phase: "turn" };
+      if (this.inFlight.has(id) || this.busy.has(id))
+        return { kind: "held", by: "work" };
+    }
+    if (this.initialDelivery.has(id)) return { kind: "held", by: "work" };
+    if (peer.failure === "unresolved") return { kind: "none" };
+    if (item.stopped || peer.state === "refused" || peer.nextAttempt === null)
+      return { kind: "held", by: "user" };
+    if (!navigator.onLine) return { kind: "held", by: "connection" };
+    const at = Math.max(
       Number.isFinite(peer.nextAttempt) ? peer.nextAttempt : 0,
       this.recordRetryAt.get(id) ?? 0,
       this.networkWait(id, peerId),
+      inTurn ? 0 : this.listRetryAt,
+      this.holdUntil(earlier(), peerId),
     );
+    if (at === Infinity) return { kind: "held", by: "earlier record" };
+    return {
+      kind:
+        this.continuation(id, peerId, peer)?.kind ??
+        (this.looksUpFirst(peer) ? "receipt" : "send"),
+      at,
+    };
+  }
+  /** The earliest automatic network time of a record. */
+  private dueFor(item: OutboxItem): number {
+    let due = Infinity;
+    const earlier = () => this.earlierIn(this.knownGroups, item);
+    for (const peerId of Object.keys(item.peers)) {
+      const step = this.step(item, peerId, earlier);
+      if ("at" in step && step.kind !== "save") due = Math.min(due, step.at);
+    }
+    return due;
   }
   private continuation(id: string, peerId: string, peer: PeerDelivery) {
     const saved = this.continuations.get(id)?.get(peerId);
@@ -975,10 +1063,12 @@ export class DeliveryEngine {
     const suffix = stopped ? STOPPED_SUFFIX : "";
     if (peer.state === "accepted")
       return { status: "accepted", text: "Delivered.", next: null };
-    const write = this.liveWrite(item.id, peerId, peer);
-    if (write) {
-      const next: NextOperation = { kind: "save", at: write.retryAt };
-      const outcome = write.outcome;
+    const step = this.step(item, peerId, () =>
+      this.earlierIn(this.knownGroups, item),
+    );
+    const next = "at" in step ? step : null;
+    if (step.kind === "save") {
+      const { outcome } = this.pendingWrite(item.id, peerId)!;
       if (outcome.state === "accepted")
         return {
           status: "saving-accepted",
@@ -1000,8 +1090,8 @@ export class DeliveryEngine {
         next,
       };
     }
-    const phase = this.activePeers.get(item.id)?.get(peerId);
-    if (phase) {
+    if (step.kind === "attempt") {
+      const { phase } = step;
       const status = peer.verifyReceipt
         ? "verifying"
         : peer.state === "queued" && phase === "post"
@@ -1014,9 +1104,12 @@ export class DeliveryEngine {
           ? "A send started. Its outcome is not confirmed yet."
           : phase === "lookup"
             ? "Checking whether the server already has this record."
-            : "Delivery is in progress.";
+            : phase === "turn"
+              ? "Waiting for its turn in this delivery."
+              : "Delivery is in progress.";
       return {
         phase,
+        ...(this.explicitTurns.has(item.id) ? { inAction: true } : {}),
         status,
         text:
           status === "queued" || phase === "post"
@@ -1025,45 +1118,24 @@ export class DeliveryEngine {
         next: null,
       };
     }
-    let network: NextOperation | null = null;
-    if (!stopped && !this.isDelivering(item.id)) {
-      const due = Math.max(
-        this.listRetryAt,
-        this.networkDue(item.id, peerId, peer),
-      );
-      // Group order matters only for a recipient with a finite time.
-      const at = Number.isFinite(due)
-        ? Math.max(
-            due,
-            this.holdUntil(this.earlierIn(this.knownGroups, item), peerId),
-          )
-        : due;
-      if (Number.isFinite(at))
-        network = {
-          kind:
-            this.continuation(item.id, peerId, peer)?.kind ??
-            (this.looksUpFirst(peer) ? "receipt" : "send"),
-          at,
-        };
-    }
     if (peer.failure === "unresolved")
       return { status: "unresolved", text: describePeer(peer), next: null };
     if (peer.verifyReceipt)
       return {
         status: "verifying",
         text: `Delivery is unconfirmed. Receipt verification is pending.${suffix}`,
-        next: network,
+        next,
       };
     if (peer.state === "queued" && peer.sendStarted !== undefined)
       return {
         status: "unconfirmed",
         text: `Delivery is unconfirmed. A send started, and the browser asks for the receipt before it sends again.${suffix}`,
-        next: network,
+        next,
       };
     return {
       status: peer.state as PeerStatus,
       text: describePeer(peer),
-      next: network,
+      next,
     };
   }
   /** The one delivery summary for a record. */
@@ -1100,7 +1172,10 @@ export class DeliveryEngine {
       accepted,
       saving,
       unconfirmed,
-      sending: views.some((view) => view.phase === "post"),
+      inAction:
+        !delivered &&
+        views.length > 0 &&
+        views.every((view) => view.status === "accepted" || view.inAction),
       notDelivered:
         !delivered &&
         (views.length === 0 ||
@@ -1164,10 +1239,9 @@ export class DeliveryEngine {
       : undefined;
   }
   private async runLocal() {
-    const committed = await this.commitDueWrites();
-    this.armLocal();
     // A commit can release network work, such as a held child.
-    if (committed) this.schedule();
+    if (await this.commitDueWrites()) await this.refresh();
+    else this.armLocal();
   }
   /** Retry in this tab even when storage cannot supply a new retry time. */
   private deferListRead() {
@@ -1184,60 +1258,31 @@ export class DeliveryEngine {
       this.setTimer(this.listRetryAt);
       return;
     }
-    // A newer schedule or a storage failure can set a timer during this read.
-    const generation = ++this.scheduleGeneration;
-    void this.items()
-      .then((items) => {
-        if (generation !== this.scheduleGeneration) return;
-        this.setKnown(items);
-        let next = Infinity;
-        const present = new Set(items.map((item) => item.id));
-        const unfinished = new Set<string>();
-        for (const item of items) {
-          if (!isFinished(item)) unfinished.add(item.id);
-          if (!isActive(item)) continue;
-          next = Math.min(next, this.dueFor(item, this.knownGroups));
-        }
-        for (const id of this.recordRetryAt.keys())
-          if (!unfinished.has(id)) this.recordRetryAt.delete(id);
-        for (const waits of [
-          this.peerWaits,
-          this.serverWaits,
-          this.continuations,
-        ])
-          for (const id of waits.keys())
-            if (!unfinished.has(id)) waits.delete(id);
-        // A successful list read without the record proves its removal.
-        for (const id of this.pendingWrites.keys())
-          if (!present.has(id)) this.pendingWrites.delete(id);
-        this.armLocal();
-        this.setTimer(Math.max(next, this.listRetryAt));
-      })
-      .catch(() => {
-        if (generation === this.scheduleGeneration) this.deferListRead();
-      });
+    void this.refresh(false);
   }
-  /**
-   * The earliest automatic network time of a record. Group order is read
-   * only for a recipient that has a finite time.
-   */
-  private dueFor(
-    item: OutboxItem,
-    groups: Map<string, OutboxItem[]>,
-    now = Date.now(),
-  ): number {
+  /** Drops the waits of finished records and arms the timer for the rest. */
+  private arm(items: OutboxItem[]) {
     let next = Infinity;
-    let earlier: OutboxItem[] | undefined;
-    for (const [peerId, peer] of Object.entries(item.peers)) {
-      const due = this.networkDue(item.id, peerId, peer);
-      if (!Number.isFinite(due) || due >= next) continue;
-      earlier ??= this.earlierIn(groups, item);
-      next = Math.min(
-        next,
-        Math.max(due, this.holdUntil(earlier, peerId, now)),
-      );
+    const present = new Set<string>();
+    const unfinished = new Set<string>();
+    for (const item of items) {
+      present.add(item.id);
+      if (isFinished(item)) continue;
+      unfinished.add(item.id);
+      next = Math.min(next, this.dueFor(item));
     }
-    return next;
+    for (const waits of [
+      this.recordRetryAt,
+      this.peerWaits,
+      this.serverWaits,
+      this.continuations,
+    ])
+      for (const id of waits.keys()) if (!unfinished.has(id)) waits.delete(id);
+    // A successful list read without the record proves its removal.
+    for (const id of this.pendingWrites.keys())
+      if (!present.has(id)) this.pendingWrites.delete(id);
+    this.armLocal();
+    this.setTimer(next);
   }
   /** Retries every local write that is due. No network request runs. */
   private async commitDueWrites(): Promise<boolean> {
@@ -1247,40 +1292,38 @@ export class DeliveryEngine {
       for (const [peerId, write] of [...writes])
         if (write.retryAt <= now && (await this.commitWrite(id, peerId)))
           committed = true;
-    if (committed) await this.notify().catch(() => {});
     return committed;
   }
   /** Sends every record with a due peer, in group order. */
   async tick() {
-    await this.commitDueWrites();
-    this.armLocal();
-    if (!navigator.onLine) {
-      this.schedule();
-      return;
-    }
+    const committed = await this.commitDueWrites();
     const now = Date.now();
-    if (now < this.listRetryAt) {
-      this.schedule();
+    if (!navigator.onLine || now < this.listRetryAt) {
+      if (committed) await this.refresh();
+      else this.schedule();
       return;
     }
+    const generation = this.scheduleGeneration;
     let items: OutboxItem[];
     try {
       items = await this.items();
-    } catch {
+    } catch (error) {
       this.deferListRead();
+      if (committed) this.tell([], { error });
       return;
     }
-    this.setKnown(items);
+    const groups = (this.knownGroups = this.groupsOf(items));
+    if (committed) this.tell(items);
+    let delivered = false;
     for (const item of items) {
       if (!navigator.onLine) break;
-      // A queued command for this record goes first.
-      if (this.busy.has(item.id) || this.locked.has(item.id)) continue;
-      if (!isActive(item)) continue;
-      if (this.dueFor(item, this.knownGroups, now) <= now)
-        // A failed record delays its own group. The other groups stay due.
-        await this.deliver(item.id, false).catch(() => {});
+      if (this.dueFor(item) > now) continue;
+      delivered = true;
+      // A failed record delays its own group. The other groups stay due.
+      await this.deliver(item.id, false, undefined, groups).catch(() => {});
     }
-    this.schedule();
+    if (!delivered && generation === this.scheduleGeneration) this.arm(items);
+    else this.schedule();
   }
   /**
    * Delivers one record. Automatic delivery follows each peer's own schedule
@@ -1292,8 +1335,34 @@ export class DeliveryEngine {
     id: string,
     explicit: boolean,
     recipients?: ReadonlySet<string>,
+    groups?: Map<string, OutboxItem[]>,
   ): Promise<OutboxItem | undefined> {
-    return this.deliverWithTurns(id, explicit, new Map(), recipients);
+    const turns: DeliveryTurns = { visited: new Map(), groups };
+    const end = explicit ? this.beginTurn(id, turns) : undefined;
+    try {
+      return await this.deliverWithTurns(id, explicit, turns, recipients);
+    } finally {
+      end?.();
+      if (explicit) await this.refresh();
+      else if (this.listeners.size) await this.notify();
+    }
+  }
+  private visitedIn(turns: DeliveryTurns, id: string): Set<string> {
+    let visited = turns.visited.get(id);
+    if (!visited) turns.visited.set(id, (visited = new Set()));
+    return visited;
+  }
+  /** Registers a record in an explicit action until its turn there ends. */
+  private beginTurn(id: string, turns: DeliveryTurns): () => void {
+    const visited = this.visitedIn(turns, id);
+    let actions = this.explicitTurns.get(id);
+    if (!actions) this.explicitTurns.set(id, (actions = new Set()));
+    actions.add(visited);
+    return () => {
+      actions.delete(visited);
+      if (!actions.size && this.explicitTurns.get(id) === actions)
+        this.explicitTurns.delete(id);
+    };
   }
   private async deliverWithTurns(
     id: string,
@@ -1301,8 +1370,7 @@ export class DeliveryEngine {
     turns: DeliveryTurns,
     recipients?: ReadonlySet<string>,
   ): Promise<OutboxItem | undefined> {
-    let visited = turns.get(id);
-    if (!visited) turns.set(id, (visited = new Set()));
+    const visited = this.visitedIn(turns, id);
     if (recipients) {
       recipients = new Set(
         [...recipients].filter((peer) => !visited.has(peer)),
@@ -1341,11 +1409,7 @@ export class DeliveryEngine {
           this.recordRetryAt.set(id, Date.now() + BASE_DELAY);
         throw error;
       })
-      .finally(() => {
-        this.inFlight.delete(id);
-        if (explicit) this.schedule();
-        if (this.listeners.size) void this.notify().catch(() => {});
-      });
+      .finally(() => this.inFlight.delete(id));
     this.inFlight.set(id, { served, result });
     return result;
   }
@@ -1360,19 +1424,24 @@ export class DeliveryEngine {
     const startedAtRevision = this.pendingRevision;
     const item = await this.fresh(id);
     if (!item) return undefined;
+    if (recipients && item.stopped) return item;
     let storageFailure: { error: unknown } | undefined;
-    // Group membership survives Stop. Eligibility can change between recipients.
-    const groupRows = await this.items();
-    const saved = groupRows.find((row) => row.id === id);
-    if (!saved) return undefined;
-    if (recipients && saved.stopped) return saved;
-    const predecessorIds = groupRows
-      .filter((row) => row.group === saved.group && row.order < saved.order)
+    // Signing saved the whole group at once, so its membership is complete.
+    // Eligibility can change between recipients.
+    if (item.order > 0) turns.groups ??= this.groupsOf(await this.items());
+    const group = turns.groups?.get(item.group) ?? [];
+    const predecessorIds = group
+      .filter((row) => row.order < item.order)
       .map((row) => row.id);
-    const readParents = predecessorIds.length
-      ? async () => this.earlierIn(this.groupsOf(await this.items()), saved)
-      : undefined;
-    const selected = Object.keys(saved.peers).filter(
+    const readParents = (peerId: string) =>
+      this.readEarlier(group, item, peerId);
+    // An automatic attempt runs only when this recipient is due.
+    const eligible = (row: OutboxItem, peerId: string) => {
+      if (explicit) return true;
+      const step = this.step(row, peerId, () => [], true);
+      return "at" in step && step.at <= Date.now();
+    };
+    const selected = Object.keys(item.peers).filter(
       (peerId) =>
         (!recipients || recipients.has(peerId)) && !visited.has(peerId),
     );
@@ -1396,57 +1465,46 @@ export class DeliveryEngine {
         if (explicit) storageFailure ??= { error: pending.lastError };
         continue;
       }
-      if (
-        !explicit &&
-        (first.stopped || this.networkDue(id, peerId, before) > Date.now())
-      )
-        continue;
+      if (!eligible(first, peerId)) continue;
 
-      if (readParents) {
-        for (const parent of await readParents()) {
-          if (
-            !parent.peers[peerId] ||
-            parent.peers[peerId].state === "accepted"
-          )
-            continue;
-          const write = this.liveWrite(parent.id, peerId, parent.peers[peerId]);
-          // A result produced during this traversal already took a turn.
-          if (
-            write &&
-            (write.outcome.state === "accepted" ||
-              write.revision > startedAtRevision)
-          )
-            continue;
-          if (
-            !explicit &&
-            (this.recordRetryAt.get(parent.id) ?? 0) > Date.now()
-          )
-            continue;
-          await this.commands.get(parent.id);
-          await this.deliverWithTurns(
-            parent.id,
-            explicit,
-            turns,
-            new Set([peerId]),
-          ).catch(() => {});
-        }
+      let parents = predecessorIds.length ? await readParents(peerId) : [];
+      let gaveTurn = false;
+      for (const parent of parents) {
+        const stored = parent.peers[peerId];
+        if (!stored || stored.state === "accepted") continue;
+        const write = this.liveWrite(parent.id, peerId, stored);
+        // A result produced during this traversal already took a turn.
+        if (
+          write &&
+          (write.outcome.state === "accepted" ||
+            write.revision > startedAtRevision)
+        )
+          continue;
+        if (!explicit && (this.recordRetryAt.get(parent.id) ?? 0) > Date.now())
+          continue;
+        gaveTurn = true;
+        await this.commands.get(parent.id);
+        await this.deliverWithTurns(
+          parent.id,
+          explicit,
+          turns,
+          new Set([peerId]),
+        ).catch(() => {});
       }
-      const groupHeld = readParents
-        ? async () => this.holdUntil(await readParents(), peerId) > Date.now()
+      if (gaveTurn) parents = await readParents(peerId);
+      if (this.holdUntil(parents, peerId) > Date.now()) continue;
+      const groupHeld = predecessorIds.length
+        ? async () =>
+            this.holdUntil(await readParents(peerId), peerId) > Date.now()
         : undefined;
-      if (await groupHeld?.()) continue;
       const current = await this.fresh(id);
       if (!current) return undefined;
       const peer = current.peers[peerId];
       if (
         !peer ||
         peer.state === "accepted" ||
-        this.liveWrite(id, peerId, peer)
-      )
-        continue;
-      if (
-        !explicit &&
-        (current.stopped || this.networkDue(id, peerId, peer) > Date.now())
+        this.liveWrite(id, peerId, peer) ||
+        !eligible(current, peerId)
       )
         continue;
       served.add(peerId);
@@ -1521,7 +1579,8 @@ export class DeliveryEngine {
         if (!phases.size && this.activePeers.get(id) === phases)
           this.activePeers.delete(id);
       }
-      await this.notify().catch(() => {});
+      // The end of the work shows the last outcome.
+      if (peerId !== selected.at(-1)) await this.notify();
     }
     if (storageFailure) {
       this.recipientFailed.add(id);
@@ -1645,13 +1704,17 @@ export class DeliveryEngine {
     for (const [peerId, write] of writes)
       if (!(await this.commitWrite(id, peerId)))
         failure ??= { error: write.lastError };
-    await this.notify().catch(() => {});
     if (failure) throw failure.error;
   }
-  /** A command retains its turn until it finishes or registers its explicit attempt. */
+  /**
+   * A command retains its turn until it finishes or registers its explicit
+   * attempt. No timer runs for its record meanwhile, so its end arms the next
+   * one, also after a failure.
+   */
   private command<T>(
     id: string,
     run: (release: () => void) => Promise<T>,
+    ended?: () => void,
   ): Promise<T> {
     const before = this.commands.get(id) ?? Promise.resolve();
     let release!: () => void;
@@ -1661,11 +1724,13 @@ export class DeliveryEngine {
     this.busy.set(id, (this.busy.get(id) ?? 0) + 1);
     const next = before
       .then(() => run(release))
-      .finally(() => {
+      .finally(async () => {
         const left = (this.busy.get(id) ?? 1) - 1;
         if (left) this.busy.set(id, left);
         else this.busy.delete(id);
         release();
+        ended?.();
+        await this.refresh();
       });
     const tracked = decision.then(() => {
       if (this.commands.get(id) === tracked) this.commands.delete(id);
@@ -1934,10 +1999,7 @@ export class DeliveryEngine {
               return stored;
             if (
               (!explicit && stored.stopped) ||
-              this.holdUntil(
-                parents.filter((parent) => !parent.stopped),
-                peerId,
-              ) > Date.now()
+              this.holdUntil(parents, peerId) > Date.now()
             ) {
               blocked = true;
               return stored;
@@ -1991,7 +2053,7 @@ export class DeliveryEngine {
       void posting.catch(() => {});
       dispatched();
       // Open pages show the mark, for example the saved publication row.
-      await this.notify().catch(() => {});
+      await this.notify();
       let receipt: Receipt;
       try {
         receipt = await posting;
@@ -2075,13 +2137,8 @@ export class DeliveryEngine {
         stopped: true,
       }));
       await Promise.all([...(this.marking.get(id) ?? [])]);
-      try {
-        await this.notify();
-        if (!saved)
-          throw new Error("This record is no longer in this browser's outbox.");
-      } finally {
-        this.schedule();
-      }
+      if (!saved)
+        throw new Error("This record is no longer in this browser's outbox.");
     });
   }
   /**
@@ -2104,11 +2161,6 @@ export class DeliveryEngine {
         await this.store.discardOutbox(id);
       } finally {
         this.locked.delete(id);
-        try {
-          await this.notify();
-        } finally {
-          this.schedule();
-        }
       }
     });
   }
@@ -2159,33 +2211,40 @@ export class DeliveryEngine {
       }));
       this.recordRetryAt.delete(id);
       this.peerWaits.delete(id);
-      try {
-        await this.notify();
-        if (!saved)
-          throw new Error("This record is no longer in this browser's outbox.");
-        const work = this.deliver(id, true);
-        release();
-        await work;
-      } finally {
-        this.schedule();
-      }
+      if (!saved)
+        throw new Error("This record is no longer in this browser's outbox.");
+      await this.notify();
+      const turns: DeliveryTurns = { visited: new Map() };
+      const ended = this.beginTurn(id, turns);
+      const work = this.deliverWithTurns(id, true, turns).finally(ended);
+      release();
+      await work;
     });
   }
   /** Immediate explicit attempt. Follows the receipt lookup and immutable retry rules. */
   async tryNow(id: string) {
-    return this.tryWithTurns(id, new Map());
+    const turns: DeliveryTurns = { visited: new Map() };
+    return this.tryWithTurns(id, turns, this.beginTurn(id, turns));
   }
-  private async tryWithTurns(id: string, turns: DeliveryTurns) {
+  private async tryWithTurns(
+    id: string,
+    turns: DeliveryTurns,
+    ended: () => void,
+  ) {
     // No peer is rewritten before the attempt. It runs after any attempt in
     // progress, so joining an older automatic attempt never consumes it.
     // Pending writes retry once first. The attempt itself asks for a
     // receipt first where the saved row needs one.
-    return this.command(id, async (release) => {
-      await this.settle(id);
-      const work = this.deliverWithTurns(id, true, turns);
-      release();
-      return work;
-    });
+    return this.command(
+      id,
+      async (release) => {
+        await this.settle(id);
+        const work = this.deliverWithTurns(id, true, turns);
+        release();
+        return work;
+      },
+      ended,
+    );
   }
   /** Gives each recipient one turn, then reads the group's current saved outcomes. */
   async deliverGroup(
@@ -2195,18 +2254,19 @@ export class DeliveryEngine {
     items: OutboxItem[];
     failure?: { id: string; error: unknown };
   }> {
-    const turns: DeliveryTurns = new Map();
+    const turns: DeliveryTurns = { visited: new Map() };
     const failures: { id: string; error: unknown }[] = [];
-    for (const item of [...requested].sort(
-      (left, right) => left.order - right.order,
-    ))
-      await this.tryWithTurns(item.id, turns).catch((error) => {
-        failures.push({ id: item.id, error });
+    // Every member waits for its turn from now on.
+    const members = [...requested]
+      .sort((left, right) => left.order - right.order)
+      .map(({ id }) => ({ id, ended: this.beginTurn(id, turns) }));
+    for (const { id, ended } of members)
+      await this.tryWithTurns(id, turns, ended).catch((error) => {
+        failures.push({ id, error });
       });
     try {
-      const latest = new Map(
-        (await this.items()).map((item) => [item.id, item]),
-      );
+      const rows = await Promise.all(readGroup.map(({ id }) => this.fresh(id)));
+      const latest = new Map(rows.map((row) => [row?.id, row]));
       const items = readGroup.map(
         (item) => latest.get(item.id) ?? { ...item, peers: {} },
       );

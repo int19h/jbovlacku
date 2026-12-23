@@ -458,10 +458,15 @@ test("a progress listener cannot interrupt a send after the mark commits", async
 for (const source of ["tick", "schedule", "dependencies"] as const) {
   test(`delivery recovers after the ${source} list read fails`, async (t) => {
     const f = fixture(t);
-    if (source === "schedule")
-      f.item.peers.self.nextAttempt = Date.now() + 1000;
-    f.fail.list = source === "tick" ? 1 : 2;
-    await f.engine.tick().catch(() => {});
+    f.fail.list = 1;
+    if (source === "tick") await f.engine.tick();
+    // The end of a hold reads the list only to arm the timer.
+    else if (source === "schedule") f.engine.holdAutomatic([f.item.id])();
+    else {
+      // Only a later record of a group reads the list for earlier members.
+      f.item.order = 1;
+      await assert.rejects(f.engine.deliver(f.item.id, true));
+    }
     assert.deepEqual(f.requests, []);
     await f.advance(15_000);
     assert.deepEqual(f.requests, ["post"]);
@@ -515,6 +520,7 @@ test("an older schedule read cannot remove the retry timer for a failed write", 
   };
   f.item.peers.self.nextAttempt = Date.now() + 1000;
   await f.engine.tick();
+  f.engine.holdAutomatic([f.item.id])();
   f.item.peers.self.nextAttempt = Date.now();
   f.fail.outcome = 1;
   await f.engine.deliver(f.item.id, true).catch(() => {});

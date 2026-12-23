@@ -2300,3 +2300,66 @@ test("bundled cross-origin peers expose Retry-After on both reads and POST", asy
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+for (const action of ["publication", "Try now"] as const)
+  test(`the saved publication shows one progress status from the start of the ${action} to the result`, async ({
+    page,
+  }) => {
+    await createIdentity(page);
+    await publishDraft(page);
+    let failing = action === "Try now";
+    await page.route("**/api/v1/events", (route) =>
+      failing
+        ? route.fulfill({ status: 503, json: { message: "Busy." } })
+        : route.continue(),
+    );
+    // Records each status text and box style that the page shows.
+    await page.evaluate(() => {
+      const shown: string[] = ((window as any).shownStatus = []);
+      new MutationObserver(() => {
+        const box = document.querySelector('[aria-label="Saved publication"]');
+        if (!box) return;
+        const now = `${box.className}: ${box.querySelector("[aria-live]")!.textContent}`;
+        if (shown.at(-1) !== now) shown.push(now);
+      }).observe(document.body, {
+        attributes: true,
+        characterData: true,
+        childList: true,
+        subtree: true,
+      });
+    });
+    const shown = () =>
+      page.evaluate(() => (window as any).shownStatus as string[]);
+    await page
+      .locator("aside")
+      .getByRole("button", { name: "Publish", exact: true })
+      .click();
+    await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+    await page.getByRole("button", { name: "Unlock", exact: true }).click();
+    await acceptFirstSignature(page);
+    const progress = "saved-publication-progress: Saved. Sending.";
+    if (action === "publication") await expect(page).toHaveURL(/\/word\/brodu/);
+    else {
+      const saved = page.getByRole("region", { name: "Saved publication" });
+      const retry = saved.getByRole("button", { name: "Try now" });
+      await expect(retry).toBeVisible();
+      await expect
+        .poll(async () =>
+          (await readOutbox(page)).map((row) => row.peers.self.state),
+        )
+        .toEqual(["unknown", "unknown"]);
+      // A real failure shows its warning, also while the last record is sent.
+      expect(await shown()).toEqual([
+        progress,
+        "notice: Saved. Outcome unconfirmed.",
+      ]);
+      failing = false;
+      await page.evaluate(() => {
+        (window as any).shownStatus.length = 0;
+      });
+      await retry.click();
+      await expect(saved).toContainText("All 2 signed records were accepted.");
+      await expect(retry).toHaveCount(0);
+    }
+    expect(await shown()).toEqual([progress, "notice: Published."]);
+  });

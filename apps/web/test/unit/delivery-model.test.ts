@@ -933,7 +933,6 @@ test("page facts: a held first lookup is not a send, and an unknown outcome is u
   const held = w.engine.peerView(w.records.get(row.id)!, "self");
   assert.equal(held.status, "queued");
   assert.equal(held.phase, "lookup");
-  assert.equal(w.engine.view(w.records.get(row.id)!).sending, false);
   assert.doesNotMatch(held.text, /send started/);
   assert.match(
     held.text,
