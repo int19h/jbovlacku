@@ -26,10 +26,10 @@ import {
 } from "../model/types.ts";
 
 /**
- * The largest own history this client handles. The limit covers the verified
- * events reached by the read, including any accepted handover ancestry.
- * It is a capacity limit of this browser client, and
- * the message below states it. A larger history needs a client without it.
+ * The largest own history this client handles, in events of one key that the
+ * read reaches. Each earlier key of a handover has the same limit of its own.
+ * It is a capacity limit of this browser client, and the message below states
+ * it. A larger history needs a client without it.
  */
 export const WORK_LIMIT = 4096;
 const workLimit = () =>
@@ -141,7 +141,7 @@ export async function loadOwnHistory(
         const cached = verified.get(id);
         if (cached && (!issuer || cached.header.issuer === issuer))
           return cached;
-        if (++work > WORK_LIMIT) throw workLimit();
+        if (issuer === identity && ++work > WORK_LIMIT) throw workLimit();
         let envelope = local.get(id) ?? null;
         const fromServer = !envelope && Boolean(snapshot);
         if (!envelope && snapshot)
@@ -238,16 +238,21 @@ export async function loadOwnHistory(
       const inherited = new Map<string, string>();
       if (options.registers) {
         const key = `own-continuity:${identity}`;
-        const saved = snapshot
-          ? undefined
-          : await timed(store.get<[string, string][]>("meta", key));
+        const saved = await timed(store.get<[string, string][]>("meta", key));
         const links = new Map(saved);
         const roots = [...verified.values()].filter(
           (event) => !event.header.previous.length,
         );
         let root = roots.length === 1 ? roots[0] : undefined;
         const issuers = new Set([identity]);
-        const foreign = new Map<string, Envelope[]>();
+        /**
+         * Keeps a record of an earlier key at once, so a read that ends early
+         * does not fetch it again. A saved record proves no link.
+         */
+        const keep = async (envelope: Envelope) => {
+          if (snapshot && !local.has(envelope.id))
+            await timed(store.rememberOwn(envelope.header.issuer, [envelope]));
+        };
         while (root?.header.action.kind === "identity.accept") {
           const transferId = root.header.action.transfer;
           if (!eventId(transferId) || invalidActions.has(root.id)) break;
@@ -311,22 +316,30 @@ export async function loadOwnHistory(
             }
           }
           issuers.add(retired);
-          inherited.set(root.id, transferId);
-          const branch = [transfer];
+          await keep(transfer);
           const seen = new Set([transferId]);
           const todo = [...transfer.header.previous];
           const branchRoots: Envelope[] = [];
+          let oversized = false;
           while (todo.length) {
             const id = todo.pop()!;
             if (seen.has(id)) continue;
+            // The transfer does not count, so a key can always hand over.
+            oversized = seen.size > WORK_LIMIT;
+            if (oversized) break;
             seen.add(id);
             const event = await read(id, retired);
             if (!event) continue;
-            branch.push(event);
+            await keep(event);
             if (!event.header.previous.length) branchRoots.push(event);
             for (const parent of event.header.previous) todo.push(parent);
           }
-          foreign.set(retired, branch);
+          if (oversized) {
+            for (const id of seen) verified.delete(id);
+            complete = false;
+            break;
+          }
+          inherited.set(root.id, transferId);
           root = branchRoots.length === 1 ? branchRoots[0] : undefined;
         }
         if (
@@ -338,9 +351,9 @@ export async function loadOwnHistory(
             ))
         ) {
           // Keep only proved transfer links for later offline reads.
-          for (const [issuer, branch] of foreign)
-            await timed(store.rememberOwn(issuer, branch));
-          await timed(store.put("meta", key, [...inherited]));
+          const proved = [...inherited];
+          if (JSON.stringify(saved) !== JSON.stringify(proved))
+            await timed(store.put("meta", key, proved));
         }
       }
       // Every ancestor was walked, so the fetched records are authenticated
