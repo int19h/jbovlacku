@@ -15,6 +15,7 @@ import {
 } from "../lib/dom.ts";
 import { fingerprintText, plural, shortIdentity } from "../lib/format.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
+import { redraw } from "../lib/redraw.ts";
 import { getActivity, loadRecord } from "../data/api.ts";
 import {
   identityProfile,
@@ -350,7 +351,7 @@ export async function personPage(
     const draw = ++draws;
     const line = await ownChoices(app, identity, response);
     if (context.live() && draw === draws)
-      choices.replaceChildren(...(line ? [line] : []));
+      redraw(choices, line ? [line] : []);
   };
   onDisconnect(
     choices,

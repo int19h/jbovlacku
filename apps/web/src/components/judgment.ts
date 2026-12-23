@@ -28,6 +28,7 @@ import { deliveryAccepted, isActive } from "../data/delivery.ts";
 import { getEnvelope, getWord } from "../data/api.ts";
 import { identityLink } from "./attribution.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
+import { actsOn, redraw } from "../lib/redraw.ts";
 import { describeProfile } from "../model/profiles.ts";
 import { influenceText, routeNote } from "../model/reviewers.ts";
 
@@ -264,28 +265,31 @@ export function judgmentControl(
       node.classList.remove("pending");
       node.removeAttribute("aria-describedby");
     }
-    ownNote.textContent = "";
+    const note: Node[] = [];
     if (pending) {
       const value = JSON.parse(pending.transport).envelope.header.action.value;
       const node =
         value === "bless" ? endorse : value === "curse" ? oppose : null;
       node?.classList.add("pending");
-      ownNote.textContent =
-        value === "clear"
-          ? "Your clear is not delivered yet"
-          : `Your ${value === "bless" ? "endorsement" : "opposition"} is not delivered yet`;
+      note.push(
+        text(
+          value === "clear"
+            ? "Your clear is not delivered yet"
+            : `Your ${value === "bless" ? "endorsement" : "opposition"} is not delivered yet`,
+        ),
+      );
     }
     if (!state.known) {
-      ownNote.textContent = app.session.identity
-        ? "Your judgment is unknown here"
-        : "";
+      if (app.session.identity)
+        note.push(text("Your judgment is unknown here"));
     } else if (state.conflicted) {
-      ownNote.append(text("Your judgment conflicts between devices. "));
-      if (branches) ownNote.append(branches);
+      note.push(text("Your judgment conflicts between devices. "));
+      if (branches) note.push(branches);
     } else {
       endorse.setAttribute("aria-pressed", String(state.value === "bless"));
       oppose.setAttribute("aria-pressed", String(state.value === "curse"));
     }
+    redraw(ownNote, note);
   };
   let reads = 0;
   let painted = 0;
@@ -320,7 +324,7 @@ export function judgmentControl(
           : undefined;
       if (current()) paintOwn(state, pending, branches);
     } catch (error) {
-      if (current()) ownNote.textContent = describe(error);
+      if (current()) redraw(ownNote, [text(describe(error))]);
     }
     if (current()) {
       painted = read;
@@ -752,7 +756,7 @@ function renderOwnActions(
       !released && read === reads && identity === app.session.identity;
     // A record that this tab just saved replaces the heads that the drawn
     // actions name. The read that holds it draws the new actions.
-    if (judged?.has(target.id)) slot.replaceChildren();
+    if (judged?.has(target.id)) redraw(slot, []);
     const state = await ownValue(app, target.id);
     if (!current()) return;
     const nodes: Node[] = [];
@@ -775,28 +779,30 @@ function renderOwnActions(
           ]
         : [["Clear my judgment", "clear"]];
       nodes.push(
-        el(
-          "div",
-          { class: "actions", style: "margin-top:8px" },
-          ...choices.map(([label, value]) =>
-            button(
-              label,
-              () => {
-                if (released || !slot.isConnected) return;
-                return signJudgment(app, target, options, {
-                  value,
-                  events: state.events,
-                });
-              },
-              { class: "btn btn-quiet" },
+        actsOn(
+          el(
+            "div",
+            { class: "actions", style: "margin-top:8px" },
+            ...choices.map(([label, value]) =>
+              button(
+                label,
+                () => {
+                  if (released || !slot.isConnected) return;
+                  return signJudgment(app, target, options, {
+                    value,
+                    events: state.events,
+                  });
+                },
+                { class: "btn btn-quiet" },
+              ),
             ),
           ),
+          state.events,
         ),
       );
     }
     if (!current()) return;
-    slot.replaceChildren(...nodes);
-    syncDisabled();
+    redraw(slot, nodes, syncDisabled);
   };
   const unsubscribe = app.own.subscribe((change) => void draw(change));
   busyListeners.add(syncDisabled);

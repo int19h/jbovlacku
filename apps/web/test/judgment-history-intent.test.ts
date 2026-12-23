@@ -64,11 +64,11 @@ const trustRow = (page: Page, key: string) =>
   page
     .locator("main .row")
     .filter({ has: page.locator(`a[href="${personPath(key)}"]`) });
-/** The rows between a section heading of the Trust page and the next one. */
+/** The rows, or the text of the empty list, under a heading of the Trust page. */
 const trustSection = (page: Page, heading: string) =>
-  page
-    .getByRole("heading", { name: heading, exact: true })
-    .locator("xpath=following-sibling::div[1]");
+  page.locator(
+    `xpath=//main//h2[.="${heading}"]/following-sibling::*[preceding-sibling::h2[1][.="${heading}"]][contains(@class, "row") or contains(@class, "small")]`,
+  );
 const undo = (scope: Page | ReturnType<typeof trustRow>) =>
   scope.getByRole("button", { name: "Undo", exact: true });
 
@@ -1263,7 +1263,7 @@ async function heldIgnore(page: Page, subject: string) {
   await read.seen;
   await openTrust(page);
   await expect(
-    undo(trustSection(page, "People I trust").locator(".row")).first(),
+    undo(trustSection(page, "People I trust")).first(),
   ).toBeVisible();
   return read;
 }
@@ -1276,9 +1276,7 @@ test("an open Trust page follows an action that started on another page", async 
   await publicTrust(page, subject);
   const read = await heldIgnore(page, subject);
   read.release();
-  await expect(
-    undo(trustSection(page, "People I ignore").locator(".row")),
-  ).toHaveCount(1);
+  await expect(undo(trustSection(page, "People I ignore"))).toHaveCount(1);
   await expect(trustRow(page, subject)).toHaveCount(1);
   await expect(trustSection(page, "People I trust")).toHaveText(
     "Nobody yet. Open an identity page and choose Trust their judgments.",
@@ -1303,9 +1301,7 @@ for (const place of ["the view ID field", "a rule"] as const)
     const focused = place === "a rule" ? undo(trustRow(page, other)) : field;
     await focused.focus();
     read.release();
-    await expect(
-      undo(trustSection(page, "People I ignore").locator(".row")),
-    ).toHaveCount(1);
+    await expect(undo(trustSection(page, "People I ignore"))).toHaveCount(1);
     await expect(focused).toBeFocused();
     await expect(field).toHaveValue("jve1:12");
     await expect(explanation).toHaveAttribute("open", "");
@@ -1374,4 +1370,220 @@ test("a claim that ends after the reader opened another page leaves that page op
   );
   await expect(page).toHaveURL(/\/about$/);
   await expect(page).toHaveTitle(/About/);
+});
+
+const presses = ["mouse", "Space"] as const;
+/** Only Chromium lets a test hold a finger on the screen. */
+type Press = (typeof presses)[number] | "a finger";
+/** Starts a press on a control. The result ends the press. */
+async function press(page: Page, control: ReturnType<typeof undo>, how: Press) {
+  await control.scrollIntoViewIfNeeded();
+  if (how === "Space") {
+    await control.focus();
+    await page.keyboard.down("Space");
+    return () => page.keyboard.up("Space");
+  }
+  const box = (await control.boundingBox())!;
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  if (how === "a finger") {
+    const browser = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchEnd") =>
+      browser.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: type === "touchStart" ? [point] : [],
+      });
+    await touch("touchStart");
+    return () => touch("touchEnd");
+  }
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  return () => page.mouse.up();
+}
+/** Lets a held history read answer, and gives the page time to draw it. */
+async function answerRead(page: Page, read: { release(): void }) {
+  const answer = page.waitForResponse(heads);
+  read.release();
+  await answer;
+  await page.waitForTimeout(300);
+}
+/** The one of two trusted keys that the Trust page lists first. */
+async function topRow(page: Page, first: string, second: string) {
+  await expect(undo(page)).toHaveCount(2);
+  const link = trustSection(page, "People I trust").first().locator("a");
+  return (await link.getAttribute("href")) === personPath(first)
+    ? first
+    : second;
+}
+const actions = async (page: Page) =>
+  (await savedRecords(page)).map(({ header: { action } }) => [
+    action.value,
+    action.subject ?? action.target,
+  ]);
+
+for (const how of presses)
+  for (const place of ["above", "below"] as const)
+    test(`an Undo pressed with ${how} works once while the row ${place} leaves`, async ({
+      page,
+    }) => {
+      const [first, second] = [trustSubject(), trustSubject()];
+      await createIdentity(page);
+      await publicTrust(page, first);
+      await publicTrust(page, second, false);
+      await openTrust(page);
+      const top = await topRow(page, first, second);
+      const bottom = top === first ? second : first;
+      const [leaves, stays] = place === "above" ? [top, bottom] : [bottom, top];
+      const read = await hold(page, heads, { after: 1 });
+      const upload = await hold(page, uploads);
+      try {
+        await undo(trustRow(page, leaves)).click();
+        await read.seen;
+        await upload.seen;
+        const release = await press(page, undo(trustRow(page, stays)), how);
+        await answerRead(page, read);
+        await release();
+        await expect(undo(page)).toHaveCount(0);
+      } finally {
+        read.release();
+        upload.release();
+      }
+      await expect(status(page)).toContainText("Signed a clear.");
+      expect(await actions(page)).toEqual([
+        ["heed", first],
+        ["heed", second],
+        ["clear", leaves],
+        ["clear", stays],
+      ]);
+    });
+
+for (const how of presses)
+  test(`Clear in Score details pressed with ${how} works once while another judgment is saved`, async ({
+    page,
+  }) => {
+    const { cukta1, cukta2 } = fixture().definitions;
+    await createIdentity(page);
+    await endorseCukta(page, cukta1);
+    const entry = block(page, cukta1);
+    await details(entry).click();
+    const clear = entry.getByRole("button", { name: "Clear my judgment" });
+    await expect(clear).toBeEnabled();
+    const read = await hold(page, heads, { after: 1 });
+    const upload = await hold(page, uploads);
+    try {
+      await endorse(block(page, cukta2)).click();
+      await read.seen;
+      await upload.seen;
+      const release = await press(page, clear, how);
+      await answerRead(page, read);
+      await expect(endorse(block(page, cukta2))).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await expect(clear).toBeFocused();
+      await release();
+      await expect(clear).toHaveCount(0);
+    } finally {
+      read.release();
+      upload.release();
+    }
+    await expect(endorse(entry)).toHaveAttribute("aria-pressed", "false");
+    expect(await actions(page)).toEqual([
+      ["bless", cukta1],
+      ["bless", cukta2],
+      ["clear", cukta1],
+    ]);
+  });
+
+for (const how of presses)
+  test(`Remove of a private rule pressed with ${how} works once while a public row leaves`, async ({
+    page,
+  }) => {
+    const [shared, own] = [trustSubject(), trustSubject()];
+    await createIdentity(page);
+    await publicTrust(page, shared);
+    await openInApp(page, personPath(own));
+    await page.getByRole("button", { name: "Trust their judgments" }).click();
+    await page
+      .getByRole("region", { name: /^Trust\b/ })
+      .getByRole("button", { name: "Trust", exact: true })
+      .click();
+    await expect(status(page)).toContainText("Saved as a private rule");
+    await openTrust(page);
+    const read = await hold(page, heads, { after: 1 });
+    const upload = await hold(page, uploads);
+    try {
+      await undo(trustRow(page, shared)).click();
+      await read.seen;
+      const remove = trustRow(page, own).getByRole("button", {
+        name: "Remove",
+        exact: true,
+      });
+      const release = await press(page, remove, how);
+      await answerRead(page, read);
+      await expect(remove).toBeFocused();
+      await release();
+      await expect(page.locator("main .row")).toHaveCount(0);
+    } finally {
+      read.release();
+      upload.release();
+    }
+    await expect(status(page)).toContainText("Signed a clear.");
+    expect(await actions(page)).toEqual([
+      ["heed", shared],
+      ["clear", shared],
+    ]);
+  });
+
+for (const how of [...presses, "a finger"] as const)
+  test(`an Undo pressed with ${how} does nothing after its rule changed`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(how === "a finger" && browserName !== "chromium");
+    const [first, second] = [trustSubject(), trustSubject()];
+    await createIdentity(page);
+    await publicTrust(page, first);
+    await publicTrust(page, second, false);
+    await openTrust(page);
+    // The other row takes the place of this one when this one leaves.
+    const subject = await topRow(page, first, second);
+    const other = subject === first ? second : first;
+    const read = await heldIgnore(page, subject);
+    const release = await press(page, undo(trustRow(page, subject)), how);
+    read.release();
+    await expect(undo(trustSection(page, "People I ignore"))).toHaveCount(1);
+    await release();
+    await expect(status(page)).toContainText("Signed. Others can build on it.");
+    await page.waitForTimeout(300);
+    expect(await actions(page)).toEqual([
+      ["heed", first],
+      ["heed", second],
+      ["shun", subject],
+    ]);
+    await expect(undo(trustRow(page, other))).toHaveCount(1);
+  });
+
+test("an Undo that stays while another rule in its scope is saved still signs", async ({
+  page,
+}) => {
+  const [subject, other] = [trustSubject(), trustSubject()];
+  await createIdentity(page);
+  await publicTrust(page, subject);
+  const read = await hold(page, heads);
+  await publicTrust(page, other, false, { outcome: null });
+  await read.seen;
+  await openTrust(page);
+  const control = (await undo(trustRow(page, subject)).elementHandle())!;
+  await expect(undo(page)).toHaveCount(1);
+  read.release();
+  await expect(undo(page)).toHaveCount(2);
+  expect(await control.evaluate((node) => node.isConnected)).toBe(true);
+  await control.click();
+  await expect(trustRow(page, subject)).toHaveCount(0);
+  await expect(trustRow(page, other)).toHaveCount(1);
+  expect(await actions(page)).toEqual([
+    ["heed", subject],
+    ["heed", other],
+    ["clear", subject],
+  ]);
 });

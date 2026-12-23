@@ -15,6 +15,7 @@ import { eventId, type ViewBody } from "../model/types.ts";
 import { identityLink } from "../components/attribution.ts";
 import { scopeKey, undoTrust, type TrustRow } from "../data/history.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
+import { actsOn, redraw } from "../lib/redraw.ts";
 import { renderRichText } from "../model/richtext.ts";
 import { describeScope } from "../components/trustpanel.ts";
 import { scopeError } from "../data/scope.ts";
@@ -77,15 +78,20 @@ export async function trustPage(
   // The reader's rules. Only this part of the page is drawn again, so the
   // reader keeps the rest of the page as it is.
   const rules = el("div");
-  const undoing = new Set<string>();
+  let shown: TrustView | null = null;
   let draws = 0;
   const draw = async () => {
     const current = ++draws;
-    const nodes = await ruleLists(app, undoing, () => void draw());
+    const own = await app.own.trust({ ask: true });
+    const nodes = await ruleLists(
+      app,
+      own,
+      () => shown,
+      () => void draw(),
+    );
     if (!context.live() || current !== draws) return;
-    const refocus = focusedControl(rules);
-    rules.replaceChildren(...nodes);
-    refocus();
+    shown = own;
+    redraw(rules, nodes);
   };
   main.append(
     calculationPanel(app, {
@@ -110,33 +116,18 @@ export async function trustPage(
   if (!context.live()) return;
   await siteView(app, context);
 }
-/** Finds the focused control of a rule, and focuses it again after a redraw. */
-function focusedControl(rules: HTMLElement): () => void {
-  const focused = document.activeElement;
-  const row = rules.contains(focused)
-    ? focused!.closest<HTMLElement>(".row")
-    : null;
-  if (!row) return () => {};
-  const controls = (node: HTMLElement) => [
-    ...node.querySelectorAll<HTMLElement>("a, button"),
-  ];
-  const index = controls(row).indexOf(focused as HTMLElement);
-  return () => {
-    const next = [...rules.querySelectorAll<HTMLElement>(".row")].find(
-      (node) => node.dataset.rule === row.dataset.rule,
-    );
-    if (next) controls(next)[index]?.focus({ preventScroll: true });
-  };
-}
-/** The notices and the lists of the reader's public and private rules. */
+/**
+ * The notices and the lists of the reader's public and private rules. A row
+ * that a later draw keeps acts on the view that `shown` returns.
+ */
 async function ruleLists(
   app: App,
-  undoing: Set<string>,
-  redraw: () => void,
+  own: TrustView | null,
+  shown: () => TrustView | null,
+  update: () => void,
 ): Promise<Node[]> {
   const nodes: Node[] = [];
   const overlay = await app.store.overlay().catch(() => null);
-  const own = await app.own.trust({ ask: true });
   const continuity = app.personal.loadedContinuity;
   const actor = (key: string) => continuity?.actors[key] ?? key;
   if (continuity && overlay?.trust.some((rule) => rule.value !== "clear"))
@@ -155,20 +146,16 @@ async function ruleLists(
         "notice",
       ),
     );
-  // People I trust.
-  nodes.push(el("h2", { class: "section", text: "People I trust" }));
-  const trusted = el("div");
-  const ignored = el("div");
-  const conflicted = el("div");
-  const inactive = el("div");
-  const undoPublic = (row: TrustRow, subjects: string[], view: TrustView) => {
-    const key = row.heads.map((head) => head.id).join();
-    const identity = app.session.identity;
+  const trusted: Node[] = [];
+  const ignored: Node[] = [];
+  const conflicted: Node[] = [];
+  const inactive: Node[] = [];
+  const undoPublic = (drawn: TrustRow, subjects: string[]) => {
     const undo = button(
       "Undo",
       async () => {
-        if (undoing.has(key) || identity !== app.session.identity) return;
-        undoing.add(key);
+        const identity = shown()?.history.identity;
+        if (undo.disabled || identity !== app.session.identity) return;
         undo.disabled = true;
         try {
           await app.session.requireUnlocked(
@@ -176,7 +163,13 @@ async function ruleLists(
             async () => {
               if (!(await app.session.firstSignatureDisclosure())) return;
               if (identity !== app.session.identity) return;
-              const results = await app.signer.publish(undoTrust(row, view));
+              const view = shown()!;
+              const row = view.rows.find(
+                (row) => headIds(row).join() === headIds(drawn).join(),
+              );
+              const results = await app.signer.publish(
+                undoTrust(row ?? drawn, view),
+              );
               const { publicClearOutcome } =
                 await import("../components/trustpanel.ts");
               app.announce(publicClearOutcome(results));
@@ -185,7 +178,6 @@ async function ruleLists(
         } catch (error) {
           app.announce(describe(error));
         } finally {
-          undoing.delete(key);
           undo.disabled = false;
         }
       },
@@ -205,10 +197,7 @@ async function ruleLists(
     const state = row.conflicted
       ? ` · your devices disagree. Values: ${values.join(", ")}. ${values.includes("shun") ? "Under simple-routes-shun-v1, a conflict that contains shun refuses this issuer route. " : ""}State the value again to resolve it.`
       : "";
-    const node = el("div", {
-      class: "row",
-      "data-rule": `public ${row.person} ${scopeKey(row.scope)}`,
-    });
+    const node = actsOn(el("div", { class: "row" }), headIds(row));
     node.append(
       el("span", { class: "k", text: row.conflicted ? "conflict" : "public" }),
       el(
@@ -221,14 +210,14 @@ async function ruleLists(
           text(` ${describeScope(row.scope)}${state}`, "meta"),
         ),
       ),
-      undoPublic(row, subjects, own!),
+      undoPublic(row, subjects),
     );
     (row.conflicted
       ? conflicted
       : row.value === "heed"
         ? trusted
         : ignored
-    ).append(node);
+    ).push(node);
   }
   for (const rule of overlay?.trust ?? []) {
     if (rule.value === "clear") continue;
@@ -248,10 +237,7 @@ async function ruleLists(
             ? "This rule does not apply in the loaded personal calculation. Its snapshot does not connect the issuer to your key."
             : "No personal calculation is loaded. This rule depends on accepted continuity in the next calculation snapshot."
       : "";
-    const row = el("div", {
-      class: "row",
-      "data-rule": `private ${rule.issuer} ${rule.subject} ${scopeKey(rule.scope)}`,
-    });
+    const row = actsOn(el("div", { class: "row" }), { rule });
     row.append(
       el("span", { class: "k", text: invalid ? "invalid" : "private" }),
       el(
@@ -292,7 +278,7 @@ async function ruleLists(
                   ),
               );
             });
-            redraw();
+            update();
           } catch (error) {
             app.announce(describe(error));
           }
@@ -305,13 +291,10 @@ async function ruleLists(
       : rule.value === "heed"
         ? trusted
         : ignored
-    ).append(row);
+    ).push(row);
   }
   for (const blocked of overlay?.blocked ?? []) {
-    const row = el("div", {
-      class: "row",
-      "data-rule": `block ${blocked.identity} ${scopeKey(blocked.scope)}`,
-    });
+    const row = actsOn(el("div", { class: "row" }), { blocked });
     row.append(
       el("span", { class: "k", text: "private" }),
       el(
@@ -346,7 +329,7 @@ async function ruleLists(
                   ),
               );
             });
-            redraw();
+            update();
           } catch (error) {
             app.announce(describe(error));
           }
@@ -362,7 +345,7 @@ async function ruleLists(
           "notice",
         ),
       );
-    (invalid ? inactive : ignored).append(row);
+    (invalid ? inactive : ignored).push(row);
   }
   /** The text of an empty list. Only a confirmed read proves that it is empty. */
   const nobody = (confirmed: string) =>
@@ -371,47 +354,44 @@ async function ruleLists(
       : own?.history.complete
         ? "Nobody in the history saved in this browser."
         : "Your public choices are unknown because your history could not be read.";
-  if (!trusted.childElementCount) {
-    if (app.session.identity)
-      trusted.append(
-        p(
-          nobody(
-            "Nobody yet. Open an identity page and choose Trust their judgments.",
+  if (!trusted.length)
+    trusted.push(
+      app.session.identity
+        ? p(
+            nobody(
+              "Nobody yet. Open an identity page and choose Trust their judgments.",
+            ),
+            "small",
+          )
+        : el(
+            "p",
+            { class: "notice" },
+            text("Private trust needs a key. "),
+            link("Create or restore your key", routes.localIdentity),
           ),
-          "small",
-        ),
-      );
-    else
-      trusted.append(
-        el(
-          "p",
-          { class: "notice" },
-          text("Private trust needs a key. "),
-          link("Create or restore your key", routes.localIdentity),
-        ),
-      );
-  }
-  nodes.push(trusted, el("h2", { class: "section", text: "People I ignore" }));
-  if (!ignored.childElementCount) ignored.append(p(nobody("Nobody."), "small"));
+    );
+  if (!ignored.length) ignored.push(p(nobody("Nobody."), "small"));
+  const heading = (title: string) =>
+    el("h2", { class: "section", text: title });
+  // The rows are siblings of the headings, so a row can change its section
+  // and stay in the document.
   nodes.push(
-    ignored,
+    heading("People I trust"),
+    ...trusted,
+    heading("People I ignore"),
+    ...ignored,
     p(
       "Public choices are signed and stay in history after you undo them. Ignoring someone is not an accusation.",
       "meta",
     ),
   );
-  if (conflicted.childElementCount)
-    nodes.push(
-      el("h2", { class: "section", text: "Conflicting public choices" }),
-      conflicted,
-    );
-  if (inactive.childElementCount)
-    nodes.push(
-      el("h2", { class: "section", text: "Private rules that need attention" }),
-      inactive,
-    );
+  if (conflicted.length)
+    nodes.push(heading("Conflicting public choices"), ...conflicted);
+  if (inactive.length)
+    nodes.push(heading("Private rules that need attention"), ...inactive);
   return nodes;
 }
+const headIds = (row: TrustRow) => row.heads.map((head) => head.id);
 /** The signed view in use, with its roots, settings and history. */
 async function siteView(app: App, context: RenderContext) {
   const { main } = context;
