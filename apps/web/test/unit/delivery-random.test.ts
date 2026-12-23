@@ -284,7 +284,7 @@ class Ledger {
     return this.readFailed.has(id) || (this.looked.get(id) ?? 0) > run.turn;
   }
 
-  private works(key: string) {
+  private works(key: string, named = false) {
     return [...this.open].some(
       (work) =>
         (work.type === "request" &&
@@ -292,7 +292,7 @@ class Ledger {
         // A mark that finds another state changes nothing. It names no peer.
         (work.type === "write" &&
           (work.change.kind === "none"
-            ? key.startsWith(work.id!)
+            ? !named && key.startsWith(work.id!)
             : pair(work.id!, work.change.peer!) === key)),
     );
   }
@@ -304,6 +304,10 @@ class Ledger {
       (this.attempts.has(key) &&
         [...this.open].some(({ type }) => type === "read"))
     );
+  }
+  /** An open event names the recipient, or its turn must come. */
+  tries(id: string, peer: string) {
+    return this.works(pair(id, peer), true) || this.turn(id, peer) === "yes";
   }
   /** The recipient has a turn of a user's action to come. */
   turn(id: string, peer: string): Answer {
@@ -449,6 +453,8 @@ const shape = (drawing: Drawing) => ({
   handovers: [...drawing.handovers].map(([, { headline }]) => headline),
 });
 
+/** A text with this asks the user for a step. */
+const ASKS = "until you try again";
 type Mode = "healthy" | "503" | "429" | "422" | "dropped" | "cut";
 const MODES: Mode[] = ["healthy", "503", "429", "422", "dropped", "cut"];
 
@@ -545,6 +551,8 @@ export async function runSeed(t: TestContext, seed: number, length = 25) {
       expected,
     );
   const checkDraw = (drawing: Drawing) => {
+    /** Some refused recipient waits for the user, and this tab does nothing. */
+    let waits = false;
     for (const { row, pairs } of drawing.records)
       for (const { peerId, work, text } of pairs) {
         const key = pair(row.id, peerId);
@@ -561,9 +569,14 @@ export async function runSeed(t: TestContext, seed: number, length = 25) {
         );
         if (request && (!work || work === "turn" || work === "mark"))
           breaks("M5", `${label} hides its open request: ${text}`);
-        if (request && text.includes("until you try again"))
+        const tries = ledger.tries(row.id, peerId);
+        if (tries && text.includes(ASKS))
           breaks("M5", `${label} asks for another try: ${text}`);
+        waits ||=
+          !row.stopped && row.peers[peerId].state === "refused" && !tries;
       }
+    if (!waits && drawing.outbox.reasons.includes(ASKS))
+      breaks("M5", "the paragraph asks for another try");
   };
   const openPage = () => {
     ledger = new Ledger(w);

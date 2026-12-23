@@ -404,7 +404,12 @@ export function outboxModel(records: RecordSummary[], own: Envelope[] | null) {
   const reasons = [
     some("no address") &&
       "Some records have no saved recipient address. This browser cannot send them. Export them to use another client.",
-    some("refused") &&
+    // The same condition as in the row. While this tab works for a recipient,
+    // the paragraph does not ask for a try that already runs.
+    pairs.some(
+      ({ outcome, obstacle, work }) =>
+        outcome === "refused" && obstacle?.kind === "refused" && !work,
+    ) &&
       "A server refused some records. Sends to those recipients wait until you try again.",
     some("missing body") &&
       "A server stored a signed header without its required body.",

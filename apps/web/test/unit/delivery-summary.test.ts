@@ -351,12 +351,22 @@ test("the paragraph names each reason once, from the same facts as the rows", ()
   const reasons = (...records: ReturnType<typeof record>[]) =>
     outboxModel(records, []).reasons;
   assert.equal(reasons(one(accepted)), "");
+  const paused = { obstacle: { kind: "refused" } } as const;
   const refused = reasons(
-    one(REFUSED),
-    record({ self: [REFUSED] }, {}, second),
+    one(REFUSED, paused),
+    record({ self: [REFUSED, paused] }, {}, second),
   );
   assert.equal(refused.match(/A server refused some records/g)?.length, 1);
   assert.match(refused, /Waiting records stay in this browser/);
+  // The user tried again, so the page does not ask for that step.
+  for (const work of ["turn", "lookup", "mark", "send"] as const) {
+    const trying = one(REFUSED, { ...paused, work });
+    assert.doesNotMatch(reasons(trying), /A server refused/);
+    assert.match(
+      reasons(trying, record({ self: [REFUSED, paused] }, {}, second)),
+      /A server refused/,
+    );
+  }
   assert.match(
     reasons(one({}, { obstacle: { kind: "connection" } })),
     /Some records wait for a connection/,
@@ -368,13 +378,13 @@ test("the paragraph names each reason once, from the same facts as the rows", ()
   // A result that waits for its save hides the older saved reason.
   const missing = { state: "missing-body" } as const;
   const offline = { ...SENT, failure: "offline" } as const;
-  for (const [saved, reason] of [
-    [REFUSED, /A server refused/],
+  for (const [saved, reason, facts] of [
+    [REFUSED, /A server refused/, paused],
     [missing, /stored a signed header without its required body/],
     [offline, /No connection to the server was reported/],
   ] as const) {
     const other = record({ self: [SENT] }, {}, second);
-    assert.match(reasons(one(saved), other), reason);
+    assert.match(reasons(one(saved, facts), other), reason);
     const saving = reasons(one(saved, unsaved(accepted)), other);
     assert.match(saving, /could not save some delivery results/);
     assert.match(saving, /Some delivery outcomes are unknown/);
