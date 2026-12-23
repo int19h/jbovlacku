@@ -15,6 +15,8 @@ import {
   type IdentityHeadsPage,
 } from "./api.ts";
 import type { LocalStore, OutboxItem } from "./store.ts";
+import type { GroupItem } from "../app/actions.ts";
+import type { TrustView } from "../app/context.ts";
 import {
   eventId,
   identityId,
@@ -522,17 +524,21 @@ export interface TrustRow {
   value: TrustValue | null;
   conflicted: boolean;
 }
-/** Groups the own trust rules by person. A subject without an actor is its own person. */
+/** The person that a trust rule names. A subject without an actor is its own person. */
+const trustPerson = (
+  action: Envelope["header"]["action"],
+  actors: ReadonlyMap<string, string>,
+) => actors.get(String(action.subject)) ?? String(action.subject);
+/** Groups the own trust rules by person. */
 export function trustRows(
   history: OwnHistory,
   actors: ReadonlyMap<string, string>,
 ): TrustRow[] {
-  const person = (action: Envelope["header"]["action"]) =>
-    actors.get(String(action.subject)) ?? String(action.subject);
   const groups = groupRecords(
     history,
     "trust.set",
-    (action) => `${person(action)}|${scopeKey(action.scope as TrustScope)}`,
+    (action) =>
+      `${trustPerson(action, actors)}|${scopeKey(action.scope as TrustScope)}`,
   );
   return [...groups.values()].map((records) => {
     const { action } = records[0].header;
@@ -543,7 +549,7 @@ export function trustRows(
     }));
     const conflicted = heads.some((head) => head.value !== heads[0].value);
     return {
-      person: person(action),
+      person: trustPerson(action, actors),
       scope: action.scope as TrustScope,
       heads,
       value: conflicted ? null : heads[0].value,
@@ -551,18 +557,17 @@ export function trustRows(
     };
   });
 }
-/** The subject keys with a valid own trust rule, in one exact scope or in any. */
-export function trustSubjects(
-  history: OwnHistory,
-  scope?: TrustScope,
-): Set<string> {
+/** The subject keys with a valid own trust rule in each scope, by scope key. */
+export function trustSubjects(history: OwnHistory): Map<string, Set<string>> {
   const groups = groupRecords(history, "trust.set", (action) =>
     scopeKey(action.scope as TrustScope),
   );
-  const records = scope
-    ? (groups.get(scopeKey(scope)) ?? [])
-    : [...groups.values()].flat();
-  return new Set(records.map((record) => String(record.header.action.subject)));
+  return new Map(
+    [...groups].map(([scope, records]) => [
+      scope,
+      new Set(records.map(({ header }) => String(header.action.subject))),
+    ]),
+  );
 }
 /**
  * Confirms that a history still has the trust row that a page drew. A rule
@@ -571,20 +576,45 @@ export function trustSubjects(
 export function trustRowCurrent(
   history: OwnHistory,
   drawn: TrustRow,
-  actors: ReadonlyMap<string, string>,
-  subjects: ReadonlySet<string>,
+  { actors, subjects }: Pick<TrustView, "actors" | "subjects">,
 ): boolean {
-  if (
-    !history.complete ||
-    [...trustSubjects(history, drawn.scope)].some((key) => !subjects.has(key))
-  )
+  if (!history.complete) return false;
+  const scope = scopeKey(drawn.scope);
+  const records =
+    groupRecords(history, "trust.set", (action) =>
+      scopeKey(action.scope as TrustScope),
+    ).get(scope) ?? [];
+  const known = subjects.get(scope);
+  if (records.some(({ header }) => !known?.has(String(header.action.subject))))
     return false;
-  const row = trustRows(history, actors).find(
-    ({ person, scope }) =>
-      person === drawn.person && scopeKey(scope) === scopeKey(drawn.scope),
+  const heads = registerHeads(
+    history,
+    records.filter(
+      ({ header }) => trustPerson(header.action, actors) === drawn.person,
+    ),
   );
   return (
-    row?.heads.map((head) => head.id).join() ===
+    heads.map((head) => head.id).join() ===
     drawn.heads.map((head) => head.id).join()
+  );
+}
+/** The literal clears that undo a drawn row. One check covers the group. */
+export function undoTrust(
+  row: TrustRow,
+  view: Pick<TrustView, "actors" | "subjects">,
+): GroupItem[] {
+  return [...new Set(row.heads.map((head) => head.subject))].map(
+    (subject, index) => ({
+      action: { kind: "trust.set", subject, scope: row.scope, value: "clear" },
+      body: null,
+      checkHistory: index
+        ? undefined
+        : (history) => {
+            if (!trustRowCurrent(history, row, view))
+              throw new Error(
+                "Your public trust changed or is unknown here. Nothing was signed.",
+              );
+          },
+    }),
   );
 }

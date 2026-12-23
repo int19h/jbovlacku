@@ -151,6 +151,7 @@ export class Signer {
     const group = crypto.randomUUID();
     const signed: OutboxItem[] = [];
     const ids: string[] = [];
+    const judged = new Set<string>();
     for (const [order, item] of items.entries()) {
       const nonce = Array.from(
         crypto.getRandomValues(new Uint8Array(16)),
@@ -194,6 +195,8 @@ export class Signer {
         signedAt: Date.now(),
       });
       ids.push(transport.envelope.id);
+      if (action.kind === "judgment.set")
+        judged.add(String((action as Record<string, unknown>).target));
       previous = [transport.envelope.id];
     }
     const signedLabels = labelIndex(signed);
@@ -210,7 +213,7 @@ export class Signer {
     }
     // The commit is the boundary. A failure after it never reports an unsaved group.
     // From here on every page shows the new records, also while delivery is open.
-    this.own?.invalidate();
+    this.own?.invalidate(judged);
     try {
       await this.delivery.invalidate();
     } catch {}
@@ -232,7 +235,7 @@ export class Signer {
         void action;
       }
     } finally {
-      this.own?.notify();
+      this.own?.notify({ delivered: signed.ids });
     }
     for (const item of items)
       if (typeof item.action.word === "string") forgetWord(item.action.word);

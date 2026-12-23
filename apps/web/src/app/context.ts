@@ -18,6 +18,8 @@ import { getIdentity, getManifest } from "../data/api.ts";
 /** The reader's public trust choices, one row for each person and scope. */
 export interface TrustView {
   rows: TrustRow[];
+  /** The known subject keys of each scope, by scope key. */
+  subjects: ReadonlyMap<string, ReadonlySet<string>>;
   /** The person of each subject key that the home server or this browser knows. */
   actors: ReadonlyMap<string, string>;
   history: OwnHistory;
@@ -29,6 +31,13 @@ interface TrustOptions {
   ask?: boolean;
   /** Keys with their person, from an answer that the caller already holds. */
   hints?: readonly (readonly [key: string, person: string])[];
+}
+/** What a listener learns when the own history or its delivery changed. */
+export interface OwnChange {
+  /** The targets of the judgments that this tab just saved. */
+  judged?: ReadonlySet<string>;
+  /** Records whose delivery attempt ended. The history itself did not change. */
+  delivered?: readonly string[];
 }
 interface OwnRead {
   history: Promise<OwnHistory | null>;
@@ -43,7 +52,7 @@ interface OwnRead {
  */
 export class OwnState {
   private cache: OwnRead | null = null;
-  private listeners = new Set<() => void>();
+  private listeners = new Set<(change: OwnChange) => void>();
   constructor(
     private store: LocalStore,
     private session: Session,
@@ -56,7 +65,7 @@ export class OwnState {
       this.invalidate();
     });
   }
-  subscribe(listener: () => void) {
+  subscribe(listener: (change: OwnChange) => void) {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
@@ -76,9 +85,11 @@ export class OwnState {
     return this.current(async (read) => {
       const history = await read.history;
       if (!history) return null;
-      const actors = await this.trustActors(history, options);
+      const subjects = trustSubjects(history);
+      const actors = await this.trustActors(history, subjects, options);
       return {
         rows: trustRows(history, actors),
+        subjects,
         actors,
         history,
         complete: history.complete && history.snapshot !== null,
@@ -119,6 +130,7 @@ export class OwnState {
    */
   private async trustActors(
     history: OwnHistory,
+    scopes: ReadonlyMap<string, ReadonlySet<string>>,
     { ask = false, hints = [] }: TrustOptions,
   ): Promise<ReadonlyMap<string, string>> {
     const key = `own-trust-actors:${history.identity}`;
@@ -128,7 +140,9 @@ export class OwnState {
         .catch(() => undefined),
     );
     const actors = new Map([...saved, ...hints]);
-    const subjects = [...trustSubjects(history)];
+    const subjects = [
+      ...new Set([...scopes.values()].flatMap((keys) => [...keys])),
+    ];
     const missing =
       ask && history.snapshot
         ? subjects.filter((subject) => !actors.has(subject))
@@ -163,18 +177,17 @@ export class OwnState {
   navigated() {
     if (this.cache?.onePage) this.cache = null;
   }
-  /** Repaints from the current read, for a change of the delivery state. */
-  notify() {
+  notify(change: OwnChange) {
     for (const listener of [...this.listeners]) {
       try {
-        listener();
+        listener(change);
       } catch {}
     }
   }
   /** Reads the history again, for a change of the saved records. */
-  invalidate() {
+  invalidate(judged?: ReadonlySet<string>) {
     this.cache = null;
-    this.notify();
+    this.notify({ judged });
   }
 }
 export interface App {
