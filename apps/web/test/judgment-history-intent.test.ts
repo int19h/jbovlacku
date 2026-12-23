@@ -982,7 +982,7 @@ test("a history that is not read completely never counts as the whole saved hist
   await expect(page.locator("main")).not.toContainText("saved in this browser");
 });
 
-test("the number of trusted people adds no request to an identity page and one to the Trust page", async ({
+test("the number of trusted people adds no request to an identity page or to a later Trust page", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -1065,28 +1065,28 @@ test("a choice about a person's new key replaces the choice about the old key", 
   }
 });
 
-test("an open identity page shows each trust choice that the reader makes on it", async ({
+test("an open identity page replaces a public choice while its upload is open", async ({
   page,
 }) => {
   const subject = trustSubject();
   await createIdentity(page);
   await publicTrust(page, subject);
+  await openInApp(page, "/about");
+  await expect(page).toHaveTitle(/About/);
+  await openInApp(page, personPath(subject));
   const choices = page.getByText(/^Your choices:/);
   await expect(choices).toHaveText(
-    "Your choices: Trusted publicly for all judgments. Manage on the Trust page",
+    "Your choices: Trusted publicly for all judgments. ",
   );
   const trust = page.getByRole("button", { name: "Trust their judgments" });
-  await expect(trust).toBeFocused();
 
-  // The opposite choice, on the same open page. Its upload does not end yet.
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   await page.route("**/api/v1/events", async (route) => {
     if (route.request().method() === "POST") await held;
     await route.continue().catch(() => {});
   });
-  const ignored =
-    "Your choices: Ignored publicly for all judgments. Manage on the Trust page";
+  const ignored = "Your choices: Ignored publicly for all judgments. ";
   try {
     await page.getByRole("button", { name: "Ignore their judgments" }).click();
     const panel = page.getByRole("region", { name: /^Ignore\b/ });
@@ -1105,15 +1105,22 @@ test("an open identity page shows each trust choice that the reader makes on it"
   await expect(status(page)).toHaveText(signed);
   await expect(trust).toBeFocused();
   await expect(choices).toHaveText(ignored);
+});
 
-  // A private rule joins the public one.
+test("an open identity page shows a new private rule", async ({ page }) => {
+  await createIdentity(page);
+  await openInApp(page, personPath(trustSubject()));
+  const trust = page.getByRole("button", { name: "Trust their judgments" });
+  await expect(trust).toBeVisible();
+  const choices = page.getByText(/^Your choices:/);
+  await expect(choices).toHaveCount(0);
   await trust.click();
   await page
     .getByRole("region", { name: /^Trust\b/ })
     .getByRole("button", { name: "Trust", exact: true })
     .click();
   await expect(choices).toHaveText(
-    "Your choices: Ignored publicly for all judgments; Trusted privately for all judgments. Manage on the Trust page",
+    "Your choices: Trusted privately for all judgments. ",
   );
   await expect(status(page)).toHaveText(
     "Saved as a private rule in this browser.",
