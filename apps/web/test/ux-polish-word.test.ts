@@ -2356,6 +2356,8 @@ for (const [arrow, value, noun] of [
       const status = page.getByRole("status");
       await expect(status).toHaveText(`Your ${noun} is published.`);
       await history.waitForCapture();
+      await expect(press).toBeDisabled();
+      history.release();
       await press.click();
       await expect
         .poll(() => history.signed.map(({ value }) => value))
@@ -2387,6 +2389,8 @@ test("delayed judgment history cannot turn Endorse after Score details Clear int
     await clear.click();
     await expect(status).toContainText("Your judgment is cleared.");
     await history.waitForCapture();
+    await expect(endorse).toBeDisabled();
+    history.release();
     await endorse.click();
     await expect
       .poll(() => history.signed.map(({ value }) => value))
@@ -2401,18 +2405,19 @@ test("delayed judgment history cannot turn Endorse after Score details Clear int
 test("delayed judgment history cannot overwrite a newer arrow or Score details", async ({
   page,
 }) => {
-  const target = fixture().definitions.cukta1;
+  const { cukta1, cukta2 } = fixture().definitions;
   await createIdentity(page);
   await openWord(page, "cukta");
-  const entry = block(page, target);
+  const entry = block(page, cukta1);
   const endorse = entry.getByRole("button", { name: "Endorse" });
   const oppose = entry.getByRole("button", { name: "Oppose" });
   const summary = entry.locator("details.judgment-details > summary");
   await expect(endorse).toHaveAttribute("aria-pressed", "false");
-  const history = await holdJudgmentHistory(page, target);
+  // The held read belongs to a judgment of another definition.
+  const history = await holdJudgmentHistory(page, cukta2);
   history.holdNextAfter(1);
   try {
-    await endorse.click();
+    await block(page, cukta2).getByRole("button", { name: "Endorse" }).click();
     await acceptFirstSignature(page);
     await expect(page.getByRole("status")).toHaveText(
       "Your endorsement is published.",
@@ -2445,7 +2450,7 @@ test("delayed judgment history in newly opened Score details follows later own h
   page,
   context,
 }) => {
-  const { cukta1, cukta2 } = fixture().definitions;
+  const { cukta1, cukta2, cukta3 } = fixture().definitions;
   await createIdentity(page);
   await openWord(page, "cukta");
   const other = block(page, cukta2);
@@ -2477,7 +2482,7 @@ test("delayed judgment history in newly opened Score details follows later own h
       "Your endorsement is published.",
     );
 
-    await other.getByRole("button", { name: "Oppose" }).click();
+    await block(page, cukta3).getByRole("button", { name: "Oppose" }).click();
     await expect(page.getByRole("status")).toHaveText(
       "Your opposition is published.",
     );

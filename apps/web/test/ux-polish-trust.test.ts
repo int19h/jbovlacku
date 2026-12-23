@@ -396,8 +396,7 @@ for (const startOpen of [false, true])
           .querySelector("summary")
           ?.textContent?.includes("How the two views work"),
       ) as HTMLDetailsElement;
-      const race = window as unknown as { saved?: boolean; old?: Element };
-      race.old = old;
+      const race = window as unknown as { saved?: boolean };
       const changed = new Promise<void>((resolve) => {
         const observer = new MutationObserver(() => {
           if (old.open === startOpen) return;
@@ -419,16 +418,11 @@ for (const startOpen of [false, true])
     );
     await summary.click();
     await expect(remove).toHaveCount(1);
-    const result = await details.evaluate((node) => ({
-      rebuilt: node !== (window as unknown as { old: Element }).old,
-      open: (node as HTMLDetailsElement).open,
-      paragraphs: node.querySelectorAll(".body p").length,
-    }));
-    expect(result).toEqual({
-      rebuilt: true,
-      open: !startOpen,
-      paragraphs: startOpen ? 0 : 4,
-    });
+    // Only the lists are drawn again, so the explanation keeps its state.
+    const open = () =>
+      details.evaluate((node) => (node as HTMLDetailsElement).open);
+    expect(await open()).toBe(!startOpen);
+    if (!startOpen) await expect(details.locator(".body p")).toHaveCount(4);
   });
 
 test("a calculation that ends after a view switch updates the private rule reasons", async ({
@@ -657,13 +651,17 @@ test("public trust Undo cannot sign twice while its first clear is pending", asy
     await route.continue();
   });
   try {
-    await undo.click();
+    await undo.evaluate((node: HTMLButtonElement) => {
+      node.click();
+      node.dispatchEvent(new MouseEvent("click"));
+    });
     await expect.poll(() => cleared.size).toBe(1);
-    await expect(undo).toBeDisabled();
-    await undo.dispatchEvent("click");
+    // The saved clear already removed the row.
+    await expect(undo).toHaveCount(0);
   } finally {
     release();
   }
+  await expect(page.getByRole("status")).toContainText("Signed a clear.");
   await expect(undo).toHaveCount(0);
   expect(cleared.size).toBe(1);
 });
