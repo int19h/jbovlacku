@@ -376,7 +376,8 @@ fn context_target_ids<'a>(
     }
     targets
 }
-fn judgments_for_targets<'a>(
+/// Copies the judgments of each target. The caller gives each target once.
+pub(crate) fn judgments_for_targets<'a>(
     targets: impl Iterator<Item = &'a str>,
     judgments: &BTreeMap<String, BTreeMap<String, Judgment>>,
 ) -> BTreeMap<String, BTreeMap<String, Judgment>> {

@@ -99,6 +99,12 @@ export async function serveEvaluationWorker(beforeFinish?: () => void) {
               : session!.rank_with_reviewers(value.word, value.reviewers),
           );
           break;
+        case "rankingBase":
+          result = session!.ranking_base();
+          break;
+        case "rankingInputs":
+          result = JSON.parse(session!.ranking_inputs(value));
+          break;
         case "resultCheckpoint":
         case "checkpoint": {
           const bytes =

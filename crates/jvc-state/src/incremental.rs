@@ -263,13 +263,7 @@ impl EvaluatedState {
         } else {
             state.remaining_work = available - new_units;
             state.evaluation = self.evaluation.with_overlay(overlay, |issuer| {
-                let lifecycle = &self.evaluation.lifecycle;
-                let actor = lifecycle
-                    .key_actor
-                    .get(issuer)
-                    .cloned()
-                    .unwrap_or_else(|| issuer.into());
-                lifecycle.suspended.contains_key(&actor)
+                self.evaluation.lifecycle.is_suspended(issuer)
             });
         }
         state.statistics = self.statistics.clone();

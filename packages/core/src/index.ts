@@ -4,6 +4,7 @@ import {
   parseStateExport,
   STATE_EXPORT_VERSION,
   type Evaluation,
+  type PublicationStatus,
   type StateDelta,
 } from "./state-export.ts";
 export {
@@ -372,6 +373,53 @@ export interface RankingPreparationProgress {
   retained_graphs: number;
 }
 
+interface Ratio {
+  numerator: number;
+  denominator: number;
+}
+interface RankingRule {
+  actor: string;
+  subject: string;
+  scope: { kind: string; word: string; language: string };
+  values: string[];
+}
+/** The public inputs of a local ranking that are the same for every word. */
+export interface RankingBase {
+  version: 1;
+  view: string;
+  available: boolean;
+  reasons: string[];
+  policy: {
+    calculation: string;
+    H: Ratio;
+    alpha: Ratio;
+    work: number;
+    roots: { identity: string; q: Ratio }[];
+    excluded: string[];
+  } | null;
+  key_actor: Record<string, string>;
+  suspended: Record<string, string[]>;
+  trust: RankingRule[];
+}
+/** The public inputs of a local ranking that belong to one word. */
+export interface WordInputs {
+  version: 1;
+  publications: {
+    id: string;
+    kind: string;
+    language: string | null;
+    assignment: string | null;
+    eligible: "eligible" | "inactive" | "unknown" | "not_selected";
+    content_available: boolean;
+    status: PublicationStatus["state"];
+    effective: boolean;
+  }[];
+  judgments: Record<
+    string,
+    Record<string, "bless" | "curse" | "clear" | "conflicted">
+  >;
+  trust: RankingRule[];
+}
 export interface EvaluationSessionSummary {
   available: boolean;
   reasons: string[];
@@ -384,6 +432,9 @@ export interface EvaluationSessionHandle {
   actors(): Record<string, string>;
   withOverlay(overlay?: unknown): EvaluationSessionHandle;
   rankWord(word: string, reviewers?: number): any;
+  /** Canonical JSON of a `RankingBase`. The hash of its bytes is its ID. */
+  rankingBase(): string;
+  rankingInputs(word: string): WordInputs;
   rankingDescriptor(
     policy: RankingPreparationPolicy,
   ): RankingPreparationDescriptor;
@@ -535,6 +586,9 @@ function wrapEvaluationSession(
           ? session.rank(word)
           : session.rank_with_reviewers(word, reviewers),
       ),
+    rankingBase: () => session.ranking_base(),
+    rankingInputs: (word) =>
+      JSON.parse(session.ranking_inputs(word)) as WordInputs,
     rankingDescriptor: (policy) =>
       JSON.parse(session.ranking_descriptor(utf8(JSON.stringify(policy)))),
     prepareRanking: (request) =>
@@ -658,6 +712,29 @@ function wrapEvaluationBuilder(
     },
   };
 }
+/** Ranks words from public ranking inputs and a private overlay, without records. */
+export function createPersonalRanker(base: RankingBase) {
+  const ranker = new wasm.PersonalRanker(utf8(JSON.stringify(base)));
+  return {
+    /** Gives the result of `rankWord` on the full evaluation with this overlay. */
+    rank: (
+      word: string,
+      inputs: WordInputs,
+      overlay?: unknown,
+      reviewers?: number,
+    ) =>
+      JSON.parse(
+        ranker.rank(
+          word,
+          utf8(JSON.stringify(inputs)),
+          overlay === undefined ? undefined : utf8(JSON.stringify(overlay)),
+          reviewers,
+        ),
+      ),
+    free: () => ranker.free(),
+  };
+}
+export type PersonalRanker = ReturnType<typeof createPersonalRanker>;
 /** Only the host's independently checked checkpoint port calls this function. */
 export function restoreHostEvaluationSession(
   bytes: Uint8Array,

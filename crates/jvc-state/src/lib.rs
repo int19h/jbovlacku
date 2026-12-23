@@ -10,6 +10,7 @@ mod graph;
 mod incremental;
 mod policy;
 mod projection;
+mod ranking_inputs;
 pub use ancestors::{ANCESTRY_CAP_BASE, ANCESTRY_CAP_PER_RECORD, ancestry_cap};
 pub use api::{
     AccountControl, Authority, Certificate, PublicationStatus, PublicationStatusRef,
@@ -26,6 +27,7 @@ pub use incremental::{
     RankingContextBound, UpdateStatistics,
 };
 pub use projection::{PROJECTION_ROW_VERSION, ProjectionRow};
+pub use ranking_inputs::{RankingBase, WordInputs};
 
 use jvc_core::{BodyAvailability, VerifiedEnvelope, inspect_body, validate_action};
 pub use policy::{
@@ -452,6 +454,13 @@ pub struct Lifecycle {
     pub suspended: BTreeMap<String, BTreeSet<String>>,
     pub retired: BTreeSet<String>,
     pub compromised: BTreeSet<String>,
+}
+impl Lifecycle {
+    /// Whether the person that a key belongs to is suspended.
+    pub fn is_suspended(&self, key: &str) -> bool {
+        let actor = self.key_actor.get(key).map_or(key, String::as_str);
+        self.suspended.contains_key(actor)
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Evaluation {

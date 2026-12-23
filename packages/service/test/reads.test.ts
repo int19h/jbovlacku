@@ -13,8 +13,10 @@ import {
   canonicalize,
   utf8,
   contentHash,
+  createPersonalRanker,
 } from "../../core/src/index.ts";
-import { DictionaryService } from "../src/service.ts";
+import { DictionaryService, type ServiceOptions } from "../src/service.ts";
+import type { EvaluationSession } from "../src/evaluation.ts";
 import {
   FileObjectStore,
   SqliteCoordinator,
@@ -72,11 +74,7 @@ const body = (text: string, notes: unknown[] = []) => ({
 });
 async function fixture(
   options: {
-    limits?: {
-      reviewers?: number;
-      profileClaims?: number;
-      recordBytes?: number;
-    };
+    limits?: ServiceOptions["limits"];
     extra?: ReturnType<typeof createEvent>[];
   } = {},
 ) {
@@ -1304,4 +1302,243 @@ test("account control allows 16 MiB and refuses a larger UTF-8 response", async 
   const overLimit = await service.fetch(request(path));
   assert.equal(overLimit.status, 503);
   assert.equal((await read(overLimit)).code, "resource_unavailable");
+});
+
+const wordPath = (query = "") => `/words/${wordId(word)}${query}`;
+const everything = { kind: "*", word: "*", language: "*" };
+/** A public rule of the author, after the last record of the fixture. */
+const authorRule = (previous: string, scope: object = everything) =>
+  createEvent(
+    author,
+    [previous],
+    "8".repeat(32),
+    {
+      kind: "trust.set",
+      subject: identityFromSeed(reviewer),
+      scope,
+      value: "heed",
+    },
+    null,
+  );
+const sessionsOf = (service: DictionaryService) =>
+  service as unknown as {
+    sessions: Map<string, EvaluationSession>;
+    retiredSessions: Set<string>;
+  };
+
+test("a word response adds ranking inputs only on request", async () => {
+  const { service, definition, claim, pairId } = await fixture();
+  const get = async (path: string) => service.fetch(request(path));
+  for (const suffix of ["", "?reviewers=1"]) {
+    const plain = await read(await get(wordPath(suffix)));
+    assert.equal("ranking_inputs" in plain, false);
+    const { ranking_inputs, ...rest } = await read(
+      await get(wordPath(`${suffix || "?"}${suffix && "&"}inputs=1`)),
+    );
+    assert.deepEqual(rest, plain);
+    assert.equal(
+      ranking_inputs.logical_inventory,
+      plain.calculation.logical_inventory,
+    );
+    assert.deepEqual(
+      ranking_inputs.publications.map((p: any) => [p.id, p.kind, p.assignment]),
+      [
+        [definition.envelope.id, "definition.publish", null],
+        [claim.envelope.id, "rafsi.publish", pairId],
+      ].sort(),
+    );
+    assert.deepEqual(ranking_inputs.judgments, {
+      [definition.envelope.id]: {
+        [identityFromSeed(author)]: "bless",
+        [identityFromSeed(reviewer)]: "bless",
+      },
+    });
+  }
+  for (const value of ["0", "2", "", "true"]) {
+    const bad = await get(wordPath(`?inputs=${value}`));
+    assert.equal(bad.status, 400);
+    assert.equal((await read(bad)).code, "inputs");
+  }
+});
+
+test("the ranking objects of the API give the scores of the word response", async () => {
+  const { service } = await fixture();
+  const response = await read(
+    await service.fetch(request(wordPath("?inputs=1&reviewers=1"))),
+  );
+  const answer = await read(await service.fetch(request("/ranking-base")));
+  assert.deepEqual(Object.keys(answer), ["snapshot", "view", "id", "base"]);
+  assert.equal(answer.snapshot, response.snapshot);
+  assert.equal(answer.view, response.view);
+  assert.equal(answer.id, response.ranking_inputs.base);
+  assert.equal(
+    answer.id,
+    contentHash(utf8(canonicalize(utf8(JSON.stringify(answer.base))))),
+  );
+  const ranker = createPersonalRanker(answer.base);
+  try {
+    const ranking = ranker.rank(
+      wordId(word),
+      response.ranking_inputs,
+      undefined,
+      64,
+    );
+    assert.ok(ranking.scores.length);
+    assert.deepEqual(ranking.scores, response.scores);
+    assert.deepEqual(ranking.layers, response.layers);
+    assert.deepEqual(ranking.unavailable_scores, response.unavailable_scores);
+    const { inventory, logical_inventory, ...calculation } =
+      response.calculation;
+    assert.deepEqual(ranking.calculation, calculation);
+  } finally {
+    ranker.free();
+  }
+});
+
+test("each word response names the ranking base of its own snapshot", async () => {
+  const { service, selfBless, definition, bless } = await fixture();
+  const get = async (path: string) => read(await service.fetch(request(path)));
+  const post = async (event: ReturnType<typeof createEvent>) =>
+    assert.ok((await service.fetch(request("/events", event))).ok);
+  const before = await get(wordPath("?inputs=1"));
+  const rule = authorRule(selfBless.envelope.id);
+  await post(rule);
+  const after = await get(wordPath("?inputs=1"));
+  assert.notEqual(after.snapshot, before.snapshot);
+  assert.notEqual(after.ranking_inputs.base, before.ranking_inputs.base);
+  for (const response of [before, after, before]) {
+    const pinned = `snapshot=${response.snapshot}&view=${response.view}`;
+    const base = await get(`/ranking-base?${pinned}`);
+    assert.equal(base.id, response.ranking_inputs.base);
+    assert.equal(base.base.trust.length, response === before ? 1 : 2);
+    const again = await get(wordPath(`?inputs=1&${pinned}`));
+    assert.deepEqual(again, response);
+  }
+  // Records without word-independent trust state keep the base.
+  await post(
+    createEvent(
+      reviewer,
+      [bless.envelope.id],
+      "9".repeat(32),
+      { kind: "judgment.set", target: definition.envelope.id, value: "curse" },
+      null,
+    ),
+  );
+  await post(
+    createEvent(
+      author,
+      [rule.envelope.id],
+      "a".repeat(32),
+      {
+        kind: "trust.set",
+        subject: identityFromSeed(reviewer),
+        scope: { ...everything, word: wordId(word) },
+        value: "shun",
+      },
+      null,
+    ),
+  );
+  const judged = await get(wordPath("?inputs=1"));
+  assert.notEqual(judged.snapshot, after.snapshot);
+  assert.equal(judged.ranking_inputs.base, after.ranking_inputs.base);
+  assert.deepEqual(
+    judged.ranking_inputs.trust.map((r: any) => r.values),
+    [["shun"]],
+  );
+});
+
+test("ranking inputs are null without a session, after a core failure, and above their limit", async () => {
+  const { service, view } = await fixture({ limits: { rankingBaseBytes: 64 } });
+  const get = (path: string) => service.fetch(request(path));
+  const wide = await read(await get(wordPath("?inputs=1")));
+  // The base is above its limit here. The inputs still name it.
+  assert.match(wide.ranking_inputs.base, /^sha256:/);
+  const refused = await get("/ranking-base");
+  assert.equal(refused.status, 503);
+  assert.equal((await read(refused)).code, "resource_unavailable");
+
+  const bytes = utf8(JSON.stringify(wide.ranking_inputs)).byteLength;
+  service.options.limits = { wordInputBytes: bytes };
+  assert.deepEqual(await read(await get(wordPath("?inputs=1"))), wide);
+  service.options.limits = { wordInputBytes: bytes - 1 };
+  const cut = await read(await get(wordPath("?inputs=1")));
+  assert.deepEqual(cut, { ...wide, ranking_inputs: null });
+  service.options.limits = undefined;
+
+  const { sessions, retiredSessions } = sessionsOf(service);
+  const key = wide.snapshot + "|" + view.envelope.id;
+  const session = sessions.get(key)!;
+  const failing: EvaluationSession = {
+    ...session,
+    rankingBase: () => Promise.reject(new Error("failed")),
+  };
+  sessions.set(key, failing);
+  assert.equal((await get("/ranking-base")).status, 503);
+  assert.equal(
+    (await read(await get(wordPath("?inputs=1")))).ranking_inputs,
+    null,
+  );
+  // A failure is not kept. The next request asks the session again.
+  failing.rankingBase = () => session.rankingBase();
+  assert.deepEqual(await read(await get(wordPath("?inputs=1"))), wide);
+  assert.equal((await get("/ranking-base")).status, 200);
+
+  sessions.delete(key);
+  retiredSessions.add(key);
+  const retired = await read(await get(wordPath("?inputs=1")));
+  assert.equal(retired.ranking_inputs, null);
+  assert.equal(retired.calculation, null);
+  assert.equal((await get("/ranking-base")).status, 503);
+  session.free();
+});
+
+test("a session that retires during the ranking still gives the ranking inputs", async () => {
+  const { service, view } = await fixture();
+  const get = async (path: string) => read(await service.fetch(request(path)));
+  const expected = await get(wordPath("?inputs=1"));
+  const { sessions, retiredSessions } = sessionsOf(service);
+  const key = expected.snapshot + "|" + view.envelope.id;
+  const session = sessions.get(key)!;
+  sessions.set(key, {
+    ...session,
+    rankWord: async (...args) => {
+      const ranking = await session.rankWord(...args);
+      Object.assign(service, { completed: undefined });
+      retiredSessions.add(key);
+      return ranking;
+    },
+  });
+  assert.deepEqual(await get(wordPath("?inputs=1")), expected);
+  assert.equal(sessions.has(key), false);
+});
+
+test("the ranking base route reports each failure with its code", async () => {
+  const { service, view, selfBless } = await fixture();
+  const bare = createEvent(
+    reviewer,
+    [],
+    "b".repeat(32),
+    { kind: "view.publish", parents: [] },
+    { ...(view.body as object), name: "Bodiless view" },
+  );
+  assert.ok(
+    (await service.fetch(request("/events", { ...bare, body: null }))).ok,
+  );
+  const hex = "0".repeat(64);
+  for (const [query, status, code] of [
+    ["view=jve1:1", 400, "identifier"],
+    ["snapshot=sha256:1", 400, "identifier"],
+    [`view=jve1:${hex}`, 404, "view_unavailable"],
+    [`view=${bare.envelope.id}`, 422, "view_unavailable"],
+    [`snapshot=sha256:${hex}`, 410, "snapshot_expired"],
+  ] as const) {
+    const response = await service.fetch(request(`/ranking-base?${query}`));
+    assert.equal(response.status, status, query);
+    assert.equal((await read(response)).code, code, query);
+  }
+  service.options.stateLimits = { events: 1 };
+  await service.fetch(request("/events", authorRule(selfBless.envelope.id)));
+  const response = await service.fetch(request("/ranking-base"));
+  assert.equal(response.status, 503);
+  assert.equal((await read(response)).code, "resource_unavailable");
 });
