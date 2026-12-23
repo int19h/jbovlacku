@@ -33,9 +33,9 @@ import {
   type HandoverRecord,
   type PeerKnowledge,
 } from "../data/lifecycle.ts";
-import { isFinished, savedPeer } from "../data/delivery.ts";
+import { handoverModel } from "../data/delivery-summary.ts";
 import type { Envelope } from "../model/types.ts";
-import type { KeyBackup, OutboxItem, SavedRecipient } from "../data/store.ts";
+import type { KeyBackup, SavedRecipient } from "../data/store.ts";
 import type { Peer } from "../data/api.ts";
 
 /** The configured peers as saved addresses and request peers. */
@@ -61,26 +61,13 @@ export function configuredPeers(app: App): {
   return { recipients, peers };
 }
 /** The delivery state of a stored handover, from the outbox. */
-export async function handoverState(
-  app: App,
-  record: HandoverRecord,
-): Promise<{
-  transfer: OutboxItem | null;
-  accept: OutboxItem | null;
-  transferDone: boolean;
-  acceptDone: boolean;
-}> {
+async function handoverState(app: App, record: HandoverRecord) {
   const items = await app.delivery.items();
-  const transfer = items.find((i) => i.id === record.transfer) ?? null;
-  const accept = items.find((i) => i.id === record.accept) ?? null;
-  // A row without recipients is no evidence of delivery.
-  const done = (item: OutboxItem | null) => item !== null && isFinished(item);
-  return {
-    transfer,
-    accept,
-    transferDone: done(transfer),
-    acceptDone: done(accept),
+  const summary = (id: string) => {
+    const item = items.find((row) => row.id === id);
+    return item && app.delivery.summary(item);
   };
+  return handoverModel(summary(record.transfer), summary(record.accept));
 }
 /** Everything the preview depends on. A changed digest needs renewed approval. */
 interface Gathered {
@@ -944,7 +931,7 @@ async function saveAndDeliverHandover(
   save: () => Promise<HandoverRecord>,
   adopt: () => void,
 ) {
-  const release = app.delivery.holdAutomatic(ids);
+  const action = app.delivery.holdAutomatic(ids);
   try {
     const record = await save();
     adopt();
@@ -952,58 +939,18 @@ async function saveAndDeliverHandover(
     await app.delivery.invalidate();
     void app.delivery
       .items()
-      .then((rows) =>
-        app.delivery.deliverGroup(
-          rows.filter(
-            (row) => row.id === record.transfer || row.id === record.accept,
-          ),
-        ),
-      )
-      .finally(release)
+      .then((rows) => {
+        const group = rows.filter(
+          (row) => row.id === record.transfer || row.id === record.accept,
+        );
+        return app.delivery.deliverGroup(group, group, action);
+      })
+      .finally(action.release)
       .catch(() => {});
   } catch (error) {
-    release();
+    action.release();
     throw error;
   }
-}
-
-/** The headline reads the same delivery summary as the record lines. */
-export function handoverStatusLine(
-  delivery: App["delivery"],
-  state: {
-    transfer: OutboxItem | null;
-    accept: OutboxItem | null;
-    transferDone: boolean;
-    acceptDone: boolean;
-  },
-): string {
-  const summary = (item: OutboxItem | null) =>
-    item ? delivery.view(item) : null;
-  const transfer = summary(state.transfer);
-  const accept = summary(state.accept);
-  const word = (view: ReturnType<typeof summary>) => {
-    if (!view) return "unavailable in this browser";
-    if (view.accepted) return "accepted, saving the receipt";
-    if (view.saving)
-      return view.stopped
-        ? "stopped, saving a delivery result"
-        : "saving a delivery result";
-    if (view.stopped) return "stopped";
-    if (Object.values(view.peers).some((peer) => peer.status === "refused"))
-      return "refused";
-    return view.unconfirmed ? "unconfirmed" : "waiting";
-  };
-  return state.transferDone && state.acceptDone
-    ? "Handover complete. The new key is active, and the old key is retired."
-    : transfer?.accepted && accept?.accepted
-      ? "Both events were accepted. This browser still needs to save a receipt."
-      : state.transferDone
-        ? `Old key retired, acceptance ${word(accept)}.`
-        : state.acceptDone
-          ? `Acceptance delivered, transfer ${word(transfer)}.`
-          : word(transfer) === "waiting" && word(accept) === "waiting"
-            ? "Old key retired locally. Both events are waiting to upload."
-            : `Old key retired locally. Transfer ${word(transfer)}, acceptance ${word(accept)}.`;
 }
 
 export function renderExisting(
@@ -1054,11 +1001,10 @@ export function renderExisting(
     const notice = box.querySelector("[data-handover-read-error]");
     box.replaceChildren();
     if (notice && mine < failedGeneration) box.append(notice);
-    const line = handoverStatusLine(app.delivery, state);
     const statusLine = el("p", {
       class: "small",
       style: "font-weight:650;margin:0",
-      text: line,
+      text: state.headline,
       tabindex: "-1",
     });
     box.append(statusLine);
@@ -1068,27 +1014,8 @@ export function renderExisting(
         "meta",
       ),
     );
-    const peerLine = (item: OutboxItem | null, name: string) => {
-      if (!item) return p(`${name}: not in this browser's outbox.`, "meta");
-      return p(
-        `${name}: ${Object.entries(item.peers)
-          .map(([id]) => {
-            const view = app.delivery.peerView(item, id);
-            if (view.phase || view.next?.kind === "save")
-              return `${savedPeer(item, id)?.label ?? id}: ${view.text}`;
-            const status =
-              view.status === "verifying" ? "unconfirmed" : view.status;
-            return `${savedPeer(item, id)?.label ?? id} ${status}`;
-          })
-          .join(", ")}.`,
-        "meta",
-      );
-    };
-    box.append(
-      peerLine(state.transfer, "Transfer"),
-      peerLine(state.accept, "Acceptance"),
-    );
-    if (!(state.transferDone && state.acceptDone))
+    for (const line of state.lines) box.append(p(line, "meta"));
+    if (!state.complete)
       box.append(
         p(
           "Retries reuse the stored events and look the receipt up by event ID first. No replacement acceptance is ever signed automatically. Retry or resume delivery from Not delivered.",
@@ -1108,8 +1035,7 @@ export function renderExisting(
         ),
       );
     if (focusKind) {
-      if (state.transferDone && state.acceptDone)
-        statusLine.focus({ preventScroll: true });
+      if (state.complete) statusLine.focus({ preventScroll: true });
       else if (focusKind === "A")
         box.querySelector("a")?.focus({ preventScroll: true });
       else statusLine.focus({ preventScroll: true });

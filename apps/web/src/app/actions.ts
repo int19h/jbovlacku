@@ -10,7 +10,11 @@ import {
 } from "../../../../packages/core/src/browser.ts";
 import { forgetWord, RequestError, TransportError } from "../data/api.ts";
 import { ownHeads } from "../data/history.ts";
-import { freshPeer, type DeliveryEngine } from "../data/delivery.ts";
+import {
+  freshPeer,
+  type DeliveryEngine,
+  type GroupAction,
+} from "../data/delivery.ts";
 import { LIFECYCLE_KINDS } from "../data/lifecycle.ts";
 import {
   describeTransport,
@@ -35,7 +39,8 @@ export interface SignedGroup {
   group: string;
   items: OutboxItem[];
   ids: string[];
-  releaseDelivery: () => void;
+  /** The delivery of the group. The caller runs it, then releases it. */
+  action: GroupAction;
 }
 export class Signer {
   constructor(
@@ -182,11 +187,11 @@ export class Signer {
     }
     const signedLabels = labelIndex(signed);
     for (const item of signed) item.label = resolvedLabel(item, signedLabels);
-    const releaseDelivery = this.delivery.holdAutomatic(ids);
+    const action = this.delivery.holdAutomatic(ids);
     try {
       await session.store.queueGroup(signed, publication);
     } catch (error) {
-      releaseDelivery();
+      action.release();
       throw error;
     }
     // The commit is the boundary. A failure after it never reports an unsaved group.
@@ -194,7 +199,7 @@ export class Signer {
       await this.delivery.invalidate();
     } catch {}
     session.touch();
-    return { group, items: signed, ids, releaseDelivery };
+    return { group, items: signed, ids, action };
   }
   /** Signs, persists, then dispatches the group in order. Reads the stored outcomes after all group members take their turns. */
   async publish(
@@ -207,12 +212,16 @@ export class Signer {
     // The caller still gets the saved items, so it updates its view and
     // does not offer to sign the same change again.
     try {
-      const { items: results } = await this.delivery.deliverGroup(signed.items);
+      const { items: results } = await this.delivery.deliverGroup(
+        signed.items,
+        signed.items,
+        signed.action,
+      );
       for (const item of items)
         if (typeof item.action.word === "string") forgetWord(item.action.word);
       return results;
     } finally {
-      signed.releaseDelivery();
+      signed.action.release();
     }
   }
 }

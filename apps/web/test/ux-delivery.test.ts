@@ -194,7 +194,7 @@ test("a stopped in-flight row clears when all recipients accept", async ({
   await seed(page);
   const result = await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
-    const { isNotDelivered } = await import(String("/src/data/delivery.ts"));
+    const { DeliveryEngine } = await import(String("/src/data/delivery.ts"));
     const store = new LocalStore();
     const leaf = await store.mergeOutbox("leaf", (item: OutboxItem) => ({
       ...item,
@@ -205,7 +205,7 @@ test("a stopped in-flight row clears when all recipients accept", async ({
         ]),
       ),
     }));
-    return isNotDelivered(leaf!);
+    return new DeliveryEngine(store).summary(leaf!).listed;
   });
   expect(result).toBe(false);
   await page.reload();

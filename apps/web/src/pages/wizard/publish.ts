@@ -47,11 +47,10 @@ import { identityProfile, profileName } from "../../components/attribution.ts";
 import { getWord, selfPeer } from "../../data/api.ts";
 import {
   PublicationConflictError,
-  labelIndex,
-  resolvedLabel,
   type OutboxItem,
   type PublicationRecord,
 } from "../../data/store.ts";
+import { groupSummary } from "../../data/delivery-summary.ts";
 import type { GroupItem, SignedGroup } from "../../app/actions.ts";
 import type { Envelope, Formation } from "../../model/types.ts";
 import {
@@ -839,7 +838,11 @@ export async function publishPage(
               bindSaved();
               app.own.invalidate();
               // The action starts first, so the first paint shows its progress.
-              const delivery = app.delivery.deliverGroup(signed.items);
+              const delivery = app.delivery.deliverGroup(
+                signed.items,
+                signed.items,
+                signed.action,
+              );
               renderSaved(signed.items);
               const { items: results, failure } = await delivery;
               if (failure) {
@@ -862,7 +865,7 @@ export async function publishPage(
                   `${routes.word(body.word.spelling, body.language)}&fresh=1`,
                 );
                 const unfinished = results.filter(
-                  (item) => !app.delivery.view(item).delivered,
+                  (item) => !app.delivery.summary(item).delivered,
                 );
                 app.announce(
                   unfinished.length
@@ -874,7 +877,7 @@ export async function publishPage(
               }
               renderSaved(results);
             } finally {
-              signed.releaseDelivery();
+              signed.action.release();
             }
           },
         );
@@ -951,67 +954,6 @@ export async function publishPage(
     renderSaved(undefined, published.ids);
   }
 }
-/** The values that the saved group actually shows. Every fact comes from the delivery summary. */
-export function savedGroupState(
-  items: OutboxItem[],
-  delivery: App["delivery"],
-  expected = items.length,
-) {
-  const views = new Map(items.map((item) => [item, delivery.view(item)]));
-  const unfinished = items.filter((item) => !views.get(item)!.delivered);
-  const pending = unfinished.map((item) => views.get(item)!);
-  // A saved ID whose row is gone is no evidence of delivery.
-  const missing = Math.max(0, expected - items.length);
-  const saving = pending.some((view) => view.saving);
-  const unconfirmed = pending.filter((view) => view.unconfirmed);
-  // A member that a running action works on, or will, did not fail yet.
-  const failed =
-    missing > 0 || pending.some((view) => view.notDelivered && !view.inAction);
-  const sending = !failed && unfinished.length > 0;
-  const labels = labelIndex(items);
-  return {
-    unfinished,
-    failed,
-    sending,
-    headline: !items.length
-      ? "Saved. Delivery state unavailable."
-      : missing
-        ? "Saved. Some records are missing here."
-        : sending
-          ? "Saved. Sending."
-          : saving
-            ? "Saved. A delivery result still needs saving."
-            : unconfirmed.length
-              ? "Saved. Outcome unconfirmed."
-              : unfinished.length
-                ? "Saved. Not delivered yet."
-                : "Published.",
-    explanation: !items.length
-      ? "This browser could not find these signed records in its outbox. Open Not delivered to check them."
-      : missing
-        ? `${missing} of ${expected} signed records of this publication are no longer in this browser's outbox. This page cannot confirm their delivery.`
-        : sending
-          ? `All ${items.length} signed records are saved in this browser. Delivery is in progress.`
-          : saving
-            ? "This browser could not save a delivery result yet. It keeps the exact signed bytes and keeps trying to save the result. Publishing again would create a second definition. Use the saved records to continue delivery."
-            : unconfirmed.length
-              ? unconfirmed.every((view) => view.stopped)
-                ? "This browser keeps the exact signed bytes. Automatic delivery is stopped, so it does not check the receipt until you resume or try now. Publishing again would create a second definition. Use the saved records to continue delivery."
-                : "This browser keeps the exact signed bytes and will check the receipt again when online. Publishing again would create a second definition. Use the saved records to continue delivery."
-              : unfinished.length
-                ? `${unfinished.length} of ${items.length} signed records have unfinished delivery. This browser keeps their exact bytes. Publishing again would create a second definition. Use the saved records to continue delivery.`
-                : `All ${items.length} signed records were accepted.`,
-    lines: items.map((item) => {
-      const label = resolvedLabel(item, labels);
-      return `${label.action} ${label.subject}: ${Object.values(
-        views.get(item)!.peers,
-      )
-        .map((view) => view.text)
-        .join(" ")}`;
-    }),
-  };
-}
-
 /** Keeps every saved-group path current until its route closes. */
 function savedPublicationView(
   app: App,
@@ -1038,6 +980,11 @@ function savedPublicationView(
   let reading = false;
   let retrying = false;
   const live = () => context.live() && !context.signal.aborted;
+  const summarized = () =>
+    groupSummary(
+      (currentItems ?? []).map((item) => app.delivery.summary(item)),
+      ids,
+    );
   const paint = () => {
     if (!live()) return;
     const focused =
@@ -1048,7 +995,7 @@ function savedPublicationView(
         : null;
     const action = focused?.dataset.savedAction;
     const items = currentItems ?? [];
-    const state = savedGroupState(items, app.delivery, ids.length);
+    const state = summarized();
     const headline = readFailed
       ? "Saved publication could not be read."
       : !currentItems
@@ -1058,7 +1005,9 @@ function savedPublicationView(
           : state.headline;
     if (status.textContent !== headline) status.textContent = headline;
     box.className =
-      state.sending && !readFailed ? "saved-publication-progress" : "notice";
+      state.status === "in progress" && !readFailed
+        ? "saved-publication-progress"
+        : "notice";
     readFailure.hidden = !readFailed;
     readAgain.disabled = reading;
     const signature = JSON.stringify({
@@ -1134,11 +1083,7 @@ function savedPublicationView(
   };
   const retry = async () => {
     if (retrying || readFailed || !currentItems || !live()) return;
-    const unfinished = savedGroupState(
-      currentItems,
-      app.delivery,
-      ids.length,
-    ).unfinished;
+    const { unfinished } = summarized();
     retrying = true;
     try {
       // The action starts first, so this paint shows its progress.
@@ -1212,7 +1157,7 @@ function savedPublicationView(
 function renderSavedGroup(
   content: HTMLElement,
   items: OutboxItem[],
-  state: ReturnType<typeof savedGroupState>,
+  state: ReturnType<typeof groupSummary>,
   retry: () => Promise<void>,
   retrying: boolean,
   readFailed: boolean,

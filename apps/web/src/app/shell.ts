@@ -6,6 +6,7 @@ import { el, link, icon, sr, text, append, button } from "../lib/dom.ts";
 import { navigate, routes, type Route } from "./router.ts";
 import type { Session } from "./session.ts";
 import type { DeliveryEngine } from "../data/delivery.ts";
+import { headerModel } from "../data/delivery-summary.ts";
 import { shortIdentity } from "../lib/format.ts";
 import type { OutboxItem } from "../data/store.ts";
 
@@ -163,7 +164,7 @@ export function buildShell(
   session.subscribe(renderIdentity);
   renderIdentity();
   const renderMarker = (items: OutboxItem[]) => {
-    const count = items.filter((item) => delivery.isNotDelivered(item)).length;
+    const count = headerModel(items.map((item) => delivery.summary(item)));
     marker.hidden = count === 0;
     marker.replaceChildren(
       icon("warn", "", 20),

@@ -382,9 +382,9 @@ test("page facts: a held first lookup is not a send, and an unknown outcome is u
   nav.onLine = false;
   const trying = w.engine.tryNow(row.id).catch(() => {});
   await w.run(1_000);
-  const held = w.engine.peerView(w.records.get(row.id)!, "self");
-  assert.equal(held.status, "queued");
-  assert.equal(held.phase, "lookup");
+  const [held] = w.engine.summary(w.records.get(row.id)!).pairs;
+  assert.equal(held.outcome, "never sent");
+  assert.equal(held.work, "lookup");
   assert.doesNotMatch(held.text, /send started/);
   assert.match(
     held.text,
@@ -396,15 +396,15 @@ test("page facts: a held first lookup is not a send, and an unknown outcome is u
   const unknown = rowFor(variants[1], ["self"], "g", 0, {
     self: { ...SENT, nextAttempt: Date.now() + 60_000 },
   });
-  const view = w.engine.view(unknown);
-  assert.equal(view.unconfirmed, true);
-  assert.equal(view.peers.self.next?.kind, "receipt");
+  const summary = w.engine.summary(unknown);
+  assert.equal(summary.unconfirmed, true);
+  assert.equal(summary.pairs[0].next?.kind, "receipt");
 });
 test("page facts: a record without recipients is not delivered", (t) => {
   const { engine } = rig(t);
   const empty = { ...rowFor(variants[1], ["self"]), peers: {} };
-  assert.equal(engine.view(empty).delivered, false);
-  assert.equal(engine.view(empty).notDelivered, true);
+  assert.equal(engine.summary(empty).delivered, false);
+  assert.equal(engine.summary(empty).listed, true);
 });
 test("an idle outbox reads group keys in linear time", async (t) => {
   const w = rig(t);
@@ -439,7 +439,7 @@ test("an idle outbox reads group keys in linear time", async (t) => {
   } as unknown as LocalStore);
   await engine.tick();
   await w.flush();
-  for (const row of proxies) engine.view(row);
+  for (const row of proxies) engine.summary(row);
   assert.ok(reads <= 8 * count, `${reads} group reads for ${count} records`);
 });
 
@@ -588,11 +588,11 @@ test("a receipt check shows the saved unknown outcome", async (t) => {
   });
   const trying = w.engine.tryNow(row.id);
   await w.flush();
-  const view = w.engine.view(row);
+  const summary = w.engine.summary(row);
   await w.run(5000);
   await trying;
-  assert.equal(view.unconfirmed, true);
-  assert.match(view.peers.self.text, /Checking/);
+  assert.equal(summary.unconfirmed, true);
+  assert.match(summary.pairs[0].text, /Checking/);
 });
 
 test("the terminal oracle rejects accepted rows when the server lacks the full record", (t) => {

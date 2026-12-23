@@ -554,10 +554,13 @@ test("a failed write of a Retry-After outcome commits locally and keeps the dead
     const [row] = await new LocalStore("unsaved-retry-after").list("outbox");
     const engine = (
       window as unknown as {
-        unsavedEngine: { nextTryAt(item: unknown, peer: string): number };
+        unsavedEngine: {
+          summary(item: unknown): { pairs: { next: { at: number } }[] };
+        };
       }
     ).unsavedEngine;
-    return engine.nextTryAt(row, "self") - row.peers.self.lastAttempt;
+    const [pair] = engine.summary(row).pairs;
+    return pair.next.at - row.peers.self.lastAttempt;
   });
   // The local retries left the server's deadline as it was.
   expect(wait).toBe(600_000);
@@ -971,8 +974,8 @@ test("the outbox summary, rows and saved publication lines show a result that st
   const lines = await page.evaluate(async (stale) => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const { DeliveryEngine } = await import(String("/src/data/delivery.ts"));
-    const { savedGroupState } = await import(
-      String("/src/pages/wizard/publish.ts")
+    const { groupSummary } = await import(
+      String("/src/data/delivery-summary.ts")
     );
     const main = new LocalStore();
     const [row] = (await main.list("outbox")) as OutboxItem[];
@@ -999,7 +1002,7 @@ test("the outbox summary, rows and saved publication lines show a result that st
     const items = (await store.list("outbox")) as OutboxItem[];
     return {
       state: items[0].peers.self.state,
-      lines: savedGroupState(items, engine).lines,
+      lines: groupSummary([engine.summary(items[0])], [row.id]).lines,
     };
   }, stale);
   expect(lines.state).toBe("missing-body");
@@ -1012,7 +1015,7 @@ test("the outbox summary, rows and saved publication lines show a result that st
   await page.getByRole("button", { name: "Stop retrying" }).click();
   await expect(
     page.getByText(
-      "The server accepted this record. This browser still needs to save the receipt. Automatic delivery is stopped.",
+      /The server accepted this record\. This browser still needs to save the receipt\. Automatic delivery is stopped\. Next save attempt /,
     ),
   ).toBeVisible();
   await expect(page.getByText(/will be sent again/)).toHaveCount(0);
@@ -1366,55 +1369,48 @@ test("the stopped publication, an empty group and the handover headline read one
   const texts = await page.evaluate(
     async ({ database, id }) => {
       const { LocalStore } = await import(String("/src/data/store.ts"));
-      const { savedGroupState } = await import(
-        String("/src/pages/wizard/publish.ts")
+      const { groupSummary, handoverModel } = await import(
+        String("/src/data/delivery-summary.ts")
       );
-      const { handoverStatusLine } = await import(
-        String("/src/pages/handover.ts")
-      );
-      const engine = (window as unknown as { discardEngine: never })
-        .discardEngine;
+      const { discardEngine: engine } = window as unknown as {
+        discardEngine: { summary(row: unknown): never };
+      };
       const rows = (await new LocalStore(database).list(
         "outbox",
       )) as OutboxItem[];
       const row = rows.find((candidate) => candidate.id === id)!;
-      const stopped = savedGroupState([row], engine);
-      const empty = savedGroupState([], engine);
-      const handover = handoverStatusLine(engine, {
-        transfer: row,
-        accept: row,
-        transferDone: false,
-        acceptDone: false,
-      });
-      const savedAndPending = handoverStatusLine(engine, {
-        transfer: {
-          ...row,
-          id: "jve1:" + "c".repeat(64),
-          peers: { self: { ...row.peers.self, state: "accepted" } },
-        },
-        accept: row,
-        transferDone: true,
-        acceptDone: false,
-      });
-      const pendingAccept = handoverStatusLine(engine, {
-        transfer: row,
-        accept: {
-          ...row,
-          stopped: false,
-          id: "jve1:" + "d".repeat(64),
-          peers: {
-            self: {
-              ...row.peers.self,
-              state: "queued",
-              sendAttempt: undefined,
-              sendStarted: undefined,
+      const pending = engine.summary(row);
+      const handover = (transfer: unknown, accept: unknown) =>
+        handoverModel(transfer, accept).headline;
+      return {
+        stopped: groupSummary([pending], [row.id]),
+        empty: groupSummary([], []),
+        handover: handover(pending, pending),
+        savedAndPending: handover(
+          engine.summary({
+            ...row,
+            id: "jve1:" + "c".repeat(64),
+            peers: { self: { ...row.peers.self, state: "accepted" } },
+          }),
+          pending,
+        ),
+        pendingAccept: handover(
+          pending,
+          engine.summary({
+            ...row,
+            stopped: false,
+            id: "jve1:" + "d".repeat(64),
+            peers: {
+              self: {
+                ...row.peers.self,
+                state: "queued",
+                sendAttempt: undefined,
+                sendStarted: undefined,
+              },
             },
-          },
-        },
-        transferDone: false,
-        acceptDone: false,
-      });
-      return { stopped, empty, handover, savedAndPending, pendingAccept };
+          }),
+        ),
+      };
     },
     { database, id: item.id },
   );
@@ -1482,13 +1478,17 @@ test("publication and handover summaries need every member and every recipient",
     const { DeliveryEngine } = await import(String("/src/data/delivery.ts"));
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const { outboxItem } = await import(String("/src/data/lifecycle.ts"));
-    const { savedGroupState } = await import(
-      String("/src/pages/wizard/publish.ts")
-    );
-    const { handoverStatusLine } = await import(
-      String("/src/pages/handover.ts")
+    const { groupSummary, handoverModel } = await import(
+      String("/src/data/delivery-summary.ts")
     );
     const engine = new DeliveryEngine(new LocalStore("summary-members"));
+    const group = (rows: { id: string }[], ids = rows.map(({ id }) => id)) =>
+      groupSummary(
+        rows.map((row) => engine.summary(row)),
+        ids,
+      );
+    const handover = (transfer: unknown, accept: unknown) =>
+      handoverModel(engine.summary(transfer), engine.summary(accept)).headline;
     const make = (seed: number, state: string, stopped = false) => {
       const item = outboxItem(
         core.createEvent(
@@ -1514,40 +1514,22 @@ test("publication and handover summaries need every member and every recipient",
     const empty = { ...make(2, "queued"), peers: {} };
     return {
       // Two saved IDs, one surviving accepted row.
-      missing: savedGroupState([accepted], engine, 2),
-      emptyPeers: handoverStatusLine(engine, {
-        transfer: empty,
-        accept: { ...empty, id: "jve1:" + "e".repeat(64) },
-        transferDone: false,
-        acceptDone: false,
-      }),
-      refused: handoverStatusLine(engine, {
-        transfer: make(3, "refused"),
-        accept: make(4, "refused"),
-        transferDone: false,
-        acceptDone: false,
-      }),
-      stopped: handoverStatusLine(engine, {
-        transfer: make(5, "queued", true),
-        accept: make(6, "queued", true),
-        transferDone: false,
-        acceptDone: false,
-      }),
-      mixed: savedGroupState(
-        [
-          make(7, "unknown", true),
-          {
-            ...make(8, "unknown"),
-            peers: {
-              self: {
-                ...make(8, "unknown").peers.self,
-                verifyReceipt: true,
-              },
+      missing: group([accepted], [accepted.id, "jve1:" + "e".repeat(64)]),
+      emptyPeers: handover(empty, { ...empty, id: "jve1:" + "e".repeat(64) }),
+      refused: handover(make(3, "refused"), make(4, "refused")),
+      stopped: handover(make(5, "queued", true), make(6, "queued", true)),
+      mixed: group([
+        make(7, "unknown", true),
+        {
+          ...make(8, "unknown"),
+          peers: {
+            self: {
+              ...make(8, "unknown").peers.self,
+              verifyReceipt: true,
             },
           },
-        ],
-        engine,
-      ),
+        },
+      ]),
     };
   }, corePath);
   expect(texts.missing.headline).toBe("Saved. Some records are missing here.");
@@ -1576,8 +1558,8 @@ test("a pending missing-address result does not say that a server answered", asy
     const { DeliveryEngine } = await import(String("/src/data/delivery.ts"));
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const { outboxItem } = await import(String("/src/data/lifecycle.ts"));
-    const { savedGroupState } = await import(
-      String("/src/pages/wizard/publish.ts")
+    const { groupSummary } = await import(
+      String("/src/data/delivery-summary.ts")
     );
     const store = new LocalStore("missing-address");
     const item = outboxItem(
@@ -1621,7 +1603,7 @@ test("a pending missing-address result does not say that a server answered", asy
         createdAt: Date.now(),
       },
     );
-    return savedGroupState([row as never], engine);
+    return groupSummary([engine.summary(row)], [item.id]);
   }, corePath);
   const handover = page.getByRole("region", { name: "Handover status" });
   await expect(handover.getByText(/^Transfer:/)).toContainText(
@@ -1771,11 +1753,8 @@ test("a prompt POST rejection stays handled while the page reads storage", async
     try {
       await engine.tryNow(row.id);
       const saved = await store.get("outbox", row.id);
-      const { savedGroupState } = await import(
-        String("/src/pages/wizard/publish.ts")
-      );
-      const { handoverStatusLine } = await import(
-        String("/src/pages/handover.ts")
+      const { groupSummary, handoverModel } = await import(
+        String("/src/data/delivery-summary.ts")
       );
       let release!: () => void;
       let entered!: () => void;
@@ -1795,13 +1774,9 @@ test("a prompt POST rejection stays handled while the page reads storage", async
       const retry = engine.tryNow(row.id);
       await started;
       try {
-        const publication = savedGroupState([saved], engine);
-        const handover = handoverStatusLine(engine, {
-          transfer: saved,
-          accept: null,
-          transferDone: false,
-          acceptDone: false,
-        });
+        const summary = engine.summary(saved);
+        const publication = groupSummary([summary], [saved.id]);
+        const { headline: handover } = handoverModel(summary, undefined);
         return {
           unhandled,
           posted,
@@ -1822,10 +1797,13 @@ test("a prompt POST rejection stays handled while the page reads storage", async
   expect.soft(result.unhandled).toEqual([]);
   expect(result.posted).toBe(true);
   expect(result.state).toBe("unknown");
-  expect.soft(result.publication).toBe("Saved. Outcome unconfirmed.");
+  // The try runs now. The line still names the last outcome.
+  expect.soft(result.publication).toBe("Saved. Sending.");
   expect
     .soft(result.details.join(" "))
-    .toContain("Checking whether the server already has this record.");
+    .toMatch(
+      /asks whether the record arrived .* Checking whether the server already has this record\./,
+    );
   expect(result.handover).toContain(
     "Transfer unconfirmed, acceptance unavailable in this browser",
   );
@@ -1984,6 +1962,72 @@ async function publishDraft(page: Page) {
   });
   await page.goto("/new/publish");
 }
+
+for (const later of [
+  "held by the unsaved result",
+  "in its first send",
+] as const)
+  test(`the count, the list and the file hold a failed record and a later record ${later}`, async ({
+    page,
+  }) => {
+    const held = later === "held by the unsaved result";
+    await createIdentity(page);
+    await publishDraft(page);
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const { posts } = deliveryRequests(page);
+    await page.route("**/api/v1/events", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      if (posts.length === 1)
+        return route.fulfill({ status: 503, json: { message: "Busy." } });
+      await gate;
+      await route.continue();
+    });
+    if (held) await abortOutboxWrites(page, "unknown", 1000);
+    await page
+      .locator("aside")
+      .getByRole("button", { name: "Publish", exact: true })
+      .click();
+    await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+    await page.getByRole("button", { name: "Unlock", exact: true }).click();
+    await freeze(page);
+    await acceptFirstSignature(page);
+    await expect.poll(() => posts.length).toBe(held ? 1 : 2);
+    const listed = held ? 2 : 1;
+    await page
+      .getByRole("link", { name: `${listed} not delivered`, exact: true })
+      .click();
+    await expect(page).toHaveTitle("Not delivered · jbovlacku");
+    await expect(page.getByRole("button", { name: "Try now" })).toHaveCount(
+      listed,
+    );
+    const reason = page.getByText(
+      /This record waits until this browser saves a delivery result of an earlier record/,
+    );
+    await expect(reason).toHaveCount(held ? 1 : 0);
+    const downloading = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Save them as a file" }).click();
+    const text = await (await (await downloading).createReadStream())
+      .toArray()
+      .then((chunks) => Buffer.concat(chunks as Buffer[]).toString());
+    const rows = (await readOutbox(page)).sort((a, b) => a.order - b.order);
+    expect(rows).toHaveLength(2);
+    expect(text).toBe(rows.map(({ transport }) => `${transport}\n`).join(""));
+    open();
+    if (held) await releaseOutboxAborts(page);
+    await expect
+      .poll(async () => {
+        await page.clock.fastForward(30_000);
+        return (await readOutbox(page)).map((row) => row.peers.self.state);
+      })
+      .toEqual(["accepted", "accepted"]);
+    await expect(page.getByText("No unfinished records.")).toBeVisible();
+    await expect(page.getByRole("link", { name: /not delivered/ })).toHaveCount(
+      0,
+    );
+  });
 
 for (const entry of ["wizard", "rafsi claim"] as const)
   test(`the ${entry} announces acceptance saved during the last group member`, async ({

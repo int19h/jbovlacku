@@ -177,7 +177,7 @@ test("model: two pending recipients commit in either order to the same rows", as
           !open.has(peer),
       );
     await f.engine.tick();
-    assert.equal(f.engine.view(f.row()).saving, true);
+    assert.equal(f.engine.summary(f.row()).saving, true);
     open.add(first);
     await f.run(2_000);
     open.add(first === "a" ? "b" : "a");
@@ -403,7 +403,7 @@ for (const phase of ["receipt", "envelope"] as const)
     assert.equal(f.peer().state, "unknown");
     assert.equal(f.peer().nextAttempt, 10_000 + 30_000);
     // Both an open check and an unknown result look up the receipt next.
-    assert.equal(f.engine.peerView(f.row(), "self").next?.kind, "receipt");
+    assert.equal(f.engine.summary(f.row()).pairs[0].next?.kind, "receipt");
     broken = false;
     await f.run(30_000);
     assert.equal(f.peer().state, "accepted");
@@ -422,7 +422,7 @@ test("fault: a POST that fails before headers leaves an unknown outcome with a l
         : Response.json(receiptFor(f.item));
   await f.engine.tick();
   assert.equal(f.peer().state, "unknown");
-  assert.equal(f.engine.peerView(f.row(), "self").next?.kind, "receipt");
+  assert.equal(f.engine.summary(f.row()).pairs[0].next?.kind, "receipt");
   broken = false;
   await f.run(15_000);
   assert.deepEqual(f.log(), ["0:post", "15000:receipt"]);
@@ -451,7 +451,7 @@ test("fault: a listener error after the outcome commit stops nothing", async (t)
   await f.flush();
   await f.engine.tick();
   assert.equal(f.peer().state, "unknown");
-  assert.equal(f.engine.nextTryAt(f.row(), "self"), 25_000);
+  assert.equal(f.engine.summary(f.row()).pairs[0].next?.at, 25_000);
   await f.run(15_000);
   assert.deepEqual(f.log(), ["0:post", "15000:receipt", "15000:post"]);
 });
@@ -545,10 +545,10 @@ test("command: a missing address shows export text while its result awaits a sav
   f.item.recipients = {};
   f.control.failWrite = (_id, next) => next.peers.self.attempt !== undefined;
   await f.engine.tick();
-  const view = f.engine.peerView(f.row(), "self");
-  assert.equal(view.status, "unresolved");
-  assert.match(view.text, /not configured in this record/);
-  assert.equal(view.next?.kind, "save");
+  const [self] = f.engine.summary(f.row()).pairs;
+  assert.equal(self.outcome, "no address");
+  assert.match(self.text, /not configured in this record/);
+  assert.equal(self.next?.kind, "save");
   assert.deepEqual(f.requests, []);
 });
 
@@ -601,11 +601,10 @@ test("race: Try now during a held outcome commit joins it and then decides", asy
   f.control.respond = answer(f, "accepted");
   const hold = barrier();
   let holding = true;
-  f.control.beforeMerge = async () => {
-    if (holding && f.requests.length) {
-      holding = false;
-      await hold.opened;
-    }
+  f.control.hold = ({ type }) => {
+    if (type !== "write" || !holding || !f.requests.length) return;
+    holding = false;
+    return hold.opened;
   };
   const sending = f.engine.tick();
   await f.flush();
@@ -705,7 +704,7 @@ for (const phase of ["post", "receipt", "envelope"] as Kind[])
       await f.advance(8_000);
       await ticking;
       assert.equal(f.peer().nextAttempt, at);
-      assert.equal(f.engine.nextTryAt(f.row(), "self"), at);
+      assert.equal(f.engine.summary(f.row()).pairs[0].next?.at, at);
       // No automatic request before the deadline.
       const count = f.requests.length;
       await f.run(at - 18_000 - 1_000);
@@ -913,7 +912,10 @@ for (const order of [
     assert.equal(f.peer("b").state, "accepted");
     // A's pending acceptance lets the child go to A.
     assert.equal(f.peer("a", child.id).state, "accepted");
-    assert.equal(f.engine.peerView(f.row(), "a").status, "saving-accepted");
+    assert.equal(
+      f.engine.summary(f.row()).pairs[order.indexOf("a")].outcome,
+      "accepted, not saved",
+    );
   });
 test("group: a pending nonacceptance holds the child for that recipient only, until it commits", async (t) => {
   const f = harness(t, { peers: ["a", "b"] });
@@ -1049,7 +1051,8 @@ test("a resumed predecessor holds the child at its next recipient", async (t) =>
 for (const result of ["accepted", "unknown", "refused"] as const)
   test(`handover names a pending ${result} result with another recipient waiting`, async (t) => {
     const f = harness(t, { peers: ["a", "b"] });
-    const { handoverStatusLine } = await import("../../src/pages/handover.ts");
+    const { handoverModel } =
+      await import("../../src/data/delivery-summary.ts");
     f.control.respond = () =>
       result === "accepted"
         ? Response.json(receiptFor(f.item))
@@ -1059,14 +1062,9 @@ for (const result of ["accepted", "unknown", "refused"] as const)
     await assert.rejects(f.engine.deliver(f.item.id, true, new Set(["a"])));
     for (const stopped of [false, true]) {
       if (stopped) await f.engine.stop(f.item.id);
-      const line = handoverStatusLine(f.engine, {
-        transfer: f.records.get(f.item.id)!,
-        accept: null,
-        transferDone: false,
-        acceptDone: false,
-      });
-      assert.match(line, /saving a delivery result/);
-      if (stopped) assert.match(line, /stopped/);
+      const { headline } = handoverModel(f.engine.summary(f.row()), undefined);
+      assert.match(headline, /saving a delivery result/);
+      if (stopped) assert.match(headline, /stopped/);
     }
   });
 
@@ -1389,11 +1387,10 @@ test("the send mark uses predecessor state read in its transaction", async (t) =
   f.add(child);
   const mark = barrier();
   let reachedMark = false;
-  f.control.beforeMerge = async (id) => {
-    if (id === child.id && !reachedMark) {
-      reachedMark = true;
-      await mark.opened;
-    }
+  f.control.hold = ({ type, id }) => {
+    if (type !== "write" || id !== child.id || reachedMark) return;
+    reachedMark = true;
+    return mark.opened;
   };
   f.control.respond = (r) =>
     r.id === f.item.id ? json(503, {}) : Response.json(receiptFor(child));
@@ -1443,13 +1440,13 @@ for (const [records, peers, limit] of [
     f.engine.subscribe(() => {});
     await f.flush();
     const before = f.reads.list;
-    const release = f.engine.holdAutomatic(rows.map((row) => row.id));
+    const action = f.engine.holdAutomatic(rows.map((row) => row.id));
     await f.engine.invalidate();
-    const { items, failure } = await f.engine.deliverGroup(rows);
-    release();
+    const { items, failure } = await f.engine.deliverGroup(rows, rows, action);
+    action.release();
     await f.flush();
     assert.equal(failure, undefined);
-    assert.ok(items.every((item) => f.engine.view(item).delivered));
+    assert.ok(items.every((item) => f.engine.summary(item).delivered));
     assert.equal(f.requests.length, records * peers.length);
     const reads = f.reads.list - before;
     assert.ok(reads <= limit, `${reads} full reads`);
@@ -1498,7 +1495,7 @@ for (const command of [
     await work;
     await discarded;
     // The failed attempt started at 3 s, and it was the second one.
-    assert.equal(f.engine.nextTryAt(f.row(), "self"), 43_000);
+    assert.equal(f.engine.summary(f.row()).pairs[0].next?.at, 43_000);
     await f.run(18_000);
     assert.deepEqual(
       f.requests.filter((r) => r.id === f.item.id).map((r) => r.at),

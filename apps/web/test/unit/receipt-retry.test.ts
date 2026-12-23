@@ -237,7 +237,8 @@ for (const source of ["tick", "schedule", "dependencies"] as const) {
     f.control.failList = nth(1);
     if (source === "tick") await f.engine.tick();
     // The end of a hold reads the list only to arm the timer.
-    else if (source === "schedule") f.engine.holdAutomatic([f.item.id])();
+    else if (source === "schedule")
+      f.engine.holdAutomatic([f.item.id]).release();
     else {
       // Only a later record of a group reads the list for earlier members.
       f.item.order = 1;
@@ -292,7 +293,7 @@ test("an older schedule read cannot remove the retry timer for a failed write", 
   };
   f.item.peers.self.nextAttempt = Date.now() + 1000;
   await f.engine.tick();
-  f.engine.holdAutomatic([f.item.id])();
+  f.engine.holdAutomatic([f.item.id]).release();
   f.item.peers.self.nextAttempt = Date.now();
   f.failSaves(1, isAccepted);
   await f.engine.deliver(f.item.id, true).catch(() => {});

@@ -49,8 +49,10 @@ test("outbox updates keep keyboard focus and the retained disclosure open", asyn
   await expect(page.locator("main h1")).toHaveText("Not delivered");
   await page.evaluate(async () => {
     const { outboxPage } = await import(String("/src/pages/outbox.ts"));
-    const { freshPeer, isNotDelivered, describePeer, isFinished } =
-      await import(String("/src/data/delivery.ts"));
+    const { DeliveryEngine, freshPeer } = await import(
+      String("/src/data/delivery.ts")
+    );
+    const engine = new DeliveryEngine({ list: async () => [] });
     const main = document.querySelector("main")!;
     main.replaceChildren();
     let listener: (items: any[]) => void;
@@ -83,26 +85,8 @@ test("outbox updates keep keyboard focus and the retained disclosure open", asyn
       store: { list: async () => [] },
       announce() {},
       delivery: {
-        isNotDelivered,
-        needsReceipt: () => false,
         hasPendingWrite: () => false,
-        // The page reads one summary. This stub builds it from saved rows.
-        view: (item: any) => ({
-          peers: Object.fromEntries(
-            Object.entries(item.peers).map(([id, peer]: [string, any]) => [
-              id,
-              { status: peer.state, text: describePeer(peer), next: null },
-            ]),
-          ),
-          stopped: item.stopped,
-          delivered: isFinished(item),
-          accepted: isFinished(item),
-          saving: false,
-          unconfirmed: false,
-          sending: false,
-          notDelivered: isNotDelivered(item),
-        }),
-        nextTryAt: () => null,
+        summary: (item: any) => engine.summary(item),
         subscribe(fn: typeof listener) {
           listener = fn;
           update();
@@ -154,7 +138,7 @@ test("offline delivery waits without polling and resumes on connectivity return"
   await page.goto("/outbox");
   await expect(page.locator("main h1")).toBeAttached();
   const result = await page.evaluate(async () => {
-    const { DeliveryEngine, freshPeer, isNotDelivered } = await import(
+    const { DeliveryEngine, freshPeer } = await import(
       String("/src/data/delivery.ts")
     );
     const item = {
@@ -184,7 +168,7 @@ test("offline delivery waits without polling and resumes on connectivity return"
     // Every old polling interval must stay absent while offline.
     await new Promise((resolve) => setTimeout(resolve, 850));
     const offlineReads = reads;
-    const visibleOffline = isNotDelivered(item);
+    const visibleOffline = engine.summary(item).listed;
     Object.defineProperty(navigator, "onLine", {
       configurable: true,
       value: true,
@@ -195,7 +179,7 @@ test("offline delivery waits without polling and resumes on connectivity return"
       offlineReads,
       visibleOffline,
       sends,
-      visibleOnline: isNotDelivered(item),
+      visibleOnline: engine.summary(item).listed,
     };
   });
   expect(result).toEqual({
@@ -246,7 +230,7 @@ test("offline rows and missing-body introductions describe the actual wait", asy
     window.dispatchEvent(new Event("offline"));
   });
   await expect(
-    page.getByText("Waiting for a connection.", { exact: true }),
+    page.getByText(/without its body\..* Waiting for a connection\.$/),
   ).toBeVisible();
   await expect(page.locator("main")).not.toContainText("Next try");
   await page.evaluate(async () => {
