@@ -231,7 +231,7 @@ In the personal view, definitions appear while the local calculation runs, with 
 When the calculation finishes, the page updates in place. Definitions, controls, and open disclosures stay as they are. Only scores, score titles, and notes change.
 The definitions move into score order only while the reader has not started to read: no focus in the definitions or the sections that follow them, no pointer or key input on the page, no text selection, and no scroll into the definitions or the notes above them.
 Otherwise the definitions stay where they are. A note near the top reads “Personal scores changed the order.” Its “Show in score order” button moves them into score order and moves focus to the first definition. The definition shows a visible focus ring, after a click or a key press, until focus leaves it.
-While a judgment action for a target is in flight, Endorse, Oppose and the actions in Score details for that target stay disabled. After the record is saved, they stay disabled until they show the judgment from a history read that holds the record.
+While a judgment action for a target is in flight, Endorse, Oppose and the actions in Score details for that target stay disabled. After the record is saved, Endorse and Oppose stay disabled, and Score details offers no action, until they show the judgment from a history read that holds the record.
 When several routes contribute, summarize them and expose the complete details. Do not claim one route as the whole explanation.
 The explanation reads “The score adds the weight of each reviewer in your trust view.”
 The current user's weight follows the calculation and personal overlay. It never comes from an illustrative reviewer table.

@@ -470,7 +470,7 @@ In the personal view, the word page shows its definitions before the local calcu
 The page applies the score order by itself only while the reader has not focused, selected, pressed, typed, or scrolled into the definitions since the page was shown. A reorder moves the existing nodes and never removes the focused one from the page.
 After reader input, the order stays, and the page offers “Show in score order”. While it is offered, every sentence on the page that describes the order of definitions describes the order on screen. That button applies the order and moves focus to the first definition. The definition shows a visible focus ring after a pointer or keyboard activation, until focus leaves it.
 While a judgment for a target is being signed or delivered, Endorse, Oppose and the actions in Score details for that target stay disabled.
-After the record is saved, they stay disabled until they show the judgment from a history read that holds the record.
+After the record is saved, Endorse and Oppose stay disabled, and Score details offers no action, until they show the judgment from a history read that holds the record.
 A claim or a publication signs the literal blessing that its preview names. It does not wait for another delivery.
 The arrow and unlock prompt show the action that a press approves. The signer compares that action with the authenticated history that supplies its parents.
 If the history changes what the press means, the app shows the current judgment and says that it signed nothing.
