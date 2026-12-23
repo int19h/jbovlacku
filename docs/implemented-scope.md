@@ -626,6 +626,7 @@ The float profile supports admission, row preparation, propagation, decisions, a
 Its [current limits](#f64-profile-limits) describe synchronous calls and owned tasks.
 The pages name the profile of each supported result and its route rule. An unknown profile leaves scores unavailable.
 Site calculation metadata uses the digest of canonical JSON null for its absent overlay. An explicit empty overlay keeps its own digest.
+The server also gives the public ranking inputs of a word and the ranking base of a snapshot and view. The core can rank a word from these two objects and a private overlay. The browser does not use them yet.
 The personal view downloads the snapshot records, authenticates each envelope and body once at sync, and ranks words locally with the private overlay.
 It adds the current identity with allocation 1 only when its continuity group has no allocation or private root change.
 Zero allocations and removals also prevent that addition. It applies private blocks and public shuns as local blocks.

@@ -162,8 +162,21 @@ export interface ServiceOptions {
    * Lower response bounds, for tests of the cut states. A value above the
    * documented bound is ignored, so the contract never widens.
    */
-  limits?: { reviewers?: number; profileClaims?: number; recordBytes?: number };
+  limits?: Partial<
+    Record<
+      | "reviewers"
+      | "profileClaims"
+      | "recordBytes"
+      | "wordInputBytes"
+      | "rankingBaseBytes",
+      number
+    >
+  >;
 }
+/** Encoded bytes of the ranking inputs in one word response. */
+const WORD_INPUT_BYTES = 4 * 1024 * 1024;
+/** Encoded bytes of a ranking base. */
+const RANKING_BASE_BYTES = 16 * 1024 * 1024;
 /** Reviewer details listed per score when a word request asks for them. */
 const REVIEWER_LIMIT = 64;
 /** Concurrent profile claims listed in an identity response. */
@@ -1472,6 +1485,50 @@ export class DictionaryService {
       this.releaseRetiredSessions();
     }
   }
+  /** Computed at the first use. An entry goes away with its session. */
+  private rankingBases = new WeakMap<
+    EvaluationSession,
+    Promise<{ id: string; text: string | null }>
+  >();
+  /** The text is null when the base exceeds its byte limit. */
+  private rankingBase(session: EvaluationSession) {
+    let base = this.rankingBases.get(session);
+    if (!base) {
+      base = (async () => {
+        const text = await session.rankingBase();
+        const bytes = utf8(text);
+        return {
+          id: contentHash(bytes),
+          text:
+            bytes.byteLength >
+            this.bound("rankingBaseBytes", RANKING_BASE_BYTES)
+              ? null
+              : text,
+        };
+      })();
+      this.rankingBases.set(session, base);
+      base.catch(() => this.rankingBases.delete(session));
+    }
+    return base;
+  }
+  /** The public inputs of a local ranking of one word, or null above the byte limit. */
+  private async rankingInputs(
+    session: EvaluationSession,
+    snapshot: Snapshot,
+    word: string,
+  ) {
+    const { version, ...inputs } = await session.rankingInputs(word);
+    const value = {
+      version,
+      base: (await this.rankingBase(session)).id,
+      logical_inventory: snapshot.logical_inventory,
+      ...inputs,
+    };
+    return utf8(JSON.stringify(value)).byteLength >
+      this.bound("wordInputBytes", WORD_INPUT_BYTES)
+      ? null
+      : value;
+  }
   private evaluation(
     snapshot: Snapshot,
     view = this.options.selectedView ?? zeroView,
@@ -1985,7 +2042,7 @@ export class DictionaryService {
   }
   /** A configured bound, never above the documented one. */
   private bound(
-    name: "reviewers" | "profileClaims" | "recordBytes",
+    name: keyof NonNullable<ServiceOptions["limits"]>,
     documented: number,
   ): number {
     const configured = this.options.limits?.[name];
@@ -2775,20 +2832,30 @@ export class DictionaryService {
         );
       // The core materializes reviewer details only on request, bounded there.
       const withReviewers = reviewersFlag === "1";
-      try {
-        const key = snapshot.snapshot + "|" + view;
-        const session = this.sessions.get(key);
-        if (session) {
-          ranking = await this.useSession(key, () =>
-            session.rankWord(
+      const inputsFlag = url.searchParams.get("inputs");
+      if (inputsFlag !== null && inputsFlag !== "1")
+        throw new ApiError(
+          400,
+          "inputs",
+          "The inputs flag must be 1 when present.",
+        );
+      let rankingInputs: Awaited<ReturnType<typeof this.rankingInputs>> = null;
+      const key = snapshot.snapshot + "|" + view;
+      const session = this.sessions.get(key);
+      if (session)
+        // One use covers both calls, so the session cannot retire between them.
+        await this.useSession(key, async () => {
+          try {
+            ranking = await session.rankWord(
               id,
               withReviewers
                 ? this.bound("reviewers", REVIEWER_LIMIT)
                 : undefined,
-            ),
-          );
-        }
-      } catch {}
+            );
+          } catch {}
+          if (inputsFlag === "1")
+            rankingInputs = await this.rankingInputs(session, snapshot, id);
+        }).catch(() => {});
       const scores = ranking.scores as Record<string, unknown>[];
       const visibleTargets = new Set([
         ...definitions,
@@ -2822,7 +2889,35 @@ export class DictionaryService {
         unavailable_scores: (ranking.unavailable_scores as string[]).filter(
           (target) => visibleTargets.has(target),
         ),
+        ...(inputsFlag === "1" ? { ranking_inputs: rankingInputs } : {}),
       });
+    }
+    if (path === "/ranking-base") {
+      const snapshot = await this.interpretedSnapshot(
+        url.searchParams.get("snapshot"),
+      );
+      const view =
+        url.searchParams.get("view") ?? this.options.selectedView ?? zeroView;
+      this.identifier(view, "jve1:");
+      await this.requireView(snapshot, view);
+      const evaluation = await this.evaluation(snapshot, view);
+      const key = snapshot.snapshot + "|" + view;
+      const session = evaluation.available ? this.sessions.get(key) : undefined;
+      const base =
+        session &&
+        (await this.useSession(key, () => this.rankingBase(session)).catch(
+          () => undefined,
+        ));
+      if (!base?.text)
+        throw new ApiError(
+          503,
+          "resource_unavailable",
+          "The ranking base is unavailable for this snapshot and view.",
+        );
+      // The ID names the canonical bytes, so the response carries them as they are.
+      return jsonResponse(
+        `{"snapshot":${JSON.stringify(snapshot.snapshot)},"view":${JSON.stringify(view)},"id":"${base.id}","base":${base.text}}`,
+      );
     }
     if (path === "/records") {
       const snapshot = await this.snapshot(url.searchParams.get("snapshot"));
