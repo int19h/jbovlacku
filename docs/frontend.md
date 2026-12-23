@@ -1839,7 +1839,8 @@ Public reads need no account. Public event admission follows published quotas an
 | `GET /packages/LANGUAGE?snapshot=S&version=N`                     | Version 3 search package manifest and content hashes, including stored and virtual candidate rows.                                                                                                                   |
 | `POST /search`                                                    | Remote draft search. The JSON body carries the GET search fields and returns the same `SearchResponse`.                                                                                                              |
 | `GET /search?q=Q&language=L&view=V&snapshot=S&retired=1`          | Active publications and active virtual rows are ordinary hits. Retired virtuals follow `retired=1`. Each virtual preview carries the status derived from its base. Signed previews retain publication status. Other `retired` values return HTTP 400. |
-| `GET /words/WORD_ID?view=V&snapshot=S&reviewers=1&spelling=FORM`  | Stored and virtual candidate IDs with combined layers, rafsi claims, and attributed scores. Optional `spelling` resolves an unstored alias and must match `WORD_ID`. `reviewers=1` adds bounded details. Other `reviewers` values return HTTP 400. |
+| `GET /words/WORD_ID?view=V&snapshot=S&reviewers=1&inputs=1&spelling=FORM` | Stored and virtual candidate IDs with combined layers, rafsi claims, and attributed scores. Optional `spelling` resolves an unstored alias and must match `WORD_ID`. `reviewers=1` adds bounded details. Other `reviewers` values return HTTP 400. `inputs=1` adds `ranking_inputs`, the public inputs of a local ranking. Other `inputs` values return HTTP 400. |
+| `GET /ranking-base?snapshot=S&view=V` | The word-independent public inputs of a local ranking for one snapshot and view, with their ID. |
 | `GET /virtual-definitions/ID?base=E&conversion=C&rule=R&view=V&snapshot=S` | Resolve and compute an exact virtual target, its base status, and independent score. No stored event or body is returned for the virtual. |
 | `GET /identities/KEY?view=V&snapshot=S`                           | Effective profile claims, continuity state, and activity counts for one signing key.                                                                                                                                 |
 | `GET /identities/KEY/activity?view=V&snapshot=S&after=ID&limit=N` | Events signed by that key in event-ID order, with their interpretation and local receipt position.                                                                                                                   |
@@ -1960,6 +1961,66 @@ The response has a 16 MiB uncompressed limit. An exceeded response or evaluation
 It never returns a silently truncated certificate list. The client can also retrieve the underlying snapshot through ordinary inventory and event routes.
 These summaries come from the server's own snapshot. They do not prove network-wide completeness.
 
+### Ranking inputs
+
+A client can rank the publications of one word on the device with a private overlay. It needs two public objects from its home server.
+The ranking base holds the inputs that do not depend on a word. The word inputs hold those of one word.
+Every field comes from signed public records or from the server's public interpretation of them.
+Neither request takes an overlay or any other private choice.
+
+```text
+RankingBaseResponse = {snapshot: ID, view: event-ID, id: base-ID, base: RankingBase}
+RankingBase = {
+  version: 1, view: event-ID, available: boolean, reasons: [string],
+  policy: {
+    calculation: string, H: Ratio, alpha: Ratio, work: integer,
+    roots: [{identity: identity-ID, q: Ratio}], excluded: [identity-ID]
+  } | null,
+  key_actor: {old-identity-ID: identity-ID},
+  suspended: {identity-ID: [event-ID]},
+  trust: [RankingRule]
+}
+WordInputs = {
+  version: 1, base: base-ID, logical_inventory: ID,
+  publications: [{
+    id: event-ID, kind: "definition.publish" | "rafsi.publish",
+    language: string | null, assignment: rafsi-pair-ID | null,
+    eligible: string, content_available: boolean, status: string, effective: boolean
+  }],
+  judgments: {event-ID | rafsi-pair-ID: {identity-ID: "bless" | "curse" | "clear" | "conflicted"}},
+  trust: [RankingRule]
+}
+RankingRule = {
+  actor: identity-ID, subject: identity-ID,
+  scope: {kind: string, word: word-ID | "*", language: string}, values: ["clear" | "heed" | "shun"]
+}
+Ratio = {numerator: integer, denominator: integer}
+```
+
+The policy repeats the ranking fields of the selected view body. It is null when the server has no usable view policy.
+`key_actor` lists only the keys whose current identity differs from the key. A key that is not in the list is its own identity.
+`suspended` gives the causes for each suspended identity.
+The trust rules of the base have the word scope `*`. The trust rules of the word inputs name that word.
+Each rule has all its standing values. Rules are sorted by actor, subject, scope kind, scope word, and scope language.
+
+`publications` lists every known definition and rafsi publication of the word in ID order. It includes those that a ranking skips, because their judges also belong to the ranking context.
+`eligible` and `status` use the values of the evaluation. `effective` states whether the receipt interpretation is `effective`.
+`judgments` has an entry for each listed publication or rafsi assignment that has judgments.
+
+A base ID is `sha256:` plus the SHA-256 of the canonical JSON bytes of `base`. Two snapshots with the same public trust state have the same base ID.
+The `base` field of the word inputs names the ranking base of the same snapshot and view. A client must not combine word inputs with another base.
+`logical_inventory` has the same value as in the calculation of a word response.
+For the same snapshot, view, and overlay, a ranking from these two objects equals a ranking from the full evaluation.
+
+`ranking_inputs` is null when the server has no evaluation session for the snapshot and view, when the calculation fails, or when the object exceeds 4 MiB of JSON.
+Every other field of the word response is the same with and without `inputs=1`.
+Another `inputs` value returns HTTP 400 with code `inputs`.
+
+`GET /ranking-base` uses the current snapshot and the server's selected view when a parameter is absent.
+A malformed ID returns HTTP 400 with code `identifier`. An unusable view returns HTTP 404 or 422 with code `view_unavailable`, as for the word route.
+A snapshot that the server does not retain returns HTTP 410 with code `snapshot_expired`.
+HTTP 503 with code `resource_unavailable` means that the view cannot be evaluated, that no evaluation session exists, or that the base exceeds 16 MiB of JSON.
+
 ### Response objects and pagination
 
 The response objects below describe the two exact reference calculation profiles.
@@ -2068,7 +2129,8 @@ WordResponse = {
   virtuals: [VirtualReference], virtual_statuses: [VirtualStatus],
   assignments: [{id: rafsi-pair-ID, claims: [event-ID], status: pair-status}],
   scores: [Score], statuses: [PublicationStatus], layers: [[candidate-ID]],
-  unavailable_scores: [candidate-ID | rafsi-pair-ID]
+  unavailable_scores: [candidate-ID | rafsi-pair-ID],
+  ranking_inputs?: WordInputs | null
 }
 SearchResponse = {
   snapshot: ID, view: event-ID, query: string, language: string,
