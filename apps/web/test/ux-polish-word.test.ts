@@ -2441,6 +2441,9 @@ test("delayed judgment history cannot overwrite a newer arrow or Score details",
     await page.waitForTimeout(500);
     await expect(oppose).toHaveAttribute("aria-pressed", "true");
     await expect(endorse).toHaveAttribute("aria-pressed", "false");
+    await expect(
+      entry.getByRole("button", { name: "Clear my judgment" }),
+    ).toBeEnabled();
   } finally {
     history.release();
   }
@@ -2489,9 +2492,16 @@ test("delayed judgment history in newly opened Score details follows later own h
     await expect(page.getByRole("status")).toHaveText(
       "Your opposition is published.",
     );
-    await expect(
-      entry.getByRole("button", { name: "Clear my judgment" }),
-    ).toBeEnabled();
+    const clear = entry.getByRole("button", { name: "Clear my judgment" });
+    await expect(clear).toBeEnabled();
+    const oldResponse = page.waitForResponse((response) =>
+      response.url().includes("/api/v1/identity-heads/"),
+    );
+    history.release();
+    await oldResponse;
+    // Give the returned read time to derive and paint its register.
+    await page.waitForTimeout(500);
+    await expect(clear).toBeEnabled();
   } finally {
     history.release();
     await second.close();

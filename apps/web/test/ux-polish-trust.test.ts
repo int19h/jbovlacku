@@ -651,10 +651,14 @@ test("public trust Undo cannot sign twice while its first clear is pending", asy
     await route.continue();
   });
   try {
-    await undo.evaluate((node: HTMLButtonElement) => {
+    // The page itself refuses the second press, before the signer.
+    const refused = await undo.evaluate((node: HTMLButtonElement) => {
       node.click();
+      const { disabled } = node;
       node.dispatchEvent(new MouseEvent("click"));
+      return disabled;
     });
+    expect(refused).toBe(true);
     await expect.poll(() => cleared.size).toBe(1);
     // The saved clear already removed the row.
     await expect(undo).toHaveCount(0);
