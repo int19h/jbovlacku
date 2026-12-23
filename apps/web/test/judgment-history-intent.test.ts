@@ -1149,3 +1149,229 @@ test("the Trust page asks nothing about a key that the reader trusted on its ide
   await expect(undo(page)).toHaveCount(subjects.length);
   expect(asked).toEqual([]);
 });
+
+/** Holds one request that matches, or only its answer, until the release. */
+async function hold(
+  page: Page,
+  url: string,
+  { after = 0, answer = false } = {},
+) {
+  let release!: () => void;
+  let start!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const seen = new Promise<void>((resolve) => (start = resolve));
+  let count = 0;
+  await page.route(url, async (route) => {
+    if (count++ !== after) return route.fallback();
+    const response = answer ? await route.fetch() : undefined;
+    start();
+    await gate;
+    await (response ? route.fulfill({ response }) : route.continue()).catch(
+      () => {},
+    );
+  });
+  return { seen, release };
+}
+const uploads = "**/api/v1/events";
+/** Opens the preview of a claim, and returns its publish button. */
+async function previewClaim(page: Page, word: string, rafsi: string) {
+  await openInApp(page, `/claim/${word}`);
+  await page.getByLabel("Rafsi spelling").fill(rafsi);
+  await page.getByRole("button", { name: "Check claims and preview" }).click();
+  const publish = page.getByRole("button", {
+    name: "Sign and publish the claim",
+  });
+  await expect(publish).toBeVisible();
+  return publish;
+}
+
+test("a late delivery answer does not replace a newer judgment", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  // Other tests read the rafsi of cukta, so this claim is for another word.
+  await (await previewClaim(page, "dunda", "dud")).click();
+  await acceptFirstSignature(page);
+  await expect(status(page)).toContainText("Published the claim dud for dunda");
+  const pair = page
+    .getByRole("region", { name: "Rafsi claims" })
+    .locator("div.definition", { hasText: "dud for dunda" })
+    .first();
+  const arrow = (name: string) =>
+    pair.getByRole("button", { name, exact: true }).first();
+  await expect(arrow("Endorse")).toHaveAttribute("aria-pressed", "true");
+  const answer = await hold(page, uploads, { answer: true });
+  try {
+    await arrow("Oppose").click();
+    await answer.seen;
+    await (await previewClaim(page, "dunda", "dud")).click();
+    await expect(arrow("Endorse")).toHaveAttribute("aria-pressed", "true");
+  } finally {
+    answer.release();
+  }
+  await expect(status(page)).toHaveText("Your opposition is published.");
+  await expect(arrow("Endorse")).toBeEnabled();
+  await expect(arrow("Endorse")).toHaveAttribute("aria-pressed", "true");
+  await expect(arrow("Oppose")).toHaveAttribute("aria-pressed", "false");
+  await pair.locator("details.judgment-details > summary").click();
+  await pair.getByRole("button", { name: "Clear my judgment" }).click();
+  await expect(status(page)).toContainText("Your judgment is cleared.");
+  expect((await lastAction(page)).value).toBe("clear");
+  await expect(arrow("Endorse")).toHaveAttribute("aria-pressed", "false");
+});
+
+test("after a press, the arrows of that target wait for a history read that holds it", async ({
+  page,
+}) => {
+  const { cukta1, cukta2 } = fixture().definitions;
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  const arrow = endorse(block(page, cukta1));
+  const other = endorse(block(page, cukta2));
+  await expect(arrow).toHaveAttribute("aria-pressed", "false");
+  // The signer reads first. The next read starts at the commit.
+  const read = await hold(page, heads, { after: 1 });
+  try {
+    await arrow.click();
+    await acceptFirstSignature(page);
+    await expect(status(page)).toHaveText("Your endorsement is published.");
+    await read.seen;
+    await expect(arrow).toBeDisabled();
+    await arrow.click({ force: true });
+    await expect(other).toBeEnabled();
+    expect(await localActions(page)).toBe(1);
+  } finally {
+    read.release();
+  }
+  await expect(arrow).toHaveAttribute("aria-pressed", "true");
+  await arrow.click();
+  await expect(status(page)).toHaveText("Your judgment is cleared.");
+  expect(await lastAction(page)).toMatchObject({
+    target: cukta1,
+    value: "clear",
+  });
+});
+
+/** Trusts a person, then holds a public Ignore of them before its commit. */
+async function heldIgnore(page: Page, subject: string) {
+  await openInApp(page, "/about");
+  await expect(page).toHaveTitle(/About/);
+  await openInApp(page, personPath(subject));
+  await expect(page.getByText(/Trusted publicly for/)).toHaveCount(1);
+  const read = await hold(page, heads);
+  await publicTrust(page, subject, false, { mode: "Ignore", outcome: null });
+  await read.seen;
+  await openTrust(page);
+  await expect(
+    undo(trustSection(page, "People I trust").locator(".row")).first(),
+  ).toBeVisible();
+  return read;
+}
+
+test("an open Trust page follows an action that started on another page", async ({
+  page,
+}) => {
+  const subject = trustSubject();
+  await createIdentity(page);
+  await publicTrust(page, subject);
+  const read = await heldIgnore(page, subject);
+  read.release();
+  await expect(
+    undo(trustSection(page, "People I ignore").locator(".row")),
+  ).toHaveCount(1);
+  await expect(trustRow(page, subject)).toHaveCount(1);
+  await expect(trustSection(page, "People I trust")).toHaveText(
+    "Nobody yet. Open an identity page and choose Trust their judgments.",
+  );
+});
+
+for (const place of ["the view ID field", "a rule"] as const)
+  test(`a change of the Trust page keeps the focus in ${place}`, async ({
+    page,
+  }) => {
+    const [subject, other] = [trustSubject(), trustSubject()];
+    await createIdentity(page);
+    await publicTrust(page, other);
+    await publicTrust(page, subject, false);
+    const read = await heldIgnore(page, subject);
+    const explanation = page.locator("details", {
+      hasText: "How the two views work",
+    });
+    await explanation.locator("summary").click();
+    const field = page.getByLabel("Signed view event ID");
+    await field.fill("jve1:12");
+    const focused = place === "a rule" ? undo(trustRow(page, other)) : field;
+    await focused.focus();
+    read.release();
+    await expect(
+      undo(trustSection(page, "People I ignore").locator(".row")),
+    ).toHaveCount(1);
+    await expect(focused).toBeFocused();
+    await expect(field).toHaveValue("jve1:12");
+    await expect(explanation).toHaveAttribute("open", "");
+    for (const name of ["Trust", "People I trust", "People I ignore"])
+      await expect(
+        page.getByRole("heading", { name, exact: true }),
+      ).toHaveCount(1);
+  });
+
+test("the Trust page shows Undo and Make public while their uploads are open", async ({
+  page,
+}) => {
+  const [undone, shared] = [trustSubject(), trustSubject()];
+  await createIdentity(page);
+  await publicTrust(page, undone);
+  await openInApp(page, personPath(shared));
+  await page.getByRole("button", { name: "Trust their judgments" }).click();
+  await page
+    .getByRole("region", { name: /^Trust\b/ })
+    .getByRole("button", { name: "Trust", exact: true })
+    .click();
+  await expect(status(page)).toContainText("Saved as a private rule");
+  await openTrust(page);
+  await expect(trustRow(page, undone)).toHaveCount(1);
+  const clear = await hold(page, uploads);
+  try {
+    await undo(trustRow(page, undone)).click();
+    await clear.seen;
+    await expect(trustRow(page, undone)).toHaveCount(0);
+  } finally {
+    clear.release();
+  }
+  await expect(status(page)).toContainText("Signed a clear.");
+  const rule = await hold(page, uploads);
+  try {
+    await page.getByRole("button", { name: "Make public" }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Trust", exact: true })
+      .click();
+    await rule.seen;
+    await expect(undo(trustRow(page, shared))).toHaveCount(1);
+  } finally {
+    rule.release();
+  }
+  await expect(status(page)).toContainText("Signed. Others can build on it.");
+});
+
+test("a claim that ends after the reader opened another page leaves that page open", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  const publish = await previewClaim(page, "dunda", "dud");
+  const upload = await hold(page, uploads);
+  try {
+    await publish.click();
+    await acceptFirstSignature(page);
+    await upload.seen;
+    await openInApp(page, "/about");
+    await expect(page).toHaveTitle(/About/);
+  } finally {
+    upload.release();
+  }
+  await expect(status(page)).toHaveText(
+    "Published the claim dud for dunda with your endorsement.",
+  );
+  await expect(page).toHaveURL(/\/about$/);
+  await expect(page).toHaveTitle(/About/);
+});

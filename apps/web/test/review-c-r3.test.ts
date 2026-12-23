@@ -235,7 +235,7 @@ for (const mode of ["trust", "ignore"] as const)
             {
               store,
               session: { identity, preferences: defaultPreferences },
-              own: { trust: async () => null },
+              own: { trust: async () => null, subscribe: () => () => {} },
               personal: { loadedContinuity: null, subscribe: () => () => {} },
               announce: (value: string) => announced.push(value),
             },

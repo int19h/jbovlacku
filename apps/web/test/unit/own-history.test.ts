@@ -17,6 +17,9 @@ const {
   trustRowCurrent,
   trustRows,
   trustSubjects,
+  scopeKey,
+  undoTrust,
+  WORK_LIMIT,
 } = await import("../../src/data/history.ts");
 const { OwnState } = await import("../../src/app/context.ts");
 
@@ -164,6 +167,7 @@ function browser(reader: Author, saved: Envelope[] = []) {
       return frontier(own(), issuer);
     },
     rememberOwn: async (_issuer: string, events: Envelope[]) => {
+      writes++;
       for (const event of events) fetched.set(event.id, event);
     },
   };
@@ -273,10 +277,12 @@ test("trust rows group subjects by person and keep the signed subject", async ()
     [first, second, other].sort(),
   );
   assert.deepEqual(
-    [...trustSubjects(history, all)].sort(),
-    [first, second, other].sort(),
+    trustSubjects(history),
+    new Map([
+      [scopeKey(all), new Set([first, second, other])],
+      [scopeKey(rafsi), new Set([second])],
+    ]),
   );
-  assert.deepEqual([...trustSubjects(history, rafsi)], [second]);
 });
 
 test("a trust conflict row keeps the subject and the value of each head", async () => {
@@ -353,13 +359,13 @@ test("the Undo check accepts only the row that the page drew", async () => {
   const actors = new Map([first, second, other].map((key) => [key, key]));
   actors.set(second, first);
   const row = trustRows(drawn, actors).find((row) => row.person === first)!;
-  const subjects = trustSubjects(drawn, all);
+  const view = { actors, subjects: trustSubjects(drawn) };
   const after = async (change: (next: Author) => void) => {
     const next = author(26);
     next.trust(first);
     next.trust(other);
     change(next);
-    return trustRowCurrent(await saved(next), row, actors, subjects);
+    return trustRowCurrent(await saved(next), row, view);
   };
   assert.equal(await after(() => {}), true);
   assert.equal(await after((next) => next.trust(first, "shun")), false);
@@ -371,7 +377,7 @@ test("the Undo check accepts only the row that the page drew", async () => {
   );
   assert.equal(await after((next) => next.trust(other, "shun")), true);
   assert.equal(
-    trustRowCurrent({ ...drawn, complete: false }, row, actors, subjects),
+    trustRowCurrent({ ...drawn, complete: false }, row, view),
     false,
   );
 });
@@ -518,7 +524,9 @@ test("the asking trust view asks once for each subject without a saved answer", 
   );
   assert.deepEqual(
     asked.map((url) => decodeURIComponent(url.pathname.split("/").at(-1)!)),
-    [...trustSubjects(trust!.history)].filter((key) => key !== first),
+    [
+      ...new Set([...trust!.subjects.values()].flatMap((keys) => [...keys])),
+    ].filter((key) => key !== first),
   );
   for (const url of asked) {
     assert.equal(url.searchParams.get("snapshot"), snapshot);
@@ -605,4 +613,189 @@ test("an identity page joins two keys of one person and saves only what a rule n
   assert.deepEqual(people(await own.trust()), new Map([[first, second]]));
   assert.equal(local.writes(), 1);
   assert.equal(server.count("identities/"), 0);
+});
+
+/** An earlier key with `size` records before its transfer, and its successor. */
+function retiredKey(fill: number, size: number) {
+  const old = author(fill);
+  const current = author(fill + 1);
+  for (let i = 0; i < size; i++) old.judge(i % 2 ? "bless" : "clear");
+  const transfer = old.sign({
+    kind: "identity.transfer",
+    successor: current.identity,
+  });
+  current.sign({ kind: "identity.accept", transfer: transfer.id });
+  const server = home(current);
+  server.events.push(...old.events);
+  server.successors.set(old.identity, current.identity);
+  return { old, current, server };
+}
+
+test("the work limit counts the records of each key on its own", async () => {
+  const other = subject(31);
+  const { old, current, server } = retiredKey(40, WORK_LIMIT);
+  const add = () => {
+    const event = current.trust(other);
+    server.events.push(event);
+    return event;
+  };
+  for (let i = 1; i < WORK_LIMIT; i++) add();
+  const local = browser(current, [...old.events, ...current.events]);
+  const read = (offline: boolean, registers = true) =>
+    loadOwnHistory(local.store, current.identity, { offline, registers });
+  for (const offline of [false, true]) {
+    const history = await read(offline);
+    assert.equal(history.complete, true);
+    assert.equal(history.events.size, 2 * WORK_LIMIT + 1);
+    const judgment = deriveRegisters(history, target).judgments.get(target);
+    assert.equal(judgment?.known && judgment.value, "bless");
+  }
+  local.outbox.push(add());
+  for (const registers of [true, false])
+    await assert.rejects(
+      read(true, registers),
+      /exceeds the browser work limit of 4096 events/,
+    );
+});
+
+test("an earlier key over the work limit leaves a partial read of the current key", async () => {
+  const { old, current } = retiredKey(42, WORK_LIMIT + 1);
+  const local = browser(current, [...old.events, ...current.events]);
+  // The link is saved, as after a read before the last old record arrived.
+  local.meta.set(`own-continuity:${current.identity}`, [
+    [current.events[0].id, old.events.at(-1)!.id],
+  ]);
+  for (const offline of [false, true]) {
+    const history = await loadOwnHistory(local.store, current.identity, {
+      offline,
+      registers: true,
+    });
+    assert.equal(history.complete, false);
+    assert.deepEqual([...history.events.keys()], [current.events[0].id]);
+    assert.deepEqual(history.frontier, [current.events[0].id]);
+  }
+});
+
+test("a read keeps the records of an earlier key that it fetched before it ended", async (t) => {
+  const { old, current, server } = retiredKey(44, 399);
+  for (let i = 0; i < 5; i++)
+    server.events.push(current.judge(i % 2 ? "bless" : "clear"));
+  const local = browser(current, [...current.events]);
+  const read = (signal?: AbortSignal) => {
+    server.requests.length = 0;
+    return loadOwnHistory(local.store, current.identity, {
+      registers: true,
+      signal,
+    });
+  };
+  const stop = new AbortController();
+  const send = globalThis.fetch;
+  t.after(() => (globalThis.fetch = send));
+  let seen = 0;
+  globalThis.fetch = (async (...args: Parameters<typeof fetch>) => {
+    if (String(args[0]).includes("/events/") && ++seen === 200)
+      stop.abort(new DOMException("The deadline passed.", "TimeoutError"));
+    return send(...args);
+  }) as typeof fetch;
+  await assert.rejects(read(stop.signal));
+  globalThis.fetch = send;
+  assert.equal(server.count("events/"), 200);
+  // Saved records of an earlier key prove no link to it.
+  assert.equal(local.meta.size, 0);
+  const saved = await loadOwnHistory(local.store, current.identity, {
+    offline: true,
+    registers: true,
+  });
+  assert.equal(saved.complete, false);
+  assert.equal(saved.events.size, current.events.length);
+
+  const second = await read();
+  assert.equal(second.complete, true);
+  assert.equal(second.events.size, old.events.length + current.events.length);
+  assert(server.count("events/") <= 205, `${server.count("events/")} requests`);
+  const writes = local.writes();
+  assert.equal((await read()).complete, true);
+  assert(server.count("events/") <= 1);
+  assert.equal(local.writes(), writes);
+});
+
+/** Counts how often the check of a row reads a record of the history. */
+class CountingMap extends Map<string, Envelope> {
+  reads = 0;
+  get(id: string) {
+    this.reads++;
+    return super.get(id);
+  }
+  *values() {
+    for (const value of super.values()) {
+      this.reads++;
+      yield value;
+    }
+    return undefined;
+  }
+}
+const manySubjects = (length: number) =>
+  Array.from({ length }, (_, index) => {
+    const seed = new Uint8Array(32);
+    new DataView(seed.buffer).setUint32(0, index + 1);
+    return core.identityFromSeed(seed);
+  });
+
+test("the rows of one scope share one set of known subjects", async () => {
+  for (const size of [256, 1024]) {
+    const reader = author(46);
+    for (const key of manySubjects(size)) reader.trust(key);
+    const { own } = ownState(reader, browser(reader, reader.events));
+    home(reader);
+    const view = (await own.trust())!;
+    assert.equal(view.rows.length, size);
+    const sets = new Set(
+      view.rows.map((row) => view.subjects.get(scopeKey(row.scope))!),
+    );
+    const members = [...sets].reduce((sum, set) => sum + set.size, 0);
+    assert.equal(members, size);
+  }
+});
+
+test("one Undo press checks its row once, in proportion to the history", async () => {
+  const reader = author(47);
+  const [first, second, ...others] = manySubjects(1024);
+  reader.judge("bless");
+  for (const value of ["shun", "heed"])
+    for (const key of others) reader.trust(key, value);
+  const base = reader.events.at(-1)!;
+  // Two keys of one person, on two branches.
+  const older = [first, second].map((key) =>
+    reader.trust(key, "shun", all, [base.id]),
+  );
+  reader.trust(first, "heed", all, [older[0].id]);
+  reader.trust(second, "heed", all, [older[1].id]);
+  const history = await saved(reader);
+  const view = {
+    actors: new Map([[second, first]]),
+    subjects: trustSubjects(history),
+  };
+  const row = trustRows(history, view.actors).find(
+    ({ person }) => person === first,
+  )!;
+  assert.equal(row.heads.length, 2);
+  const items = undoTrust(row, view);
+  assert.deepEqual(
+    items.map((item) => item.action.subject).sort(),
+    [first, second].sort(),
+  );
+  const checks = items.flatMap((item) => item.checkHistory ?? []);
+  assert.equal(checks.length, 1);
+  const events = new CountingMap(history.events);
+  events.reads = 0;
+  checks[0]({ ...history, events });
+  assert(events.reads >= history.events.size);
+  assert(
+    events.reads <= 5 * history.events.size,
+    `${events.reads} reads of ${history.events.size} records`,
+  );
+  assert.throws(
+    () => checks[0]({ ...history, complete: false }),
+    /Nothing was signed/,
+  );
 });
