@@ -425,10 +425,7 @@ class Ledger {
 
 /** The text of a drawing without its times. A page does not count down. */
 const timeless = (text: string) =>
-  text.replace(
-    /(Next (?:save attempt|receipt check|envelope check|try)) [^.]*\./g,
-    "$1.",
-  );
+  text.replace(/(Next (?:save attempt|receipt check|try)) [^.]*\./g, "$1.");
 const shape = (drawing: Drawing) => ({
   count: drawing.count,
   records: drawing.records.map(({ row, pairs }) => ({

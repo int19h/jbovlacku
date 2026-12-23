@@ -715,7 +715,7 @@ for (const open of [false, true])
     finish(w, "offline envelope", 0);
   });
 
-test("a receipt deadline also holds the following automatic envelope read", async (t) => {
+test("a receipt deadline does not hold the envelope read of its attempt", async (t) => {
   const w = rig(t);
   const row = rowFor(variants[1], ["a"], "g", 0, { a: VERIFYING });
   world(w, [row], {
@@ -731,8 +731,8 @@ test("a receipt deadline also holds the following automatic envelope read", asyn
     },
   });
   await w.engine.tick();
-  await w.run(121000);
-  finish(w, "delayed envelope", 0);
+  assert.deepEqual(w.log(), ["0:receipt", "0:envelope"]);
+  finish(w, "envelope", 0);
 });
 
 for (const field of ["view", "body_hash", "envelope_hash"] as const)

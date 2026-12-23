@@ -296,7 +296,7 @@ type Facts = {
   stopped: Set<string>;
   /** Members of running signing actions. */
   signing: Set<string>;
-  /** The lookups that ended since the last POST of a pair. */
+  /** Pairs with a lookup in the attempt that runs. */
   asked: Set<string>;
 };
 type Tab = {
@@ -486,7 +486,9 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
     const explicit = action?.allowed.has(key) === true;
     if (unsaved.has(key)) broken("while its outcome is not saved");
     if (accepted.has(key)) broken("after an acceptance arrived");
-    if (!explicit && (deadlines.get(key) ?? 0) > Date.now())
+    // A deadline binds the start of an attempt, and not its later requests.
+    const starts = kind === "receipt" || (kind === "post" && !asked.has(key));
+    if (starts && !explicit && (deadlines.get(key) ?? 0) > Date.now())
       broken("before the server's Retry-After deadline");
     if (!explicit && signing.has(id)) broken("during its signing action");
     if (explicit) {
@@ -689,9 +691,6 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
           key,
           Math.max(facts.deadlines.get(key) ?? 0, deadline),
         );
-        // A deadline postpones the next request of an attempt. A POST answer
-        // can ask for another POST.
-        facts.asked.add(key);
       }
       void observe(request, answer.clone(), facts).catch(() => {});
       return answer;
@@ -854,7 +853,7 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
     id: string,
     before: OutboxItem,
     next: OutboxItem,
-    { unsaved }: Facts,
+    { unsaved, asked }: Facts,
   ) {
     const changed = changedPeers(before, next);
     const marked = changed.filter(([peer, after]) =>
@@ -870,6 +869,9 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
       marked.some(([peer]) => control.failMark(id, peer)) ||
       outcomes.some(([peer, after]) => control.failOutcome(id, peer, after));
     writes.push({ id, next, failed });
+    // An outcome ends an attempt, and so does a mark that fails.
+    for (const [peer] of failed ? [...outcomes, ...marked] : outcomes)
+      asked.delete(pair(id, peer));
     if (failed) {
       for (const [peer, after] of outcomes) unsaved.set(pair(id, peer), after);
       throw quota();

@@ -37,7 +37,7 @@ export type Outcome =
 /** A phase of an attempt, or a turn of a user's action that is still to come. */
 export type Work = "lookup" | "mark" | "send" | "turn";
 /** The next request for a recipient. */
-export type NextRequest = "receipt" | "envelope" | "send";
+export type NextRequest = "receipt" | "send";
 /** What keeps an automatic attempt away, apart from the work of this tab. */
 export type Obstacle =
   | { kind: "save"; at: number }
@@ -170,7 +170,6 @@ const WORK_TEXT: Record<Work, string> = {
 const NEXT_TEXT = {
   save: "Next save attempt",
   receipt: "Next receipt check",
-  envelope: "Next envelope check",
   send: "Next try",
 };
 const STOPPED = "Automatic delivery is stopped.";

@@ -354,13 +354,9 @@ type PendingWrite = {
 
 /** What one delivery attempt for one recipient produced. */
 type AttemptResult =
-  | { kind: "outcome"; outcome: PeerDelivery; next?: DeferredRequest }
+  | { kind: "outcome"; outcome: PeerDelivery }
   | { kind: "none" }
   | { kind: "mark-failed"; error: unknown; deadline: number | null };
-type DeferredRequest =
-  | { kind: "envelope"; receipt: Receipt }
-  | { kind: "send" };
-type Continuation = { seen: PeerDelivery; request: DeferredRequest };
 /** What a running attempt does now. */
 type AttemptPhase = Exclude<Work, "turn">;
 /** One action of the user, or one record in an automatic pass. */
@@ -447,8 +443,6 @@ export class DeliveryEngine {
   /** Local read or send-mark backoff can clear on Resume. Server waits cannot. */
   private peerWaits = new PairMap<number>(() => this.touch());
   private serverWaits = new PairMap<number>(() => this.touch());
-  /** Evidence for the next request, bound to the saved recipient version. */
-  private continuations = new Map<string, Map<string, Continuation>>();
   /** Records whose last failure came from a recipient, not from the record. */
   private recipientFailed = new Set<string>();
   private pendingRevision = 0;
@@ -623,7 +617,6 @@ export class DeliveryEngine {
       ...this.recordRetryAt.keys(),
       ...this.peerWaits.ids(),
       ...this.serverWaits.ids(),
-      ...this.continuations.keys(),
       ...this.pendingWrites.ids(),
     ])) {
       if (!present.has(id)) this.dropFacts(id);
@@ -643,7 +636,6 @@ export class DeliveryEngine {
     this.recordRetryAt.delete(id);
     this.peerWaits.delete(id);
     this.serverWaits.delete(id);
-    this.continuations.delete(id);
   }
   private dropFacts(id: string) {
     this.dropWaits(id);
@@ -1207,9 +1199,7 @@ export class DeliveryEngine {
         this.peerWaits.has(id, peerId) ||
         this.serverWaits.has(id, peerId),
       next: {
-        kind:
-          this.continuation(id, peerId, peer)?.kind ??
-          (this.looksUpFirst(peer) ? "receipt" : "send"),
+        kind: this.looksUpFirst(peer) ? "receipt" : "send",
         at: wait,
       },
       // The end of a hold is a time too. The page then shows the next
@@ -1230,27 +1220,6 @@ export class DeliveryEngine {
       if (peer.state !== "accepted")
         due = Math.min(due, this.step(item, peerId, earlier).due);
     return due;
-  }
-  private continuation(id: string, peerId: string, peer: PeerDelivery) {
-    const saved = this.continuations.get(id)?.get(peerId);
-    return saved && unchangedSince(peer, saved.seen)
-      ? saved.request
-      : undefined;
-  }
-  private rememberRequest(
-    id: string,
-    peerId: string,
-    seen: PeerDelivery,
-    request?: DeferredRequest,
-  ) {
-    let requests = this.continuations.get(id);
-    if (!request) {
-      requests?.delete(peerId);
-      if (!requests?.size) this.continuations.delete(id);
-      return;
-    }
-    if (!requests) this.continuations.set(id, (requests = new Map()));
-    requests.set(peerId, { seen, request });
   }
   private networkWait(id: string, peerId: string) {
     return Math.max(
@@ -1484,9 +1453,7 @@ export class DeliveryEngine {
         if (!eligible(current)) continue;
       }
       const row = current;
-      const groupHeld = () =>
-        this.holdUntil(this.earlier(row), peerId) > Date.now();
-      if (groupHeld()) continue;
+      if (this.holdUntil(this.earlier(row), peerId) > Date.now()) continue;
       const peer = row.peers[peerId];
       served.add(peerId);
       visited.add(peerId);
@@ -1505,7 +1472,6 @@ export class DeliveryEngine {
           started,
           attemptId,
           explicit,
-          groupHeld,
           phase,
         );
         if (result.kind === "mark-failed") {
@@ -1530,7 +1496,7 @@ export class DeliveryEngine {
           }
           storageFailure ??= { error: result.error };
         } else if (result.kind === "outcome") {
-          const { outcome, next } = result;
+          const { outcome } = result;
           const failure = await this.saveOutcome(
             id,
             peerId,
@@ -1538,7 +1504,6 @@ export class DeliveryEngine {
             outcome,
             attemptId,
             () => {
-              this.rememberRequest(id, peerId, outcome, next);
               // The outcome holds the time of both waits. A server deadline
               // that is still ahead also binds a later outcome.
               this.peerWaits.delete(id, peerId);
@@ -1731,16 +1696,15 @@ export class DeliveryEngine {
     started: number,
     attemptId: string,
     explicit: boolean,
-    groupHeld: () => boolean,
     phase: (phase: AttemptPhase) => void,
   ): Promise<AttemptResult> {
-    const done = (outcome: PeerDelivery, next?: DeferredRequest) => {
+    const done = (outcome: PeerDelivery) => {
       if (outcome.nextAttempt != null)
         outcome.nextAttempt = Math.max(
           outcome.nextAttempt,
           this.networkWait(item.id, peerId),
         );
-      return { kind: "outcome" as const, outcome, next };
+      return { kind: "outcome" as const, outcome };
     };
     const target = savedPeer(item, peerId);
     if (!target)
@@ -1797,16 +1761,8 @@ export class DeliveryEngine {
       });
     const classify = async (receipt: Receipt) => {
       let envelopeError: unknown;
-      let postponed = false;
       const classified = await classifyReceipt(item, receipt, async (id) => {
         try {
-          if (
-            (!explicit && this.networkWait(item.id, peerId) > Date.now()) ||
-            groupHeld()
-          ) {
-            postponed = true;
-            throw new Error("Delivery waits before reading the envelope.");
-          }
           return await objectBytes(
             `/events/${encodeURIComponent(id)}`,
             20480,
@@ -1817,7 +1773,7 @@ export class DeliveryEngine {
           throw error;
         }
       });
-      return { classified, envelopeError, postponed };
+      return { classified, envelopeError };
     };
     // The outcome of a completed receipt classification. Only this
     // classification decides whether verification stays open.
@@ -1850,19 +1806,16 @@ export class DeliveryEngine {
     // What the lookup learned when it permits the repair POST. If no send
     // mark can be saved, this evidence is saved instead, so it is not lost.
     let evidence: PeerDelivery | undefined;
-    const next = this.continuation(item.id, peerId, peer);
-    const defer = (outcome: PeerDelivery, next: DeferredRequest) =>
-      done({ ...outcome, nextAttempt: Date.now() }, next);
     // Lookup phase. After an unknown or refused outcome, an open
     // verification, or a send mark, ask whether the record arrived before
     // sending again. While the browser reports offline, a queued record is
     // looked up first too, so that a failed lookup shows that the POST was
     // never sent. No peer is rewritten first.
-    if (next?.kind !== "send" && (next || this.looksUpFirst(peer))) {
+    if (this.looksUpFirst(peer)) {
       phase("lookup");
-      let receipt = next?.receipt;
+      let receipt: Receipt | undefined;
       try {
-        receipt ??= await getReceipt(item.id, request);
+        receipt = await getReceipt(item.id, request);
       } catch (error) {
         // Offline, a network failure before the POST adds no evidence. The
         // saved outcome stays. Headers can still extend its deadline.
@@ -1889,22 +1842,10 @@ export class DeliveryEngine {
             error instanceof RequestError ? later : "unknown",
             false,
           );
-        // A 404 permits the repair, but a Retry-After with it still holds
-        // automatic requests. A manual action may override it.
-        if (!explicit && this.networkWait(item.id, peerId) > Date.now()) {
-          const outcome = failedBefore(error, later, false).outcome;
-          return defer(outcome, { kind: "send" });
-        }
       }
       if (receipt) {
         // Envelope phase.
-        const { classified, envelopeError, postponed } =
-          await classify(receipt);
-        if (postponed)
-          return defer(settled(receipt, classified), {
-            kind: "envelope",
-            receipt,
-          });
+        const { classified, envelopeError } = await classify(receipt);
         if (classified.state === "accepted" || classified.state === "refused")
           return done(settled(receipt, classified));
         if (classified.verifyReceipt) {
@@ -1936,10 +1877,6 @@ export class DeliveryEngine {
         // an unusable receipt without an open check, permits the identical
         // retry below.
         evidence = settled(receipt, classified);
-        if (!explicit && this.networkWait(item.id, peerId) > Date.now())
-          return classified.proves || neverSent
-            ? defer(evidence, { kind: "send" })
-            : done(evidence);
       }
     }
     // Store that delivery is uncertain before the POST starts. If the page
@@ -2016,14 +1953,14 @@ export class DeliveryEngine {
       } catch (error) {
         // A failed mark grants no send, but the receipt's evidence stays.
         return evidence
-          ? done(evidence, { kind: "send" })
+          ? done(evidence)
           : { kind: "mark-failed", error, deadline };
       }
       // The mark, the send phase and the start of the request are one block
       // without an await. Readers see all three together, and the request
       // starts before Stop can report success.
       this.learnOrForget(item.id, marked);
-      if (blocked && evidence) return done(evidence, { kind: "send" });
+      if (blocked && evidence) return done(evidence);
       if (!maySend) {
         this.activePeers.delete(item.id, peerId);
         return { kind: "none" };
@@ -2066,16 +2003,8 @@ export class DeliveryEngine {
           attempt: attemptId,
         });
       }
-      const { classified, postponed } = await classify(receipt);
-      const outcome = settled(receipt, classified);
-      if (postponed) return defer(outcome, { kind: "envelope", receipt });
-      if (
-        classified.state === "missing-body" &&
-        !explicit &&
-        this.networkWait(item.id, peerId) > Date.now()
-      )
-        return defer(outcome, { kind: "send" });
-      return done(outcome);
+      const { classified } = await classify(receipt);
+      return done(settled(receipt, classified));
     } finally {
       dispatched();
     }

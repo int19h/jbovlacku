@@ -1236,80 +1236,55 @@ for (const action of ["Try now", "Resume"] as const)
         );
   });
 
-for (const input of [
-  "missing body",
-  "absent receipt",
-  "receipt variant",
-  "POST variant",
-  "POST missing body",
-] as const)
-  test(`a repeated deadline leaves time for the postponed request after ${input}`, async (t) => {
+for (const [input, requests] of Object.entries({
+  "a 404 lookup": ["0:receipt", "0:post"],
+  "a lookup that finds no body": ["0:receipt", "0:post"],
+  "a lookup that names another signature": ["0:receipt", "0:envelope"],
+  "a POST that names another signature": ["0:post", "0:envelope"],
+}))
+  test(`a deadline does not interrupt its own attempt: ${input}`, async (t) => {
     const f = harness(t);
-    const firstIsPost = input.startsWith("POST");
-    if (!firstIsPost) {
-      Object.assign(f.item.peers.self, {
-        state: "unknown",
-        attempts: 1,
-        attempt: "older",
-        nextAttempt: Date.now(),
-      });
-    }
-    const variant = input.endsWith("variant");
+    if (input.includes("lookup"))
+      Object.assign(f.item.peers.self, SENT, { nextAttempt: Date.now() });
+    const variant = input.endsWith("signature");
     f.control.respond = (r) => {
       if (r.kind === "envelope") return new Response(variantBytes);
-      if ((!firstIsPost && r.kind === "receipt") || f.requests.length === 1) {
-        if (input === "absent receipt") return json(404, {}, "10");
-        return json(
-          200,
-          receiptFor(
-            f.item,
-            variant
-              ? { envelope_hash: variantHash }
-              : { body_status: "missing", body_hash: null },
-          ),
-          "10",
-        );
-      }
-      return Response.json(receiptFor(f.item), { status: 201 });
+      if (f.requests.length > 1)
+        return Response.json(receiptFor(f.item), { status: 201 });
+      return input === "a 404 lookup"
+        ? json(404, {}, "10")
+        : json(
+            200,
+            receiptFor(
+              f.item,
+              variant
+                ? { envelope_hash: variantHash }
+                : { body_status: "missing", body_hash: null },
+            ),
+            "10",
+          );
     };
     await f.engine.tick();
-    const first = firstIsPost ? "post" : "receipt";
-    assert.deepEqual(f.log(), [`0:${first}`]);
-    await f.run(9_000);
-    assert.deepEqual(f.log(), [`0:${first}`]);
-    await f.run(1_000);
-    assert.deepEqual(f.log(), [
-      `0:${first}`,
-      `10000:${variant ? "envelope" : "post"}`,
-    ]);
+    assert.deepEqual(f.log(), requests);
     assert.equal(f.peer().state, "accepted");
   });
 
-test("a superseding send mark invalidates a postponed repair", async (t) => {
+test("a deadline from a lookup binds the next automatic attempt", async (t) => {
   const f = harness(t);
-  Object.assign(f.item.peers.self, {
-    state: "unknown",
-    attempts: 1,
-    nextAttempt: Date.now(),
-  });
-  f.control.respond = () => json(404, {}, "10");
+  Object.assign(f.item.peers.self, SENT, { nextAttempt: Date.now() });
+  f.control.respond = (r) =>
+    f.requests.length > 2
+      ? Response.json(receiptFor(f.item))
+      : r.kind === "receipt"
+        ? json(404, {}, "60")
+        : json(503, {});
   await f.engine.tick();
-  await f.store.mergeOutbox(f.item.id, (row) => ({
-    ...row,
-    peers: {
-      self: {
-        ...row.peers.self,
-        sendAttempt: "newer",
-        sendStarted: Date.now(),
-      },
-    },
-  }));
-  f.control.respond = () => Response.json(receiptFor(f.item));
-  await f.run(31_000);
-  assert.deepEqual(
-    f.requests.map((r) => r.kind),
-    ["receipt", "receipt"],
-  );
+  assert.deepEqual(f.log(), ["0:receipt", "0:post"]);
+  assert.equal(f.peer().nextAttempt, 70_000);
+  await f.run(59_000);
+  assert.equal(f.requests.length, 2);
+  await f.run(1_000);
+  assert.deepEqual(f.log().slice(2), ["60000:receipt"]);
   assert.equal(f.peer().state, "accepted");
 });
 
@@ -1327,64 +1302,6 @@ test("offline Resume clears local send-mark backoff", async (t) => {
   nav.onLine = true;
   f.control.respond = () => Response.json(receiptFor(f.item));
   await f.engine.tick();
-  assert.equal(f.peer().state, "accepted");
-});
-
-test("a receipt and its envelope can postpone two different requests", async (t) => {
-  const f = harness(t);
-  Object.assign(f.item.peers.self, {
-    state: "unknown",
-    nextAttempt: Date.now(),
-  });
-  f.control.respond = (request) => {
-    if (request.kind === "receipt")
-      return json(
-        200,
-        receiptFor(f.item, {
-          envelope_hash: variantHash,
-          body_status: "missing",
-          body_hash: null,
-        }),
-        "10",
-      );
-    if (request.kind === "envelope")
-      return new Response(variantBytes, { headers: { "Retry-After": "10" } });
-    return Response.json(receiptFor(f.item), { status: 201 });
-  };
-  await f.engine.tick();
-  assert.deepEqual(f.log(), ["0:receipt"]);
-  await f.run(10_000);
-  assert.deepEqual(f.log(), ["0:receipt", "10000:envelope"]);
-  await f.run(9_000);
-  assert.equal(f.requests.length, 2);
-  await f.run(1_000);
-  assert.deepEqual(f.log(), ["0:receipt", "10000:envelope", "20000:post"]);
-  assert.equal(f.peer().state, "accepted");
-});
-
-test("a postponed repair waits for its local commit and a new mark", async (t) => {
-  const f = harness(t);
-  Object.assign(f.item.peers.self, {
-    state: "unknown",
-    nextAttempt: Date.now(),
-  });
-  f.control.respond = (request) =>
-    request.kind === "receipt"
-      ? json(404, {}, "10")
-      : Response.json(receiptFor(f.item), { status: 201 });
-  let failSave = true;
-  f.control.failWrite = (_, next) => {
-    const fail = failSave && !next.peers.self.sendAttempt;
-    if (fail) failSave = false;
-    return fail;
-  };
-  await f.engine.tick();
-  assert.equal(f.saving(f.item.id), true);
-  await f.run(9_000);
-  assert.equal(f.saving(f.item.id), false);
-  assert.deepEqual(f.log(), ["0:receipt"]);
-  await f.run(1_000);
-  assert.deepEqual(f.log(), ["0:receipt", "10000:post"]);
   assert.equal(f.peer().state, "accepted");
 });
 
