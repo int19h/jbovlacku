@@ -215,6 +215,7 @@ Before lifecycle signatures, peer history scans include accepted records that st
 The browser pins each scan to the peer's accepted snapshot and authenticates its signed lifecycle evidence.
 These raw history reads start no evaluation. Final handover, compromise, and recovery scans also load accepted own history.
 Ordinary own-history loads on word, person, and trust pages use the last completed snapshot.
+When that load fails, these pages show the choices from the history saved in this browser and mark an absent choice as unknown.
 If an accepted snapshot expires, the browser starts the scan again, with at most three attempts under the original limits.
 Repeated expiry leaves the peer scan incomplete and blocks the signature.
 Only a successful scan restores discarded server records. Lifecycle commits compare its stored heads and reject discarded predecessors or later head changes.
