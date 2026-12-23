@@ -1279,7 +1279,7 @@ test("private rule labels use the loaded calculation continuity across a newer a
           identity: transfer.successor.identity,
           preferences: { viewMode: "personal" },
         },
-        own: { registers: async () => null },
+        own: { trust: async () => null },
       };
       const render = async () => {
         main.replaceChildren();

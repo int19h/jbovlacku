@@ -87,12 +87,12 @@ async function unlock(page: Page) {
   await page.getByRole("button", { name: "Unlock", exact: true }).click();
 }
 
-async function endorseCukta(page: Page, target: string) {
+async function endorseCukta(page: Page, target: string, first = true) {
   await openWord(page, "cukta");
   const button = endorse(block(page, target));
   await expect(button).toHaveAttribute("aria-pressed", "false");
   await button.click();
-  await acceptFirstSignature(page);
+  if (first) await acceptFirstSignature(page);
   await expect(status(page)).toHaveText("Your endorsement is published.");
 }
 
@@ -321,9 +321,9 @@ test("a first judgment signs from saved history when the history read fails", as
   await expect(arrow).not.toHaveAttribute("aria-pressed");
   const count = await localActions(page);
   await arrow.click();
-  await expect(page.locator("main .notice").first()).toContainText(
-    "Endorsing cukta will continue",
-  );
+  await expect(
+    page.getByRole("dialog", { name: "Unlock your key" }),
+  ).toContainText("Endorsing cukta needs your signature.");
   await unlock(page);
   await expect(status(page)).toHaveText(savedHere);
   await expect(arrow).toHaveAttribute("aria-pressed", "true");
@@ -860,8 +860,9 @@ test("a published rafsi claim shows its endorsement when later history reads fai
   page,
 }) => {
   await createIdentity(page);
-  await openInApp(page, "/claim/cukta");
-  await page.getByLabel("Rafsi spelling").fill("cuk");
+  // Other tests read the rafsi of cukta, so this claim is for another word.
+  await openInApp(page, "/claim/dunda");
+  await page.getByLabel("Rafsi spelling").fill("dud");
   await page.getByRole("button", { name: "Check claims and preview" }).click();
   const publish = page.getByRole("button", {
     name: "Sign and publish the claim",
@@ -875,12 +876,12 @@ test("a published rafsi claim shows its endorsement when later history reads fai
   await publish.click();
   await acceptFirstSignature(page);
   await expect(status(page)).toHaveText(
-    "Published the claim cuk for cukta with your endorsement.",
+    "Published the claim dud for dunda with your endorsement.",
   );
   await expect(
     page
       .getByRole("region", { name: "Rafsi claims" })
-      .locator("div.definition", { hasText: "cuk for cukta" })
+      .locator("div.definition", { hasText: "dud for dunda" })
       .getByRole("button", { name: "Endorse" }),
   ).toHaveAttribute("aria-pressed", "true");
   expect(reads).toBeGreaterThan(1);
@@ -1024,7 +1025,7 @@ test("the number of trusted people adds no request to an identity page and one t
   const snapshot = async () =>
     (await (await page.request.get("/api/v1/manifest")).json()).snapshot;
   const before = await snapshot();
-  await endorseCukta(page, fixture().definitions.cukta1);
+  await endorseCukta(page, fixture().definitions.cukta1, false);
   await expect.poll(snapshot).not.toBe(before);
   await openList();
   expect(pinned()).toEqual([]);

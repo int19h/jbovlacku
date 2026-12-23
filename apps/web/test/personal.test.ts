@@ -221,13 +221,17 @@ test("the personal view adds the signing identity as a root so its own endorseme
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const original = LocalStore.prototype.list;
-    const state = { hold: false, waiting: false, release: () => {} };
+    const state = { waiting: false, release: () => {} };
     const held = new Promise<void>((resolve) => {
       state.release = resolve;
     });
     (window as any).ownRefreshGate = state;
     LocalStore.prototype.list = async function (name: string) {
-      if (name === "ownhistory" && state.hold) {
+      // The first history read after the browser saves the new record.
+      if (
+        name === "ownhistory" &&
+        (await original.call(this, "outbox")).length
+      ) {
         state.waiting = true;
         await held;
       }
@@ -241,9 +245,6 @@ test("the personal view adds the signing identity as a root so its own endorseme
   await page.route("**/api/v1/events", async (route) => {
     const response = await route.fetch();
     const receipt = await response.json();
-    await page.evaluate(() => {
-      (window as any).ownRefreshGate.hold = true;
-    });
     await route.fulfill({
       response,
       json: {
@@ -271,7 +272,11 @@ test("the personal view adds the signing identity as a root so its own endorseme
     await expect
       .poll(() => page.evaluate(() => (window as any).ownRefreshGate.waiting))
       .toBe(true);
+    const reloaded = page.waitForResponse((response) =>
+      response.url().includes("/api/v1/identity-heads/"),
+    );
     await page.evaluate(() => (window as any).ownRefreshGate.release());
+    await reloaded;
     await expect(
       third.getByRole("button", { name: "Endorse" }),
     ).toHaveAttribute("aria-pressed", "true");
