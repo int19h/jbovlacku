@@ -443,8 +443,6 @@ export class DeliveryEngine {
   /** Local read or send-mark backoff can clear on Resume. Server waits cannot. */
   private peerWaits = new PairMap<number>(() => this.touch());
   private serverWaits = new PairMap<number>(() => this.touch());
-  /** Records whose last failure came from a recipient, not from the record. */
-  private recipientFailed = new Set<string>();
   private pendingRevision = 0;
   private readRevision = new WeakMap<PeerDelivery, number>();
   private pendingWrites = new PairMap<PendingWrite>(() => this.touch());
@@ -925,7 +923,8 @@ export class DeliveryEngine {
     const row = await this.store
       .get<OutboxItem>("outbox", id)
       .catch((error) => {
-        this.waitRecord(id);
+        this.recordRetryAt.set(id, Date.now() + BASE_DELAY);
+        this.touch();
         throw error;
       });
     if (this.recordRetryAt.delete(id)) this.touch();
@@ -1378,12 +1377,6 @@ export class DeliveryEngine {
       served,
       recipients,
     )
-      .catch((error) => {
-        // A recipient failure already has its own wait or pending write.
-        // Only a failure outside the recipient loop delays the record.
-        if (!this.recipientFailed.delete(id)) this.waitRecord(id);
-        throw error;
-      })
       // The end of the command or of the pass sends the news.
       .finally(() => this.inFlight.delete(id));
     this.inFlight.set(id, { served, result });
@@ -1524,10 +1517,8 @@ export class DeliveryEngine {
         this.activePeers.delete(id, peerId);
       }
     }
-    if (storageFailure) {
-      this.recipientFailed.add(id);
-      throw storageFailure.error;
-    }
+    // Each of these failures already has its own wait or pending write.
+    if (storageFailure) throw storageFailure.error;
   }
   private waitPeer(
     id: string,
@@ -1537,10 +1528,6 @@ export class DeliveryEngine {
     const next = Math.max(this.peerWaits.get(id, peerId) ?? 0, until);
     this.peerWaits.set(id, peerId, next);
     return next;
-  }
-  private waitRecord(id: string) {
-    this.recordRetryAt.set(id, Date.now() + BASE_DELAY);
-    this.touch();
   }
   /**
    * Merges one outcome. A failed write becomes a pending write in this tab.
