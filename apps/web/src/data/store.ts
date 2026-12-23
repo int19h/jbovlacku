@@ -2305,6 +2305,9 @@ export function labelIndex(items: OutboxItem[]): Map<string, string> {
       index.set(item.id, item.label.subject);
   return index;
 }
+/** Signed records and their bodies as JSON lines, for export. */
+export const exportLines = (items: OutboxItem[]) =>
+  items.map(({ transport }) => `${transport}\n`).join("");
 /** Label with a record-ID subject replaced by the target record's word, when that record is in the same list. */
 export function resolvedLabel(
   item: OutboxItem,

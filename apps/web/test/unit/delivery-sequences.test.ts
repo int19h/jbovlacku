@@ -208,6 +208,25 @@ test("the page drops the wait for an unreadable record while another send runs",
   assert.equal(count, 0);
 });
 
+test("the page shows that a time came while a save and the full read still run", async (t) => {
+  const w = rig(t);
+  w.control.respond = (request) =>
+    request.peer === "a" ? json(503, {}) : w.answer(request);
+  w.control.failOutcome = (_id, peer) => peer === "b";
+  const { done } = await publish(w, ["first"], ["a", "b"]);
+  await done;
+  let text = "";
+  w.engine.watch(() => (text = look(w).text(0)));
+  await w.run(14_000);
+  assert.match(text, /Next receipt check in/);
+  const slow = barrier();
+  w.control.hold = ({ type }) =>
+    type === "write" || type === "list" ? slow.opened : undefined;
+  await w.advance(1_000);
+  assert.match(text, /Next receipt check now\./);
+  slow.open();
+});
+
 test("an unsaved result is saved also when the browser runs timers early", async (t) => {
   const w = rig(t, { early: true });
   w.control.failOutcome = first(8);

@@ -555,8 +555,7 @@ export class DeliveryEngine {
     const known = this.open.get(row.id);
     if (known && sameFacts(known, row)) {
       // The readers hold the known row. The read can still show that an
-      // older pending write is superseded.
-      this.newer?.set(row.id, known);
+      // older pending write is superseded. This news only shows that sooner.
       this.stamp(known, revision);
       this.note(row.id, known);
       if (this.pendingWrites.has(row.id)) this.touch();
@@ -578,7 +577,10 @@ export class DeliveryEngine {
     this.touch();
     this.news!.rows.set(id, undefined);
   }
-  /** Each running action keeps the newest row of the records that it needs. */
+  /**
+   * Each running action keeps the last row that this tab read or saved alone,
+   * for each record that it needs. A row of a full read does not count.
+   */
   private note(id: string, row: OutboxItem | "gone") {
     for (const { evidence, recent } of this.actions)
       if (evidence.has(id)) {
@@ -614,12 +616,6 @@ export class DeliveryEngine {
     ])) {
       if (!present.has(id)) this.dropFacts(id);
       else if (!this.open.has(id)) this.dropWaits(id);
-    }
-    if (this.actions.size) {
-      const rows = new Map(items.map((row) => [row.id, row]));
-      for (const { evidence } of this.actions)
-        for (const id of evidence.keys())
-          evidence.set(id, rows.get(id) ?? "gone");
     }
     this.listRetryAt = 0;
     this.touch();
@@ -1275,7 +1271,7 @@ export class DeliveryEngine {
   }
   /** Saves what is due, reads the list and gives each due record its turn. */
   async tick() {
-    // A time came. The pages show it before the reads end.
+    // A time came. The pages show it before the saves and the read end.
     this.touch();
     await this.commitDueWrites();
     if (await this.readList()) await this.deliverDue();
@@ -2108,13 +2104,6 @@ export class DeliveryEngine {
         },
         () => action.turns.delete(id),
       ),
-    );
-  }
-  /** Signed records and their bodies as JSON lines, for export. */
-  async exportLines(items: OutboxItem[]): Promise<string> {
-    return (
-      items.map((item) => item.transport).join("\n") +
-      (items.length ? "\n" : "")
     );
   }
 }

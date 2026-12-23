@@ -11,7 +11,12 @@ import {
   type OutboxRow,
 } from "../data/delivery-summary.ts";
 import type { Envelope } from "../model/types.ts";
-import { labelIndex, resolvedLabel, type OutboxItem } from "../data/store.ts";
+import {
+  exportLines,
+  labelIndex,
+  resolvedLabel,
+  type OutboxItem,
+} from "../data/store.ts";
 
 export async function outboxPage(
   _route: Route,
@@ -54,7 +59,7 @@ export async function outboxPage(
     async () =>
       download(
         `jbovlacku-undelivered-${Date.now()}.jsonl`,
-        await app.delivery.exportLines(undelivered),
+        exportLines(undelivered),
         "application/x-ndjson",
       ),
     { class: "btn btn-quiet" },
@@ -71,7 +76,7 @@ export async function outboxPage(
     async () =>
       download(
         `jbovlacku-records-${Date.now()}.jsonl`,
-        await app.delivery.exportLines(currentItems),
+        exportLines(currentItems),
         "application/x-ndjson",
       ),
     { class: "btn btn-quiet" },

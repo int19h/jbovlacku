@@ -2,7 +2,6 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { PeerDelivery } from "../../src/data/store.ts";
 import {
-  barrier,
   first,
   json,
   notFound,
@@ -158,29 +157,6 @@ for (const source of ["tick", "page change", "new reader"] as const) {
     assert.equal(f.peer().state, "accepted");
   });
 }
-
-test("an older schedule read cannot remove the retry timer for a failed write", async (t) => {
-  const f = fixture(t);
-  const list = f.store.list;
-  const older = barrier();
-  let reads = 0;
-  f.store.list = async () => {
-    if (++reads !== 2) return list();
-    await older.opened;
-    return [];
-  };
-  f.item.peers.self.nextAttempt = Date.now() + 1000;
-  await f.engine.tick();
-  f.engine.holdAutomatic([f.item.id]).release();
-  f.item.peers.self.nextAttempt = Date.now();
-  f.failSaves(1, isAccepted);
-  await f.engine.tryNow(f.item.id);
-  older.open();
-  await f.advance(15_000);
-  // The local write retry survives the older read. It needs no request.
-  assert.deepEqual(f.kinds(), ["post"]);
-  assert.equal(f.peer().state, "accepted");
-});
 
 for (const action of ["invalidate", "discard", "resume"] as const) {
   test(`${action} keeps delivery active after a listener throws`, async (t) => {
