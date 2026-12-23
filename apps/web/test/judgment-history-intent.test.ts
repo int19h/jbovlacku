@@ -304,6 +304,40 @@ test("an offline refresh keeps a pending judgment and its Clear action", async (
   }
 });
 
+test("a first judgment signs from saved history when the history read fails", async ({
+  page,
+}) => {
+  const { cukta1, cukta2 } = fixture().definitions;
+  await createIdentity(page);
+  await endorseCukta(page, cukta1);
+  await page.route(heads, busy);
+  await page.route("**/api/v1/events", (route) =>
+    route.request().method() === "POST" ? busy(route) : route.continue(),
+  );
+  await page.goto("/word/cukta");
+  const entry = block(page, cukta2);
+  const arrow = endorse(entry);
+  await expect(entry.locator(".own-judgment")).toHaveText(unknown);
+  await expect(arrow).not.toHaveAttribute("aria-pressed");
+  const count = await localActions(page);
+  await arrow.click();
+  await expect(page.locator("main .notice").first()).toContainText(
+    "Endorsing cukta will continue",
+  );
+  await unlock(page);
+  await expect(status(page)).toHaveText(savedHere);
+  await expect(arrow).toHaveAttribute("aria-pressed", "true");
+  await expect(entry.locator(".own-judgment")).toHaveText(
+    "Your endorsement is not delivered yet",
+  );
+  expect(await localActions(page)).toBe(count + 1);
+  expect(await lastAction(page)).toEqual({
+    kind: "judgment.set",
+    target: cukta2,
+    value: "bless",
+  });
+});
+
 async function handover(page: Page, signed: Envelope[]) {
   await page.getByRole("link", { name: /key unlocked/i }).click();
   await page.getByRole("link", { name: "Start" }).click();
@@ -814,6 +848,9 @@ test("offline Ignore and Make public show on the Trust page at once", async ({
       value: "clear",
     });
     await expect(undo(trustRow(page, shared))).toHaveCount(1);
+    await expect(trustSection(page, "People I ignore")).toHaveText(
+      "Nobody in the history saved in this browser.",
+    );
   } finally {
     await context.setOffline(false);
   }
@@ -906,5 +943,121 @@ test("a public trust rule shows on the Trust page while its upload is open", asy
     await expect(undo(trustRow(page, subject))).toHaveCount(1);
   } finally {
     release();
+  }
+});
+
+test("a history that is not read completely never counts as the whole saved history", async ({
+  page,
+}) => {
+  const subject = trustSubject();
+  await createIdentity(page);
+  const signed = posts(page);
+  await publicTrust(page, subject);
+  // The manifest names the snapshot before the acceptance until the release.
+  const manifest = "**/api/v1/manifest";
+  const before = await (await page.request.get("/api/v1/manifest")).json();
+  const old = (route: Route) => route.fulfill({ json: before });
+  await page.route(manifest, old);
+  await handover(page, signed);
+  const partial = page.getByText(
+    "Your history was not read completely. Some of your public choices can be missing from this list.",
+  );
+  await openTrust(page);
+  await expect(partial).toBeVisible();
+  for (const heading of ["People I trust", "People I ignore"])
+    await expect(trustSection(page, heading)).toHaveText(
+      "Your public choices are unknown because your history could not be read.",
+    );
+  await expect(page.locator("main")).not.toContainText("saved in this browser");
+  await expect(page.locator("main")).not.toContainText("Nobody");
+
+  // The next page in the app reads the current snapshot, without a reload.
+  await page.unroute(manifest, old);
+  await openInApp(page, "/about");
+  await expect(page).toHaveTitle(/About/);
+  await openTrust(page);
+  await expect(undo(trustRow(page, subject))).toHaveCount(1);
+  await expect(partial).toHaveCount(0);
+  await expect(page.locator("main")).not.toContainText("saved in this browser");
+});
+
+test("the number of trusted people adds no request to an identity page and one to the Trust page", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const subjects = Array.from({ length: 5 }, trustSubject);
+  await createIdentity(page);
+  for (const [index, subject] of subjects.entries())
+    await publicTrust(page, subject, index === 0);
+  let asked: { subject: string; pinned: boolean }[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    const subject = decodeURIComponent(url.pathname.split("/").at(-1)!);
+    if (
+      url.pathname.startsWith("/api/v1/identities/") &&
+      subjects.includes(subject)
+    )
+      asked.push({ subject, pinned: url.searchParams.has("snapshot") });
+  });
+  const openPerson = async (key: string) => {
+    await openInApp(page, "/about");
+    await expect(page).toHaveTitle(/About/);
+    asked = [];
+    await openInApp(page, personPath(key));
+    await expect(page.getByText(/Trusted publicly for/)).toHaveCount(1);
+  };
+  const openList = async () => {
+    asked = [];
+    await openTrust(page);
+    await expect(undo(page)).toHaveCount(subjects.length);
+  };
+  const pinned = () =>
+    asked.filter((entry) => entry.pinned).map((entry) => entry.subject);
+  const others = () => asked.filter((entry) => entry.subject !== subjects[0]);
+
+  await openPerson(subjects[0]);
+  expect(others()).toEqual([]);
+  await openList();
+  expect(new Set(pinned()).size).toBe(pinned().length);
+
+  // One more signature gives a new snapshot. The saved answers stay.
+  const snapshot = async () =>
+    (await (await page.request.get("/api/v1/manifest")).json()).snapshot;
+  const before = await snapshot();
+  await endorseCukta(page, fixture().definitions.cukta1);
+  await expect.poll(snapshot).not.toBe(before);
+  await openList();
+  expect(pinned()).toEqual([]);
+  await openPerson(subjects[0]);
+  expect(pinned()).toEqual([]);
+  expect(others()).toEqual([]);
+});
+
+test("a choice about a person's new key replaces the choice about the old key", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const context = await browser.newContext();
+  const person = await context.newPage();
+  try {
+    const old = ((await createIdentity(person)) as { identity: string })
+      .identity;
+    const signed = posts(person);
+    await endorseCukta(person, fixture().definitions.cukta1);
+    await createIdentity(page);
+    await publicTrust(page, old);
+    const current = (await handover(person, signed)).header.issuer;
+    // The reader never opens the Trust page, which asks for the person of a key.
+    await publicTrust(page, current, false, { mode: "Ignore" });
+    for (const key of [current, old]) {
+      await openInApp(page, "/about");
+      await expect(page).toHaveTitle(/About/);
+      await openInApp(page, personPath(key));
+      await expect(page.getByText(/Ignored publicly for/)).toHaveCount(1);
+      await expect(page.getByText(/Trusted publicly for/)).toHaveCount(0);
+    }
+  } finally {
+    await context.close();
   }
 });
