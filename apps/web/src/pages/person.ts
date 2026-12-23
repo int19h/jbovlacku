@@ -342,7 +342,13 @@ export async function personPage(
   }
   // Your choices about this identity, as they are when the page loads.
   const overlay = await app.store.overlay().catch(() => null);
-  const trust = await app.own.trust();
+  const trust = await app.own.trust({
+    hints: response
+      ? [identity, response.successor]
+          .filter((key) => key !== null)
+          .map((key) => [key, response.actor] as const)
+      : [],
+  });
   if (!context.live()) return;
   // A public rule for another key of this person is a choice about them too.
   const person = response?.actor ?? trust?.actors.get(identity);

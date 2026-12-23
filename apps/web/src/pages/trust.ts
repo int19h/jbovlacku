@@ -114,7 +114,7 @@ export async function trustPage(
     explained,
   );
   const overlay = await app.store.overlay().catch(() => null);
-  const own = await app.own.trust();
+  const own = await app.own.trust({ ask: true });
   if (!context.live()) return;
   const continuity = app.personal.loadedContinuity;
   const actor = (key: string) => continuity?.actors[key] ?? key;
@@ -128,7 +128,9 @@ export async function trustPage(
   if (own && !own.complete)
     main.append(
       p(
-        "This list comes from the history saved in this browser. The server did not confirm it.",
+        own.history.complete
+          ? "This list comes from the history saved in this browser. The server did not confirm it."
+          : "Your history was not read completely. Some of your public choices can be missing from this list.",
         "notice",
       ),
     );
@@ -358,7 +360,7 @@ export async function trustPage(
   const nobody = (confirmed: string) =>
     !app.session.identity || own?.complete
       ? confirmed
-      : own
+      : own?.history.complete
         ? "Nobody in the history saved in this browser."
         : "Your public choices are unknown because your history could not be read.";
   if (!trusted.childElementCount) {

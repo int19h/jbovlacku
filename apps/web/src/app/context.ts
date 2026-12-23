@@ -24,12 +24,17 @@ export interface TrustView {
   /** True when a complete online read confirms the rows. */
   complete: boolean;
 }
+interface TrustOptions {
+  /** Ask the home server for the person of each key that has no saved answer. */
+  ask?: boolean;
+  /** Keys with their person, from an answer that the caller already holds. */
+  hints?: readonly (readonly [key: string, person: string])[];
+}
 interface OwnRead {
   history: Promise<OwnHistory | null>;
   registers?: Promise<OwnRegisters | null>;
-  trust?: Promise<TrustView | null>;
-  /** The home server did not answer, so this read serves one page only. */
-  fallback: boolean;
+  /** The server did not confirm the whole history, so the next page reads again. */
+  onePage: boolean;
 }
 /**
  * The reader's own choices. Each one comes from a cached read of the
@@ -39,8 +44,6 @@ interface OwnRead {
 export class OwnState {
   private cache: OwnRead | null = null;
   private listeners = new Set<() => void>();
-  /** Answers of the home server for one snapshot and view. */
-  private actors = { at: "", known: new Map<string, string>() };
   constructor(
     private store: LocalStore,
     private session: Session,
@@ -50,7 +53,6 @@ export class OwnState {
     session.subscribe(() => {
       if (session.identity === identity) return;
       identity = session.identity;
-      this.actors = { at: "", known: new Map() };
       this.invalidate();
     });
   }
@@ -66,12 +68,21 @@ export class OwnState {
       ));
     });
   }
-  /** Returns the public trust choices, or null when no history can be read. */
-  trust(): Promise<TrustView | null> {
-    return this.current((read) => {
-      return (read.trust ??= read.history.then(
-        (history) => history && this.trustView(history, read),
-      ));
+  /**
+   * Returns the public trust choices, or null when no history can be read.
+   * Only the option `ask` lets it ask the home server for the person of a key.
+   */
+  trust(options: TrustOptions = {}): Promise<TrustView | null> {
+    return this.current(async (read) => {
+      const history = await read.history;
+      if (!history) return null;
+      const actors = await this.trustActors(history, options);
+      return {
+        rows: trustRows(history, actors),
+        actors,
+        history,
+        complete: history.complete && history.snapshot !== null,
+      };
     });
   }
   /** A result belongs to the identity that asked for it. */
@@ -88,68 +99,69 @@ export class OwnState {
       loadOwnHistory(this.store, identity, { offline, registers: true });
     const offline = this.offline();
     const read: OwnRead = {
-      history: load(offline).catch(() => {
-        read.fallback = true;
-        return offline ? null : load(true).catch(() => null);
-      }),
-      fallback: false,
+      history: load(offline).then(
+        (history) => {
+          read.onePage = !offline && !history.complete;
+          return history;
+        },
+        () => {
+          read.onePage = true;
+          return offline ? null : load(true).catch(() => null);
+        },
+      ),
+      onePage: false,
     };
     return read;
   }
-  private async trustView(
-    history: OwnHistory,
-    read: OwnRead,
-  ): Promise<TrustView> {
-    const actors = await this.trustActors(history, read);
-    return {
-      rows: trustRows(history, actors),
-      actors,
-      history,
-      complete: history.complete && history.snapshot !== null,
-    };
-  }
-  /** Finds the person of each subject. Missing data makes no history incomplete. */
+  /**
+   * Finds the person of each subject. The first key of a person never changes,
+   * so one answer for each key is enough. Missing data makes no history incomplete.
+   */
   private async trustActors(
     history: OwnHistory,
-    read: OwnRead,
+    { ask = false, hints = [] }: TrustOptions,
   ): Promise<ReadonlyMap<string, string>> {
-    const subjects = [...trustSubjects(history)];
-    if (!subjects.length) return new Map();
     const key = `own-trust-actors:${history.identity}`;
     const saved = new Map(
       await this.store
         .get<[string, string][]>("meta", key)
         .catch(() => undefined),
     );
-    if (!history.snapshot) return saved;
-    try {
-      const { snapshot, view } = await getManifest();
-      const at = `${snapshot}|${view}`;
-      if (this.actors.at !== at) this.actors = { at, known: new Map() };
-      const { known } = this.actors;
-      const missing = subjects.filter((subject) => !known.has(subject));
-      for (let i = 0; i < missing.length; i += 4)
-        await Promise.all(
-          missing.slice(i, i + 4).map(async (subject) => {
-            const { actor } = await getIdentity(subject, { snapshot, view });
-            known.set(subject, actor);
-          }),
-        );
-      const changed = subjects.filter(
-        (subject) => saved.get(subject) !== known.get(subject),
-      );
-      for (const subject of changed) saved.set(subject, known.get(subject)!);
-      if (changed.length)
-        await this.store.put("meta", key, [...saved]).catch(() => {});
-    } catch {
-      // The next page that needs the trust view asks again.
-      read.trust = undefined;
-    }
-    return saved;
+    const actors = new Map([...saved, ...hints]);
+    const subjects = [...trustSubjects(history)];
+    const missing =
+      ask && history.snapshot
+        ? subjects.filter((subject) => !actors.has(subject))
+        : [];
+    if (missing.length)
+      try {
+        const { snapshot, view } = await getManifest();
+        for (let i = 0; i < missing.length; i += 4) {
+          const answers = await Promise.allSettled(
+            missing
+              .slice(i, i + 4)
+              .map((subject) => getIdentity(subject, { snapshot, view })),
+          );
+          for (const answer of answers)
+            if (answer.status === "fulfilled")
+              actors.set(answer.value.identity, answer.value.actor);
+          if (answers.some((answer) => answer.status === "rejected")) break;
+        }
+      } catch {
+        // The next view that asks tries these keys again.
+      }
+    const learned = subjects.filter(
+      (subject) =>
+        actors.has(subject) && actors.get(subject) !== saved.get(subject),
+    );
+    for (const subject of learned) saved.set(subject, actors.get(subject)!);
+    if (learned.length)
+      await this.store.put("meta", key, [...saved]).catch(() => {});
+    return actors;
   }
-  /** Drops a read that the home server did not answer. The next page asks again. */
+  /** Drops a read that serves one page. The next page asks the server again. */
   navigated() {
-    if (this.cache?.fallback) this.cache = null;
+    if (this.cache?.onePage) this.cache = null;
   }
   /** Repaints from the current read, for a change of the delivery state. */
   notify() {

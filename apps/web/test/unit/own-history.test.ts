@@ -75,6 +75,7 @@ function home(reader: Author) {
   const state = {
     events: [...reader.events],
     actors: new Map<string, string>(),
+    successors: new Map<string, string>(),
     historyDown: false,
     actorsDown: false,
     snapshot,
@@ -106,8 +107,10 @@ function home(reader: Author) {
             next: null,
           },
     ),
-    "/api/v1/events/": logged((url) =>
-      state.events.find((event) => event.id === key(url)),
+    "/api/v1/events/": logged(
+      (url) =>
+        state.events.find((event) => event.id === key(url)) ??
+        new Response("{}", { status: 404 }),
     ),
     "/api/v1/identities/": logged((url) =>
       state.actorsDown
@@ -117,7 +120,7 @@ function home(reader: Author) {
             view,
             identity: key(url),
             actor: state.actors.get(key(url)) ?? key(url),
-            successor: null,
+            successor: state.successors.get(key(url)) ?? null,
             suspended: false,
             profile: { state: "none", claims: [] },
             counts: {},
@@ -413,46 +416,92 @@ test("a saved result lasts for one page and a confirmed result lasts longer", as
   assert.equal(server.count("identity-heads/"), 2);
 });
 
+test("a partial online read lasts for one page", async () => {
+  const [old, current] = [author(24), author(25)];
+  old.trust(subject(31));
+  const transfer = old.sign({
+    kind: "identity.transfer",
+    successor: current.identity,
+  });
+  current.sign({ kind: "identity.accept", transfer: transfer.id });
+  // The snapshot of the server does not hold the handover yet.
+  const server = home(current);
+  server.events = [];
+  const { own } = ownState(current, browser(current, current.events));
+  const first = await own.trust();
+  assert.equal(first?.history.snapshot, snapshot);
+  assert.equal(first?.history.complete, false);
+  assert.deepEqual(first?.rows, []);
+  await own.registers();
+  assert.equal(server.count("identity-heads/"), 1);
+  server.events = [...old.events, ...current.events];
+  server.successors.set(old.identity, current.identity);
+  own.navigated();
+  const second = await own.trust();
+  assert.equal(server.count("identity-heads/"), 2);
+  assert.equal(second?.complete, true);
+  assert.equal(second?.rows[0].heads[0].subject, subject(31));
+});
+
 test("a caller that waits across an identity change gets no choices", async () => {
   const reader = author(27);
   reader.judge("bless");
   reader.trust(subject(31));
   home(reader);
   const { own, use } = ownState(reader, browser(reader));
-  const waiting = [own.registers(), own.trust()];
+  const waiting = [own.registers(), own.trust({ ask: true })];
   use(subject(40));
   assert.deepEqual(await Promise.all(waiting), [null, null]);
 });
 
-test("the trust view asks for each subject once at one snapshot and view", async () => {
+/** The signed subject of each row, by person. */
+const people = (view: { rows: TrustRow[] } | null) =>
+  new Map(view?.rows.map((row) => [row.person, row.heads[0].subject]));
+
+test("the trust view makes no request without the ask option", async () => {
   const reader = author(28);
-  const [first, second, other] = [31, 32, 33].map(subject);
+  const subjects = Array.from({ length: 9 }, (_, index) => subject(31 + index));
+  for (const key of subjects) reader.trust(key);
+  const server = home(reader);
+  const { own } = ownState(reader, browser(reader));
+  await own.registers();
+  const before = server.requests.length;
+  // A key without a saved answer is its own person.
+  assert.deepEqual(
+    people(await own.trust()),
+    new Map(subjects.map((key) => [key, key])),
+  );
+  assert.equal(server.requests.length, before);
+});
+
+test("the asking trust view asks once for each subject without a saved answer", async () => {
+  const reader = author(28);
+  const [first, second, other, unrelated] = [31, 32, 33, 35].map(subject);
   reader.trust(first);
   reader.trust(second);
   reader.trust(other, "heed", rafsi);
   const server = home(reader);
   server.actors.set(second, first);
   const local = browser(reader);
-  const unrelated = subject(35);
-  local.saveActors([unrelated, first]);
+  local.saveActors([unrelated, first], [first, first]);
   const { own } = ownState(reader, local);
   await own.registers();
-  assert.equal(server.count("identities/"), 0);
   const manifests = server.count("manifest");
-  const trust = await own.trust();
+  const expected = new Map([
+    [first, second],
+    [other, other],
+  ]);
+  const trust = await own.trust({ ask: true });
   assert.equal(trust?.complete, true);
-  assert.deepEqual(
-    new Map(trust?.rows.map((row) => [row.person, row.heads[0].subject])),
-    new Map([
-      [first, second],
-      [other, other],
-    ]),
-  );
+  assert.deepEqual(people(trust), expected);
   assert.equal(server.count("manifest"), manifests + 1);
   const asked = server.requests.filter((url) =>
     url.pathname.startsWith("/api/v1/identities/"),
   );
-  assert.equal(asked.length, 3);
+  assert.deepEqual(
+    asked.map((url) => decodeURIComponent(url.pathname.split("/").at(-1)!)),
+    [...trustSubjects(trust!.history)].filter((key) => key !== first),
+  );
   for (const url of asked) {
     assert.equal(url.searchParams.get("snapshot"), snapshot);
     assert.equal(url.searchParams.get("view"), view);
@@ -466,55 +515,76 @@ test("the trust view asks for each subject once at one snapshot and view", async
       [other, other],
     ]),
   );
-  // The same snapshot and view need no second answer and no second write.
+  // A new snapshot needs no second answer and no second write.
   const writes = local.writes();
-  own.invalidate();
-  await own.trust();
-  assert.equal(server.count("identities/"), 3);
-  assert.equal(local.writes(), writes);
   server.snapshot = "sha256:" + "d".repeat(64);
   own.invalidate();
-  await own.trust();
-  assert.equal(server.count("identities/"), 6);
+  await own.registers();
+  const before = server.requests.length;
+  assert.deepEqual(people(await own.trust({ ask: true })), expected);
+  assert.equal(server.requests.length, before);
+  assert.equal(local.writes(), writes);
 });
 
-test("the trust view uses saved actors after a failed request or a saved read", async () => {
+test("a failed question leaves the saved answers, and the next asking view asks again", async () => {
   const reader = author(29);
   const [first, second, other] = [31, 32, 33].map(subject);
   reader.trust(first);
   reader.trust(second);
   reader.trust(other);
   const server = home(reader);
+  server.actors.set(other, first);
   const local = browser(reader, reader.events);
   local.saveActors([first, first], [second, first]);
   const { own } = ownState(reader, local);
-  const people = async () =>
-    new Map(
-      (await own.trust())?.rows.map((row) => [
-        row.person,
-        row.heads[0].subject,
-      ]),
-    );
-  const expected = new Map([
+  const separate = new Map([
     [first, second],
     [other, other],
   ]);
   server.actorsDown = true;
-  assert.deepEqual(await people(), expected);
-  assert.equal((await own.trust())?.complete, true);
+  const failed = await own.trust({ ask: true });
+  assert.deepEqual(people(failed), separate);
+  assert.equal(failed?.complete, true);
+  assert.equal(server.count("identity-heads/"), 1);
+  server.actorsDown = false;
+  assert.deepEqual(people(await own.trust()), separate);
+  assert.deepEqual(
+    people(await own.trust({ ask: true })),
+    new Map([[first, other]]),
+  );
+  assert.equal(server.count("identity-heads/"), 1);
+  // A saved read asks nothing and uses the saved answers.
   server.historyDown = true;
   own.invalidate();
-  assert.deepEqual(await people(), expected);
-  assert.equal((await own.trust())?.complete, false);
-});
-
-test("a reader without public trust rules makes no request for the trust view", async () => {
-  const reader = author(30);
-  reader.judge("bless");
-  const server = home(reader);
-  const { own } = ownState(reader, browser(reader));
   await own.registers();
   const before = server.requests.length;
-  assert.deepEqual((await own.trust())?.rows, []);
+  const offline = await own.trust({ ask: true });
+  assert.equal(offline?.complete, false);
+  assert.deepEqual(people(offline), new Map([[first, other]]));
   assert.equal(server.requests.length, before);
+});
+
+test("an identity page joins two keys of one person and saves only what a rule names", async () => {
+  const reader = author(30);
+  const [first, second, stranger] = [31, 32, 33].map(subject);
+  reader.trust(first);
+  const server = home(reader);
+  const local = browser(reader);
+  const { own } = ownState(reader, local);
+  const hints = [
+    [second, first],
+    [stranger, first],
+  ] as const;
+  await own.trust({ hints });
+  assert.equal(local.writes(), 0);
+  server.events.push(reader.trust(second, "shun"));
+  own.invalidate();
+  assert.deepEqual(
+    people(await own.trust({ hints })),
+    new Map([[first, second]]),
+  );
+  assert.deepEqual(local.actors(), new Map([[second, first]]));
+  assert.deepEqual(people(await own.trust()), new Map([[first, second]]));
+  assert.equal(local.writes(), 1);
+  assert.equal(server.count("identities/"), 0);
 });
