@@ -1709,19 +1709,28 @@ export class DeliveryEngine {
         : error instanceof Error
           ? error.message
           : "Delivery is unknown.";
-    // A failed request before the POST. It proves nothing about admission.
-    const failedBefore = (
+    // A failed request. Only a refusal of the POST says something about
+    // admission.
+    const failed = (
       error: unknown,
       state: PeerState,
-      keepVerification: boolean,
+      keepVerification = false,
     ) =>
       done({
         state,
         attempts,
         lastAttempt: started,
-        nextAttempt: nextNetworkTime(started, attempts, deadline),
+        nextAttempt:
+          state === "refused"
+            ? null
+            : nextNetworkTime(started, attempts, deadline),
         error: message(error),
-        failure: error instanceof TransportError ? error.kind : "server",
+        failure:
+          state === "refused"
+            ? "refused"
+            : error instanceof TransportError
+              ? error.kind
+              : "server",
         receipt: peer.receipt,
         attempt: attemptId,
         ...(keepVerification ? { verifyReceipt: true } : {}),
@@ -1790,7 +1799,7 @@ export class DeliveryEngine {
           return offlineRead();
         // An open check stays open. A 404, a malformed answer or a failed
         // GET cannot grant a POST.
-        if (verifying) return failedBefore(error, "unknown", true);
+        if (verifying) return failed(error, "unknown", true);
         const notFound = error instanceof RequestError && error.status === 404;
         // A queued record was never sent, so its lookup only checks the
         // connection. An error answer, or an answer without a usable
@@ -1804,10 +1813,9 @@ export class DeliveryEngine {
             ? "unknown"
             : peer.state;
         if (!notFound && !answered)
-          return failedBefore(
+          return failed(
             error,
             error instanceof RequestError ? later : "unknown",
-            false,
           );
       }
       if (receipt) {
@@ -1835,11 +1843,7 @@ export class DeliveryEngine {
         // missing body or an authenticated different envelope. An unusable
         // receipt keeps it open.
         if (verifying && !classified.proves)
-          return failedBefore(
-            new Error(classified.error ?? ""),
-            "unknown",
-            true,
-          );
+          return failed(new Error(classified.error ?? ""), "unknown", true);
         // A completed check that proves a missing body or a mismatch, or
         // an unusable receipt without an open check, permits the identical
         // retry below.
@@ -1944,31 +1948,13 @@ export class DeliveryEngine {
           error instanceof RequestError &&
           REFUSAL_STATUSES.includes(error.status)
         )
-          return done({
-            state: "refused",
-            attempts,
-            lastAttempt: started,
-            nextAttempt: null,
-            error: message(error),
-            failure: "refused",
-            receipt: peer.receipt,
-            attempt: attemptId,
-          });
+          return failed(error, "refused");
         // Fetch gives the same network error for a connection that was never
         // made and for one that dropped after the server took the request, so
         // the error cannot show whether a POST arrived. The outcome is
         // unknown, and the next attempt asks for a receipt first. A damaged
         // body keeps the server's deadline.
-        return done({
-          state: "unknown",
-          attempts,
-          lastAttempt: started,
-          nextAttempt: nextNetworkTime(started, attempts, deadline),
-          error: message(error),
-          failure: error instanceof TransportError ? error.kind : "server",
-          receipt: peer.receipt,
-          attempt: attemptId,
-        });
+        return failed(error, "unknown");
       }
       const { classified } = await classify(receipt);
       return done(settled(receipt, classified));
@@ -2069,32 +2055,24 @@ export class DeliveryEngine {
                 peerId,
                 peer.state === "accepted"
                   ? peer
-                  : peer.state === "refused"
-                    ? // Resume retries a refused record, so its outcome is unknown
-                      // until the attempt asks for the receipt.
-                      ({
-                        ...peer,
-                        state: "unknown",
-                        nextAttempt: Math.max(
-                          Date.now(),
-                          this.serverWaits.get(id, peerId) ?? 0,
-                        ),
+                  : {
+                      ...peer,
+                      nextAttempt: Math.max(
+                        Date.now(),
+                        this.serverWaits.get(id, peerId) ?? 0,
+                      ),
+                      failure:
+                        peer.failure === "unresolved" ? null : peer.failure,
+                      // Resume retries a refused record, so its outcome is
+                      // unknown until the attempt asks for the receipt. Every
+                      // other outcome stays, also an open verification.
+                      ...(peer.state === "refused" && {
+                        state: "unknown" as const,
                         error:
                           "A server refused this record before. Resume retries it.",
                         failure: null,
-                      } as PeerDelivery)
-                    : // Every other outcome stays, also an open verification. The
-                      // attempt asks for the receipt first after an unknown or
-                      // header-only outcome.
-                      ({
-                        ...peer,
-                        nextAttempt: Math.max(
-                          Date.now(),
-                          this.serverWaits.get(id, peerId) ?? 0,
-                        ),
-                        failure:
-                          peer.failure === "unresolved" ? null : peer.failure,
-                      } as PeerDelivery),
+                      }),
+                    },
               ]),
             ),
           }));
