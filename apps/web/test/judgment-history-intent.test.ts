@@ -1051,6 +1051,8 @@ test("a choice about a person's new key replaces the choice about the old key", 
     const current = (await handover(person, signed)).header.issuer;
     // The reader never opens the Trust page, which asks for the person of a key.
     await publicTrust(page, current, false, { mode: "Ignore" });
+    await expect(page.getByText(/Ignored publicly for/)).toHaveCount(1);
+    await expect(page.getByText(/Trusted publicly for/)).toHaveCount(0);
     for (const key of [current, old]) {
       await openInApp(page, "/about");
       await expect(page).toHaveTitle(/About/);
@@ -1061,4 +1063,82 @@ test("a choice about a person's new key replaces the choice about the old key", 
   } finally {
     await context.close();
   }
+});
+
+test("an open identity page shows each trust choice that the reader makes on it", async ({
+  page,
+}) => {
+  const subject = trustSubject();
+  await createIdentity(page);
+  await publicTrust(page, subject);
+  const choices = page.getByText(/^Your choices:/);
+  await expect(choices).toHaveText(
+    "Your choices: Trusted publicly for all judgments. Manage on the Trust page",
+  );
+  const trust = page.getByRole("button", { name: "Trust their judgments" });
+  await expect(trust).toBeFocused();
+
+  // The opposite choice, on the same open page. Its upload does not end yet.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/v1/events", async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.continue().catch(() => {});
+  });
+  const ignored =
+    "Your choices: Ignored publicly for all judgments. Manage on the Trust page";
+  try {
+    await page.getByRole("button", { name: "Ignore their judgments" }).click();
+    const panel = page.getByRole("region", { name: /^Ignore\b/ });
+    await panel.getByRole("radio", { name: /Publicly/ }).check();
+    await panel.getByRole("button", { name: "Ignore", exact: true }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Ignore publicly", exact: true })
+      .click();
+    await expect(choices).toHaveText(ignored);
+    await expect(panel).toBeVisible();
+  } finally {
+    release();
+  }
+  const signed = /^Signed\. Others can build on it\./;
+  await expect(status(page)).toHaveText(signed);
+  await expect(trust).toBeFocused();
+  await expect(choices).toHaveText(ignored);
+
+  // A private rule joins the public one.
+  await trust.click();
+  await page
+    .getByRole("region", { name: /^Trust\b/ })
+    .getByRole("button", { name: "Trust", exact: true })
+    .click();
+  await expect(choices).toHaveText(
+    "Your choices: Ignored publicly for all judgments; Trusted privately for all judgments. Manage on the Trust page",
+  );
+  await expect(status(page)).toHaveText(
+    "Saved as a private rule in this browser.",
+  );
+  await expect(trust).toBeFocused();
+  await expect(trust).toBeInViewport();
+});
+
+test("the Trust page asks nothing about a key that the reader trusted on its identity page", async ({
+  page,
+}) => {
+  const subjects = Array.from({ length: 3 }, trustSubject);
+  await createIdentity(page);
+  for (const [index, subject] of subjects.entries())
+    await publicTrust(page, subject, index === 0);
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.pathname.startsWith("/api/v1/identities/") &&
+      subjects.includes(decodeURIComponent(url.pathname.split("/").at(-1)!))
+    )
+      asked.push(url.href);
+  });
+  await openTrust(page);
+  await expect(undo(page)).toHaveCount(subjects.length);
+  expect(asked).toEqual([]);
 });

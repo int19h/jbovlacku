@@ -416,6 +416,24 @@ test("a saved result lasts for one page and a confirmed result lasts longer", as
   assert.equal(server.count("identity-heads/"), 2);
 });
 
+test("no readable history gives no choices, and the next page reads again", async () => {
+  const reader = author(27);
+  reader.trust(subject(31));
+  home(reader);
+  const local = browser(reader, reader.events);
+  const { list } = local.store;
+  local.store.list = async () => {
+    throw new Error("The browser store does not answer.");
+  };
+  const { own } = ownState(reader, local);
+  assert.equal(await own.registers(), null);
+  assert.equal(await own.trust({ ask: true }), null);
+  local.store.list = list;
+  assert.equal(await own.trust(), null);
+  own.navigated();
+  assert.equal((await own.trust())?.complete, true);
+});
+
 test("a partial online read lasts for one page", async () => {
   const [old, current] = [author(24), author(25)];
   old.trust(subject(31));
