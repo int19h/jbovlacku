@@ -119,8 +119,6 @@ function wrapBrowserSession(session: EvaluationSessionHandle) {
     withOverlay: (overlay?: unknown) =>
       wrapBrowserSession(session.withOverlay(overlay)),
     rankWord: session.rankWord,
-    rankingBase: session.rankingBase,
-    rankingInputs: session.rankingInputs,
     rankingDescriptor: session.rankingDescriptor,
     prepareRanking: session.prepareRanking,
     rankingPreparation: session.rankingPreparation,

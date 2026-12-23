@@ -171,13 +171,13 @@ impl Evaluation {
                     .is_some_and(|receipt| receipt.interpretation == Interpretation::Effective),
             })
             .collect();
-        let judgments = policy::judgments_for_targets(
-            publications
-                .iter()
-                .flat_map(|p| std::iter::once(&p.id).chain(&p.assignment))
-                .map(String::as_str),
-            &self.judgments,
-        );
+        // Many publications can claim one assignment.
+        let targets: BTreeSet<&str> = publications
+            .iter()
+            .flat_map(|p| std::iter::once(&p.id).chain(&p.assignment))
+            .map(String::as_str)
+            .collect();
+        let judgments = policy::judgments_for_targets(targets.into_iter(), &self.judgments);
         WordInputs {
             version: VERSION,
             publications,

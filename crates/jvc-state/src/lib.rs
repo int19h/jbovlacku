@@ -27,10 +27,7 @@ pub use incremental::{
     RankingContextBound, UpdateStatistics,
 };
 pub use projection::{PROJECTION_ROW_VERSION, ProjectionRow};
-pub use ranking_inputs::{
-    RankingBase, RankingPolicy, RankingPublication, RankingRoot, RankingRule, RankingScope, Ratio,
-    WordInputs,
-};
+pub use ranking_inputs::{RankingBase, WordInputs};
 
 use jvc_core::{BodyAvailability, VerifiedEnvelope, inspect_body, validate_action};
 pub use policy::{

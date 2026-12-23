@@ -2007,12 +2007,12 @@ Each rule has all its standing values. Rules are sorted by actor, subject, scope
 `eligible` and `status` use the values of the evaluation. `effective` states whether the receipt interpretation is `effective`.
 `judgments` has an entry for each listed publication or rafsi assignment that has judgments.
 
-A base ID is `sha256:` plus the SHA-256 of the canonical JSON bytes of `base`. Two snapshots with the same public trust state have the same base ID.
+A base ID is `sha256:` plus the SHA-256 of the canonical JSON bytes of `base`. The ID changes only when a field of the base changes. A judgment, or a trust rule that names a word, changes none of these fields by itself.
 The `base` field of the word inputs names the ranking base of the same snapshot and view. A client must not combine word inputs with another base.
 `logical_inventory` has the same value as in the calculation of a word response.
 For the same snapshot, view, and overlay, a ranking from these two objects equals a ranking from the full evaluation.
 
-`ranking_inputs` is null when the server has no evaluation session for the snapshot and view, when the calculation fails, or when the object exceeds 4 MiB of JSON.
+`ranking_inputs` is null when the server has no evaluation session for the snapshot and view, when the server cannot build the inputs, or when the object exceeds 4 MiB of JSON.
 Every other field of the word response is the same with and without `inputs=1`.
 Another `inputs` value returns HTTP 400 with code `inputs`.
 

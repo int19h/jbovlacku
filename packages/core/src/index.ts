@@ -373,11 +373,11 @@ export interface RankingPreparationProgress {
   retained_graphs: number;
 }
 
-export interface Ratio {
+interface Ratio {
   numerator: number;
   denominator: number;
 }
-export interface RankingRule {
+interface RankingRule {
   actor: string;
   subject: string;
   scope: { kind: string; word: string; language: string };
