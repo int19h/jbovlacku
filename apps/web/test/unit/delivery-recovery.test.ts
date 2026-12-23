@@ -1,300 +1,41 @@
 // Delivery recovery after a failed local write. A failed outcome write stays
 // in this tab as one immutable write and retries locally. Its recipient gets
 // no new request until it commits or a newer saved row supersedes it.
-import { before, test, type TestContext } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { base64url } from "jose";
-import type {
-  KeyBackup,
-  LocalStore,
-  OutboxItem,
-  PeerDelivery,
-} from "../../src/data/store.ts";
-import type { Receipt, Transport } from "../../src/model/types.ts";
-import type { Session } from "../../src/app/session.ts";
-
-const nav = { onLine: true };
-Object.defineProperties(globalThis, {
-  location: { value: { origin: "http://peer.test", host: "peer.test" } },
-  history: { value: { state: null } },
-  navigator: { value: nav },
-});
-
-const core = await import("../../../../packages/core/src/index.ts");
-const { DeliveryEngine, storedEnvelopeHash } =
-  await import("../../src/data/delivery.ts");
-const { outboxItem } = await import("../../src/data/lifecycle.ts");
-const { defaultPreferences } = await import("../../src/data/store.ts");
-const { Signer } = await import("../../src/app/actions.ts");
+import type { PeerDelivery } from "../../src/data/store.ts";
+import {
+  barrier,
+  brokenBody,
+  canonical,
+  core,
+  first,
+  json,
+  nav,
+  notFound,
+  profile,
+  receiptFor,
+  rig,
+  rowFor,
+  SENT,
+  variantBytes,
+  variantHash,
+  variants,
+  type Kind,
+  type Request,
+} from "./delivery-rig.ts";
 const { OwnState } = await import("../../src/app/context.ts");
 
-before(async () =>
-  core.initializeCore(
-    await readFile(
-      new URL(
-        "../../../../packages/core/generated/jvc_runtime_bg.wasm",
-        import.meta.url,
-      ),
-    ),
-  ),
-);
+const otherBytes = canonical(profile(3).envelope);
+const refusedBody = { code: "refused", message: "Refused" };
 
-const flush = async () => {
-  for (let i = 0; i < 20; i++)
-    await new Promise<void>((resolve) => setImmediate(resolve));
-};
-const quota = () =>
-  new DOMException("Test storage quota.", "QuotaExceededError");
-const variants = JSON.parse(
-  await readFile(
-    new URL(
-      "../../../../packages/service/test/fixtures/signature-variants.json",
-      import.meta.url,
-    ),
-    "utf8",
-  ),
-) as Transport[];
-const canonical = (envelope: unknown) =>
-  core.canonicalize(core.utf8(JSON.stringify(envelope)));
-const variantBytes = () => canonical(variants[0].envelope);
-const variantHash = () => core.contentHash(core.utf8(variantBytes()));
-const otherBytes = () =>
-  canonical(
-    core.createEvent(
-      new Uint8Array(32).fill(3),
-      [],
-      "1".repeat(32),
-      { kind: "identity.profile" },
-      { name: "Other", bio: [], links: [] },
-    ).envelope,
-  );
-const profile = (seed: number) =>
-  core.createEvent(
-    new Uint8Array(32).fill(seed),
-    [],
-    "1".repeat(32),
-    { kind: "identity.profile" },
-    { name: `Record ${seed}`, bio: [], links: [] },
-  );
-
-function receiptFor(item: OutboxItem, over: Partial<Receipt> = {}): Receipt {
-  const body = (JSON.parse(item.transport) as Transport).envelope.header
-    .content;
-  return {
-    id: item.id,
-    admission: "accepted",
-    interpretation: "effective",
-    body_status: body ? "present" : "none",
-    body_hash: body?.hash ?? null,
-    envelope_hash: storedEnvelopeHash(item.transport),
-    cursor: "x.1",
-    snapshot: null,
-    view: "jve1:" + "a".repeat(64),
-    reasons: [],
-    ...over,
-  } as Receipt;
-}
-const json = (status: number, value: unknown, retryAfter?: string) =>
-  new Response(JSON.stringify(value), {
-    status,
-    headers: {
-      "content-type": "application/json",
-      ...(retryAfter ? { "retry-after": retryAfter } : {}),
-    },
-  });
-const refusedBody = {
-  code: "refused",
-  message: "Refused",
-  event: null,
-  field: null,
-};
-const notFound = () => json(404, { message: "Not found" });
-
-type Kind = "post" | "receipt" | "envelope";
-type Request = { peer: string; kind: Kind; id: string; at: number };
-
-/**
- * Records with saved recipients, a scripted server, and a scripted store.
- * The transport fails the test on a request for a recipient with a pending
- * local write, and on a POST without its own committed send mark.
- */
-function harness(
-  t: TestContext,
-  options: { peers?: string[]; records?: OutboxItem[] } = {},
-) {
-  Object.defineProperties(globalThis, {
-    window: { configurable: true, value: new EventTarget() },
-    document: { configurable: true, value: new EventTarget() },
-  });
-  nav.onLine = true;
-  t.after(() => {
-    nav.onLine = true;
-  });
-  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
-  const peers = options.peers ?? ["self"];
-  const recipients = Object.fromEntries(
-    peers.map((id) => [
-      id,
-      { origin: `http://${id}.test`, base: "/api/v1", label: id },
-    ]),
-  );
-  const item = outboxItem(variants[1], "main", 0, recipients);
-  const records = new Map<string, OutboxItem>([[item.id, item]]);
-  for (const extra of options.records ?? []) records.set(extra.id, extra);
-  const requests: Request[] = [];
-  const violations: string[] = [];
-  const marks = new Set<string>();
-  const control = {
-    respond: (_request: Request): Response | Promise<Response> => notFound(),
-    failWrite: (_id: string, _next: OutboxItem): boolean => false,
-    failRead: (): boolean => false,
-    failList: (): boolean => false,
-    beforeMerge: async (_id: string): Promise<void> => {},
-    observeMerge: (
-      _next: OutboxItem,
-      _mutate: (s: OutboxItem) => OutboxItem,
-    ): void => {},
-  };
-  let engine!: InstanceType<typeof DeliveryEngine>;
-  t.mock.method(
-    globalThis,
-    "fetch",
-    async (url: string, options?: RequestInit) => {
-      const parsed = new URL(url);
-      const peer = parsed.hostname.replace(/\.test$/, "");
-      const kind: Kind =
-        options?.method === "POST"
-          ? "post"
-          : url.includes("/receipts/")
-            ? "receipt"
-            : "envelope";
-      const id =
-        kind === "post"
-          ? (JSON.parse(options!.body as string) as Transport).envelope.id
-          : decodeURIComponent(parsed.pathname.split("/").at(-1)!);
-      const row = records.get(id);
-      // The guard reads the harness's own record of failed outcome writes,
-      // never the engine's page view.
-      if (failedOutcomes.has(`${id}|${peer}`))
-        violations.push(`${kind} to ${peer} with a pending write`);
-      if (kind === "post") {
-        assert.equal(options!.body, row!.transport);
-        const mark = row!.peers[peer].sendAttempt;
-        if (!mark || marks.has(mark))
-          violations.push(`POST to ${peer} without its own mark`);
-        if (mark) marks.add(mark);
-      }
-      const request = { peer, kind, id, at: Date.now() - 10_000 };
-      requests.push(request);
-      return control.respond(request);
-    },
-  );
-  const writes: { id: string; next: OutboxItem; failed: boolean }[] = [];
-  const failedOutcomes = new Map<string, string>();
-  const store = {
-    async get(_store: string, id: string) {
-      if (control.failRead()) throw quota();
-      return records.get(id);
-    },
-    async list() {
-      if (control.failList()) throw quota();
-      return [...records.values()];
-    },
-    async mergeOutbox(
-      id: string,
-      mutate: (s: OutboxItem, group: OutboxItem[]) => OutboxItem,
-      predecessors: readonly string[] = [],
-    ) {
-      await control.beforeMerge(id);
-      const current = records.get(id);
-      if (!current) return undefined;
-      const parents = predecessors.flatMap((id) => {
-        const row = records.get(id);
-        return row ? [row] : [];
-      });
-      const next = mutate(current, parents);
-      control.observeMerge(next, (item) => mutate(item, parents));
-      const failed = control.failWrite(id, next);
-      writes.push({ id, next, failed });
-      for (const [peer, after] of Object.entries(next.peers)) {
-        const before = current.peers[peer];
-        if (JSON.stringify(before) === JSON.stringify(after)) continue;
-        const mark =
-          after.sendAttempt !== undefined &&
-          after.sendAttempt !== before?.sendAttempt;
-        if (mark) continue;
-        const key = `${id}|${peer}`;
-        if (failed && after.attempt) failedOutcomes.set(key, after.attempt);
-        else if (!failed && failedOutcomes.get(key) === after.attempt)
-          failedOutcomes.delete(key);
-      }
-      if (failed) throw quota();
-      records.set(id, next);
-      return next;
-    },
-    async discardOutbox(id: string) {
-      const row = records.get(id)!;
-      if (Object.values(row.peers).every((peer) => peer.state === "accepted"))
-        throw new Error("This record was delivered to every recipient.");
-      if (!row.stopped)
-        throw new Error("Stop retrying before you discard this record.");
-      records.delete(id);
-    },
-  };
-  engine = new DeliveryEngine(store as unknown as LocalStore);
-  const advance = async (ms: number) => {
-    await flush();
-    t.mock.timers.tick(ms);
-    await flush();
-  };
-  /** Steps the clock in one-second turns, so each timer gets its turn. */
-  const run = async (ms: number) => {
-    for (let elapsed = 0; elapsed < ms; elapsed += 1000)
-      await advance(Math.min(1000, ms - elapsed));
-  };
-  return {
-    item,
-    records,
-    requests,
-    violations,
-    writes,
-    control,
-    store,
-    get engine() {
-      return engine;
-    },
-    /** Empties the store, so this harness's engine has nothing left to do. */
-    close() {
-      records.clear();
-    },
-    reopen() {
-      failedOutcomes.clear();
-      engine = new DeliveryEngine(store as unknown as LocalStore);
-      return engine;
-    },
-    advance,
-    run,
-    peer(id = "self", record = item.id): PeerDelivery {
-      return records.get(record)!.peers[id];
-    },
-    row(record = item.id) {
-      return records.get(record)!;
-    },
-    log(peer?: string) {
-      return requests
-        .filter((request) => !peer || request.peer === peer)
-        .map((request) => `${request.at}:${request.kind}`);
-    },
-  };
+/** The rig with one record, which most cases use. */
+function harness(t: TestContext, { peers = ["self"] } = {}) {
+  const f = rig(t);
+  const [item] = f.add(rowFor(variants[1], peers, "main"));
+  return Object.assign(f, { item });
 }
 type Harness = ReturnType<typeof harness>;
-const setOnline = (online: boolean) => {
-  nav.onLine = online;
-  (globalThis.window as EventTarget).dispatchEvent(
-    new Event(online ? "online" : "offline"),
-  );
-};
 /** The fields that recovery must reproduce exactly. */
 const durable = (peer: PeerDelivery) => ({
   state: peer.state,
@@ -416,7 +157,6 @@ for (const s of ["queued", "unknown", "refused"] as Saved[])
             expected,
             `counterexample: ${JSON.stringify({ s, p, server, event, trace })}`,
           );
-          assert.deepEqual(f.violations, []);
         });
 
 test("model: two pending recipients commit in either order to the same rows", async (t) => {
@@ -444,9 +184,6 @@ test("model: two pending recipients commit in either order to the same rows", as
     await f.run(20_000);
     finals.push(JSON.stringify([f.peer("a").state, f.peer("b").state]));
     assert.deepEqual(f.log(), ["0:post", "0:post"]);
-    assert.deepEqual(f.violations, []);
-    f.close();
-    t.mock.timers.reset();
   }
   assert.deepEqual(finals, [
     JSON.stringify(["accepted", "refused"]),
@@ -479,9 +216,7 @@ function answer(f: Harness, kind: OutcomeCase) {
     if (request.kind === "envelope")
       return kind === "unreadable variant"
         ? Promise.reject(new TypeError("dropped"))
-        : new Response(
-            kind === "proved mismatch" ? otherBytes() : variantBytes(),
-          );
+        : new Response(kind === "proved mismatch" ? otherBytes : variantBytes);
     if (request.kind === "receipt") return notFound();
     switch (kind) {
       case "accepted":
@@ -497,13 +232,13 @@ function answer(f: Harness, kind: OutcomeCase) {
         );
       case "unreadable variant":
         return Response.json(
-          receiptFor(f.item, { envelope_hash: variantHash() }),
+          receiptFor(f.item, { envelope_hash: variantHash }),
           { status: 201 },
         );
       case "proved mismatch":
         return Response.json(
           receiptFor(f.item, {
-            envelope_hash: core.contentHash(core.utf8(otherBytes())),
+            envelope_hash: core.contentHash(core.utf8(otherBytes)),
           }),
           { status: 201 },
         );
@@ -523,8 +258,6 @@ for (const kind of outcomes)
       control.control.respond = answer(control, kind);
       await control.engine.tick();
       const expected = durable(control.peer());
-      control.close();
-      t.mock.timers.reset();
 
       const f = harness(t);
       Object.assign(f.item.peers.self, originalTokens);
@@ -595,7 +328,6 @@ for (const kind of outcomes)
         "both original tokens on every local replay",
       );
       assert.deepEqual(durable(replay.next.peers.self), expected);
-      assert.deepEqual(f.violations, []);
       assert.equal(f.row().transport, f.item.transport);
     });
 
@@ -621,8 +353,8 @@ test("fault: a failed list read retries the list and keeps local writes", async 
 test("fault: a failed record read delays that record alone", async (t) => {
   const f = harness(t);
   // Created after the fake clock starts, so that it is due now.
-  const other = outboxItem(profile(31), "other", 0, f.item.recipients!);
-  f.records.set(other.id, other);
+  const other = rowFor(profile(31), ["self"], "other", 0);
+  f.add(other);
   f.control.respond = (request) =>
     Response.json(receiptFor(f.records.get(request.id)!), { status: 201 });
   let reads = 0;
@@ -662,10 +394,10 @@ for (const phase of ["receipt", "envelope"] as const)
       if (request.kind === "receipt")
         return broken && phase === "receipt"
           ? json(500, { message: "Failed" })
-          : Response.json(receiptFor(f.item, { envelope_hash: variantHash() }));
+          : Response.json(receiptFor(f.item, { envelope_hash: variantHash }));
       return broken
         ? Promise.reject(new TypeError("dropped"))
-        : new Response(variantBytes());
+        : new Response(variantBytes);
     };
     await f.engine.tick();
     assert.equal(f.peer().state, "unknown");
@@ -701,16 +433,7 @@ for (const status of [201, 429])
     const f = harness(t);
     f.control.respond = (request) => {
       if (request.kind !== "post") return Response.json(receiptFor(f.item));
-      const body = new ReadableStream({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode('{"id":'));
-          controller.error(new TypeError("dropped"));
-        },
-      });
-      return new Response(body, {
-        status,
-        headers: { "retry-after": "600" },
-      });
+      return brokenBody(status, "600");
     };
     await f.engine.tick();
     assert.equal(f.peer().state, "unknown");
@@ -725,7 +448,7 @@ test("fault: a listener error after the outcome commit stops nothing", async (t)
     if (items[0]?.peers.self.state === "unknown" && thrown++ === 0)
       throw new Error("Test listener failure.");
   });
-  await flush();
+  await f.flush();
   await f.engine.tick();
   assert.equal(f.peer().state, "unknown");
   assert.equal(f.engine.nextTryAt(f.row(), "self"), 25_000);
@@ -795,7 +518,7 @@ for (const kind of [...outcomes, "missing address"] as const)
       if (action === "reload") {
         // The pending write is lost with the tab. The new engine follows the
         // saved row, which keeps its send mark when a POST started.
-        const engine = f.reopen();
+        const engine = f.reload();
         storageWorks = true;
         assert.equal(engine.hasPendingWrite(f.item.id), false);
         if (kind !== "missing address")
@@ -811,7 +534,6 @@ for (const kind of [...outcomes, "missing address"] as const)
           assert.equal(f.peer().state, "accepted");
         else assert.equal(f.peer().failure, "unresolved");
       }
-      assert.deepEqual(f.violations, []);
       assert.equal(
         f.records.get(f.item.id)?.transport ?? f.item.transport,
         f.item.transport,
@@ -833,13 +555,6 @@ test("command: a missing address shows export text while its result awaits a sav
 // ---------------------------------------------------------------------------
 // 5. Races held open with barriers.
 
-function barrier() {
-  let open!: () => void;
-  const opened = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  return { opened, open };
-}
 test("race: Stop then Resume during an automatic lookup runs a fresh attempt after it", async (t) => {
   const f = harness(t);
   unknownRow(f);
@@ -852,17 +567,16 @@ test("race: Stop then Resume during an automatic lookup runs a fresh attempt aft
     return notFound();
   };
   const first = f.engine.tick();
-  await flush();
+  await f.flush();
   await f.engine.stop(f.item.id);
   const resumed = f.engine.resume(f.item.id);
-  await flush();
+  await f.flush();
   hold.open();
   await first;
   await resumed;
   // The old attempt saved its own result. Resume then ran a fresh attempt.
   assert.equal(f.row().stopped, false);
   assert.equal(f.peer().state, "accepted");
-  assert.deepEqual(f.violations, []);
 });
 test("race: Discard waits for an open POST and keeps the accepted record", async (t) => {
   const f = harness(t);
@@ -872,10 +586,10 @@ test("race: Discard waits for an open POST and keeps the accepted record", async
     return Response.json(receiptFor(f.item), { status: 201 });
   };
   const sending = f.engine.tick();
-  await flush();
+  await f.flush();
   await f.engine.stop(f.item.id);
   const discarding = f.engine.discard(f.item.id);
-  await flush();
+  await f.flush();
   hold.open();
   await sending;
   await assert.rejects(discarding, /delivered to every recipient/);
@@ -894,9 +608,9 @@ test("race: Try now during a held outcome commit joins it and then decides", asy
     }
   };
   const sending = f.engine.tick();
-  await flush();
+  await f.flush();
   const trying = f.engine.tryNow(f.item.id);
-  await flush();
+  await f.flush();
   hold.open();
   await sending;
   await trying;
@@ -970,20 +684,13 @@ async function slowAnswer(
     }
     if (request.kind === "receipt")
       return phase === "envelope"
-        ? Response.json(receiptFor(f.item, { envelope_hash: variantHash() }))
+        ? Response.json(receiptFor(f.item, { envelope_hash: variantHash }))
         : notFound();
-    return new Response(variantBytes());
+    return new Response(variantBytes);
   };
 }
 function unknownRow(f: Harness) {
-  Object.assign(f.item.peers.self, {
-    state: "unknown",
-    attempts: 1,
-    nextAttempt: 10_000,
-    sendAttempt: "older",
-    sendStarted: 1,
-    attempt: "older",
-  });
+  Object.assign(f.item.peers.self, SENT, { nextAttempt: Date.now() });
 }
 for (const phase of ["post", "receipt", "envelope"] as Kind[])
   for (const [header, at] of [
@@ -1070,13 +777,13 @@ for (const failSave of [false, true])
     f.control.respond = (request) => {
       if (request.kind === "post")
         return Response.json(
-          receiptFor(f.item, { envelope_hash: variantHash() }),
+          receiptFor(f.item, { envelope_hash: variantHash }),
           { status: 201 },
         );
       if (request.kind === "envelope")
         return ++envelopes === 1
           ? Promise.reject(new TypeError("dropped"))
-          : new Response(variantBytes());
+          : new Response(variantBytes);
       return json(503, { message: "Busy" });
     };
     let left = failSave ? 1 : 0;
@@ -1101,7 +808,7 @@ for (const phase of ["receipt", "envelope"] as const)
       state: "unknown",
       attempts: 2,
       verifyReceipt: true,
-      receipt: receiptFor(f.item, { envelope_hash: variantHash() }),
+      receipt: receiptFor(f.item, { envelope_hash: variantHash }),
       nextAttempt: 625_000,
       sendAttempt: "older",
       sendStarted: 1,
@@ -1110,7 +817,7 @@ for (const phase of ["receipt", "envelope"] as const)
     f.control.respond = (request) =>
       request.kind === phase
         ? Promise.reject(new TypeError("offline"))
-        : Response.json(receiptFor(f.item, { envelope_hash: variantHash() }));
+        : Response.json(receiptFor(f.item, { envelope_hash: variantHash }));
     nav.onLine = false;
     await f.engine.tryNow(f.item.id);
     assert.equal(f.peer().nextAttempt, 625_000);
@@ -1122,7 +829,7 @@ test("verification: a newly observed variant keeps its check when the envelope G
   unknownRow(f);
   f.control.respond = (request) =>
     request.kind === "receipt"
-      ? Response.json(receiptFor(f.item, { envelope_hash: variantHash() }))
+      ? Response.json(receiptFor(f.item, { envelope_hash: variantHash }))
       : Promise.reject(new TypeError("offline"));
   nav.onLine = false;
   await f.engine.tryNow(f.item.id);
@@ -1145,13 +852,13 @@ test("verification: a completed check then a 422 pauses sends", async (t) => {
     request.kind === "receipt"
       ? Response.json(
           receiptFor(f.item, {
-            envelope_hash: variantHash(),
+            envelope_hash: variantHash,
             body_status: "missing",
             body_hash: null,
           }),
         )
       : request.kind === "envelope"
-        ? new Response(variantBytes())
+        ? new Response(variantBytes)
         : json(422, refusedBody);
   await f.engine.tick();
   assert.equal(f.peer().state, "refused");
@@ -1173,7 +880,6 @@ test("verification: a lost POST answer then a 404 permits the identical retry", 
   await f.run(15_000);
   assert.deepEqual(f.log(), ["0:post", "15000:receipt", "15000:post"]);
   assert.equal(f.peer().state, "accepted");
-  assert.deepEqual(f.violations, []);
 });
 
 // ---------------------------------------------------------------------------
@@ -1185,15 +891,10 @@ for (const order of [
 ])
   test(`peers ${order.join(", ")}: a failing write for one never moves the other`, async (t) => {
     const f = harness(t, { peers: order });
-    const unrelated = outboxItem(
-      profile(41),
-      "unrelated",
-      0,
-      f.item.recipients!,
-    );
-    const child = outboxItem(profile(42), "main", 1, f.item.recipients!);
-    f.records.set(unrelated.id, unrelated);
-    f.records.set(child.id, child);
+    const unrelated = rowFor(profile(41), order, "unrelated", 0);
+    const child = rowFor(profile(42), order, "main", 1);
+    f.add(unrelated);
+    f.add(child);
     f.control.respond = (request) =>
       request.kind === "post"
         ? Response.json(receiptFor(f.records.get(request.id)!), { status: 201 })
@@ -1213,12 +914,11 @@ for (const order of [
     // A's pending acceptance lets the child go to A.
     assert.equal(f.peer("a", child.id).state, "accepted");
     assert.equal(f.engine.peerView(f.row(), "a").status, "saving-accepted");
-    assert.deepEqual(f.violations, []);
   });
 test("group: a pending nonacceptance holds the child for that recipient only, until it commits", async (t) => {
   const f = harness(t, { peers: ["a", "b"] });
-  const child = outboxItem(profile(43), "main", 1, f.item.recipients!);
-  f.records.set(child.id, child);
+  const child = rowFor(profile(43), ["a", "b"], "main", 1);
+  f.add(child);
   f.control.respond = (request) =>
     request.kind === "post"
       ? request.id === f.item.id && request.peer === "a"
@@ -1251,8 +951,8 @@ test("group: a saved future delay on the parent gives the child its turn", async
     sendStarted: 1,
     attempt: "older",
   });
-  const child = outboxItem(profile(44), "main", 1, f.item.recipients!);
-  f.records.set(child.id, child);
+  const child = rowFor(profile(44), ["self"], "main", 1);
+  f.add(child);
   f.control.respond = (request) =>
     Response.json(receiptFor(f.records.get(request.id)!), { status: 201 });
   await f.engine.tick();
@@ -1264,113 +964,29 @@ test("group: a saved future delay on the parent gives the child its turn", async
 // The signing boundary: a committed group returns after a failed delivery.
 
 test("Signer.publish returns the saved record after a failed outcome save", async (t) => {
-  Object.defineProperties(globalThis, {
-    window: { configurable: true, value: new EventTarget() },
-    document: { configurable: true, value: new EventTarget() },
-  });
-  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10_000 });
-  const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, [
-    "sign",
-    "verify",
-  ])) as CryptoKeyPair;
-  const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
-  const seed = base64url.decode(jwk.d!);
-  const identity = core.identityFromSeed(seed);
-  const genesis = core.createEvent(
-    seed,
-    [],
-    "0".repeat(32),
-    { kind: "identity.profile" },
-    { name: "Initial", bio: [], links: [] },
-  );
-  const outbox = new Map<string, OutboxItem>();
-  const heads = new Map<string, string[]>([[identity, [genesis.envelope.id]]]);
-  let failAccept = 1;
-  const store = {
-    async get(table: string, id: string) {
-      if (table === "outbox") return outbox.get(id);
-      if (table === "heads") return heads.get(id);
-      return undefined;
-    },
-    async list(table: string) {
-      if (table === "outbox") return [...outbox.values()];
-      if (table === "ownhistory") return [genesis.envelope];
-      return [];
-    },
-    async queueGroup(signed: OutboxItem[]) {
-      for (const row of signed) outbox.set(row.id, row);
-      heads.set(identity, [signed.at(-1)!.id]);
-    },
-    async mergeOutbox(
-      id: string,
-      mutate: (s: OutboxItem, group: OutboxItem[]) => OutboxItem,
-    ) {
-      const next = mutate(outbox.get(id)!, []);
-      if (next.peers.self.state === "accepted" && failAccept-- > 0)
-        throw quota();
-      outbox.set(id, next);
-      return next;
-    },
-    async discardOutbox() {},
-  };
-  let posts = 0;
-  t.mock.method(
-    globalThis,
-    "fetch",
-    async (_url: string, options?: RequestInit) => {
-      assert.equal(options?.method, "POST");
-      posts++;
-      const parsed = JSON.parse(options!.body as string) as Transport;
-      return Response.json(receiptFor(outbox.get(parsed.envelope.id)!), {
-        status: 201,
-      });
-    },
-  );
-  const backup: KeyBackup = {
-    format: "jbovlacku-key-backup",
-    version: 1,
-    identity,
-    jwe: "",
-  };
-  const session = {
-    store,
-    storageAvailable: true,
-    backup,
-    identity,
-    workingKey: pair.privateKey,
-    preferences: defaultPreferences,
-    subscribe() {
-      return () => {};
-    },
-    async signingDisabled() {
-      return null;
-    },
-    touch() {},
-  } as unknown as Session;
-  const delivery = new DeliveryEngine(store as unknown as LocalStore);
-  const own = new OwnState(store as unknown as LocalStore, session, () => true);
-  const signer = new Signer(session, delivery, () => true);
+  const f = rig(t);
+  const { signer, session } = await f.signer();
+  const own = new OwnState(session.store, session, () => true);
+  f.control.failOutcome = first(1);
   const target = "jve1:" + "b".repeat(64);
   const results = await signer.publish([
     { action: { kind: "judgment.set", target, value: "bless" }, body: null },
   ]);
   own.invalidate();
   assert.equal(results.length, 1);
-  assert.equal(outbox.size, 1);
-  assert.equal(results[0].transport, outbox.get(results[0].id)!.transport);
+  assert.equal(f.records.size, 1);
+  assert.equal(results[0].transport, f.row(results[0].id).transport);
   const judgment = (await own.registers())?.judgments.get(target);
   assert.equal(
     judgment && "value" in judgment ? judgment.value : undefined,
     "bless",
   );
-  assert.equal(posts, 1);
+  assert.deepEqual(f.log(), ["0:post"]);
+  assert.notEqual(f.peer().state, "accepted");
   // The pending acceptance commits locally. Nothing is sent again.
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  t.mock.timers.tick(1_000);
-  for (let i = 0; i < 20; i++)
-    await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.equal(outbox.get(results[0].id)!.peers.self.state, "accepted");
-  assert.equal(posts, 1);
+  await f.advance(1_000);
+  assert.equal(f.peer().state, "accepted");
+  assert.deepEqual(f.log(), ["0:post"]);
 });
 
 for (const probe of ["repair", "offline"] as const)
@@ -1402,19 +1018,8 @@ for (const probe of ["repair", "offline"] as const)
 test("a resumed predecessor holds the child at its next recipient", async (t) => {
   const f = harness(t, { peers: ["a", "b"] });
   f.item.stopped = true;
-  const child = outboxItem(
-    core.createEvent(
-      new Uint8Array(32).fill(35),
-      [f.item.id],
-      "1".repeat(32),
-      { kind: "identity.profile" },
-      { name: "Child", bio: [], links: [] },
-    ),
-    "main",
-    1,
-    f.item.recipients!,
-  );
-  f.records.set(child.id, child);
+  const child = rowFor(profile(35, [f.item.id]), ["a", "b"], "main", 1);
+  f.add(child);
   const held = barrier();
   f.control.respond = async (r) => {
     if (r.id === child.id && r.peer === "a") await held.opened;
@@ -1426,7 +1031,7 @@ test("a resumed predecessor holds the child at its next recipient", async (t) =>
     next.peers.b.state === "unknown" &&
     !next.peers.b.sendAttempt;
   const sending = f.engine.tryNow(child.id);
-  await flush();
+  await f.flush();
   await assert.rejects(f.engine.resume(f.item.id));
   assert.equal(f.engine.hasPendingWrite(f.item.id), true);
   held.open();
@@ -1491,7 +1096,7 @@ test("a manual repair stores the lookup deadline before its POST finishes", asyn
   };
   const attempt = f.engine.tryNow(f.item.id);
   try {
-    await flush();
+    await f.flush();
     assert.equal(f.requests.at(-1)?.kind, "post");
     assert.equal(f.peer().nextAttempt, 130_000);
   } finally {
@@ -1506,19 +1111,11 @@ for (const sameRecipients of [false, true])
     nav.onLine = false;
     const parent = f.item;
     const children = (["b", "a"] as const).map((peer, index) => {
-      const child = outboxItem(
-        core.createEvent(
-          new Uint8Array(32).fill(35),
-          [parent.id],
-          String(index + 1).repeat(32),
-          { kind: "identity.profile" },
-          { name: "Child", bio: [], links: [] },
-        ),
+      const child = rowFor(
+        profile(35, [parent.id], String(index + 1)),
+        sameRecipients ? ["a", "b"] : [peer],
         parent.group,
         index + 1,
-        sameRecipients
-          ? parent.recipients!
-          : { [peer]: parent.recipients![peer] },
       );
       if (sameRecipients) {
         const other = peer === "a" ? "b" : "a";
@@ -1529,7 +1126,7 @@ for (const sameRecipients of [false, true])
           receipt: receiptFor(child),
         };
       }
-      f.records.set(child.id, child);
+      f.add(child);
       return child;
     });
     const held = barrier();
@@ -1545,10 +1142,10 @@ for (const sameRecipients of [false, true])
         : notFound();
     };
     const first = f.engine.tryNow(children[0].id);
-    await flush();
+    await f.flush();
     assert.equal(f.requests[0]?.peer, "b");
     const second = f.engine.tryNow(children[1].id);
-    await flush();
+    await f.flush();
     held.open();
     await Promise.all([first, second]);
     assert.deepEqual(
@@ -1560,20 +1157,19 @@ for (const sameRecipients of [false, true])
         [children[1].id, "post"],
       ],
     );
-    assert.deepEqual(f.violations, []);
   });
 
 test("a parent's failed write during the child's lookup holds the repair POST", async (t) => {
   const f = harness(t);
   const parent = f.item;
   parent.stopped = true;
-  const child = outboxItem(profile(53), parent.group, 1, parent.recipients!);
+  const child = rowFor(profile(53), ["self"], parent.group, 1);
   Object.assign(child.peers.self, {
     state: "unknown",
     attempts: 1,
     attempt: "older",
   });
-  f.records.set(child.id, child);
+  f.add(child);
   const held = barrier();
   f.control.respond = async (request) => {
     if (request.id === parent.id) return json(503, {});
@@ -1588,7 +1184,7 @@ test("a parent's failed write during the child's lookup holds the repair POST", 
     next.peers.self.state === "unknown" &&
     !next.peers.self.sendAttempt;
   const retry = f.engine.tryNow(child.id);
-  await flush();
+  await f.flush();
   assert.equal(f.requests[0]?.id, child.id);
   await assert.rejects(f.engine.resume(parent.id));
   held.open();
@@ -1608,20 +1204,14 @@ for (const action of ["Try now", "Resume", "direct dispatch"] as const)
     const f = harness(t, { peers: ["a", "b"] });
     const rows = [f.item];
     for (let order = 1; order < 4; order++) {
-      const row = outboxItem(
-        core.createEvent(
-          new Uint8Array(32).fill(35),
-          [rows.at(-1)!.id],
-          String(order).repeat(32),
-          { kind: "identity.profile" },
-          { name: "Later record", bio: [], links: [] },
-        ),
+      const row = rowFor(
+        profile(35, [rows.at(-1)!.id], String(order)),
+        ["a", "b"],
         f.item.group,
         order,
-        f.item.recipients!,
       );
       rows.push(row);
-      f.records.set(row.id, row);
+      f.add(row);
     }
     f.control.respond = (request) =>
       request.kind === "post" ? json(503, {}, "600") : notFound();
@@ -1638,7 +1228,6 @@ for (const action of ["Try now", "Resume", "direct dispatch"] as const)
           1,
           `${row.order}: ${peer}`,
         );
-    assert.deepEqual(f.violations, []);
   });
 
 for (const input of [
@@ -1661,7 +1250,7 @@ for (const input of [
     }
     const variant = input.endsWith("variant");
     f.control.respond = (r) => {
-      if (r.kind === "envelope") return new Response(variantBytes());
+      if (r.kind === "envelope") return new Response(variantBytes);
       if ((!firstIsPost && r.kind === "receipt") || f.requests.length === 1) {
         if (input === "absent receipt") return json(404, {}, "10");
         return json(
@@ -1669,7 +1258,7 @@ for (const input of [
           receiptFor(
             f.item,
             variant
-              ? { envelope_hash: variantHash() }
+              ? { envelope_hash: variantHash }
               : { body_status: "missing", body_hash: null },
           ),
           "10",
@@ -1688,7 +1277,6 @@ for (const input of [
       `10000:${variant ? "envelope" : "post"}`,
     ]);
     assert.equal(f.peer().state, "accepted");
-    assert.deepEqual(f.violations, []);
   });
 
 test("a superseding send mark invalidates a postponed repair", async (t) => {
@@ -1747,14 +1335,14 @@ test("a receipt and its envelope can postpone two different requests", async (t)
       return json(
         200,
         receiptFor(f.item, {
-          envelope_hash: variantHash(),
+          envelope_hash: variantHash,
           body_status: "missing",
           body_hash: null,
         }),
         "10",
       );
     if (request.kind === "envelope")
-      return new Response(variantBytes(), { headers: { "Retry-After": "10" } });
+      return new Response(variantBytes, { headers: { "Retry-After": "10" } });
     return Response.json(receiptFor(f.item), { status: 201 });
   };
   await f.engine.tick();
@@ -1766,7 +1354,6 @@ test("a receipt and its envelope can postpone two different requests", async (t)
   await f.run(1_000);
   assert.deepEqual(f.log(), ["0:receipt", "10000:envelope", "20000:post"]);
   assert.equal(f.peer().state, "accepted");
-  assert.deepEqual(f.violations, []);
 });
 
 test("a postponed repair waits for its local commit and a new mark", async (t) => {
@@ -1793,14 +1380,13 @@ test("a postponed repair waits for its local commit and a new mark", async (t) =
   await f.run(1_000);
   assert.deepEqual(f.log(), ["0:receipt", "10000:post"]);
   assert.equal(f.peer().state, "accepted");
-  assert.deepEqual(f.violations, []);
 });
 
 test("the send mark uses predecessor state read in its transaction", async (t) => {
   const f = harness(t);
   f.item.stopped = true;
-  const child = outboxItem(profile(54), f.item.group, 1, f.item.recipients!);
-  f.records.set(child.id, child);
+  const child = rowFor(profile(54), ["self"], f.item.group, 1);
+  f.add(child);
   const mark = barrier();
   let reachedMark = false;
   f.control.beforeMerge = async (id) => {
@@ -1816,7 +1402,7 @@ test("the send mark uses predecessor state read in its transaction", async (t) =
     next.peers.self.state === "unknown" &&
     !next.peers.self.sendAttempt;
   const sending = f.engine.tryNow(child.id);
-  await flush();
+  await f.flush();
   assert.equal(reachedMark, true);
   await assert.rejects(f.engine.resume(f.item.id));
   mark.open();
@@ -1832,25 +1418,16 @@ test("the send mark uses predecessor state read in its transaction", async (t) =
 function chain(f: Harness, count: number) {
   const rows = [f.item];
   for (let order = 1; order < count; order++) {
-    const row = outboxItem(
+    const row = rowFor(
       profile(60 + order),
+      Object.keys(f.item.peers),
       f.item.group,
       order,
-      f.item.recipients!,
     );
     rows.push(row);
-    f.records.set(row.id, row);
+    f.add(row);
   }
   return rows;
-}
-/** Counts reads of the whole outbox. */
-function countLists(f: Harness) {
-  const reads = { count: 0 };
-  f.control.failList = () => {
-    reads.count++;
-    return false;
-  };
-  return reads;
 }
 
 for (const [records, peers, limit] of [
@@ -1864,17 +1441,18 @@ for (const [records, peers, limit] of [
     f.control.respond = ({ id }) =>
       Response.json(receiptFor(f.records.get(id)!));
     f.engine.subscribe(() => {});
-    await flush();
-    const reads = countLists(f);
+    await f.flush();
+    const before = f.reads.list;
     const release = f.engine.holdAutomatic(rows.map((row) => row.id));
     await f.engine.invalidate();
     const { items, failure } = await f.engine.deliverGroup(rows);
     release();
-    await flush();
+    await f.flush();
     assert.equal(failure, undefined);
     assert.ok(items.every((item) => f.engine.view(item).delivered));
     assert.equal(f.requests.length, records * peers.length);
-    assert.ok(reads.count <= limit, `${reads.count} full reads`);
+    const reads = f.reads.list - before;
+    assert.ok(reads <= limit, `${reads} full reads`);
   });
 
 for (const command of [
@@ -1909,11 +1487,11 @@ for (const command of [
       command === "Discard"
         ? assert.rejects(f.engine.discard(f.item.id))
         : undefined;
-    const reads = countLists(f);
+    const before = f.reads.list;
     await f.run(4_000);
-    const early = reads.count;
+    const early = f.reads.list - before;
     await f.run(8_000);
-    assert.equal(reads.count, early, "reads grow with the wait");
+    assert.equal(f.reads.list - before, early, "reads grow with the wait");
     assert.ok(early <= 1, `${early} reads around the retry time`);
     assert.deepEqual(f.log(), ["3000:receipt"]);
     held.open();
@@ -1926,5 +1504,4 @@ for (const command of [
       f.requests.filter((r) => r.id === f.item.id).map((r) => r.at),
       [3_000, 33_000],
     );
-    f.close();
   });
