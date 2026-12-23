@@ -593,7 +593,7 @@ pub fn rank_word_bytes(bytes: &[u8], word: &str) -> Result<Value> {
 /// Ranks one word. `reviewers_limit` asks for bounded reviewer details per
 /// score. Without it, the aggregate lookup does no reviewer-detail work and
 /// the scores carry no `reviewers` field.
-fn rank_word_state(
+pub fn rank_word_state(
     evaluation: &jvc_state::Evaluation,
     word: &str,
     reviewers_limit: Option<usize>,
@@ -1665,15 +1665,8 @@ impl EvaluationSession {
         &self,
         overlay: Option<Vec<u8>>,
     ) -> std::result::Result<EvaluationSession, JsValue> {
-        let overlay = overlay
-            .map(|bytes| {
-                serde_json::from_value::<Option<Value>>(parse_json(&bytes).map_err(fail)?)
-                    .map_err(|e| fail(Error::new("evaluation", e.to_string())))
-            })
-            .transpose()?
-            .flatten();
         Ok(Self {
-            state: self.state.with_overlay(overlay),
+            state: self.state.with_overlay(overlay_value(overlay)?),
             identity: session_identity(),
             preparation: Default::default(),
             preparation_generation: Default::default(),
@@ -1776,6 +1769,60 @@ impl EvaluationSession {
     ) -> std::result::Result<String, JsValue> {
         output(rank_word_state(self.state.evaluation(), word, Some(reviewers)).map_err(fail)?)
     }
+    /// The word-independent public inputs of a local ranking, as canonical JSON.
+    pub fn ranking_base(&self) -> std::result::Result<String, JsValue> {
+        let base = serde_json::to_value(self.state.evaluation().ranking_base())
+            .map_err(|e| fail(Error::new("ranking_inputs", e.to_string())))?;
+        canonical_value(&base).map(text).map_err(fail)
+    }
+    /// The public inputs of a local ranking that belong to one word.
+    pub fn ranking_inputs(&self, word: &str) -> std::result::Result<String, JsValue> {
+        output(self.state.evaluation().word_inputs(word))
+    }
+}
+
+fn overlay_value(overlay: Option<Vec<u8>>) -> std::result::Result<Option<Value>, JsValue> {
+    overlay
+        .map(|bytes| parse_json(&bytes).map_err(fail))
+        .transpose()
+        .map(|value| value.filter(|value| !value.is_null()))
+}
+
+/// Ranks words from the public ranking inputs of a server and a private
+/// overlay. It holds one ranking base and no records.
+#[wasm_bindgen]
+pub struct PersonalRanker {
+    base: jvc_state::RankingBase,
+}
+#[wasm_bindgen]
+impl PersonalRanker {
+    #[wasm_bindgen(constructor)]
+    pub fn new(base: &[u8]) -> std::result::Result<PersonalRanker, JsValue> {
+        Ok(Self {
+            base: ranking_wire(base)?,
+        })
+    }
+    /// Gives the result that `EvaluationSession::rank_with_reviewers` gives
+    /// for the full evaluation with the same overlay.
+    pub fn rank(
+        &self,
+        word: &str,
+        inputs: &[u8],
+        overlay: Option<Vec<u8>>,
+        reviewers: Option<usize>,
+    ) -> std::result::Result<String, JsValue> {
+        let evaluation =
+            jvc_state::Evaluation::from_ranking_inputs(&self.base, word, &ranking_wire(inputs)?)
+                .map_err(fail)?;
+        let evaluation = evaluation
+            .with_overlay(overlay_value(overlay)?.map(std::rc::Rc::new), |issuer| {
+                evaluation.lifecycle.is_suspended(issuer)
+            });
+        output(rank_word_state(&evaluation, word, reviewers).map_err(fail)?)
+    }
+}
+fn ranking_wire<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> std::result::Result<T, JsValue> {
+    serde_json::from_slice(bytes).map_err(|e| fail(Error::new("ranking_inputs", e.to_string())))
 }
 
 fn assignment_status(current: Option<&str>, eligibility: &jvc_state::Eligibility) -> &'static str {
