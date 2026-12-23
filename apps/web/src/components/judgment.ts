@@ -148,10 +148,6 @@ async function signJudgment(
               target.id,
             );
             if ("arrow" in choice) {
-              if (!history.snapshot && !current?.known)
-                throw new Error(
-                  "Your judgment is unknown here. Nothing was signed.",
-                );
               const now =
                 current?.known && current.value === choice.arrow
                   ? "clear"

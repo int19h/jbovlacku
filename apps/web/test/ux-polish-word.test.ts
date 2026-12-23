@@ -2522,7 +2522,7 @@ test("an incomplete local judgment history refuses to sign", async ({
   ).toBe(0);
 });
 
-test("an offline arrow needs a known judgment for its own target", async ({
+test("an offline arrow signs a first judgment for its own target", async ({
   page,
 }) => {
   await createIdentity(page);
@@ -2532,16 +2532,23 @@ test("an offline arrow needs a known judgment for its own target", async ({
   await openWord(page, "vlacku");
   const entry = block(page, fixture().definitions.vlacku);
   await expect(entry).toContainText("Your judgment is unknown here");
-  await entry.getByRole("button", { name: "Oppose" }).click();
-  await expect(page.getByRole("status")).toHaveText(
-    "Your judgment is unknown here. Nothing was signed.",
-  );
+  const oppose = entry.getByRole("button", { name: "Oppose" });
+  await oppose.click();
+  await expect(oppose).toHaveAttribute("aria-pressed", "true");
   expect(
     await page.evaluate(async () => {
       const { LocalStore } = await import(String("/src/data/store.ts"));
-      return (await new LocalStore().list("outbox")).length;
+      return (await new LocalStore().list("outbox")).map(
+        (item: any) => JSON.parse(item.transport).envelope.header.action,
+      );
     }),
-  ).toBe(0);
+  ).toEqual([
+    {
+      kind: "judgment.set",
+      target: fixture().definitions.vlacku,
+      value: "curse",
+    },
+  ]);
 });
 
 test("a later clear replaces an earlier pending endorsement on the word page", async ({
