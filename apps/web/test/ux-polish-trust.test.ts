@@ -661,7 +661,9 @@ test("public trust Undo cannot sign twice while its first clear is pending", asy
   } finally {
     release();
   }
-  await expect(page.getByRole("status")).toContainText("Signed a clear.");
+  await expect(page.locator("#app > [role=status]")).toContainText(
+    "Signed a clear.",
+  );
   await expect(undo).toHaveCount(0);
   expect(cleared.size).toBe(1);
 });
