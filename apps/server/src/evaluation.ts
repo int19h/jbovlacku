@@ -11,6 +11,7 @@ import type {
   Evaluation,
   EvaluationPackageRecord,
   EvaluationSessionOptions,
+  WordInputs,
 } from "../../../packages/core/src/index.ts";
 import type {
   EvaluationRuntime,
@@ -276,6 +277,9 @@ export class NodeEvaluationRuntime implements EvaluationRuntime {
       isAvailable: () => connection.isAvailable(),
       rankWord: (word, reviewers) =>
         connection.request("rank", { word, reviewers }),
+      rankingBase: () => connection.request<string>("rankingBase"),
+      rankingInputs: (word) =>
+        connection.request<WordInputs>("rankingInputs", word),
       checkpoint: (binding, resultsOnly = false) =>
         connection.request<Uint8Array>(
           resultsOnly ? "resultCheckpoint" : "checkpoint",

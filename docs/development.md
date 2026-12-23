@@ -1233,6 +1233,16 @@ It also requires stale requests to leave the current preparation unchanged.
 The runner writes `_wasm-report.json` into `JVC_STATE_PARITY_DIR`.
 `JVC_STATE_PARITY_WASM_DIR` selects another directory of browser bindings. `JVC_CHROMIUM` selects another Chromium executable.
 
+A Rust test compares a ranking from the public ranking inputs with a ranking from the full evaluation on small fixtures.
+`scripts/personal-view-parity.ts` makes the same comparison on the cached evaluation of a server data directory, for each word and three overlays:
+
+```sh
+npx tsx scripts/personal-view-parity.ts DATA_DIR WORK_DIR --shards 4
+```
+
+Run it after a change to the Rust ranking code or to the ranking inputs. It only reads `DATA_DIR`. `WORK_DIR` must be outside it.
+Each shard needs about 1 GiB of memory. With `--capture EVENTS.jsonl`, it uses the trust rules and judgments of a synthetic activity capture and adds more overlays.
+
 The [ranking guide](../crates/jvc-rank/README.md) describes its independent route oracle and eleven measurement scenarios.
 Its measurement script uses `CARGO_TARGET_DIR` or the repository's `target` directory.
 It requires an explicit output file and refuses to replace existing evidence.

@@ -3,13 +3,17 @@
 //! A fork, an overlay sibling, or a retained prepared input shares
 //! structures with a state. These tests count the allocations that an
 //! operation makes on the current thread, and compare them with the
-//! units the operation charged.
+//! units the operation charged. The last test does the same for the
+//! ranking inputs, which copy parts of a state.
 
 use jvc_core::{
     BodyAvailability, Header, VerifiedEnvelope, body_descriptor, canonical_value, hash_id,
     identity_from_seed, inspect_body, sign_header, verify_envelope, word_id,
 };
-use jvc_state::{EvaluatedState, EvaluationOptions, Limits, PreparedEvaluationInput};
+use jvc_state::{
+    EvaluatedState, Evaluation, EvaluationOptions, Limits, PreparedEvaluationInput, RankingBase,
+    WordInputs,
+};
 use serde_json::{Value, json};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -740,4 +744,65 @@ fn view_parents_are_charged_before_they_are_collected() {
         counts[1] <= counts[0] + 8,
         "building with 1 and 64 parents made {counts:?} allocations"
     );
+}
+
+/// Each list of the ranking inputs is copied once. Many people can claim one
+/// rafsi for a word, and many people can judge that one assignment.
+#[test]
+fn ranking_inputs_copy_each_list_once() {
+    let word = format!("jvw1:{:064x}", 1);
+    let assignment = format!("jvr1:{:064x}", 1);
+    let key = |i: usize| format!("ed25519:{i:064x}");
+    let work = |claims: usize, judges: usize, rules: usize| {
+        let publications: Vec<_> = (0..claims)
+            .map(|i| {
+                json!({
+                    "id": format!("jve1:{i:064x}"), "kind": "rafsi.publish", "language": null,
+                    "assignment": assignment, "eligible": "eligible",
+                    "content_available": true, "status": "active", "effective": true,
+                })
+            })
+            .collect();
+        let judgments: BTreeMap<_, _> = (0..judges).map(|i| (key(i), "bless")).collect();
+        let trust = |word: &str| -> Vec<_> {
+            (0..rules)
+                .map(|i| {
+                    json!({
+                        "actor": key(i), "subject": key(i + 1), "values": ["heed"],
+                        "scope": {"kind": "*", "word": word, "language": "*"},
+                    })
+                })
+                .collect()
+        };
+        let base: RankingBase = serde_json::from_value(json!({
+            "version": 1, "view": format!("jve1:{:064x}", 1), "available": true, "reasons": [],
+            "policy": null, "key_actor": {}, "suspended": {}, "trust": trust("*"),
+        }))
+        .unwrap();
+        let inputs: WordInputs = serde_json::from_value(json!({
+            "version": 1, "publications": publications,
+            "judgments": {assignment.as_str(): judgments}, "trust": trust(&word),
+        }))
+        .unwrap();
+        let (evaluation, rebuild) =
+            allocations(|| Evaluation::from_ranking_inputs(&base, &word, &inputs).unwrap());
+        let (projected_base, base_count) = allocations(|| evaluation.ranking_base());
+        let (projected, word_count) = allocations(|| evaluation.word_inputs(&word));
+        assert_eq!(projected_base, base);
+        assert_eq!(projected, inputs);
+        [rebuild, base_count, word_count]
+    };
+    let together = work(200, 200, 200);
+    let alone = [work(200, 1, 1), work(1, 200, 1), work(1, 1, 200)];
+    for (i, step) in ["rebuild", "ranking base", "word inputs"]
+        .into_iter()
+        .enumerate()
+    {
+        let sum: usize = alone.iter().map(|counts| counts[i]).sum();
+        assert!(
+            together[i] <= sum,
+            "{step}: {} allocations for the three lists together, {sum} for each list alone",
+            together[i]
+        );
+    }
 }
