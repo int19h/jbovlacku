@@ -139,7 +139,7 @@ export async function publishPage(
     );
     const outcome = el("div");
     main.append(outcome);
-    savedPublicationView(app, outcome, context)(undefined, last.ids);
+    savedPublicationView(app, outcome, context)(last.ids);
     return;
   }
   const saver = new DraftSaver(app, draft);
@@ -810,7 +810,7 @@ export async function publishPage(
               if (error instanceof PublicationConflictError) {
                 if (error.kind === "already-published" && error.record) {
                   bindSaved();
-                  renderSaved(undefined, error.record.ids);
+                  renderSaved(error.record.ids);
                   app.announce(error.message);
                   return;
                 }
@@ -843,7 +843,7 @@ export async function publishPage(
                 signed.items,
                 signed.action,
               );
-              renderSaved(signed.items);
+              renderSaved(signed.ids, signed.items);
               const { items: results, failure } = await delivery;
               if (failure) {
                 if (app.delivery.hasPendingWrite(failure.id))
@@ -875,7 +875,6 @@ export async function publishPage(
 
                 return;
               }
-              renderSaved(results);
             } finally {
               signed.action.release();
             }
@@ -951,7 +950,7 @@ export async function publishPage(
   refreshPublish();
   if (published) {
     bindSaved();
-    renderSaved(undefined, published.ids);
+    renderSaved(published.ids);
   }
 }
 /** Keeps every saved-group path current until its route closes. */
@@ -972,12 +971,10 @@ function savedPublicationView(
   // A later-step failure note belongs to outcome and survives group updates.
   let bound = false;
   let unsubscribe: (() => void) | undefined;
-  let generation = 0;
   let currentItems: OutboxItem[] | undefined;
   let ids: string[] = [];
   let previous = "";
   let readFailed = false;
-  let reading = false;
   let retrying = false;
   const live = () => context.live() && !context.signal.aborted;
   const summarized = () =>
@@ -1009,7 +1006,6 @@ function savedPublicationView(
         ? "saved-publication-progress"
         : "notice";
     readFailure.hidden = !readFailed;
-    readAgain.disabled = reading;
     const signature = JSON.stringify({
       headline,
       explanation: state.explanation,
@@ -1048,39 +1044,6 @@ function savedPublicationView(
       replacement?.focus();
     }
   };
-  const refresh = async () => {
-    if (reading || !live()) return;
-    const focusedRead = document.activeElement === readAgain;
-    reading = true;
-    const current = generation;
-    paint();
-    try {
-      const stored = await Promise.all(
-        ids.map((id) => app.store.get<OutboxItem>("outbox", id)),
-      );
-      if (!live() || current !== generation) return;
-      currentItems = stored.filter((item): item is OutboxItem => Boolean(item));
-      readFailed = false;
-    } catch {
-      if (live() && current === generation) readFailed = true;
-    } finally {
-      reading = false;
-      paint();
-      if (
-        focusedRead &&
-        live() &&
-        (document.activeElement === document.body ||
-          document.activeElement === readAgain)
-      ) {
-        const next = readFailed
-          ? readAgain
-          : content.querySelector<HTMLElement>(
-              '[data-saved-action="retry"]:not([disabled]), [data-saved-action="open"]',
-            );
-        next?.focus();
-      }
-    }
-  };
   const retry = async () => {
     if (retrying || readFailed || !currentItems || !live()) return;
     const { unfinished } = summarized();
@@ -1097,12 +1060,11 @@ function savedPublicationView(
             : describe(failure.error),
         );
     } finally {
-      await refresh();
       retrying = false;
       paint();
     }
   };
-  const readAgain = button("Retry reading", refresh, {
+  const readAgain = button("Retry reading", () => app.delivery.invalidate(), {
     class: "btn",
     "data-saved-action": "read",
   });
@@ -1112,44 +1074,31 @@ function savedPublicationView(
     ),
     readAgain,
   );
-  context.signal.addEventListener(
-    "abort",
-    () => {
-      generation++;
-      unsubscribe?.();
-    },
-    { once: true },
-  );
-  return (
-    initial: OutboxItem[] | undefined,
-    savedIds = initial?.map((item) => item.id) ?? [],
-  ) => {
+  context.signal.addEventListener("abort", () => unsubscribe?.(), {
+    once: true,
+  });
+  /** Shows the group. A group that this page just signed brings its rows. */
+  return (savedIds: string[], initial?: OutboxItem[]) => {
     if (!box.parentNode) {
       if (bound) outcome.append(box);
       else outcome.replaceChildren(box);
     }
     bound = true;
     unsubscribe?.();
-    const current = ++generation;
     ids = savedIds;
     currentItems = initial;
     readFailed = false;
-    const render = (items: OutboxItem[]) => {
-      if (!live() || current !== generation) return;
-      currentItems = ids
-        .map((id) => items.find((item) => item.id === id))
-        .filter((item): item is OutboxItem => Boolean(item));
-      readFailed = false;
-      paint();
-    };
     paint();
-    if (!context.signal.aborted)
-      unsubscribe = app.delivery.subscribe(render, () => {
-        if (!live() || current !== generation) return;
-        readFailed = true;
-        paint();
-      });
-    if (!initial) void refresh();
+    if (!live()) return;
+    unsubscribe = app.delivery.watch((rows, unreadable) => {
+      const known = ids.flatMap((id) => rows.filter((row) => row.id === id));
+      // A list that this browser could not read does not show that a record
+      // is gone. The last known records stay.
+      if (!unreadable || known.length >= (currentItems ?? ids).length)
+        currentItems = known;
+      readFailed = unreadable;
+      paint();
+    }, initial);
   };
 }
 

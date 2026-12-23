@@ -3,6 +3,7 @@ import {
   acceptFirstSignature,
   corePath,
   createIdentity,
+  createSuccessor,
   fixture,
   openWord,
   PASSPHRASE,
@@ -23,32 +24,6 @@ async function endorseFirst(page: Page, word = "cukta") {
     .getByRole("button", { name: "Endorse" });
   await endorse.click();
 }
-/** Creates the successor key on the handover page and passes its backup test. */
-async function createSuccessor(page: Page) {
-  await page.getByLabel("New passphrase for the new key").fill(PASSPHRASE);
-  await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
-  const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Create the new key" }).click();
-  await page
-    .getByRole("button", { name: "Download the new key's backup" })
-    .click();
-  const download = await downloadPromise;
-  const path = await download.path();
-  const fingerprint = (
-    await page
-      .getByRole("region", { name: "New key" })
-      .locator(".fingerprint")
-      .innerText()
-  ).replace(/\s+/g, "");
-  await page.getByLabel("Backup file").setInputFiles(path!);
-  await page.getByLabel("Its passphrase").fill(PASSPHRASE);
-  await page.getByRole("button", { name: "Test the backup" }).click();
-  await expect(page.locator("main").getByRole("status").last()).toContainText(
-    "recovers the new key",
-  );
-  return "ed25519:" + fingerprint.replace(/^ed25519/, "");
-}
-
 // Mirror routes fetch from the page. A route handler that is still running
 // when the test ends must not fail the test after the browser closes.
 test.afterEach(async ({ page }) => {

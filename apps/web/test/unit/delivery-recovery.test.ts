@@ -444,7 +444,7 @@ test("fault: a listener error after the outcome commit stops nothing", async (t)
   const f = harness(t);
   f.control.respond = answer(f, "unknown");
   let thrown = 0;
-  f.engine.subscribe((items) => {
+  f.engine.watch((items) => {
     if (items[0]?.peers.self.state === "unknown" && thrown++ === 0)
       throw new Error("Test listener failure.");
   });
@@ -1032,6 +1032,7 @@ test("a resumed predecessor holds the child at its next recipient", async (t) =>
     id === f.item.id &&
     next.peers.b.state === "unknown" &&
     !next.peers.b.sendAttempt;
+  await f.open();
   const sending = f.engine.tryNow(child.id);
   await f.flush();
   await assert.rejects(f.engine.resume(f.item.id));
@@ -1139,6 +1140,7 @@ for (const sameRecipients of [false, true])
         ? Response.json(receiptFor(f.records.get(request.id)!))
         : notFound();
     };
+    await f.open();
     const first = f.engine.tryNow(children[0].id);
     await f.flush();
     assert.equal(f.requests[0]?.peer, "b");
@@ -1181,6 +1183,7 @@ test("a parent's failed write during the child's lookup holds the repair POST", 
     id === parent.id &&
     next.peers.self.state === "unknown" &&
     !next.peers.self.sendAttempt;
+  await f.open();
   const retry = f.engine.tryNow(child.id);
   await f.flush();
   assert.equal(f.requests[0]?.id, child.id);
@@ -1214,6 +1217,7 @@ for (const action of ["Try now", "Resume", "direct dispatch"] as const)
     f.control.respond = (request) =>
       request.kind === "post" ? json(503, {}, "600") : notFound();
     const last = rows.at(-1)!;
+    await f.open();
     if (action === "Resume") {
       last.stopped = true;
       await f.engine.resume(last.id);
@@ -1380,37 +1384,6 @@ test("a postponed repair waits for its local commit and a new mark", async (t) =
   assert.equal(f.peer().state, "accepted");
 });
 
-test("the send mark uses predecessor state read in its transaction", async (t) => {
-  const f = harness(t);
-  f.item.stopped = true;
-  const child = rowFor(profile(54), ["self"], f.item.group, 1);
-  f.add(child);
-  const mark = barrier();
-  let reachedMark = false;
-  f.control.hold = ({ type, id }) => {
-    if (type !== "write" || id !== child.id || reachedMark) return;
-    reachedMark = true;
-    return mark.opened;
-  };
-  f.control.respond = (r) =>
-    r.id === f.item.id ? json(503, {}) : Response.json(receiptFor(child));
-  f.control.failWrite = (id, next) =>
-    id === f.item.id &&
-    next.peers.self.state === "unknown" &&
-    !next.peers.self.sendAttempt;
-  const sending = f.engine.tryNow(child.id);
-  await f.flush();
-  assert.equal(reachedMark, true);
-  await assert.rejects(f.engine.resume(f.item.id));
-  mark.open();
-  await sending;
-  assert.equal(f.engine.hasPendingWrite(f.item.id), true);
-  assert.equal(
-    f.requests.some((request) => request.id === child.id),
-    false,
-  );
-});
-
 /** A group whose records form one chain, as a signing action saves it. */
 function chain(f: Harness, count: number) {
   const rows = [f.item];
@@ -1427,12 +1400,12 @@ function chain(f: Harness, count: number) {
   return rows;
 }
 
-for (const [records, peers, limit] of [
-  [2, ["self"], 9],
-  [4, ["self"], 15],
-  [4, ["a", "b"], 23],
+for (const [records, peers] of [
+  [2, ["self"]],
+  [4, ["self"]],
+  [4, ["a", "b"]],
 ] as const)
-  test(`cost: a publication of ${records} records to ${peers.length} recipients makes at most ${limit} full outbox reads`, async (t) => {
+  test(`cost: a publication of ${records} records to ${peers.length} recipients makes no full outbox read`, async (t) => {
     const f = harness(t, { peers: [...peers] });
     const rows = chain(f, records);
     f.control.respond = ({ id }) =>
@@ -1441,15 +1414,40 @@ for (const [records, peers, limit] of [
     await f.flush();
     const before = f.reads.list;
     const action = f.engine.holdAutomatic(rows.map((row) => row.id));
-    await f.engine.invalidate();
+    action.saved(rows);
     const { items, failure } = await f.engine.deliverGroup(rows, rows, action);
     action.release();
     await f.flush();
     assert.equal(failure, undefined);
     assert.ok(items.every((item) => f.engine.summary(item).delivered));
     assert.equal(f.requests.length, records * peers.length);
-    const reads = f.reads.list - before;
-    assert.ok(reads <= limit, `${reads} full reads`);
+    assert.equal(f.writes.length, 2 * records * peers.length);
+    assert.equal(f.reads.list, before);
+  });
+
+for (const navigations of [0, 3])
+  test(`cost: 20 due records with slow answers and ${navigations} page changes go out one after the other`, async (t) => {
+    const f = harness(t);
+    for (let index = 1; index < 20; index++)
+      f.add(rowFor(profile(100 + index), ["self"], `group ${index}`));
+    for (const id of f.records.keys()) f.server(id, "self").hold.post = 2_000;
+    let open = 0;
+    f.control.observe = (work) => {
+      if (work.type !== "request") return;
+      open += work.open ? 1 : -1;
+      assert.ok(open <= 1, "two requests at the same time");
+    };
+    f.engine.start();
+    for (let index = 0; index < navigations; index++) {
+      await f.advance(1_500);
+      void f.engine.invalidate();
+    }
+    await f.run(60_000);
+    assert.ok(
+      [...f.records.values()].every((row) => f.engine.summary(row).delivered),
+    );
+    assert.equal(f.posts(), 20);
+    assert.equal(f.reads.list, 1 + navigations);
   });
 
 for (const command of [
@@ -1485,15 +1483,15 @@ for (const command of [
         ? assert.rejects(f.engine.discard(f.item.id))
         : undefined;
     const before = f.reads.list;
-    await f.run(4_000);
-    const early = f.reads.list - before;
-    await f.run(8_000);
-    assert.equal(f.reads.list - before, early, "reads grow with the wait");
-    assert.ok(early <= 1, `${early} reads around the retry time`);
+    await f.run(12_000);
+    assert.equal(f.reads.list, before);
     assert.deepEqual(f.log(), ["3000:receipt"]);
     held.open();
     await work;
     await discarded;
+    await f.flush();
+    // Only a refused Discard reads the list, for changes of another tab.
+    assert.equal(f.reads.list - before, command === "Discard" ? 1 : 0);
     // The failed attempt started at 3 s, and it was the second one.
     assert.equal(f.engine.summary(f.row()).pairs[0].next?.at, 43_000);
     await f.run(18_000);

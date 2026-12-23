@@ -318,7 +318,7 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
   });
   const start = options.now ?? 10_000;
   const at = () => Date.now() - start;
-  /** The second tab runs in its own context. All else belongs to the page. */
+  /** Each tab runs in its own context. */
   const context = new AsyncLocalStorage<Tab>();
   const timers = new Map<number, { at: number; run: () => void; tab: Tab }>();
   let timer = 0;
@@ -326,7 +326,9 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: start });
   t.mock.method(globalThis, "setTimeout", (run: () => void, ms = 0) => {
     const tab = context.getStore() ?? page.tab;
-    timers.set(++timer, { at: Date.now() + Math.max(1, ms), run, tab });
+    const at = Date.now() + Math.max(1, ms);
+    timer++;
+    if (tab.open) timers.set(timer, { at, run, tab });
     return timer;
   });
   t.mock.method(globalThis, "clearTimeout", (id: number) => timers.delete(id));
@@ -352,12 +354,30 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
   /** Each record as it was signed. The server knows it after a Discard too. */
   const signed = new Map<string, OutboxItem>();
   const servers = new Map<string, ServerPair>();
+  /** The transactions of all tabs that did not end, in order. */
+  const transactions = new Map<
+    Work,
+    { tab: Tab; ended: Promise<void>; done: () => void }
+  >();
+  const isWrite = ({ type }: Work) => type === "write" || type === "commit";
+  /** A closed page loses its timers and its open transactions. */
+  const close = (tab: Tab) => {
+    tab.open = false;
+    for (const [id, timer] of timers) if (timer.tab === tab) timers.delete(id);
+    for (const [work, other] of transactions)
+      if (other.tab === tab) {
+        transactions.delete(work);
+        other.done();
+      }
+  };
   const requests: Request[] = [];
   const violations: string[] = [];
   const writes: { id: string; next: OutboxItem; failed: boolean }[] = [];
   const reads = { list: 0, get: 0 };
   // Facts that a reload keeps.
   const marks = new Map<string, "saved" | "used">();
+  /** The marks whose transaction started while the browser had a connection. */
+  const connected = new Set<string | undefined>();
   const actions = new AsyncLocalStorage<Action>();
   let activity = 0;
 
@@ -474,7 +494,11 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
       const last = requests.findLast(
         (other) => other !== request && other.id === id && other.peer === peer,
       );
-      if (kind === "receipt" || last?.kind === "post" || !last?.online)
+      const mark = row?.peers[peer].sendAttempt;
+      if (
+        !(kind === "post" && connected.has(mark)) &&
+        (kind === "receipt" || last?.kind === "post" || !last?.online)
+      )
         broken("while the browser is offline");
     }
     if (kind !== "post") return;
@@ -549,23 +573,42 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
     };
     const never = new Promise<never>(() => {});
     /**
-     * A write commits and answers in one task. A read answers in a later task
-     * than its snapshot, so another write can commit between the two.
+     * Transactions run as in IndexedDB. A write waits for each earlier
+     * transaction, and a read waits for each earlier write. A commit covers
+     * the outbox and the history. The other work covers one of the two.
      */
     const transaction = async <T>(
       work: Work,
       run: () => T,
       seen: () => Seen = () => (work.id ? see(work.id) : []),
     ): Promise<T> => {
-      const reads = ["read", "list", "history"].includes(work.type);
+      if (!tab.open) return never;
+      const reads = !isWrite(work);
+      const earlier = [...transactions].flatMap(([other, { ended }]) =>
+        (isWrite(work) || isWrite(other)) &&
+        (work.type === "commit" ||
+          other.type === "commit" ||
+          (work.type === "history") === (other.type === "history"))
+          ? [ended]
+          : [],
+      );
+      let done!: () => void;
+      const ended = new Promise<void>((resolve) => (done = resolve));
+      transactions.set(work, { tab, done, ended });
       const end = (failed: boolean, rows: Seen = []) => {
         activity++;
+        transactions.delete(work);
+        done();
         Object.assign(work, { open: false, failed });
         control.observe?.(work, rows);
       };
       work.action = actions.getStore();
       control.observe?.(work, []);
       await next();
+      if (earlier.length) {
+        await Promise.all(earlier);
+        await next();
+      }
       if (!reads) await held(work);
       if (!tab.open) return never;
       let result: { value: T; rows: Seen } | { error: unknown };
@@ -715,6 +758,7 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
             : { kind: "none" },
           open: true,
         };
+        if (nav.onLine) connected.add(work.change.after?.sendAttempt);
         return transaction(work, () => {
           const made = run();
           if (!made) return undefined;
@@ -914,11 +958,17 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
     }
   }
 
-  let page = openTab();
+  /** The page runs in the context of the test itself. */
+  const openPage = () => {
+    const opened = openTab();
+    context.enterWith(opened.tab);
+    return opened;
+  };
+  let page = openPage();
   let second: ReturnType<typeof openTab> | undefined;
   const tabs = () => [page.tab, ...(second ? [second.tab] : [])];
   closePage = () => {
-    for (const tab of tabs()) tab.open = false;
+    for (const tab of tabs()) close(tab);
   };
   t.mock.method(globalThis, "fetch", (url: string, init?: RequestInit) =>
     (context.getStore() === second?.tab ? (second ?? page) : page).fetch(
@@ -999,10 +1049,8 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
     },
     /** Closes the page and opens a new one on the same store. */
     reload() {
-      page.tab.open = false;
-      for (const [id, { tab }] of timers)
-        if (tab === page.tab) timers.delete(id);
-      return (page = openTab()).engine;
+      close(page.tab);
+      return (page = openPage()).engine;
     },
     /** A second tab on the same store. It keeps its own memory. */
     openSecond() {
@@ -1012,16 +1060,17 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
         engine: opened.engine,
         store: opened.store,
         run: <T>(work: () => T): T => context.run(opened.tab, work),
-        close() {
-          opened.tab.open = false;
-          for (const [id, { tab }] of timers)
-            if (tab === opened.tab) timers.delete(id);
-        },
+        close: () => close(opened.tab),
       };
     },
     /** The page comes to the front. */
     show() {
       page.tab.window.dispatchEvent(new Event("visibilitychange"));
+    },
+    /** A page opens and reads the list. No delivery starts. */
+    async open() {
+      page.engine.subscribe(() => {});
+      await flush();
     },
     /** Runs the next timer at its exact time, if it is due by then. */
     tick(until: number): boolean {

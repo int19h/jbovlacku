@@ -173,7 +173,7 @@ export function buildShell(
     marker.setAttribute("aria-label", `${count} not delivered`);
     marker.title = `${count} not delivered`;
   };
-  delivery.subscribe(renderMarker, () => {});
+  delivery.subscribe((_news, unfinished) => renderMarker(unfinished));
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
   return {
     main,

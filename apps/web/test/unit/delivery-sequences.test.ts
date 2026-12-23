@@ -136,7 +136,8 @@ test("a first send with its saved mark is not listed beside a failed record", as
 
 test("the file keeps a record during the retry of its failed read", async (t) => {
   const w = rig(t);
-  w.control.failRead = first(1);
+  // The turn reads the row, and the end of the action reads it again.
+  w.control.failRead = first(2);
   const { done } = await publish(w, ["only"]);
   await done.catch(() => {});
   await w.flush();
@@ -152,4 +153,38 @@ test("the file keeps a record during the retry of its failed read", async (t) =>
   open();
   await w.flush();
   assert.deepEqual(look(w).file, []);
+});
+
+test("a signed group keeps its order while its first record cannot be read", async (t) => {
+  const w = rig(t);
+  w.control.failList = () => Date.now() < 12_000;
+  w.control.failRead = (id) => orderOf(w, id) === 0 && Date.now() < 12_000;
+  const { done } = await publish(w, ["first", "second"]);
+  await done.catch(() => {});
+  await w.flush();
+  assert.equal(w.requests.length, 0);
+  assert.deepEqual(look(w).listed, [0, 1]);
+  assert.match(look(w).text(1), /until this browser can read an earlier/);
+  await w.run(20_000);
+  assert.deepEqual(
+    w.requests.map(({ id }) => orderOf(w, id)),
+    [0, 1],
+  );
+  assert.equal(look(w).count, 0);
+});
+
+test("no automatic retry of a record runs during its signing action", async (t) => {
+  const w = rig(t);
+  w.control.respond = (request) =>
+    w.requests.length === 1 ? json(503, {}) : w.answer(request);
+  const open = holdPost(w, 1);
+  const { done } = await publish(w, ["first", "second"]);
+  // The first record is due after 15 seconds. The action still runs.
+  await w.run(40_000);
+  assert.equal(w.requests.length, 2);
+  open();
+  await done;
+  await w.advance(250);
+  assert.deepEqual(w.log().slice(2), ["40250:receipt", "40250:post"]);
+  assert.equal(look(w).count, 0);
 });

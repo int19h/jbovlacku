@@ -228,6 +228,35 @@ export async function transferFixture(
   return data;
 }
 
+/**
+ * Creates the successor key on the handover page and passes its backup test.
+ * Returns the identity of the new key.
+ */
+export async function createSuccessor(page: Page) {
+  await page.getByLabel("New passphrase for the new key").fill(PASSPHRASE);
+  await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Create the new key" }).click();
+  await page
+    .getByRole("button", { name: "Download the new key's backup" })
+    .click();
+  const download = await downloadPromise;
+  const path = await download.path();
+  const fingerprint = (
+    await page
+      .getByRole("region", { name: "New key" })
+      .locator(".fingerprint")
+      .innerText()
+  ).replace(/\s+/g, "");
+  await page.getByLabel("Backup file").setInputFiles(path!);
+  await page.getByLabel("Its passphrase").fill(PASSPHRASE);
+  await page.getByRole("button", { name: "Test the backup" }).click();
+  await expect(page.locator("main").getByRole("status").last()).toContainText(
+    "recovers the new key",
+  );
+  return "ed25519:" + fingerprint.replace(/^ed25519/, "");
+}
+
 /** Installs a failing page subscriber on the next saved lifecycle change. */
 export async function failLifecycleListener(
   page: Page,
@@ -241,7 +270,11 @@ export async function failLifecycleListener(
           ? (await import(String("/src/app/context.ts"))).OwnState.prototype
           : (await import(String("/src/data/delivery.ts"))).DeliveryEngine
               .prototype;
-    const method = source === "identity" ? "adoptSuccessor" : "invalidate";
+    const method = {
+      identity: "adoptSuccessor",
+      history: "invalidate",
+      delivery: "holdAutomatic",
+    }[source];
     const original = target[method];
     target[method] = function (...args: unknown[]) {
       target[method] = original;

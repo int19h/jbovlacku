@@ -248,7 +248,60 @@ export function backoff(attempts: number, retryAfterMs: number | null): number {
     ? Math.max(exponential, delay)
     : exponential;
 }
-export type DeliveryListener = (items: OutboxItem[]) => void;
+/** What changed. No reader needs storage to follow it. */
+export type DeliveryNews =
+  /** A full read worked. These are all records, sorted. */
+  | { kind: "all"; items: OutboxItem[] }
+  /** This tab read, saved or deleted these records. */
+  | { kind: "rows"; items: OutboxItem[]; gone: string[] }
+  /** Only facts in memory changed, such as a phase or a wait. */
+  | { kind: "memory" }
+  /** A full read failed. A later one follows by itself. */
+  | { kind: "unreadable" };
+/** Gets each change, and the unfinished records that the engine knows. */
+export type DeliveryListener = (
+  news: DeliveryNews,
+  unfinished: OutboxItem[],
+) => void;
+const byAge = (a: OutboxItem, b: OutboxItem) =>
+  a.signedAt - b.signedAt ||
+  a.group.localeCompare(b.group) ||
+  a.order - b.order;
+/** True for two rows of one record with the same delivery facts. */
+const sameFacts = (a: OutboxItem, b: OutboxItem) =>
+  a.stopped === b.stopped &&
+  JSON.stringify(a.peers) === JSON.stringify(b.peers);
+/** One value for each recipient of a record. Each change makes news. */
+class PairMap<T> {
+  private records = new Map<string, Map<string, T>>();
+  constructor(private changed: () => void) {}
+  get(id: string, peerId: string): T | undefined {
+    return this.records.get(id)?.get(peerId);
+  }
+  has(id: string, peerId?: string): boolean {
+    const peers = this.records.get(id);
+    return peerId === undefined ? !!peers : peers?.has(peerId) === true;
+  }
+  set(id: string, peerId: string, value: T) {
+    let peers = this.records.get(id);
+    if (!peers) this.records.set(id, (peers = new Map()));
+    peers.set(peerId, value);
+    this.changed();
+  }
+  /** Drops one recipient, or the whole record. */
+  delete(id: string, peerId?: string) {
+    const peers = this.records.get(id);
+    if (!peers || (peerId !== undefined && !peers.delete(peerId))) return;
+    if (peerId === undefined || !peers.size) this.records.delete(id);
+    this.changed();
+  }
+  ids() {
+    return [...this.records.keys()];
+  }
+  entries(id: string): [string, T][] {
+    return [...(this.records.get(id) ?? [])];
+  }
+}
 /** The peer saved with the record for one recipient, or null without saved address evidence. */
 export function savedPeer(item: OutboxItem, peerId: string): Peer | null {
   const saved = item.recipients?.[peerId];
@@ -327,13 +380,20 @@ type DeliveryTurns = {
   visited: Map<string, Set<string>>;
   /** The recipients whose turn is over, also without an attempt. */
   passed: Map<string, Set<string>>;
-  /** Unfinished rows by group. One full read supplies them for all turns. */
-  groups?: Map<string, OutboxItem[]>;
 };
+const newTurns = (): DeliveryTurns => ({
+  visited: new Map(),
+  passed: new Map(),
+});
 /** The turns of an action, and the end of each record's turn. */
 type Turns = { turns: DeliveryTurns; ended: Map<string, () => void> };
-/** An action that starts with a commit. The release ends its hold. */
-export type GroupAction = Turns & { release: () => void };
+/** An action that starts with a commit. */
+export type GroupAction = Turns & {
+  /** Gives the engine the rows that the commit saved. */
+  saved: (rows: OutboxItem[]) => void;
+  /** Ends the hold on automatic work. */
+  release: () => void;
+};
 type DeliveryWork = {
   served: Set<string>;
   result: Promise<OutboxItem | undefined>;
@@ -359,32 +419,51 @@ export class DeliveryEngine {
   private profileCompletions?: Set<string>;
   private profileSkipped?: Set<string>;
   private profileWarnings?: Set<string>;
-  private timer: ReturnType<typeof setTimeout> | undefined;
-  private scheduleGeneration = 0;
+  /**
+   * The working set: every unfinished record that this tab knows. Only
+   * `install`, `learn` and `forget` change it. A full read and a commit both
+   * hold whole groups, so it has every unfinished member of a group.
+   */
+  private open = new Map<string, OutboxItem>();
+  private groups = new Map<string, Map<string, OutboxItem>>();
+  /** The full read that runs now, and the one that must follow it. */
+  private reading: Promise<boolean> | undefined;
+  private following: Promise<boolean> | undefined;
+  /** Rows since the start of the full read. An absent record is undefined. */
+  private newer: Map<string, OutboxItem | undefined> | undefined;
+  /** Set after a failed full read. Automatic work waits for the next one. */
   private listRetryAt = 0;
+  /** What the next microtask tells the listeners. */
+  private news:
+    | {
+        all?: OutboxItem[];
+        unreadable?: boolean;
+        rows: Map<string, OutboxItem | undefined>;
+      }
+    | undefined;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  /** An automatic pass runs. The network timer waits for its end. */
+  private passing = false;
   /** A failed read of one record delays that record alone. */
   private recordRetryAt = new Map<string, number>();
   /** Local read or send-mark backoff can clear on Resume. Server waits cannot. */
-  private peerWaits = new Map<string, Map<string, number>>();
-  private serverWaits = new Map<string, Map<string, number>>();
+  private peerWaits = new PairMap<number>(() => this.touch());
+  private serverWaits = new PairMap<number>(() => this.touch());
   /** Evidence for the next request, bound to the saved recipient version. */
   private continuations = new Map<string, Map<string, Continuation>>();
   /** Records whose last failure came from a recipient, not from the record. */
   private recipientFailed = new Set<string>();
   private pendingRevision = 0;
   private readRevision = new WeakMap<PeerDelivery, number>();
-  private pendingWrites = new Map<string, Map<string, PendingWrite>>();
+  private pendingWrites = new PairMap<PendingWrite>(() => this.touch());
   /** Recipients with an attempt running in this tab, and its phase. */
-  private activePeers = new Map<
-    string,
-    Map<string, { id: string; phase: AttemptPhase }>
-  >();
+  private activePeers = new PairMap<{ id: string; phase: AttemptPhase }>(() =>
+    this.touch(),
+  );
   /** Attempts between their send-mark transaction and the POST dispatch. */
   private marking = new Map<string, Set<Promise<void>>>();
   /** The timer for local writes. It never waits for network work. */
   private localTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Unfinished rows by group, from the last full read. */
-  private knownGroups = new Map<string, OutboxItem[]>();
   /** Record commands in order. A queued command goes before new automatic work. */
   private commands = new Map<string, Promise<unknown>>();
   /** How many commands are queued or running for each record. */
@@ -392,89 +471,196 @@ export class DeliveryEngine {
   /** Records that a Discard is about to delete. No new attempt starts. */
   private locked = new Set<string>();
   private listeners = new Set<DeliveryListener>();
-  private readErrors = new Map<DeliveryListener, (error: unknown) => void>();
   private inFlight = new Map<string, DeliveryWork>();
   /** Newly saved groups take their first turn through the signing action. */
   private initialDelivery = new Map<string, number>();
   /** Records in actions, with the recipients whose turn there is over. */
   private groupTurns = new Map<string, Set<ReadonlySet<string>>>();
   constructor(private store: LocalStore) {
-    window.addEventListener("online", () => {
-      void this.notify().catch(() => {});
-      void this.tick();
-    });
-    window.addEventListener("offline", () => {
-      this.schedule();
-      void this.notify().catch(() => {});
-    });
+    for (const change of ["online", "offline"])
+      window.addEventListener(change, () => void this.tick());
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") void this.tick();
     });
   }
-  subscribe(
-    listener: DeliveryListener,
-    onReadError?: (error: unknown) => void,
-  ) {
+  /** Adds a listener and starts one full read for it. */
+  subscribe(listener: DeliveryListener): () => void {
     this.listeners.add(listener);
-    if (onReadError) this.readErrors.set(listener, onReadError);
-    void this.items()
-      .then(listener, (error) =>
-        onReadError ? onReadError(error) : listener([]),
-      )
-      .catch(() => {});
-    return () => {
-      this.listeners.delete(listener);
-      this.readErrors.delete(listener);
-    };
+    void this.readList();
+    return () => this.listeners.delete(listener);
   }
-  private tell(items: OutboxItem[], readFailure?: { error: unknown }) {
-    for (const listener of this.listeners) {
-      const onReadError = this.readErrors.get(listener);
-      if (readFailure && onReadError)
-        notifyListener(onReadError, readFailure.error);
-      else notifyListener(listener, items);
+  /**
+   * Keeps the rows of a page and draws after each change. While a full read
+   * fails, `unreadable` is true, and the rows are the last known ones. No
+   * draw comes before the first full read ended, unless the page has rows.
+   */
+  watch(
+    draw: (
+      rows: OutboxItem[],
+      unreadable: boolean,
+      kind: DeliveryNews["kind"],
+    ) => void,
+    initial?: OutboxItem[],
+  ): () => void {
+    let rows = new Map(initial?.map((row) => [row.id, row]));
+    let started = initial !== undefined;
+    let unreadable = false;
+    return this.subscribe((news) => {
+      if (news.kind === "all")
+        rows = new Map(news.items.map((row) => [row.id, row]));
+      if (news.kind === "rows") {
+        for (const row of news.items) rows.set(row.id, row);
+        for (const id of news.gone) rows.delete(id);
+      }
+      if (news.kind === "all" || news.kind === "unreadable") {
+        started = true;
+        unreadable = news.kind === "unreadable";
+      }
+      if (started) draw([...rows.values()].sort(byAge), unreadable, news.kind);
+    });
+  }
+  /** A fact in memory changed. The timers and the readers follow it. */
+  private touch() {
+    if (this.news) return;
+    this.news = { rows: new Map() };
+    queueMicrotask(() => this.tell());
+  }
+  /** Sends what one synchronous block changed. */
+  private tell() {
+    const { all, unreadable, rows } = this.news!;
+    this.news = undefined;
+    this.arm();
+    const news: DeliveryNews[] = [];
+    if (all) news.push({ kind: "all", items: all });
+    if (unreadable) news.push({ kind: "unreadable" });
+    if (rows.size)
+      news.push({
+        kind: "rows",
+        items: [...rows.values()].filter((row) => row !== undefined),
+        gone: [...rows].flatMap(([id, row]) => (row ? [] : [id])),
+      });
+    if (!news.length) news.push({ kind: "memory" });
+    const unfinished = [...this.open.values()];
+    for (const item of news)
+      for (const listener of this.listeners)
+        notifyListener((news) => listener(news, unfinished), item);
+  }
+  private place(row: OutboxItem) {
+    const members = this.groups.get(row.group) ?? new Map();
+    if (isFinished(row)) {
+      this.open.delete(row.id);
+      members.delete(row.id);
+    } else {
+      this.open.set(row.id, row);
+      members.set(row.id, row);
     }
+    if (members.size) this.groups.set(row.group, members);
+    else this.groups.delete(row.group);
   }
-  /** Shows a change while work continues. The end of the work refreshes. */
-  private async notify() {
-    let items: OutboxItem[];
-    try {
-      items = await this.items();
-    } catch (error) {
-      this.tell([], { error });
+  /** Takes in a row that this tab read or saved. */
+  private learn(row: OutboxItem, revision = this.pendingRevision) {
+    const known = this.open.get(row.id);
+    if (known && sameFacts(known, row)) {
+      // The readers hold the known row. The read can still show that an
+      // older pending write is superseded.
+      this.newer?.set(row.id, known);
+      this.stamp(known, revision);
+      if (this.pendingWrites.has(row.id)) this.touch();
       return;
     }
-    this.knownGroups = this.groupsOf(items);
-    this.tell(items);
+    this.newer?.set(row.id, row);
+    this.stamp(row, revision);
+    this.place(row);
+    this.touch();
+    this.news!.rows.set(row.id, row);
   }
-  /** After work ends, one read arms the next timer and updates the pages. */
-  private async refresh(tell = true) {
-    this.armLocal();
-    // A newer schedule or a storage failure can set a timer during this read.
-    const generation = ++this.scheduleGeneration;
-    let items: OutboxItem[];
-    try {
-      items = await this.items();
-    } catch (error) {
-      if (generation === this.scheduleGeneration) this.deferListRead();
-      if (tell) this.tell([], { error });
-      return;
+  /** Drops a record that a read or a transaction did not find. */
+  private forget(id: string) {
+    this.newer?.set(id, undefined);
+    const known = this.open.get(id);
+    this.open.delete(id);
+    if (known) this.groups.get(known.group)?.delete(id);
+    this.dropFacts(id);
+    this.touch();
+    this.news!.rows.set(id, undefined);
+  }
+  private learnOrForget(
+    id: string,
+    row: OutboxItem | undefined,
+    revision?: number,
+  ) {
+    if (row) this.learn(row, revision);
+    else this.forget(id);
+  }
+  /** Takes in a full read. Rows that this tab got meanwhile are newer. */
+  private install(rows: OutboxItem[], revision: number) {
+    const newer = this.newer!;
+    const items = rows.flatMap((row) => {
+      if (!newer.has(row.id)) this.stamp(row, revision);
+      const latest = newer.has(row.id) ? newer.get(row.id) : row;
+      newer.delete(row.id);
+      return latest ? [latest] : [];
+    });
+    // A record that this tab committed during the read is not in the list.
+    for (const row of newer.values()) if (row) items.push(row);
+    items.sort(byAge);
+    this.open.clear();
+    this.groups.clear();
+    for (const row of items) this.place(row);
+    const present = new Set(items.map(({ id }) => id));
+    for (const id of new Set([
+      ...this.recordRetryAt.keys(),
+      ...this.peerWaits.ids(),
+      ...this.serverWaits.ids(),
+      ...this.continuations.keys(),
+      ...this.pendingWrites.ids(),
+    ])) {
+      if (!present.has(id)) this.dropFacts(id);
+      else if (!this.open.has(id)) this.dropWaits(id);
     }
-    this.knownGroups = this.groupsOf(items);
-    if (generation === this.scheduleGeneration) this.arm(items);
-    if (tell) this.tell(items);
+    this.listRetryAt = 0;
+    this.touch();
+    this.news!.all = items;
   }
-  /** Reads every record from storage. Other tabs can write at any time, so nothing is cached. */
-  async items(): Promise<OutboxItem[]> {
+  private dropWaits(id: string) {
+    this.recordRetryAt.delete(id);
+    this.peerWaits.delete(id);
+    this.serverWaits.delete(id);
+    this.continuations.delete(id);
+  }
+  private dropFacts(id: string) {
+    this.dropWaits(id);
+    this.pendingWrites.delete(id);
+  }
+  private stamp(row: OutboxItem, revision: number) {
+    for (const peer of Object.values(row.peers))
+      this.readRevision.set(
+        peer,
+        Math.max(this.readRevision.get(peer) ?? 0, revision),
+      );
+  }
+  /** One full read at a time, for every caller. True when it worked. */
+  private readList(): Promise<boolean> {
+    return (this.reading ??= this.readNow());
+  }
+  private async readNow(): Promise<boolean> {
     const revision = this.pendingRevision;
-    const items = await this.store.list<OutboxItem>("outbox");
-    for (const item of items) this.recordRead(item, revision);
-    return items.sort(
-      (a, b) =>
-        a.signedAt - b.signedAt ||
-        a.group.localeCompare(b.group) ||
-        a.order - b.order,
-    );
+    this.newer = new Map();
+    try {
+      this.install(await this.items(), revision);
+      return true;
+    } catch {
+      this.listRetryAt = Date.now() + BASE_DELAY;
+      this.touch();
+      this.news!.unreadable = true;
+      return false;
+    } finally {
+      this.newer = this.reading = undefined;
+    }
+  }
+  /** Every record, for a caller that needs the records and not their state. */
+  async items(): Promise<OutboxItem[]> {
+    return (await this.store.list<OutboxItem>("outbox")).sort(byAge);
   }
   /** True means that the next profile read needs current server data. */
   async restorePendingProfileReceipts(
@@ -721,24 +907,26 @@ export class DeliveryEngine {
       controller.abort();
     }
   }
-  private recordRead(item: OutboxItem, revision: number) {
-    for (const peer of Object.values(item.peers))
-      this.readRevision.set(peer, revision);
-  }
-  /** Reads one record from storage, bypassing the cache. */
+  /** Reads one record. The readers and the scheduler learn the result. */
   private async fresh(id: string): Promise<OutboxItem | undefined> {
     const revision = this.pendingRevision;
-    const item = await this.store.get<OutboxItem>("outbox", id);
-    if (item) this.recordRead(item, revision);
-    return item;
+    const row = await this.store.get<OutboxItem>("outbox", id);
+    if (this.recordRetryAt.delete(id)) this.touch();
+    this.learnOrForget(id, row, revision);
+    return row;
   }
-  /** Drops the cached list after an external write and tells listeners. */
+  /**
+   * Reads the list after a change from outside the engine, and gives each
+   * due record its turn. A read that already runs can be older than the
+   * change, so one more follows it.
+   */
   async invalidate() {
-    try {
-      await this.notify();
-    } finally {
-      void this.tick();
-    }
+    if (this.reading)
+      this.following ??= this.reading.then(() => {
+        this.following = undefined;
+        return this.readList();
+      });
+    if (await (this.following ?? this.readList())) void this.deliverDue();
   }
   /**
    * Starts an action that saves new records first. Its turns exist before a
@@ -759,13 +947,19 @@ export class DeliveryEngine {
         if (remaining) this.initialDelivery.set(id, remaining);
         else this.initialDelivery.delete(id);
       }
-      void this.refresh();
+      this.touch();
     };
-    return { ...action, release };
+    return {
+      ...action,
+      saved: (rows) => {
+        for (const row of rows) this.learn(row);
+      },
+      release,
+    };
   }
   /** Registers the turns of a user's action, before its work starts. */
   private beginAction(ids: string[]): Turns {
-    const turns: DeliveryTurns = { visited: new Map(), passed: new Map() };
+    const turns = newTurns();
     return {
       turns,
       ended: new Map(ids.map((id) => [id, this.beginTurn(id, turns)])),
@@ -775,9 +969,7 @@ export class DeliveryEngine {
   start() {
     void this.tick();
   }
-  private pendingWrite(id: string, peerId: string) {
-    return this.pendingWrites.get(id)?.get(peerId);
-  }
+
   /**
    * The pending write that still stands for a saved recipient. A saved
    * acceptance, or a newer send mark or outcome from another attempt,
@@ -786,7 +978,7 @@ export class DeliveryEngine {
    * which changes nothing and retires it.
    */
   private liveWrite(id: string, peerId: string, stored?: PeerDelivery) {
-    const write = this.pendingWrite(id, peerId);
+    const write = this.pendingWrites.get(id, peerId);
     if (!write || !stored) return write;
     if (stored.state === "accepted") return undefined;
     if (write.outcome.state === "accepted") return write;
@@ -800,29 +992,15 @@ export class DeliveryEngine {
   }
   /** True while a computed result for this record still awaits a local save. */
   hasPendingWrite(id: string): boolean {
-    return (this.pendingWrites.get(id)?.size ?? 0) > 0;
+    return this.pendingWrites.has(id);
   }
   /**
-   * The records of each group that can still hold a later record, in one
-   * pass over the list. Group order then costs the size of the group. A
-   * stopped record stays, because a Resume can give it work again.
+   * The unfinished records of the group that come before this one. A stopped
+   * record counts too, because a Resume can give it work again.
    */
-  private groupsOf(items: OutboxItem[]): Map<string, OutboxItem[]> {
-    const groups = new Map<string, OutboxItem[]>();
-    for (const item of items) {
-      if (isFinished(item)) continue;
-      let members = groups.get(item.group);
-      if (!members) groups.set(item.group, (members = []));
-      members.push(item);
-    }
-    return groups;
-  }
-  private earlierIn(
-    groups: Map<string, OutboxItem[]>,
-    item: OutboxItem,
-  ): OutboxItem[] {
-    return (groups.get(item.group) ?? []).filter(
-      (other) => other.id !== item.id && other.order < item.order,
+  private earlier(item: OutboxItem): OutboxItem[] {
+    return [...(this.groups.get(item.group)?.values() ?? [])].filter(
+      (other) => other.order < item.order,
     );
   }
   /**
@@ -857,23 +1035,16 @@ export class DeliveryEngine {
    * failed read holds the later record until that read retries.
    */
   private async readEarlier(
-    group: OutboxItem[],
     item: OutboxItem,
     peerId: string,
   ): Promise<OutboxItem[]> {
     await Promise.all(
-      group.map(async (row, index) => {
-        const peer = row.peers[peerId];
-        if (row.order >= item.order || !peer || peer.state === "accepted")
-          return;
-        try {
-          group[index] = (await this.fresh(row.id)) ?? { ...row, peers: {} };
-        } catch {
-          this.recordRetryAt.set(row.id, Date.now() + BASE_DELAY);
-        }
+      this.earlier(item).map(async ({ id, peers }) => {
+        if (peers[peerId] && peers[peerId].state !== "accepted")
+          await this.fresh(id).catch(() => this.waitRecord(id));
       }),
     );
-    return group.filter((row) => row.order < item.order && !row.stopped);
+    return this.earlier(item).filter((row) => !row.stopped);
   }
   /**
    * The state of one recipient. The timer, the automatic pass, the record's
@@ -883,7 +1054,7 @@ export class DeliveryEngine {
   private step(
     item: OutboxItem,
     peerId: string,
-    earlier: () => OutboxItem[],
+    earlier: OutboxItem[],
     inTurn = false,
   ): PairStep {
     const { id } = item;
@@ -891,7 +1062,7 @@ export class DeliveryEngine {
     const now = Date.now();
     // A pending write suppresses network work for its own recipient.
     const write = this.liveWrite(id, peerId, peer);
-    const hold = this.holdUntil(earlier(), peerId, now);
+    const hold = this.holdUntil(earlier, peerId, now);
     const wait = Math.max(
       Number.isFinite(peer.nextAttempt) ? peer.nextAttempt! : 0,
       this.recordRetryAt.get(id) ?? 0,
@@ -914,44 +1085,54 @@ export class DeliveryEngine {
       : hold > now
         ? { kind: "earlier record", at: hold }
         : (barred ?? (wait > now ? { kind: "wait", at: wait } : undefined));
-    const running = inTurn ? undefined : this.activePeers.get(id)?.get(peerId);
+    const running = inTurn ? undefined : this.activePeers.get(id, peerId);
     // A turn that is still to come waits for nothing else than these two.
     const turn =
       !inTurn &&
+      peer.state !== "accepted" &&
       [...(this.groupTurns.get(id) ?? [])].some((done) => !done.has(peerId));
     const work =
       running?.phase ??
       (turn && obstacle?.kind !== "save" && obstacle?.kind !== "earlier record"
         ? "turn"
         : undefined);
-    const busy =
+    // Work for another recipient, a command or the signing action.
+    const held =
       turn ||
-      running !== undefined ||
       this.initialDelivery.has(id) ||
-      (!inTurn && (this.inFlight.has(id) || this.busy.has(id)));
+      (!inTurn && (this.activePeers.has(id) || this.busy.has(id)));
     return {
       ...(write ? { unsaved: write.outcome } : {}),
       ...(running ? { attempt: running.id } : {}),
       ...(work ? { work } : {}),
       ...(obstacle ? { obstacle } : {}),
-      held: busy && !work,
+      held: held && !work,
       waited:
         this.recordRetryAt.has(id) ||
-        this.peerWaits.get(id)?.has(peerId) === true ||
-        this.serverWaits.get(id)?.has(peerId) === true,
+        this.peerWaits.has(id, peerId) ||
+        this.serverWaits.has(id, peerId),
       next: {
         kind:
           this.continuation(id, peerId, peer)?.kind ??
           (this.looksUpFirst(peer) ? "receipt" : "send"),
         at: wait,
       },
-      due: busy || write || barred ? Infinity : Math.max(wait, hold),
+      // The end of a hold is a time too. The page then shows the next
+      // obstacle, also when no attempt follows.
+      due:
+        held || (!inTurn && this.inFlight.has(id)) || write
+          ? Infinity
+          : hold > now
+            ? hold
+            : barred
+              ? Infinity
+              : wait,
     };
   }
   /** The earliest automatic network time of a record. */
   private dueFor(item: OutboxItem): number {
     let due = Infinity;
-    const earlier = () => this.earlierIn(this.knownGroups, item);
+    const earlier = this.earlier(item);
     for (const [peerId, peer] of Object.entries(item.peers))
       if (peer.state !== "accepted")
         due = Math.min(due, this.step(item, peerId, earlier).due);
@@ -980,8 +1161,8 @@ export class DeliveryEngine {
   }
   private networkWait(id: string, peerId: string) {
     return Math.max(
-      this.peerWaits.get(id)?.get(peerId) ?? 0,
-      this.serverWaits.get(id)?.get(peerId) ?? 0,
+      this.peerWaits.get(id, peerId) ?? 0,
+      this.serverWaits.get(id, peerId) ?? 0,
     );
   }
   /** True when the next attempt for this saved row asks for the receipt first. */
@@ -995,137 +1176,77 @@ export class DeliveryEngine {
   }
   /** The one delivery summary for a record. Every page draws from it. */
   summary(row: OutboxItem): RecordSummary {
-    const earlier = this.earlierIn(this.knownGroups, row);
+    const earlier = this.earlier(row);
     return summarize(
       row,
       Object.fromEntries(
         Object.keys(row.peers).map((peerId) => [
           peerId,
-          this.step(row, peerId, () => earlier),
+          this.step(row, peerId, earlier),
         ]),
       ),
       Date.now(),
     );
   }
-  private setTimer(at?: number) {
-    this.scheduleGeneration++;
-    clearTimeout(this.timer);
-    this.timer =
-      at !== undefined && Number.isFinite(at)
-        ? setTimeout(
-            () => void this.tick(),
-            Math.min(Math.max(250, at - Date.now()), MAX_TIMER_DELAY),
-          )
-        : undefined;
-  }
-  /** The earliest local write retry. Local writes run offline and while stopped. */
-  private localDue(): number {
-    let due = Infinity;
-    for (const writes of this.pendingWrites.values())
-      for (const write of writes.values())
-        due = Math.min(due, write.running ? Infinity : write.retryAt);
-    return due;
-  }
   /**
-   * Arms the local write timer. It is separate from network work, so a
-   * local save never waits for another recipient's open request.
+   * Arms both timers from the facts in memory. Each change of a fact ends
+   * here. The local timer never waits for network work.
    */
-  private armLocal() {
+  private arm() {
+    // The end of a full read, and of a pass, arms the timer again.
+    let due = (!this.reading && this.listRetryAt) || Infinity;
+    if (!this.reading && !this.passing)
+      for (const row of this.open.values())
+        due = Math.min(due, this.dueFor(row));
+    clearTimeout(this.timer);
+    this.timer = this.alarm(due, 250, () => void this.tick());
+    let local = Infinity;
+    for (const id of this.pendingWrites.ids())
+      for (const [, write] of this.pendingWrites.entries(id))
+        if (!write.running) local = Math.min(local, write.retryAt);
     clearTimeout(this.localTimer);
-    const due = this.localDue();
-    this.localTimer = Number.isFinite(due)
+    this.localTimer = this.alarm(local, 0, () => void this.commitDueWrites());
+  }
+  private alarm(at: number, soonest: number, run: () => void) {
+    return Number.isFinite(at)
       ? setTimeout(
-          () => void this.runLocal(),
-          Math.min(Math.max(0, due - Date.now()), MAX_TIMER_DELAY),
+          run,
+          Math.min(Math.max(soonest, at - Date.now()), MAX_TIMER_DELAY),
         )
       : undefined;
   }
-  private async runLocal() {
-    // A commit can release network work, such as a held child.
-    if (await this.commitDueWrites()) await this.refresh();
-    else this.armLocal();
-  }
-  /** Retry in this tab even when storage cannot supply a new retry time. */
-  private deferListRead() {
-    this.listRetryAt = Date.now() + BASE_DELAY;
-    this.setTimer(this.listRetryAt);
-  }
-  private schedule() {
-    this.armLocal();
-    if (!navigator.onLine) {
-      this.setTimer();
-      return;
-    }
-    if (Date.now() < this.listRetryAt) {
-      this.setTimer(this.listRetryAt);
-      return;
-    }
-    void this.refresh(false);
-  }
-  /** Drops the waits of finished records and arms the timer for the rest. */
-  private arm(items: OutboxItem[]) {
-    let next = Infinity;
-    const present = new Set<string>();
-    const unfinished = new Set<string>();
-    for (const item of items) {
-      present.add(item.id);
-      if (isFinished(item)) continue;
-      unfinished.add(item.id);
-      next = Math.min(next, this.dueFor(item));
-    }
-    for (const waits of [
-      this.recordRetryAt,
-      this.peerWaits,
-      this.serverWaits,
-      this.continuations,
-    ])
-      for (const id of waits.keys()) if (!unfinished.has(id)) waits.delete(id);
-    // A successful list read without the record proves its removal.
-    for (const id of this.pendingWrites.keys())
-      if (!present.has(id)) this.pendingWrites.delete(id);
-    this.armLocal();
-    this.setTimer(next);
-  }
   /** Retries every local write that is due. No network request runs. */
-  private async commitDueWrites(): Promise<boolean> {
+  private async commitDueWrites() {
     const now = Date.now();
-    let committed = false;
-    for (const [id, writes] of [...this.pendingWrites])
-      for (const [peerId, write] of [...writes])
-        if (write.retryAt <= now && (await this.commitWrite(id, peerId)))
-          committed = true;
-    return committed;
+    for (const id of this.pendingWrites.ids())
+      for (const [peerId, write] of this.pendingWrites.entries(id))
+        if (write.retryAt <= now) await this.commitWrite(id, peerId);
   }
-  /** Sends every record with a due peer, in group order. */
+  /** Saves what is due, reads the list and gives each due record its turn. */
   async tick() {
-    const committed = await this.commitDueWrites();
-    const now = Date.now();
-    if (!navigator.onLine || now < this.listRetryAt) {
-      if (committed) await this.refresh();
-      else this.schedule();
-      return;
-    }
-    const generation = this.scheduleGeneration;
-    let items: OutboxItem[];
+    // A time came. The pages show it before the reads end.
+    this.touch();
+    await this.commitDueWrites();
+    if (await this.readList()) await this.deliverDue();
+  }
+  /**
+   * Gives each due record its turn, in group order. One pass runs at a time.
+   * The timer comes back for the records that it did not reach.
+   */
+  private async deliverDue() {
+    if (this.passing) return;
+    this.passing = true;
     try {
-      items = await this.items();
-    } catch (error) {
-      this.deferListRead();
-      if (committed) this.tell([], { error });
-      return;
+      for (const { id } of [...this.open.values()].sort(byAge)) {
+        const row = this.open.get(id);
+        // A failed record delays its own group. The other groups stay due.
+        if (row && this.dueFor(row) <= Date.now())
+          await this.deliverWithTurns(id, false, newTurns()).catch(() => {});
+      }
+    } finally {
+      this.passing = false;
+      this.touch();
     }
-    const groups = (this.knownGroups = this.groupsOf(items));
-    if (committed) this.tell(items);
-    let delivered = false;
-    for (const item of items) {
-      if (!navigator.onLine) break;
-      if (this.dueFor(item) > now) continue;
-      delivered = true;
-      // A failed record delays its own group. The other groups stay due.
-      await this.deliver(item.id, false, undefined, groups).catch(() => {});
-    }
-    if (!delivered && generation === this.scheduleGeneration) this.arm(items);
-    else this.schedule();
   }
   /**
    * Delivers one record. Automatic delivery follows each peer's own schedule
@@ -1137,26 +1258,18 @@ export class DeliveryEngine {
     id: string,
     explicit: boolean,
     recipients?: ReadonlySet<string>,
-    groups?: Map<string, OutboxItem[]>,
   ): Promise<OutboxItem | undefined> {
-    const turns: DeliveryTurns = {
-      visited: new Map(),
-      passed: new Map(),
-      groups,
-    };
-    try {
-      return await this.deliverWithTurns(id, explicit, turns, recipients);
-    } finally {
-      if (explicit) await this.refresh();
-      else if (this.listeners.size) await this.notify();
-    }
+    return this.deliverWithTurns(id, explicit, newTurns(), recipients);
   }
   private peersIn(turns: Map<string, Set<string>>, id: string): Set<string> {
     let peers = turns.get(id);
     if (!peers) turns.set(id, (peers = new Set()));
     return peers;
   }
-  /** Registers a record in a group action until its turn there ends. */
+  /**
+   * Registers a record in an action until its turn there ends. The start and
+   * the end of the action call `touch`.
+   */
   private beginTurn(id: string, turns: DeliveryTurns): () => void {
     const passed = this.peersIn(turns.passed, id);
     let actions = this.groupTurns.get(id);
@@ -1195,7 +1308,6 @@ export class DeliveryEngine {
       await this.commands.get(id);
       return this.deliverWithTurns(id, explicit, turns, recipients);
     }
-    this.recordRetryAt.delete(id);
     const served = new Set<string>();
     const result = this.deliverNow(
       id,
@@ -1206,14 +1318,15 @@ export class DeliveryEngine {
       recipients,
     )
       .catch((error) => {
-        this.scheduleGeneration++;
         // A recipient failure already has its own wait or pending write.
         // Only a failure outside the recipient loop delays the record.
-        if (!this.recipientFailed.delete(id))
-          this.recordRetryAt.set(id, Date.now() + BASE_DELAY);
+        if (!this.recipientFailed.delete(id)) this.waitRecord(id);
         throw error;
       })
-      .finally(() => this.inFlight.delete(id));
+      .finally(() => {
+        this.inFlight.delete(id);
+        this.touch();
+      });
     this.inFlight.set(id, { served, result });
     return result;
   }
@@ -1230,39 +1343,37 @@ export class DeliveryEngine {
     if (!item) return undefined;
     if (recipients && item.stopped) return item;
     let storageFailure: { error: unknown } | undefined;
-    // Signing saved the whole group at once, so its membership is complete.
-    // Eligibility can change between recipients.
-    if (item.order > 0) turns.groups ??= this.groupsOf(await this.items());
-    const group = turns.groups?.get(item.group) ?? [];
-    const predecessorIds = group
-      .filter((row) => row.order < item.order)
-      .map((row) => row.id);
-    const readParents = (peerId: string) =>
-      this.readEarlier(group, item, peerId);
+    const predecessorIds = this.earlier(item).map((row) => row.id);
+    const readParents = (peerId: string) => this.readEarlier(item, peerId);
     // An automatic attempt runs only when this recipient is due.
+    // Eligibility can change between recipients.
     const eligible = (row: OutboxItem, peerId: string) => {
       if (explicit) return true;
-      return this.step(row, peerId, () => [], true).due <= Date.now();
+      return this.step(row, peerId, [], true).due <= Date.now();
     };
     const selected = Object.keys(item.peers).filter(
       (peerId) =>
         (!recipients || recipients.has(peerId)) && !visited.has(peerId),
     );
     const passed = this.peersIn(turns.passed, id);
+    const pass = (peerId: string) => {
+      passed.add(peerId);
+      this.touch();
+    };
     // Retry local writes before a slow network request can hold this turn.
     for (const peerId of selected) {
-      const pendingWrite = this.pendingWrite(id, peerId);
+      const pendingWrite = this.pendingWrites.get(id, peerId);
       if (pendingWrite && (explicit || pendingWrite.retryAt <= Date.now())) {
         served.add(peerId);
         visited.add(peerId);
-        passed.add(peerId);
+        pass(peerId);
         if (!(await this.commitWrite(id, peerId)))
           storageFailure ??= { error: pendingWrite.lastError };
       }
     }
     for (const [index, peerId] of selected.entries()) {
       // A turn can end without an attempt, for example behind a hold.
-      if (index) passed.add(selected[index - 1]);
+      if (index) pass(selected[index - 1]);
       const first = await this.fresh(id);
       if (!first) return undefined;
       const before = first.peers[peerId];
@@ -1316,15 +1427,12 @@ export class DeliveryEngine {
         continue;
       served.add(peerId);
       visited.add(peerId);
-      passed.add(peerId);
+      pass(peerId);
       const started = Date.now();
       // Random, so two attempts that start in the same millisecond differ.
       const attemptId = crypto.randomUUID();
-      let active = this.activePeers.get(id);
-      if (!active) this.activePeers.set(id, (active = new Map()));
-      const phases = active;
       const phase = (phase: AttemptPhase) =>
-        phases.set(peerId, { id: attemptId, phase });
+        this.activePeers.set(id, peerId, { id: attemptId, phase });
       phase(this.looksUpFirst(peer) ? "lookup" : "mark");
       try {
         const result = await this.attempt(
@@ -1360,23 +1468,24 @@ export class DeliveryEngine {
           }
           storageFailure ??= { error: result.error };
         } else if (result.kind === "outcome") {
-          this.rememberRequest(id, peerId, result.outcome, result.next);
-          if (
-            result.outcome.state === "accepted" ||
-            (this.serverWaits.get(id)?.get(peerId) ?? 0) <= Date.now()
-          )
-            this.serverWaits.get(id)?.delete(peerId);
-          if (
-            result.outcome.state === "accepted" ||
-            (this.peerWaits.get(id)?.get(peerId) ?? 0) <= Date.now()
-          )
-            this.peerWaits.get(id)?.delete(peerId);
+          const { outcome, next } = result;
           const failure = await this.saveOutcome(
             id,
             peerId,
             peer,
-            result.outcome,
+            outcome,
             attemptId,
+            () => {
+              this.rememberRequest(id, peerId, outcome, next);
+              // The outcome holds the time of both waits. A server deadline
+              // that is still ahead also binds a later outcome.
+              this.peerWaits.delete(id, peerId);
+              if (
+                outcome.state === "accepted" ||
+                (this.serverWaits.get(id, peerId) ?? 0) <= Date.now()
+              )
+                this.serverWaits.delete(id, peerId);
+            },
           );
           if (failure) storageFailure ??= failure;
         }
@@ -1385,12 +1494,8 @@ export class DeliveryEngine {
         this.waitPeer(id, peerId);
         storageFailure ??= { error };
       } finally {
-        phases.delete(peerId);
-        if (!phases.size && this.activePeers.get(id) === phases)
-          this.activePeers.delete(id);
+        this.activePeers.delete(id, peerId);
       }
-      // The end of the work shows the last outcome.
-      if (peerId !== selected.at(-1)) await this.notify();
     }
     if (storageFailure) {
       this.recipientFailed.add(id);
@@ -1403,27 +1508,34 @@ export class DeliveryEngine {
     peerId: string,
     until = Date.now() + BASE_DELAY,
   ) {
-    let waits = this.peerWaits.get(id);
-    if (!waits) this.peerWaits.set(id, (waits = new Map()));
-    const next = Math.max(waits.get(peerId) ?? 0, until);
-    waits.set(peerId, next);
+    const next = Math.max(this.peerWaits.get(id, peerId) ?? 0, until);
+    this.peerWaits.set(id, peerId, next);
     return next;
   }
-  /** Merges one outcome. A failed write becomes a pending write in this tab. */
+  /** A failed read of a record delays it. Later records of its group wait. */
+  private waitRecord(id: string) {
+    this.recordRetryAt.set(id, Date.now() + BASE_DELAY);
+    this.touch();
+  }
+  /**
+   * Merges one outcome. A failed write becomes a pending write in this tab.
+   * The attempt ends together with the new state, so no reader sees the
+   * outcome of an attempt that still seems to run.
+   */
   private async saveOutcome(
     id: string,
     peerId: string,
     seen: PeerDelivery,
     outcome: PeerDelivery,
     attempt: string,
+    ended = () => {},
   ): Promise<{ error: unknown } | undefined> {
     try {
-      await this.mergeWrite(id, peerId, outcome, seen, attempt);
+      const saved = await this.mergeWrite(id, peerId, outcome, seen, attempt);
+      this.learnOrForget(id, saved);
       return undefined;
     } catch (error) {
-      let writes = this.pendingWrites.get(id);
-      if (!writes) this.pendingWrites.set(id, (writes = new Map()));
-      writes.set(peerId, {
+      this.pendingWrites.set(id, peerId, {
         revision: ++this.pendingRevision,
         outcome: Object.freeze({ ...outcome }),
         seen: Object.freeze({ ...seen }),
@@ -1432,10 +1544,10 @@ export class DeliveryEngine {
         failures: 1,
         lastError: error,
       });
-      // An older schedule read must not cancel the local retry.
-      this.scheduleGeneration++;
-      this.armLocal();
       return { error };
+    } finally {
+      ended();
+      this.activePeers.delete(id, peerId);
     }
   }
   /**
@@ -1468,12 +1580,12 @@ export class DeliveryEngine {
    * or recipient removed.
    */
   private commitWrite(id: string, peerId: string): Promise<boolean> {
-    const write = this.pendingWrite(id, peerId);
+    const write = this.pendingWrites.get(id, peerId);
     if (!write) return Promise.resolve(true);
     if (write.running) return write.running;
     const running = (async () => {
       try {
-        await this.mergeWrite(
+        const saved = await this.mergeWrite(
           id,
           peerId,
           write.outcome,
@@ -1481,12 +1593,9 @@ export class DeliveryEngine {
           write.attempt,
         );
         // Only this entry retires. A newer one stays.
-        const writes = this.pendingWrites.get(id);
-        if (writes?.get(peerId) === write) {
-          writes.delete(peerId);
-          if (!writes.size) this.pendingWrites.delete(id);
-        }
-        this.scheduleGeneration++;
+        if (this.pendingWrites.get(id, peerId) === write)
+          this.pendingWrites.delete(id, peerId);
+        this.learnOrForget(id, saved);
         return true;
       } catch (error) {
         write.failures++;
@@ -1500,7 +1609,7 @@ export class DeliveryEngine {
         return false;
       } finally {
         write.running = undefined;
-        this.armLocal();
+        this.touch();
       }
     })();
     write.running = running;
@@ -1508,10 +1617,8 @@ export class DeliveryEngine {
   }
   /** Retries every pending write of a record once. Throws the last storage error. */
   private async commitPending(id: string) {
-    const writes = [...(this.pendingWrites.get(id) ?? [])];
-    if (!writes.length) return;
     let failure: { error: unknown } | undefined;
-    for (const [peerId, write] of writes)
+    for (const [peerId, write] of this.pendingWrites.entries(id))
       if (!(await this.commitWrite(id, peerId)))
         failure ??= { error: write.lastError };
     if (failure) throw failure.error;
@@ -1532,15 +1639,16 @@ export class DeliveryEngine {
       release = resolve;
     });
     this.busy.set(id, (this.busy.get(id) ?? 0) + 1);
+    this.touch();
     const next = before
       .then(() => run(release))
-      .finally(async () => {
+      .finally(() => {
         const left = (this.busy.get(id) ?? 1) - 1;
         if (left) this.busy.set(id, left);
         else this.busy.delete(id);
         release();
         ended?.();
-        await this.refresh();
+        this.touch();
       });
     const tracked = decision.then(() => {
       if (this.commands.get(id) === tracked) this.commands.delete(id);
@@ -1590,9 +1698,8 @@ export class DeliveryEngine {
       peer: target,
       onRetryAfter: (at: number) => {
         // A later storage error or a superseded mark cannot shorten this wait.
-        let waits = this.serverWaits.get(item.id);
-        if (!waits) this.serverWaits.set(item.id, (waits = new Map()));
-        waits.set(peerId, Math.max(waits.get(peerId) ?? 0, at));
+        const known = this.serverWaits.get(item.id, peerId) ?? 0;
+        this.serverWaits.set(item.id, peerId, Math.max(known, at));
         deadline = Math.max(deadline ?? 0, at);
       },
     };
@@ -1794,8 +1901,9 @@ export class DeliveryEngine {
     let blocked = false;
     const dispatched = this.beginMarking(item.id);
     try {
+      let marked: OutboxItem | undefined;
       try {
-        await this.store.mergeOutbox(
+        marked = await this.store.mergeOutbox(
           item.id,
           (stored, parents = []) => {
             maySend = false;
@@ -1852,18 +1960,19 @@ export class DeliveryEngine {
           ? done(evidence, { kind: "send" })
           : { kind: "mark-failed", error, deadline };
       }
-      if (!maySend)
-        return blocked && evidence
-          ? done(evidence, { kind: "send" })
-          : { kind: "none" };
-      // POST phase. Its own answer decides the outcome. The request starts
-      // before Stop can report success.
+      // The mark, the send phase and the start of the request are one block
+      // without an await. Readers see all three together, and the request
+      // starts before Stop can report success.
+      this.learnOrForget(item.id, marked);
+      if (blocked && evidence) return done(evidence, { kind: "send" });
+      if (!maySend) {
+        this.activePeers.delete(item.id, peerId);
+        return { kind: "none" };
+      }
+      // POST phase. Its own answer decides the outcome.
       phase("send");
       const posting = postEvent(item.transport, request);
-      void posting.catch(() => {});
       dispatched();
-      // Open pages show the mark, for example the saved publication row.
-      await this.notify();
       let receipt: Receipt;
       try {
         receipt = await posting;
@@ -1946,6 +2055,7 @@ export class DeliveryEngine {
         ...item,
         stopped: true,
       }));
+      this.learnOrForget(id, saved);
       await Promise.all([...(this.marking.get(id) ?? [])]);
       if (!saved)
         throw new Error("This record is no longer in this browser's outbox.");
@@ -1968,7 +2078,14 @@ export class DeliveryEngine {
             "This browser could not save a delivery result for this record yet. Discard did not run. Try again later.",
           );
         }
-        await this.store.discardOutbox(id);
+        try {
+          await this.store.discardOutbox(id);
+        } catch (error) {
+          // The refusal shows that the rows of this tab can be old.
+          void this.invalidate();
+          throw error;
+        }
+        this.forget(id);
       } finally {
         this.locked.delete(id);
       }
@@ -2001,7 +2118,7 @@ export class DeliveryEngine {
                       state: "unknown",
                       nextAttempt: Math.max(
                         Date.now(),
-                        this.serverWaits.get(id)?.get(peerId) ?? 0,
+                        this.serverWaits.get(id, peerId) ?? 0,
                       ),
                       error:
                         "A server refused this record before. Resume retries it.",
@@ -2014,7 +2131,7 @@ export class DeliveryEngine {
                       ...peer,
                       nextAttempt: Math.max(
                         Date.now(),
-                        this.serverWaits.get(id)?.get(peerId) ?? 0,
+                        this.serverWaits.get(id, peerId) ?? 0,
                       ),
                       failure:
                         peer.failure === "unresolved" ? null : peer.failure,
@@ -2024,9 +2141,9 @@ export class DeliveryEngine {
         }));
         this.recordRetryAt.delete(id);
         this.peerWaits.delete(id);
+        this.learnOrForget(id, saved);
         if (!saved)
           throw new Error("This record is no longer in this browser's outbox.");
-        await this.notify();
         const work = this.deliverWithTurns(id, true, turns);
         release();
         await work;

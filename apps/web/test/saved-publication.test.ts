@@ -55,10 +55,7 @@ async function savedView(page: Page, failure = "none") {
           return [];
         },
         async get(name: string, key: string) {
-          if (name === "outbox" && holdReads)
-            await new Promise<void>((resolve) => readReleases.push(resolve));
           if (
-            (name === "outbox" && failed === "outbox") ||
             (name === "drafts" &&
               key === "published:last" &&
               failed === "metadata") ||
@@ -72,6 +69,8 @@ async function savedView(page: Page, failure = "none") {
               : undefined;
         },
         async list() {
+          if (holdReads)
+            await new Promise<void>((resolve) => readReleases.push(resolve));
           if (failed === "outbox") throw new Error("Injected read failure");
           return structuredClone(items);
         },
@@ -217,21 +216,7 @@ test("a saved group keeps one disabled retry loop through every redraw", async (
   expect(
     await page.evaluate(() => (window as any).savedHarness.calls.length),
   ).toBe(2);
-  await page.evaluate(() => {
-    (window as any).savedHarness.holdReads();
-    (window as any).savedHarness.releases[1]();
-  });
-  await expect
-    .poll(() =>
-      page.evaluate(() => (window as any).savedHarness.readReleases.length),
-    )
-    .toBe(2);
-  await expect(retry).toBeDisabled();
-  await retry.dispatchEvent("click");
-  expect(
-    await page.evaluate(() => (window as any).savedHarness.calls.length),
-  ).toBe(2);
-  await page.evaluate(() => (window as any).savedHarness.releaseReads());
+  await page.evaluate(() => (window as any).savedHarness.releases[1]());
   await expect(retry).toBeEnabled();
   await expect(open).toBeFocused();
 });
@@ -312,7 +297,7 @@ test("failed saved-publication notifications keep known records and safe control
     .poll(() =>
       page.evaluate(() => (window as any).savedHarness.readReleases.length),
     )
-    .toBe(2);
+    .toBe(1);
   await open.focus();
   await page.evaluate(() => (window as any).savedHarness.releaseReads());
   await expect(retry).toBeEnabled();

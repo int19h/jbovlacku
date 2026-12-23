@@ -1,24 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { createIdentity, PASSPHRASE } from "./helpers.ts";
-
-/** Creates the successor key on the handover page and passes its backup test. */
-async function createSuccessor(page: Page) {
-  await page.getByLabel("New passphrase for the new key").fill(PASSPHRASE);
-  await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
-  const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Create the new key" }).click();
-  await page
-    .getByRole("button", { name: "Download the new key's backup" })
-    .click();
-  const download = await downloadPromise;
-  const path = await download.path();
-  await page.getByLabel("Backup file").setInputFiles(path!);
-  await page.getByLabel("Its passphrase").fill(PASSPHRASE);
-  await page.getByRole("button", { name: "Test the backup" }).click();
-  await expect(page.locator("main").getByRole("status").last()).toContainText(
-    "recovers the new key",
-  );
-}
+import { createIdentity, createSuccessor, PASSPHRASE } from "./helpers.ts";
 
 test("key creation refuses a short passphrase with a persistent inline error", async ({
   page,
@@ -346,97 +327,31 @@ async function deliverFromOtherPage(page: Page, context: any) {
   await other.close();
 }
 
-test("a failed newer banner read does not cancel an older successful one", async ({
+test("a failed list read keeps the banner, and the next read shows a delivery of another page", async ({
   page,
   context,
 }) => {
   const banner = await refusedBanner(page);
   await deliverFromOtherPage(page, context);
   await expect(banner).toContainText(/Acceptance:.*refused/);
-  const wake = () =>
-    page.evaluate(() => window.dispatchEvent(new Event("offline")));
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const original = LocalStore.prototype.list;
-    const trace: string[] = [];
-    (window as any).traceReads = trace;
     LocalStore.prototype.list = async function (store: string) {
-      if (store !== "outbox" || !new Error().stack?.includes("handoverState"))
-        return original.call(this, store);
-      if (trace.length === 0) {
-        trace.push("first started");
-        const rows = await original.call(this, store);
-        trace.push("first read");
-        await new Promise<void>(
-          (resolve) => ((window as any).releaseGood = resolve),
-        );
-        trace.push("first returned");
-        return rows;
-      }
-      if (trace.length === 2) {
-        trace.push("second read error");
-        throw new DOMException("One outbox read failed.", "AbortError");
-      }
-      return original.call(this, store);
+      if (store !== "outbox") return original.call(this, store);
+      LocalStore.prototype.list = original;
+      throw new DOMException("One outbox read failed.", "AbortError");
     };
   });
-  const trace = () =>
-    page.evaluate(() => (window as any).traceReads as string[]);
+  const wake = () =>
+    page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  const notice = banner.locator("[data-handover-read-error]");
   await wake();
-  await expect.poll(trace).toHaveLength(2);
-  await wake();
-  await expect.poll(trace).toHaveLength(3);
-  await page.evaluate(() => (window as any).releaseGood());
-  await expect.poll(trace).toHaveLength(4);
-  await expect(banner).toContainText("Handover complete");
-});
-
-test("an older banner read does not overwrite a newer shown result", async ({
-  page,
-  context,
-}) => {
-  const banner = await refusedBanner(page);
-  await deliverFromOtherPage(page, context);
+  await expect(notice).toBeVisible();
   await expect(banner).toContainText(/Acceptance:.*refused/);
-  const wake = () =>
-    page.evaluate(() => window.dispatchEvent(new Event("offline")));
-  await page.evaluate(async () => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const original = LocalStore.prototype.list;
-    let calls = 0;
-    (window as any).bannerReadCalls = () => calls;
-    LocalStore.prototype.list = async function (store: string) {
-      if (store !== "outbox" || !new Error().stack?.includes("handoverState"))
-        return original.call(this, store);
-      calls++;
-      if (calls === 1) {
-        const rows = await original.call(this, store);
-        const stale = rows.map((row: any) => ({
-          ...row,
-          peers: Object.fromEntries(
-            Object.entries(row.peers).map(([id, peer]: [string, any]) => [
-              id,
-              { ...peer, state: "refused" },
-            ]),
-          ),
-        }));
-        await new Promise<void>(
-          (resolve) => ((window as any).releaseStale = resolve),
-        );
-        return stale;
-      }
-      return original.call(this, store);
-    };
-  });
-  await wake();
-  await expect
-    .poll(() => page.evaluate(() => (window as any).bannerReadCalls()))
-    .toBe(1);
   await wake();
   await expect(banner).toContainText("Handover complete");
-  await page.evaluate(() => (window as any).releaseStale());
-  await page.waitForTimeout(300);
-  await expect(banner).toContainText("Handover complete");
+  await expect(notice).toHaveCount(0);
 });
 
 test("stored-key unlock keeps concurrency and container errors truthful", async ({

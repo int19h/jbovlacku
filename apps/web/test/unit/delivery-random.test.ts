@@ -17,9 +17,11 @@
 // - M7. No forbidden request goes out. The rig checks each one.
 // - M8. At the end, the clock alone delivers every record that is not stopped
 //   and not refused. Resume and Try now deliver the others.
+// - M9. After that, time alone causes no read and no request.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { OutboxItem, PeerDelivery } from "../../src/data/store.ts";
+import type { Envelope } from "../../src/model/types.ts";
 import {
   barrier,
   brokenBody,
@@ -56,6 +58,10 @@ class Ledger {
   known = new Map<string, { version: number; row?: OutboxItem }>();
   open = new Set<Work>();
   waiting = new Map<string, Waiting>();
+  /** The same with those that a newer row replaced. Their saves still run. */
+  private replays = new Map<string, Waiting>();
+  /** Results that another tab replaced before their first save, which failed. */
+  private replaced = new Set<string>();
   markFailed = new Map<string, number>();
   readFailed = new Map<string, number>();
   listFailed: number | undefined;
@@ -67,6 +73,8 @@ class Ledger {
   runs = new Map<Action, { reached: number; worked: Set<string> }>();
   /** Signed groups whose first turns started. */
   started = new Set<string>();
+  /** The rows that the page got during each open read of the list. */
+  private meanwhile = new Map<Work, Set<string>>();
   constructor(private w: Rig) {}
 
   rows() {
@@ -87,25 +95,39 @@ class Ledger {
   observe(work: Work, seen: Seen) {
     if (work.tab !== "page") return;
     const { id } = work;
-    const peer =
-      work.type === "request"
-        ? work.request.peer
-        : work.type === "write"
-          ? work.change.peer
-          : undefined;
+    const change = work.type === "write" ? work.change : undefined;
+    const peer = work.type === "request" ? work.request.peer : change?.peer;
     const key = id && peer ? pair(id, peer) : undefined;
     if (work.open) {
       this.open.add(work);
+      if (work.type === "list") this.meanwhile.set(work, new Set());
       const run = work.action && this.runs.get(work.action);
       if (run && id && work.action!.ids.includes(id)) {
         run.reached = Math.max(run.reached, this.order(work.action!, id));
-        if (key) run.worked.add(key);
+        // An action saves the old results first, and Resume changes the row.
+        // The attempts come later.
+        const saves =
+          change?.kind === "other" ||
+          (change?.kind === "outcome" &&
+            change.after!.attempt === this.replays.get(key!)?.outcome.attempt);
+        if (key && !saves) run.worked.add(key);
       }
-      if (key && !this.attempts.has(key)) this.attempts.set(key, undefined);
+      if (!key) return;
+      // One attempt of a record runs at a time, so an older one ended.
+      if (work.type === "request" || change?.kind === "mark")
+        for (const other of this.attempts.keys())
+          if (other !== key && other.startsWith(id!))
+            this.attempts.delete(other);
+      if (!this.attempts.has(key)) this.attempts.set(key, undefined);
       return;
     }
     this.open.delete(work);
-    for (const [id, version, row] of seen) this.learn(id, version, row);
+    // A row that the page got during the read of the list stays. Another tab
+    // can have changed it between the two, and the next read shows that.
+    const newer = this.meanwhile.get(work);
+    this.meanwhile.delete(work);
+    for (const [id, version, row] of seen)
+      if (!newer?.has(id)) this.learn(id, version, row);
     const now = Date.now();
     if (work.type === "read") {
       if (work.failed) this.readFailed.set(id!, now);
@@ -115,25 +137,38 @@ class Ledger {
     else if (work.type === "request") this.ended.add(key!);
     else if (work.type === "write") {
       const { kind, before, after } = work.change;
+      if (key && !work.failed) this.replaced.delete(key);
       if (kind === "mark") {
         this.ended.add(key!);
-        if (work.failed) this.markFailed.set(key!, now);
-        else this.attempts.set(key!, after!.sendAttempt);
+        if (work.failed) {
+          this.markFailed.set(key!, now);
+          this.attempts.delete(key!);
+        } else this.attempts.set(key!, after!.sendAttempt);
+      } else if (kind === "none") {
+        // The attempt found another state and sent nothing.
+        for (const [key, mark] of this.attempts)
+          if (key.startsWith(id!) && !mark) this.attempts.delete(key);
       } else if (kind === "outcome") {
         this.attempts.delete(key!);
         if (after!.state !== "queued") this.markFailed.delete(key!);
-        const last = this.waiting.get(key!);
+        const last = this.replays.get(key!);
+        const again = last?.outcome.attempt === after!.attempt;
         if (work.failed) {
-          const again = last?.outcome.attempt === after!.attempt;
           const failures = again ? last!.failures + 1 : 1;
-          this.waiting.set(key!, {
+          const waiting = {
             outcome: after!,
             before: again ? last!.before : before,
             failures,
             at: now + Math.min(1000 * 2 ** (failures - 1), RETRY),
-          });
-        } else if (last?.outcome.attempt === after!.attempt)
+          };
+          this.replays.set(key!, waiting);
+          this.waiting.set(key!, waiting);
+        } else if (again) {
+          this.replays.delete(key!);
           this.waiting.delete(key!);
+        }
+      } else if (key) {
+        if (work.failed) this.replaced.add(key);
       } else if (work.action?.kind === "Resume" && !work.failed) {
         without(this.markFailed, id!);
         this.readFailed.delete(id!);
@@ -141,6 +176,7 @@ class Ledger {
     }
   }
   private learn(id: string, version: number, row?: OutboxItem) {
+    for (const ids of this.meanwhile.values()) ids.add(id);
     const known = this.known.get(id);
     if (known ? version < known.version : !row) return;
     this.known.set(id, { version, row });
@@ -164,7 +200,11 @@ class Ledger {
       (work) =>
         (work.type === "request" &&
           pair(work.id!, work.request.peer) === key) ||
-        (work.type === "write" && pair(work.id!, work.change.peer!) === key),
+        // A mark that finds another state changes nothing. It names no peer.
+        (work.type === "write" &&
+          (work.change.kind === "none"
+            ? key.startsWith(work.id!)
+            : pair(work.id!, work.change.peer!) === key)),
     );
   }
   /** Real work for one recipient, also between two steps of its attempt. */
@@ -199,7 +239,7 @@ class Ledger {
     return this.open.size || this.runs.size ? "maybe" : "no";
   }
   /** An earlier record keeps this one from the recipient. */
-  behind(row: OutboxItem, peer: string): boolean {
+  behind(row: OutboxItem, peer: string, now = Date.now()): boolean {
     return this.rows().some((earlier) => {
       const stored = earlier.peers[peer];
       if (
@@ -212,7 +252,7 @@ class Ledger {
         return false;
       const waiting = this.waiting.get(pair(earlier.id, peer));
       if (waiting) return waiting.outcome.state !== "accepted";
-      return (this.readFailed.get(earlier.id) ?? -RETRY) + RETRY > Date.now();
+      return (this.readFailed.get(earlier.id) ?? -RETRY) + RETRY > now;
     });
   }
   /** The next automatic attempt, if nothing else is in the way. */
@@ -228,6 +268,7 @@ class Ledger {
     );
   }
   outcome(row: OutboxItem, peer: string) {
+    if (this.replaced.has(pair(row.id, peer))) return undefined;
     const stored = row.peers[peer];
     const waiting = this.waiting.get(pair(row.id, peer))?.outcome;
     if (stored.state === "accepted") return "delivered";
@@ -249,6 +290,12 @@ class Ledger {
     const { id } = row;
     const key = pair(id, peer);
     const { attempts, failure } = row.peers[peer];
+    const due = this.due(row, peer);
+    // The timer of a wait has a moment to run after its time.
+    const before = Date.now() - 250;
+    const waited = due > before || this.behind(row, peer, before);
+    const waits = due > Date.now() || this.behind(row, peer);
+    if (waited !== waits || this.replaced.has(key)) return "maybe";
     if (
       this.outcome(row, peer) !== "never sent" ||
       attempts ||
@@ -258,8 +305,7 @@ class Ledger {
       this.w.facts.deadlines.has(key) ||
       row.stopped ||
       !nav.onLine ||
-      this.due(row, peer) > Date.now() ||
-      this.behind(row, peer)
+      waits
     )
       return "no";
     if (this.phase(key)) return "yes";
@@ -292,8 +338,10 @@ const shape = (drawing: Drawing) => ({
   count: drawing.count,
   records: drawing.records.map(({ row, pairs }) => ({
     row,
-    pairs: pairs.map(({ text, ...rest }) => ({
+    // No text names what is in the way of a delivered record.
+    pairs: pairs.map(({ text, obstacle, ...rest }) => ({
       ...rest,
+      obstacle: rest.outcome === "delivered" ? undefined : obstacle,
       text: timeless(text),
     })),
   })),
@@ -379,9 +427,12 @@ export async function runSeed(t: TestContext, seed: number, length = 25) {
   let shown: Drawing | undefined;
   let unreadable = false;
   let rows: OutboxItem[] | undefined;
+  /** The own history that the outbox page read last. */
+  let own: Envelope[] | null = null;
   w.control.action = (...event) => ledger.action(...event);
   w.control.observe = (work, seen) => {
-    if (work.type === "commit" && !work.open && !work.id)
+    // A publication box shows a group that this tab signed.
+    if (work.type === "commit" && work.tab === "page" && !work.open && !work.id)
       for (const [id, , row] of seen)
         if (row)
           expected.set(row.group, [...(expected.get(row.group) ?? []), id]);
@@ -398,7 +449,7 @@ export async function runSeed(t: TestContext, seed: number, length = 25) {
             a.group.localeCompare(b.group) ||
             a.order - b.order,
         ),
-      w.history,
+      own,
       expected,
     );
   const checkDraw = (drawing: Drawing) => {
@@ -429,23 +480,23 @@ export async function runSeed(t: TestContext, seed: number, length = 25) {
     const { engine } = w;
     const draw = () => {
       if (engine !== w.engine || !rows) return;
-      shown = drawAll(engine, rows, w.history, expected);
+      shown = drawAll(engine, rows, own, expected);
       checkDraw(shown);
     };
     engine.subscribe(() => {
       throw new Error("A listener failed.");
     });
-    engine.subscribe(
-      (items) => {
-        rows = items;
-        unreadable = false;
-        draw();
-      },
-      () => {
-        unreadable = true;
-        draw();
-      },
-    );
+    const { store } = w;
+    engine.watch(async (items, failed, kind) => {
+      if (engine !== w.engine) return;
+      if (!failed || items.length) rows = items;
+      unreadable = failed;
+      draw();
+      if (kind !== "all") return;
+      const history = await store.list("ownhistory").catch(() => null);
+      own = history as Envelope[] | null;
+      draw();
+    });
     engine.start();
   };
 
@@ -483,6 +534,7 @@ export async function runSeed(t: TestContext, seed: number, length = 25) {
       for (const { peerId, outcome, next, work, obstacle, held } of pairs) {
         const label = `${name(row.id)} at ${peerId}`;
         const right = ledger.outcome(saved, peerId);
+        if (!right) continue;
         if (outcome !== right)
           breaks("M3", `${label} shows ${outcome}, not ${right}`);
         const result = ledger.waiting.get(pair(row.id, peerId));
@@ -512,31 +564,50 @@ export async function runSeed(t: TestContext, seed: number, length = 25) {
   /** Compares the last drawing with a new one, and looks for a lost wake. */
   const settled = () => {
     sample();
-    if (!ledger.idle) return;
+    if (!ledger.idle) return void due.clear();
     if (unreadable !== (ledger.listFailed !== undefined))
       breaks("M1", `the read notice is ${unreadable}`);
-    if (rows)
+    // A timer has a moment to run after its time, so this waits for it.
+    const justDue = shown?.records.some(({ pairs }) =>
+      pairs.some(({ obstacle }) => {
+        const at = obstacle && "at" in obstacle ? obstacle.at : Infinity;
+        return at <= Date.now() && at >= Date.now() - 250;
+      }),
+    );
+    if (rows && !justDue)
       try {
         assert.deepEqual(shape(shown!), shape(current()));
       } catch (error) {
         breaks("M1", String((error as Error).message).slice(0, 900));
       }
     const late = Date.now() - 1000;
+    const free = new Map<string, number>();
     for (const [key, { at }] of ledger.waiting)
-      if (at < late) breaks("M6", `the save of ${key} is late`);
-    if (!nav.onLine) return;
-    for (const row of ledger.rows())
-      for (const [peer, stored] of Object.entries(row.peers))
-        if (
-          stored.state !== "accepted" &&
-          stored.state !== "refused" &&
-          !row.stopped &&
-          !ledger.waiting.has(pair(row.id, peer)) &&
-          !ledger.behind(row, peer) &&
-          ledger.due(row, peer) < late
-        )
-          breaks("M6", `${name(row.id)} at ${peer} is due and nothing runs`);
+      if (at < Date.now()) {
+        free.set(key, due.get(key) ?? Date.now());
+        if (free.get(key)! < late) breaks("M6", `the save of ${key} is late`);
+      }
+    if (nav.onLine)
+      for (const row of ledger.rows())
+        for (const [peer, stored] of Object.entries(row.peers)) {
+          const key = pair(row.id, peer);
+          if (
+            stored.state === "accepted" ||
+            stored.state === "refused" ||
+            row.stopped ||
+            ledger.waiting.has(key) ||
+            ledger.behind(row, peer) ||
+            ledger.due(row, peer) > Date.now()
+          )
+            continue;
+          free.set(key, due.get(key) ?? Date.now());
+          if (free.get(key)! < late)
+            breaks("M6", `${name(row.id)} at ${peer} is due and nothing runs`);
+        }
+    due = free;
   };
+  /** Pairs that are due while nothing runs, with the start of that time. */
+  let due = new Map<string, number>();
   /** Moves the clock from timer to timer. */
   const pass = async (ms: number) => {
     const until = Date.now() + ms;
@@ -731,6 +802,8 @@ export async function runSeed(t: TestContext, seed: number, length = 25) {
   });
   release();
   if (!nav.onLine) w.setOnline(true);
+  // The user closed the other tab, so this one is in front again.
+  if (second) w.show();
   await pass(4 * 3_600_000);
   const unfinished = () =>
     [...w.records.values()].filter((row) => !isDone(row));
@@ -749,6 +822,12 @@ export async function runSeed(t: TestContext, seed: number, length = 25) {
     for (const [peer, { state }] of Object.entries(row.peers))
       if (state !== "accepted" || w.server(id, peer).holds !== "full")
         breaks("M8", `${name(id)} ends ${state} at ${peer}`);
+  // Nothing is left to do, so the time alone causes no read and no request.
+  const before = [w.reads.list, w.reads.get, w.requests.length];
+  await pass(4 * 3_600_000);
+  const idle = [w.reads.list, w.reads.get, w.requests.length];
+  if (idle.join() !== before.join())
+    breaks("M9", `an idle page goes from ${before} to ${idle} reads`);
   if (shown && (shown.count || shown.outbox.rows.length || unreadable))
     breaks("M8", "a reader does not show the end");
   if (ledger.waiting.size || w.timers)
@@ -763,8 +842,7 @@ export async function runSeed(t: TestContext, seed: number, length = 25) {
 const SEEDS = process.env.DELIVERY_SEEDS?.split(",").map(Number);
 for (const seed of SEEDS ??
   Array.from({ length: 200 }, (_, index) => index + 1))
-  // The readers do not hear of every change yet.
-  test(`random sequence ${seed}`, { todo: true }, async (t) => {
+  test(`random sequence ${seed}`, async (t) => {
     const { events, broken } = await runSeed(t, seed);
     assert.deepEqual(broken, [], `the events were:\n${events.join("\n")}`);
   });

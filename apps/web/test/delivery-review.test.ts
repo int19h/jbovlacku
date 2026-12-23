@@ -55,7 +55,7 @@ test("outbox updates keep keyboard focus and the retained disclosure open", asyn
     const engine = new DeliveryEngine({ list: async () => [] });
     const main = document.querySelector("main")!;
     main.replaceChildren();
-    let listener: (items: any[]) => void;
+    let listener: (items: any[], unreadable: boolean, kind: string) => void;
     const make = (id: string, stopped: boolean) => ({
       id,
       group: id,
@@ -79,7 +79,7 @@ test("outbox updates keep keyboard focus and the retained disclosure open", asyn
     const accepted = make("accepted", false);
     accepted.peers.self.state = "accepted";
     const items = [make("active", false), make("stopped", true), accepted];
-    const update = () => listener(items);
+    const update = () => listener(items, false, "all");
     const app = {
       session: { storageAvailable: true },
       store: { list: async () => [] },
@@ -87,7 +87,7 @@ test("outbox updates keep keyboard focus and the retained disclosure open", asyn
       delivery: {
         hasPendingWrite: () => false,
         summary: (item: any) => engine.summary(item),
-        subscribe(fn: typeof listener) {
+        watch(fn: typeof listener) {
           listener = fn;
           update();
           return () => {};
@@ -160,12 +160,12 @@ test("offline delivery waits without polling and resumes on connectivity return"
         return [item];
       },
     } as any);
-    (engine as any).deliver = async () => {
+    (engine as any).deliverWithTurns = async () => {
       sends++;
       item.peers.mirror.state = "accepted" as any;
     };
     engine.start();
-    // Every old polling interval must stay absent while offline.
+    // One read shows the records at the start. No polling follows it.
     await new Promise((resolve) => setTimeout(resolve, 850));
     const offlineReads = reads;
     const visibleOffline = engine.summary(item).listed;
@@ -183,7 +183,7 @@ test("offline delivery waits without polling and resumes on connectivity return"
     };
   });
   expect(result).toEqual({
-    offlineReads: 0,
+    offlineReads: 1,
     visibleOffline: true,
     sends: 1,
     visibleOnline: false,

@@ -81,13 +81,13 @@ export async function outboxPage(
     el("div", { class: "actions", style: "margin-top:8px" }, exportAll),
   );
   main.append(retained);
-  let generation = 0;
-  const render = async (items: OutboxItem[]) => {
-    const current = ++generation;
-    const own = await app.store.list<Envelope>("ownhistory").catch(() => null);
-    if (!context.live() || current !== generation) return;
-    readProblem.hidden = true;
-    currentItems = items;
+  // Null after a failed read. Undefined before the first read ended.
+  let own: Envelope[] | null | undefined;
+  let unreadable = false;
+  const render = () => {
+    if (!context.live() || own === undefined) return;
+    const items = currentItems;
+    readProblem.hidden = !unreadable;
     const focused = document.activeElement as HTMLElement | null;
     const focusedRow = focused?.closest<HTMLElement>("[data-outbox-record]");
     const focusId = focusedRow?.dataset.outboxRecord;
@@ -101,7 +101,8 @@ export async function outboxPage(
     intro.hidden = model.rows.length === 0;
     intro.textContent = model.reasons;
     list.replaceChildren(...model.rows.map((entry) => row(app, entry)));
-    empty.textContent = model.rows.length ? "" : "No unfinished records.";
+    empty.textContent =
+      model.rows.length || unreadable ? "" : "No unfinished records.";
     exportLine.hidden = model.rows.length === 0;
     exportLine.replaceChildren(
       text(model.file.before),
@@ -166,23 +167,18 @@ export async function outboxPage(
       ).focus();
     }
   };
-  const readFailed = () => {
-    if (!context.live()) return;
-    generation++;
-    empty.textContent = "";
-    readProblem.hidden = false;
-  };
   readProblem.append(
     p("This browser could not read the saved records."),
-    button(
-      "Retry reading",
-      async () => {
-        await app.delivery.items().then(render, readFailed);
-      },
-      { class: "btn" },
-    ),
+    button("Retry reading", () => app.delivery.invalidate(), { class: "btn" }),
   );
-  const unsubscribe = app.delivery.subscribe(render, readFailed);
+  const unsubscribe = app.delivery.watch(async (items, failed, kind) => {
+    currentItems = items;
+    unreadable = failed;
+    // Discard needs the graph of the own history. It is as old as the list.
+    if (kind === "all" || (kind === "unreadable" && own === undefined))
+      own = await app.store.list<Envelope>("ownhistory").catch(() => null);
+    render();
+  });
   context.signal.addEventListener("abort", () => unsubscribe());
 }
 function row(app: App, { record, label, lines, controls }: OutboxRow) {

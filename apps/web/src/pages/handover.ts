@@ -35,7 +35,7 @@ import {
 } from "../data/lifecycle.ts";
 import { handoverModel } from "../data/delivery-summary.ts";
 import type { Envelope } from "../model/types.ts";
-import type { KeyBackup, SavedRecipient } from "../data/store.ts";
+import type { KeyBackup, OutboxItem, SavedRecipient } from "../data/store.ts";
 import type { Peer } from "../data/api.ts";
 
 /** The configured peers as saved addresses and request peers. */
@@ -60,15 +60,7 @@ export function configuredPeers(app: App): {
   }
   return { recipients, peers };
 }
-/** The delivery state of a stored handover, from the outbox. */
-async function handoverState(app: App, record: HandoverRecord) {
-  const items = await app.delivery.items();
-  const summary = (id: string) => {
-    const item = items.find((row) => row.id === id);
-    return item && app.delivery.summary(item);
-  };
-  return handoverModel(summary(record.transfer), summary(record.accept));
-}
+
 /** Everything the preview depends on. A changed digest needs renewed approval. */
 interface Gathered {
   history: OwnHistory;
@@ -928,23 +920,17 @@ export async function handoverPage(
 async function saveAndDeliverHandover(
   app: App,
   ids: string[],
-  save: () => Promise<HandoverRecord>,
+  save: () => Promise<OutboxItem[]>,
   adopt: () => void,
 ) {
   const action = app.delivery.holdAutomatic(ids);
   try {
-    const record = await save();
+    const rows = await save();
+    action.saved(rows);
     adopt();
     app.own.invalidate();
-    await app.delivery.invalidate();
     void app.delivery
-      .items()
-      .then((rows) => {
-        const group = rows.filter(
-          (row) => row.id === record.transfer || row.id === record.accept,
-        );
-        return app.delivery.deliverGroup(group, group, action);
-      })
+      .deliverGroup(rows, rows, action)
       .finally(action.release)
       .catch(() => {});
   } catch (error) {
@@ -965,42 +951,34 @@ export function renderExisting(
     "aria-live": "polite",
   });
   container.append(box);
-  let updateGeneration = 0;
-  let shownGeneration = 0;
-  let failedGeneration = 0;
-  const update = async () => {
-    const mine = ++updateGeneration;
-    let state: Awaited<ReturnType<typeof handoverState>>;
-    try {
-      state = await handoverState(app, record);
-    } catch {
-      // A failed read keeps the last shown state with a notice. It must not
-      // cancel an older successful read that is still to be shown.
-      if (box.isConnected && mine > shownGeneration) {
-        failedGeneration = Math.max(failedGeneration, mine);
-        box.querySelector("[data-handover-read-error]")?.remove();
-        box.prepend(
-          el("p", {
-            class: "small notice",
-            "data-handover-read-error": "",
-            text: "This browser could not read the handover records. The last known state stays below.",
-          }),
-        );
-      }
+  const notice = el("p", {
+    class: "small notice",
+    "data-handover-read-error": "",
+    text: "This browser could not read the handover records. The last known state stays below.",
+  });
+  let shown = "";
+  const draw = (rows: OutboxItem[], unreadable: boolean) => {
+    const [transfer, accept] = [record.transfer, record.accept].map((id) => {
+      const row = rows.find((row) => row.id === id);
+      return row && app.delivery.summary(row);
+    });
+    // A list that this browser could not read does not show that a record is
+    // gone. The last known state stays.
+    if (unreadable && !(transfer && accept)) {
+      box.prepend(notice);
+      shown = "";
       return;
     }
-    // Show the most recent successful result. Only a result that a newer
-    // call has already shown replaces this one.
-    if (!box.isConnected || mine < shownGeneration) return;
-    shownGeneration = mine;
-    // Focus is decided here, not before the read. A reader who moved focus
-    // elsewhere during the read keeps that choice. The kind of element that
-    // had focus decides which replacement gets it back.
+    const state = handoverModel(transfer, accept);
+    // This region is live. It changes only when its content does.
+    const next = JSON.stringify([state, unreadable]);
+    if (next === shown) return;
+    shown = next;
+    // The kind of element that had focus decides which replacement gets it
+    // back.
     const active = document.activeElement;
     const focusKind = active && box.contains(active) ? active.tagName : null;
-    const notice = box.querySelector("[data-handover-read-error]");
-    box.replaceChildren();
-    if (notice && mine < failedGeneration) box.append(notice);
+    box.replaceChildren(...(unreadable ? [notice] : []));
     const statusLine = el("p", {
       class: "small",
       style: "font-weight:650;margin:0",
@@ -1041,8 +1019,7 @@ export function renderExisting(
       else statusLine.focus({ preventScroll: true });
     }
   };
-  void update();
-  const unsubscribe = app.delivery.subscribe(() => void update());
+  const unsubscribe = app.delivery.watch(draw);
   const observer = new MutationObserver(() => {
     if (!box.isConnected) {
       unsubscribe();

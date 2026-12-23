@@ -1078,8 +1078,10 @@ test("rediscovery shows the author a notice for an owned key that is not selecte
         subscribe: () => () => {},
       },
       {
-        subscribe: (listener: (items: unknown[]) => void) => {
-          listener([]);
+        subscribe: (
+          listener: (news: unknown, unfinished: unknown[]) => void,
+        ) => {
+          listener({ kind: "all", items: [] }, []);
           return () => {};
         },
       },

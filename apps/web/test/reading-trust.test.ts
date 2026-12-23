@@ -1199,12 +1199,9 @@ test("concurrent recovery writes save one acceptance and finish delivery with th
           ),
         ),
       );
-      const record = written.find(
-        (entry) => entry.status === "fulfilled",
-      )!.value;
+      const rows = written.find((entry) => entry.status === "fulfilled")!.value;
       const delivery = new DeliveryEngine(store);
-      await delivery.deliver(record.transfer, true);
-      await delivery.deliver(record.accept, true);
+      for (const { id } of rows) await delivery.tryNow(id);
       const { loadOwnHistory } = await import(String("/src/data/history.ts"));
       const history = await loadOwnHistory(store, data.old.identity, {
         offline: true,

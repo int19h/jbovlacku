@@ -15,6 +15,7 @@ import {
   acceptFirstSignature,
   corePath,
   createIdentity,
+  createSuccessor,
   openWord,
   PASSPHRASE,
 } from "./helpers.ts";
@@ -1809,58 +1810,49 @@ test("a prompt POST rejection stays handled while the page reads storage", async
   );
 });
 
-test("an older successful handover read retains the newer error notice", async ({
+test("a handover without its records shows the notice until a read works", async ({
   page,
 }) => {
   await page.goto("/about");
   const notices = await page.evaluate(async () => {
     const { renderExisting } = await import(String("/src/pages/handover.ts"));
-    let finish!: (rows: unknown[]) => void;
-    let notify!: () => void;
-    let reads = 0;
-    const first = new Promise<unknown[]>((resolve) => {
-      finish = resolve;
-    });
+    let draw!: (rows: unknown[], unreadable: boolean) => void;
     const container = document.createElement("div");
     document.body.append(container);
     renderExisting(
       container,
       {
         delivery: {
-          items: async () => {
-            reads++;
-            if (reads === 1) return first;
-            if (reads === 2) throw Error("read failed");
-            return [];
-          },
-          subscribe: (fn: () => void) => {
-            notify = fn;
+          watch: (fn: typeof draw) => {
+            draw = fn;
             return () => {};
           },
         },
       },
       { old: "old", successor: "new", transfer: "transfer", accept: "accept" },
     );
-    const shown = async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      return !!container.querySelector("[data-handover-read-error]");
+    const shown = (unreadable: boolean) => {
+      draw([], unreadable);
+      return {
+        notice: !!container.querySelector("[data-handover-read-error]"),
+        text: container.innerText,
+      };
     };
-    notify();
-    const failed = await shown();
-    finish([]);
-    const late = await shown();
-    const text = container.innerText;
-    notify();
-    const recovered = await shown();
+    const result = [shown(true), shown(false), shown(true), shown(false)];
     container.remove();
-    return { failed, late, recovered, text };
+    return result;
   });
-  expect(notices.failed).toBe(true);
-  expect(notices.late).toBe(true);
-  expect(notices.recovered).toBe(false);
-  expect(notices.text).toContain(
-    "Transfer unavailable in this browser, acceptance unavailable in this browser",
-  );
+  expect(notices.map(({ notice }) => notice)).toEqual([
+    true,
+    false,
+    true,
+    false,
+  ]);
+  // Without a read, nothing shows that the records are gone.
+  const gone =
+    "Transfer unavailable in this browser, acceptance unavailable in this browser";
+  expect(notices[0].text).not.toContain(gone);
+  for (const { text } of notices.slice(1)) expect(text).toContain(gone);
 });
 
 test("an active addressless save appears in the outbox summary and Resume feedback", async ({
@@ -1963,6 +1955,15 @@ async function publishDraft(page: Page) {
   await page.goto("/new/publish");
 }
 
+/** The file of the waiting records, from the outbox page. */
+async function savedFile(page: Page) {
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save them as a file" }).click();
+  return (await (await downloading).createReadStream())
+    .toArray()
+    .then((chunks) => Buffer.concat(chunks as Buffer[]).toString());
+}
+
 for (const later of [
   "held by the unsaved result",
   "in its first send",
@@ -2007,11 +2008,7 @@ for (const later of [
       /This record waits until this browser saves a delivery result of an earlier record/,
     );
     await expect(reason).toHaveCount(held ? 1 : 0);
-    const downloading = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Save them as a file" }).click();
-    const text = await (await (await downloading).createReadStream())
-      .toArray()
-      .then((chunks) => Buffer.concat(chunks as Buffer[]).toString());
+    const text = await savedFile(page);
     const rows = (await readOutbox(page)).sort((a, b) => a.order - b.order);
     expect(rows).toHaveLength(2);
     expect(text).toBe(rows.map(({ transport }) => `${transport}\n`).join(""));
@@ -2028,6 +2025,48 @@ for (const later of [
       0,
     );
   });
+
+test("a handover whose results cannot be saved yet shows them on every page", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await page.getByRole("link", { name: "Start" }).click();
+  await createSuccessor(page);
+  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  const { posts } = deliveryRequests(page);
+  await abortOutboxWrites(page, "accepted", 1000);
+  await page.getByRole("button", { name: "Sign the handover" }).click();
+  const banner = page.getByRole("region", { name: "Handover status" });
+  await expect(banner).toContainText(
+    "Both events were accepted. This browser still needs to save a receipt.",
+  );
+  expect(posts).toHaveLength(2);
+  await page
+    .getByRole("link", { name: "2 not delivered", exact: true })
+    .click();
+  await expect(page.locator("[data-outbox-record]")).toHaveCount(2);
+  await expect(
+    page.getByText(/could not save some delivery results yet/),
+  ).toBeVisible();
+  const text = await savedFile(page);
+  const rows = (await readOutbox(page)).sort((a, b) => a.order - b.order);
+  expect(rows.map(({ peers }) => peers.self.state)).toEqual([
+    "queued",
+    "queued",
+  ]);
+  expect(text).toBe(rows.map(({ transport }) => `${transport}\n`).join(""));
+  // Storage works again. The local retries need no request.
+  await releaseOutboxAborts(page);
+  await expect(page.getByText("No unfinished records.")).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.getByRole("link", { name: /not delivered/ })).toHaveCount(
+    0,
+  );
+  await page.getByRole("link", { name: /key (unlocked|locked)/ }).click();
+  await expect(banner).toContainText("Handover complete.");
+  expect(posts).toHaveLength(2);
+});
 
 for (const entry of ["wizard", "rafsi claim"] as const)
   test(`the ${entry} announces acceptance saved during the last group member`, async ({

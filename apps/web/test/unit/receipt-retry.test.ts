@@ -217,11 +217,11 @@ test("a failed refusal save replays the refusal locally without another request"
 test("a progress listener cannot interrupt a send after the mark commits", async (t) => {
   const f = fixture(t);
   let received = false;
-  f.engine.subscribe((items) => {
+  f.engine.watch((items) => {
     if (items[0]?.peers.self.sendAttempt)
       throw new Error("Test listener failure.");
   });
-  f.engine.subscribe((items) => {
+  f.engine.watch((items) => {
     received ||= items[0]?.peers.self.state === "accepted";
   });
   await f.flush();
@@ -231,19 +231,13 @@ test("a progress listener cannot interrupt a send after the mark commits", async
   assert.equal(f.peer().state, "accepted");
 });
 
-for (const source of ["tick", "schedule", "dependencies"] as const) {
-  test(`delivery recovers after the ${source} list read fails`, async (t) => {
+for (const source of ["tick", "page change", "new reader"] as const) {
+  test(`delivery recovers after the list read of a ${source} fails`, async (t) => {
     const f = fixture(t);
     f.control.failList = nth(1);
     if (source === "tick") await f.engine.tick();
-    // The end of a hold reads the list only to arm the timer.
-    else if (source === "schedule")
-      f.engine.holdAutomatic([f.item.id]).release();
-    else {
-      // Only a later record of a group reads the list for earlier members.
-      f.item.order = 1;
-      await assert.rejects(f.engine.deliver(f.item.id, true));
-    }
+    else if (source === "page change") await f.engine.invalidate();
+    else await f.open();
     assert.deepEqual(f.kinds(), []);
     await f.advance(15_000);
     assert.deepEqual(f.kinds(), ["post"]);
@@ -259,6 +253,7 @@ for (const [read, source] of [
 ] as const) {
   test(`delivery recovers after the ${source} record read fails`, async (t) => {
     const f = fixture(t);
+    await f.open();
     f.control.failRead = nth(read);
     await f.engine.deliver(f.item.id, true).catch(() => {});
     await f.advance(15_000);

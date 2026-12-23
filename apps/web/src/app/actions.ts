@@ -194,10 +194,7 @@ export class Signer {
       action.release();
       throw error;
     }
-    // The commit is the boundary. A failure after it never reports an unsaved group.
-    try {
-      await this.delivery.invalidate();
-    } catch {}
+    action.saved(signed);
     session.touch();
     return { group, items: signed, ids, action };
   }
