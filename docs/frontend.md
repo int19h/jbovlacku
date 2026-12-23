@@ -469,15 +469,17 @@ The word page uses the format's definition layers and attributed score calculati
 In the personal view, the word page shows its definitions before the local calculation finishes. When the calculation finishes, the page updates the existing definitions in place. It never rebuilds a definition, a judgment control, or a disclosure.
 The page applies the score order by itself only while the reader has not focused, selected, pressed, typed, or scrolled into the definitions since the page was shown. A reorder moves the existing nodes and never removes the focused one from the page.
 After reader input, the order stays, and the page offers “Show in score order”. While it is offered, every sentence on the page that describes the order of definitions describes the order on screen. That button applies the order and moves focus to the first definition. The definition shows a visible focus ring after a pointer or keyboard activation, until focus leaves it.
-While a judgment for a target is being signed or delivered, every control that can sign a judgment for that target stays disabled. This includes Endorse and Oppose, and the actions in Score details.
+While a judgment for a target is being signed or delivered, Endorse, Oppose and the actions in Score details for that target stay disabled.
+After the record is saved, they stay disabled until they show the judgment from a history read that holds the record.
+A claim or a publication signs the literal blessing that its preview names. It does not wait for another delivery.
 The arrow and unlock prompt show the action that a press approves. The signer compares that action with the authenticated history that supplies its parents.
 If the history changes what the press means, the app shows the current judgment and says that it signed nothing.
 Each page takes the reader's own judgments and public trust choices from one authenticated read of the reader's history.
 When the home server cannot be read, the page reads the history saved in this browser. That history holds every record that this browser signed or fetched, in every tab and after a reload.
 A target with no record in the saved history then shows as unknown, not as absent. The next page that the reader opens asks the server again.
 A read that does not reach the whole history shows the choices that it holds and marks the others as unknown. The Trust page says that choices can be missing. Such a read lasts for one page.
-When the browser saves a signed record, every control reads again, for every action that signs. A discarded record no longer shows.
-A pending judgment shows its choice and its unfinished delivery. A saved clear removes the obsolete Clear action.
+When the browser saves a signed record, every part of an open page that shows the reader's own choices reads again, for every action that signs. These parts are the arrows, Score details, the Trust page lists and the choices line of an identity page. A discarded record no longer shows.
+A pending judgment shows its choice and its unfinished delivery. The end of a delivery changes only the delivery label of that record. Only a history read changes the judgment that a page shows. A saved clear removes the obsolete Clear action.
 If the history for signing is incomplete, the app refuses the judgment. The app can sign from the history saved in this browser. An arrow for a target with no judgment in that history then signs the value of the arrow. The page shows that judgment as unknown before the press.
 A judgment never needs information about trusted people.
 An open Score details disclosure starts to follow history changes before its first read finishes.
