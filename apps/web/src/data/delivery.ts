@@ -428,9 +428,9 @@ export type NextOperation = {
   at: number;
 };
 export type PeerView = {
-  /** "turn" means that an explicit action did not reach this recipient yet. */
+  /** "turn" means that a group action did not reach this recipient yet. */
   phase?: AttemptPhase | "turn";
-  /** An explicit action works on this recipient, or will. */
+  /** A group action works on this recipient, or will. */
   inAction?: true;
   status: PeerStatus;
   text: string;
@@ -448,7 +448,7 @@ export type RecordView = {
   saving: boolean;
   /** A result is not known yet: an open check, a send without outcome, or unknown. */
   unconfirmed: boolean;
-  /** An explicit action works on every unfinished recipient, or will. */
+  /** A group action works on every unfinished recipient, or will. */
   inAction: boolean;
   /** The record belongs on the Not delivered page. */
   notDelivered: boolean;
@@ -493,8 +493,8 @@ export class DeliveryEngine {
   private inFlight = new Map<string, DeliveryWork>();
   /** Newly saved groups take their first turn through the signing action. */
   private initialDelivery = new Map<string, number>();
-  /** Records in explicit actions, with the recipients that had their turn. */
-  private explicitTurns = new Map<string, Set<ReadonlySet<string>>>();
+  /** Records in group actions, with the recipients that had their turn. */
+  private groupTurns = new Map<string, Set<ReadonlySet<string>>>();
   constructor(private store: LocalStore) {
     window.addEventListener("online", () => {
       void this.notify().catch(() => {});
@@ -985,7 +985,7 @@ export class DeliveryEngine {
     if (!inTurn) {
       const phase = this.activePeers.get(id)?.get(peerId);
       if (phase) return { kind: "attempt", phase };
-      for (const visited of this.explicitTurns.get(id) ?? [])
+      for (const visited of this.groupTurns.get(id) ?? [])
         if (!visited.has(peerId)) return { kind: "attempt", phase: "turn" };
       if (this.inFlight.has(id) || this.busy.has(id))
         return { kind: "held", by: "work" };
@@ -1109,7 +1109,7 @@ export class DeliveryEngine {
               : "Delivery is in progress.";
       return {
         phase,
-        ...(this.explicitTurns.has(item.id) ? { inAction: true } : {}),
+        ...(this.groupTurns.has(item.id) ? { inAction: true } : {}),
         status,
         text:
           status === "queued" || phase === "post"
@@ -1338,11 +1338,9 @@ export class DeliveryEngine {
     groups?: Map<string, OutboxItem[]>,
   ): Promise<OutboxItem | undefined> {
     const turns: DeliveryTurns = { visited: new Map(), groups };
-    const end = explicit ? this.beginTurn(id, turns) : undefined;
     try {
       return await this.deliverWithTurns(id, explicit, turns, recipients);
     } finally {
-      end?.();
       if (explicit) await this.refresh();
       else if (this.listeners.size) await this.notify();
     }
@@ -1352,16 +1350,16 @@ export class DeliveryEngine {
     if (!visited) turns.visited.set(id, (visited = new Set()));
     return visited;
   }
-  /** Registers a record in an explicit action until its turn there ends. */
+  /** Registers a record in a group action until its turn there ends. */
   private beginTurn(id: string, turns: DeliveryTurns): () => void {
     const visited = this.visitedIn(turns, id);
-    let actions = this.explicitTurns.get(id);
-    if (!actions) this.explicitTurns.set(id, (actions = new Set()));
+    let actions = this.groupTurns.get(id);
+    if (!actions) this.groupTurns.set(id, (actions = new Set()));
     actions.add(visited);
     return () => {
       actions.delete(visited);
-      if (!actions.size && this.explicitTurns.get(id) === actions)
-        this.explicitTurns.delete(id);
+      if (!actions.size && this.groupTurns.get(id) === actions)
+        this.groupTurns.delete(id);
     };
   }
   private async deliverWithTurns(
@@ -2214,22 +2212,19 @@ export class DeliveryEngine {
       if (!saved)
         throw new Error("This record is no longer in this browser's outbox.");
       await this.notify();
-      const turns: DeliveryTurns = { visited: new Map() };
-      const ended = this.beginTurn(id, turns);
-      const work = this.deliverWithTurns(id, true, turns).finally(ended);
+      const work = this.deliverWithTurns(id, true, { visited: new Map() });
       release();
       await work;
     });
   }
   /** Immediate explicit attempt. Follows the receipt lookup and immutable retry rules. */
   async tryNow(id: string) {
-    const turns: DeliveryTurns = { visited: new Map() };
-    return this.tryWithTurns(id, turns, this.beginTurn(id, turns));
+    return this.tryWithTurns(id, { visited: new Map() });
   }
   private async tryWithTurns(
     id: string,
     turns: DeliveryTurns,
-    ended: () => void,
+    ended?: () => void,
   ) {
     // No peer is rewritten before the attempt. It runs after any attempt in
     // progress, so joining an older automatic attempt never consumes it.
