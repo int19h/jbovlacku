@@ -320,6 +320,12 @@ test("the controls follow the stop and the dependencies of a record", () => {
       controls.join(" "),
     ]);
   assert.deepEqual(model([one(SENT)]), [[undefined, "try stop"]]);
+  // Another try is not available while this tab works for the record.
+  const busy = (facts?: Pair[1]) =>
+    outboxModel([one(REFUSED, facts)], []).rows[0].busy;
+  assert.equal(busy(), false);
+  assert.equal(busy({ work: "lookup" }), true);
+  assert.equal(busy({ held: true }), true);
   assert.deepEqual(model([stopped()]), [["leaf", "resume export discard"]]);
   assert.deepEqual(model([stopped()], null), [
     ["unavailable", "resume export"],

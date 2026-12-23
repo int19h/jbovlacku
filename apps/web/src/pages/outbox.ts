@@ -182,7 +182,7 @@ export async function outboxPage(
   });
   context.signal.addEventListener("abort", () => unsubscribe());
 }
-function row(app: App, { record, label, lines, controls }: OutboxRow) {
+function row(app: App, { record, label, lines, controls, busy }: OutboxRow) {
   const item = record.row;
   const li = el("li", { class: "row", "data-outbox-record": item.id });
   const info = el("span", { class: "t" });
@@ -205,10 +205,15 @@ function row(app: App, { record, label, lines, controls }: OutboxRow) {
     ),
     ...lines.map((line) => el("small", { text: line })),
   );
-  li.append(info, ...controls.map((name) => control(app, item, name)));
+  li.append(info, ...controls.map((name) => control(app, item, name, busy)));
   return li;
 }
-function control(app: App, item: OutboxItem, name: OutboxControl) {
+function control(
+  app: App,
+  item: OutboxItem,
+  name: OutboxControl,
+  busy: boolean,
+) {
   const quiet = {
     class: "btn btn-quiet",
     "data-outbox-action": name,
@@ -255,21 +260,16 @@ function control(app: App, item: OutboxItem, name: OutboxControl) {
           app.announce(announce.stop(await app.delivery.stop(item.id))),
         quiet,
       );
-    case "try": {
-      const tryNow = button(
+    case "try":
+      // The start of a try is news. The list is drawn again before a second
+      // click, and the new button is not available until the work ends.
+      return button(
         "Try now",
         async () => {
-          if (tryNow.getAttribute("aria-disabled") === "true") return;
-          tryNow.setAttribute("aria-disabled", "true");
-          try {
+          if (!busy)
             app.announce(announce.tryNow(await app.delivery.tryNow(item.id)));
-          } finally {
-            tryNow.removeAttribute("aria-disabled");
-          }
         },
-        { ...quiet, class: "btn" },
+        { ...quiet, class: "btn", "aria-disabled": busy && "true" },
       );
-      return tryNow;
-    }
   }
 }

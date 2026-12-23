@@ -500,6 +500,41 @@ async function queueProfile(page: Page, peer: Record<string, unknown> = {}) {
   );
 }
 
+test("a second click on Try now during a slow lookup starts no second attempt", async ({
+  page,
+}) => {
+  await page.goto("/outbox");
+  await expect(page.getByText("No unfinished records.")).toBeVisible();
+  await queueProfile(page, {
+    state: "refused",
+    nextAttempt: null,
+    failure: "refused",
+    attempt: "older-refusal",
+  });
+  const { posts, lookups } = deliveryRequests(page);
+  let answer!: () => void;
+  const slow = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/v1/receipts/*", async (route) => {
+    await slow;
+    await route.fulfill({ status: 503, json: { message: "Busy." } });
+  });
+  await page.reload();
+  const asks = page.getByText(/until you try again/);
+  // The paragraph and the row.
+  await expect(asks).toHaveCount(2);
+  const retry = page.getByRole("button", { name: "Try now" });
+  await retry.click();
+  await expect(page.getByText(/Checking whether the server/)).toBeVisible();
+  await expect(asks).toHaveCount(0);
+  await expect(retry).toBeDisabled();
+  await expect(retry).toBeFocused();
+  await retry.click({ force: true });
+  answer();
+  await expect(retry).toBeEnabled();
+  expect(lookups).toHaveLength(1);
+  expect(posts).toEqual([]);
+});
+
 test("Stop and Resume on the outbox send again after an unsaved refusal", async ({
   page,
 }) => {

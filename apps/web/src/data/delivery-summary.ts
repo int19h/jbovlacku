@@ -338,6 +338,8 @@ export type OutboxRow = {
   label: OutboxLabel;
   lines: string[];
   controls: OutboxControl[];
+  /** This tab works for the record now, so another try is not available. */
+  busy: boolean;
   /** Only a stopped record has this state. */
   discard?: DiscardState;
 };
@@ -380,8 +382,9 @@ export function outboxModel(records: RecordSummary[], own: Envelope[] | null) {
       return `${several ? `${label}: ` : ""}${last ? `Last try ${clockTime(new Date(last))}. ` : ""}${text}`;
     });
     const label = resolvedLabel(row, labels);
+    const busy = pairs.some(({ work, held }) => work !== undefined || held);
     if (!row.stopped)
-      return { record, label, lines, controls: ["try", "stop"] };
+      return { record, label, lines, controls: ["try", "stop"], busy };
     const discard = discardState(row);
     const allowed = discard === "leaf" && !record.saving;
     return {
@@ -389,6 +392,7 @@ export function outboxModel(records: RecordSummary[], own: Envelope[] | null) {
       label,
       lines: [...lines, "Stopped", ...(allowed ? [] : [DISCARD_TEXT[discard]])],
       controls: ["resume", "export", ...(allowed ? ["discard" as const] : [])],
+      busy,
       discard,
     };
   });
