@@ -475,9 +475,10 @@ If the history changes what the press means, the app shows the current judgment 
 Each page takes the reader's own judgments and public trust choices from one authenticated read of the reader's history.
 When the home server cannot be read, the page reads the history saved in this browser. That history holds every record that this browser signed or fetched, in every tab and after a reload.
 A target with no record in the saved history then shows as unknown, not as absent. The next page that the reader opens asks the server again.
+A read that does not reach the whole history shows the choices that it holds and marks the others as unknown. The Trust page says that choices can be missing. Such a read lasts for one page.
 When the browser saves a signed record, every control reads again, for every action that signs. A discarded record no longer shows.
 A pending judgment shows its choice and its unfinished delivery. A saved clear removes the obsolete Clear action.
-If the history for signing is incomplete, the app refuses the judgment. If the app signs offline, an arrow needs a known judgment for that target.
+If the history for signing is incomplete, the app refuses the judgment. The app can sign from the history saved in this browser. An arrow for a target with no judgment in that history then signs the value of the arrow. The page shows that judgment as unknown before the press.
 A judgment never needs information about trusted people.
 An open Score details disclosure starts to follow history changes before its first read finishes.
 Score details uses the same known judgment as the arrows. Before signing a Clear or conflict choice, the signer checks that the approved register heads still match.
@@ -1503,7 +1504,7 @@ The home server supplies the continuity decision for the same snapshot. The brow
 Offline, the browser can use saved continuity evidence and saved records. An incomplete signing history cannot authorize a judgment.
 Only records from the current signing key can be parents in the new record header.
 A public trust rule keeps the subject key that the reader signed. The Trust page shows that key, and Undo signs a clear for that key.
-If the home server reports one actor for two keys, rules for those keys in the same scope are one rule. The browser saves that answer and uses it without a connection. Without an answer it treats the keys as two people.
+If the home server reports one actor for two keys, rules for those keys in the same scope are one rule. The browser asks once for each trusted key, on the Trust page. It saves the answer and uses it without a connection. Without an answer it treats the keys as two people.
 An identity page shows the reader's public choices about that person under each of the person's keys.
 If the rule changed after the page drew it, Undo signs nothing. The same holds for a scope with a rule for a key that the page did not show.
 Missing information about one person never blocks an action about another person, another scope, or a judgment.
