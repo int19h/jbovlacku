@@ -363,10 +363,13 @@ type AttemptPhase = Exclude<Work, "turn">;
 type Action = {
   /** The recipients of each record that had their attempt. */
   visited: Map<string, Set<string>>;
-  /** The recipients whose turn is over, also without an attempt. */
-  passed: Map<string, Set<string>>;
-  /** Ends the turn of a record. */
-  ended: Map<string, () => void>;
+  /**
+   * The records whose turn is still to come or runs, each with the
+   * recipients whose turn there is over, also without an attempt.
+   */
+  turns: Map<string, Set<string>>;
+  /** Newly signed records. Automatic work for them waits for the action. */
+  signing: ReadonlySet<string>;
   /**
    * What the action knows about its records and about the earlier records of
    * their groups. Each row comes from a read or a transaction that ended
@@ -376,10 +379,14 @@ type Action = {
   /** The records that this tab read or saved during the turn that runs. */
   recent: Set<string>;
 };
-const newAction = (evidence: Action["evidence"]): Action => ({
+const newAction = (
+  evidence: Action["evidence"],
+  turns: string[] = [],
+  signing: string[] = [],
+): Action => ({
   visited: new Map(),
-  passed: new Map(),
-  ended: new Map(),
+  turns: new Map(turns.map((id) => [id, new Set()])),
+  signing: new Set(signing),
   evidence,
   recent: new Set(),
 });
@@ -462,12 +469,8 @@ export class DeliveryEngine {
   private locked = new Set<string>();
   private listeners = new Set<DeliveryListener>();
   private inFlight = new Map<string, DeliveryWork>();
-  /** Newly saved groups take their first turn through the signing action. */
-  private initialDelivery = new Map<string, number>();
-  /** The actions that still collect evidence. */
+  /** The user's actions that run now. */
   private actions = new Set<Action>();
-  /** Records in actions, with the recipients whose turn there is over. */
-  private groupTurns = new Map<string, Set<ReadonlySet<string>>>();
   constructor(private store: LocalStore) {
     for (const change of ["online", "offline"])
       window.addEventListener(change, () => void this.tick());
@@ -950,36 +953,29 @@ export class DeliveryEngine {
    * Local saves still run.
    */
   holdAutomatic(ids: string[]): GroupAction {
-    const action = this.beginAction(ids);
-    this.beginTurns(ids, action);
-    for (const id of ids)
-      this.initialDelivery.set(id, (this.initialDelivery.get(id) ?? 0) + 1);
-    let released = false;
-    const release = () => {
-      if (released) return;
-      released = true;
-      this.actions.delete(action);
-      for (const end of action.ended.values()) end();
-      for (const id of ids) {
-        const remaining = (this.initialDelivery.get(id) ?? 1) - 1;
-        if (remaining) this.initialDelivery.set(id, remaining);
-        else this.initialDelivery.delete(id);
-      }
-      this.touch();
-    };
+    const action = this.beginAction(ids, ids, ids);
     return {
       action,
       saved: (rows) => {
         for (const row of rows) this.learn(row);
       },
-      release,
+      release: () => this.endAction(action),
     };
   }
-  /** Starts to collect evidence for the records that a caller named. */
-  private beginAction(ids: string[]): Action {
-    const action = newAction(new Map(ids.map((id) => [id, undefined])));
+  /** Starts an action for the records that a caller named. */
+  private beginAction(
+    ids: string[],
+    turns: string[] = [],
+    signing: string[] = [],
+  ): Action {
+    const evidence = new Map(ids.map((id) => [id, undefined]));
+    const action = newAction(evidence, turns, signing);
     this.actions.add(action);
+    this.touch();
     return action;
+  }
+  private endAction(action: Action) {
+    if (this.actions.delete(action)) this.touch();
   }
   /**
    * Runs one turn for each named record, and then reports on all of them.
@@ -1008,7 +1004,7 @@ export class DeliveryEngine {
         if (!known && !recent.has(id)) await run(id, this.fresh(id));
       }),
     );
-    this.actions.delete(action);
+    this.endAction(action);
     const members = ids.map((id): MemberResult => {
       const row = evidence.get(id) ?? "not read";
       if (typeof row === "string")
@@ -1173,10 +1169,11 @@ export class DeliveryEngine {
         : (barred ?? (wait > now ? { kind: "wait", at: wait } : undefined));
     const running = inTurn ? undefined : this.activePeers.get(id, peerId);
     // A turn that is still to come waits for nothing else than these two.
+    const actions = [...this.actions];
     const turn =
       !inTurn &&
       peer.state !== "accepted" &&
-      [...(this.groupTurns.get(id) ?? [])].some((done) => !done.has(peerId));
+      actions.some(({ turns }) => turns.get(id)?.has(peerId) === false);
     const work =
       running?.phase ??
       (turn && obstacle?.kind !== "save" && obstacle?.kind !== "earlier record"
@@ -1185,7 +1182,7 @@ export class DeliveryEngine {
     // Work for another recipient, a command or the signing action.
     const held =
       turn ||
-      this.initialDelivery.has(id) ||
+      actions.some(({ signing }) => signing.has(id)) ||
       (!inTurn && (this.activePeers.has(id) || this.busy.has(id)));
     return {
       ...(write ? { unsaved: write.outcome } : {}),
@@ -1319,23 +1316,6 @@ export class DeliveryEngine {
     return peers;
   }
   /**
-   * Registers the turns of a user's action, before its work starts. The
-   * start and the end of the action call `touch`.
-   */
-  private beginTurns(ids: string[], action: Action) {
-    for (const id of ids) {
-      const passed = this.peersIn(action.passed, id);
-      let turns = this.groupTurns.get(id);
-      if (!turns) this.groupTurns.set(id, (turns = new Set()));
-      turns.add(passed);
-      action.ended.set(id, () => {
-        turns.delete(passed);
-        if (!turns.size && this.groupTurns.get(id) === turns)
-          this.groupTurns.delete(id);
-      });
-    }
-  }
-  /**
    * Delivers one record. Automatic delivery follows each peer's own schedule
    * and skips stopped records, unresolved peers and peers with a pending
    * local write. An explicit attempt first retries pending writes once, then
@@ -1402,9 +1382,9 @@ export class DeliveryEngine {
         (!recipients || recipients.has(peerId)) &&
         !visited.has(peerId),
     );
-    const passed = this.peersIn(action.passed, id);
+    const passed = action.turns.get(id);
     const pass = (peerId: string) => {
-      if (passed.has(peerId)) return;
+      if (!passed || passed.has(peerId)) return;
       passed.add(peerId);
       this.touch();
     };
@@ -2074,8 +2054,7 @@ export class DeliveryEngine {
    * commit first. If one still fails, the stop flag stays as it was.
    */
   async resume(id: string): Promise<ActionResult> {
-    const action = this.beginAction([id]);
-    this.beginTurns([id], action);
+    const action = this.beginAction([id], [id]);
     return this.report([id], action, () =>
       this.command(
         id,
@@ -2127,7 +2106,7 @@ export class DeliveryEngine {
           release();
           await work;
         },
-        action.ended.get(id),
+        () => action.turns.delete(id),
       ),
     );
   }
@@ -2146,8 +2125,7 @@ export class DeliveryEngine {
     ids: string[],
     started?: GroupAction,
   ): Promise<ActionResult> {
-    const action = started?.action ?? this.beginAction(ids);
-    if (!started) this.beginTurns(ids, action);
+    const action = started?.action ?? this.beginAction(ids, ids);
     return this.report(ids, action, (id) =>
       this.command(
         id,
@@ -2157,7 +2135,7 @@ export class DeliveryEngine {
           release();
           return work;
         },
-        action.ended.get(id),
+        () => action.turns.delete(id),
       ),
     );
   }
