@@ -1,9 +1,10 @@
 /** Not delivered: unfinished records, retries, stop, export, and resume. */
-import { el, p, link, text, button, describe, download } from "../lib/dom.ts";
+import { el, p, link, text, button, download } from "../lib/dom.ts";
 import { clockTime, dayMonth } from "../lib/format.ts";
 import type { RenderContext, Route } from "../app/router.ts";
 import type { App } from "../app/context.ts";
 import {
+  announce,
   outboxModel,
   recipientLabel,
   type OutboxControl,
@@ -216,20 +217,8 @@ function control(app: App, item: OutboxItem, name: OutboxControl) {
     case "resume":
       return button(
         "Resume",
-        async () => {
-          try {
-            await app.delivery.resume(item.id);
-            app.announce(
-              "Delivery resumed with the same signed bytes and recipients.",
-            );
-          } catch (error) {
-            app.announce(
-              app.delivery.hasPendingWrite(item.id)
-                ? "This browser still needs to save a delivery result. The row shows the latest state."
-                : describe(error),
-            );
-          }
-        },
+        async () =>
+          app.announce(announce.resume(await app.delivery.resume(item.id))),
         { ...quiet, class: "btn" },
       );
     case "export":
@@ -253,33 +242,17 @@ function control(app: App, item: OutboxItem, name: OutboxControl) {
             )
           )
             return;
-          try {
-            await app.delivery.discard(item.id);
-            app.own.invalidate();
-            app.announce(
-              "Discarded the local signed record and its receipts. Server copies stay public.",
-            );
-          } catch (error) {
-            app.announce(describe(error));
-          }
+          const result = await app.delivery.discard(item.id);
+          if (!result.error) app.own.invalidate();
+          app.announce(announce.discard(result));
         },
         quiet,
       );
     case "stop":
       return button(
         "Stop retrying",
-        async () => {
-          // A Stop that did not save leaves automatic delivery active. Say so.
-          try {
-            await app.delivery.stop(item.id);
-          } catch (error) {
-            app.announce(`Stop did not take effect. ${describe(error)}`);
-            return;
-          }
-          app.announce(
-            "Stopped. The signed record and its receipts stay in this browser. Stop affects only this record. Records that depend on it keep their own state; use the controls on their rows. This does not retract a public record or cancel a request already in flight.",
-          );
-        },
+        async () =>
+          app.announce(announce.stop(await app.delivery.stop(item.id))),
         quiet,
       );
     case "try": {
@@ -289,28 +262,7 @@ function control(app: App, item: OutboxItem, name: OutboxControl) {
           if (tryNow.getAttribute("aria-disabled") === "true") return;
           tryNow.setAttribute("aria-disabled", "true");
           try {
-            const result = await app.delivery.tryNow(item.id);
-            const after = result ? app.delivery.summary(result) : null;
-            app.announce(
-              !after
-                ? "This record is no longer in this browser's outbox."
-                : after.delivered
-                  ? "Delivered."
-                  : after.accepted
-                    ? "The server accepted this record. This browser still needs to save the receipt."
-                    : after.saving
-                      ? "This browser still needs to save a delivery result. The row shows the next step."
-                      : after.unconfirmed
-                        ? "Delivery is unconfirmed. The row shows the next step."
-                        : "Still not delivered. The row shows the latest outcome.",
-            );
-          } catch (error) {
-            // A result that still needs saving is not a delivery failure.
-            app.announce(
-              app.delivery.hasPendingWrite(item.id)
-                ? "This browser could not save a delivery result yet. It keeps trying. The row shows the next step."
-                : describe(error),
-            );
+            app.announce(announce.tryNow(await app.delivery.tryNow(item.id)));
           } finally {
             tryNow.removeAttribute("aria-disabled");
           }

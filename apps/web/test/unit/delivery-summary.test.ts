@@ -6,11 +6,14 @@ import assert from "node:assert/strict";
 import type { OutboxItem, PeerDelivery } from "../../src/data/store.ts";
 import { profile, REFUSED, rowFor, SENT, VERIFYING } from "./delivery-rig.ts";
 import {
+  announce,
   groupSummary,
   handoverModel,
   headerModel,
   outboxModel,
   summarize,
+  type ActionResult,
+  type MemberResult,
   type Obstacle,
   type PairFacts,
 } from "../../src/data/delivery-summary.ts";
@@ -246,10 +249,6 @@ test("a group has one state, and the first match wins", () => {
   assert.equal(status(one(SENT), other(REFUSED)), "unconfirmed");
   assert.equal(status(done, other(REFUSED)), "not delivered");
   assert.equal(group(done, other(REFUSED)).failed, true);
-  assert.deepEqual(
-    group(done, other(REFUSED)).unfinished.map(({ id }) => id),
-    [second.envelope.id],
-  );
   assert.match(
     groupSummary([record({ self: [SENT] }, { stopped: true })], [done.row.id])
       .explanation,
@@ -378,4 +377,92 @@ test("a handover is complete only with both saved acceptances", () => {
     "Transfer: self: Delivered.",
     "Acceptance: not in this browser's outbox.",
   ]);
+});
+
+const member = (
+  record: MemberResult["record"],
+  saving = false,
+): MemberResult => ({ id: first.envelope.id, record, saving });
+const result = (members: MemberResult[], error?: string): ActionResult => ({
+  members,
+  ...(error
+    ? { error: { id: first.envelope.id, error: new Error(error) } }
+    : {}),
+});
+const FULL = "The storage is full.";
+
+test("a signature is published only with every receipt, and it never names a storage error", () => {
+  const says = (members: MemberResult[], error?: string) =>
+    announce.signed(result(members, error), "published", "saved");
+  const done = member(one(accepted));
+  const both = record({ self: [accepted], mirror: [accepted] });
+  const partial = record({ self: [accepted], mirror: [REFUSED] });
+  assert.equal(says([done]), "published");
+  assert.equal(says([done, member(both)]), "published");
+  assert.equal(says([member(partial)]), "saved");
+  assert.equal(says([done, member(partial)]), "saved");
+  assert.equal(says([]), "saved");
+  assert.equal(says([member(record({}))]), "saved");
+  assert.equal(says([done, member("gone")]), "saved");
+  assert.equal(says([done, member("not read")], FULL), "saved");
+  // An accepted record is not published before its receipt is saved.
+  assert.equal(says([member(one(SENT, unsaved(accepted)), true)]), "saved");
+  // Another record can fail to save after both have their receipts.
+  assert.equal(says([done, member(both)], FULL), "published");
+});
+
+test("Try now says what the action found out about its record", () => {
+  const says = (...args: Parameters<typeof member>) =>
+    announce.tryNow(result([member(...args)], FULL));
+  const rows: [string, RegExp][] = [
+    [says("gone"), /no longer in this browser's outbox/],
+    [says("not read"), /The storage is full/],
+    [says(one(accepted)), /^Delivered\.$/],
+    [
+      says(one(SENT, unsaved(accepted)), true),
+      /still needs to save the receipt/,
+    ],
+    [
+      says(one({}, unsaved(REFUSED)), true),
+      /still needs to save a delivery result/,
+    ],
+    [says(one(SENT)), /^Delivery is unconfirmed/],
+    [says(one(REFUSED)), /^Still not delivered/],
+    [says(one({})), /^Still not delivered/],
+  ];
+  for (const [text, expected] of rows) assert.match(text, expected);
+});
+
+test("Resume, Stop and Discard name a storage error only when the command did not save", () => {
+  const stopped = member(record({ self: [{}] }, { stopped: true }));
+  const active = member(one({}));
+  const resumed = /^Delivery resumed/;
+  assert.match(announce.resume(result([active])), resumed);
+  assert.match(announce.resume(result([active], FULL)), resumed);
+  assert.match(announce.resume(result([stopped], FULL)), /storage is full/);
+  assert.match(announce.resume(result([member("not read")], FULL)), /is full/);
+  assert.match(
+    announce.resume(result([{ ...stopped, saving: true }], FULL)),
+    /still needs to save a delivery result/,
+  );
+  assert.match(announce.resume(result([member("gone")], FULL)), /no longer in/);
+  assert.match(announce.stop(result([stopped])), /^Stopped\./);
+  assert.match(
+    announce.stop(result([active], FULL)),
+    /^Stop did not take effect\. .*storage is full/,
+  );
+  assert.match(announce.discard(result([member("gone")])), /^Discarded/);
+  assert.match(announce.discard(result([stopped], FULL)), /storage is full/);
+});
+
+test("the retry of a publication announces only what its page does not show", () => {
+  const says = (members: MemberResult[], error?: string) =>
+    announce.groupRetry(result(members, error));
+  assert.equal(says([member(one(accepted)), member(one(REFUSED))]), undefined);
+  assert.equal(says([member(one(accepted))], FULL), undefined);
+  assert.match(says([member("not read")], FULL)!, /storage is full/);
+  assert.match(
+    says([member("not read"), member(one({}, unsaved(REFUSED)), true)], FULL)!,
+    /still needs to save a delivery result/,
+  );
 });

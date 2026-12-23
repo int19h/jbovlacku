@@ -15,6 +15,7 @@ import {
   notFound,
   profile,
   receiptFor,
+  reported,
   rig,
   rowFor,
   SENT,
@@ -24,6 +25,7 @@ import {
   type Kind,
   type Request,
 } from "./delivery-rig.ts";
+import { isDelivered } from "../../src/data/delivery-summary.ts";
 const { OwnState } = await import("../../src/app/context.ts");
 
 const otherBytes = canonical(profile(3).envelope);
@@ -116,7 +118,7 @@ async function buildState(f: Harness, s: Saved, p: Pending) {
   f.control.failWrite = (_id, next) =>
     next.peers.self.sendAttempt === undefined;
   await f.engine.tryNow(f.item.id).catch(() => {});
-  assert.ok(f.engine.hasPendingWrite(f.item.id), `pending ${p} from ${s}`);
+  assert.ok(f.saving(f.item.id), `pending ${p} from ${s}`);
 }
 
 for (const s of ["queued", "unknown", "refused"] as Saved[])
@@ -307,16 +309,16 @@ for (const kind of outcomes)
       };
       await f.engine.tick();
       const after = f.requests.length;
-      assert.equal(f.engine.hasPendingWrite(f.item.id), true);
+      assert.equal(f.saving(f.item.id), true);
       // Persistent failure: no request for a minute of local retries.
       await f.run(failures === Infinity ? 60_000 : 1_000);
       if (failures === Infinity) {
         assert.equal(f.requests.length, after);
-        assert.equal(f.engine.hasPendingWrite(f.item.id), true);
+        assert.equal(f.saving(f.item.id), true);
         left = 0;
       }
       await f.run(30_000);
-      assert.equal(f.engine.hasPendingWrite(f.item.id), false);
+      assert.equal(f.saving(f.item.id), false);
       // The replay that committed saved the same row as the control.
       const replay = f.writes.find(
         (write) =>
@@ -373,7 +375,7 @@ test("fault: a failed send-mark write sends nothing and retries later", async (t
     next.peers.self.sendAttempt !== undefined && left-- > 0;
   await f.engine.tick();
   assert.deepEqual(f.log(), []);
-  assert.equal(f.engine.hasPendingWrite(f.item.id), false);
+  assert.equal(f.saving(f.item.id), false);
   await f.advance(15_000);
   assert.deepEqual(f.log(), ["15000:post"]);
   assert.equal(f.peer().state, "accepted");
@@ -472,7 +474,7 @@ for (const kind of [...outcomes, "missing address"] as const)
         next.peers.self.sendAttempt === undefined &&
         next.stopped === f.row().stopped;
       await f.engine.tick();
-      assert.equal(f.engine.hasPendingWrite(f.item.id), true);
+      assert.equal(f.saving(f.item.id), true);
       const posts = () => f.log().filter((entry) => entry.endsWith("post"));
       const sent = posts().length;
       if (action === "Stop") {
@@ -481,22 +483,22 @@ for (const kind of [...outcomes, "missing address"] as const)
         // Local writes still run while the record is stopped.
         storageWorks = true;
         await f.run(2_000);
-        assert.equal(f.engine.hasPendingWrite(f.item.id), false);
+        assert.equal(f.saving(f.item.id), false);
         assert.equal(f.row().stopped, true);
       }
       if (action === "Try now") {
         // Storage still fails: Try now reports it and sends nothing.
-        await assert.rejects(f.engine.tryNow(f.item.id), {
+        await assert.rejects(reported(f.engine.tryNow(f.item.id)), {
           name: "QuotaExceededError",
         });
         assert.equal(posts().length, sent);
         storageWorks = true;
         await f.engine.tryNow(f.item.id).catch(() => {});
-        assert.equal(f.engine.hasPendingWrite(f.item.id), false);
+        assert.equal(f.saving(f.item.id), false);
       }
       if (action === "Resume") {
         await f.engine.stop(f.item.id);
-        await assert.rejects(f.engine.resume(f.item.id), {
+        await assert.rejects(reported(f.engine.resume(f.item.id)), {
           name: "QuotaExceededError",
         });
         // A Resume that could not save leaves the stop as it was.
@@ -506,7 +508,7 @@ for (const kind of [...outcomes, "missing address"] as const)
       if (action === "Discard") {
         f.records.set(f.item.id, { ...f.row(), stopped: true });
         await assert.rejects(
-          f.engine.discard(f.item.id),
+          reported(f.engine.discard(f.item.id)),
           /Discard did not run/,
         );
         assert.ok(f.records.has(f.item.id));
@@ -520,7 +522,7 @@ for (const kind of [...outcomes, "missing address"] as const)
         // saved row, which keeps its send mark when a POST started.
         const engine = f.reload();
         storageWorks = true;
-        assert.equal(engine.hasPendingWrite(f.item.id), false);
+        assert.equal(f.saving(f.item.id), false);
         if (kind !== "missing address")
           assert.ok(f.peer().sendAttempt, "the saved mark survives a reload");
         const before = f.requests.length;
@@ -592,7 +594,7 @@ test("race: Discard waits for an open POST and keeps the accepted record", async
   await f.flush();
   hold.open();
   await sending;
-  await assert.rejects(discarding, /delivered to every recipient/);
+  await assert.rejects(reported(discarding), /delivered to every recipient/);
   assert.ok(f.records.has(f.item.id));
   assert.equal(f.peer().state, "accepted");
 });
@@ -661,7 +663,7 @@ for (const other of ["acceptance", "refusal", "send mark"] as const)
     const before = { ...f.peer() };
     fail = false;
     await f.run(2_000);
-    assert.equal(f.engine.hasPendingWrite(f.item.id), false);
+    assert.equal(f.saving(f.item.id), false);
     // The stale refusal does not replace the newer row.
     assert.equal(f.peer().attempt === before.attempt, true);
     assert.equal(f.peer().state, before.state);
@@ -757,10 +759,10 @@ test("Retry-After: a local write commits during the server's wait without a requ
   const ticking = f.engine.tick();
   await f.advance(8_000);
   await ticking.catch(() => {});
-  assert.equal(f.engine.hasPendingWrite(f.item.id), true);
+  assert.equal(f.saving(f.item.id), true);
   fail = false;
   await f.run(2_000);
-  assert.equal(f.engine.hasPendingWrite(f.item.id), false);
+  assert.equal(f.saving(f.item.id), false);
   // The saved network time is the server's, untouched by local retries.
   assert.equal(f.peer().nextAttempt, 618_000);
   assert.equal(f.requests.length, 1);
@@ -965,19 +967,21 @@ test("group: a saved future delay on the parent gives the child its turn", async
 // ---------------------------------------------------------------------------
 // The signing boundary: a committed group returns after a failed delivery.
 
-test("Signer.publish returns the saved record after a failed outcome save", async (t) => {
+test("Signer.publish reports the saved record after a failed outcome save", async (t) => {
   const f = rig(t);
   const { signer, session } = await f.signer();
   const own = new OwnState(session.store, session, () => true);
   f.control.failOutcome = first(1);
   const target = "jve1:" + "b".repeat(64);
-  const results = await signer.publish([
+  const { members } = await signer.publish([
     { action: { kind: "judgment.set", target, value: "bless" }, body: null },
   ]);
   own.invalidate();
-  assert.equal(results.length, 1);
+  assert.equal(members.length, 1);
   assert.equal(f.records.size, 1);
-  assert.equal(results[0].transport, f.row(results[0].id).transport);
+  const [{ id, record, saving }] = members;
+  assert.ok(typeof record === "object" && record.accepted && saving);
+  assert.equal(record.row.transport, f.row(id).transport);
   const judgment = (await own.registers())?.judgments.get(target);
   assert.equal(
     judgment && "value" in judgment ? judgment.value : undefined,
@@ -999,7 +1003,7 @@ for (const probe of ["repair", "offline"] as const)
     f.control.respond = () => json(probe === "repair" ? 404 : 503, {}, "120");
     f.control.failWrite = (_id, next) =>
       next.peers.self.sendAttempt !== f.item.peers.self.sendAttempt;
-    await assert.rejects(f.engine.tryNow(f.item.id));
+    await assert.rejects(reported(f.engine.tryNow(f.item.id)));
     assert.deepEqual(
       f.requests.map((r) => r.kind),
       ["receipt"],
@@ -1035,8 +1039,8 @@ test("a resumed predecessor holds the child at its next recipient", async (t) =>
   await f.open();
   const sending = f.engine.tryNow(child.id);
   await f.flush();
-  await assert.rejects(f.engine.resume(f.item.id));
-  assert.equal(f.engine.hasPendingWrite(f.item.id), true);
+  await assert.rejects(reported(f.engine.resume(f.item.id)));
+  assert.equal(f.saving(f.item.id), true);
   held.open();
   await sending;
   assert.equal(f.peer("b", child.id).state, "queued");
@@ -1060,7 +1064,8 @@ for (const result of ["accepted", "unknown", "refused"] as const)
         : json(result === "refused" ? 422 : 503, refusedBody);
     f.control.failWrite = (_id, next) =>
       next.peers.a.state === result && !next.peers.a.sendAttempt;
-    await assert.rejects(f.engine.deliver(f.item.id, true, new Set(["a"])));
+    f.peer("b").nextAttempt = 600_000;
+    await f.engine.tick();
     for (const stopped of [false, true]) {
       if (stopped) await f.engine.stop(f.item.id);
       const { headline } = handoverModel(f.engine.summary(f.row()), undefined);
@@ -1187,10 +1192,10 @@ test("a parent's failed write during the child's lookup holds the repair POST", 
   const retry = f.engine.tryNow(child.id);
   await f.flush();
   assert.equal(f.requests[0]?.id, child.id);
-  await assert.rejects(f.engine.resume(parent.id));
+  await assert.rejects(reported(f.engine.resume(parent.id)));
   held.open();
   await retry;
-  assert.equal(f.engine.hasPendingWrite(parent.id), true);
+  assert.equal(f.saving(parent.id), true);
   assert.equal(
     f.requests.some((r) => r.id === child.id && r.kind === "post"),
     false,
@@ -1200,7 +1205,7 @@ test("a parent's failed write during the child's lookup holds the repair POST", 
   assert.equal(f.peer("self", child.id).state, "accepted");
 });
 
-for (const action of ["Try now", "Resume", "direct dispatch"] as const)
+for (const action of ["Try now", "Resume"] as const)
   test(`one ${action} visits each failed predecessor once per recipient`, async (t) => {
     const f = harness(t, { peers: ["a", "b"] });
     const rows = [f.item];
@@ -1221,8 +1226,7 @@ for (const action of ["Try now", "Resume", "direct dispatch"] as const)
     if (action === "Resume") {
       last.stopped = true;
       await f.engine.resume(last.id);
-    } else if (action === "Try now") await f.engine.tryNow(last.id);
-    else await f.engine.deliver(last.id, true);
+    } else await f.engine.tryNow(last.id);
     for (const row of rows)
       for (const peer of ["a", "b"])
         assert.equal(
@@ -1375,9 +1379,9 @@ test("a postponed repair waits for its local commit and a new mark", async (t) =
     return fail;
   };
   await f.engine.tick();
-  assert.equal(f.engine.hasPendingWrite(f.item.id), true);
+  assert.equal(f.saving(f.item.id), true);
   await f.run(9_000);
-  assert.equal(f.engine.hasPendingWrite(f.item.id), false);
+  assert.equal(f.saving(f.item.id), false);
   assert.deepEqual(f.log(), ["0:receipt"]);
   await f.run(1_000);
   assert.deepEqual(f.log(), ["0:receipt", "10000:post"]);
@@ -1415,15 +1419,65 @@ for (const [records, peers] of [
     const before = f.reads.list;
     const action = f.engine.holdAutomatic(rows.map((row) => row.id));
     action.saved(rows);
-    const { items, failure } = await f.engine.deliverGroup(rows, rows, action);
+    const { members, error } = await f.engine.deliverGroup(
+      rows.map(({ id }) => id),
+      action,
+    );
     action.release();
     await f.flush();
-    assert.equal(failure, undefined);
-    assert.ok(items.every((item) => f.engine.summary(item).delivered));
+    assert.equal(error, undefined);
+    assert.ok(members.every(isDelivered));
+    assert.equal(f.reads.get, records * peers.length);
     assert.equal(f.requests.length, records * peers.length);
     assert.equal(f.writes.length, 2 * records * peers.length);
     assert.equal(f.reads.list, before);
   });
+
+for (const [records, peers] of [
+  [2, ["self"]],
+  [4, ["self"]],
+  [4, ["a", "b"]],
+] as const)
+  test(`cost: a publication of ${records} records that ${peers.length} recipients do not accept reads each record once more`, async (t) => {
+    const f = harness(t, { peers: [...peers] });
+    f.records.clear();
+    f.control.respond = () => json(503, { message: "Busy" });
+    f.engine.subscribe(() => {});
+    await f.flush();
+    const { signer } = f.signer([...peers]);
+    const items = Array.from({ length: records }, (_, index) => ({
+      action: { kind: "identity.profile" },
+      body: { name: `Record ${index}`, bio: [], links: [] },
+    }));
+    const before = f.reads.list;
+    const { members } = await signer.publish(items, [...peers]);
+    await f.flush();
+    assert.ok(!members.some(isDelivered));
+    const attempts = records * peers.length;
+    assert.equal(f.requests.length, attempts);
+    // The last turn just read the last record. It needs no second read.
+    assert.equal(f.reads.get, attempts + records - 1);
+    assert.equal(f.writes.length, 2 * attempts);
+    assert.equal(f.reads.list, before);
+  });
+
+test("cost: Try now reads each unfinished earlier record once more, and never the list", async (t) => {
+  const f = harness(t);
+  const rows = chain(f, 4);
+  for (const row of rows) f.server(row.id, "self").refuse = true;
+  await f.open();
+  await f.engine.deliverGroup(rows.map(({ id }) => id));
+  const reads = { ...f.reads };
+  const requests = f.requests.length;
+  await f.engine.tryNow(rows[3].id);
+  await f.flush();
+  // The lookup of each record finds its refusal.
+  assert.equal(f.requests.length - requests, 4);
+  // One read before each of the four attempts, one look at each of the three
+  // earlier records, and the row again after their turns.
+  assert.equal(f.reads.get - reads.get, 8);
+  assert.equal(f.reads.list, reads.list);
+});
 
 for (const navigations of [0, 3])
   test(`cost: 20 due records with slow answers and ${navigations} page changes go out one after the other`, async (t) => {
@@ -1475,12 +1529,12 @@ for (const command of [
       command === "Resume"
         ? f.engine.resume(f.item.id)
         : command === "Try now on a group"
-          ? f.engine.deliverGroup(rows)
+          ? f.engine.deliverGroup(rows.map(({ id }) => id))
           : f.engine.tryNow(f.item.id);
     // Discard waits for the open attempt. Storage then refuses it.
     const discarded =
       command === "Discard"
-        ? assert.rejects(f.engine.discard(f.item.id))
+        ? assert.rejects(reported(f.engine.discard(f.item.id)))
         : undefined;
     const before = f.reads.list;
     await f.run(12_000);

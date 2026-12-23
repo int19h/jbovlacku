@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setRichNodes, typeRichText, expectRichText } from "./rich-helpers.ts";
 import { test, expect, type Page } from "@playwright/test";
-import type { OutboxItem } from "../src/data/store.ts";
 import {
   acceptFirstSignature,
   establishOwnHistory,
@@ -1147,11 +1146,10 @@ test("a failure right after the group commits still recovers the same group afte
     };
     const originalDeliverGroup = DeliveryEngine.prototype.deliverGroup;
     DeliveryEngine.prototype.deliverGroup = async function (
-      items: OutboxItem[],
-      group?: OutboxItem[],
+      ...args: unknown[]
     ) {
       DeliveryEngine.prototype.deliverGroup = originalDeliverGroup;
-      await originalDeliverGroup.call(this, items, group);
+      await originalDeliverGroup.apply(this, args);
       throw new Error("Injected later step failure");
     };
     const originalDelete = IDBObjectStore.prototype.delete;

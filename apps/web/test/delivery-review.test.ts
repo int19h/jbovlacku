@@ -80,12 +80,14 @@ test("outbox updates keep keyboard focus and the retained disclosure open", asyn
     accepted.peers.self.state = "accepted";
     const items = [make("active", false), make("stopped", true), accepted];
     const update = () => listener(items, false, "all");
+    const result = (item: any) => ({
+      members: [{ id: item.id, record: engine.summary(item), saving: false }],
+    });
     const app = {
       session: { storageAvailable: true },
       store: { list: async () => [] },
       announce() {},
       delivery: {
-        hasPendingWrite: () => false,
         summary: (item: any) => engine.summary(item),
         watch(fn: typeof listener) {
           listener = fn;
@@ -94,11 +96,13 @@ test("outbox updates keep keyboard focus and the retained disclosure open", asyn
         },
         async tryNow() {
           update();
-          return items[0];
+          return result(items[0]);
         },
         async resume(id: string) {
-          items.find((item) => item.id === id)!.stopped = false;
+          const item = items.find((item) => item.id === id)!;
+          item.stopped = false;
           update();
+          return result(item);
         },
       },
     };
@@ -267,33 +271,40 @@ test("first-delivery status covers all records and all selected peers", async ({
   await page.goto("/");
   await expect(page.locator("main h1")).toBeAttached();
   const result = await page.evaluate(async () => {
-    const { deliveryAccepted } = await import(String("/src/data/delivery.ts"));
+    const { DeliveryEngine } = await import(String("/src/data/delivery.ts"));
     const { publicTrustOutcome, publicClearOutcome } = await import(
       String("/src/components/trustpanel.ts")
     );
-    const accepted = { peers: { mirror: { state: "accepted" } } };
-    const partial = {
-      peers: { self: { state: "accepted" }, mirror: { state: "refused" } },
-    };
+    const engine = new DeliveryEngine({} as any);
+    const outcome = (...rows: Record<string, string>[]) => ({
+      members: rows.map((states, index) => ({
+        id: String(index),
+        record: engine.summary({
+          id: String(index),
+          peers: Object.fromEntries(
+            Object.entries(states).map(([peer, state]) => [peer, { state }]),
+          ),
+        }),
+        saving: false,
+      })),
+    });
+    const accepted = { mirror: "accepted" };
+    const partial = { self: "accepted", mirror: "refused" };
     return {
-      accepted: deliveryAccepted([accepted]),
-      partial: deliveryAccepted([partial]),
-      group: deliveryAccepted([accepted, partial]),
-      empty: deliveryAccepted([]),
-      noPeers: deliveryAccepted([{ peers: {} }]),
-      trust: publicTrustOutcome([accepted]),
-      clear: publicClearOutcome([partial]),
+      trust: publicTrustOutcome(outcome(accepted)),
+      others: [
+        outcome(partial),
+        outcome(accepted, partial),
+        outcome(),
+        outcome({}),
+      ].map(publicTrustOutcome),
+      clear: publicClearOutcome(outcome(partial)),
     };
   });
-  expect(result.accepted).toBe(true);
-  expect([result.partial, result.group, result.empty, result.noPeers]).toEqual([
-    false,
-    false,
-    false,
-    false,
-  ]);
   expect(result.trust).toContain("Others can build on it");
-  expect(result.clear).toContain("Delivery is not finished");
+  expect(result.others).toHaveLength(4);
+  for (const text of [...result.others, result.clear])
+    expect(text).toContain("Delivery is not finished");
 });
 
 test("judgment announcements use every selected peer for arrows and Clear", async ({
@@ -341,18 +352,27 @@ test("judgment announcements use every selected peer for arrows and Clear", asyn
         judgmentControl(app as any, target, { score: null, unavailable: true }),
         scoreDetails(app as any, target, { score: null, unavailable: true }),
       );
-    (window as any).outcome = [{ peers: { mirror: { state: "accepted" } } }];
+    const { DeliveryEngine } = await import(String("/src/data/delivery.ts"));
+    const engine = new DeliveryEngine({} as any);
+    (window as any).setOutcome = (states: Record<string, string>) => {
+      const peers = Object.fromEntries(
+        Object.entries(states).map(([peer, state]) => [peer, { state }]),
+      );
+      const record = engine.summary({ id: "signed", peers });
+      (window as any).outcome = {
+        members: [{ id: "signed", record, saving: false }],
+      };
+    };
+    (window as any).setOutcome({ mirror: "accepted" });
   });
   // Oppose starts a new judgment. The configured recipient has no special ID.
   await page.getByRole("button", { name: "Oppose", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText(
     "Your opposition is published.",
   );
-  await page.evaluate(() => {
-    (window as any).outcome = [
-      { peers: { self: { state: "accepted" }, mirror: { state: "refused" } } },
-    ];
-  });
+  await page.evaluate(() =>
+    (window as any).setOutcome({ self: "accepted", mirror: "refused" }),
+  );
   await page.getByRole("button", { name: "Oppose", exact: true }).click();
   await expect(page.getByRole("status")).toContainText(
     "Delivery is not finished",

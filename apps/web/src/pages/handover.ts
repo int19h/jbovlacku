@@ -929,10 +929,7 @@ async function saveAndDeliverHandover(
     action.saved(rows);
     adopt();
     app.own.invalidate();
-    void app.delivery
-      .deliverGroup(rows, rows, action)
-      .finally(action.release)
-      .catch(() => {});
+    void app.delivery.deliverGroup(ids, action).finally(action.release);
   } catch (error) {
     action.release();
     throw error;

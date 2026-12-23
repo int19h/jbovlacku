@@ -6,7 +6,7 @@
  * tab for it, and what keeps an automatic attempt from it. So a running
  * lookup never hides a refusal, and a hold never looks like work.
  */
-import { clockTime, inDuration } from "../lib/format.ts";
+import { clockTime, describe, inDuration } from "../lib/format.ts";
 import type { Envelope } from "../model/types.ts";
 import {
   dependentIds,
@@ -320,7 +320,6 @@ export function groupSummary(records: RecordSummary[], expected: string[]) {
   const labels = labelIndex(records.map(({ row }) => row));
   return {
     status,
-    unfinished: unfinished.map(({ row }) => row),
     /** The page offers another try and the link to Not delivered. */
     failed: !["unavailable", "in progress", "delivered"].includes(status),
     headline: HEADLINES[status],
@@ -486,3 +485,68 @@ export function handoverModel(
     lines: [line("Transfer", transfer), line("Acceptance", accept)],
   };
 }
+
+/** What an action established about one record that its caller named. */
+export type MemberResult = {
+  id: string;
+  /**
+   * "gone" needs a read or a transaction that found no row. "not read" means
+   * that every read failed, so nothing is known.
+   */
+  record: RecordSummary | "gone" | "not read";
+  /** A delivery result of the record still needs saving. */
+  saving: boolean;
+};
+export type ActionResult = {
+  members: MemberResult[];
+  /** The first failure, with its record. The record can be delivered later. */
+  error?: { id: string; error: unknown };
+};
+export const isDelivered = ({ record }: MemberResult) =>
+  typeof record === "object" && record.delivered;
+
+export const GONE = "This record is no longer in this browser's outbox.";
+/** The announcement of an action, from its result alone. */
+export const announce = {
+  /** `published` needs a saved acceptance from every recipient of each record. */
+  signed: ({ members }: ActionResult, published: string, saved: string) =>
+    members.length > 0 && members.every(isDelivered) ? published : saved,
+  tryNow({ members: [{ record }], error }: ActionResult): string {
+    if (record === "gone") return GONE;
+    if (record === "not read") return describe(error?.error);
+    return record.delivered
+      ? "Delivered."
+      : record.accepted
+        ? "The server accepted this record. This browser still needs to save the receipt."
+        : record.saving
+          ? "This browser still needs to save a delivery result. The row shows the next step."
+          : record.unconfirmed
+            ? "Delivery is unconfirmed. The row shows the next step."
+            : "Still not delivered. The row shows the latest outcome.";
+  },
+  resume({ members: [{ record, saving }], error }: ActionResult): string {
+    if (record === "gone") return GONE;
+    // A failure after the commit of Resume is a delivery outcome.
+    if (!error || (record !== "not read" && !record.row.stopped))
+      return "Delivery resumed with the same signed bytes and recipients.";
+    return saving
+      ? "This browser still needs to save a delivery result. The row shows the latest state."
+      : describe(error.error);
+  },
+  // A Stop that did not save leaves automatic delivery active. Say so.
+  stop: ({ error }: ActionResult): string =>
+    error
+      ? `Stop did not take effect. ${describe(error.error)}`
+      : "Stopped. The signed record and its receipts stay in this browser. Stop affects only this record. Records that depend on it keep their own state; use the controls on their rows. This does not retract a public record or cancel a request already in flight.",
+  discard: ({ error }: ActionResult): string =>
+    error
+      ? describe(error.error)
+      : "Discarded the local signed record and its receipts. Server copies stay public.",
+  /** Undefined when the page of the saved publication says it all. */
+  groupRetry: ({ members, error }: ActionResult): string | undefined =>
+    members.some(({ saving }) => saving)
+      ? "This browser still needs to save a delivery result. It keeps trying."
+      : members.some(({ record }) => record === "not read")
+        ? describe(error?.error)
+        : undefined,
+};

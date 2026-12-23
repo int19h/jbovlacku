@@ -336,7 +336,4 @@ export function download(
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-export function describe(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
+export { describe } from "./format.ts";

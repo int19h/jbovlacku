@@ -290,12 +290,8 @@ test("a verified variant acceptance whose save fails commits locally without ano
       }
       return request;
     };
-    try {
-      await new DeliveryEngine(store).tryNow(item.id);
-    } catch {
-      return aborted;
-    }
-    return false;
+    const { error } = await new DeliveryEngine(store).tryNow(item.id);
+    return aborted && error !== undefined;
   });
   expect(failure).toBe(true);
   expect(posts).toEqual([seed.item.transport]);
@@ -350,7 +346,9 @@ test("a failed publication receipt save reports a result that still needs saving
   await acceptFirstSignature(page);
   await expect
     .soft(page.locator("#app > [role=status]"))
-    .toContainText("still needs to save a delivery result");
+    .toHaveText(
+      "The records are signed and saved here. Delivery is not finished. See Not delivered.",
+    );
   const saved = page.getByRole("region", { name: "Saved publication" });
   await expect(saved).toContainText(
     "Saved. A delivery result still needs saving.",
@@ -507,10 +505,8 @@ async function startEngine(
       };
       const engine = new DeliveryEngine(store);
       Object.assign(window, { unsavedEngine: engine });
-      const result = await engine.tryNow(item.id).then(
-        () => "saved",
-        (error: Error) => error.name,
-      );
+      const { error } = await engine.tryNow(item.id);
+      const result: string = error ? error.error.name : "saved";
       return { item, result, failed };
     },
     { corePath, options },
@@ -954,16 +950,14 @@ test("the outbox summary, rows and saved publication lines show a result that st
   ).toBeVisible();
   await abortOutboxWrites(page, "accepted", 1000);
   await page.getByRole("button", { name: "Try now" }).click();
-  await expect(
-    page.getByText(
-      "The server accepted this record. This browser still needs to save the receipt.",
-    ),
-  ).toBeVisible();
+  await expect(page.getByLabel("Unfinished records")).toContainText(
+    "The server accepted this record. This browser still needs to save the receipt.",
+  );
   await expect(
     page.getByText(/could not save some delivery results yet/),
   ).toBeVisible();
   await expect(page.getByRole("status")).toContainText(
-    "This browser could not save a delivery result yet",
+    "The server accepted this record. This browser still needs to save the receipt.",
   );
   await expect(
     page.getByText(/A server stored a signed header without its required body/),
@@ -1256,17 +1250,12 @@ const discardResult = (page: Page, id: string) =>
     const engine = (
       window as unknown as {
         discardEngine: {
-          discard(id: string): Promise<void>;
-          view(item: unknown): { saving: boolean; accepted: boolean };
+          discard(id: string): Promise<{ error?: { error: Error } }>;
         };
       }
     ).discardEngine;
-    try {
-      await engine.discard(id);
-      return "discarded";
-    } catch (error) {
-      return (error as Error).message;
-    }
+    const { error } = await engine.discard(id);
+    return error ? error.error.message : "discarded";
   }, id);
 
 for (const [label, peers, failing] of [
@@ -1680,14 +1669,11 @@ test("Discard waits for an earlier retry to obtain the receipt", async ({
       const first = engine.tryNow(row.id);
       await firstGet;
       const second = engine.tryNow(row.id);
-      const discarded = engine.discard(row.id).then(
-        () => true,
-        () => false,
-      );
+      const discarded = engine.discard(row.id);
       release();
       await Promise.all([first, second]);
       return {
-        discarded: await discarded,
+        discarded: !(await discarded).error,
         gets,
         id: row.id,
         heads: await store.get("heads", row.identity),
@@ -1924,7 +1910,7 @@ test("a pending acceptance hides the older offline failure in the outbox summary
     .getByRole("button", { name: "Try now" })
     .click();
   await expect(page.getByRole("status")).toContainText(
-    "could not save a delivery result",
+    "The server accepted this record. This browser still needs to save the receipt.",
   );
   await expect(
     page.getByText(/No connection to the server was reported/),
@@ -2118,8 +2104,9 @@ for (const entry of ["wizard", "rafsi claim"] as const)
             const { DeliveryEngine } = await import(
               String("/src/data/delivery.ts")
             );
-            const row = await new DeliveryEngine(new LocalStore()).tryNow(id);
-            if (row?.peers.self.state !== "accepted")
+            const engine = new DeliveryEngine(new LocalStore());
+            const { members } = await engine.tryNow(id);
+            if (!members[0].record.delivered)
               throw new Error("Receipt did not save.");
           },
           { id: firstId!, corePath },

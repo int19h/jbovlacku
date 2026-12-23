@@ -10,6 +10,7 @@ import {
   profile,
   receiptFor,
   REFUSED,
+  reported,
   rig,
   rowFor,
   variantBytes,
@@ -55,10 +56,10 @@ test("automatic delivery replays a failed receipt write locally with its send ma
   assert.deepEqual(f.kinds(), ["post"]);
 });
 
-test("a direct delivery failure rejects to the caller and still retries", async (t) => {
+test("a failed save of Try now is in its report and still retries", async (t) => {
   const f = fixture(t);
   f.failSaves(1, isAccepted);
-  await assert.rejects(f.engine.deliver(f.item.id, true), {
+  await assert.rejects(reported(f.engine.tryNow(f.item.id)), {
     name: "QuotaExceededError",
   });
   await f.advance(1_000);
@@ -71,7 +72,7 @@ test("a failed acceptance save of a refused record replays locally without a req
   Object.assign(f.item.peers.self, REFUSED, { attempts: 0 });
   f.server(f.item.id, "self").holds = "full";
   f.failSaves(1, isAccepted);
-  await assert.rejects(f.engine.tryNow(f.item.id), {
+  await assert.rejects(reported(f.engine.tryNow(f.item.id)), {
     name: "QuotaExceededError",
   });
   assert.equal(f.peer().state, "refused");
@@ -101,14 +102,14 @@ for (const failSave of [true, false]) {
       // The first envelope read verifies the variant. The acceptance save
       // fails, and a local replay commits it without another request.
       f.failSaves(1, isAccepted);
-      await assert.rejects(f.engine.tryNow(f.item.id), {
+      await assert.rejects(reported(f.engine.tryNow(f.item.id)), {
         name: "QuotaExceededError",
       });
       await f.advance(1_000);
     } else {
       // Reuse only persisted state after the envelope read fails.
-      const saved = await f.engine.tryNow(f.item.id);
-      assert.equal(saved?.peers.self.verifyReceipt, true);
+      await f.engine.tryNow(f.item.id);
+      assert.equal(f.peer().verifyReceipt, true);
       f.reload();
       await f.advance(15_000);
       await f.engine.tick();
@@ -138,7 +139,7 @@ test("a saved refusal hides a pending verification until its local write commits
     return new Response(variantBytes);
   };
   f.failSaves(1, (next) => next.verifyReceipt === true);
-  await assert.rejects(f.engine.tryNow(f.item.id), {
+  await assert.rejects(reported(f.engine.tryNow(f.item.id)), {
     name: "QuotaExceededError",
   });
   assert.equal(lookups, 1);
@@ -255,7 +256,7 @@ for (const [read, source] of [
     const f = fixture(t);
     await f.open();
     f.control.failRead = nth(read);
-    await f.engine.deliver(f.item.id, true).catch(() => {});
+    await f.engine.tryNow(f.item.id);
     await f.advance(15_000);
     assert.deepEqual(f.kinds(), ["post"]);
     assert.equal(f.peer().state, "accepted");
@@ -291,7 +292,7 @@ test("an older schedule read cannot remove the retry timer for a failed write", 
   f.engine.holdAutomatic([f.item.id]).release();
   f.item.peers.self.nextAttempt = Date.now();
   f.failSaves(1, isAccepted);
-  await f.engine.deliver(f.item.id, true).catch(() => {});
+  await f.engine.tryNow(f.item.id);
   older.open();
   await f.advance(15_000);
   // The local write retry survives the older read. It needs no request.
@@ -313,7 +314,10 @@ for (const action of ["invalidate", "discard", "resume"] as const) {
     failNotice = true;
     // Storage refuses to discard a record that is not stopped.
     if (action === "discard")
-      await assert.rejects(f.engine.discard(f.item.id), /Stop retrying/);
+      await assert.rejects(
+        reported(f.engine.discard(f.item.id)),
+        /Stop retrying/,
+      );
     else await f.engine[action](f.item.id);
     await f.advance(250);
     assert.deepEqual(f.kinds(), ["post"]);

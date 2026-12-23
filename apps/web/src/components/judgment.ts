@@ -19,7 +19,8 @@ import type {
 } from "../model/types.ts";
 import type { RegisterState } from "../data/history.ts";
 import type { OutboxItem } from "../data/store.ts";
-import { deliveryAccepted, isActive } from "../data/delivery.ts";
+import { isActive } from "../data/delivery.ts";
+import { announce } from "../data/delivery-summary.ts";
 import { getEnvelope, getWord } from "../data/api.ts";
 import { identityLink } from "./attribution.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
@@ -267,7 +268,7 @@ export function judgmentControl(
       if (busy.has(target.id)) return;
       setBusy(target.id, true);
       try {
-        const results = await app.signer.publish([
+        const result = await app.signer.publish([
           {
             action: { kind: "judgment.set", target: target.id, value },
             body: null,
@@ -276,18 +277,17 @@ export function judgmentControl(
         ]);
         app.own.invalidate();
         retireActions(target.id);
-        if (deliveryAccepted(results))
-          app.announce(
+        app.announce(
+          announce.signed(
+            result,
             value === "clear"
               ? "Your judgment is cleared."
               : value === "bless"
                 ? "Your endorsement is published."
                 : "Your opposition is published.",
-          );
-        else
-          app.announce(
             "Your judgment is signed and saved here. Delivery is not finished. See Not delivered.",
-          );
+          ),
+        );
         options.onChange?.();
       } catch (error) {
         app.announce(describe(error));
@@ -714,7 +714,7 @@ function renderOwnActions(
           if (retired() || busy.has(target.id)) return;
           setBusy(target.id, true);
           try {
-            const results = await app.signer.publish([
+            const result = await app.signer.publish([
               {
                 action: { kind: "judgment.set", target: target.id, value },
                 body: null,
@@ -723,13 +723,15 @@ function renderOwnActions(
             ]);
             app.own.invalidate();
             app.announce(
-              deliveryAccepted(results)
-                ? value === "clear"
+              announce.signed(
+                result,
+                value === "clear"
                   ? "Your judgment is cleared. The earlier public record stays in history."
                   : value === "bless"
                     ? "Your endorsement is published."
-                    : "Your opposition is published."
-                : "Your judgment is signed and saved here. Delivery is not finished. See Not delivered.",
+                    : "Your opposition is published.",
+                "Your judgment is signed and saved here. Delivery is not finished. See Not delivered.",
+              ),
             );
             // This set and every other one for the target retire and read
             // the history again.

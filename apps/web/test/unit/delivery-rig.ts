@@ -37,6 +37,7 @@ import type {
   OutboxItem,
   PeerDelivery,
 } from "../../src/data/store.ts";
+import type { ActionResult } from "../../src/data/delivery-summary.ts";
 import type { Envelope, Receipt, Transport } from "../../src/model/types.ts";
 import type { Session } from "../../src/app/session.ts";
 
@@ -308,6 +309,12 @@ const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /** Closes the page of the last rig. A test can use one rig after another. */
 let closePage = () => {};
+
+/** Gives the error that an action reports as a rejection. */
+export const reported = (work: Promise<ActionResult>) =>
+  work.then(({ error }) => {
+    if (error) throw error.error;
+  });
 
 export function rig(t: TestContext, options: { now?: number } = {}) {
   closePage();
@@ -899,8 +906,7 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
 
   /** Names the requests of explicit actions, so the guards can tell them. */
   function explicitActions(engine: Engine, name: string, facts: Facts): Engine {
-    const { tryNow, resume, deliver, deliverGroup, stop, holdAutomatic } =
-      engine;
+    const { resume, deliverGroup, stop, holdAutomatic } = engine;
     engine.holdAutomatic = (ids) => {
       const action = holdAutomatic.call(engine, ids);
       for (const id of ids) facts.signing.add(id);
@@ -912,24 +918,20 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
         },
       };
     };
-    engine.tryNow = (id) =>
-      explicitly([id], () => tryNow.call(engine, id), "Try now", name);
     engine.resume = (id) =>
       explicitly([id], () => resume.call(engine, id), "Resume", name);
-    engine.deliver = (id, explicit, ...rest) => {
-      const run = () => deliver.call(engine, id, explicit, ...rest);
-      return explicit ? explicitly([id], run, "deliver", name) : run();
-    };
-    engine.deliverGroup = (rows, ...rest) =>
+    // Try now on a record is a group of one.
+    engine.deliverGroup = (ids, ...rest) =>
       explicitly(
-        rows.map(({ id }) => id),
-        () => deliverGroup.call(engine, rows, ...rest),
-        "group",
+        ids,
+        () => deliverGroup.call(engine, ids, ...rest),
+        "Try now",
         name,
       );
     engine.stop = async (id) => {
-      await stop.call(engine, id);
+      const result = await stop.call(engine, id);
       if (records.get(id)?.stopped) facts.stopped.add(id);
+      return result;
     };
     return engine;
   }
@@ -1082,6 +1084,16 @@ export function rig(t: TestContext, options: { now?: number } = {}) {
     get timers() {
       return timers.size;
     },
+    /** True when a later own record needs this one, by the store alone. */
+    hasDependent(id: string) {
+      const { identity } = records.get(id)!;
+      return graph.hasOwnDependent(
+        graph.ownGraph([...records.values()], history, identity),
+        id,
+      );
+    },
+    /** True while a delivery result of a record still needs saving. */
+    saving: (id: string) => page.engine.summary(records.get(id)!).saving,
     /** Another tab saves a newer state of one recipient. */
     otherTab(id: string, peer: string, change: Partial<PeerDelivery>) {
       const row = records.get(id)!;

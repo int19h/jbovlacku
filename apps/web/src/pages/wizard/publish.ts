@@ -50,7 +50,11 @@ import {
   type OutboxItem,
   type PublicationRecord,
 } from "../../data/store.ts";
-import { groupSummary } from "../../data/delivery-summary.ts";
+import {
+  announce,
+  groupSummary,
+  isDelivered,
+} from "../../data/delivery-summary.ts";
 import type { GroupItem, SignedGroup } from "../../app/actions.ts";
 import type { Envelope, Formation } from "../../model/types.ts";
 import {
@@ -839,42 +843,32 @@ export async function publishPage(
               app.own.invalidate();
               // The action starts first, so the first paint shows its progress.
               const delivery = app.delivery.deliverGroup(
-                signed.items,
-                signed.items,
+                signed.ids,
                 signed.action,
               );
               renderSaved(signed.ids, signed.items);
-              const { items: results, failure } = await delivery;
-              if (failure) {
-                if (app.delivery.hasPendingWrite(failure.id))
-                  throw new Error(
-                    "This browser still needs to save a delivery result.",
-                  );
-                throw failure.error;
-              }
+              const { members } = await delivery;
               if (!context.live()) return;
-              const definitionAccepted = results.some(
-                (item) =>
-                  item.id === signed.ids[0] &&
-                  Object.values(item.peers).some(
-                    (peer) => peer.state === "accepted",
-                  ),
-              );
-              if (definitionAccepted) {
+              const [{ record: definition }] = members;
+              if (
+                typeof definition === "object" &&
+                definition.pairs.some(({ outcome }) => outcome === "delivered")
+              ) {
                 navigate(
                   `${routes.word(body.word.spelling, body.language)}&fresh=1`,
                 );
-                const unfinished = results.filter(
-                  (item) => !app.delivery.summary(item).delivered,
+                const unfinished = members.filter(
+                  (member) => !isDelivered(member),
                 );
                 app.announce(
                   unfinished.length
                     ? `Published ${body.word.spelling}. ${unfinished.length} signed record${unfinished.length === 1 ? " has" : "s have"} unfinished delivery. See Not delivered.`
                     : `Published ${body.word.spelling} with your endorsement${claims.length ? ` and ${claims.length} rafsi claim${claims.length === 1 ? "" : "s"}` : ""}.`,
                 );
-
-                return;
-              }
+              } else
+                app.announce(
+                  "The records are signed and saved here. Delivery is not finished. See Not delivered.",
+                );
             } finally {
               signed.action.release();
             }
@@ -1046,19 +1040,13 @@ function savedPublicationView(
   };
   const retry = async () => {
     if (retrying || readFailed || !currentItems || !live()) return;
-    const { unfinished } = summarized();
     retrying = true;
     try {
       // The action starts first, so this paint shows its progress.
-      const delivery = app.delivery.deliverGroup(unfinished, currentItems);
+      const delivery = app.delivery.deliverGroup(ids);
       paint();
-      const { failure } = await delivery;
-      if (failure)
-        app.announce(
-          app.delivery.hasPendingWrite(failure.id)
-            ? "This browser still needs to save a delivery result. It keeps trying."
-            : describe(failure.error),
-        );
+      const outcome = announce.groupRetry(await delivery);
+      if (outcome) app.announce(outcome);
     } finally {
       retrying = false;
       paint();

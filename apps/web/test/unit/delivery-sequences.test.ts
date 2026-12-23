@@ -4,6 +4,13 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { barrier, first, json, rig, type Rig } from "./delivery-rig.ts";
 import { drawAll } from "./delivery-readers.ts";
+import {
+  announce,
+  isDelivered,
+  type ActionResult,
+} from "../../src/data/delivery-summary.ts";
+import type { OutboxItem } from "../../src/data/store.ts";
+import type { Envelope } from "../../src/model/types.ts";
 
 const profileItem = (name: string) => ({
   action: { kind: "identity.profile" },
@@ -173,6 +180,34 @@ test("a signed group keeps its order while its first record cannot be read", asy
   assert.equal(look(w).count, 0);
 });
 
+test("the page drops the wait for an unreadable record while another send runs", async (t) => {
+  const w = rig(t);
+  // The first record reaches a. Its read before b fails for two seconds.
+  let reads = 0;
+  w.control.failRead = (id) =>
+    orderOf(w, id) === 0 && ++reads > 1 && Date.now() < 12_000;
+  const open = holdPost(w, 1, "a");
+  const { done } = await publish(w, ["first", "second", "third"], ["a", "b"]);
+  let texts: string[] = [];
+  let count = 0;
+  w.engine.watch((items) => {
+    const drawn = drawAll(w.engine, items);
+    texts = drawn.records.map(({ pairs }) => pairs[1].text);
+    count = drawn.count;
+  });
+  await w.flush();
+  assert.match(texts[2], /until this browser can read an earlier/);
+  assert.equal(count, 3);
+  // The send of the second record still runs when that wait ends.
+  await w.advance(15_000);
+  assert.match(texts[2], /^Waiting for its turn/);
+  assert.equal(count, 1);
+  open();
+  await done;
+  await w.run(1_000);
+  assert.equal(count, 0);
+});
+
 test("no automatic retry of a record runs during its signing action", async (t) => {
   const w = rig(t);
   w.control.respond = (request) =>
@@ -187,4 +222,112 @@ test("no automatic retry of a record runs during its signing action", async (t) 
   await w.advance(250);
   assert.deepEqual(w.log().slice(2), ["40250:receipt", "40250:post"]);
   assert.equal(look(w).count, 0);
+});
+
+/** The members of a result, by order. True means delivered to everyone. */
+const delivered = (w: Rig, { members }: ActionResult) =>
+  members.map((member) => [orderOf(w, member.id), isDelivered(member)]);
+
+test("an action keeps an acceptance that a full read took from the working set", async (t) => {
+  const w = rig(t);
+  const open = holdPost(w, 1);
+  const { done } = await publish(w, ["first", "second"]);
+  await w.flush();
+  assert.equal(w.posts(), 2);
+  // The first record is delivered. A page change reads the whole list.
+  await w.engine.invalidate();
+  const reads = w.reads.get;
+  open();
+  assert.deepEqual(delivered(w, await done), [
+    [0, true],
+    [1, true],
+  ]);
+  assert.equal(w.reads.get, reads);
+});
+
+test("an action finds the receipt that another tab saved during a later turn", async (t) => {
+  const w = rig(t);
+  w.control.respond = (request) => {
+    // The server has the record, and this tab loses the answer.
+    if (w.requests.length === 1) {
+      w.answer(request);
+      throw new TypeError("dropped");
+    }
+    return w.answer(request);
+  };
+  const open = holdPost(w, 1);
+  const { done } = await publish(w, ["first", "second"]);
+  await w.flush();
+  const first = [...w.records.values()][0];
+  assert.equal(first.peers.self.state, "unknown");
+  const second = w.openSecond();
+  await second.run(() => second.engine.tryNow(first.id));
+  const requests = w.requests.length;
+  open();
+  assert.deepEqual(delivered(w, await done), [
+    [0, true],
+    [1, true],
+  ]);
+  assert.equal(w.requests.length, requests);
+});
+
+test("Try now serves an earlier record that another tab resumed", async (t) => {
+  const w = rig(t);
+  w.control.respond = (request) =>
+    request.kind === "post"
+      ? json(422, { code: "refused", message: "Refused" })
+      : w.answer(request);
+  let rows: OutboxItem[] = [];
+  w.engine.watch((items) => (rows = items));
+  const { done } = await publish(w, ["first", "second"]);
+  await done;
+  const [first, last] = [...w.records.values()];
+  await w.engine.stop(first.id);
+  const second = w.openSecond();
+  await second.run(() => second.engine.resume(first.id));
+  // This page did not read the change.
+  assert.deepEqual(
+    rows.map(({ stopped }) => stopped),
+    [true, false],
+  );
+  w.control.respond = undefined;
+  const before = w.requests.length;
+  await w.engine.tryNow(last.id);
+  assert.deepEqual(
+    w.requests.slice(before).map(({ id, kind }) => `${orderOf(w, id)} ${kind}`),
+    ["0 receipt", "0 post", "1 receipt", "1 post"],
+  );
+  assert.equal(look(w).count, 0);
+});
+
+test("a refused Discard brings the record of another tab that depends on this one", async (t) => {
+  const w = rig(t);
+  w.control.respond = (request) =>
+    request.kind === "post"
+      ? json(422, { code: "refused", message: "Refused" })
+      : w.answer(request);
+  let rows: OutboxItem[] = [];
+  w.engine.watch((items) => (rows = items));
+  const { done } = await publish(w, ["leaf"]);
+  await done;
+  const [leaf] = w.records.values();
+  await w.engine.stop(leaf.id);
+  const second = w.openSecond();
+  await second.run(() =>
+    w.signer(["self"], second).signer.publish([profileItem("later")], ["self"]),
+  );
+  assert.deepEqual(
+    rows.map(({ id }) => id),
+    [leaf.id],
+  );
+  const lists = w.reads.list;
+  const result = await w.engine.discard(leaf.id);
+  assert.match(announce.discard(result), /Later records depend on this record/);
+  await w.flush();
+  assert.equal(w.reads.list, lists + 1);
+  const own = (await w.store.list("ownhistory")) as Envelope[];
+  const { outbox } = drawAll(w.engine, rows, own);
+  assert.equal(outbox.rows.length, 2);
+  const shown = outbox.rows.find(({ record }) => record.row.id === leaf.id);
+  assert.equal(shown?.discard, "dependent");
 });

@@ -25,6 +25,7 @@ import {
   type Publication,
   type SavedRecipient,
 } from "../data/store.ts";
+import type { ActionResult } from "../data/delivery-summary.ts";
 import type { Session } from "./session.ts";
 import type { Transport } from "../model/types.ts";
 
@@ -198,27 +199,23 @@ export class Signer {
     session.touch();
     return { group, items: signed, ids, action };
   }
-  /** Signs, persists, then dispatches the group in order. Reads the stored outcomes after all group members take their turns. */
+  /**
+   * Signs, persists, then dispatches the group in order. Reports on every
+   * record after the last one had its turn. The group is saved then, so no
+   * later error rejects. The records stay in the outbox, where the retry loop
+   * continues, and the caller does not offer to sign the same change again.
+   */
   async publish(
     items: GroupItem[],
     peerIds: string[] = this.session.preferences.peers.map((peer) => peer.id),
-  ): Promise<OutboxItem[]> {
-    const signed = await this.sign(items, peerIds);
-    // The group is saved. A delivery or storage error after this point
-    // leaves the records in the outbox, where the retry loop continues.
-    // The caller still gets the saved items, so it updates its view and
-    // does not offer to sign the same change again.
+  ): Promise<ActionResult> {
+    const { ids, action } = await this.sign(items, peerIds);
     try {
-      const { items: results } = await this.delivery.deliverGroup(
-        signed.items,
-        signed.items,
-        signed.action,
-      );
+      return await this.delivery.deliverGroup(ids, action);
+    } finally {
+      action.release();
       for (const item of items)
         if (typeof item.action.word === "string") forgetWord(item.action.word);
-      return results;
-    } finally {
-      signed.action.release();
     }
   }
 }

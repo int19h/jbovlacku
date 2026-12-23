@@ -154,7 +154,7 @@ export async function trustPage(
           async () => {
             if (!(await app.session.firstSignatureDisclosure())) return;
             try {
-              const results = await app.signer.publish([
+              const result = await app.signer.publish([
                 {
                   action: { kind: "trust.set", subject, scope, value: "clear" },
                   body: null,
@@ -163,7 +163,7 @@ export async function trustPage(
               app.own.invalidate();
               const { publicClearOutcome } =
                 await import("../components/trustpanel.ts");
-              app.announce(publicClearOutcome(results));
+              app.announce(publicClearOutcome(result));
               rerender();
             } catch (error) {
               app.announce(describe(error));
@@ -589,11 +589,11 @@ async function makePublic(
     async () => {
       if (!(await app.session.firstSignatureDisclosure())) return;
       try {
-        const results = await app.signer.publish([
+        const result = await app.signer.publish([
           { action: { kind: "trust.set", subject, scope, value }, body: null },
         ]);
         app.own.invalidate();
-        app.announce(publicTrustOutcome(results));
+        app.announce(publicTrustOutcome(result));
         done();
       } catch (error) {
         app.announce(describe(error));

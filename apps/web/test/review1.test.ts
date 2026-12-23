@@ -384,8 +384,8 @@ test("a stale failure from another engine never overwrites an acceptance recorde
     const store = new LocalStore();
     const [item] = await store.list("outbox");
     const engine = new DeliveryEngine(store);
-    const result = await engine.deliver(item.id, true);
-    return result.peers.self;
+    const { members } = await engine.tryNow(item.id);
+    return members[0].record.row.peers.self;
   });
   expect(accepted.state).toBe("accepted");
   expect(posts).toBe(2);

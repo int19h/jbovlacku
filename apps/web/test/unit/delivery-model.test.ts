@@ -451,12 +451,9 @@ for (const action of ["tryNow", "resume"] as const)
     world(w, [row], { self: { holds: "full" } });
     const trying = w.engine[action](row.id);
     const stopping = action === "resume" ? w.engine.stop(row.id) : undefined;
-    const discarded = w.engine.discard(row.id).then(
-      () => true,
-      () => false,
-    );
+    const discarded = w.engine.discard(row.id);
     await Promise.all([trying, stopping]);
-    assert.equal(await discarded, false);
+    assert.ok((await discarded).error);
     assert.equal(w.records.get(row.id)?.peers.self.state, "accepted");
     finish(w, action, 0);
   });
@@ -633,7 +630,7 @@ test("a manual override does not excuse automatic requests for another record", 
       script: { post: [() => json(503, {}, "120")] },
     },
   });
-  await w.engine.deliver(automatic.id, false);
+  await w.engine.tick();
   await w.engine.stop(automatic.id);
   await w.explicitly([manual.id], async () => {
     // Feed the observer a forbidden request while the other command is active.
@@ -799,7 +796,7 @@ test("the rig names each forbidden request", async (t) => {
   await breaks(/after an acceptance arrived/, () => lookup(other));
   w.server(parent.id, "self").refuse = true;
   w.control.failOutcome = (id) => id === parent.id;
-  await w.engine.deliver(parent.id, false).catch(() => {});
+  await w.engine.tryNow(parent.id);
   await breaks(/while its outcome is not saved/, () => lookup(parent));
   await breaks(/before an earlier record's outcome is saved/, () =>
     fetch(`${api}/events`, { method: "POST", body: child.transport }),

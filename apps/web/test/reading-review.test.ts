@@ -379,7 +379,11 @@ test("conflicted judgments expose both branches and Clear even when scores are u
       signer: {
         publish: async (records: any[]) => {
           (window as any).resolved = records[0].action;
-          return [{ peers: { mirror: { state: "refused" } } }];
+          return {
+            members: [
+              { id: "signed", record: { delivered: false }, saving: false },
+            ],
+          };
         },
       },
       announce: (message: string) => {

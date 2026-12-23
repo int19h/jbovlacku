@@ -1,7 +1,7 @@
 import { richHasContent, richHasVisibleText } from "../model/rich-values.ts";
 import { editorLoadError } from "../components/editor-load-error.ts";
 /** Public identity: fingerprint, profile when known, trust actions, and this server's evidence. */
-import { deliveryAccepted } from "../data/delivery.ts";
+import { announce } from "../data/delivery-summary.ts";
 import {
   el,
   p,
@@ -794,17 +794,17 @@ async function profileEditor(
             "Publishing your profile",
             async () => {
               if (!(await app.session.firstSignatureDisclosure())) return;
-              const results = await app.signer.publish([
+              const result = await app.signer.publish([
                 { action: { kind: "identity.profile" }, body },
               ]);
               app.own.invalidate();
               forgetProfile(identity);
-              // Every record and every recipient needs an acceptance.
-              const done = deliveryAccepted(results);
               app.announce(
-                done
-                  ? "The profile is signed and published."
-                  : "The profile is signed and saved here. Delivery is not finished. See Not delivered.",
+                announce.signed(
+                  result,
+                  "The profile is signed and published.",
+                  "The profile is signed and saved here. Delivery is not finished. See Not delivered.",
+                ),
               );
               onSigned();
             },
@@ -935,7 +935,7 @@ async function reportDialog(app: App, subject: string, opener: HTMLElement) {
           async () => {
             if (!(await app.session.firstSignatureDisclosure())) return;
             try {
-              const results = await app.signer.publish([
+              const result = await app.signer.publish([
                 {
                   action: {
                     kind: "report.set",
@@ -948,9 +948,11 @@ async function reportDialog(app: App, subject: string, opener: HTMLElement) {
               ]);
               app.own.invalidate();
               app.announce(
-                deliveryAccepted(results)
-                  ? "The report is signed and published as an allegation."
-                  : "The report is signed and saved here as an allegation. Delivery is not finished. See Not delivered.",
+                announce.signed(
+                  result,
+                  "The report is signed and published as an allegation.",
+                  "The report is signed and saved here as an allegation. Delivery is not finished. See Not delivered.",
+                ),
               );
             } catch (error) {
               app.announce(describe(error));
