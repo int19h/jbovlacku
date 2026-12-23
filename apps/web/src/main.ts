@@ -381,6 +381,7 @@ async function start() {
   };
   onNavigate((route, options) => {
     commitDraftNavigation();
+    own.navigated();
     void render(route, options);
   });
   if (session.storageAvailable)

@@ -44,7 +44,7 @@ export class Signer {
     private session: Session,
     private delivery: DeliveryEngine,
     private offlineSigning: () => boolean,
-    private own?: Pick<OwnState, "revision" | "remember">,
+    private own?: Pick<OwnState, "invalidate" | "notify">,
   ) {}
   /** True when this browser already holds at least one own event for the key. */
   private async hasLocalHistory(identity: string): Promise<boolean> {
@@ -107,23 +107,22 @@ export class Signer {
     // the key there and a parent list that is not empty. Otherwise the
     // record would be a new first event for a key that may already have
     // history on a server. Both offline paths use this rule.
-    const guarded = items.some((item) => item.checkHistory);
+    const checked = items.some((item) => item.checkHistory);
     const localParents = async () => {
       if (!(await this.hasLocalHistory(identity))) throw new Error(firstTime);
       const history = await loadOwnHistory(session.store, identity, {
         offline: true,
-        registers: guarded,
+        registers: checked,
       });
       if (!history.frontier.length) throw new Error(firstTime);
       return history;
     };
-    const revision = this.own?.revision() ?? 0;
     let history: OwnHistory;
     if (this.offlineSigning()) history = await localParents();
     else
       try {
         history = await loadOwnHistory(session.store, identity, {
-          registers: guarded,
+          registers: checked,
         });
       } catch (error) {
         // A lost connection must not block signing. Sign from the history
@@ -142,13 +141,12 @@ export class Signer {
       session.backup?.identity !== identity
     )
       throw new Error("Unlock this identity again before signing.");
-    if (guarded)
-      try {
-        for (const item of items) item.checkHistory?.(history);
-      } catch (error) {
-        this.own?.remember(history, [], revision);
-        throw error;
-      }
+    try {
+      for (const item of items) item.checkHistory?.(history);
+    } catch (error) {
+      this.own?.invalidate();
+      throw error;
+    }
     let previous = history.frontier;
     const group = crypto.randomUUID();
     const signed: OutboxItem[] = [];
@@ -200,13 +198,19 @@ export class Signer {
     }
     const signedLabels = labelIndex(signed);
     for (const item of signed) item.label = resolvedLabel(item, signedLabels);
-    await session.store.queueGroup(
-      signed,
-      publication,
-      guarded ? history.storedHeads : undefined,
-    );
-    if (guarded) this.own?.remember(history, signed, revision);
+    try {
+      await session.store.queueGroup(
+        signed,
+        publication,
+        checked ? history.storedHeads : undefined,
+      );
+    } catch (error) {
+      if (checked) this.own?.invalidate();
+      throw error;
+    }
     // The commit is the boundary. A failure after it never reports an unsaved group.
+    // From here on every page shows the new records, also while delivery is open.
+    this.own?.invalidate();
     try {
       await this.delivery.invalidate();
     } catch {}
@@ -220,11 +224,15 @@ export class Signer {
   ): Promise<OutboxItem[]> {
     const signed = await this.sign(items, peerIds);
     const results: OutboxItem[] = [];
-    for (const item of signed.items) {
-      const delivered = await this.delivery.deliver(item.id, true);
-      results.push(delivered ?? item);
-      const action = item.label;
-      void action;
+    try {
+      for (const item of signed.items) {
+        const delivered = await this.delivery.deliver(item.id, true);
+        results.push(delivered ?? item);
+        const action = item.label;
+        void action;
+      }
+    } finally {
+      this.own?.notify();
     }
     for (const item of items)
       if (typeof item.action.word === "string") forgetWord(item.action.word);

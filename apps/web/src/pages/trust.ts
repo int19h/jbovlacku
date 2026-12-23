@@ -14,11 +14,10 @@ import { loadSiteView } from "../data/view.ts";
 import { eventId, type ViewBody } from "../model/types.ts";
 import { identityLink } from "../components/attribution.ts";
 import {
-  deriveRegisters,
-  loadOwnHistory,
-  matchesRegister,
   scopeKey,
-  trustRegisterKey,
+  trustRowCurrent,
+  trustSubjects,
+  type TrustRow,
 } from "../data/history.ts";
 import { renderRichText } from "../model/richtext.ts";
 import { describeScope } from "../components/trustpanel.ts";
@@ -115,7 +114,7 @@ export async function trustPage(
     explained,
   );
   const overlay = await app.store.overlay().catch(() => null);
-  const registers = await app.own.registers();
+  const own = await app.own.trust();
   if (!context.live()) return;
   const continuity = app.personal.loadedContinuity;
   const actor = (key: string) => continuity?.actors[key] ?? key;
@@ -126,39 +125,23 @@ export async function trustPage(
         "meta",
       ),
     );
+  if (own && !own.complete)
+    main.append(
+      p(
+        "This list comes from the history saved in this browser. The server did not confirm it.",
+        "notice",
+      ),
+    );
   // People I trust.
   main.append(el("h2", { class: "section", text: "People I trust" }));
   const trusted = el("div");
   const ignored = el("div");
   const conflicted = el("div");
   const inactive = el("div");
-  const publicRows = registers
-    ? [...registers.trust.entries()].filter(
-        ([, state]) =>
-          state.known &&
-          !state.conflicted &&
-          state.value &&
-          state.value !== "clear",
-      )
-    : [];
-  const conflicts = registers
-    ? [...registers.trust.entries()].filter(
-        ([, state]) => state.known && state.conflicted,
-      )
-    : [];
-  const parseKey = (key: string) => {
-    const [subject, kind, word, language] = key.split("|");
-    return {
-      subject,
-      scope: { kind: kind as "definition" | "rafsi" | "*", word, language },
-    };
-  };
-  const undoPublic = (
-    subject: string,
-    scope: ReturnType<typeof parseKey>["scope"],
-    events: string[],
-  ) => {
-    const key = `${subject}|${scopeKey(scope)}`;
+  const undoPublic = (row: TrustRow, subjects: string[]) => {
+    const { actors, history } = own!;
+    const known = trustSubjects(history, row.scope);
+    const key = row.heads.map((head) => head.id).join();
     const identity = app.session.identity;
     const undo = button(
       "Undo",
@@ -168,28 +151,27 @@ export async function trustPage(
         undo.disabled = true;
         try {
           await app.session.requireUnlocked(
-            `Clearing public trust for ${subject.slice(8, 16)}`,
+            `Clearing public trust for ${subjects.map((subject) => subject.slice(8, 16)).join(" and ")}`,
             async () => {
               if (!(await app.session.firstSignatureDisclosure())) return;
               if (identity !== app.session.identity) return;
-              const results = await app.signer.publish([
-                {
-                  action: { kind: "trust.set", subject, scope, value: "clear" },
+              const results = await app.signer.publish(
+                subjects.map((subject) => ({
+                  action: {
+                    kind: "trust.set",
+                    subject,
+                    scope: row.scope,
+                    value: "clear",
+                  },
                   body: null,
-                  checkHistory(history) {
-                    const register = trustRegisterKey(history, subject, scope);
-                    const current = deriveRegisters(history, {
-                      kind: "trust",
-                      key: register,
-                    }).trust.get(register);
-                    if (!history.complete || !matchesRegister(current, events))
+                  checkHistory(current) {
+                    if (!trustRowCurrent(current, row, actors, known))
                       throw new Error(
                         "Your public trust changed or is unknown here. Nothing was signed.",
                       );
                   },
-                },
-              ]);
-              app.own.invalidate();
+                })),
+              );
               const { publicClearOutcome } =
                 await import("../components/trustpanel.ts");
               app.announce(publicClearOutcome(results));
@@ -197,7 +179,6 @@ export async function trustPage(
             },
           );
         } catch (error) {
-          app.own.invalidate();
           app.announce(describe(error));
           rerender();
         } finally {
@@ -209,58 +190,39 @@ export async function trustPage(
     );
     return undo;
   };
-  for (const [key, state] of publicRows) {
-    const { subject, scope } = parseKey(key);
-    if (!state.known || state.conflicted) continue;
-    const row = el("div", { class: "row" });
-    row.append(
-      el("span", { class: "k", text: "public" }),
+  for (const row of own?.rows ?? []) {
+    if (row.value === "clear") continue;
+    // The reader signed these keys. More than one is possible in a conflict.
+    const subjects = [...new Set(row.heads.map((head) => head.subject))];
+    const values = row.heads.map((head) => head.value);
+    const people = subjects.flatMap((subject, index) => [
+      ...(index ? [text(", ")] : []),
+      identityLink(subject),
+    ]);
+    const state = row.conflicted
+      ? ` · your devices disagree. Values: ${values.join(", ")}. ${values.includes("shun") ? "Under simple-routes-shun-v1, a conflict that contains shun refuses this issuer route. " : ""}State the value again to resolve it.`
+      : "";
+    const node = el("div", { class: "row" });
+    node.append(
+      el("span", { class: "k", text: row.conflicted ? "conflict" : "public" }),
       el(
         "span",
         { class: "t" },
         el(
           "span",
           {},
-          identityLink(subject),
-          text(` ${describeScope(scope)}`, "meta"),
+          ...people,
+          text(` ${describeScope(row.scope)}${state}`, "meta"),
         ),
       ),
-      undoPublic(subject, scope, state.events),
+      undoPublic(row, subjects),
     );
-    (state.value === "heed" ? trusted : ignored).append(row);
-  }
-  const conflictHistory =
-    conflicts.length && app.session.identity
-      ? await loadOwnHistory(app.store, app.session.identity, {
-          offline: app.offlineSigning.value,
-          registers: true,
-        }).catch(() => null)
-      : null;
-  for (const [key, state] of conflicts) {
-    if (!state.known) continue;
-    const values = state.events.map((id) =>
-      String(conflictHistory?.events.get(id)?.header.action.value ?? "unknown"),
-    );
-    const { subject, scope } = parseKey(key);
-    const row = el("div", { class: "row" });
-    row.append(
-      el("span", { class: "k", text: "conflict" }),
-      el(
-        "span",
-        { class: "t" },
-        el(
-          "span",
-          {},
-          identityLink(subject),
-          text(
-            ` ${describeScope(scope)} · your devices disagree. Values: ${values.join(", ")}. ${values.includes("shun") ? "Under simple-routes-shun-v1, a conflict that contains shun refuses this issuer route. " : ""}State the value again to resolve it.`,
-            "meta",
-          ),
-        ),
-      ),
-      undoPublic(subject, scope, state.events),
-    );
-    conflicted.append(row);
+    (row.conflicted
+      ? conflicted
+      : row.value === "heed"
+        ? trusted
+        : ignored
+    ).append(node);
   }
   for (const rule of overlay?.trust ?? []) {
     if (rule.value === "clear") continue;
@@ -392,13 +354,20 @@ export async function trustPage(
       );
     (invalid ? inactive : ignored).append(row);
   }
+  /** The text of an empty list. Only a confirmed read proves that it is empty. */
+  const nobody = (confirmed: string) =>
+    !app.session.identity || own?.complete
+      ? confirmed
+      : own
+        ? "Nobody in the history saved in this browser."
+        : "Your public choices are unknown because your history could not be read.";
   if (!trusted.childElementCount) {
     if (app.session.identity)
       trusted.append(
         p(
-          registers
-            ? "Nobody yet. Open an identity page and choose Trust their judgments."
-            : "Your public choices are unknown because your history could not be read.",
+          nobody(
+            "Nobody yet. Open an identity page and choose Trust their judgments.",
+          ),
           "small",
         ),
       );
@@ -413,7 +382,7 @@ export async function trustPage(
       );
   }
   main.append(trusted, el("h2", { class: "section", text: "People I ignore" }));
-  if (!ignored.childElementCount) ignored.append(p("Nobody.", "small"));
+  if (!ignored.childElementCount) ignored.append(p(nobody("Nobody."), "small"));
   main.append(
     ignored,
     p(
@@ -630,7 +599,6 @@ async function makePublic(
         const results = await app.signer.publish([
           { action: { kind: "trust.set", subject, scope, value }, body: null },
         ]);
-        app.own.invalidate();
         app.announce(publicTrustOutcome(results));
         done();
       } catch (error) {

@@ -28,7 +28,6 @@ import {
   identityId,
   type ProfileBody,
   type IdentityResponse,
-  type TrustScope,
 } from "../model/types.ts";
 import { describeScope, trustPanel } from "../components/trustpanel.ts";
 import { loadSiteView } from "./trust.ts";
@@ -343,18 +342,16 @@ export async function personPage(
   }
   // Your choices about this identity, as they are when the page loads.
   const overlay = await app.store.overlay().catch(() => null);
-  const registers = await app.own.registers();
+  const trust = await app.own.trust();
   if (!context.live()) return;
-  const own = registers
-    ? [...registers.trust.entries()].filter(
-        ([key, state]) =>
-          key.startsWith(`${identity}|`) &&
-          state.known &&
-          !state.conflicted &&
-          state.value &&
-          state.value !== "clear",
-      )
-    : [];
+  // A public rule for another key of this person is a choice about them too.
+  const person = response?.actor ?? trust?.actors.get(identity);
+  const own = (trust?.rows ?? []).filter(
+    (row) =>
+      (row.value === "heed" || row.value === "shun") &&
+      (row.person === person ||
+        row.heads.some((head) => head.subject === identity)),
+  );
   const privateRules = (overlay?.trust ?? []).filter(
     (r) => r.subject === identity && r.value !== "clear",
   );
@@ -375,11 +372,10 @@ export async function personPage(
   );
   if (own.length || privateRules.length || blocks.length) {
     const parts: string[] = [];
-    for (const [key, state] of own)
-      if (state.known && !state.conflicted)
-        parts.push(
-          `${state.value === "heed" ? "Trusted" : "Ignored"} publicly for ${describeKey(key)}`,
-        );
+    for (const row of own)
+      parts.push(
+        `${row.value === "heed" ? "Trusted" : "Ignored"} publicly for ${describeScope(row.scope)}`,
+      );
     // A rule saved before this browser had a key has the issuer `local`. It
     // names no key and moves to the reader's key when one is created or
     // restored.
@@ -794,7 +790,6 @@ async function profileEditor(
               const results = await app.signer.publish([
                 { action: { kind: "identity.profile" }, body },
               ]);
-              app.own.invalidate();
               forgetProfile(identity);
               const done = results.every((item) =>
                 Object.values(item.peers).every(
@@ -821,14 +816,6 @@ async function profileEditor(
     previewBox.append(preview);
   });
   return section;
-}
-function describeKey(key: string) {
-  const [, kind, word, language] = key.split("|");
-  return describeScope({
-    kind: kind as TrustScope["kind"],
-    word,
-    language,
-  });
 }
 async function reportDialog(app: App, subject: string, opener: HTMLElement) {
   const { richField } = await import("../components/rich-field.ts");
@@ -946,7 +933,6 @@ async function reportDialog(app: App, subject: string, opener: HTMLElement) {
                   body: { text: explanation },
                 },
               ]);
-              app.own.invalidate();
               app.announce(
                 deliveryAccepted(results)
                   ? "The report is signed and published as an allegation."

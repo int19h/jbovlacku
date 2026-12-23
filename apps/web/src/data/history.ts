@@ -49,8 +49,6 @@ export interface OwnHistory {
   /** Accepted cross-key links for register ancestry only. */
   inherited?: ReadonlyMap<string, string>;
   invalidActions?: ReadonlySet<string>;
-  /** Actors for subjects whose literal trust registers can overlap. */
-  trustActors?: ReadonlyMap<string, string>;
   /** True when every reachable predecessor was loaded. */
   complete: boolean;
 }
@@ -345,57 +343,6 @@ export async function loadOwnHistory(
           await timed(store.put("meta", key, [...inherited]));
         }
       }
-      const trustActors = new Map<string, string>();
-      if (options.registers && complete) {
-        const subjects = new Map<string, Set<string>>();
-        for (const event of verified.values()) {
-          const action = event.header.action;
-          if (invalidActions.has(event.id) || action.kind !== "trust.set")
-            continue;
-          const key = scopeKey(action.scope as TrustScope);
-          let group = subjects.get(key);
-          if (!group) subjects.set(key, (group = new Set()));
-          group.add(String(action.subject));
-        }
-        // Only subjects within one scope can share a register.
-        const overlapping = [
-          ...new Set(
-            [...subjects.values()]
-              .filter((group) => group.size > 1)
-              .flatMap((group) => [...group]),
-          ),
-        ];
-        if (overlapping.length) {
-          const key = `own-trust-actors:${identity}`;
-          if (snapshot) {
-            for (let i = 0; i < overlapping.length; i += 4) {
-              const actors = await Promise.all(
-                overlapping.slice(i, i + 4).map(async (subject) => {
-                  const status = await getIdentity(subject, {
-                    snapshot,
-                    view: completed?.view,
-                    signal,
-                    peer,
-                  });
-                  return [subject, status.actor] as const;
-                }),
-              );
-              for (const [subject, actor] of actors)
-                trustActors.set(subject, actor);
-            }
-            await timed(store.put("meta", key, [...trustActors]));
-          } else {
-            const saved = new Map(
-              await timed(store.get<[string, string][]>("meta", key)),
-            );
-            for (const subject of overlapping) {
-              const actor = saved.get(subject);
-              if (!identityId(actor)) complete = false;
-              else trustActors.set(subject, actor);
-            }
-          }
-        }
-      }
       // Every ancestor was walked, so the fetched records are authenticated
       // history. Restore server evidence and any matching discard markers together.
       // A failed restore leaves those markers in place, so saving a descendant still fails safely.
@@ -431,7 +378,6 @@ export async function loadOwnHistory(
         events: verified,
         inherited,
         invalidActions,
-        trustActors,
         complete,
       };
     } catch (error) {
@@ -461,14 +407,6 @@ export const unknownRegister = { known: false } as const;
 export function scopeKey(scope: TrustScope) {
   return `${scope.kind}|${scope.word}|${scope.language}`;
 }
-/** The format groups trust subjects by accepted continuity. */
-export function trustRegisterKey(
-  history: OwnHistory,
-  subject: string,
-  scope: TrustScope,
-): string {
-  return `${history.trustActors?.get(subject) ?? subject}|${scopeKey(scope)}`;
-}
 /** Confirms that the register still names the events shown to the reader. */
 export function matchesRegister(
   state: RegisterState<unknown> | undefined,
@@ -481,129 +419,159 @@ export function matchesRegister(
   );
 }
 export interface OwnRegisters {
+  /** True when a complete online read confirms that an absent judgment is absent. */
   complete: boolean;
   judgments: Map<string, RegisterState<JudgmentValue>>;
-  trust: Map<string, RegisterState<TrustValue>>;
-  profile: RegisterState<string>;
-  /** Event IDs of this identity's publications. */
-  publications: string[];
+}
+/** The valid own records of one kind, grouped by register. */
+function groupRecords(
+  history: OwnHistory,
+  kind: string,
+  register: (action: Envelope["header"]["action"]) => string,
+): Map<string, Envelope[]> {
+  const groups = new Map<string, Envelope[]>();
+  for (const envelope of history.events.values()) {
+    const { action } = envelope.header;
+    if (action.kind !== kind || history.invalidActions?.has(envelope.id))
+      continue;
+    const key = register(action);
+    const group = groups.get(key);
+    if (group) group.push(envelope);
+    else groups.set(key, [envelope]);
+  }
+  return groups;
 }
 /**
- * Resolves this identity's own registers. For each register, the maximal
- * events without a causally later event for the same register are retained.
+ * The records of a register that no other record of it follows, sorted by ID.
+ * One walk over the ancestors of every record finds them.
  */
-export function deriveRegisters(
-  history: OwnHistory,
-  only?: { kind: "judgment" | "trust"; key: string },
-): OwnRegisters {
-  const events = history.events;
+function registerHeads(history: OwnHistory, records: Envelope[]): Envelope[] {
+  if (records.length < 2) return records;
   const parents = (id: string) => {
-    const previous = events.get(id)?.header.previous ?? [];
+    const previous = history.events.get(id)?.header.previous ?? [];
     const transfer = history.inherited?.get(id);
     return transfer ? [...previous, transfer] : previous;
   };
-  const groups = new Map<
-    string,
-    { kind: "judgment" | "trust" | "profile"; key: string; ids: string[] }
-  >();
-  const publications: string[] = [];
-  for (const envelope of events.values()) {
-    if (history.invalidActions?.has(envelope.id)) continue;
-    const action = envelope.header.action;
-    let key: string | null = null;
-    let kind: "judgment" | "trust" | "profile" | null = null;
-    if (action.kind === "judgment.set") {
-      key = String(action.target);
-      kind = "judgment";
-    } else if (action.kind === "trust.set") {
-      key = trustRegisterKey(
-        history,
-        String(action.subject),
-        action.scope as TrustScope,
-      );
-      kind = "trust";
-    } else if (action.kind === "identity.profile") {
-      key = "profile";
-      kind = "profile";
-    } else if (
-      action.kind === "definition.publish" ||
-      action.kind === "rafsi.publish"
-    ) {
-      publications.push(envelope.id);
-    }
-    if (!key || !kind || (only && (kind !== only.kind || key !== only.key)))
-      continue;
-    const groupKey = `${kind}|${key}`;
-    const group = groups.get(groupKey) ?? { kind, key, ids: [] };
-    group.ids.push(envelope.id);
-    groups.set(groupKey, group);
+  const reached = new Set<string>();
+  const stack = records.flatMap((record) => parents(record.id));
+  while (stack.length) {
+    const next = stack.pop()!;
+    if (reached.has(next)) continue;
+    reached.add(next);
+    for (const previous of parents(next)) stack.push(previous);
   }
-  /**
-   * The group members that no other member follows. One walk over the
-   * ancestors of every member finds them. A member reached by that walk has
-   * a causally later member, so it is not maximal.
-   */
-  const maximalOf = (ids: string[]): string[] => {
-    if (ids.length < 2) return ids;
-    const members = new Set(ids);
-    const reached = new Set<string>();
-    const stack = ids.flatMap(parents);
-    while (stack.length) {
-      const next = stack.pop()!;
-      if (reached.has(next)) continue;
-      reached.add(next);
-      for (const previous of parents(next)) stack.push(previous);
-    }
-    return ids.filter((id) => members.has(id) && !reached.has(id));
-  };
-  const resolve = <V>(
-    ids: string[],
-    value: (envelope: Envelope) => V,
-  ): RegisterState<V> => {
-    const maximal = maximalOf(ids);
-    const values = new Set(
-      maximal.map((id) => JSON.stringify(value(events.get(id)!))),
+  return records
+    .filter((record) => !reached.has(record.id))
+    .sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+/** Resolves this identity's own judgments, or the judgment of one target. */
+export function deriveRegisters(
+  history: OwnHistory,
+  only?: string,
+): OwnRegisters {
+  const judgments: OwnRegisters["judgments"] = new Map();
+  const groups = groupRecords(history, "judgment.set", (action) =>
+    String(action.target),
+  );
+  for (const [target, records] of groups) {
+    if (only !== undefined && target !== only) continue;
+    const heads = registerHeads(history, records);
+    const events = heads.map((head) => head.id);
+    const [value, ...others] = new Set(
+      heads.map((head) => head.header.action.value as JudgmentValue),
     );
-    if (values.size === 1)
-      return {
-        known: true,
-        value: JSON.parse([...values][0]) as V,
-        conflicted: false,
-        events: maximal.sort(),
-      };
-    return {
-      known: true,
-      value: null,
-      conflicted: true,
-      events: maximal.sort(),
-    };
-  };
-  const judgments = new Map<string, RegisterState<JudgmentValue>>();
-  const trust = new Map<string, RegisterState<TrustValue>>();
-  let profile: RegisterState<string> = {
-    known: true,
-    value: null,
-    conflicted: false,
-    events: [],
-  };
-  for (const group of groups.values()) {
-    if (group.kind === "judgment")
-      judgments.set(
-        group.key,
-        resolve(group.ids, (e) => e.header.action.value as JudgmentValue),
-      );
-    else if (group.kind === "trust")
-      trust.set(
-        group.key,
-        resolve(group.ids, (e) => e.header.action.value as TrustValue),
-      );
-    else profile = resolve(group.ids, (e) => e.id);
+    judgments.set(
+      target,
+      others.length
+        ? { known: true, value: null, conflicted: true, events }
+        : { known: true, value, conflicted: false, events },
+    );
   }
   return {
-    complete: history.complete,
+    complete: history.complete && history.snapshot !== null,
     judgments,
-    trust,
-    profile,
-    publications: publications.sort(),
   };
+}
+export interface TrustHead {
+  id: string;
+  /** The key that the reader signed. */
+  subject: string;
+  value: TrustValue;
+}
+/** The public trust register of one person and one exact scope. */
+export interface TrustRow {
+  /** The actor when it is known, or the subject key. */
+  person: string;
+  scope: TrustScope;
+  /** Sorted by ID. */
+  heads: TrustHead[];
+  /** Null for a conflict. */
+  value: TrustValue | null;
+  conflicted: boolean;
+}
+/** Groups the own trust rules by person. A subject without an actor is its own person. */
+export function trustRows(
+  history: OwnHistory,
+  actors: ReadonlyMap<string, string>,
+): TrustRow[] {
+  const person = (action: Envelope["header"]["action"]) =>
+    actors.get(String(action.subject)) ?? String(action.subject);
+  const groups = groupRecords(
+    history,
+    "trust.set",
+    (action) => `${person(action)}|${scopeKey(action.scope as TrustScope)}`,
+  );
+  return [...groups.values()].map((records) => {
+    const { action } = records[0].header;
+    const heads = registerHeads(history, records).map(({ id, header }) => ({
+      id,
+      subject: String(header.action.subject),
+      value: header.action.value as TrustValue,
+    }));
+    const conflicted = heads.some((head) => head.value !== heads[0].value);
+    return {
+      person: person(action),
+      scope: action.scope as TrustScope,
+      heads,
+      value: conflicted ? null : heads[0].value,
+      conflicted,
+    };
+  });
+}
+/** The subject keys with a valid own trust rule, in one exact scope or in any. */
+export function trustSubjects(
+  history: OwnHistory,
+  scope?: TrustScope,
+): Set<string> {
+  const groups = groupRecords(history, "trust.set", (action) =>
+    scopeKey(action.scope as TrustScope),
+  );
+  const records = scope
+    ? (groups.get(scopeKey(scope)) ?? [])
+    : [...groups.values()].flat();
+  return new Set(records.map((record) => String(record.header.action.subject)));
+}
+/**
+ * Confirms that a history still has the trust row that a page drew. A rule
+ * for a subject that the page did not know can belong to the same person.
+ */
+export function trustRowCurrent(
+  history: OwnHistory,
+  drawn: TrustRow,
+  actors: ReadonlyMap<string, string>,
+  subjects: ReadonlySet<string>,
+): boolean {
+  if (
+    !history.complete ||
+    [...trustSubjects(history, drawn.scope)].some((key) => !subjects.has(key))
+  )
+    return false;
+  const row = trustRows(history, actors).find(
+    ({ person, scope }) =>
+      person === drawn.person && scopeKey(scope) === scopeKey(drawn.scope),
+  );
+  return (
+    row?.heads.map((head) => head.id).join() ===
+    drawn.heads.map((head) => head.id).join()
+  );
 }

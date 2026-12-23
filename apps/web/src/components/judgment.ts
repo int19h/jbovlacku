@@ -78,11 +78,10 @@ function ownValue(
             (item) => found.events.includes(item.id) && isActive(item),
           )
         : undefined;
-    const complete = Boolean(registers?.complete) && !app.offlineSigning.value;
     return {
       state: found
         ? found
-        : registers && complete
+        : registers?.complete
           ? { known: true, value: null, conflicted: false, events: [] }
           : { known: false },
       pending: pendingItem ?? null,
@@ -145,10 +144,9 @@ async function signJudgment(
               throw new Error(
                 "Your judgment is unknown here. Nothing was signed.",
               );
-            const current = deriveRegisters(history, {
-              kind: "judgment",
-              key: target.id,
-            }).judgments.get(target.id);
+            const current = deriveRegisters(history, target.id).judgments.get(
+              target.id,
+            );
             if ("arrow" in choice) {
               if (!history.snapshot && !current?.known)
                 throw new Error(
@@ -170,7 +168,6 @@ async function signJudgment(
         },
       ]);
       showJudgmentResult(target.id, value, results[0]);
-      app.own.invalidate();
       app.announce(
         deliveryAccepted(results)
           ? value === "clear"
@@ -184,7 +181,6 @@ async function signJudgment(
       );
       options.onChange?.();
     } catch (error) {
-      app.own.invalidate();
       app.announce(describe(error));
     } finally {
       setBusy(target.id, false);
@@ -760,15 +756,15 @@ function renderOwnActions(
         !app.session.storageAvailable ||
         busy.has(target.id);
   };
-  const draw = async () => {
+  const draw = async (result?: RegisterState<JudgmentValue>) => {
     const read = ++reads;
     const identity = app.session.identity;
     const current = () =>
       !released && read === reads && identity === app.session.identity;
     syncDisabled();
-    const own = await app.own.registers();
+    const state =
+      result ?? (await app.own.registers())?.judgments.get(target.id);
     if (!current()) return;
-    const state = own?.judgments.get(target.id);
     const nodes: Node[] = [];
     const drawn: HTMLButtonElement[] = [];
     if (state?.known && state.conflicted)
@@ -813,14 +809,21 @@ function renderOwnActions(
     syncDisabled();
     slot.replaceChildren(...nodes);
   };
+  // As in the arrows, a finished action shows before the next history read.
+  const onResult = (id: string, value: JudgmentValue, item: OutboxItem) => {
+    if (id === target.id && item.identity === app.session.identity)
+      void draw({ known: true, conflicted: false, value, events: [item.id] });
+  };
   const unsubscribe = app.own.subscribe(() => void draw());
   busyListeners.add(syncDisabled);
+  resultListeners.add(onResult);
   onDisconnect(
     slot,
     () => {
       released = true;
       unsubscribe();
       busyListeners.delete(syncDisabled);
+      resultListeners.delete(onResult);
     },
     options.signal,
   );

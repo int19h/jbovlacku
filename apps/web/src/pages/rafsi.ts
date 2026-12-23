@@ -639,7 +639,6 @@ export async function claimPage(
                     body: null,
                   },
                 ]);
-                app.own.invalidate();
                 const done = results.every((item) =>
                   Object.values(item.peers).every(
                     (peer) => peer.state === "accepted",
