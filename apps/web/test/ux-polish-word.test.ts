@@ -1702,10 +1702,10 @@ test("after Clear my judgment succeeds, no second clear is offered before the hi
   await expect(endorse).toHaveAttribute("aria-pressed", "true", {
     timeout: 20000,
   });
-  // Deliveries go through. Once the clear is delivered, the next reads of
-  // the signer's history wait.
+  // Deliveries and the read for the signature go through. The read that
+  // starts at the commit waits.
   const signed = new Set<string>();
-  let holdHistory = false;
+  let reads = 0;
   let releaseHistory!: () => void;
   const historyHeld = new Promise<void>(
     (resolve) => (releaseHistory = resolve),
@@ -1713,14 +1713,11 @@ test("after Clear my judgment succeeds, no second clear is offered before the hi
   await page.route("**/api/v1/events", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     const envelope = route.request().postDataJSON().envelope;
-    if (envelope.header.action.kind === "judgment.set") {
-      signed.add(envelope.id);
-      holdHistory = true;
-    }
+    if (envelope.header.action.kind === "judgment.set") signed.add(envelope.id);
     await route.continue();
   });
   await page.route("**/api/v1/identity-heads/**", async (route) => {
-    if (holdHistory) await historyHeld;
+    if (++reads > 1) await historyHeld;
     await route.continue();
   });
   await entry.locator("details.judgment-details > summary").click();
@@ -2297,11 +2294,18 @@ test("a selection in the judgments-first explanation survives the scores", async
   expect(await page.evaluate(() => getSelection()!.toString())).toBe("browser");
 });
 
-/** Holds one history response while later reads and signed actions proceed. */
-async function holdJudgmentHistory(page: Page, target: string) {
+/**
+ * Holds one history response while later reads and signed actions proceed. A
+ * press reads for its signature and again at its commit. The second read can
+ * start before the upload, so the caller names the held read by its number.
+ */
+async function holdJudgmentHistory(
+  page: Page,
+  target: string,
+  held = Infinity,
+) {
   const signed: { id: string; value: string; previous: string[] }[] = [];
-  let holdAfter = Infinity;
-  let held = false;
+  let reads = 0;
   let captured = false;
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => (release = resolve));
@@ -2321,8 +2325,7 @@ async function holdJudgmentHistory(page: Page, target: string) {
     return route.continue();
   });
   await page.route("**/api/v1/identity-heads/**", async (route) => {
-    if (held || signed.length < holdAfter) return route.continue();
-    held = true;
+    if (++reads !== held) return route.continue();
     const response = await route.fetch();
     captured = true;
     await waiting;
@@ -2330,7 +2333,6 @@ async function holdJudgmentHistory(page: Page, target: string) {
   });
   return {
     signed,
-    holdNextAfter: (count: number) => (holdAfter = count),
     waitForCapture: () => expect.poll(() => captured).toBe(true),
     release,
   };
@@ -2348,8 +2350,7 @@ for (const [arrow, value, noun] of [
     await openWord(page, "cukta");
     const press = block(page, target).getByRole("button", { name: arrow });
     await expect(press).toHaveAttribute("aria-pressed", "false");
-    const history = await holdJudgmentHistory(page, target);
-    history.holdNextAfter(1);
+    const history = await holdJudgmentHistory(page, target, 2);
     try {
       await press.click();
       await acceptFirstSignature(page);
@@ -2377,8 +2378,8 @@ test("delayed judgment history cannot turn Endorse after Score details Clear int
   await openWord(page, "cukta");
   const entry = block(page, target);
   const endorse = entry.getByRole("button", { name: "Endorse" });
-  const history = await holdJudgmentHistory(page, target);
-  history.holdNextAfter(2);
+  await expect(endorse).toHaveAttribute("aria-pressed", "false");
+  const history = await holdJudgmentHistory(page, target, 4);
   const status = page.getByRole("status");
   try {
     await endorse.click();
@@ -2414,8 +2415,7 @@ test("delayed judgment history cannot overwrite a newer arrow or Score details",
   const summary = entry.locator("details.judgment-details > summary");
   await expect(endorse).toHaveAttribute("aria-pressed", "false");
   // The held read belongs to a judgment of another definition.
-  const history = await holdJudgmentHistory(page, cukta2);
-  history.holdNextAfter(1);
+  const history = await holdJudgmentHistory(page, cukta2, 2);
   try {
     await block(page, cukta2).getByRole("button", { name: "Endorse" }).click();
     await acceptFirstSignature(page);
@@ -2436,7 +2436,7 @@ test("delayed judgment history cannot overwrite a newer arrow or Score details",
       response.url().includes("/api/v1/identity-heads/"),
     );
     history.release();
-    await (await oldResponse).finished();
+    await oldResponse;
     // Give the returned read time to derive and paint its register.
     await page.waitForTimeout(500);
     await expect(oppose).toHaveAttribute("aria-pressed", "true");
@@ -2459,8 +2459,11 @@ test("delayed judgment history in newly opened Score details follows later own h
   await expect(page.getByRole("status")).toHaveText(
     "Your endorsement is published.",
   );
-  const history = await holdJudgmentHistory(page, cukta2);
-  history.holdNextAfter(1);
+  await expect(other.getByRole("button", { name: "Endorse" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  const history = await holdJudgmentHistory(page, cukta2, 2);
   const second = await context.newPage();
   try {
     await other.getByRole("button", { name: "Endorse" }).click();
