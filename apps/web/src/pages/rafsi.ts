@@ -12,6 +12,7 @@ import { el, p, text, link, button, field, describe } from "../lib/dom.ts";
 import { nullOnSpellingRefusal } from "../lib/core-error.ts";
 import {
   navigate,
+  navigationCount,
   routes,
   type RenderContext,
   type Route,
@@ -620,6 +621,7 @@ export async function claimPage(
                   sources: [],
                   legacy: null,
                 };
+                const requests = navigationCount();
                 const results = await app.signer.publish([
                   {
                     action: {
@@ -644,7 +646,9 @@ export async function claimPage(
                     (peer) => peer.state === "accepted",
                   ),
                 );
-                navigate(`${routes.word(spelling)}?fresh=1`);
+                // The word page opens only if the reader did not go elsewhere.
+                if (navigationCount() === requests)
+                  navigate(`${routes.word(spelling)}?fresh=1`);
                 app.announce(
                   done
                     ? `Published the claim ${value} for ${spelling} with your endorsement.`
