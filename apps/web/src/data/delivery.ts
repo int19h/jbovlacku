@@ -469,13 +469,7 @@ export class DeliveryEngine {
   private inFlight = new Map<string, DeliveryWork>();
   /** The user's actions that run now. */
   private actions = new Set<Action>();
-  constructor(private store: LocalStore) {
-    for (const change of ["online", "offline"])
-      window.addEventListener(change, () => void this.tick());
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") void this.tick();
-    });
-  }
+  constructor(private store: LocalStore) {}
   /** Adds a listener and starts one full read for it. */
   subscribe(listener: DeliveryListener): () => void {
     const end = this.follow(listener);
@@ -1015,8 +1009,17 @@ export class DeliveryEngine {
     });
     return { members, error: errors[0] };
   }
-  /** Starts the retry loop. Called after the app has storage. */
+  /**
+   * Starts automatic delivery, once the app has storage and the core. An
+   * event of the window before that would start a request whose answer
+   * nothing can check.
+   */
   start() {
+    for (const change of ["online", "offline"])
+      window.addEventListener(change, () => void this.tick());
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") void this.tick();
+    });
     void this.tick();
   }
 

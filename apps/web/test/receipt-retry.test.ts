@@ -504,23 +504,61 @@ async function queueProfile(page: Page, peer: Record<string, unknown> = {}) {
   );
 }
 
-test("a page sends nothing before its core can check the answer", async ({
-  page,
-}) => {
+/** The network comes back, or the reader selects the tab. */
+const wakes = ["online", "visibilitychange"] as const;
+const wake = (page: Page, event: (typeof wakes)[number]) =>
+  page.evaluate(
+    (event) =>
+      (event === "online" ? window : document).dispatchEvent(new Event(event)),
+    event,
+  );
+const due = { attempts: 1, lastAttempt: 1, nextAttempt: 1 };
+for (const [record, peer] of [
+  ["a record that was never sent", {}],
+  [
+    "a record with an unknown outcome",
+    { ...due, state: "unknown", failure: "server", error: "Busy." },
+  ],
+] as const)
+  for (const event of [undefined, ...wakes])
+    test(`a page sends ${record} only after its core can check the answer, with ${event ?? "no"} event`, async ({
+      page,
+    }) => {
+      await page.goto("/outbox");
+      await expect(page.getByText("No unfinished records.")).toBeVisible();
+      const item = await queueProfile(page, peer);
+      const { posts, lookups } = deliveryRequests(page);
+      const core = await hold(page, "**/*.wasm");
+      await page.reload();
+      await core.seen;
+      await page.waitForTimeout(500);
+      if (event) await wake(page, event);
+      await page.waitForTimeout(1_000);
+      expect([...lookups, ...posts]).toEqual([]);
+      core.release();
+      // Nothing failed before, so nothing waits for a retry.
+      await expect
+        .poll(async () => (await readOutbox(page))[0].peers.self.state, {
+          timeout: 5_000,
+        })
+        .toBe("accepted");
+      expect(posts).toEqual([item.transport]);
+    });
+
+test("a page whose core does not load sends nothing", async ({ page }) => {
   await page.goto("/outbox");
   await expect(page.getByText("No unfinished records.")).toBeVisible();
-  const item = await queueProfile(page);
-  const { posts } = deliveryRequests(page);
-  const core = await hold(page, "**/*.wasm");
+  await queueProfile(page, { ...due, state: "unknown", failure: "server" });
+  await queueProfile(page);
+  const { posts, lookups } = deliveryRequests(page);
+  await page.route("**/*.wasm", (route) => route.abort());
   await page.reload();
-  await core.seen;
+  await expect(
+    page.getByRole("heading", { name: "Shared core unavailable" }),
+  ).toBeVisible();
+  for (const event of wakes) await wake(page, event);
   await page.waitForTimeout(1_500);
-  expect(posts).toEqual([]);
-  core.release();
-  await expect
-    .poll(async () => (await readOutbox(page))[0].peers.self.state)
-    .toBe("accepted");
-  expect(posts).toEqual([item.transport]);
+  expect([...lookups, ...posts]).toEqual([]);
 });
 
 test("a second click on Try now during a slow lookup starts no second attempt", async ({
