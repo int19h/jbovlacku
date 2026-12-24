@@ -9,10 +9,15 @@ import {
 } from "../app/router.ts";
 import type { App, TrustView } from "../app/context.ts";
 import { calculationPanel } from "../components/localview.ts";
-import { getManifest, loadRecord } from "../data/api.ts";
+import { getManifest, getPreferredView, loadRecord } from "../data/api.ts";
 import { loadSiteView } from "../data/view.ts";
-import { eventId, type ViewBody } from "../model/types.ts";
+import { eventId, type TrustScope, type ViewBody } from "../model/types.ts";
 import { identityLink } from "../components/attribution.ts";
+import {
+  savedDate,
+  savedIdentityLink,
+  savedName,
+} from "../components/saved-name.ts";
 import { scopeKey, undoTrust, type TrustRow } from "../data/history.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
 import { actsOn, redraw } from "../lib/redraw.ts";
@@ -20,6 +25,7 @@ import { renderRichText } from "../model/richtext.ts";
 import { describeScope } from "../components/trustpanel.ts";
 import { scopeError } from "../data/scope.ts";
 import { describeProfile } from "../model/profiles.ts";
+import type { BlockedEntry, PrivateTrust } from "../data/store.ts";
 
 export { loadSiteView };
 export async function trustPage(
@@ -80,18 +86,49 @@ export async function trustPage(
   const rules = el("div");
   let shown: TrustView | null = null;
   let draws = 0;
+  // One read of the public choices and one load of the view serve the page.
+  // Each can send requests, so Remove of a private row and the Make public
+  // preview do not start another one. That request would reveal that a private
+  // row exists.
+  let read = app.own.trust({ ask: true });
+  let view: ReturnType<typeof loadSiteView> | undefined;
+  const loadView = () => (view ??= loadSiteView(context.signal));
+  /** The loaded view, or why the page does not have the view in use. */
+  const viewInUse = async (): ReturnType<typeof loadSiteView> => {
+    const view: Awaited<ReturnType<typeof loadSiteView>> =
+      await loadView().catch((error) => ({
+        id: "",
+        body: null,
+        error: describe(error),
+      }));
+    // Another tab can choose another view at any time, also during the load.
+    const changed =
+      view.id && (getPreferredView() ?? view.selected) !== view.id;
+    if (view.body && !changed) return view;
+    const failure = view.error ?? "The site view body is unavailable.";
+    return {
+      id: view.id,
+      body: null,
+      error: changed
+        ? "You chose another signed view after this page opened. Open the Trust page again to read the rule."
+        : `${failure.replace(/[^.]$/, "$&.")} Open the Trust page again to retry.`,
+    };
+  };
   const draw = async () => {
     const current = ++draws;
-    const own = await app.own.trust({ ask: true });
-    const nodes = await ruleLists(
-      app,
-      own,
-      () => shown,
-      () => void draw(),
-    );
+    const own = await read;
+    const nodes = await ruleLists(app, own, {
+      shown: () => shown,
+      update: () => void draw(),
+      makePublic: (...choice) => makePublic(app, context, viewInUse, ...choice),
+    });
     if (!context.live() || current !== draws) return;
     shown = own;
     redraw(rules, nodes);
+  };
+  const readAgain = () => {
+    read = app.own.trust({ ask: true });
+    void draw();
   };
   main.append(
     calculationPanel(app, {
@@ -100,7 +137,7 @@ export async function trustPage(
       label: "Local calculation",
       idleText:
         "No local calculation yet. It starts when a page needs personal scores, or now with Recompute from records. Pages in the site view show this server's scores and need no local calculation.",
-      onRefresh: () => void draw(),
+      onRefresh: readAgain,
     }),
     explanation(),
     rules,
@@ -108,14 +145,21 @@ export async function trustPage(
   onDisconnect(
     rules,
     app.own.subscribe(({ delivered }) => {
-      if (!delivered) void draw();
+      if (!delivered) readAgain();
     }),
     context.signal,
   );
   await draw();
   if (!context.live()) return;
-  await siteView(app, context);
+  await siteView(app, context, loadView());
 }
+/** What a private row makes public, with the person as the row shows them. */
+type PrivateChoice = [
+  person: Node,
+  subject: string,
+  scope: TrustScope,
+  value: "heed" | "shun",
+];
 /**
  * The notices and the lists of the reader's public and private rules. A row
  * that a later draw keeps acts on the view that `shown` returns.
@@ -123,8 +167,15 @@ export async function trustPage(
 async function ruleLists(
   app: App,
   own: TrustView | null,
-  shown: () => TrustView | null,
-  update: () => void,
+  {
+    shown,
+    update,
+    makePublic,
+  }: {
+    shown: () => TrustView | null;
+    update: () => void;
+    makePublic: (...choice: PrivateChoice) => void;
+  },
 ): Promise<Node[]> {
   const nodes: Node[] = [];
   const overlay = await app.store.overlay().catch(() => null);
@@ -146,10 +197,23 @@ async function ruleLists(
         "notice",
       ),
     );
+  if (
+    overlay?.blocked.length ||
+    overlay?.trust.some((rule) => rule.value !== "clear")
+  )
+    nodes.push(
+      p(
+        "A private row shows the name that this browser saved with your choice, or the fingerprint when it saved none. The browser does not ask the server for the current name, because that request reveals your choice. Open the person's page to see the current name.",
+        "meta",
+      ),
+    );
   const trusted: Node[] = [];
   const ignored: Node[] = [];
   const conflicted: Node[] = [];
   const inactive: Node[] = [];
+  // The public rows of a view that is on screen stay, with their names. So a
+  // draw after Remove of a private row does not ask for the names again.
+  const onScreen = own === shown();
   const undoPublic = (drawn: TrustRow, subjects: string[]) => {
     const undo = button(
       "Undo",
@@ -192,7 +256,7 @@ async function ruleLists(
     const values = row.heads.map((head) => head.value);
     const people = subjects.flatMap((subject, index) => [
       ...(index ? [text(", ")] : []),
-      identityLink(subject),
+      identityLink(subject, null, { resolve: !onScreen }),
     ]);
     const state = row.conflicted
       ? ` · your devices disagree. Values: ${values.join(", ")}. ${values.includes("shun") ? "Under simple-routes-shun-v1, a conflict that contains shun refuses this issuer route. " : ""}State the value again to resolve it.`
@@ -247,6 +311,7 @@ async function ruleLists(
       rule.subject,
       scopeKey(rule.scope),
     ]);
+    const { person, saved } = privatePerson(app, rule.subject, rule);
     row.append(
       el("span", { class: "k", text: invalid ? "invalid" : "private" }),
       el(
@@ -255,9 +320,9 @@ async function ruleLists(
         el(
           "span",
           {},
-          identityLink(rule.subject),
+          person,
           text(
-            ` ${describeScope(rule.scope)}${rule.weight ? ` · weight ${fractionText(rule.weight)}` : ""}${invalid ? ` · Invalid saved scope. ${invalid} Remove this rule to repair the personal view.` : effect ? ` · ${effect}` : ""}`,
+            `${saved} ${describeScope(rule.scope)}${rule.weight ? ` · weight ${fractionText(rule.weight)}` : ""}${invalid ? ` · Invalid saved scope. ${invalid} Remove this rule to repair the personal view.` : effect ? ` · ${effect}` : ""}`,
             "meta",
           ),
         ),
@@ -266,7 +331,7 @@ async function ruleLists(
         "Make public",
         () =>
           makePublic(
-            app,
+            person.cloneNode(true),
             rule.subject,
             rule.scope,
             rule.value === "heed" ? "heed" : "shun",
@@ -309,6 +374,7 @@ async function ruleLists(
       blocked.identity,
       scopeKey(blocked.scope),
     ]);
+    const { person, saved } = privatePerson(app, blocked.identity, blocked);
     row.append(
       el("span", { class: "k", text: "private" }),
       el(
@@ -317,9 +383,9 @@ async function ruleLists(
         el(
           "span",
           {},
-          identityLink(blocked.identity),
+          person,
           text(
-            ` ${describeScope(blocked.scope)} · also blocks trust that passes through them`,
+            `${saved} ${describeScope(blocked.scope)} · also blocks trust that passes through them`,
             "meta",
           ),
         ),
@@ -327,7 +393,13 @@ async function ruleLists(
       ),
       button(
         "Make public",
-        () => makePublic(app, blocked.identity, blocked.scope, "shun"),
+        () =>
+          makePublic(
+            person.cloneNode(true),
+            blocked.identity,
+            blocked.scope,
+            "shun",
+          ),
         { class: "btn btn-quiet" },
       ),
       button(
@@ -408,20 +480,42 @@ async function ruleLists(
 }
 const headIds = (row: TrustRow) => row.heads.map((head) => head.id);
 /**
- * A private row is about a person and a scope. Its buttons act on everything
- * that is `saved`.
+ * The person of a private row, and the text after the name. The link means its
+ * address only, so a new saved name changes the text of the same link.
  */
-function buttonsActOn(row: Element, saved: unknown) {
+function privatePerson(
+  app: App,
+  identity: string,
+  entry: PrivateTrust | BlockedEntry,
+) {
+  const self = app.session.identity ?? null;
+  const name = identity === self ? null : savedName(entry);
+  const person = savedIdentityLink(identity, self, name);
+  return {
+    person: actsOn(person, person.href),
+    saved: name ? ` name saved ${savedDate(name)} ·` : "",
+  };
+}
+/**
+ * A private row is about a person and a scope. Its buttons act on everything
+ * in the saved `choice` except the name.
+ */
+function buttonsActOn(row: Element, choice: PrivateTrust | BlockedEntry) {
+  const { saved_name: _, ...meaning } = choice;
   for (const node of row.querySelectorAll("button"))
-    actsOn(node, [node.textContent, saved]);
+    actsOn(node, [node.textContent, meaning]);
 }
 /** The signed view in use, with its roots, settings and history. */
-async function siteView(app: App, context: RenderContext) {
+async function siteView(
+  app: App,
+  context: RenderContext,
+  loaded: ReturnType<typeof loadSiteView>,
+) {
   const { main } = context;
   const prefs = app.session.preferences;
   // Site view.
   main.append(el("h2", { class: "section", text: "Site view" }));
-  const view = await loadSiteView(context.signal);
+  const view = await loaded;
   if (!context.live()) return;
   main.append(viewChooser(app, view.id, context));
   if (!view.body) {
@@ -577,25 +671,23 @@ function explanation() {
 
 async function makePublic(
   app: App,
-  subject: string,
-  scope: { kind: "definition" | "rafsi" | "*"; word: string; language: string },
-  value: "heed" | "shun",
+  context: RenderContext,
+  viewInUse: () => ReturnType<typeof loadSiteView>,
+  ...[person, subject, scope, value]: PrivateChoice
 ) {
   const { confirmPublicTrust, previewProfile, publicTrustOutcome } =
     await import("../components/trustpanel.ts");
   // The preview explains a shun under the profile of the signed view in use,
-  // or says that the view did not load.
-  const view = await loadSiteView().catch((error) => ({
-    id: "",
-    body: null,
-    error: describe(error),
-  }));
+  // or says why the page does not have that view.
+  const view = await viewInUse();
+  if (!context.live()) return;
   const ok = await confirmPublicTrust(
     app,
     subject,
     scope,
     value,
     previewProfile(view),
+    person,
   );
   if (!ok) return;
   await app.session.requireUnlocked(

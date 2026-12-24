@@ -8,6 +8,8 @@ export async function loadSiteView(signal?: AbortSignal): Promise<{
   body: ViewBody | null;
   error: string | null;
   issuer?: string;
+  /** The server's own selected view, which can differ from the loaded one. */
+  selected?: string;
 }> {
   const manifest = await getManifest({ signal });
   let view = getPreferredView() ?? manifest.view;
@@ -33,8 +35,14 @@ export async function loadSiteView(signal?: AbortSignal): Promise<{
       body: record.body,
       error: record.bodyError,
       issuer: record.envelope.header.issuer,
+      selected: manifest.view,
     };
   } catch (error) {
-    return { id: view, body: null, error: describe(error) };
+    return {
+      id: view,
+      body: null,
+      error: describe(error),
+      selected: manifest.view,
+    };
   }
 }

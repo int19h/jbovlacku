@@ -369,7 +369,7 @@ export async function personPage(
       slot.replaceChildren(
         trustPanel(app, {
           subject: identity,
-          name: name ?? shortIdentity(identity),
+          name,
           mode,
           onDone: () => {
             slot.replaceChildren();

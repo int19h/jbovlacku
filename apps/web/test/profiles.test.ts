@@ -147,7 +147,7 @@ test("choosing a signed view changes the calculation profile, and the page shows
     "A reviewer with weight 0 still counts as a reviewer.",
   );
   await expect(details).toContainText(
-    "Incoming trust lists public declarations.",
+    "The “trusted by” lists come from the trust rules that this calculation uses.",
   );
   const reviewers = details.getByRole("region", { name: "Reviewers" });
   await expect(reviewers).toContainText("+7/4");

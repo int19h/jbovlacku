@@ -258,6 +258,10 @@ test("a signed public shun is pending until delivered and never changes an older
     timeout: 60000,
   });
   const snapshotLine = page.locator("main p", { hasText: /^Snapshot / });
+  // The line changes after the region does, when the page reads the scores.
+  await expect(snapshotLine).toContainText(
+    "personal view calculated in this browser",
+  );
   const before = await snapshotLine.textContent();
   await openDetails(page, "Donates a gift");
   const curator = reviewerRow(page, "Donates a gift", f.identities.curator2);

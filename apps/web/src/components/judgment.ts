@@ -27,6 +27,7 @@ import type { OutboxItem } from "../data/store.ts";
 import { deliveryAccepted, isActive } from "../data/delivery.ts";
 import { getEnvelope, getWord } from "../data/api.ts";
 import { identityLink } from "./attribution.ts";
+import { savedIdentityLink, savedNames } from "./saved-name.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
 import { actsOn, clear, redraw } from "../lib/redraw.ts";
 import { describeProfile } from "../model/profiles.ts";
@@ -399,7 +400,7 @@ export function scoreSlot(
 export function personalReasonText(reason: string | undefined): string {
   return `Your personal view applies private choices from this browser. ${reason ?? "The local calculation has no score for this item."} No numeric score is assumed. The site view scores are available after switching the view on the Trust page.`;
 }
-/** The reviewer disclosure. It states the aggregate evidence that the server supplies. */
+/** The reviewer disclosure. It states the aggregate evidence of the calculation. */
 export function scoreDetails(
   app: App,
   target: JudgmentTarget,
@@ -517,6 +518,11 @@ export function scoreDetails(
                   snapshot: options.calculation?.inventory,
                 })
               ).scores.find((s) => s.target === target.id);
+          // The personal trust graph names people from private choices. A
+          // request for their names would reveal those choices.
+          const names = options.personal
+            ? savedNames(await app.store.overlay().catch(() => null))
+            : null;
           slot.replaceChildren();
           if (!detailed?.reviewers) {
             slot.append(
@@ -554,6 +560,13 @@ export function scoreDetails(
               identity,
               identity === self ? (start ? "You" : "you") : undefined,
             );
+          let savedShown = false;
+          const truster = (identity: string) => {
+            if (!names) return person(identity);
+            const saved = names.get(identity);
+            if (saved && identity !== self) savedShown = true;
+            return savedIdentityLink(identity, self ?? null, saved);
+          };
           for (const reviewer of reviewers) {
             const route: string[] = [];
             if (reviewer.root)
@@ -575,12 +588,12 @@ export function scoreDetails(
               );
               reviewer.incoming.forEach((from, i) => {
                 if (i) routeCell.append(text(", "));
-                routeCell.append(person(from));
+                routeCell.append(truster(from));
               });
               if (!reviewer.incoming_complete)
                 routeCell.append(
                   text(
-                    `. The server lists ${reviewer.incoming.length} of ${reviewer.incoming_count} incoming identities.`,
+                    `. Only ${reviewer.incoming.length} of ${reviewer.incoming_count} incoming identities are listed.`,
                   ),
                 );
             }
@@ -633,6 +646,13 @@ export function scoreDetails(
               table,
             ),
           );
+          if (savedShown)
+            slot.append(
+              p(
+                "In the “trusted by” lists, a name with a fingerprint in parentheses is a name that this browser saved with one of your private choices. It can be old.",
+                "meta",
+              ),
+            );
           if (detailed?.reviewers && !detailed.reviewers_complete)
             slot.append(
               p(
@@ -645,7 +665,7 @@ export function scoreDetails(
             slot.append(p("You: not in this view yet.", "meta"));
           slot.append(
             p(
-              "Incoming trust lists public declarations. It does not show which routes delivered weight, and route shares are not shown: the bounded calculation certifies totals, not per-route amounts. A reviewer with weight 0 still counts as a reviewer.",
+              "The “trusted by” lists come from the trust rules that this calculation uses. They do not show which routes delivered weight, and route shares are not shown: the bounded calculation certifies totals, not per-route amounts. A reviewer with weight 0 still counts as a reviewer.",
               "meta",
             ),
           );
