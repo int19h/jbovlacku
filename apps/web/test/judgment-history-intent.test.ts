@@ -1373,8 +1373,30 @@ test("a claim that ends after the reader opened another page leaves that page op
 });
 
 const presses = ["mouse", "Space"] as const;
+const finger = "a finger" as const;
 /** Only Chromium lets a test hold a finger on the screen. */
-type Press = (typeof presses)[number] | "a finger";
+type Press = (typeof presses)[number] | typeof finger;
+/** Puts a finger on a point. The result lifts it. */
+async function touch(page: Page, point: { x: number; y: number }) {
+  const browser = await page.context().newCDPSession(page);
+  const send = (type: "touchStart" | "touchEnd") =>
+    browser.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: type === "touchStart" ? [point] : [],
+    });
+  await send("touchStart");
+  return () => send("touchEnd");
+}
+async function center(control: ReturnType<typeof undo>) {
+  const box = (await control.boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+/** Stops the browser from scrolling when content above the view changes. */
+const noScrollAnchor = (page: Page) =>
+  page.evaluate(() => {
+    document.documentElement.style.overflowAnchor = "none";
+    document.body.style.overflowAnchor = "none";
+  });
 /** Starts a press on a control. The result ends the press. */
 async function press(page: Page, control: ReturnType<typeof undo>, how: Press) {
   await control.scrollIntoViewIfNeeded();
@@ -1383,18 +1405,8 @@ async function press(page: Page, control: ReturnType<typeof undo>, how: Press) {
     await page.keyboard.down("Space");
     return () => page.keyboard.up("Space");
   }
-  const box = (await control.boundingBox())!;
-  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  if (how === "a finger") {
-    const browser = await page.context().newCDPSession(page);
-    const touch = (type: "touchStart" | "touchEnd") =>
-      browser.send("Input.dispatchTouchEvent", {
-        type,
-        touchPoints: type === "touchStart" ? [point] : [],
-      });
-    await touch("touchStart");
-    return () => touch("touchEnd");
-  }
+  const point = await center(control);
+  if (how === finger) return touch(page, point);
   await page.mouse.move(point.x, point.y);
   await page.mouse.down();
   return () => page.mouse.up();
@@ -1420,11 +1432,13 @@ const actions = async (page: Page) =>
     action.subject ?? action.target,
   ]);
 
-for (const how of presses)
+for (const how of [...presses, finger])
   for (const place of ["above", "below"] as const)
     test(`an Undo pressed with ${how} works once while the row ${place} leaves`, async ({
       page,
+      browserName,
     }) => {
+      test.skip(how === finger && browserName !== "chromium");
       const [first, second] = [trustSubject(), trustSubject()];
       await createIdentity(page);
       await publicTrust(page, first);
@@ -1534,12 +1548,12 @@ for (const how of presses)
     ]);
   });
 
-for (const how of [...presses, "a finger"] as const)
+for (const how of [...presses, finger])
   test(`an Undo pressed with ${how} does nothing after its rule changed`, async ({
     page,
     browserName,
   }) => {
-    test.skip(how === "a finger" && browserName !== "chromium");
+    test.skip(how === finger && browserName !== "chromium");
     const [first, second] = [trustSubject(), trustSubject()];
     await createIdentity(page);
     await publicTrust(page, first);
@@ -1586,4 +1600,233 @@ test("an Undo that stays while another rule in its scope is saved still signs", 
     ["heed", other],
     ["clear", subject],
   ]);
+});
+
+for (const delay of [300, 700])
+  test(`a tap whose click comes ${delay} ms late signs nothing for another person`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== "chromium");
+    const keys = Array.from({ length: 4 }, trustSubject);
+    await createIdentity(page);
+    for (const [index, key] of keys.entries())
+      await publicTrust(page, key, index === 0);
+    await openTrust(page);
+    await expect(undo(page)).toHaveCount(4);
+    const links = trustSection(page, "People I trust").locator("a");
+    const paths = await links.evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute("href")),
+    );
+    const [, pressed, leaves] = paths.map(
+      (path) => keys.find((key) => personPath(key) === path)!,
+    );
+    const read = await hold(page, heads, { after: 1 });
+    const upload = await hold(page, uploads);
+    try {
+      await undo(trustRow(page, leaves)).click();
+      await read.seen;
+      await upload.seen;
+      const release = await press(page, undo(trustRow(page, pressed)), finger);
+      await answerRead(page, read);
+      await page.evaluate((time) => {
+        window.addEventListener("pointerup", () => {
+          const start = performance.now();
+          while (performance.now() - start < time);
+        });
+      }, delay);
+      await release();
+      await expect(trustRow(page, leaves)).toHaveCount(0);
+      await page.waitForTimeout(500);
+    } finally {
+      read.release();
+      upload.release();
+    }
+    await expect(status(page)).toContainText("Signed a clear.");
+    const cleared = (await actions(page))
+      .filter(([value]) => value === "clear")
+      .map(([, subject]) => subject);
+    expect(cleared[0]).toBe(leaves);
+    // A late click can be lost, but it never acts on another row.
+    expect([[], [pressed]]).toContainEqual(cleared.slice(1));
+  });
+
+for (const redrawn of [true, false])
+  test(`a press on text whose click reaches an Undo ${redrawn ? "does nothing after a redraw" : "works without a redraw"}`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== "chromium");
+    const [first, second, third] = Array.from({ length: 3 }, trustSubject);
+    await createIdentity(page);
+    await publicTrust(page, first);
+    await publicTrust(page, second, false);
+    const read = await hold(page, heads);
+    if (redrawn) {
+      await publicTrust(page, third, false, { outcome: null });
+      await read.seen;
+    }
+    await openTrust(page);
+    await expect(undo(page)).toHaveCount(2);
+    await noScrollAnchor(page);
+    // The status line covers the lower end of the view.
+    await page.evaluate(() => window.scrollTo(0, 200));
+    const [upper, lower] = [
+      await center(undo(page).first()),
+      await center(undo(page).last()),
+    ];
+    // One row lower, the finger is on no control yet.
+    const height = lower.y - upper.y;
+    const point = { x: lower.x, y: lower.y + height };
+    const under = () =>
+      page.evaluate(
+        ({ x, y }) =>
+          document.elementFromPoint(x, y)!.closest("a, button")?.textContent,
+        point,
+      );
+    expect(await under()).toBeUndefined();
+    const release = await touch(page, point);
+    if (redrawn) {
+      await answerRead(page, read);
+      await expect(undo(page)).toHaveCount(3);
+    } else
+      await page.evaluate((space) => {
+        const node = document.createElement("div");
+        node.style.height = `${space}px`;
+        document.querySelector("main h1")!.before(node);
+      }, height);
+    expect(await under()).toBe("Undo");
+    await release();
+    if (redrawn) await page.waitForTimeout(500);
+    else {
+      read.release();
+      await expect(undo(page)).toHaveCount(1);
+    }
+    const clears = (await actions(page)).filter(([value]) => value === "clear");
+    expect(clears).toHaveLength(redrawn ? 0 : 1);
+  });
+
+for (const how of ["mouse", finger] as const)
+  test(`a control below the lists pressed with ${how} works while a row leaves`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(how === finger && browserName !== "chromium");
+    const subject = trustSubject();
+    await createIdentity(page);
+    await publicTrust(page, subject);
+    await publicTrust(page, trustSubject(), false);
+    await openTrust(page);
+    await noScrollAnchor(page);
+    const read = await hold(page, heads, { after: 1 });
+    try {
+      await undo(trustRow(page, subject)).click();
+      await read.seen;
+      const below = page.getByRole("button", { name: "Use this view" });
+      const release = await press(page, below, how);
+      await answerRead(page, read);
+      await release();
+      await expect(
+        page.getByText("Enter a view event ID of the form"),
+      ).toBeVisible();
+      await expect(trustRow(page, subject)).toHaveCount(0);
+    } finally {
+      read.release();
+    }
+  });
+
+test("a finger on an arrow signs nothing else when Score details above empties", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium");
+  const { cukta1, cukta2 } = fixture().definitions;
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  const [upper, lower] =
+    (await center(endorse(block(page, cukta1)))).y <
+    (await center(endorse(block(page, cukta2)))).y
+      ? [cukta1, cukta2]
+      : [cukta2, cukta1];
+  await endorseCukta(page, upper);
+  await details(block(page, upper)).click();
+  const clear = block(page, upper).getByRole("button", {
+    name: "Clear my judgment",
+  });
+  await expect(clear).toBeEnabled();
+  await noScrollAnchor(page);
+  const read = await hold(page, heads);
+  await endorse(block(page, upper)).click();
+  await read.seen;
+  const release = await press(page, endorse(block(page, lower)), finger);
+  read.release();
+  // The actions leave at the commit, also during the press.
+  await expect(clear).toHaveCount(0);
+  await release();
+  await expect(status(page)).toHaveText("Your judgment is cleared.");
+  await page.waitForTimeout(500);
+  const signed = await actions(page);
+  expect(signed.slice(0, 2)).toEqual([
+    ["bless", upper],
+    ["clear", upper],
+  ]);
+  // The arrow can move away from the finger. The press is then lost.
+  expect([[], [["bless", lower]]]).toContainEqual(signed.slice(2));
+});
+
+test("a redraw keeps a button only with a stated meaning, and a click without a press works", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  const setUp = async () => {
+    const { actsOn, redraw } = await import(String("/src/lib/redraw.ts"));
+    const part = document.createElement("div");
+    part.style.cssText = "position:fixed;inset:0;z-index:9;background:white";
+    document.body.append(part);
+    const clicked: string[] = [];
+    const row = (id: string, meaning?: string) => {
+      const node = document.createElement("div");
+      const button = document.createElement("button");
+      button.textContent = "Undo";
+      button.addEventListener("click", () => clicked.push(id));
+      node.append(button);
+      return meaning ? actsOn(node, meaning) : node;
+    };
+    Object.assign(window, {
+      clicked,
+      draw: (...rows: [string, string?][]) =>
+        redraw(
+          part,
+          rows.map(([id, meaning]) => row(id, meaning)),
+        ),
+      first: () => part.querySelector("button")!,
+    });
+  };
+  await page.evaluate(setUp);
+  const draw = (...rows: [string, string?][]) =>
+    page.evaluate((list) => (window as any).draw(...list), rows);
+  const clicked = () => page.evaluate(() => (window as any).clicked);
+  const button = page.getByRole("button", { name: "Undo", exact: true });
+
+  await draw(["first"]);
+  await draw(["second"]);
+  await button.click();
+  expect(await clicked()).toEqual(["second"]);
+  await draw(["third", "one rule"]);
+  await draw(["fourth", "one rule"]);
+  await button.click();
+  expect(await clicked()).toEqual(["second", "third"]);
+
+  // The pressed button leaves, so the browser sends no click for this press.
+  await press(page, button, "mouse");
+  await draw(["fifth", "another rule"]);
+  await page.mouse.up();
+  await page.evaluate(() =>
+    (window as any)
+      .first()
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })),
+  );
+  await button.focus();
+  await page.keyboard.press("Space");
+  expect(await clicked()).toEqual(["second", "third", "fifth", "fifth"]);
 });

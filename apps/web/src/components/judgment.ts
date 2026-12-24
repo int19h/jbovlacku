@@ -28,7 +28,7 @@ import { deliveryAccepted, isActive } from "../data/delivery.ts";
 import { getEnvelope, getWord } from "../data/api.ts";
 import { identityLink } from "./attribution.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
-import { actsOn, redraw } from "../lib/redraw.ts";
+import { actsOn, clear, redraw } from "../lib/redraw.ts";
 import { describeProfile } from "../model/profiles.ts";
 import { influenceText, routeNote } from "../model/reviewers.ts";
 
@@ -756,7 +756,7 @@ function renderOwnActions(
       !released && read === reads && identity === app.session.identity;
     // A record that this tab just saved replaces the heads that the drawn
     // actions name. The read that holds it draws the new actions.
-    if (judged?.has(target.id)) redraw(slot, []);
+    if (judged?.has(target.id)) clear(slot);
     const state = await ownValue(app, target.id);
     if (!current()) return;
     const nodes: Node[] = [];
