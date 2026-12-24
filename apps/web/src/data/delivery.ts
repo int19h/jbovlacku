@@ -654,6 +654,8 @@ export class DeliveryEngine {
     return (this.reading ??= this.readNow());
   }
   private async readNow(): Promise<boolean> {
+    // A list is as old as its start. So it never retires a result whose save
+    // failed after that.
     const revision = this.pendingRevision;
     try {
       this.install(await this.items(), revision);
