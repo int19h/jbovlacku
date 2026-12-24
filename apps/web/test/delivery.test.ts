@@ -115,7 +115,9 @@ test("an unknown delivery outcome asks for the receipt before any retry and neve
   ).toBeVisible();
   await expect(firstEndorse(page)).toHaveClass(/pending/);
   await expect(
-    page.getByText("Your endorsement is not delivered yet"),
+    page.getByText(
+      "Delivery of your endorsement is not confirmed. See Not delivered.",
+    ),
   ).toBeVisible();
   await expect
     .poll(async () => (await outboxItems(page))[0].peers.self.state)

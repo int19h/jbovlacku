@@ -948,6 +948,43 @@ async function publishDraft(page: Page) {
   await page.goto("/new/publish");
 }
 
+test("the label of the endorsement that a publication sends follows its delivery", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await publishDraft(page);
+  await page.clock.install();
+  const { posts } = deliveryRequests(page);
+  await page.route("**/api/v1/events", (route) =>
+    posts.length === 2
+      ? route.fulfill({ status: 503, json: { message: "Busy." } })
+      : route.continue(),
+  );
+  await page
+    .locator("aside")
+    .getByRole("button", { name: "Publish", exact: true })
+    .click();
+  await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+  await page.getByRole("button", { name: "Unlock", exact: true }).click();
+  await acceptFirstSignature(page);
+  // The definition is on the server. Its endorsement is not.
+  await expect(page).toHaveURL(/\/word\/brodu/);
+  const url = page.url();
+  const entry = page.locator("article.definition").first();
+  const label = entry.locator(".own-judgment");
+  const endorse = entry.getByRole("button", { name: "Endorse", exact: true });
+  await expect(label).toHaveText(
+    "Delivery of your endorsement is not confirmed. See Not delivered.",
+  );
+  await expect(endorse).toHaveAttribute("aria-pressed", "true");
+  await page.clock.fastForward(16_000);
+  await expect(label).toHaveText("");
+  await expect(endorse).toHaveAttribute("aria-pressed", "true");
+  expect(posts).toHaveLength(3);
+  expect(posts[2]).toBe(posts[1]);
+  expect(page.url()).toBe(url);
+});
+
 /** The file of the waiting records, from the outbox page. */
 async function savedFile(page: Page) {
   const downloading = page.waitForEvent("download");

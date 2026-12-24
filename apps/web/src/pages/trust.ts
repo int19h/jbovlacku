@@ -107,9 +107,7 @@ export async function trustPage(
   );
   onDisconnect(
     rules,
-    app.own.subscribe(({ delivered }) => {
-      if (!delivered) void draw();
-    }),
+    app.own.subscribe(() => void draw()),
     context.signal,
   );
   await draw();

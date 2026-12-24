@@ -339,7 +339,7 @@ test("judgment announcements use every selected peer for arrows and Clear", asyn
         invalidate() {},
       },
       offlineSigning: { value: false },
-      delivery: { items: async () => [] },
+      delivery: { unfinished: () => [], follow: () => () => {} },
       signer: { publish: async () => (window as any).outcome },
       announce: (message: string) => {
         document.querySelector("[role=status]")!.textContent = message;

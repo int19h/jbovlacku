@@ -264,6 +264,39 @@ export function headerModel(records: RecordSummary[]): number {
   return records.filter(({ listed }) => listed).length;
 }
 
+/**
+ * The line under the judgment arrows about the unfinished records among the
+ * heads of the judgment. A record that needs only a send is "not delivered
+ * yet". Any other state names the Not delivered page.
+ */
+export function judgmentLabel(heads: RecordSummary[]): string {
+  const lines = heads.map(({ row, pairs, unconfirmed, saving }) => {
+    const { value } = JSON.parse(row.transport).envelope.header.action;
+    const judgment =
+      value === "bless"
+        ? "endorsement"
+        : value === "curse"
+          ? "opposition"
+          : "clear";
+    const has = (...outcomes: Outcome[]) =>
+      pairs.some(({ outcome }) => outcomes.includes(outcome));
+    const state = row.stopped
+      ? "stopped"
+      : has("refused", "refused, not saved")
+        ? "refused"
+        : has("no address")
+          ? "not possible"
+          : unconfirmed || saving
+            ? "not confirmed"
+            : undefined;
+    return state
+      ? `Delivery of your ${judgment} is ${state}. See Not delivered.`
+      : `Your ${judgment} is not delivered yet.`;
+  });
+  // Several heads can have the same choice and the same state.
+  return [...new Set(lines)].join(" ");
+}
+
 export type GroupStatus =
   | "unavailable"
   | "missing"

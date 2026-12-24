@@ -10,6 +10,7 @@ import {
   groupSummary,
   handoverModel,
   headerModel,
+  judgmentLabel,
   outboxModel,
   summarize,
   type ActionResult,
@@ -547,5 +548,62 @@ test("the retry of a publication announces only what its page does not show", ()
   assert.match(
     says([member("not read"), member(one({}, unsaved(REFUSED)), true)], FULL)!,
     /still needs to save a delivery result/,
+  );
+});
+
+test("the label of a judgment names the state of each current head once", () => {
+  const judged = (
+    value: string,
+    pairs: Record<string, Pair>,
+    row: Partial<OutboxItem> = {},
+  ) => {
+    const { envelope } = structuredClone(first);
+    const { header } = envelope;
+    return record(pairs, row, {
+      ...first,
+      envelope: {
+        ...envelope,
+        header: {
+          ...header,
+          action: { kind: "judgment.set", target: "jve1:x", value },
+        },
+      },
+    });
+  };
+  const label = (pair: Pair, row?: Partial<OutboxItem>, value = "bless") =>
+    judgmentLabel([judged(value, { self: pair }, row)]);
+  const kept = (state: string, judgment = "endorsement") =>
+    `Delivery of your ${judgment} is ${state}. See Not delivered.`;
+  const waits = "Your endorsement is not delivered yet.";
+  assert.equal(judgmentLabel([]), "");
+  assert.equal(label([{}, { work: "send" }]), waits);
+  assert.equal(label([{}, { obstacle: { kind: "connection" } }]), waits);
+  assert.equal(label([{ state: "missing-body" }]), waits);
+  // A check of an unknown outcome does not change the label.
+  assert.equal(label([SENT]), kept("not confirmed"));
+  assert.equal(label([SENT, { work: "lookup" }]), kept("not confirmed"));
+  assert.equal(label([SENT, unsaved(accepted)]), kept("not confirmed"));
+  assert.equal(label([{}, unsaved(SENT)]), kept("not confirmed"));
+  assert.equal(label([REFUSED]), kept("refused"));
+  assert.equal(label([SENT, unsaved(REFUSED)]), kept("refused"));
+  assert.equal(label([{ failure: "unresolved" }]), kept("not possible"));
+  for (const saved of [{}, SENT, REFUSED])
+    assert.equal(label([saved], { stopped: true }), kept("stopped"));
+  assert.equal(label([REFUSED], {}, "curse"), kept("refused", "opposition"));
+  assert.equal(label([SENT], {}, "clear"), kept("not confirmed", "clear"));
+  // One recipient of several can keep the record from its end.
+  assert.equal(
+    judgmentLabel([judged("bless", { self: [accepted], mirror: [REFUSED] })]),
+    kept("refused"),
+  );
+  const heads = [
+    judged("bless", { self: [{}] }),
+    judged("bless", { self: [{}] }),
+    judged("bless", { self: [REFUSED] }),
+    judged("curse", { self: [SENT] }, { stopped: true }),
+  ];
+  assert.equal(
+    judgmentLabel(heads),
+    `${waits} ${kept("refused")} ${kept("stopped", "opposition")}`,
   );
 });

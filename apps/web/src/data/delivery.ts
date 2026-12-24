@@ -478,9 +478,21 @@ export class DeliveryEngine {
   }
   /** Adds a listener and starts one full read for it. */
   subscribe(listener: DeliveryListener): () => void {
-    this.listeners.add(listener);
+    const end = this.follow(listener);
     void this.readList();
+    return end;
+  }
+  /** Adds a listener that is served by the reads that others start. */
+  follow(listener: DeliveryListener): () => void {
+    this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+  /** The summaries of the named records that this tab knows as unfinished. */
+  unfinished(ids: string[]): RecordSummary[] {
+    return ids.flatMap((id) => {
+      const row = this.open.get(id);
+      return row ? [this.summary(row)] : [];
+    });
   }
   /**
    * Keeps the rows of a page and draws after each change. While a full read

@@ -592,7 +592,7 @@ test("revision authorship uses actor responses at the displayed snapshot and fal
           storageAvailable: true,
         },
         own: { registers: async () => null, subscribe: () => () => {} },
-        delivery: { items: async () => [], subscribe: () => () => {} },
+        delivery: { unfinished: () => [], follow: () => () => {} },
         offlineSigning: { value: false },
       };
       const host = document.createElement("div");

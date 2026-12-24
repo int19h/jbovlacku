@@ -378,7 +378,7 @@ test("conflicted judgments expose both branches and Clear even when scores are u
           }),
         }),
       },
-      delivery: { items: async () => [] },
+      delivery: { unfinished: () => [], follow: () => () => {} },
       signer: {
         publish: async (records: any[]) => {
           const history = {

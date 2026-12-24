@@ -355,9 +355,7 @@ export async function personPage(
   };
   onDisconnect(
     choices,
-    app.own.subscribe(({ delivered }) => {
-      if (!delivered) void drawChoices();
-    }),
+    app.own.subscribe(() => void drawChoices()),
     context.signal,
   );
   await drawChoices();

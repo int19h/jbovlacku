@@ -177,7 +177,7 @@ for (const path of ["word", "definition"] as const)
         "true",
       );
       await expect(entry(cukta1).locator(".own-judgment")).toHaveText(
-        "Your endorsement is not delivered yet",
+        "Your endorsement is not delivered yet.",
       );
       if (path === "definition") await openInApp(page, open(cukta2));
       const other = entry(cukta2);
@@ -333,7 +333,7 @@ test("a first judgment signs from saved history when the history read fails", as
   await expect(status(page)).toHaveText(savedHere);
   await expect(arrow).toHaveAttribute("aria-pressed", "true");
   await expect(entry.locator(".own-judgment")).toHaveText(
-    "Your endorsement is not delivered yet",
+    "Delivery of your endorsement is not confirmed. See Not delivered.",
   );
   expect(await localActions(page)).toBe(count + 1);
   expect(await lastAction(page)).toEqual({
@@ -1911,4 +1911,174 @@ for (const pointer of ["got no click", "is still down"] as const)
     } finally {
       await context.close();
     }
+  });
+
+const ownLabel = (entry: ReturnType<typeof block>) =>
+  entry.locator(".own-judgment");
+const labelText = (judgment: string, state?: string) =>
+  state
+    ? `Delivery of your ${judgment} is ${state}. See Not delivered.`
+    : `Your ${judgment} is not delivered yet.`;
+/** The values of `aria-pressed` on Endorse and Oppose. */
+const pressed = (entry: ReturnType<typeof block>) =>
+  Promise.all(
+    ["Endorse", "Oppose"].map((name) =>
+      entry
+        .getByRole("button", { name, exact: true })
+        .first()
+        .getAttribute("aria-pressed"),
+    ),
+  );
+/** Signs a judgment on the word page. The first upload of it gets a 503. */
+async function judgeWithFailure(
+  page: Page,
+  judgment: "endorsement" | "opposition" | "clear",
+) {
+  const target = fixture().definitions.cukta1;
+  await createIdentity(page);
+  await page.clock.install();
+  if (judgment === "clear") await endorseCukta(page, target);
+  else await openWord(page, "cukta");
+  const entry = block(page, target);
+  const name = judgment === "opposition" ? "Oppose" : "Endorse";
+  const sent = posts(page);
+  await page.route(uploads, busy, { times: 1 });
+  await entry.getByRole("button", { name, exact: true }).first().click();
+  if (judgment !== "clear") await acceptFirstSignature(page);
+  await expect(status(page)).toHaveText(savedHere);
+  const arrows = [
+    String(judgment === "endorsement"),
+    String(judgment === "opposition"),
+  ];
+  expect(await pressed(entry)).toEqual(arrows);
+  await expect(ownLabel(entry)).toHaveText(
+    labelText(judgment, "not confirmed"),
+  );
+  return { entry, sent, arrows };
+}
+
+for (const judgment of ["endorsement", "opposition", "clear"] as const) {
+  test(`the label of an own ${judgment} goes after a later delivery on the open page`, async ({
+    page,
+  }) => {
+    const { entry, sent, arrows } = await judgeWithFailure(page, judgment);
+    const url = page.url();
+    const signed = await localActions(page);
+    await page.clock.fastForward(16_000);
+    await expect(ownLabel(entry)).toHaveText("");
+    expect(await pressed(entry)).toEqual(arrows);
+    // The same record went out again, and the page stayed open.
+    expect(sent.map(({ id }) => id)).toEqual([sent[0].id, sent[0].id]);
+    expect(await localActions(page)).toBe(signed);
+    expect(page.url()).toBe(url);
+  });
+
+  test(`the label of an own ${judgment} says that delivery stopped`, async ({
+    page,
+  }) => {
+    const { entry, arrows } = await judgeWithFailure(page, judgment);
+    await page.getByRole("link", { name: "1 not delivered" }).click();
+    await page.getByRole("button", { name: "Stop retrying" }).click();
+    await expect(status(page)).toContainText("Stopped.");
+    await openInApp(page, "/word/cukta");
+    for (const load of ["in the app", "again"]) {
+      if (load === "again") await page.reload();
+      await expect(ownLabel(entry)).toHaveText(labelText(judgment, "stopped"));
+      expect(await pressed(entry)).toEqual(arrows);
+    }
+  });
+}
+
+test("the label of an own judgment says that the server refused it, and the actions stay", async ({
+  page,
+}) => {
+  const { entry, arrows } = await judgeWithFailure(page, "endorsement");
+  await details(entry).click();
+  const clear = entry.getByRole("button", { name: "Clear my judgment" });
+  const action = (await clear.elementHandle())!;
+  await page.route(uploads, (route) =>
+    route.fulfill({ status: 422, json: { message: "Not accepted." } }),
+  );
+  await page.clock.fastForward(16_000);
+  await expect(ownLabel(entry)).toHaveText(labelText("endorsement", "refused"));
+  expect(await pressed(entry)).toEqual(arrows);
+  expect(await action.evaluate((node) => node.isConnected)).toBe(true);
+});
+
+for (const [first, second] of [
+  ["bless", "bless"],
+  ["bless", "curse"],
+] as const)
+  test(`the label covers each current head of ${first === second ? "equal" : "conflicting"} judgments`, async ({
+    page,
+  }) => {
+    const target = fixture().definitions.cukta1;
+    const backup = await createIdentity(page);
+    await page.route(uploads, (route) =>
+      route.request().method() === "POST" ? busy(route) : route.continue(),
+    );
+    await page.clock.install();
+    // Two tabs signed at the same time, and the reader stopped one record.
+    await page.evaluate(
+      async ({ backup, passphrase, corePath, target, values }) => {
+        const core = await import(corePath);
+        await core.initializeCore();
+        const { unlockKey } = await import(String("/src/data/keys.ts"));
+        const { outboxItem, signWith } = await import(
+          String("/src/data/lifecycle.ts")
+        );
+        const { LocalStore } = await import(String("/src/data/store.ts"));
+        const key = await unlockKey(backup, passphrase);
+        for (const [index, value] of values.entries()) {
+          const item = outboxItem(
+            await signWith(key, backup.identity, [], {
+              kind: "judgment.set",
+              target,
+              value,
+            }),
+            `tab ${index}`,
+            0,
+            {
+              self: {
+                origin: location.origin,
+                base: "/api/v1",
+                label: "This server",
+              },
+            },
+          );
+          await new LocalStore().queueGroup([{ ...item, stopped: !index }]);
+        }
+      },
+      {
+        backup: backup as any,
+        passphrase: PASSPHRASE,
+        corePath,
+        target,
+        values: [first, second],
+      },
+    );
+    await page.goto("/word/cukta");
+    const entry = block(page, target);
+    const stopped = labelText("endorsement", "stopped");
+    const waits = labelText(
+      second === "bless" ? "endorsement" : "opposition",
+      "not confirmed",
+    );
+    await expect(ownLabel(entry)).toContainText(stopped);
+    await expect(ownLabel(entry)).toContainText(waits);
+    const conflict =
+      first === second
+        ? ""
+        : " Your judgment conflicts between devices. Endorsement, Opposition";
+    const arrows = first === second ? ["true", "false"] : [null, null];
+    expect(await pressed(entry)).toEqual(arrows);
+    await page.unroute(uploads);
+    await page.clock.fastForward(16_000);
+    await expect(ownLabel(entry)).not.toContainText(waits);
+    expect(
+      (await ownLabel(entry).innerText())
+        .replace("Opposition, Endorsement", "Endorsement, Opposition")
+        .trim(),
+    ).toBe(stopped + conflict);
+    expect(await pressed(entry)).toEqual(arrows);
   });

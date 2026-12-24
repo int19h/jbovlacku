@@ -51,7 +51,7 @@ export class Signer {
     private session: Session,
     private delivery: DeliveryEngine,
     private offlineSigning: () => boolean,
-    private own?: Pick<OwnState, "invalidate" | "notify">,
+    private own?: Pick<OwnState, "invalidate">,
   ) {}
   /** True when this browser already holds at least one own event for the key. */
   private async hasLocalHistory(identity: string): Promise<boolean> {
@@ -243,7 +243,6 @@ export class Signer {
       return await this.delivery.deliverGroup(ids, action);
     } finally {
       action.release();
-      this.own?.notify({ delivered: ids });
       for (const item of items)
         if (typeof item.action.word === "string") forgetWord(item.action.word);
     }
