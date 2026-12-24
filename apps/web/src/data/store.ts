@@ -248,10 +248,16 @@ export const defaultPreferences: Preferences = {
   orthography: "latin",
   peers: [{ id: "self", base: "/api/v1", label: "this server" }],
 };
+/** The profile name that the page showed when the reader saved a choice. */
+export interface SavedName {
+  name: string;
+  at: string;
+}
 export interface BlockedEntry {
   identity: string;
   scope: import("../model/types.ts").TrustScope;
   reason?: string;
+  saved_name?: SavedName;
 }
 export interface PrivateTrust {
   issuer: string;
@@ -259,6 +265,7 @@ export interface PrivateTrust {
   scope: import("../model/types.ts").TrustScope;
   value: "heed" | "shun" | "clear";
   weight: import("../lib/format.ts").Rational | null;
+  saved_name?: SavedName;
 }
 export interface Overlay {
   version: 1;

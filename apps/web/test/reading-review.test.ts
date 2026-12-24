@@ -294,53 +294,58 @@ test("word score details open by keyboard and list every supplied incoming ident
     { length: 5 },
     (_, i) => "ed25519:" + String(i + 1).repeat(64),
   );
-  await page.evaluate(async (ids) => {
-    const { scoreDetails } = await import(
-      String("/src/components/judgment.ts")
+  // The browser makes the personal lists, so the text names no server.
+  for (const personal of [false, true]) {
+    await page.evaluate(
+      async ({ ids, personal }) => {
+        const { scoreDetails } = await import(
+          String("/src/components/judgment.ts")
+        );
+        const zero = { numerator: "0", denominator: "1" };
+        const score = {
+          target: "test",
+          support: [zero, zero],
+          opposition: [zero, zero],
+          net: [zero, zero],
+          direct_reviewers: 1,
+          reviewers_complete: true,
+          reviewers: [
+            {
+              identity: ids[0],
+              verdict: "bless",
+              root: null,
+              incoming: ids,
+              incoming_count: 8,
+              incoming_complete: false,
+              multiple_routes: true,
+              weight: [zero, zero],
+            },
+          ],
+        };
+        document.querySelector("main")!.replaceChildren(
+          scoreDetails(
+            {
+              own: { registers: async () => null, subscribe: () => () => {} },
+              session: {},
+              store: { overlay: async () => null },
+            } as any,
+            { id: "test", word: "test", describe: () => "test" },
+            { score, unavailable: false, personal } as any,
+          ),
+        );
+      },
+      { ids, personal },
     );
-    const zero = { numerator: "0", denominator: "1" };
-    const score = {
-      target: "test",
-      support: [zero, zero],
-      opposition: [zero, zero],
-      net: [zero, zero],
-      direct_reviewers: 1,
-      reviewers_complete: true,
-      reviewers: [
-        {
-          identity: ids[0],
-          verdict: "bless",
-          root: null,
-          incoming: ids,
-          incoming_count: 8,
-          incoming_complete: false,
-          multiple_routes: true,
-          weight: [zero, zero],
-        },
-      ],
-    };
-    document
-      .querySelector("main")!
-      .append(
-        scoreDetails(
-          {
-            own: { registers: async () => null, subscribe: () => () => {} },
-            session: {},
-          } as any,
-          { id: "test", word: "test", describe: () => "test" },
-          { score, unavailable: false } as any,
-        ),
-      );
-  }, ids);
-  await page.locator("details.judgment-details summary").click();
-  const table = page.getByRole("region", { name: "Reviewers" });
-  for (const id of ids)
-    await expect(
-      table.locator(`a[href='/identity/${encodeURIComponent(id)}']`).first(),
-    ).toBeVisible();
-  await expect(table).toContainText(
-    "The server lists 5 of 8 incoming identities.",
-  );
+    await page.locator("details.judgment-details summary").click();
+    const table = page.getByRole("region", { name: "Reviewers" });
+    for (const id of ids)
+      await expect(
+        table.locator(`a[href='/identity/${encodeURIComponent(id)}']`).first(),
+      ).toBeVisible();
+    await expect(table).toContainText(
+      "Only 5 of 8 incoming identities are listed.",
+    );
+  }
 });
 
 test("conflicted judgments expose both branches and Clear even when scores are unavailable", async ({
