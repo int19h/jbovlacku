@@ -504,6 +504,25 @@ async function queueProfile(page: Page, peer: Record<string, unknown> = {}) {
   );
 }
 
+test("a page sends nothing before its core can check the answer", async ({
+  page,
+}) => {
+  await page.goto("/outbox");
+  await expect(page.getByText("No unfinished records.")).toBeVisible();
+  const item = await queueProfile(page);
+  const { posts } = deliveryRequests(page);
+  const core = await hold(page, "**/*.wasm");
+  await page.reload();
+  await core.seen;
+  await page.waitForTimeout(1_500);
+  expect(posts).toEqual([]);
+  core.release();
+  await expect
+    .poll(async () => (await readOutbox(page))[0].peers.self.state)
+    .toBe("accepted");
+  expect(posts).toEqual([item.transport]);
+});
+
 test("a second click on Try now during a slow lookup starts no second attempt", async ({
   page,
 }) => {

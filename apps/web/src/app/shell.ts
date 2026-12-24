@@ -172,7 +172,9 @@ export function buildShell(
     marker.setAttribute("aria-label", `${count} not delivered`);
     marker.title = `${count} not delivered`;
   };
-  delivery.subscribe((_news, unfinished) => renderMarker(unfinished));
+  // The first page starts the first read, after the core is ready. A read
+  // before that would start a send whose answer nothing can check.
+  delivery.follow((_news, unfinished) => renderMarker(unfinished));
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
   return {
     main,
