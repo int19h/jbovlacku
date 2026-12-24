@@ -1252,14 +1252,14 @@ test("after a press, the arrows of that target wait for a history read that hold
   });
 });
 
-/** Trusts a person, then holds a public Ignore of them before its commit. */
-async function heldIgnore(page: Page, subject: string) {
+/** Holds a new public choice about a trusted person before its commit. */
+async function heldIgnore(page: Page, subject: string, mode = "Ignore") {
   await openInApp(page, "/about");
   await expect(page).toHaveTitle(/About/);
   await openInApp(page, personPath(subject));
   await expect(page.getByText(/Trusted publicly for/)).toHaveCount(1);
   const read = await hold(page, heads);
-  await publicTrust(page, subject, false, { mode: "Ignore", outcome: null });
+  await publicTrust(page, subject, false, { mode, outcome: null });
   await read.seen;
   await openTrust(page);
   await expect(
@@ -1549,33 +1549,72 @@ for (const how of presses)
   });
 
 for (const how of [...presses, finger])
-  test(`an Undo pressed with ${how} does nothing after its rule changed`, async ({
-    page,
-    browserName,
-  }) => {
-    test.skip(how === finger && browserName !== "chromium");
-    const [first, second] = [trustSubject(), trustSubject()];
-    await createIdentity(page);
-    await publicTrust(page, first);
-    await publicTrust(page, second, false);
-    await openTrust(page);
-    // The other row takes the place of this one when this one leaves.
-    const subject = await topRow(page, first, second);
-    const other = subject === first ? second : first;
-    const read = await heldIgnore(page, subject);
-    const release = await press(page, undo(trustRow(page, subject)), how);
-    read.release();
-    await expect(undo(trustSection(page, "People I ignore"))).toHaveCount(1);
-    await release();
-    await expect(status(page)).toContainText("Signed. Others can build on it.");
-    await page.waitForTimeout(300);
-    expect(await actions(page)).toEqual([
-      ["heed", first],
-      ["heed", second],
-      ["shun", subject],
-    ]);
-    await expect(undo(trustRow(page, other))).toHaveCount(1);
-  });
+  for (const mode of ["Ignore", "Trust"] as const)
+    test(`an Undo pressed with ${how} does nothing after a new ${mode} for its person`, async ({
+      page,
+      browserName,
+    }) => {
+      test.skip(how === finger && browserName !== "chromium");
+      const [first, second] = [trustSubject(), trustSubject()];
+      await createIdentity(page);
+      await publicTrust(page, first);
+      await publicTrust(page, second, false);
+      await openTrust(page);
+      // After Ignore, the other row takes the place of this one. After a
+      // second Trust, the new Undo of this row takes the place of the old one.
+      const subject = await topRow(page, first, second);
+      const other = subject === first ? second : first;
+      const read = await heldIgnore(page, subject, mode);
+      const row = (await trustRow(page, subject).elementHandle())!;
+      const old = (await undo(trustRow(page, subject)).elementHandle())!;
+      const release = await press(page, undo(trustRow(page, subject)), how);
+      read.release();
+      await expect
+        .poll(() => old.evaluate((node) => node.isConnected))
+        .toBe(false);
+      expect(await row.evaluate((node) => node.isConnected)).toBe(true);
+      await release();
+      await expect(status(page)).toContainText(
+        "Signed. Others can build on it.",
+      );
+      await page.waitForTimeout(300);
+      expect(await actions(page)).toEqual([
+        ["heed", first],
+        ["heed", second],
+        [mode === "Trust" ? "heed" : "shun", subject],
+      ]);
+      await expect(undo(trustRow(page, subject))).toHaveCount(1);
+      await expect(undo(trustRow(page, other))).toHaveCount(1);
+    });
+
+for (const how of ["mouse", "Enter"] as const)
+  for (const mode of ["Ignore", "Trust"] as const)
+    test(`the link to a person pressed with ${how} works once after a new ${mode} for that person`, async ({
+      page,
+    }) => {
+      const [first, second] = [trustSubject(), trustSubject()];
+      await createIdentity(page);
+      await publicTrust(page, first);
+      await publicTrust(page, second, false);
+      await openTrust(page);
+      const subject = await topRow(page, first, second);
+      const read = await heldIgnore(page, subject, mode);
+      const link = trustRow(page, subject).locator("a.identity-link");
+      const old = (await undo(trustRow(page, subject)).elementHandle())!;
+      const before = await page.evaluate(() => history.length);
+      let release: () => Promise<unknown> = () => page.keyboard.press("Enter");
+      if (how === "mouse") release = await press(page, link, how);
+      else await link.focus();
+      await answerRead(page, read);
+      await expect(link).toBeFocused();
+      if (how === "Enter")
+        expect(await old.evaluate((node) => node.isConnected)).toBe(false);
+      await release();
+      await expect(page).toHaveURL(
+        (url) => url.pathname === personPath(subject),
+      );
+      expect(await page.evaluate(() => history.length)).toBe(before + 1);
+    });
 
 test("an Undo that stays while another rule in its scope is saved still signs", async ({
   page,

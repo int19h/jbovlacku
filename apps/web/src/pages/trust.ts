@@ -183,7 +183,7 @@ async function ruleLists(
       },
       { class: "btn btn-quiet" },
     );
-    return undo;
+    return actsOn(undo, headIds(drawn));
   };
   for (const row of own?.rows ?? []) {
     if (row.value === "clear") continue;
@@ -197,7 +197,11 @@ async function ruleLists(
     const state = row.conflicted
       ? ` · your devices disagree. Values: ${values.join(", ")}. ${values.includes("shun") ? "Under simple-routes-shun-v1, a conflict that contains shun refuses this issuer route. " : ""}State the value again to resolve it.`
       : "";
-    const node = actsOn(el("div", { class: "row" }), headIds(row));
+    const node = actsOn(el("div", { class: "row" }), [
+      "public",
+      row.person,
+      scopeKey(row.scope),
+    ]);
     node.append(
       el("span", { class: "k", text: row.conflicted ? "conflict" : "public" }),
       el(
@@ -237,7 +241,12 @@ async function ruleLists(
             ? "This rule does not apply in the loaded personal calculation. Its snapshot does not connect the issuer to your key."
             : "No personal calculation is loaded. This rule depends on accepted continuity in the next calculation snapshot."
       : "";
-    const row = actsOn(el("div", { class: "row" }), { rule });
+    const row = actsOn(el("div", { class: "row" }), [
+      "private",
+      rule.issuer,
+      rule.subject,
+      scopeKey(rule.scope),
+    ]);
     row.append(
       el("span", { class: "k", text: invalid ? "invalid" : "private" }),
       el(
@@ -286,6 +295,7 @@ async function ruleLists(
         { class: "btn btn-quiet" },
       ),
     );
+    buttonsActOn(row, rule);
     (invalid || ineffective
       ? inactive
       : rule.value === "heed"
@@ -294,7 +304,11 @@ async function ruleLists(
     ).push(row);
   }
   for (const blocked of overlay?.blocked ?? []) {
-    const row = actsOn(el("div", { class: "row" }), { blocked });
+    const row = actsOn(el("div", { class: "row" }), [
+      "block",
+      blocked.identity,
+      scopeKey(blocked.scope),
+    ]);
     row.append(
       el("span", { class: "k", text: "private" }),
       el(
@@ -337,6 +351,7 @@ async function ruleLists(
         { class: "btn btn-quiet" },
       ),
     );
+    buttonsActOn(row, blocked);
     const invalid = scopeError(blocked.scope);
     if (invalid)
       row.append(
@@ -392,6 +407,14 @@ async function ruleLists(
   return nodes;
 }
 const headIds = (row: TrustRow) => row.heads.map((head) => head.id);
+/**
+ * A private row is about a person and a scope. Its buttons act on everything
+ * that is `saved`.
+ */
+function buttonsActOn(row: Element, saved: unknown) {
+  for (const node of row.querySelectorAll("button"))
+    actsOn(node, [node.textContent, saved]);
+}
 /** The signed view in use, with its roots, settings and history. */
 async function siteView(app: App, context: RenderContext) {
   const { main } = context;

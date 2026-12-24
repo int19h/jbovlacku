@@ -7,8 +7,10 @@
  * its first markup. The key of a button is its first markup too, but only
  * inside an element whose key `actsOn` gives. Any other button is replaced,
  * because equal labels can act on different things. An element that holds
- * controls is kept too, and its content is drawn again. Siblings need
- * different keys.
+ * controls is kept too, and its content is drawn again. A control stays only
+ * if each element around it in the part stays. So the key of a row is only
+ * what the row is about, and a button that acts on more has its own key.
+ * Siblings need different keys.
  *
  * The click of a press that started on a control acts on that control only,
  * for every time between the release and the click. The click of a press that
@@ -18,7 +20,7 @@
 const keys = new WeakMap<Node, string>();
 const controls = "a, button";
 
-/** Names what the controls in `node` act on. */
+/** Names what `node` or the controls in it act on, or what a row is about. */
 export function actsOn<T extends Element>(node: T, meaning: unknown): T {
   keys.set(node, JSON.stringify(meaning));
   stated.add(node);
