@@ -267,10 +267,12 @@ export function headerModel(records: RecordSummary[]): number {
 /**
  * The line under the judgment arrows about the unfinished records among the
  * heads of the judgment. A record that needs only a send is "not delivered
- * yet". Any other state names the Not delivered page.
+ * yet". Any other state names the Not delivered page. A record that every
+ * recipient accepted needs no line, also while its receipt is not saved yet.
  */
 export function judgmentLabel(heads: RecordSummary[]): string {
-  const lines = heads.map(({ row, pairs, unconfirmed, saving }) => {
+  const waiting = heads.filter(({ accepted }) => !accepted);
+  const lines = waiting.map(({ row, pairs, unconfirmed }) => {
     const { value } = JSON.parse(row.transport).envelope.header.action;
     const judgment =
       value === "bless"
@@ -286,7 +288,7 @@ export function judgmentLabel(heads: RecordSummary[]): string {
         ? "refused"
         : has("no address")
           ? "not possible"
-          : unconfirmed || saving
+          : unconfirmed || has("result not saved")
             ? "not confirmed"
             : undefined;
     return state

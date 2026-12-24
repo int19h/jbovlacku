@@ -641,18 +641,16 @@ test("Stop and Resume on the outbox send again after an unsaved refusal", async 
   expect(posts).toEqual([item.transport, item.transport]);
 });
 
-test("a judgment whose outcome save fails still reports a saved record", async ({
+test("a judgment whose outcome save fails still reports a saved record, and no open delivery", async ({
   page,
 }) => {
   await createIdentity(page);
   await openWord(page, "cukta");
-  await abortOutboxWrites(page, "accepted");
+  await abortOutboxWrites(page, "accepted", 1000);
   const { posts } = deliveryRequests(page);
-  await page
-    .locator("article.definition")
-    .first()
-    .getByRole("button", { name: "Endorse" })
-    .click();
+  const entry = page.locator("article.definition").first();
+  const endorse = entry.getByRole("button", { name: "Endorse" });
+  await endorse.click();
   await acceptFirstSignature(page);
   await expect(page.getByRole("status")).toContainText(
     "Your judgment is signed and saved here. Delivery is not finished.",
@@ -661,6 +659,10 @@ test("a judgment whose outcome save fails still reports a saved record", async (
   const rows = await readOutbox(page);
   expect(rows).toHaveLength(1);
   expect(rows[0].transport).toBe(posts[0]);
+  expect(rows[0].peers.self.state).toBe("queued");
+  await expect(entry.locator(".own-judgment")).toHaveText("");
+  await expect(endorse).toHaveAttribute("aria-pressed", "true");
+  await expect(endorse).not.toHaveClass(/pending/);
 });
 
 /**

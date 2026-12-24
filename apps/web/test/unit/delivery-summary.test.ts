@@ -582,7 +582,9 @@ test("the label of a judgment names the state of each current head once", () => 
   // A check of an unknown outcome does not change the label.
   assert.equal(label([SENT]), kept("not confirmed"));
   assert.equal(label([SENT, { work: "lookup" }]), kept("not confirmed"));
-  assert.equal(label([SENT, unsaved(accepted)]), kept("not confirmed"));
+  // The server accepted it, so nothing is open for the reader.
+  assert.equal(label([SENT, unsaved(accepted)]), "");
+  assert.equal(label([{}, unsaved(accepted)], { stopped: true }), "");
   assert.equal(label([{}, unsaved(SENT)]), kept("not confirmed"));
   assert.equal(label([REFUSED]), kept("refused"));
   assert.equal(label([SENT, unsaved(REFUSED)]), kept("refused"));
@@ -595,6 +597,12 @@ test("the label of a judgment names the state of each current head once", () => 
   assert.equal(
     judgmentLabel([judged("bless", { self: [accepted], mirror: [REFUSED] })]),
     kept("refused"),
+  );
+  assert.equal(
+    judgmentLabel([
+      judged("bless", { self: [{}, unsaved(accepted)], mirror: [{}] }),
+    ]),
+    waits,
   );
   const heads = [
     judged("bless", { self: [{}] }),
