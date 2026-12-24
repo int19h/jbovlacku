@@ -1304,7 +1304,7 @@ for (const place of ["the view ID field", "a rule"] as const)
       ).toHaveCount(1);
   });
 
-test("the Trust page shows Undo and Make public while their uploads are open", async ({
+test("the open Trust page shows Undo and Make public before and after their delivery", async ({
   page,
 }) => {
   const [undone, shared] = [trustSubject(), trustSubject()];
@@ -1328,6 +1328,7 @@ test("the Trust page shows Undo and Make public while their uploads are open", a
     clear.release();
   }
   await expect(status(page)).toContainText("Signed a clear.");
+  await expect(trustRow(page, undone)).toHaveCount(0);
   const rule = await hold(page, uploads);
   try {
     await page.getByRole("button", { name: "Make public" }).click();
@@ -1341,6 +1342,12 @@ test("the Trust page shows Undo and Make public while their uploads are open", a
     rule.release();
   }
   await expect(status(page)).toContainText("Signed. Others can build on it.");
+  await expect(undo(trustRow(page, shared))).toHaveCount(1);
+  // A later draw of the private rows keeps the new public rows.
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(trustRow(page, shared)).toHaveCount(1);
+  await expect(undo(trustRow(page, shared))).toHaveCount(1);
+  await expect(trustRow(page, undone)).toHaveCount(0);
 });
 
 test("a claim that ends after the reader opened another page leaves that page open", async ({
