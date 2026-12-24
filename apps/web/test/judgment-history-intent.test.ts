@@ -27,6 +27,7 @@ const details = (entry: ReturnType<typeof block>) =>
 const busy = (route: Route) =>
   route.fulfill({ status: 503, json: { message: "Temporary failure." } });
 const heads = "**/api/v1/identity-heads/**";
+const receipts = "**/api/v1/receipts/*";
 function trustSubject() {
   const { publicKey } = generateKeyPairSync("ed25519");
   const point = publicKey.export({ format: "jwk" }).x!;
@@ -159,6 +160,7 @@ for (const path of ["word", "definition"] as const)
       "aria-pressed",
       "false",
     );
+    const sent = posts(page);
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     await page.route("**/api/v1/events", async (route) => {
@@ -175,15 +177,18 @@ for (const path of ["word", "definition"] as const)
     try {
       await endorse(block(page, cukta1)).click();
       await acceptFirstSignature(page);
-      await expect.poll(() => localActions(page)).toBe(1);
+      // The page leaves during the upload, and no server says what came of it.
+      await expect.poll(() => sent.length).toBe(1);
+      expect(await localActions(page)).toBe(1);
       await page.route(heads, busy);
+      await page.route(receipts, busy);
       await page.goto(open(cukta1));
       await expect(endorse(entry(cukta1))).toHaveAttribute(
         "aria-pressed",
         "true",
       );
-      await expect(entry(cukta1).locator(".own-judgment")).toHaveText(
-        "Your endorsement is not delivered yet.",
+      await expect(ownLabel(entry(cukta1))).toHaveText(
+        labelText("endorsement", "not confirmed"),
       );
       if (path === "definition") await openInApp(page, open(cukta2));
       const other = entry(cukta2);
@@ -191,6 +196,7 @@ for (const path of ["word", "definition"] as const)
       await expect(endorse(other)).not.toHaveAttribute("aria-pressed");
       // The server answers again. The next page in the app asks it.
       await page.unroute(heads, busy);
+      await page.unroute(receipts, busy);
       await openInApp(page, "/about");
       await expect(page).toHaveTitle(/About/);
       await openInApp(page, open(cukta2));
