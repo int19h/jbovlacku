@@ -1830,3 +1830,43 @@ test("a redraw keeps a button only with a stated meaning, and a click without a 
   await page.keyboard.press("Space");
   expect(await clicked()).toEqual(["second", "third", "fifth", "fifth"]);
 });
+
+for (const pointer of ["got no click", "is still down"] as const)
+  test(`Enter on a link works once after a press on another control that ${pointer}`, async ({
+    browser,
+  }) => {
+    const touch = pointer === "got no click";
+    const context = await browser.newContext({ hasTouch: touch });
+    const page = await context.newPage();
+    try {
+      await createIdentity(page);
+      await openWord(page, "cukta");
+      const arrow = endorse(block(page, fixture().definitions.cukta1));
+      await expect(arrow).toHaveAttribute("aria-pressed", "false");
+      await arrow.scrollIntoViewIfNeeded();
+      const point = await center(arrow);
+      if (touch) {
+        // The arrow waits for this read, so the tap on it gets no click.
+        const read = await hold(page, heads, { after: 1 });
+        try {
+          await arrow.click();
+          await acceptFirstSignature(page);
+          await read.seen;
+          await expect(arrow).toBeDisabled();
+          await page.touchscreen.tap(point.x, point.y);
+        } finally {
+          read.release();
+        }
+        await expect(arrow).toHaveAttribute("aria-pressed", "true");
+        await expect(arrow).toBeEnabled();
+      } else {
+        await page.mouse.move(point.x, point.y);
+        await page.mouse.down();
+      }
+      await page.getByRole("link", { name: /^Trust:/ }).focus();
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveTitle(/Trust/);
+    } finally {
+      await context.close();
+    }
+  });

@@ -89,10 +89,14 @@ function watchPresses() {
     drawSoon(0);
   });
   // A tap clicks what is under the finger at its end. That can be another
-  // control than the one that the press started on. A click of the keyboard
-  // has no detail, and a click of a script is not trusted.
+  // control than the one that the press started on. A click that no pointer
+  // made is never compared. A click of a script is not trusted. A click of the
+  // keyboard has an empty pointer type, or no detail in a browser without
+  // that field. Firefox gives a detail to Enter on a link.
   on("click", (event) => {
-    if (!press || !event.detail || !event.isTrusted) return;
+    const { pointerType } = event as Partial<PointerEvent>;
+    if (!press || !event.isTrusted || !event.detail || pointerType === "")
+      return;
     const { control, down, drawn } = press;
     if (!down) {
       press = null;
