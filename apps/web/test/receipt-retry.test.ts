@@ -993,16 +993,23 @@ test("the label of the endorsement that a publication sends follows its delivery
   // The definition is on the server. Its endorsement is not.
   await expect(page).toHaveURL(/\/word\/brodu/);
   const url = page.url();
-  const entry = page.locator("article.definition").first();
-  const label = entry.locator(".own-judgment");
-  const endorse = entry.getByRole("button", { name: "Endorse", exact: true });
+  // Other tests publish this word too. The arrow is pressed on one definition.
+  const endorse = page.getByRole("button", {
+    name: "Endorse",
+    exact: true,
+    pressed: true,
+  });
+  const label = page
+    .locator("article.definition")
+    .filter({ has: endorse })
+    .locator(".own-judgment");
   await expect(label).toHaveText(
     "Delivery of your endorsement is not confirmed. See Not delivered.",
   );
-  await expect(endorse).toHaveAttribute("aria-pressed", "true");
+  await expect(endorse).toHaveCount(1);
   await page.clock.fastForward(16_000);
   await expect(label).toHaveText("");
-  await expect(endorse).toHaveAttribute("aria-pressed", "true");
+  await expect(endorse).toHaveCount(1);
   expect(posts).toHaveLength(3);
   expect(posts[2]).toBe(posts[1]);
   expect(page.url()).toBe(url);

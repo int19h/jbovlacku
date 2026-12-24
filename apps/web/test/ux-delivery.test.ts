@@ -1078,12 +1078,7 @@ test("rediscovery shows the author a notice for an owned key that is not selecte
         subscribe: () => () => {},
       },
       {
-        subscribe: (
-          listener: (news: unknown, unfinished: unknown[]) => void,
-        ) => {
-          listener({ kind: "all", items: [] }, []);
-          return () => {};
-        },
+        follow: () => () => {},
       },
     );
     await store.restoreServerOwn(retired.backup.identity, [record.envelope]);
