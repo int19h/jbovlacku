@@ -541,6 +541,10 @@ test("the personal score details show saved names and ask for none of the trusti
   const link = (scope: Locator, key: string) =>
     scope.locator(`a[href="${personPath(key)}"]`);
   const first = await table(f.definitions.cukta1);
+  // The lists hold the reader's private trust, so the text calls none public.
+  await expect(block(f.definitions.cukta1)).toContainText(
+    "The “trusted by” lists come from the trust rules that this calculation uses.",
+  );
   const third = await table(f.definitions.cukta3);
   await expect(link(cell(first, curator, 1), rootA)).toHaveCount(1);
   await expect(link(cell(third, author, 1), both)).toHaveCount(1);
@@ -863,13 +867,7 @@ test("the preview gives no rule of a view that another tab replaced", async ({
   await second.getByLabel("Signed view event ID").fill(f.views.shun);
   await button(second.locator("main"), "Use this view").click();
   await expect(chosen).toBeVisible();
-  await expect
-    .poll(() =>
-      page.evaluate(async () =>
-        (await import(String("/src/data/api.ts"))).getPreferredView(),
-      ),
-    )
-    .toBe(f.views.shun);
+  await expect.poll(() => chosenView(page)).toBe(f.views.shun);
   const old = await previewOf(page, key, sent);
   expect(old).toContain(
     `its route rule is unavailable: You chose another signed view after this page opened. ${again}`,
@@ -882,17 +880,95 @@ test("the preview gives no rule of a view that another tab replaced", async ({
   // Back to the server's view, in the other tab.
   await button(second.locator("main"), "Back to the server's view").click();
   await expect(chosen).toHaveCount(0);
-  await expect
-    .poll(() =>
-      page.evaluate(async () =>
-        (await import(String("/src/data/api.ts"))).getPreferredView(),
-      ),
-    )
-    .toBeNull();
+  await expect.poll(() => chosenView(page)).toBeNull();
   const back = await previewOf(page, key, sent);
   expect(back).toContain(again);
   expect(back).not.toContain("simple-routes");
 });
+
+/** The signed view that this tab knows as the choice of the reader. */
+const chosenView = (page: Page): Promise<string | null> =>
+  page.evaluate(async () =>
+    (await import(String("/src/data/api.ts"))).getPreferredView(),
+  );
+const shunRule =
+  "In the calculation profile of the signed view in use, simple-routes-shun-v1:";
+for (const slow of ["the manifest is", "the manifest and the view record are"])
+  test(`the preview gives the rule of the view in use when the choice changes while ${slow} slow`, async ({
+    page,
+    context,
+  }) => {
+    const f = fixture();
+    const key = newKey();
+    // A reader with a key reads their history before the rows appear.
+    await page.goto("/");
+    await setOverlay(page, { blocked: [{ identity: key, scope: all }] });
+    const second = await context.newPage();
+    await openTrust(second);
+    const choose = async (view: string | null) => {
+      if (view) {
+        await second.getByLabel("Signed view event ID").fill(view);
+        await button(second.locator("main"), "Use this view").click();
+      } else
+        await button(
+          second.locator("main"),
+          "Back to the server's view",
+        ).click();
+      await expect.poll(() => chosenView(page)).toBe(view);
+    };
+    const hold = async (pattern: string) => {
+      let release = () => {};
+      let waits = false;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route(pattern, async (route) => {
+        waits = true;
+        await held;
+        await route.continue();
+      });
+      return {
+        release,
+        reached: () => expect.poll(() => waits).toBe(true),
+      };
+    };
+    const manifest = await hold("**/api/v1/manifest*");
+    const record = slow.includes("record")
+      ? await hold(`**/api/v1/events/${encodeURIComponent(f.views.shun)}*`)
+      : null;
+    const sent = requests(page);
+    await page.goto("/trust");
+    await expect(rows(page, key)).toHaveCount(1);
+    await manifest.reached();
+    expect(await chosenView(page)).toBeNull();
+    // The load reads the choice after the manifest, so it loads this view.
+    await choose(f.views.shun);
+    manifest.release();
+    const loaded = page.getByText("Settings and history", { exact: true });
+    if (record) {
+      await record.reached();
+      await choose(null);
+      record.release();
+      await expect(loaded).toBeVisible();
+    } else {
+      await expect(loaded).toBeVisible();
+      expect(await previewOf(page, key, sent)).toContain(shunRule);
+      await choose(null);
+    }
+    const old = await previewOf(page, key, sent);
+    expect(old).toContain(again);
+    expect(old).not.toContain("simple-routes");
+    // The page has this view again, so it can give the rule.
+    await choose(f.views.shun);
+    expect(await previewOf(page, key, sent)).toContain(shunRule);
+    await choose(null);
+    await openAgain(page);
+    expect(await previewOf(page, key, sent)).toContain(boundsRule);
+    // The server's view is the view in use, by its event ID and without it.
+    await choose(f.view);
+    expect(await previewOf(page, key, sent)).toContain(boundsRule);
+    await openAgain(page);
+    await choose(null);
+    expect(await previewOf(page, key, sent)).toContain(boundsRule);
+  });
 
 for (const cause of ["a failed request", "no connection"])
   test(`the preview after ${cause} says how to read the rule`, async ({

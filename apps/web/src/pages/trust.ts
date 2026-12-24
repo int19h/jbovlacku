@@ -92,18 +92,18 @@ export async function trustPage(
   // row exists.
   let read = app.own.trust({ ask: true });
   let view: ReturnType<typeof loadSiteView> | undefined;
-  const chosen = getPreferredView();
   const loadView = () => (view ??= loadSiteView(context.signal));
   /** The loaded view, or why the page does not have the view in use. */
   const viewInUse = async (): ReturnType<typeof loadSiteView> => {
-    const view = await loadView().catch((error) => ({
-      id: "",
-      body: null,
-      error: describe(error),
-    }));
-    const now = getPreferredView();
-    // Another tab can choose another view while this page is open.
-    const changed = now !== chosen && now !== view.id;
+    const view: Awaited<ReturnType<typeof loadSiteView>> =
+      await loadView().catch((error) => ({
+        id: "",
+        body: null,
+        error: describe(error),
+      }));
+    // Another tab can choose another view at any time, also during the load.
+    const changed =
+      view.id && (getPreferredView() ?? view.selected) !== view.id;
     if (view.body && !changed) return view;
     const failure = view.error ?? "The site view body is unavailable.";
     return {
