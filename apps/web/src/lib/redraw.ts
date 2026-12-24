@@ -4,13 +4,14 @@
  * focus, and a press that already started works once.
  *
  * Two controls do the same when they have the same key. The key of a link is
- * its first markup. The key of a button is its first markup too, but only
- * inside an element whose key `actsOn` gives. Any other button is replaced,
- * because equal labels can act on different things. An element that holds
- * controls is kept too, and its content is drawn again. A control stays only
- * if each element around it in the part stays. So the key of a row is only
- * what the row is about, and a button that acts on more has its own key.
- * Siblings need different keys.
+ * its first markup. If `actsOn` gives the key of a link, its content is not a
+ * part of the key, and a kept link shows the new content. The key of a button
+ * is its first markup too, but only inside an element whose key `actsOn`
+ * gives. Any other button is replaced, because equal labels can act on
+ * different things. An element that holds controls is kept too, and its
+ * content is drawn again. A control stays only if each element around it in
+ * the part stays. So the key of a row is only what the row is about, and a
+ * button that acts on more has its own key. Siblings need different keys.
  *
  * The click of a press that started on a control acts on that control only,
  * for every time between the release and the click. The click of a press that
@@ -168,7 +169,8 @@ function merge(parent: Element, nodes: Node[]) {
     const kept = key === undefined ? undefined : old.get(key);
     if (!kept) return node as ChildNode;
     old.delete(key!);
-    if (!kept.matches(controls)) merge(kept, [...node.childNodes]);
+    if (!kept.matches(controls) || (kept.matches("a") && stated.has(kept)))
+      merge(kept, [...node.childNodes]);
     return kept;
   });
   const stay = new Set<Node>(next);
