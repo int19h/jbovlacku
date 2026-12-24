@@ -7,6 +7,7 @@ import { utf8, verifyEnvelope } from "../../../../packages/core/src/browser.ts";
 import {
   getEnvelope,
   getManifest,
+  getIdentity,
   RequestError,
   identityHeads,
   selfPeer,
@@ -14,8 +15,11 @@ import {
   type IdentityHeadsPage,
 } from "./api.ts";
 import type { LocalStore, OutboxItem } from "./store.ts";
+import type { GroupItem } from "../app/actions.ts";
+import type { TrustView } from "../app/context.ts";
 import {
   eventId,
+  identityId,
   type Envelope,
   type JudgmentValue,
   type Transport,
@@ -24,9 +28,10 @@ import {
 } from "../model/types.ts";
 
 /**
- * The largest own history this client handles. The limit covers the verified
- * events of one identity. It is a capacity limit of this browser client, and
- * the message below states it. A larger history needs a client without it.
+ * The largest own history this client handles, in events of one key that the
+ * read reaches. Each earlier key of a handover has the same limit of its own.
+ * It is a capacity limit of this browser client, and the message below states
+ * it. A larger history needs a client without it.
  */
 export const WORK_LIMIT = 4096;
 const workLimit = () =>
@@ -43,6 +48,9 @@ export interface OwnHistory {
   storedHeads: string[];
   /** Every authenticated own envelope by ID. */
   events: Map<string, Envelope>;
+  /** Accepted cross-key links for register ancestry only. */
+  inherited?: ReadonlyMap<string, string>;
+  invalidActions?: ReadonlySet<string>;
   /** True when every reachable predecessor was loaded. */
   complete: boolean;
 }
@@ -60,11 +68,16 @@ export async function loadOwnHistory(
   identity: string,
   options: {
     offline?: boolean;
+    registers?: boolean;
     accepted?: boolean;
     signal?: AbortSignal;
     peer?: Peer;
   } = {},
 ): Promise<OwnHistory> {
+  if (options.registers && (options.peer || options.accepted))
+    throw new Error(
+      "Register history needs the home server’s completed snapshot.",
+    );
   const peer = options.peer ?? selfPeer;
   const historyTimeout = AbortSignal.timeout(120000);
   const signal = options.signal
@@ -89,14 +102,15 @@ export async function loadOwnHistory(
   const localHeads = new Set(remembered);
   const local = new Map<string, Envelope>();
   for (const item of await timed(store.list<OutboxItem>("outbox")))
-    if (item.identity === identity)
+    if (options.registers || item.identity === identity)
       local.set(item.id, (JSON.parse(item.transport) as Transport).envelope);
   // Branches fetched and verified from other peers during a handover. They
   // are known history, so traversal starts from them as well as from the heads.
   for (const envelope of await timed(store.list<Envelope>("ownhistory")))
-    if (envelope?.header?.issuer === identity && !local.has(envelope.id)) {
-      local.set(envelope.id, envelope);
-      localHeads.add(envelope.id);
+    if (envelope?.header && !local.has(envelope.id)) {
+      if (options.registers || envelope.header.issuer === identity)
+        local.set(envelope.id, envelope);
+      if (envelope.header.issuer === identity) localHeads.add(envelope.id);
     }
   // Attempts share the deadline and work budget. Failed captures never enter local storage.
   let work = 0;
@@ -108,20 +122,28 @@ export async function loadOwnHistory(
       const completed =
         options.offline || options.accepted
           ? null
-          : (await getManifest({ signal, peer })).snapshot;
+          : await getManifest({ signal, peer });
       const firstPage = options.offline
         ? null
-        : await identityHeads(identity, completed, null, { signal, peer });
+        : await identityHeads(identity, completed?.snapshot ?? null, null, {
+            signal,
+            peer,
+          });
       const snapshot = firstPage?.snapshot ?? null;
       const verified = new Map<string, Envelope>();
+      const invalidActions = new Set<string>();
       /** Envelopes fetched from the server in this load. They are kept locally afterwards. */
       const fetched: Envelope[] = [];
       let complete = true;
-      const read = async (id: string): Promise<Envelope | null> => {
+      const read = async (
+        id: string,
+        issuer: string | null = identity,
+      ): Promise<Envelope | null> => {
         check();
         const cached = verified.get(id);
-        if (cached) return cached;
-        if (++work > WORK_LIMIT) throw workLimit();
+        if (cached && (!issuer || cached.header.issuer === issuer))
+          return cached;
+        if (issuer === identity && ++work > WORK_LIMIT) throw workLimit();
         let envelope = local.get(id) ?? null;
         const fromServer = !envelope && Boolean(snapshot);
         if (!envelope && snapshot)
@@ -130,11 +152,12 @@ export async function loadOwnHistory(
           complete = false;
           return null;
         }
-        verifyEnvelope(utf8(JSON.stringify(envelope)));
-        if (envelope.id !== id || envelope.header.issuer !== identity)
+        const action = verifyEnvelope(utf8(JSON.stringify(envelope)));
+        if (!action.action_valid) invalidActions.add(id);
+        if (envelope.id !== id || (issuer && envelope.header.issuer !== issuer))
           throw new Error("Own history did not match the signing identity.");
         verified.set(id, envelope);
-        if (fromServer) fetched.push(envelope);
+        if (fromServer && issuer === identity) fetched.push(envelope);
         return envelope;
       };
       if (snapshot) {
@@ -214,6 +237,127 @@ export async function loadOwnHistory(
         throw new Error(
           "Own history has more than 64 branches, which is the format limit for one record. Signing with this key is unavailable here. Export the outbox from Not delivered to keep your signed records.",
         );
+      const inherited = new Map<string, string>();
+      if (options.registers) {
+        const key = `own-continuity:${identity}`;
+        const saved = await timed(store.get<[string, string][]>("meta", key));
+        const links = new Map(saved);
+        const roots = [...verified.values()].filter(
+          (event) => !event.header.previous.length,
+        );
+        let root = roots.length === 1 ? roots[0] : undefined;
+        const issuers = new Set([identity]);
+        /**
+         * Keeps a record of an earlier key at once, so a read that ends early
+         * does not fetch it again. A saved record proves no link.
+         */
+        const keep = async (envelope: Envelope) => {
+          if (snapshot && !local.has(envelope.id))
+            await timed(store.rememberOwn(envelope.header.issuer, [envelope]));
+        };
+        while (root?.header.action.kind === "identity.accept") {
+          const transferId = root.header.action.transfer;
+          if (!eventId(transferId) || invalidActions.has(root.id)) break;
+          if (!snapshot && links.get(root.id) !== transferId) {
+            complete = false;
+            break;
+          }
+          let transfer: Envelope | null;
+          try {
+            transfer = await read(transferId, null);
+          } catch (error) {
+            if (!(error instanceof RequestError && error.status === 404))
+              throw error;
+            complete = false;
+            break;
+          }
+          if (!transfer) break;
+          const retired = transfer.header.issuer;
+          if (
+            invalidActions.has(transferId) ||
+            transfer.header.action.kind !== "identity.transfer" ||
+            transfer.header.action.successor !== root.header.issuer ||
+            issuers.has(retired)
+          ) {
+            verified.delete(transferId);
+            break;
+          }
+          if (snapshot) {
+            // A saved root can precede its appearance in the snapshot.
+            if (local.has(root.id))
+              try {
+                await getEnvelope(root.id, snapshot, { signal, peer });
+              } catch (error) {
+                if (!(error instanceof RequestError && error.status === 404))
+                  throw error;
+                verified.delete(transferId);
+                complete = false;
+                break;
+              }
+            // The signed pair supplies the link. The evaluated answer tells
+            // us if the server still recognizes continuity at this snapshot.
+            const status = await getIdentity(retired, {
+              snapshot,
+              view: completed?.view,
+              signal,
+              peer,
+            });
+            if (
+              !(status.successor === null || identityId(status.successor)) ||
+              typeof status.suspended !== "boolean"
+            )
+              throw new Error("The server returned invalid continuity state.");
+            if (status.successor !== root.header.issuer) {
+              verified.delete(transferId);
+              break;
+            }
+            if (status.suspended) {
+              verified.delete(transferId);
+              complete = false;
+              break;
+            }
+          }
+          issuers.add(retired);
+          await keep(transfer);
+          const seen = new Set([transferId]);
+          const todo = [...transfer.header.previous];
+          const branchRoots: Envelope[] = [];
+          let oversized = false;
+          while (todo.length) {
+            const id = todo.pop()!;
+            if (seen.has(id)) continue;
+            // The transfer does not count, so a key can always hand over.
+            oversized = seen.size > WORK_LIMIT;
+            if (oversized) break;
+            seen.add(id);
+            const event = await read(id, retired);
+            if (!event) continue;
+            await keep(event);
+            if (!event.header.previous.length) branchRoots.push(event);
+            for (const parent of event.header.previous) todo.push(parent);
+          }
+          if (oversized) {
+            for (const id of seen) verified.delete(id);
+            complete = false;
+            break;
+          }
+          inherited.set(root.id, transferId);
+          root = branchRoots.length === 1 ? branchRoots[0] : undefined;
+        }
+        if (
+          snapshot &&
+          complete &&
+          (inherited.size ||
+            roots.some(
+              (event) => event.header.action.kind === "identity.accept",
+            ))
+        ) {
+          // Keep only proved transfer links for later offline reads.
+          const proved = [...inherited];
+          if (JSON.stringify(saved) !== JSON.stringify(proved))
+            await timed(store.put("meta", key, proved));
+        }
+      }
       // Every ancestor was walked, so the fetched records are authenticated
       // history. Restore server evidence and any matching discard markers together.
       // A failed restore leaves those markers in place, so saving a descendant still fails safely.
@@ -233,10 +377,12 @@ export async function loadOwnHistory(
         storedHeads = committedHeads;
       }
       // Older browser caches can contain lifecycle evidence without its signing restriction.
-      const lifecycle = [...verified.values()].filter((envelope) =>
-        ["identity.transfer", "identity.compromise"].includes(
-          envelope.header.action.kind,
-        ),
+      const lifecycle = [...verified.values()].filter(
+        (envelope) =>
+          envelope.header.issuer === identity &&
+          ["identity.transfer", "identity.compromise"].includes(
+            envelope.header.action.kind,
+          ),
       );
       if (lifecycle.length) await timed(store.rememberOwn(identity, lifecycle));
       return {
@@ -245,6 +391,8 @@ export async function loadOwnHistory(
         frontier,
         storedHeads,
         events: verified,
+        inherited,
+        invalidActions,
         complete,
       };
     } catch (error) {
@@ -274,117 +422,199 @@ export const unknownRegister = { known: false } as const;
 export function scopeKey(scope: TrustScope) {
   return `${scope.kind}|${scope.word}|${scope.language}`;
 }
+/** Confirms that the register still names the events shown to the reader. */
+export function matchesRegister(
+  state: RegisterState<unknown> | undefined,
+  events: readonly string[],
+): boolean {
+  return (
+    state?.known === true &&
+    state.events.length === events.length &&
+    state.events.every((id, index) => id === events[index])
+  );
+}
 export interface OwnRegisters {
+  /** True when a complete online read confirms that an absent judgment is absent. */
   complete: boolean;
   judgments: Map<string, RegisterState<JudgmentValue>>;
-  trust: Map<string, RegisterState<TrustValue>>;
-  profile: RegisterState<string>;
-  /** Event IDs of this identity's publications. */
-  publications: string[];
+}
+/** The valid own records of one kind, grouped by register. */
+function groupRecords(
+  history: OwnHistory,
+  kind: string,
+  register: (action: Envelope["header"]["action"]) => string,
+): Map<string, Envelope[]> {
+  const groups = new Map<string, Envelope[]>();
+  for (const envelope of history.events.values()) {
+    const { action } = envelope.header;
+    if (action.kind !== kind || history.invalidActions?.has(envelope.id))
+      continue;
+    const key = register(action);
+    const group = groups.get(key);
+    if (group) group.push(envelope);
+    else groups.set(key, [envelope]);
+  }
+  return groups;
 }
 /**
- * Resolves this identity's own registers. For each register, the maximal
- * events without a causally later event for the same register are retained.
+ * The records of a register that no other record of it follows, sorted by ID.
+ * One walk over the ancestors of every record finds them.
  */
-export function deriveRegisters(history: OwnHistory): OwnRegisters {
-  const events = history.events;
-  const groups = new Map<
-    string,
-    { kind: "judgment" | "trust" | "profile"; key: string; ids: string[] }
-  >();
-  const publications: string[] = [];
-  for (const envelope of events.values()) {
-    const action = envelope.header.action;
-    let key: string | null = null;
-    let kind: "judgment" | "trust" | "profile" | null = null;
-    if (action.kind === "judgment.set") {
-      key = String(action.target);
-      kind = "judgment";
-    } else if (action.kind === "trust.set") {
-      key = `${String(action.subject)}|${scopeKey(action.scope as TrustScope)}`;
-      kind = "trust";
-    } else if (action.kind === "identity.profile") {
-      key = "profile";
-      kind = "profile";
-    } else if (
-      action.kind === "definition.publish" ||
-      action.kind === "rafsi.publish"
-    ) {
-      publications.push(envelope.id);
-    }
-    if (!key || !kind) continue;
-    const groupKey = `${kind}|${key}`;
-    const group = groups.get(groupKey) ?? { kind, key, ids: [] };
-    group.ids.push(envelope.id);
-    groups.set(groupKey, group);
+function registerHeads(history: OwnHistory, records: Envelope[]): Envelope[] {
+  if (records.length < 2) return records;
+  const parents = (id: string) => {
+    const previous = history.events.get(id)?.header.previous ?? [];
+    const transfer = history.inherited?.get(id);
+    return transfer ? [...previous, transfer] : previous;
+  };
+  const reached = new Set<string>();
+  const stack = records.flatMap((record) => parents(record.id));
+  while (stack.length) {
+    const next = stack.pop()!;
+    if (reached.has(next)) continue;
+    reached.add(next);
+    for (const previous of parents(next)) stack.push(previous);
   }
-  /**
-   * The group members that no other member follows. One walk over the
-   * ancestors of every member finds them. A member reached by that walk has
-   * a causally later member, so it is not maximal.
-   */
-  const maximalOf = (ids: string[]): string[] => {
-    if (ids.length < 2) return ids;
-    const members = new Set(ids);
-    const reached = new Set<string>();
-    const stack = ids.flatMap((id) => events.get(id)?.header.previous ?? []);
-    while (stack.length) {
-      const next = stack.pop()!;
-      if (reached.has(next)) continue;
-      reached.add(next);
-      for (const previous of events.get(next)?.header.previous ?? [])
-        stack.push(previous);
-    }
-    return ids.filter((id) => members.has(id) && !reached.has(id));
-  };
-  const resolve = <V>(
-    ids: string[],
-    value: (envelope: Envelope) => V,
-  ): RegisterState<V> => {
-    const maximal = maximalOf(ids);
-    const values = new Set(
-      maximal.map((id) => JSON.stringify(value(events.get(id)!))),
+  return records
+    .filter((record) => !reached.has(record.id))
+    .sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+/** Resolves this identity's own judgments, or the judgment of one target. */
+export function deriveRegisters(
+  history: OwnHistory,
+  only?: string,
+): OwnRegisters {
+  const judgments: OwnRegisters["judgments"] = new Map();
+  const groups = groupRecords(history, "judgment.set", (action) =>
+    String(action.target),
+  );
+  for (const [target, records] of groups) {
+    if (only !== undefined && target !== only) continue;
+    const heads = registerHeads(history, records);
+    const events = heads.map((head) => head.id);
+    const [value, ...others] = new Set(
+      heads.map((head) => head.header.action.value as JudgmentValue),
     );
-    if (values.size === 1)
-      return {
-        known: true,
-        value: JSON.parse([...values][0]) as V,
-        conflicted: false,
-        events: maximal.sort(),
-      };
-    return {
-      known: true,
-      value: null,
-      conflicted: true,
-      events: maximal.sort(),
-    };
-  };
-  const judgments = new Map<string, RegisterState<JudgmentValue>>();
-  const trust = new Map<string, RegisterState<TrustValue>>();
-  let profile: RegisterState<string> = {
-    known: true,
-    value: null,
-    conflicted: false,
-    events: [],
-  };
-  for (const group of groups.values()) {
-    if (group.kind === "judgment")
-      judgments.set(
-        group.key,
-        resolve(group.ids, (e) => e.header.action.value as JudgmentValue),
-      );
-    else if (group.kind === "trust")
-      trust.set(
-        group.key,
-        resolve(group.ids, (e) => e.header.action.value as TrustValue),
-      );
-    else profile = resolve(group.ids, (e) => e.id);
+    judgments.set(
+      target,
+      others.length
+        ? { known: true, value: null, conflicted: true, events }
+        : { known: true, value, conflicted: false, events },
+    );
   }
   return {
-    complete: history.complete,
+    complete: history.complete && history.snapshot !== null,
     judgments,
-    trust,
-    profile,
-    publications: publications.sort(),
   };
+}
+export interface TrustHead {
+  id: string;
+  /** The key that the reader signed. */
+  subject: string;
+  value: TrustValue;
+}
+/** The public trust register of one person and one exact scope. */
+export interface TrustRow {
+  /** The actor when it is known, or the subject key. */
+  person: string;
+  scope: TrustScope;
+  /** Sorted by ID. */
+  heads: TrustHead[];
+  /** Null for a conflict. */
+  value: TrustValue | null;
+  conflicted: boolean;
+}
+/** The person that a trust rule names. A subject without an actor is its own person. */
+const trustPerson = (
+  action: Envelope["header"]["action"],
+  actors: ReadonlyMap<string, string>,
+) => actors.get(String(action.subject)) ?? String(action.subject);
+/** Groups the own trust rules by person. */
+export function trustRows(
+  history: OwnHistory,
+  actors: ReadonlyMap<string, string>,
+): TrustRow[] {
+  const groups = groupRecords(
+    history,
+    "trust.set",
+    (action) =>
+      `${trustPerson(action, actors)}|${scopeKey(action.scope as TrustScope)}`,
+  );
+  return [...groups.values()].map((records) => {
+    const { action } = records[0].header;
+    const heads = registerHeads(history, records).map(({ id, header }) => ({
+      id,
+      subject: String(header.action.subject),
+      value: header.action.value as TrustValue,
+    }));
+    const conflicted = heads.some((head) => head.value !== heads[0].value);
+    return {
+      person: trustPerson(action, actors),
+      scope: action.scope as TrustScope,
+      heads,
+      value: conflicted ? null : heads[0].value,
+      conflicted,
+    };
+  });
+}
+/** The subject keys with a valid own trust rule in each scope, by scope key. */
+export function trustSubjects(history: OwnHistory): Map<string, Set<string>> {
+  const groups = groupRecords(history, "trust.set", (action) =>
+    scopeKey(action.scope as TrustScope),
+  );
+  return new Map(
+    [...groups].map(([scope, records]) => [
+      scope,
+      new Set(records.map(({ header }) => String(header.action.subject))),
+    ]),
+  );
+}
+/**
+ * Confirms that a history still has the trust row that a page drew. A rule
+ * for a subject that the page did not know can belong to the same person.
+ */
+export function trustRowCurrent(
+  history: OwnHistory,
+  drawn: TrustRow,
+  { actors, subjects }: Pick<TrustView, "actors" | "subjects">,
+): boolean {
+  if (!history.complete) return false;
+  const scope = scopeKey(drawn.scope);
+  const records =
+    groupRecords(history, "trust.set", (action) =>
+      scopeKey(action.scope as TrustScope),
+    ).get(scope) ?? [];
+  const known = subjects.get(scope);
+  if (records.some(({ header }) => !known?.has(String(header.action.subject))))
+    return false;
+  const heads = registerHeads(
+    history,
+    records.filter(
+      ({ header }) => trustPerson(header.action, actors) === drawn.person,
+    ),
+  );
+  return (
+    heads.map((head) => head.id).join() ===
+    drawn.heads.map((head) => head.id).join()
+  );
+}
+/** The literal clears that undo a drawn row. One check covers the group. */
+export function undoTrust(
+  row: TrustRow,
+  view: Pick<TrustView, "actors" | "subjects">,
+): GroupItem[] {
+  return [...new Set(row.heads.map((head) => head.subject))].map(
+    (subject, index) => ({
+      action: { kind: "trust.set", subject, scope: row.scope, value: "clear" },
+      body: null,
+      checkHistory: index
+        ? undefined
+        : (history) => {
+            if (!trustRowCurrent(history, row, view))
+              throw new Error(
+                "Your public trust changed or is unknown here. Nothing was signed.",
+              );
+          },
+    }),
+  );
 }

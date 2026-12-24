@@ -469,8 +469,23 @@ The word page uses the format's definition layers and attributed score calculati
 In the personal view, the word page shows its definitions before the local calculation finishes. When the calculation finishes, the page updates the existing definitions in place. It never rebuilds a definition, a judgment control, or a disclosure.
 The page applies the score order by itself only while the reader has not focused, selected, pressed, typed, or scrolled into the definitions since the page was shown. A reorder moves the existing nodes and never removes the focused one from the page.
 After reader input, the order stays, and the page offers “Show in score order”. While it is offered, every sentence on the page that describes the order of definitions describes the order on screen. That button applies the order and moves focus to the first definition. The definition shows a visible focus ring after a pointer or keyboard activation, until focus leaves it.
-While a judgment for a target is being signed or delivered, every control that can sign a judgment for that target stays disabled. This includes Endorse and Oppose, and the actions in Score details.
-After any judgment action for a target succeeds, every action in Score details for that target stays disabled, in each open disclosure and in each one opened later, until the page has read the new judgment from the signer's history. Only that read can offer another action.
+While a judgment for a target is being signed or delivered, Endorse, Oppose and the actions in Score details for that target stay disabled.
+After the record is saved, Endorse and Oppose stay disabled, and Score details offers no action, until they show the judgment from a history read that holds the record.
+A claim or a publication signs the literal blessing that its preview names. It does not wait for another delivery.
+The arrow and unlock prompt show the action that a press approves. The signer compares that action with the authenticated history that supplies its parents.
+If the history changes what the press means, the app shows the current judgment and says that it signed nothing.
+Each page takes the reader's own judgments and public trust choices from one authenticated read of the reader's history.
+When the home server cannot be read, the page reads the history saved in this browser. That history holds every record that this browser signed or fetched, in every tab and after a reload.
+A target with no record in the saved history then shows as unknown, not as absent. The next page that the reader opens asks the server again.
+A read that does not reach the whole history shows the choices that it holds and marks the others as unknown. The Trust page says that choices can be missing. Such a read lasts for one page.
+When the browser saves a signed record, every part of an open page that shows the reader's own choices reads again, for every action that signs. These parts are the arrows, Score details, the Trust page lists and the choices line of an identity page. A discarded record no longer shows.
+When such a part is drawn again, a button or a link whose action did not change stays on the page. This is also true when its row changes or moves to another list. The reader keeps the focus, and a press that already started on it works once.
+If the action changed, the press does nothing. A press never acts on another record that moved under the pointer.
+A pending judgment shows its choice and its unfinished delivery. The end of a delivery changes only the delivery label of that record. Only a history read changes the judgment that a page shows. A saved clear removes the obsolete Clear action.
+If the history for signing is incomplete, the app refuses the judgment. The app can sign from the history saved in this browser. An arrow for a target with no judgment in that history then signs the value of the arrow. The page shows that judgment as unknown before the press.
+A judgment never needs information about trusted people.
+An open Score details disclosure starts to follow history changes before its first read finishes.
+Score details uses the same known judgment as the arrows. Before signing a Clear or conflict choice, the signer checks that the approved register heads still match.
 When scores arrive while focus is in the note about unavailable personal scores, the note stays until focus leaves it. Its text changes at once to “Personal scores for this snapshot are shown.” When the page then displays no score, for example because no definition loaded, the text is “The personal calculation for this snapshot finished.”
 Typo suggestions and rafsi decomposition are labeled suggestions, not silent spelling corrections.
 
@@ -1487,7 +1502,16 @@ An exact nonzero score never rounds to zero. Use sufficient precision, scientifi
 Exact details retain the underlying values. A bounded score shows an honest range or “Order unresolved.”
 An unavailable score reads “Unavailable,” never an invented zero.
 
-Selecting an unpressed arrow sets that judgment. Selecting the pressed arrow clears it.
+Selecting the arrow that shows your current judgment requests a clear. Selecting the other arrow requests the judgment that it names.
+Own judgment and public trust history follow an accepted handover. A retired key contributes only the events that precede its transfer.
+The home server supplies the continuity decision for the same snapshot. The browser verifies the signed transfer, acceptance and ancestors that it reads.
+Offline, the browser can use saved continuity evidence and saved records. An incomplete signing history cannot authorize a judgment.
+Only records from the current signing key can be parents in the new record header.
+A public trust rule keeps the subject key that the reader signed. The Trust page shows that key, and Undo signs a clear for that key.
+If the home server reports one actor for two keys, rules for those keys in the same scope are one rule. The browser asks once for each trusted key, on the Trust page. It saves the answer and uses it without a connection. Without an answer it treats the keys as two people.
+An identity page shows the reader's public choices about that person under each of the person's keys.
+If the rule changed after the page drew it, Undo signs nothing. The same holds for a scope with a rule for a key that the page did not show.
+Missing information about one person never blocks an action about another person, another scope, or a judgment.
 The controls expose accessible names and `aria-pressed` for an unambiguous known judgment.
 A known clear or absent judgment leaves both arrows unpressed. Unknown evidence is not a known absence.
 Conflicted judgments show conflict without arbitrarily pressing either arrow.

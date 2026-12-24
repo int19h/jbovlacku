@@ -14,6 +14,8 @@ import {
   inlineProse,
 } from "../lib/dom.ts";
 import { fingerprintText, plural, shortIdentity } from "../lib/format.ts";
+import { onDisconnect } from "../lib/lifetime.ts";
+import { redraw } from "../lib/redraw.ts";
 import { getActivity, loadRecord } from "../data/api.ts";
 import {
   identityProfile,
@@ -28,7 +30,6 @@ import {
   identityId,
   type ProfileBody,
   type IdentityResponse,
-  type TrustScope,
 } from "../model/types.ts";
 import { describeScope, trustPanel } from "../components/trustpanel.ts";
 import { loadSiteView } from "./trust.ts";
@@ -341,85 +342,26 @@ export async function personPage(
         ),
       );
   }
-  // Your choices about this identity, as they are when the page loads.
-  const overlay = await app.store.overlay().catch(() => null);
-  const registers = await app.own.registers();
+  // Your choices about this identity. The page draws them again after a public
+  // choice is saved and after an action in its trust panel ends.
+  const choices = el("div");
+  main.append(choices);
+  let draws = 0;
+  const drawChoices = async () => {
+    const draw = ++draws;
+    const line = await ownChoices(app, identity, response);
+    if (context.live() && draw === draws)
+      redraw(choices, line ? [line] : []);
+  };
+  onDisconnect(
+    choices,
+    app.own.subscribe(({ delivered }) => {
+      if (!delivered) void drawChoices();
+    }),
+    context.signal,
+  );
+  await drawChoices();
   if (!context.live()) return;
-  const own = registers
-    ? [...registers.trust.entries()].filter(
-        ([key, state]) =>
-          key.startsWith(`${identity}|`) &&
-          state.known &&
-          !state.conflicted &&
-          state.value &&
-          state.value !== "clear",
-      )
-    : [];
-  const privateRules = (overlay?.trust ?? []).filter(
-    (r) => r.subject === identity && r.value !== "clear",
-  );
-  // A private rule is the reader's own when its issuer is the reader's key
-  // or a key that the loaded calculation connects to it by a handover, as
-  // in the personal calculation. Other saved rules do not apply.
-  const continuity = app.personal.loadedContinuity;
-  const actor = (key: string) => continuity?.actors[key] ?? key;
-  const reader = app.session.identity;
-  const ownRule = (issuer: string) =>
-    Boolean(
-      reader &&
-      /^ed25519:[0-9a-f]{64}$/.test(issuer) &&
-      actor(issuer) === actor(reader),
-    );
-  const blocks = (overlay?.blocked ?? []).filter(
-    (b) => b.identity === identity,
-  );
-  if (own.length || privateRules.length || blocks.length) {
-    const parts: string[] = [];
-    for (const [key, state] of own)
-      if (state.known && !state.conflicted)
-        parts.push(
-          `${state.value === "heed" ? "Trusted" : "Ignored"} publicly for ${describeKey(key)}`,
-        );
-    // A rule saved before this browser had a key has the issuer `local`. It
-    // names no key and moves to the reader's key when one is created or
-    // restored.
-    const others: string[] = [];
-    const beforeKey: string[] = [];
-    const noIssuer: string[] = [];
-    for (const rule of privateRules)
-      (ownRule(rule.issuer)
-        ? parts
-        : rule.issuer === "local"
-          ? beforeKey
-          : /^ed25519:[0-9a-f]{64}$/.test(rule.issuer)
-            ? others
-            : noIssuer
-      ).push(
-        `${rule.value === "heed" ? "Trusted" : "Ignored"} privately for ${describeScope(rule.scope)}`,
-      );
-    for (const block of blocks)
-      parts.push(`Ignored privately for ${describeScope(block.scope)}`);
-    const sentences: string[] = [];
-    if (parts.length) sentences.push(`Your choices: ${parts.join("; ")}.`);
-    if (others.length)
-      sentences.push(
-        `Private rules saved under another key: ${others.join("; ")}. They apply only when the personal calculation connects that key to yours.`,
-      );
-    if (beforeKey.length)
-      sentences.push(
-        `Private rules saved before this browser had a key: ${beforeKey.join("; ")}. They move to your key when you create or restore one, unless your key already has a rule for the same person and scope. That rule then takes priority.`,
-      );
-    if (noIssuer.length)
-      sentences.push(
-        `Private rules with no valid issuer: ${noIssuer.join("; ")}. They do not apply. Remove them on the Trust page.`,
-      );
-    const status = el("p", { class: "small" });
-    status.append(
-      text(`${sentences.join(" ")} `),
-      link("Manage on the Trust page", routes.trust, { class: "touch-link" }),
-    );
-    main.append(status);
-  }
   if (!isSelf) {
     const actions = el("div", { class: "actions", style: "margin-top:20px" });
     const slot = el("div");
@@ -432,6 +374,7 @@ export async function personPage(
           onDone: () => {
             slot.replaceChildren();
             trustButton.focus();
+            void drawChoices();
           },
         }),
       );
@@ -522,6 +465,92 @@ export async function personPage(
     }
   };
   await loadMore();
+}
+/** The reader's own public and private choices about an identity, or null. */
+async function ownChoices(
+  app: App,
+  identity: string,
+  response: IdentityResponse | null,
+): Promise<HTMLElement | null> {
+  const overlay = await app.store.overlay().catch(() => null);
+  const trust = await app.own.trust({
+    hints: response
+      ? [identity, response.successor]
+          .filter((key) => key !== null)
+          .map((key) => [key, response.actor] as const)
+      : [],
+  });
+  // A public rule for another key of this person is a choice about them too.
+  const person = response?.actor ?? trust?.actors.get(identity);
+  const own = (trust?.rows ?? []).filter(
+    (row) =>
+      (row.value === "heed" || row.value === "shun") &&
+      (row.person === person ||
+        row.heads.some((head) => head.subject === identity)),
+  );
+  const privateRules = (overlay?.trust ?? []).filter(
+    (r) => r.subject === identity && r.value !== "clear",
+  );
+  // A private rule is the reader's own when its issuer is the reader's key
+  // or a key that the loaded calculation connects to it by a handover, as
+  // in the personal calculation. Other saved rules do not apply.
+  const continuity = app.personal.loadedContinuity;
+  const actor = (key: string) => continuity?.actors[key] ?? key;
+  const reader = app.session.identity;
+  const ownRule = (issuer: string) =>
+    Boolean(
+      reader &&
+      /^ed25519:[0-9a-f]{64}$/.test(issuer) &&
+      actor(issuer) === actor(reader),
+    );
+  const blocks = (overlay?.blocked ?? []).filter(
+    (b) => b.identity === identity,
+  );
+  if (!own.length && !privateRules.length && !blocks.length) return null;
+  const parts: string[] = [];
+  for (const row of own)
+    parts.push(
+      `${row.value === "heed" ? "Trusted" : "Ignored"} publicly for ${describeScope(row.scope)}`,
+    );
+  // A rule saved before this browser had a key has the issuer `local`. It
+  // names no key and moves to the reader's key when one is created or
+  // restored.
+  const others: string[] = [];
+  const beforeKey: string[] = [];
+  const noIssuer: string[] = [];
+  for (const rule of privateRules)
+    (ownRule(rule.issuer)
+      ? parts
+      : rule.issuer === "local"
+        ? beforeKey
+        : /^ed25519:[0-9a-f]{64}$/.test(rule.issuer)
+          ? others
+          : noIssuer
+    ).push(
+      `${rule.value === "heed" ? "Trusted" : "Ignored"} privately for ${describeScope(rule.scope)}`,
+    );
+  for (const block of blocks)
+    parts.push(`Ignored privately for ${describeScope(block.scope)}`);
+  const sentences: string[] = [];
+  if (parts.length) sentences.push(`Your choices: ${parts.join("; ")}.`);
+  if (others.length)
+    sentences.push(
+      `Private rules saved under another key: ${others.join("; ")}. They apply only when the personal calculation connects that key to yours.`,
+    );
+  if (beforeKey.length)
+    sentences.push(
+      `Private rules saved before this browser had a key: ${beforeKey.join("; ")}. They move to your key when you create or restore one, unless your key already has a rule for the same person and scope. That rule then takes priority.`,
+    );
+  if (noIssuer.length)
+    sentences.push(
+      `Private rules with no valid issuer: ${noIssuer.join("; ")}. They do not apply. Remove them on the Trust page.`,
+    );
+  const status = el("p", { class: "small" });
+  status.append(
+    text(`${sentences.join(" ")} `),
+    link("Manage on the Trust page", routes.trust, { class: "touch-link" }),
+  );
+  return status;
 }
 function activityRow(
   item: import("../model/types.ts").ActivityItem,
@@ -794,7 +823,6 @@ async function profileEditor(
               const results = await app.signer.publish([
                 { action: { kind: "identity.profile" }, body },
               ]);
-              app.own.invalidate();
               forgetProfile(identity);
               const done = results.every((item) =>
                 Object.values(item.peers).every(
@@ -821,14 +849,6 @@ async function profileEditor(
     previewBox.append(preview);
   });
   return section;
-}
-function describeKey(key: string) {
-  const [, kind, word, language] = key.split("|");
-  return describeScope({
-    kind: kind as TrustScope["kind"],
-    word,
-    language,
-  });
 }
 async function reportDialog(app: App, subject: string, opener: HTMLElement) {
   const { richField } = await import("../components/rich-field.ts");
@@ -946,7 +966,6 @@ async function reportDialog(app: App, subject: string, opener: HTMLElement) {
                   body: { text: explanation },
                 },
               ]);
-              app.own.invalidate();
               app.announce(
                 deliveryAccepted(results)
                   ? "The report is signed and published as an allegation."

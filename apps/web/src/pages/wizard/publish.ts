@@ -837,7 +837,6 @@ export async function publishPage(
               throw error;
             }
             bindSaved();
-            app.own.invalidate();
             renderSaved(signed.items);
             const results: OutboxItem[] = [];
             for (const item of signed.items) {

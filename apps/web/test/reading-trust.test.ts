@@ -198,6 +198,9 @@ test("conflicting public trust has its own section and names the shun effect", a
   await expect(
     page.locator("main .row").filter({ hasText: "your devices disagree" }),
   ).toContainText("conflict that contains shun refuses this issuer route");
+  await expect(
+    page.locator("main .row").filter({ hasText: "your devices disagree" }),
+  ).toContainText(/Values: (heed, shun|shun, heed)\./);
 });
 
 test("an ordinary signature keeps the loaded personal calculation for its snapshot", async ({
@@ -1276,7 +1279,7 @@ test("private rule labels use the loaded calculation continuity across a newer a
           identity: transfer.successor.identity,
           preferences: { viewMode: "personal" },
         },
-        own: { registers: async () => null },
+        own: { trust: async () => null, subscribe: () => () => {} },
       };
       const render = async () => {
         main.replaceChildren();
