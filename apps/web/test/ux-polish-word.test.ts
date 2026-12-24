@@ -2051,25 +2051,19 @@ test("Score details opened and closed during a history read stop redrawing after
   await expect(other).toHaveAttribute("aria-pressed", "true", {
     timeout: 20000,
   });
-  // After the next clear of cukta2, the first read of the signer's history
-  // waits, so each opening of cukta1's Score details waits on it.
-  let cleared = false;
+  // The next clear of cukta2 reads the signer's history two times: before the
+  // signature and after the commit. The second read waits, so each opening of
+  // cukta1's Score details waits on it.
+  let reads = 0;
+  let pressed = false;
   let held = false;
   let returned = false;
   let releaseHistory!: () => void;
   const historyHeld = new Promise<void>(
     (resolve) => (releaseHistory = resolve),
   );
-  await page.route("**/api/v1/events", async (route) => {
-    if (
-      route.request().method() === "POST" &&
-      route.request().postDataJSON().envelope.header.action.target === cukta2
-    )
-      cleared = true;
-    await route.continue();
-  });
   await page.route("**/api/v1/identity-heads/**", async (route) => {
-    if (!cleared || held) return route.continue();
+    if (!pressed || ++reads !== 2) return route.continue();
     held = true;
     const response = await route.fetch();
     await historyHeld;
@@ -2077,6 +2071,7 @@ test("Score details opened and closed during a history read stop redrawing after
     returned = true;
   });
   try {
+    pressed = true;
     await other.click();
     await expect(page.getByRole("status")).toContainText(
       "Your judgment is cleared.",

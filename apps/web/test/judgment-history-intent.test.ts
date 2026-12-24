@@ -86,6 +86,12 @@ async function unlock(page: Page) {
   await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
   await page.getByRole("button", { name: "Unlock", exact: true }).click();
 }
+/** Opens the key in another tab. A press before the end of that asks again. */
+async function unlockTab(page: Page) {
+  await page.goto("/identity");
+  await unlock(page);
+  await expect(page.getByText("Unlocked", { exact: true })).toBeVisible();
+}
 
 async function endorseCukta(page: Page, target: string, first = true) {
   await openWord(page, "cukta");
@@ -213,8 +219,7 @@ for (const reader of ["search", "rafsi", "rafsi-pair"] as const)
     await expect(old).toHaveAttribute("aria-pressed", "false");
     const other = await context.newPage();
     try {
-      await other.goto("/identity");
-      await unlock(other);
+      await unlockTab(other);
       await openInApp(other, path);
       const current = endorse(entry(other));
       await expect(current).toHaveAttribute("aria-pressed", "false");
@@ -501,8 +506,7 @@ test("a local commit in another tab blocks a stale signing transaction", async (
   await expect(arrow).toHaveAttribute("aria-pressed", "false");
   const other = await context.newPage();
   try {
-    await other.goto("/identity");
-    await unlock(other);
+    await unlockTab(other);
     await openWord(other, "cukta");
     const otherArrow = endorse(block(other, cukta2));
     await expect(otherArrow).toHaveAttribute("aria-pressed", "false");
@@ -568,8 +572,7 @@ test("Undo refuses a stale public trust row when its subject changed keys", asyn
     const accepted = await handover(subjectPage, subjectPosts);
     const other = await context.newPage();
     try {
-      await other.goto("/identity");
-      await unlock(other);
+      await unlockTab(other);
       await publicTrust(other, accepted.header.issuer, false);
       const before = await localActions(page);
       const actions = posts(page);
