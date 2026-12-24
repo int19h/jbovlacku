@@ -87,8 +87,9 @@ export async function trustPage(
   let shown: TrustView | null = null;
   let draws = 0;
   // One read of the public choices and one load of the view serve the page.
-  // Each can send requests, so Remove and Make public of a private row do not
-  // start another one. That request would reveal that a private row exists.
+  // Each can send requests, so Remove of a private row and the Make public
+  // preview do not start another one. That request would reveal that a private
+  // row exists.
   let read = app.own.trust({ ask: true });
   let view: ReturnType<typeof loadSiteView> | undefined;
   const chosen = getPreferredView();
@@ -104,13 +105,13 @@ export async function trustPage(
     // Another tab can choose another view while this page is open.
     const changed = now !== chosen && now !== view.id;
     if (view.body && !changed) return view;
-    const reason = changed
-      ? "You chose another signed view after this page opened."
-      : (view.error ?? "The site view body is unavailable.");
+    const failure = view.error ?? "The site view body is unavailable.";
     return {
       id: view.id,
       body: null,
-      error: `${reason.replace(/[^.]$/, "$&.")} Open the Trust page again to read the rule.`,
+      error: changed
+        ? "You chose another signed view after this page opened. Open the Trust page again to read the rule."
+        : `${failure.replace(/[^.]$/, "$&.")} Open the Trust page again to retry.`,
     };
   };
   const draw = async () => {

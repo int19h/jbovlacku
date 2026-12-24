@@ -756,6 +756,27 @@ test("a saved name and its fingerprint are apart, and the fingerprint is whole, 
     expect(await look(table, rootA), `trusted by ${a}`).toEqual(intact);
     expect(await look(table, rootB), `trusted by ${b}`).toEqual(intact);
   }
+  // One trusting person gives the narrowest list, because the public name of
+  // the reviewer takes the rest of the table.
+  await serveNames(page, { [f.identities.curator]: "Alexandra Montgomery" });
+  await page.setViewportSize({ width: 280, height: 800 });
+  await setOverlay(page, {
+    trust: [entry(rootA, "Alice")],
+    root_changes: [{ identity: rootB, q: null }],
+    blocked: [{ identity: rootB, scope: all }],
+  });
+  await page.goto("/word/cukta");
+  const block = page.locator(
+    `article.definition[data-key="${f.definitions.cukta1}"]`,
+  );
+  await expect(block.locator(".score")).toHaveAttribute(
+    "aria-label",
+    /in your personal view$/,
+  );
+  await block.locator("details.judgment-details > summary").click();
+  const table = block.getByRole("region", { name: "Reviewers" });
+  await expect(table).toContainText("Alexandra Montgomery");
+  expect(await look(table, rootA), "trusted by Alice alone").toEqual(intact);
 });
 
 const again = "Open the Trust page again to read the rule.";
@@ -864,7 +885,7 @@ for (const cause of ["a failed request", "no connection"])
       cause === "no connection"
         ? "No connection to the server."
         : "Temporary failure.";
-    const text = `The signed view in use did not load, so its route rule is unavailable: ${reason} ${again}`;
+    const text = `The signed view in use did not load, so its route rule is unavailable: ${reason} Open the Trust page again to retry.`;
     expect(await previewOf(page, key, sent)).toContain(text);
     if (cause === "no connection") await context.setOffline(false);
     else await page.unroute(record);
