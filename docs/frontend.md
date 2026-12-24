@@ -1589,14 +1589,22 @@ A storage operator can separately refuse content under its published admission p
 The trust page provides “Mine: site view + my choices” and “Site view only” modes.
 It lists “People I trust” and “People I ignore,” with explicit public or private labels and their scopes.
 “Make public” opens a deliberate signed preview. Undo of a public choice signs clear and retains its history.
+“Make public” on a private row sends no request before the reader confirms the preview.
 Clearing a public choice does not clear a separate private block.
+
+No request reveals a private choice. A request for a person's name can reveal one too. So the browser never asks a server for the name of an identity because a private choice names it, or because the personal trust graph produced it. Such identities appear in four places: the rows of private rules, the rows of private blocks, the “Make public” preview of a private row, and the “trusted by” lists in the personal “Score details”. The listed reviewers there are the public judges of the target, so the browser looks up their names.
+When the reader saves a private choice on an identity page, the browser saves the profile name on screen and the time inside the entry, as `saved_name` with `name` and `at`. It keeps the first 80 characters of the name. When the page knows no profile name, the entry has no `saved_name`.
+The four places show the saved name in `<bdi>` with the short fingerprint in parentheses. A saved name never appears without the fingerprint. An identity without a valid saved name shows the fingerprint alone, and the reader's own key shows “you”. A private row also shows the date of the save. A “trusted by” identity shows the newest saved name among the private choices that name its key.
+A saved name does not follow a later public name, also when the page holds the newer name. A person can change their public name at any time, also to the name of another person. The saved name is the reader's own record of whom they chose. To replace it, the reader opens the identity page, which shows the current name, and saves the choice again.
+Remove deletes the saved name with its entry. Another private choice about the same person keeps its own saved name. Saved names never change a ranking or its overlay.
+
 Removing a root removes its starting allocation, but independent incoming routes can still supply influence.
 Ignore blocks the identity and routes through it in the personal view.
 The trust page distinguishes public records, private overrides, and the active public view.
 The site view is the server's selected signed view by default. The reader can choose another retained signed view by its event ID, and can return to the server's view. Each signed view names its calculation profile, so this explicit choice is the only way to change the profile. The page names the profile of the view in use and its route rule. No view is rewritten and no view ID changes.
 A result from a calculation profile this client does not know gives no scores and no order. The word page then shows definitions in event order and says so, with the profile name. Nothing substitutes another profile or a number.
 Remembered search results belong to the view choice that produced them: a signed view ID, or the server's view. After a different choice, browser Back starts a new search under the current choice instead of restoring old hits and cursors. Under the same choice the results are restored without a request, with their fixed snapshot and view for later pages.
-Private preferences remain local unless the user explicitly exports them. A public publish button never appears as an automatic save for private changes.
+Private preferences remain local unless the user explicitly exports them. The export file holds the saved names inside their entries. A public publish button never appears as an automatic save for private changes.
 The view detail shows roots, allocations, rafsi_threshold, H, alpha, exclusions, accepted import selections, and the calculation budget.
 It also shows account_authority and the selected account witnesses. A policy change explains its effect on imported status before adoption.
 
@@ -2527,6 +2535,7 @@ The implementer must demonstrate these end-to-end cases before public release:
 50. Match canonical converted prefixes and tokens. Within each class, put stored matches first and retain virtual matches through pagination.
 51. Return combined stored and virtual layers for an alias word. Keep its score contexts separate and recover aliases with the package's pinned morphology.
 52. Reconcile profile and search coverage through `SemanticCoverage`, including failed targets, shared vectors, and bases with indeterminate conversions.
+53. A private choice keeps the name from the time of the choice. The Trust page shows it with the fingerprint and sends no request for it.
 
 The app must also measure cold package load, local search latency, signature latency, backup unlock time, and ranking cost on representative mobile devices.
 No target in this design constitutes a completed browser compatibility or accessibility audit.

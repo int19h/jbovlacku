@@ -17,6 +17,7 @@ import { allScope, type TrustScope } from "../model/types.ts";
 import { scopeKey } from "../data/history.ts";
 import { checkedScope } from "../data/scope.ts";
 import { identityLink } from "./attribution.ts";
+import { nameToSave } from "./saved-name.ts";
 import { deliveryAccepted } from "../data/delivery.ts";
 
 export function describeScope(scope: TrustScope): string {
@@ -76,13 +77,18 @@ function shunRuleText(source: PreviewProfile): string {
     return `In the calculation profile of the signed view in use, ${source.profile}: ${describeProfile(source.profile).shunRule}`;
   return `The signed view in use did not load, so its route rule is unavailable: ${source.loadError}`;
 }
-/** Previews the exact subject and scope before a public signature. */
+/**
+ * Previews the exact subject and scope before a public signature. A caller
+ * whose subject comes from a private choice gives the `person` to show,
+ * because the default asks the server for the name.
+ */
 export function confirmPublicTrust(
   app: App,
   subject: string,
   scope: TrustScope,
   value: "heed" | "shun" | "clear",
   source: PreviewProfile,
+  person: Node = identityLink(subject),
 ): Promise<boolean> {
   return new Promise((resolve) => {
     const opener = document.activeElement as HTMLElement | null;
@@ -115,7 +121,7 @@ export function confirmPublicTrust(
           "p",
           {},
           text("Subject: "),
-          identityLink(subject),
+          person,
           text(` · ${fingerprintText(subject)}`, "fingerprint"),
         ),
         p(`Scope: ${describeScope(scope)}.`),
@@ -149,6 +155,7 @@ export function confirmPublicTrust(
 }
 export interface TrustPanelOptions {
   subject: string;
+  /** The known profile name, or null. A private choice keeps it. */
   name: string | null;
   mode: "trust" | "ignore";
   onDone: () => void;
@@ -314,6 +321,7 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
                 scope: requestedScope,
                 value: "heed",
                 weight: null,
+                ...nameToSave(options.name),
               });
             } else {
               overlay.blocked = overlay.blocked.filter(
@@ -326,6 +334,7 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
               overlay.blocked.push({
                 identity: subject,
                 scope: requestedScope,
+                ...nameToSave(options.name),
               });
             }
           });

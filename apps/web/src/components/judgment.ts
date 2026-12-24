@@ -27,6 +27,7 @@ import type { OutboxItem } from "../data/store.ts";
 import { deliveryAccepted, isActive } from "../data/delivery.ts";
 import { getEnvelope, getWord } from "../data/api.ts";
 import { identityLink } from "./attribution.ts";
+import { savedIdentityLink, savedNames } from "./saved-name.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
 import { actsOn, clear, redraw } from "../lib/redraw.ts";
 import { describeProfile } from "../model/profiles.ts";
@@ -517,6 +518,11 @@ export function scoreDetails(
                   snapshot: options.calculation?.inventory,
                 })
               ).scores.find((s) => s.target === target.id);
+          // The personal trust graph names people from private choices. A
+          // request for their names would reveal those choices.
+          const names = options.personal
+            ? savedNames(await app.store.overlay().catch(() => null))
+            : null;
           slot.replaceChildren();
           if (!detailed?.reviewers) {
             slot.append(
@@ -554,6 +560,13 @@ export function scoreDetails(
               identity,
               identity === self ? (start ? "You" : "you") : undefined,
             );
+          let savedShown = false;
+          const truster = (identity: string) => {
+            if (!names) return person(identity);
+            const saved = names.get(identity);
+            if (saved && identity !== self) savedShown = true;
+            return savedIdentityLink(identity, self ?? null, saved);
+          };
           for (const reviewer of reviewers) {
             const route: string[] = [];
             if (reviewer.root)
@@ -575,7 +588,7 @@ export function scoreDetails(
               );
               reviewer.incoming.forEach((from, i) => {
                 if (i) routeCell.append(text(", "));
-                routeCell.append(person(from));
+                routeCell.append(truster(from));
               });
               if (!reviewer.incoming_complete)
                 routeCell.append(
@@ -633,6 +646,13 @@ export function scoreDetails(
               table,
             ),
           );
+          if (savedShown)
+            slot.append(
+              p(
+                "A name with a fingerprint in parentheses is a name that this browser saved with one of your private choices. It can be old.",
+                "meta",
+              ),
+            );
           if (detailed?.reviewers && !detailed.reviewers_complete)
             slot.append(
               p(
