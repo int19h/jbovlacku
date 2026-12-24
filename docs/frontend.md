@@ -479,6 +479,8 @@ When the home server cannot be read, the page reads the history saved in this br
 A target with no record in the saved history then shows as unknown, not as absent. The next page that the reader opens asks the server again.
 A read that does not reach the whole history shows the choices that it holds and marks the others as unknown. The Trust page says that choices can be missing. Such a read lasts for one page.
 When the browser saves a signed record, every part of an open page that shows the reader's own choices reads again, for every action that signs. These parts are the arrows, Score details, the Trust page lists and the choices line of an identity page. A discarded record no longer shows.
+When such a part is drawn again, a button or a link whose action did not change stays in place. The reader keeps the focus, and a press that already started on it works once.
+If the action changed, the press does nothing. A press never acts on another record that moved under the pointer.
 A pending judgment shows its choice and its unfinished delivery. The end of a delivery changes only the delivery label of that record. Only a history read changes the judgment that a page shows. A saved clear removes the obsolete Clear action.
 If the history for signing is incomplete, the app refuses the judgment. The app can sign from the history saved in this browser. An arrow for a target with no judgment in that history then signs the value of the arrow. The page shows that judgment as unknown before the press.
 A judgment never needs information about trusted people.
