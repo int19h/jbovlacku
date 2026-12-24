@@ -22,6 +22,7 @@ import {
   checkbox,
 } from "../../lib/dom.ts";
 import { fingerprintText, shortIdentity } from "../../lib/format.ts";
+import { actsOn, redraw } from "../../lib/redraw.ts";
 import {
   navigate,
   routes,
@@ -977,13 +978,6 @@ function savedPublicationView(
     );
   const paint = () => {
     if (!live()) return;
-    const focused =
-      document.activeElement instanceof HTMLElement &&
-      (content.contains(document.activeElement) ||
-        readFailure.contains(document.activeElement))
-        ? document.activeElement
-        : null;
-    const action = focused?.dataset.savedAction;
     const items = currentItems ?? [];
     const state = summarized();
     const headline = readFailed
@@ -993,12 +987,6 @@ function savedPublicationView(
         : !items.length
           ? "Saved records are unavailable."
           : state.headline;
-    if (status.textContent !== headline) status.textContent = headline;
-    box.className =
-      state.status === "in progress" && !readFailed
-        ? "saved-publication-progress"
-        : "notice";
-    readFailure.hidden = !readFailed;
     const signature = JSON.stringify({
       headline,
       explanation: state.explanation,
@@ -1010,32 +998,41 @@ function savedPublicationView(
     });
     if (signature === previous) return;
     previous = signature;
-    content.replaceChildren();
-    if (currentItems)
-      renderSavedGroup(content, items, state, retry, retrying, readFailed);
-    if (
-      focused &&
-      action &&
-      (!focused.isConnected || (focused === readAgain && !readFailed))
-    ) {
-      const controls = [
-        ...content.querySelectorAll<HTMLElement>("[data-saved-action]"),
-      ];
-      const replacement =
-        controls.find(
-          (node) =>
-            node.dataset.savedAction === action &&
-            !node.hasAttribute("disabled"),
-        ) ??
-        controls.find(
-          (node) =>
-            action === "read" &&
-            node.dataset.savedAction === "retry" &&
-            !node.hasAttribute("disabled"),
-        ) ??
-        controls.find((node) => node.dataset.savedAction === "open");
-      replacement?.focus();
-    }
+    const failed = readFailed;
+    const disabled = retrying || failed;
+    const again = actsOn(
+      button("Try now", retry, { class: "btn", "data-saved-action": "retry" }),
+      ids,
+    );
+    const focused = document.activeElement as HTMLButtonElement | null;
+    const inside = content.contains(focused) || focused === readAgain;
+    const nodes = currentItems
+      ? savedGroup(items, state, state.failed || retrying ? again : null)
+      : [];
+    // The lines around a pressed control can move it too, so they change
+    // together with the content.
+    redraw(content, nodes, () => {
+      if (status.textContent !== headline) status.textContent = headline;
+      box.className =
+        state.status === "in progress" && !failed
+          ? "saved-publication-progress"
+          : "notice";
+      readFailure.hidden = !failed;
+      const controls = content.querySelectorAll<HTMLButtonElement>(
+        "[data-saved-action]",
+      );
+      for (const node of controls)
+        if (node.dataset.savedAction === "retry") node.disabled = disabled;
+      const now = document.activeElement;
+      if (
+        inside &&
+        (now === document.body || now === focused) &&
+        (!focused!.isConnected ||
+          focused!.disabled ||
+          (focused === readAgain && !failed))
+      )
+        [...controls].find((node) => !node.disabled)?.focus();
+    });
   };
   const retry = async () => {
     if (retrying || readFailed || !currentItems || !live()) return;
@@ -1090,21 +1087,14 @@ function savedPublicationView(
 }
 
 /** The saved group has ordinary text and actions outside the short live status. */
-function renderSavedGroup(
-  content: HTMLElement,
+function savedGroup(
   items: OutboxItem[],
   state: ReturnType<typeof groupSummary>,
-  retry: () => Promise<void>,
-  retrying: boolean,
-  readFailed: boolean,
-) {
+  retry: HTMLElement | null,
+): Node[] {
   const definition = items[0];
-  if (!definition) {
-    content.append(
-      p("These saved records are no longer available in this browser."),
-    );
-    return;
-  }
+  if (!definition)
+    return [p("These saved records are no longer available in this browser.")];
   const explanation = p(state.explanation);
   if (state.failed)
     explanation.append(
@@ -1114,21 +1104,14 @@ function renderSavedGroup(
   const list = el("ul", { class: "small", style: "margin:8px 0 0" });
   for (const line of state.lines) list.append(el("li", { text: line }));
   const actions = el("div", { class: "actions", style: "margin-top:8px" });
-  if (state.failed || retrying)
-    actions.append(
-      button("Try now", retry, {
-        class: "btn",
-        disabled: retrying || readFailed,
-        "data-saved-action": "retry",
-      }),
-    );
+  if (retry) actions.append(retry);
   actions.append(
     link("Open the record", routes.definition(definition.id), {
       class: "btn btn-quiet",
       "data-saved-action": "open",
     }),
   );
-  content.append(
+  return [
     explanation,
     list,
     actions,
@@ -1136,5 +1119,5 @@ function renderSavedGroup(
       "This is a local preview of your signed record. It is not the server's public state until a receipt confirms it.",
       "meta",
     ),
-  );
+  ];
 }

@@ -18,6 +18,7 @@ import {
   checkbox,
 } from "../lib/dom.ts";
 import { fingerprintText, shortIdentity } from "../lib/format.ts";
+import { redraw } from "../lib/redraw.ts";
 import { navigate, type RenderContext, type Route } from "../app/router.ts";
 import type { App } from "../app/context.ts";
 import { createKey, parseBackup, unlockKey } from "../data/keys.ts";
@@ -953,6 +954,11 @@ export function renderExisting(
     "data-handover-read-error": "",
     text: "This browser could not read the handover records. The last known state stays below.",
   });
+  const statusLine = el("p", {
+    class: "small",
+    style: "font-weight:650;margin:0",
+    tabindex: "-1",
+  });
   let shown = "";
   const draw = (rows: OutboxItem[], unreadable: boolean) => {
     const [transfer, accept] = [record.transfer, record.accept].map((id) => {
@@ -962,7 +968,10 @@ export function renderExisting(
     // A list that this browser could not read does not show that a record is
     // gone. The last known state stays.
     if (unreadable && !(transfer && accept)) {
-      box.prepend(notice);
+      redraw(box, [
+        notice,
+        ...[...box.childNodes].filter((node) => node !== notice),
+      ]);
       shown = "";
       return;
     }
@@ -971,50 +980,45 @@ export function renderExisting(
     const next = JSON.stringify([state, unreadable]);
     if (next === shown) return;
     shown = next;
-    // The kind of element that had focus decides which replacement gets it
-    // back.
-    const active = document.activeElement;
-    const focusKind = active && box.contains(active) ? active.tagName : null;
-    box.replaceChildren(...(unreadable ? [notice] : []));
-    const statusLine = el("p", {
-      class: "small",
-      style: "font-weight:650;margin:0",
-      text: state.headline,
-      tabindex: "-1",
-    });
-    box.append(statusLine);
-    box.append(
+    const nodes = [
+      ...(unreadable ? [notice] : []),
+      statusLine,
       p(
         `Old key ${shortIdentity(record.old)} → new key ${shortIdentity(record.successor)}. Transfer ${record.transfer.slice(0, 20)}…, acceptance ${record.accept.slice(0, 20)}….`,
         "meta",
       ),
-    );
-    for (const line of state.lines) box.append(p(line, "meta"));
-    if (!state.complete)
-      box.append(
-        p(
-          "Retries reuse the stored events and look the receipt up by event ID first. No replacement acceptance is ever signed automatically. Retry or resume delivery from Not delivered.",
-          "small",
-        ),
-        el(
-          "p",
-          { class: "small" },
-          link("Not delivered", "/outbox", { class: "touch-link" }),
-        ),
-      );
-    else
-      box.append(
-        p(
-          "Your public trust choices and judgments move through the continuity group once peers see the acceptance. People who heed the old key can migrate their heed to the new key; that is their signed choice. A view publisher can replace the old root entry. Retired-key possession can still disrupt references that rely on the old key.",
-          "small",
-        ),
-      );
-    if (focusKind) {
-      if (state.complete) statusLine.focus({ preventScroll: true });
-      else if (focusKind === "A")
-        box.querySelector("a")?.focus({ preventScroll: true });
-      else statusLine.focus({ preventScroll: true });
-    }
+      ...state.lines.map((line) => p(line, "meta")),
+      ...(state.complete
+        ? [
+            p(
+              "Your public trust choices and judgments move through the continuity group once peers see the acceptance. People who heed the old key can migrate their heed to the new key; that is their signed choice. A view publisher can replace the old root entry. Retired-key possession can still disrupt references that rely on the old key.",
+              "small",
+            ),
+          ]
+        : [
+            p(
+              "Retries reuse the stored events and look the receipt up by event ID first. No replacement acceptance is ever signed automatically. Retry or resume delivery from Not delivered.",
+              "small",
+            ),
+            el(
+              "p",
+              { class: "small" },
+              link("Not delivered", "/outbox", { class: "touch-link" }),
+            ),
+          ]),
+    ];
+    const active = document.activeElement;
+    const inside = box.contains(active);
+    redraw(box, nodes, () => {
+      statusLine.textContent = state.headline;
+      // The link leaves when the handover is complete.
+      if (
+        inside &&
+        !active!.isConnected &&
+        document.activeElement === document.body
+      )
+        statusLine.focus({ preventScroll: true });
+    });
   };
   const unsubscribe = app.delivery.watch(draw);
   const observer = new MutationObserver(() => {

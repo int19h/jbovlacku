@@ -2,11 +2,17 @@ import { generateKeyPairSync } from "node:crypto";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import {
   acceptFirstSignature,
+  center,
   corePath,
   createIdentity,
+  finger,
   fixture,
+  hold,
   openWord,
   PASSPHRASE,
+  press,
+  presses,
+  touch,
 } from "./helpers.ts";
 import type { Envelope } from "../src/model/types.ts";
 
@@ -1153,28 +1159,6 @@ test("the Trust page asks nothing about a key that the reader trusted on its ide
   expect(asked).toEqual([]);
 });
 
-/** Holds one request that matches, or only its answer, until the release. */
-async function hold(
-  page: Page,
-  url: string,
-  { after = 0, answer = false } = {},
-) {
-  let release!: () => void;
-  let start!: () => void;
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  const seen = new Promise<void>((resolve) => (start = resolve));
-  let count = 0;
-  await page.route(url, async (route) => {
-    if (count++ !== after) return route.fallback();
-    const response = answer ? await route.fetch() : undefined;
-    start();
-    await gate;
-    await (response ? route.fulfill({ response }) : route.continue()).catch(
-      () => {},
-    );
-  });
-  return { seen, release };
-}
 const uploads = "**/api/v1/events";
 /** Opens the preview of a claim, and returns its publish button. */
 async function previewClaim(page: Page, word: string, rafsi: string) {
@@ -1375,45 +1359,12 @@ test("a claim that ends after the reader opened another page leaves that page op
   await expect(page).toHaveTitle(/About/);
 });
 
-const presses = ["mouse", "Space"] as const;
-const finger = "a finger" as const;
-/** Only Chromium lets a test hold a finger on the screen. */
-type Press = (typeof presses)[number] | typeof finger;
-/** Puts a finger on a point. The result lifts it. */
-async function touch(page: Page, point: { x: number; y: number }) {
-  const browser = await page.context().newCDPSession(page);
-  const send = (type: "touchStart" | "touchEnd") =>
-    browser.send("Input.dispatchTouchEvent", {
-      type,
-      touchPoints: type === "touchStart" ? [point] : [],
-    });
-  await send("touchStart");
-  return () => send("touchEnd");
-}
-async function center(control: ReturnType<typeof undo>) {
-  const box = (await control.boundingBox())!;
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-}
 /** Stops the browser from scrolling when content above the view changes. */
 const noScrollAnchor = (page: Page) =>
   page.evaluate(() => {
     document.documentElement.style.overflowAnchor = "none";
     document.body.style.overflowAnchor = "none";
   });
-/** Starts a press on a control. The result ends the press. */
-async function press(page: Page, control: ReturnType<typeof undo>, how: Press) {
-  await control.scrollIntoViewIfNeeded();
-  if (how === "Space") {
-    await control.focus();
-    await page.keyboard.down("Space");
-    return () => page.keyboard.up("Space");
-  }
-  const point = await center(control);
-  if (how === finger) return touch(page, point);
-  await page.mouse.move(point.x, point.y);
-  await page.mouse.down();
-  return () => page.mouse.up();
-}
 /** Lets a held history read answer, and gives the page time to draw it. */
 async function answerRead(page: Page, read: { release(): void }) {
   const answer = page.waitForResponse(heads);

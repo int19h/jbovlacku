@@ -19,6 +19,8 @@
  */
 const keys = new WeakMap<Node, string>();
 const controls = "a, button";
+/** A press on a summary beside a part is kept too. In a part, none is kept. */
+const pressable = `${controls}, summary`;
 
 /** Names what `node` or the controls in it act on, or what a row is about. */
 export function actsOn<T extends Element>(node: T, meaning: unknown): T {
@@ -53,7 +55,7 @@ let release: ReturnType<typeof setTimeout> | undefined;
 /** Redraws that wait for the end of the press, by the part they draw. */
 const waiting = new Map<Element, () => void>();
 const controlAt = (target: EventTarget | null) =>
-  target instanceof Element ? target.closest(controls) : null;
+  target instanceof Element ? target.closest(pressable) : null;
 function drawSoon(delay: number) {
   clearTimeout(release);
   release = setTimeout(() => {

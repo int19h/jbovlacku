@@ -81,6 +81,8 @@ export function buildShell(
   const add = link(null, routes.add, { class: "btn btn-primary" });
   append(add, icon("plus", "", 18), text("Add a word"));
   const marker = link(null, routes.outbox, { class: "id-link undelivered" });
+  const markerCount = el("span", { class: "count" });
+  marker.append(icon("warn", "", 20), markerCount);
   marker.hidden = true;
   const identityLink = link(null, routes.localIdentity, { class: "id-link" });
   append(tools, add, marker, identityLink);
@@ -166,10 +168,7 @@ export function buildShell(
   const renderMarker = (items: OutboxItem[]) => {
     const count = headerModel(items.map((item) => delivery.summary(item)));
     marker.hidden = count === 0;
-    marker.replaceChildren(
-      icon("warn", "", 20),
-      el("span", { class: "count", text: String(count) }),
-    );
+    markerCount.textContent = String(count);
     marker.setAttribute("aria-label", `${count} not delivered`);
     marker.title = `${count} not delivered`;
   };

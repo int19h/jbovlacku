@@ -16,8 +16,12 @@ import {
   corePath,
   createIdentity,
   createSuccessor,
+  finger,
+  hold,
   openWord,
   PASSPHRASE,
+  press,
+  presses,
 } from "./helpers.ts";
 
 async function freeze(page: Page) {
@@ -1429,4 +1433,200 @@ for (const action of ["publication", "Try now"] as const)
       await expect(retry).toHaveCount(0);
     }
     expect(await shown()).toEqual([progress, "notice: Published."]);
+  });
+
+/** Opens the outbox with refused records, the first one on top. */
+async function refusedRecords(page: Page, count: number) {
+  await page.goto("/outbox");
+  await expect(page.getByText("No unfinished records.")).toBeVisible();
+  const items: OutboxItem[] = [];
+  for (let index = 0; index < count; index++)
+    items.push(
+      await queueProfile(page, {
+        state: "refused",
+        nextAttempt: null,
+        failure: "refused",
+        attempt: "older-refusal",
+      }),
+    );
+  await page.reload();
+  const list = page.getByRole("list", { name: "Unfinished records" });
+  await expect(list.getByRole("listitem")).toHaveCount(count);
+  return items.map((item) => {
+    const row = list.locator(`[data-outbox-record="${item.id}"]`);
+    return {
+      item,
+      row,
+      retry: row.getByRole("button", { name: "Try now" }),
+      stop: row.getByRole("button", { name: "Stop retrying" }),
+      saved: async () =>
+        (await readOutbox(page)).find(({ id }) => id === item.id)!,
+      /** Holds the next lookup of the receipt of this record. */
+      hold: () => hold(page, `**/api/v1/receipts/*${item.id.slice(5)}`),
+    };
+  });
+}
+/** Changes the state of each waiting record two times, with no new attempt. */
+async function loseConnection(page: Page) {
+  for (const offline of [true, false]) {
+    await page.context().setOffline(offline);
+    await page.waitForTimeout(300);
+  }
+}
+const historyLength = (page: Page) => page.evaluate(() => history.length);
+
+for (const how of [...presses, finger]) {
+  for (const change of ["changes", "leaves"] as const)
+    test(`Try now pressed with ${how} works once while the record above ${change}`, async ({
+      page,
+      browserName,
+    }) => {
+      test.skip(how === finger && browserName !== "chromium");
+      const [first, second] = await refusedRecords(page, 2);
+      if (change === "changes")
+        await page.route("**/api/v1/events", (route) =>
+          route.fulfill({ status: 503, json: { message: "Busy." } }),
+        );
+      const { posts, lookups } = deliveryRequests(page);
+      const lookup = await first.hold();
+      await first.retry.click();
+      await lookup.seen;
+      const release = await press(page, second.retry, how);
+      lookup.release();
+      await expect
+        .poll(async () => (await first.saved()).peers.self.state)
+        .toBe(change === "changes" ? "unknown" : "accepted");
+      await page.waitForTimeout(300);
+      await release();
+      await expect.poll(() => posts.length).toBe(2);
+      await expect(first.row).toHaveCount(change === "changes" ? 1 : 0);
+      await page.waitForTimeout(300);
+      expect(lookups).toEqual([first.item.id, second.item.id]);
+      expect(posts).toEqual([first.item.transport, second.item.transport]);
+    });
+
+  test(`a press with ${how} on a control of a record that finishes does nothing`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(how === finger && browserName !== "chromium");
+    const [first, second] = await refusedRecords(page, 2);
+    const lookup = await first.hold();
+    await first.retry.click();
+    await lookup.seen;
+    const box = (await first.stop.boundingBox())!;
+    const release = await press(page, first.stop, how);
+    lookup.release();
+    await expect(first.row).toHaveCount(0);
+    // The same control of the next record is under the pointer now.
+    const next = (await second.stop.boundingBox())!;
+    expect(Math.abs(next.y - box.y)).toBeLessThan(box.height / 2);
+    await release();
+    await page.waitForTimeout(700);
+    await expect(page.locator("#app > [role=status]")).toHaveText("Delivered.");
+    expect((await first.saved()).stopped).toBe(false);
+    expect((await second.saved()).stopped).toBe(false);
+  });
+
+  test(`Try now of a saved publication pressed with ${how} works once while its records change`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(how === finger && browserName !== "chromium");
+    await createIdentity(page);
+    await publishDraft(page);
+    let failing = true;
+    await page.route("**/api/v1/events", (route) =>
+      failing
+        ? route.fulfill({ status: 503, json: { message: "Busy." } })
+        : route.continue(),
+    );
+    await page
+      .locator("aside")
+      .getByRole("button", { name: "Publish", exact: true })
+      .click();
+    await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+    await page.getByRole("button", { name: "Unlock", exact: true }).click();
+    await acceptFirstSignature(page);
+    const saved = page.getByRole("region", { name: "Saved publication" });
+    const retry = saved.getByRole("button", { name: "Try now" });
+    await expect(retry).toBeEnabled();
+    failing = false;
+    const { posts, lookups } = deliveryRequests(page);
+    const release = await press(page, retry, how);
+    await loseConnection(page);
+    await release();
+    await expect(saved).toContainText("All 2 signed records were accepted.");
+    expect(lookups).toHaveLength(2);
+    expect(posts).toHaveLength(2);
+  });
+}
+
+test("the link of a handover pressed with the mouse opens one page while its records change", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await page.getByRole("link", { name: "Start" }).click();
+  await createSuccessor(page);
+  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  await page.route("**/api/v1/events", (route) =>
+    route.fulfill({ status: 503, json: { message: "Busy." } }),
+  );
+  await page.getByRole("button", { name: "Sign the handover" }).click();
+  const banner = page.getByRole("region", { name: "Handover status" });
+  await expect(banner).toContainText(
+    "Transfer unconfirmed, acceptance unconfirmed.",
+  );
+  const before = await historyLength(page);
+  const release = await press(
+    page,
+    banner.getByRole("link", { name: "Not delivered" }),
+    "mouse",
+  );
+  await loseConnection(page);
+  await release();
+  await expect(page).toHaveTitle("Not delivered · jbovlacku");
+  expect(await historyLength(page)).toBe(before + 1);
+});
+
+test("the header marker pressed with the mouse opens one page while a record changes", async ({
+  page,
+}) => {
+  await refusedRecords(page, 1);
+  await page.goto("/about");
+  await expect(page.locator("main h1")).toBeAttached();
+  const before = await historyLength(page);
+  const release = await press(
+    page,
+    page.getByRole("link", { name: "1 not delivered" }),
+    "mouse",
+  );
+  await loseConnection(page);
+  await release();
+  await expect(page).toHaveTitle("Not delivered · jbovlacku");
+  expect(await historyLength(page)).toBe(before + 1);
+});
+
+for (const how of ["mouse", finger] as const)
+  test(`Retained records pressed with ${how} opens while a record leaves the list above`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(how === finger && browserName !== "chromium");
+    const [first, second] = await refusedRecords(page, 3);
+    await first.retry.click();
+    const retained = page.locator("details", { hasText: "Retained records" });
+    await expect(retained).toBeVisible();
+    const lookup = await second.hold();
+    await second.retry.click();
+    await lookup.seen;
+    const release = await press(page, retained.locator("summary"), how);
+    lookup.release();
+    await expect
+      .poll(async () => (await second.saved()).peers.self.state)
+      .toBe("accepted");
+    await page.waitForTimeout(300);
+    await release();
+    await expect(retained).toHaveAttribute("open", "");
+    await expect(retained.getByRole("listitem")).toHaveCount(2);
   });

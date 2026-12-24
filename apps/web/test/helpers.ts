@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -285,4 +285,61 @@ export async function failLifecycleListener(
       return original.apply(this, args);
     };
   }, source);
+}
+
+/** Holds one request that matches, or only its answer, until the release. */
+export async function hold(
+  page: Page,
+  url: string,
+  { after = 0, answer = false } = {},
+) {
+  let release!: () => void;
+  let start!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const seen = new Promise<void>((resolve) => (start = resolve));
+  let count = 0;
+  await page.route(url, async (route) => {
+    if (count++ !== after) return route.fallback();
+    const response = answer ? await route.fetch() : undefined;
+    start();
+    await gate;
+    await (response ? route.fulfill({ response }) : route.continue()).catch(
+      () => {},
+    );
+  });
+  return { seen, release };
+}
+
+export const presses = ["mouse", "Space"] as const;
+export const finger = "a finger" as const;
+/** Only Chromium lets a test hold a finger on the screen. */
+export type Press = (typeof presses)[number] | typeof finger;
+/** Puts a finger on a point. The result lifts it. */
+export async function touch(page: Page, point: { x: number; y: number }) {
+  const browser = await page.context().newCDPSession(page);
+  const send = (type: "touchStart" | "touchEnd") =>
+    browser.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: type === "touchStart" ? [point] : [],
+    });
+  await send("touchStart");
+  return () => send("touchEnd");
+}
+export async function center(control: Locator) {
+  const box = (await control.boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+/** Starts a press on a control. The result ends the press. */
+export async function press(page: Page, control: Locator, how: Press) {
+  await control.scrollIntoViewIfNeeded();
+  if (how === "Space") {
+    await control.focus();
+    await page.keyboard.down("Space");
+    return () => page.keyboard.up("Space");
+  }
+  const point = await center(control);
+  if (how === finger) return touch(page, point);
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  return () => page.mouse.up();
 }
