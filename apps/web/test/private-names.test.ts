@@ -1,4 +1,4 @@
-/** Saved names of private choices. No request reveals such a choice. */
+/** Saved names of private choices. No request asks for a name because of one. */
 import { generateKeyPairSync } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -94,6 +94,8 @@ async function choose(page: Page, mode: "Trust" | "Ignore", kind = "*") {
   await expect(status(page)).toContainText(
     `Saved as a private ${mode === "Trust" ? "rule" : "block"}`,
   );
+  // The status can be from an earlier choice. The panel closes after the save.
+  await expect(panel).toHaveCount(0);
 }
 /** Signs a public Trust on the open identity page. */
 async function signTrust(page: Page) {
