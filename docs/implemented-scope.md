@@ -187,7 +187,7 @@ The browser supports anonymous lookup, verified definition pages, encrypted key 
 Public identity pages show the signed profile, counts, and activity. Trust actions offer a private rule or a public signed record.
 Private trust and Ignore controls apply each addition or removal in one storage transaction, so concurrent unrelated choices remain saved.
 The local key edits its public profile, with a signed preview of the name, biography, and HTTPS links under the format limits. A rafsi pair link opens the pair's word and rafsi from the local search packages.
-The browser keeps the key's own records that it fetched from a server, so later signatures read them locally. It handles at most 4,096 own events per key and 64 concurrent branches. Above those limits it refuses to sign in this browser and says so.
+The browser keeps the key's own records that it fetched from a server, so later signatures read them locally. It handles at most 4,096 own events for each key and 64 concurrent branches. Above those limits it refuses to sign in this browser and says so. After a handover, the events of each earlier key have the same limit of their own.
 The Not delivered page lists waiting and stopped records. The header marker counts the same records, and stopped rows offer Resume and Save as file. “Save them as a file” holds every record without a saved acceptance from each recipient, also one whose first send still runs.
 Stopped records stay in the browser until the author resumes delivery. The page describes retry reasons only for waiting records.
 Discard asks first and removes an unfinished stopped record only when no later local own record depends on it.
@@ -227,6 +227,7 @@ Before lifecycle signatures, peer history scans include accepted records that st
 The browser pins each scan to the peer's accepted snapshot and authenticates its signed lifecycle evidence.
 These raw history reads start no evaluation. Final handover, compromise, and recovery scans also load accepted own history.
 Ordinary own-history loads on word, person, and trust pages use the last completed snapshot.
+When that load fails, these pages show the choices from the history saved in this browser. The word pages and the Trust page mark an absent choice as unknown. An identity page shows only the choices that it found.
 If an accepted snapshot expires, the browser starts the scan again, with at most three attempts under the original limits.
 Repeated expiry leaves the peer scan incomplete and blocks the signature.
 Only a successful scan restores discarded server records. Lifecycle commits compare its stored heads and reject discarded predecessors or later head changes.

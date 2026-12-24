@@ -1,6 +1,7 @@
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { serve } from "./server.ts";
 
 // The API module reads the page origin at load time. Give it one before importing.
 (globalThis as { location?: unknown }).location = {
@@ -27,38 +28,6 @@ const identity = () => core.identityFromSeed(seed);
 const successor = () => core.identityFromSeed(otherSeed);
 const snapshot = "sha256:" + "a".repeat(64);
 const peer = { id: "mirror", base: "http://peer.test/api/v1", label: "mirror" };
-type Route = (url: URL) => unknown;
-/** Serves JSON routes through a mocked fetch. Unknown paths answer 404. */
-function serve(routes: Record<string, Route>, accepted = true) {
-  globalThis.fetch = (async (input: string | URL | Request) => {
-    const url = new URL(String(input instanceof Request ? input.url : input));
-    const key = Object.keys(routes).find((prefix) =>
-      url.pathname.startsWith(prefix),
-    );
-    if (!key)
-      return new Response(
-        JSON.stringify({ code: "missing", message: "No route." }),
-        {
-          status: 404,
-          headers: { "content-type": "application/json" },
-        },
-      );
-    const body = routes[key](url);
-    if (body instanceof Response) return body;
-    if (
-      accepted &&
-      url.searchParams.get("accepted") === "1" &&
-      body &&
-      typeof body === "object" &&
-      "items" in body
-    )
-      (body as Record<string, unknown>).history = "accepted";
-    return new Response(JSON.stringify(body), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    });
-  }) as typeof fetch;
-}
 function manifest() {
   return {
     snapshot,
@@ -994,4 +963,162 @@ test("branch expiry keeps retry guidance when the fresh scan loses its connectio
   assert.equal(knowledge[0].complete, false);
   assert.deepEqual(store.saved, []);
   assert.equal(history.events.size, 0);
+});
+
+test("own registers inherit only the accepted transfer ancestry across two handovers", async () => {
+  const { deriveRegisters } = await import("../../src/data/history.ts");
+  const currentSeed = new Uint8Array(32).fill(7);
+  const current = core.identityFromSeed(currentSeed);
+  const view = "jve1:" + "5".repeat(64);
+  const target = "jve1:" + "a".repeat(64);
+  const judge = (
+    key: Uint8Array,
+    previous: string[],
+    nonce: string,
+    value: string,
+  ) =>
+    core.createEvent(
+      key,
+      previous,
+      nonce.repeat(32),
+      { kind: "judgment.set", target, value },
+      null,
+    ).envelope;
+  const first = judge(seed, [], "1", "bless");
+  const firstTransfer = core.createEvent(
+    seed,
+    [first.id],
+    "2".repeat(32),
+    { kind: "identity.transfer", successor: successor() },
+    null,
+  ).envelope;
+  const firstAccept = core.createEvent(
+    otherSeed,
+    [],
+    "3".repeat(32),
+    { kind: "identity.accept", transfer: firstTransfer.id },
+    null,
+  ).envelope;
+  const secondTransfer = core.createEvent(
+    otherSeed,
+    [firstAccept.id],
+    "4".repeat(32),
+    { kind: "identity.transfer", successor: current },
+    null,
+  ).envelope;
+  const secondAccept = core.createEvent(
+    currentSeed,
+    [],
+    "5".repeat(32),
+    { kind: "identity.accept", transfer: secondTransfer.id },
+    null,
+  ).envelope;
+  const outside = judge(seed, [first.id], "6", "curse");
+  const clear = judge(currentSeed, [secondAccept.id], "7", "clear");
+  const all = new Map(
+    [
+      first,
+      firstTransfer,
+      firstAccept,
+      secondTransfer,
+      secondAccept,
+      clear,
+      outside,
+    ].map((event) => [event.id, event]),
+  );
+  const local = new Map([[outside.id, outside]]);
+  const meta = new Map<string, unknown>();
+  let head = secondAccept.id;
+  let linked = true;
+  serve({
+    "/api/v1/manifest": () => ({ ...manifest(), view }),
+    "/api/v1/identity-heads/": () => ({
+      snapshot,
+      identity: current,
+      heads: [head],
+      next: null,
+    }),
+    "/api/v1/events/": (url) => {
+      assert.equal(url.searchParams.get("snapshot"), snapshot);
+      const id = decodeURIComponent(url.pathname.split("/").at(-1)!);
+      assert.notEqual(id, outside.id);
+      return all.get(id);
+    },
+    "/api/v1/identities/": (url) => {
+      assert.equal(url.searchParams.get("snapshot"), snapshot);
+      assert.equal(url.searchParams.get("view"), view);
+      const issuer = decodeURIComponent(url.pathname.split("/").at(-1)!);
+      return {
+        snapshot,
+        view,
+        identity: issuer,
+        actor: identity(),
+        successor: linked
+          ? issuer === identity()
+            ? successor()
+            : current
+          : null,
+        suspended: false,
+        profile: { state: "none", claims: [] },
+        counts: {},
+      };
+    },
+  });
+  const store = {
+    get: async (name: string, key: string) =>
+      name === "heads" ? [head] : meta.get(key),
+    put: async (_name: string, key: string, value: unknown) =>
+      meta.set(key, value),
+    list: async (name: string) =>
+      name === "ownhistory" ? [...local.values()] : [],
+    restoreServerOwn: async (_issuer: string, events: (typeof first)[]) => {
+      for (const event of events) local.set(event.id, event);
+      return [head];
+    },
+    rememberOwn: async (_issuer: string, events: (typeof first)[]) => {
+      for (const event of events) local.set(event.id, event);
+    },
+  };
+  const firstRead = await loadOwnHistory(store as any, current, {
+    registers: true,
+  });
+  assert.deepEqual(firstRead.frontier, [secondAccept.id]);
+  assert.deepEqual(deriveRegisters(firstRead).judgments.get(target), {
+    known: true,
+    value: "bless",
+    conflicted: false,
+    events: [first.id],
+  });
+  assert(!firstRead.events.has(outside.id));
+  head = clear.id;
+  const next = await loadOwnHistory(store as any, current, { registers: true });
+  assert.deepEqual(next.frontier, [clear.id]);
+  assert.deepEqual(deriveRegisters(next).judgments.get(target), {
+    known: true,
+    value: "clear",
+    conflicted: false,
+    events: [clear.id],
+  });
+  const offline = await loadOwnHistory(store as any, current, {
+    registers: true,
+    offline: true,
+  });
+  assert.equal(offline.complete, true);
+  assert.deepEqual(deriveRegisters(offline).judgments.get(target), {
+    known: true,
+    value: "clear",
+    conflicted: false,
+    events: [clear.id],
+  });
+  linked = false;
+  const separate = await loadOwnHistory(store as any, current, {
+    registers: true,
+  });
+  assert(!separate.events.has(first.id));
+  assert.deepEqual(deriveRegisters(separate).judgments.get(target), {
+    known: true,
+    value: "clear",
+    conflicted: false,
+    events: [clear.id],
+  });
 });

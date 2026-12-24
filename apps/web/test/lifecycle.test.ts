@@ -131,6 +131,7 @@ test("a planned handover persists both events and the new key before upload, sur
   await page.goto("/identity");
   await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
   await page.getByRole("button", { name: "Unlock", exact: true }).click();
+  await expect(page.getByText("Unlocked", { exact: true })).toBeVisible();
   await openWord(page, "vlacku");
   await page
     .locator("article.definition")
@@ -227,6 +228,7 @@ test("a compromise notice previews retained and excluded records, needs approval
   await page.getByRole("link", { name: /key (unlocked|locked)/ }).click();
   await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
   await page.getByRole("button", { name: "Unlock", exact: true }).click();
+  await expect(page.getByText("Unlocked", { exact: true })).toBeVisible();
   await openWord(page, "ckusro");
   await page
     .locator("article.definition")

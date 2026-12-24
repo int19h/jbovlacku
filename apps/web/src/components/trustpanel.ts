@@ -368,7 +368,6 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
                 body: null,
               },
             ]);
-            app.own.invalidate();
             app.announce(publicTrustOutcome(result));
             options.onDone();
           },

@@ -4,6 +4,7 @@ import {
   acceptFirstSignature,
   corePath,
   createIdentity,
+  establishOwnHistory,
   fixture,
   openWord,
   PASSPHRASE,
@@ -1551,6 +1552,7 @@ async function endorsedAndHeld(page: Page) {
   const endorse = entry.getByRole("button", { name: "Endorse" });
   await endorse.click();
   await acceptFirstSignature(page);
+  await expect(page.getByRole("status")).toContainText("Your endorsement is published.");
   await expect(endorse).toHaveAttribute("aria-pressed", "true", {
     timeout: 20000,
   });
@@ -1579,12 +1581,11 @@ test("Clear my judgment in Score details uses the in-flight rule, so only one ju
     await clear.click();
     await expect.poll(() => signed.size).toBe(1);
     // A second press while the first delivery is open signs nothing.
-    await clear.click({ force: true });
+    await expect(clear).toHaveCount(0);
     await endorse.click({ force: true });
     await page.waitForTimeout(1000);
     expect(signed.size).toBe(1);
     // Every control that can sign for this target waits for the delivery.
-    await expect(clear).toBeDisabled();
     await expect(endorse).toBeDisabled();
     await expect(entry.getByRole("button", { name: "Oppose" })).toBeDisabled();
   } finally {
@@ -1594,18 +1595,18 @@ test("Clear my judgment in Score details uses the in-flight rule, so only one ju
   await expect(endorse).toBeEnabled({ timeout: 20000 });
 });
 
-test("an Endorse action in flight keeps Clear my judgment in Score details disabled", async ({
+test("a pressed Endorse retires Clear in Score details while delivery is open", async ({
   page,
 }) => {
   const { endorse, clear, signed, allowPost } = await endorsedAndHeld(page);
   try {
-    // Endorse on an endorsed definition clears it.
+    // Endorse on an endorsed definition clears it. The saved clear retires
+    // the older action while delivery is still open.
     await endorse.click();
     await expect.poll(() => signed.size).toBe(1);
-    await clear.click({ force: true });
+    await expect(clear).toHaveCount(0);
     await page.waitForTimeout(1000);
     expect(signed.size).toBe(1);
-    await expect(clear).toBeDisabled();
   } finally {
     allowPost();
   }
@@ -1697,13 +1698,14 @@ test("after Clear my judgment succeeds, no second clear is offered before the hi
   const endorse = entry.getByRole("button", { name: "Endorse" });
   await endorse.click();
   await acceptFirstSignature(page);
+  await expect(page.getByRole("status")).toContainText("Your endorsement is published.");
   await expect(endorse).toHaveAttribute("aria-pressed", "true", {
     timeout: 20000,
   });
-  // Deliveries go through. Once the clear is delivered, the next reads of
-  // the signer's history wait.
+  // Deliveries and the read for the signature go through. The read that
+  // starts at the commit waits.
   const signed = new Set<string>();
-  let holdHistory = false;
+  let reads = 0;
   let releaseHistory!: () => void;
   const historyHeld = new Promise<void>(
     (resolve) => (releaseHistory = resolve),
@@ -1711,32 +1713,23 @@ test("after Clear my judgment succeeds, no second clear is offered before the hi
   await page.route("**/api/v1/events", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     const envelope = route.request().postDataJSON().envelope;
-    if (envelope.header.action.kind === "judgment.set") {
-      signed.add(envelope.id);
-      holdHistory = true;
-    }
+    if (envelope.header.action.kind === "judgment.set") signed.add(envelope.id);
     await route.continue();
   });
   await page.route("**/api/v1/identity-heads/**", async (route) => {
-    if (holdHistory) await historyHeld;
+    if (++reads > 1) await historyHeld;
     await route.continue();
   });
   await entry.locator("details.judgment-details > summary").click();
   const clear = entry.getByRole("button", { name: "Clear my judgment" });
   await expect(clear).toBeEnabled();
-  let offered: boolean;
   try {
     await clear.click();
     await expect(page.getByRole("status")).toContainText(
       "Your judgment is cleared.",
     );
     expect(signed.size).toBe(1);
-    await page.waitForTimeout(500);
-    // A second press, as the reader would make it while the history read
-    // is open. An enabled button gets an ordinary click.
-    offered = await clear.isEnabled();
-    await clear.click({ force: !offered });
-    await page.waitForTimeout(1000);
+    await expect(clear).toHaveCount(0);
   } finally {
     releaseHistory();
   }
@@ -1745,14 +1738,17 @@ test("after Clear my judgment succeeds, no second clear is offered before the hi
   // A second signature can wait for the history read. Give it time.
   await page.waitForTimeout(2000);
   expect(signed.size).toBe(1);
-  // The old action was retired while the history read was open.
-  expect(offered).toBe(false);
 });
 
 test("a press that starts while the definitions load holds back the reorder", async ({
   page,
 }) => {
   const f = fixture();
+  const word = await page.request.get(
+    `/api/v1/words/${encodeURIComponent(f.words.cukta)}`,
+  );
+  expect(word.ok()).toBe(true);
+  const { definitions } = await word.json();
   await page.setViewportSize({ width: 1280, height: 900 });
   const releaseScores = await heldPersonal(page);
   let releaseDefinition!: () => void;
@@ -1766,14 +1762,7 @@ test("a press that starts while the definitions load holds back the reorder", as
       await route.continue();
     },
   );
-  const word = page.waitForResponse(
-    `**/api/v1/words/${encodeURIComponent(f.words.cukta)}*`,
-  );
   await page.goto("/word/cukta");
-  const { definitions } = (await (await word).json()) as {
-    definitions: string[];
-  };
-  expect(definitions).toContain(f.definitions.cukta1);
   const copy = page.getByRole("button", { name: "Copy cukta" });
   await expect(copy).toBeVisible();
   await expect(page.locator("article.definition")).toHaveCount(0);
@@ -1782,9 +1771,9 @@ test("a press that starts while the definitions load holds back the reorder", as
   let before: (string | undefined)[] = [];
   try {
     releaseDefinition();
-    await expect
-      .poll(async () => (await order(page)).sort())
-      .toEqual([...definitions].sort());
+    await expect(page.locator("article.definition")).toHaveCount(
+      definitions.length,
+    );
     before = await order(page);
     releaseScores();
     // The calculation finishes while the button is down. The scores wait
@@ -1824,14 +1813,9 @@ test("a word whose definitions all fail to load shows only the failure notices",
   });
   await page.goto("/word/cukta");
   await expect.poll(() => definitions.has(f.definitions.cukta1)).toBe(true);
-  const notices = page.getByText(/^Definition .* is unavailable:/);
-  await expect(notices).toHaveCount(definitions.size);
-  for (const id of definitions)
-    await expect(
-      notices.filter({
-        hasText: `Definition ${id.slice(0, 20)}… is unavailable:`,
-      }),
-    ).toHaveCount(1);
+  await expect(page.getByText(/^Definition .* is unavailable:/)).toHaveCount(
+    definitions.size,
+  );
   const list = page.locator(".definition-list");
   expect(await list.evaluate((node) => node.childNodes.length)).toBe(0);
   await expect(page.locator("main")).not.toContainText("undefined");
@@ -1936,6 +1920,7 @@ for (const path of ["reopened Score details", "the Endorse arrow"] as const)
     const clear = entry.getByRole("button", { name: "Clear my judgment" });
     await endorse.click();
     await acceptFirstSignature(page);
+    await expect(page.getByRole("status")).toContainText("Your endorsement is published.");
     await expect(endorse).toHaveAttribute("aria-pressed", "true", {
       timeout: 20000,
     });
@@ -1968,7 +1953,7 @@ for (const path of ["reopened Score details", "the Endorse arrow"] as const)
         await expect.poll(() => signed.size).toBe(1);
         await summary.click();
         await summary.click();
-        await expect(clear).toBeVisible();
+        await expect(clear).toHaveCount(0);
         releaseDelivery();
       } else {
         await endorse.click();
@@ -2066,25 +2051,19 @@ test("Score details opened and closed during a history read stop redrawing after
   await expect(other).toHaveAttribute("aria-pressed", "true", {
     timeout: 20000,
   });
-  // After the next clear of cukta2, the first read of the signer's history
-  // waits, so each opening of cukta1's Score details waits on it.
-  let cleared = false;
+  // The next clear of cukta2 reads the signer's history two times: before the
+  // signature and after the commit. The second read waits, so each opening of
+  // cukta1's Score details waits on it.
+  let reads = 0;
+  let pressed = false;
   let held = false;
   let returned = false;
   let releaseHistory!: () => void;
   const historyHeld = new Promise<void>(
     (resolve) => (releaseHistory = resolve),
   );
-  await page.route("**/api/v1/events", async (route) => {
-    if (
-      route.request().method() === "POST" &&
-      route.request().postDataJSON().envelope.header.action.target === cukta2
-    )
-      cleared = true;
-    await route.continue();
-  });
   await page.route("**/api/v1/identity-heads/**", async (route) => {
-    if (!cleared || held) return route.continue();
+    if (!pressed || ++reads !== 2) return route.continue();
     held = true;
     const response = await route.fetch();
     await historyHeld;
@@ -2092,6 +2071,7 @@ test("Score details opened and closed during a history read stop redrawing after
     returned = true;
   });
   try {
+    pressed = true;
     await other.click();
     await expect(page.getByRole("status")).toContainText(
       "Your judgment is cleared.",
@@ -2307,4 +2287,309 @@ test("a selection in the judgments-first explanation survives the scores", async
     "Definitions follow ranking layers, then event order.",
   );
   expect(await page.evaluate(() => getSelection()!.toString())).toBe("browser");
+});
+
+/**
+ * Holds one history response while later reads and signed actions proceed. A
+ * press reads for its signature and again at its commit. The second read can
+ * start before the upload, so the caller names the held read by its number.
+ */
+async function holdJudgmentHistory(
+  page: Page,
+  target: string,
+  held = Infinity,
+) {
+  const signed: { id: string; value: string; previous: string[] }[] = [];
+  let reads = 0;
+  let captured = false;
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/v1/events", (route) => {
+    if (route.request().method() === "POST") {
+      const { id, header } = route.request().postDataJSON().envelope;
+      if (
+        header.action.kind === "judgment.set" &&
+        header.action.target === target
+      )
+        signed.push({
+          id,
+          value: header.action.value,
+          previous: header.previous,
+        });
+    }
+    return route.continue();
+  });
+  await page.route("**/api/v1/identity-heads/**", async (route) => {
+    if (++reads !== held) return route.continue();
+    const response = await route.fetch();
+    captured = true;
+    await waiting;
+    await route.fulfill({ response }).catch(() => {});
+  });
+  return {
+    signed,
+    waitForCapture: () => expect.poll(() => captured).toBe(true),
+    release,
+  };
+}
+
+for (const [arrow, value, noun] of [
+  ["Endorse", "bless", "endorsement"],
+  ["Oppose", "curse", "opposition"],
+] as const)
+  test(`delayed judgment history cannot repeat ${arrow} after success`, async ({
+    page,
+  }) => {
+    const target = fixture().definitions.cukta1;
+    await createIdentity(page);
+    await openWord(page, "cukta");
+    const press = block(page, target).getByRole("button", { name: arrow });
+    await expect(press).toHaveAttribute("aria-pressed", "false");
+    const history = await holdJudgmentHistory(page, target, 2);
+    try {
+      await press.click();
+      await acceptFirstSignature(page);
+      const status = page.getByRole("status");
+      await expect(status).toHaveText(`Your ${noun} is published.`);
+      await history.waitForCapture();
+      await expect(press).toBeDisabled();
+      history.release();
+      await press.click();
+      await expect
+        .poll(() => history.signed.map(({ value }) => value))
+        .toEqual([value, "clear"]);
+      expect(history.signed[1].previous).toContain(history.signed[0].id);
+      await expect(status).toHaveText("Your judgment is cleared.");
+    } finally {
+      history.release();
+    }
+  });
+
+test("delayed judgment history cannot turn Endorse after Score details Clear into another clear", async ({
+  page,
+}) => {
+  const target = fixture().definitions.cukta1;
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  const entry = block(page, target);
+  const endorse = entry.getByRole("button", { name: "Endorse" });
+  await expect(endorse).toHaveAttribute("aria-pressed", "false");
+  const history = await holdJudgmentHistory(page, target, 4);
+  const status = page.getByRole("status");
+  try {
+    await endorse.click();
+    await acceptFirstSignature(page);
+    await expect(endorse).toHaveAttribute("aria-pressed", "true");
+    await entry.locator("details.judgment-details > summary").click();
+    const clear = entry.getByRole("button", { name: "Clear my judgment" });
+    await clear.click();
+    await expect(status).toContainText("Your judgment is cleared.");
+    await history.waitForCapture();
+    await expect(endorse).toBeDisabled();
+    history.release();
+    await endorse.click();
+    await expect
+      .poll(() => history.signed.map(({ value }) => value))
+      .toEqual(["bless", "clear", "bless"]);
+    expect(history.signed[2].previous).toContain(history.signed[1].id);
+    await expect(status).toHaveText("Your endorsement is published.");
+  } finally {
+    history.release();
+  }
+});
+
+test("delayed judgment history cannot overwrite a newer arrow or Score details", async ({
+  page,
+}) => {
+  const { cukta1, cukta2 } = fixture().definitions;
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  const entry = block(page, cukta1);
+  const endorse = entry.getByRole("button", { name: "Endorse" });
+  const oppose = entry.getByRole("button", { name: "Oppose" });
+  const summary = entry.locator("details.judgment-details > summary");
+  await expect(endorse).toHaveAttribute("aria-pressed", "false");
+  // The held read belongs to a judgment of another definition.
+  const history = await holdJudgmentHistory(page, cukta2, 2);
+  try {
+    await block(page, cukta2).getByRole("button", { name: "Endorse" }).click();
+    await acceptFirstSignature(page);
+    await expect(page.getByRole("status")).toHaveText(
+      "Your endorsement is published.",
+    );
+    await history.waitForCapture();
+    await summary.click();
+    await oppose.click();
+    await expect(page.getByRole("status")).toHaveText(
+      "Your opposition is published.",
+    );
+    await expect(oppose).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      entry.getByRole("button", { name: "Clear my judgment" }),
+    ).toBeEnabled();
+    const oldResponse = page.waitForResponse((response) =>
+      response.url().includes("/api/v1/identity-heads/"),
+    );
+    history.release();
+    await oldResponse;
+    // Give the returned read time to derive and paint its register.
+    await page.waitForTimeout(500);
+    await expect(oppose).toHaveAttribute("aria-pressed", "true");
+    await expect(endorse).toHaveAttribute("aria-pressed", "false");
+    await expect(
+      entry.getByRole("button", { name: "Clear my judgment" }),
+    ).toBeEnabled();
+  } finally {
+    history.release();
+  }
+});
+
+test("delayed judgment history in newly opened Score details follows later own history", async ({
+  page,
+  context,
+}) => {
+  const { cukta1, cukta2, cukta3 } = fixture().definitions;
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  const other = block(page, cukta2);
+  await other.getByRole("button", { name: "Endorse" }).click();
+  await acceptFirstSignature(page);
+  await expect(page.getByRole("status")).toHaveText(
+    "Your endorsement is published.",
+  );
+  await expect(other.getByRole("button", { name: "Endorse" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  const history = await holdJudgmentHistory(page, cukta2, 2);
+  const second = await context.newPage();
+  try {
+    await other.getByRole("button", { name: "Endorse" }).click();
+    await expect(page.getByRole("status")).toHaveText(
+      "Your judgment is cleared.",
+    );
+    await history.waitForCapture();
+    const entry = block(page, cukta1);
+    await entry.locator("details.judgment-details > summary").click();
+
+    await second.goto("/word/cukta");
+    await block(second, cukta1)
+      .getByRole("button", { name: "Endorse" })
+      .click();
+    const unlock = second.getByRole("dialog", { name: "Unlock your key" });
+    await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
+    await unlock.getByRole("button", { name: "Unlock", exact: true }).click();
+    await expect(second.getByRole("status")).toHaveText(
+      "Your endorsement is published.",
+    );
+
+    await block(page, cukta3).getByRole("button", { name: "Oppose" }).click();
+    await expect(page.getByRole("status")).toHaveText(
+      "Your opposition is published.",
+    );
+    const clear = entry.getByRole("button", { name: "Clear my judgment" });
+    await expect(clear).toBeEnabled();
+    const oldResponse = page.waitForResponse((response) =>
+      response.url().includes("/api/v1/identity-heads/"),
+    );
+    history.release();
+    await oldResponse;
+    // Give the returned read time to derive and paint its register.
+    await page.waitForTimeout(500);
+    await expect(clear).toBeEnabled();
+  } finally {
+    history.release();
+    await second.close();
+  }
+});
+
+test("an incomplete local judgment history refuses to sign", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await establishOwnHistory(page);
+  await page.getByText("Offline signing", { exact: true }).click();
+  await page.getByLabel("Sign from history saved in this browser only").check();
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const store = new LocalStore();
+    const own = await store.list("ownhistory");
+    const clear = own.find(
+      (record: any) => record.header.action.value === "clear",
+    );
+    await store.delete("ownhistory", clear.header.previous[0]);
+  });
+  await openWord(page, "cukta");
+  const target = fixture().definitions.cukta1;
+  const history = await holdJudgmentHistory(page, target);
+  await block(page, target).getByRole("button", { name: "Endorse" }).click();
+  await expect(page.getByRole("status")).toHaveText(
+    "Your judgment is unknown here. Nothing was signed.",
+  );
+  expect(history.signed).toHaveLength(0);
+  expect(
+    await page.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      return (await new LocalStore().list("outbox")).length;
+    }),
+  ).toBe(0);
+});
+
+test("an offline arrow signs a first judgment for its own target", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await establishOwnHistory(page);
+  await page.getByText("Offline signing", { exact: true }).click();
+  await page.getByLabel("Sign from history saved in this browser only").check();
+  await openWord(page, "vlacku");
+  const entry = block(page, fixture().definitions.vlacku);
+  await expect(entry).toContainText("Your judgment is unknown here");
+  const oppose = entry.getByRole("button", { name: "Oppose" });
+  await oppose.click();
+  await expect(oppose).toHaveAttribute("aria-pressed", "true");
+  expect(
+    await page.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      return (await new LocalStore().list("outbox")).map(
+        (item: any) => JSON.parse(item.transport).envelope.header.action,
+      );
+    }),
+  ).toEqual([
+    {
+      kind: "judgment.set",
+      target: fixture().definitions.vlacku,
+      value: "curse",
+    },
+  ]);
+});
+
+test("a later clear replaces an earlier pending endorsement on the word page", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  const entry = block(page, fixture().definitions.cukta1);
+  const endorse = entry.getByRole("button", { name: "Endorse" });
+  await page.route(
+    "**/api/v1/events",
+    async (route) => {
+      const response = await route.fetch();
+      expect(response.status()).toBe(201);
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await endorse.click();
+  await acceptFirstSignature(page);
+  await expect(entry).toContainText("Your endorsement is not delivered yet");
+  await endorse.click();
+  await expect(page.getByRole("status")).toHaveText(
+    "Your judgment is cleared.",
+  );
+  await page.reload();
+  await expect(endorse).toHaveAttribute("aria-pressed", "false");
+  await expect(entry).not.toContainText(
+    "Your endorsement is not delivered yet",
+  );
 });

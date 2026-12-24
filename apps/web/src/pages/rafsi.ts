@@ -13,6 +13,7 @@ import { el, p, text, link, button, field, describe } from "../lib/dom.ts";
 import { nullOnSpellingRefusal } from "../lib/core-error.ts";
 import {
   navigate,
+  navigationCount,
   routes,
   type RenderContext,
   type Route,
@@ -621,6 +622,7 @@ export async function claimPage(
                   sources: [],
                   legacy: null,
                 };
+                const requests = navigationCount();
                 const result = await app.signer.publish([
                   {
                     action: {
@@ -640,8 +642,9 @@ export async function claimPage(
                     body: null,
                   },
                 ]);
-                app.own.invalidate();
-                navigate(`${routes.word(spelling)}?fresh=1`);
+                // The word page opens only if the reader did not go elsewhere.
+                if (navigationCount() === requests)
+                  navigate(`${routes.word(spelling)}?fresh=1`);
                 app.announce(
                   announce.signed(
                     result,

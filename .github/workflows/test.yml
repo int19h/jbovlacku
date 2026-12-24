@@ -225,9 +225,9 @@ jobs:
 
   firefox-editing-and-authoring:
     runs-on: ubuntu-24.04
-    # Firefox took 11 to 12 minutes in 4 runs since the browser install
-    # stopped using apt.
-    timeout-minutes: 30
+    # Firefox took 22 to 30 minutes in 9 passed runs in December 2026. The
+    # same tests need 24 minutes on one runner and 30 minutes on another.
+    timeout-minutes: 45
     env:
       CARGO_BUILD_JOBS: "2"
       CARGO_TARGET_DIR: /build/jbovlacku/target

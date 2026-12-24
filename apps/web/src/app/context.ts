@@ -8,49 +8,184 @@ import type { Shell } from "./shell.ts";
 import {
   deriveRegisters,
   loadOwnHistory,
+  trustRows,
+  trustSubjects,
+  type OwnHistory,
   type OwnRegisters,
+  type TrustRow,
 } from "../data/history.ts";
-import { describe } from "../lib/dom.ts";
+import { getIdentity, getManifest } from "../data/api.ts";
 
-/** Cached own registers. Known state comes from authenticated own history only. */
+/** The reader's public trust choices, one row for each person and scope. */
+export interface TrustView {
+  rows: TrustRow[];
+  /** The known subject keys of each scope, by scope key. */
+  subjects: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The person of each subject key that the home server or this browser knows. */
+  actors: ReadonlyMap<string, string>;
+  history: OwnHistory;
+  /** True when a complete online read confirms the rows. */
+  complete: boolean;
+}
+interface TrustOptions {
+  /** Ask the home server for the person of each key that has no saved answer. */
+  ask?: boolean;
+  /** Keys with their person, from an answer that the caller already holds. */
+  hints?: readonly (readonly [key: string, person: string])[];
+}
+/** What a listener learns when the own history or its delivery changed. */
+export interface OwnChange {
+  /** The targets of the judgments that this tab just saved. */
+  judged?: ReadonlySet<string>;
+  /** Records whose delivery attempt ended. The history itself did not change. */
+  delivered?: readonly string[];
+}
+interface OwnRead {
+  history: Promise<OwnHistory | null>;
+  registers?: Promise<OwnRegisters | null>;
+  /** The server did not confirm the whole history, so the next page reads again. */
+  onePage: boolean;
+}
+/**
+ * The reader's own choices. Each one comes from a cached read of the
+ * authenticated own history. The history saved in this browser is the only
+ * memory of choices.
+ */
 export class OwnState {
-  private cache: Promise<OwnRegisters | null> | null = null;
-  private listeners = new Set<() => void>();
+  private cache: OwnRead | null = null;
+  private listeners = new Set<(change: OwnChange) => void>();
   constructor(
     private store: LocalStore,
     private session: Session,
     private offline: () => boolean,
   ) {
+    let identity = session.identity;
     session.subscribe(() => {
-      if (!session.backup) this.invalidate();
+      if (session.identity === identity) return;
+      identity = session.identity;
+      this.invalidate();
     });
   }
-  subscribe(listener: () => void) {
+  subscribe(listener: (change: OwnChange) => void) {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
-  /** Returns the registers, or null when they cannot be established. */
+  /** Returns the judgments, or null when no history can be read. */
   registers(): Promise<OwnRegisters | null> {
-    const identity = this.session.identity;
-    if (!identity || !this.session.storageAvailable)
-      return Promise.resolve(null);
-    if (!this.cache) {
-      this.cache = loadOwnHistory(this.store, identity, {
-        offline: this.offline(),
-      })
-        .then((history) => deriveRegisters(history))
-        .catch((error) => {
-          this.lastError = describe(error);
-          return null;
-        });
-    }
-    return this.cache;
+    return this.current((read) => {
+      return (read.registers ??= read.history.then(
+        (history) => history && deriveRegisters(history),
+      ));
+    });
   }
-  lastError: string | null = null;
-  invalidate() {
+  /**
+   * Returns the public trust choices, or null when no history can be read.
+   * Only the option `ask` lets it ask the home server for the person of a key.
+   */
+  trust(options: TrustOptions = {}): Promise<TrustView | null> {
+    return this.current(async (read) => {
+      const history = await read.history;
+      if (!history) return null;
+      const subjects = trustSubjects(history);
+      const actors = await this.trustActors(history, subjects, options);
+      return {
+        rows: trustRows(history, actors),
+        subjects,
+        actors,
+        history,
+        complete: history.complete && history.snapshot !== null,
+      };
+    });
+  }
+  /** A result belongs to the identity that asked for it. */
+  private async current<T>(
+    result: (read: OwnRead) => Promise<T | null>,
+  ): Promise<T | null> {
+    const identity = this.session.identity;
+    if (!identity || !this.session.storageAvailable) return null;
+    const value = await result((this.cache ??= this.read(identity)));
+    return identity === this.session.identity ? value : null;
+  }
+  private read(identity: string): OwnRead {
+    const load = (offline: boolean) =>
+      loadOwnHistory(this.store, identity, { offline, registers: true });
+    const offline = this.offline();
+    const read: OwnRead = {
+      history: load(offline).then(
+        (history) => {
+          read.onePage = !offline && !history.complete;
+          return history;
+        },
+        () => {
+          read.onePage = true;
+          return offline ? null : load(true).catch(() => null);
+        },
+      ),
+      onePage: false,
+    };
+    return read;
+  }
+  /**
+   * Finds the person of each subject. The first key of a person never changes,
+   * so one answer for each key is enough. Missing data makes no history incomplete.
+   */
+  private async trustActors(
+    history: OwnHistory,
+    scopes: ReadonlyMap<string, ReadonlySet<string>>,
+    { ask = false, hints = [] }: TrustOptions,
+  ): Promise<ReadonlyMap<string, string>> {
+    const key = `own-trust-actors:${history.identity}`;
+    const saved = new Map(
+      await this.store
+        .get<[string, string][]>("meta", key)
+        .catch(() => undefined),
+    );
+    const actors = new Map([...saved, ...hints]);
+    const subjects = [
+      ...new Set([...scopes.values()].flatMap((keys) => [...keys])),
+    ];
+    const missing =
+      ask && history.snapshot
+        ? subjects.filter((subject) => !actors.has(subject))
+        : [];
+    if (missing.length)
+      try {
+        const { snapshot, view } = await getManifest();
+        for (let i = 0; i < missing.length; i += 4) {
+          const answers = await Promise.allSettled(
+            missing
+              .slice(i, i + 4)
+              .map((subject) => getIdentity(subject, { snapshot, view })),
+          );
+          for (const answer of answers)
+            if (answer.status === "fulfilled")
+              actors.set(answer.value.identity, answer.value.actor);
+          if (answers.some((answer) => answer.status === "rejected")) break;
+        }
+      } catch {
+        // The next view that asks tries these keys again.
+      }
+    const learned = subjects.filter(
+      (subject) =>
+        actors.has(subject) && actors.get(subject) !== saved.get(subject),
+    );
+    for (const subject of learned) saved.set(subject, actors.get(subject)!);
+    if (learned.length)
+      await this.store.put("meta", key, [...saved]).catch(() => {});
+    return actors;
+  }
+  /** Drops a read that serves one page. The next page asks the server again. */
+  navigated() {
+    if (this.cache?.onePage) this.cache = null;
+  }
+  notify(change: OwnChange) {
+    for (const listener of [...this.listeners])
+      notifyListener(listener, change);
+  }
+  /** Reads the history again, for a change of the saved records. */
+  invalidate(judged?: ReadonlySet<string>) {
     this.cache = null;
-    this.lastError = null;
-    for (const listener of this.listeners) notifyListener(listener);
+    this.notify({ judged });
   }
 }
 export interface App {

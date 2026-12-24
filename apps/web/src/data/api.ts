@@ -1496,7 +1496,7 @@ export async function identityHeads(
 }
 export async function getIdentity(
   identity: string,
-  options: RequestOptions & { snapshot?: string; fresh?: boolean } = {},
+  options: RequestOptions & { snapshot?: string; view?: string; fresh?: boolean } = {},
 ): Promise<IdentityResponse> {
   if (!identityId(identity)) throw new Error("The identity is invalid.");
   // Read the snapshot pin and the request options once, for the URL, the
@@ -1506,7 +1506,8 @@ export async function getIdentity(
   if (request.fresh && !snapshot) await waitForMaterialization(request);
   const params = new URLSearchParams();
   if (snapshot) params.set("snapshot", snapshot);
-  if (preferredView) params.set("view", preferredView);
+  const view = request.view ?? preferredView;
+  if (view) params.set("view", view);
   const query = params.size ? `?${params}` : "";
   const value = await api<unknown>(
     `/identities/${encodeURIComponent(identity)}${query}`,
@@ -1516,6 +1517,7 @@ export async function getIdentity(
     !isObject(value) ||
     !hashId(value.snapshot) ||
     (snapshot && value.snapshot !== snapshot) ||
+    (request.view !== undefined && value.view !== request.view) ||
     value.identity !== identity ||
     !identityId(value.actor) ||
     !isObject(value.profile) ||

@@ -840,7 +840,6 @@ export async function publishPage(
             }
             try {
               bindSaved();
-              app.own.invalidate();
               // The action starts first, so the first paint shows its progress.
               const delivery = app.delivery.deliverGroup(
                 signed.ids,

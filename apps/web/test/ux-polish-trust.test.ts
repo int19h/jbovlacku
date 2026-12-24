@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
+  acceptFirstSignature,
   createIdentity,
   fixture,
   openWord,
@@ -395,8 +396,7 @@ for (const startOpen of [false, true])
           .querySelector("summary")
           ?.textContent?.includes("How the two views work"),
       ) as HTMLDetailsElement;
-      const race = window as unknown as { saved?: boolean; old?: Element };
-      race.old = old;
+      const race = window as unknown as { saved?: boolean };
       const changed = new Promise<void>((resolve) => {
         const observer = new MutationObserver(() => {
           if (old.open === startOpen) return;
@@ -418,16 +418,11 @@ for (const startOpen of [false, true])
     );
     await summary.click();
     await expect(remove).toHaveCount(1);
-    const result = await details.evaluate((node) => ({
-      rebuilt: node !== (window as unknown as { old: Element }).old,
-      open: (node as HTMLDetailsElement).open,
-      paragraphs: node.querySelectorAll(".body p").length,
-    }));
-    expect(result).toEqual({
-      rebuilt: true,
-      open: !startOpen,
-      paragraphs: startOpen ? 0 : 4,
-    });
+    // Only the lists are drawn again, so the explanation keeps its state.
+    const open = () =>
+      details.evaluate((node) => (node as HTMLDetailsElement).open);
+    expect(await open()).toBe(!startOpen);
+    if (!startOpen) await expect(details.locator(".body p")).toHaveCount(4);
   });
 
 test("a calculation that ends after a view switch updates the private rule reasons", async ({
@@ -616,4 +611,63 @@ test("a rule saved before this browser had a key is described as such", async ({
   ).toContainText(
     "This rule was saved before this browser had a key. It moves to your key when you create or restore one, unless your key already has a rule for the same person and scope. That rule then takes priority.",
   );
+});
+
+test("public trust Undo cannot sign twice while its first clear is pending", async ({
+  page,
+}) => {
+  const subject = fixture().identities.author;
+  await createIdentity(page);
+  await openPerson(page, subject);
+  await page.getByRole("button", { name: "Trust their judgments" }).click();
+  const panel = page.getByRole("region", { name: /^Trust\b/ });
+  await panel.getByRole("radio", { name: /Publicly/ }).check();
+  await panel.getByRole("button", { name: "Trust", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Trust", exact: true })
+    .click();
+  await acceptFirstSignature(page);
+  await expect(page.getByRole("status")).toContainText(
+    "Signed. Others can build on it.",
+  );
+  await page.getByRole("link", { name: /^Trust:/ }).click();
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  const cleared = new Set<string>();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/v1/events", async (route) => {
+    if (route.request().method() === "POST") {
+      const { id, header } = route.request().postDataJSON().envelope;
+      if (
+        header.action.kind === "trust.set" &&
+        header.action.subject === subject &&
+        header.action.value === "clear"
+      ) {
+        cleared.add(id);
+        await held;
+      }
+    }
+    await route.continue();
+  });
+  try {
+    // The page itself refuses the second press, before the signer.
+    const refused = await undo.evaluate((node: HTMLButtonElement) => {
+      node.click();
+      const { disabled } = node;
+      node.dispatchEvent(new MouseEvent("click"));
+      return disabled;
+    });
+    expect(refused).toBe(true);
+    await expect.poll(() => cleared.size).toBe(1);
+    // The saved clear already removed the row.
+    await expect(undo).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await expect(page.locator("#app > [role=status]")).toContainText(
+    "Signed a clear.",
+  );
+  await expect(undo).toHaveCount(0);
+  expect(cleared.size).toBe(1);
 });

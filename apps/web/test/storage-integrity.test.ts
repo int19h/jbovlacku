@@ -237,7 +237,7 @@ for (const mode of ["ignore", "trust"] as const) {
         const app = {
           store: stores[0],
           session: { identity, preferences: defaultPreferences },
-          own: { registers: async () => null },
+          own: { trust: async () => null, subscribe: () => () => {} },
           personal: { loadedContinuity: null, subscribe: () => () => {} },
           announce: () => {},
         };

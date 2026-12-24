@@ -14,7 +14,7 @@ The Node.js server stores records in local object files and SQLite. It admits si
 The browser app covers reading, contributing, and personal ranking:
 
 - Anonymous lookup through server search or downloaded language packages, with Lojban morphology, compound cmavo matching, and glob and regular-expression patterns.
-- Word pages that show every definition under the selected view, with revision comparisons, source evidence, rafsi pairs, and reviewer details.
+- Word pages that show every definition under the selected view, with revision comparisons, source evidence, rafsi pairs, and reviewer details. The judgment arrows sign the action that they show. If own history changes that action, the browser asks the reader to try again.
 - Local keys with encrypted backups, signed delivery with per-server receipts, and flows that hand a key over to a successor or mark it as compromised. If the browser cannot save a delivery result, the open tab keeps that exact result and retries only the local save. Within this tab, that recipient gets no new request until the save commits or a newer saved row supersedes the result. A validated acceptance needs no further POST to that recipient. Within this tab, automatic delivery honors Retry-After that the browser can read. If it postpones a known envelope read or repair, the tab keeps that operation for the next turn.
 - A guided authoring wizard and a full editor with accessible rich-text fields, a lujvo builder, and a gismu generator.
 - A personal view that verifies the snapshot records in a Web Worker and ranks words locally with the reader's private trust choices.

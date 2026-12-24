@@ -47,7 +47,7 @@ export default defineConfig({
     },
     {
       name: "firefox-ux-word",
-      testMatch: /ux-polish-word\.test\.ts/,
+      testMatch: /(?:ux-polish-word|judgment-history-intent)\.test\.ts/,
       use: { browserName: "firefox" },
     },
     {

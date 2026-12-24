@@ -9,7 +9,7 @@ import {
   scoreHeadline,
   plural,
 } from "../lib/format.ts";
-import type { App } from "../app/context.ts";
+import type { App, OwnChange } from "../app/context.ts";
 import type {
   Envelope,
   JudgmentValue,
@@ -17,13 +17,19 @@ import type {
   Calculation,
   ReviewerDetail,
 } from "../model/types.ts";
-import type { RegisterState } from "../data/history.ts";
+import {
+  deriveRegisters,
+  matchesRegister,
+  unknownRegister,
+  type RegisterState,
+} from "../data/history.ts";
 import type { OutboxItem } from "../data/store.ts";
 import { isActive } from "../data/delivery.ts";
 import { announce } from "../data/delivery-summary.ts";
 import { getEnvelope, getWord } from "../data/api.ts";
 import { identityLink } from "./attribution.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
+import { actsOn, clear, redraw } from "../lib/redraw.ts";
 import { describeProfile } from "../model/profiles.ts";
 import { influenceText, routeNote } from "../model/reviewers.ts";
 
@@ -55,46 +61,28 @@ export interface JudgmentOptions {
   /** Called after a judgment is signed and the first delivery attempt finished. */
   onChange?: () => void;
 }
-function ownValue(
+async function ownValue(
   app: App,
   id: string,
-  pending: OutboxItem[],
-): Promise<{
-  state: RegisterState<JudgmentValue>;
-  pending: OutboxItem | null;
-}> {
-  const pendingItem =
-    pending
-      .filter(
-        (item) =>
-          item.label &&
-          isActive(item) &&
-          item.identity === app.session.identity,
-      )
-      .map((item) => ({
-        item,
-        action: JSON.parse(item.transport).envelope.header.action,
-      }))
-      .filter(
-        ({ action }) => action.kind === "judgment.set" && action.target === id,
-      )
-      .map(({ item }) => item)
-      .at(-1) ?? null;
-  return app.own.registers().then((registers) => {
-    // A register that the authenticated history does not name is a known
-    // absence only when that history is complete. History saved in this
-    // browser alone never proves completeness against the server.
-    const found = registers?.judgments.get(id);
-    const complete = Boolean(registers?.complete) && !app.offlineSigning.value;
-    return {
-      state: found
-        ? found
-        : registers && complete
-          ? { known: true, value: null, conflicted: false, events: [] }
-          : { known: false },
-      pending: pendingItem,
-    };
-  });
+): Promise<RegisterState<JudgmentValue>> {
+  const registers = await app.own.registers();
+  // A register that the authenticated history does not name is a known
+  // absence only when that history is complete. History saved in this
+  // browser alone never proves completeness against the server.
+  return (
+    registers?.judgments.get(id) ??
+    (registers?.complete
+      ? { known: true, value: null, conflicted: false, events: [] }
+      : unknownRegister)
+  );
+}
+/** The saved record of the shown judgment that still needs delivery. */
+async function undelivered(app: App, state: RegisterState<JudgmentValue>) {
+  if (!state.known || state.conflicted) return undefined;
+  const items = await Promise.all(
+    state.events.map((id) => app.store.get<OutboxItem>("outbox", id)),
+  );
+  return items.find((item) => item && isActive(item));
 }
 /**
  * Targets with a judgment action in flight. A control for such a target
@@ -109,17 +97,78 @@ function setBusy(target: string, value: boolean) {
   else busy.delete(target);
   for (const listener of busyListeners) listener();
 }
-/**
- * Per target, the number of judgment actions that succeeded on this page.
- * Actions in Score details are drawn from a history read. Once another
- * action for the target succeeds, every set drawn before it is retired: its
- * buttons stay disabled until a fresh history read draws what to offer.
- */
-const settled = new Map<string, number>();
-const retireListeners = new Set<(target: string) => void>();
-function retireActions(target: string) {
-  settled.set(target, (settled.get(target) ?? 0) + 1);
-  for (const listener of [...retireListeners]) listener(target);
+
+type JudgmentChoice =
+  | { arrow: "bless" | "curse"; value: JudgmentValue }
+  | { value: JudgmentValue; events: string[] };
+
+/** Checks the choice against the history used for the signature. */
+async function signJudgment(
+  app: App,
+  target: JudgmentTarget,
+  options: JudgmentOptions,
+  choice: JudgmentChoice,
+) {
+  if (busy.has(target.id)) return;
+  const identity = app.session.identity;
+  const canUseChoice = () =>
+    !busy.has(target.id) && (!identity || identity === app.session.identity);
+  await app.session.requireUnlocked(target.describe(choice.value), async () => {
+    if (!canUseChoice() || !(await app.session.firstSignatureDisclosure()))
+      return;
+    if (!canUseChoice()) return;
+    setBusy(target.id, true);
+    const { value } = choice;
+    try {
+      const result = await app.signer.publish([
+        {
+          action: { kind: "judgment.set", target: target.id, value },
+          body: null,
+          label: target.spelling ? { subject: target.spelling } : undefined,
+          checkHistory(history) {
+            if (!history.complete)
+              throw new Error(
+                "Your judgment is unknown here. Nothing was signed.",
+              );
+            const current = deriveRegisters(history, target.id).judgments.get(
+              target.id,
+            );
+            if ("arrow" in choice) {
+              const now =
+                current?.known && current.value === choice.arrow
+                  ? "clear"
+                  : choice.arrow;
+              if (now !== value)
+                throw new Error(
+                  "Your judgment changed. Nothing was signed. Check the arrows and try again.",
+                );
+            } else {
+              if (!matchesRegister(current, choice.events))
+                throw new Error("Your judgment changed. Nothing was signed.");
+            }
+          },
+        },
+      ]);
+      app.announce(
+        announce.signed(
+          result,
+          value === "clear"
+            ? "arrow" in choice
+              ? "Your judgment is cleared."
+              : "Your judgment is cleared. The earlier public record stays in history."
+            : value === "bless"
+              ? "Your endorsement is published."
+              : "Your opposition is published.",
+          "Your judgment is signed and saved here. Delivery is not finished. See Not delivered.",
+        ),
+      );
+      options.onChange?.();
+    } catch (error) {
+      app.announce(describe(error));
+    } finally {
+      setBusy(target.id, false);
+    }
+  });
 }
 const controls = new WeakMap<HTMLElement, (options: JudgmentOptions) => void>();
 const detailsPainters = new WeakMap<HTMLDetailsElement, () => void>();
@@ -188,11 +237,15 @@ export function judgmentControl(
   };
   paint(options);
   controls.set(wrapper, paint);
-  // Disabled while storage is unavailable, and while a judgment action for
-  // this target is in flight anywhere on the page.
+  // True from the commit of a judgment for this target until a history read
+  // that holds the record is on screen. A press before that would act on the
+  // judgment that the record replaced.
+  let outdated = false;
+  // Disabled also while storage is unavailable, and while a judgment action
+  // for this target is in flight anywhere on the page.
   const syncDisabled = () => {
     endorse.disabled = oppose.disabled =
-      !app.session.storageAvailable || busy.has(target.id);
+      outdated || !app.session.storageAvailable || busy.has(target.id);
   };
   syncDisabled();
   if (!app.session.storageAvailable) {
@@ -203,100 +256,102 @@ export function judgmentControl(
   group.append(endorse, score, oppose);
   const ownNote = el("span", { class: "meta own-judgment" });
   wrapper.append(group, ownNote);
-  const applyOwn = async () => {
-    try {
-      const items = await app.delivery.items();
-      const { state, pending } = await ownValue(app, target.id, items);
-      for (const node of [endorse, oppose]) {
-        node.removeAttribute("aria-pressed");
-        node.classList.remove("pending");
-        node.removeAttribute("aria-describedby");
-      }
-      ownNote.textContent = "";
-      if (pending) {
-        const value = JSON.parse(pending.transport).envelope.header.action
-          .value;
-        const node =
-          value === "bless" ? endorse : value === "curse" ? oppose : null;
-        node?.classList.add("pending");
-        ownNote.textContent =
+  let displayed: RegisterState<JudgmentValue> = unknownRegister;
+  const paintOwn = (
+    state: RegisterState<JudgmentValue>,
+    pending: OutboxItem | undefined,
+    branches: HTMLElement | undefined,
+  ) => {
+    displayed = state;
+    for (const node of [endorse, oppose]) {
+      node.removeAttribute("aria-pressed");
+      node.classList.remove("pending");
+      node.removeAttribute("aria-describedby");
+    }
+    const note: Node[] = [];
+    if (pending) {
+      const value = JSON.parse(pending.transport).envelope.header.action.value;
+      const node =
+        value === "bless" ? endorse : value === "curse" ? oppose : null;
+      node?.classList.add("pending");
+      note.push(
+        text(
           value === "clear"
             ? "Your clear is not delivered yet"
-            : `Your ${value === "bless" ? "endorsement" : "opposition"} is not delivered yet`;
-        return;
-      }
-      if (!state.known) {
-        ownNote.textContent = app.session.identity
-          ? "Your judgment is unknown here"
-          : "";
-        return;
-      }
-      if (state.conflicted) {
-        ownNote.append(
-          text("Your judgment conflicts between devices. "),
-          await conflictBranches(app, state.events),
-        );
-        return;
-      }
+            : `Your ${value === "bless" ? "endorsement" : "opposition"} is not delivered yet`,
+        ),
+      );
+    }
+    if (!state.known) {
+      if (app.session.identity)
+        note.push(text("Your judgment is unknown here"));
+    } else if (state.conflicted) {
+      note.push(text("Your judgment conflicts between devices. "));
+      if (branches) note.push(branches);
+    } else {
       endorse.setAttribute("aria-pressed", String(state.value === "bless"));
       oppose.setAttribute("aria-pressed", String(state.value === "curse"));
+    }
+    redraw(ownNote, note);
+  };
+  let reads = 0;
+  let painted = 0;
+  let released = false;
+  const applyOwn = async ({ judged, delivered }: OwnChange = {}) => {
+    // The end of a delivery changes only the label of the records it sent. A
+    // draw in progress can already have the older label, so it starts again.
+    if (
+      delivered &&
+      painted === reads &&
+      !(
+        displayed.known && displayed.events.some((id) => delivered.includes(id))
+      )
+    )
+      return;
+    const read = ++reads;
+    if (judged?.has(target.id)) {
+      outdated = true;
+      syncDisabled();
+    }
+    const identity = app.session.identity;
+    const current = () =>
+      !released && read === reads && identity === app.session.identity;
+    try {
+      const state = await ownValue(app, target.id);
+      if (!current()) return;
+      const pending = await undelivered(app, state);
+      if (!current()) return;
+      const branches =
+        !pending && state.known && state.conflicted
+          ? await conflictBranches(app, state.events)
+          : undefined;
+      if (current()) paintOwn(state, pending, branches);
     } catch (error) {
-      ownNote.textContent = describe(error);
+      if (current()) redraw(ownNote, [text(describe(error))]);
+    }
+    if (current()) {
+      painted = read;
+      outdated = false;
+      syncDisabled();
     }
   };
-  void applyOwn();
-  // The subscriptions last while the control is in the document.
-  onDisconnect(
-    wrapper,
-    app.own.subscribe(() => void applyOwn()),
-    options.signal,
-  );
+  const unsubscribe = app.own.subscribe((change) => void applyOwn(change));
   busyListeners.add(syncDisabled);
   onDisconnect(
     wrapper,
-    () => busyListeners.delete(syncDisabled),
+    () => {
+      released = true;
+      unsubscribe();
+      busyListeners.delete(syncDisabled);
+    },
     options.signal,
   );
-  const act = (arrow: "bless" | "curse") => async () => {
-    if (busy.has(target.id)) return;
-    const pressed =
-      (arrow === "bless" ? endorse : oppose).getAttribute("aria-pressed") ===
-      "true";
-    const value: JudgmentValue = pressed ? "clear" : arrow;
-    await app.session.requireUnlocked(target.describe(value), async () => {
-      if (!(await app.session.firstSignatureDisclosure())) return;
-      if (busy.has(target.id)) return;
-      setBusy(target.id, true);
-      try {
-        const result = await app.signer.publish([
-          {
-            action: { kind: "judgment.set", target: target.id, value },
-            body: null,
-            label: target.spelling ? { subject: target.spelling } : undefined,
-          },
-        ]);
-        app.own.invalidate();
-        retireActions(target.id);
-        app.announce(
-          announce.signed(
-            result,
-            value === "clear"
-              ? "Your judgment is cleared."
-              : value === "bless"
-                ? "Your endorsement is published."
-                : "Your opposition is published.",
-            "Your judgment is signed and saved here. Delivery is not finished. See Not delivered.",
-          ),
-        );
-        options.onChange?.();
-      } catch (error) {
-        app.announce(describe(error));
-      } finally {
-        setBusy(target.id, false);
-        void applyOwn();
-      }
+  void applyOwn();
+  const act = (arrow: "bless" | "curse") => () =>
+    signJudgment(app, target, options, {
+      arrow,
+      value: displayed.known && displayed.value === arrow ? "clear" : arrow,
     });
-  };
   endorse.addEventListener("click", act("bless"));
   oppose.addEventListener("click", act("curse"));
   return wrapper;
@@ -691,71 +746,24 @@ function renderOwnActions(
   slot: HTMLElement,
 ) {
   let released = false;
-  // These buttons share the page-wide in-flight set with the judgment
-  // controls, so one target never has two judgment actions in flight.
-  // They also describe the judgment that one history read found. After any
-  // judgment action for the target succeeds, in any control or disclosure,
-  // they stay disabled, and a fresh history read draws new ones.
-  let buttons: HTMLButtonElement[] = [];
-  let generation = settled.get(target.id) ?? 0;
-  const retired = () => (settled.get(target.id) ?? 0) !== generation;
-  const syncDisabled = () => {
-    for (const node of buttons)
-      node.disabled =
-        retired() || !app.session.storageAvailable || busy.has(target.id);
-  };
-  const choose = (label: string, value: JudgmentValue) =>
-    button(
-      label,
-      () => {
-        if (retired() || busy.has(target.id)) return;
-        return app.session.requireUnlocked(target.describe(value), async () => {
-          if (!(await app.session.firstSignatureDisclosure())) return;
-          if (retired() || busy.has(target.id)) return;
-          setBusy(target.id, true);
-          try {
-            const result = await app.signer.publish([
-              {
-                action: { kind: "judgment.set", target: target.id, value },
-                body: null,
-                label: target.spelling ? { subject: target.spelling } : undefined,
-              },
-            ]);
-            app.own.invalidate();
-            app.announce(
-              announce.signed(
-                result,
-                value === "clear"
-                  ? "Your judgment is cleared. The earlier public record stays in history."
-                  : value === "bless"
-                    ? "Your endorsement is published."
-                    : "Your opposition is published.",
-                "Your judgment is signed and saved here. Delivery is not finished. See Not delivered.",
-              ),
-            );
-            // This set and every other one for the target retire and read
-            // the history again.
-            retireActions(target.id);
-            options.onChange?.();
-          } catch (error) {
-            app.announce(describe(error));
-          } finally {
-            setBusy(target.id, false);
-          }
-        });
-      },
-      { class: "btn btn-quiet" },
-    );
   let reads = 0;
-  /** Reads the history and draws what it offers. A newer read wins. */
-  const draw = async () => {
+  const syncDisabled = () => {
+    for (const node of slot.querySelectorAll("button"))
+      node.disabled = !app.session.storageAvailable || busy.has(target.id);
+  };
+  const draw = async ({ judged, delivered }: OwnChange = {}) => {
+    if (delivered) return;
     const read = ++reads;
-    const before = settled.get(target.id) ?? 0;
-    const own = await app.own.registers();
-    const state = own?.judgments.get(target.id);
+    const identity = app.session.identity;
+    const current = () =>
+      !released && read === reads && identity === app.session.identity;
+    // A record that this tab just saved replaces the heads that the drawn
+    // actions name. The read that holds it draws the new actions.
+    if (judged?.has(target.id)) clear(slot);
+    const state = await ownValue(app, target.id);
+    if (!current()) return;
     const nodes: Node[] = [];
-    const drawn: HTMLButtonElement[] = [];
-    if (state?.known && state.conflicted)
+    if (state.known && state.conflicted)
       nodes.push(
         p(
           "Your judgment conflicts between devices. Choose Endorse, Oppose, or Clear to resolve both records.",
@@ -763,7 +771,7 @@ function renderOwnActions(
         await conflictBranches(app, state.events),
       );
     if (
-      state?.known &&
+      state.known &&
       (state.conflicted || (state.value && state.value !== "clear"))
     ) {
       const choices: [string, JudgmentValue][] = state.conflicted
@@ -773,30 +781,40 @@ function renderOwnActions(
             ["Clear my judgment", "clear"],
           ]
         : [["Clear my judgment", "clear"]];
-      for (const [label, value] of choices) drawn.push(choose(label, value));
       nodes.push(
-        el("div", { class: "actions", style: "margin-top:8px" }, ...drawn),
+        actsOn(
+          el(
+            "div",
+            { class: "actions", style: "margin-top:8px" },
+            ...choices.map(([label, value]) =>
+              button(
+                label,
+                () => {
+                  if (released || !slot.isConnected) return;
+                  return signJudgment(app, target, options, {
+                    value,
+                    events: state.events,
+                  });
+                },
+                { class: "btn btn-quiet" },
+              ),
+            ),
+          ),
+          state.events,
+        ),
       );
     }
-    if (read !== reads || released) return;
-    generation = before;
-    buttons = drawn;
-    syncDisabled();
-    slot.replaceChildren(...nodes);
+    if (!current()) return;
+    redraw(slot, nodes, syncDisabled);
   };
-  const onRetire = (retiredTarget: string) => {
-    if (retiredTarget !== target.id) return;
-    syncDisabled();
-    draw().catch((error) => app.announce(describe(error)));
-  };
+  const unsubscribe = app.own.subscribe((change) => void draw(change));
   busyListeners.add(syncDisabled);
-  retireListeners.add(onRetire);
   onDisconnect(
     slot,
     () => {
       released = true;
+      unsubscribe();
       busyListeners.delete(syncDisabled);
-      retireListeners.delete(onRetire);
     },
     options.signal,
   );
