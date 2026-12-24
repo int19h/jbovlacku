@@ -649,7 +649,7 @@ export function scoreDetails(
           if (savedShown)
             slot.append(
               p(
-                "A name with a fingerprint in parentheses is a name that this browser saved with one of your private choices. It can be old.",
+                "In the “trusted by” lists, a name with a fingerprint in parentheses is a name that this browser saved with one of your private choices. It can be old.",
                 "meta",
               ),
             );

@@ -9,7 +9,7 @@ import {
 } from "../app/router.ts";
 import type { App, TrustView } from "../app/context.ts";
 import { calculationPanel } from "../components/localview.ts";
-import { getManifest, loadRecord } from "../data/api.ts";
+import { getManifest, getPreferredView, loadRecord } from "../data/api.ts";
 import { loadSiteView } from "../data/view.ts";
 import { eventId, type TrustScope, type ViewBody } from "../model/types.ts";
 import { identityLink } from "../components/attribution.ts";
@@ -91,15 +91,35 @@ export async function trustPage(
   // start another one. That request would reveal that a private row exists.
   let read = app.own.trust({ ask: true });
   let view: ReturnType<typeof loadSiteView> | undefined;
+  const chosen = getPreferredView();
   const loadView = () => (view ??= loadSiteView(context.signal));
+  /** The loaded view, or why the page does not have the view in use. */
+  const viewInUse = async (): ReturnType<typeof loadSiteView> => {
+    const view = await loadView().catch((error) => ({
+      id: "",
+      body: null,
+      error: describe(error),
+    }));
+    const now = getPreferredView();
+    // Another tab can choose another view while this page is open.
+    const changed = now !== chosen && now !== view.id;
+    if (view.body && !changed) return view;
+    const reason = changed
+      ? "You chose another signed view after this page opened."
+      : (view.error ?? "The site view body is unavailable.");
+    return {
+      id: view.id,
+      body: null,
+      error: `${reason.replace(/[^.]$/, "$&.")} Open the Trust page again to read the rule.`,
+    };
+  };
   const draw = async () => {
     const current = ++draws;
     const own = await read;
     const nodes = await ruleLists(app, own, {
       shown: () => shown,
       update: () => void draw(),
-      makePublic: (...choice) =>
-        makePublic(app, context, loadView(), ...choice),
+      makePublic: (...choice) => makePublic(app, context, viewInUse, ...choice),
     });
     if (!context.live() || current !== draws) return;
     shown = own;
@@ -651,18 +671,14 @@ function explanation() {
 async function makePublic(
   app: App,
   context: RenderContext,
-  loaded: ReturnType<typeof loadSiteView>,
+  viewInUse: () => ReturnType<typeof loadSiteView>,
   ...[person, subject, scope, value]: PrivateChoice
 ) {
   const { confirmPublicTrust, previewProfile, publicTrustOutcome } =
     await import("../components/trustpanel.ts");
-  // The preview explains a shun under the profile of the signed view that the
-  // page shows, or says that the view did not load.
-  const view = await loaded.catch((error) => ({
-    id: "",
-    body: null,
-    error: describe(error),
-  }));
+  // The preview explains a shun under the profile of the signed view in use,
+  // or says why the page does not have that view.
+  const view = await viewInUse();
   if (!context.live()) return;
   const ok = await confirmPublicTrust(
     app,

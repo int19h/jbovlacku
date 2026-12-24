@@ -528,7 +528,7 @@ test("the personal score details show saved names and ask for none of the trusti
   };
   const note = (id: string) =>
     block(id).getByText(
-      "A name with a fingerprint in parentheses is a name that this browser saved with one of your private choices. It can be old.",
+      "In the “trusted by” lists, a name with a fingerprint in parentheses is a name that this browser saved with one of your private choices. It can be old.",
     );
   const cell = (scope: Locator, reviewer: string, column: number) =>
     scope
@@ -659,3 +659,216 @@ test("a saved name is text in its own bdi element, and a new key takes the name 
     [result.identity, "Kept"],
   ]);
 });
+
+/** Where the characters of a saved name and its fingerprint are on screen. */
+const look = (scope: Locator, key: string) =>
+  scope
+    .locator(`a[href="${personPath(key)}"]`)
+    .first()
+    .evaluate((anchor) => {
+      const boxes = (node: Node) =>
+        [...node.textContent!].reduce<{ at: number; boxes: DOMRect[] }>(
+          ({ at, boxes }, character) => {
+            const range = document.createRange();
+            range.setStart(node, at);
+            range.setEnd(node, at + character.length);
+            const box = range.getBoundingClientRect();
+            if (character.trim() && box.width) boxes.push(box);
+            return { at: at + character.length, boxes };
+          },
+          { at: 0, boxes: [] },
+        ).boxes;
+      const name = boxes(anchor.querySelector("bdi")!.firstChild!);
+      const print = boxes(anchor.lastElementChild!.firstChild!);
+      const right = Math.max(...name.map((box) => box.right));
+      const below = Math.max(...name.map((box) => box.bottom));
+      return {
+        characters: print.length,
+        oneLine: print.every((box) => Math.abs(box.top - print[0].top) < 2),
+        inOrder: print.every((box, i) => !i || box.left > print[i - 1].left),
+        apart: print[0].left - right >= 2 || print[0].top >= below - 2,
+      };
+    });
+/** All parts of "(ab12…cd34)" are in order on one line, after the name. */
+const intact = { characters: 11, oneLine: true, inOrder: true, apart: true };
+
+test("a saved name and its fingerprint are apart, and the fingerprint is whole, on a narrow screen", async ({
+  page,
+}) => {
+  const f = fixture();
+  await page.setViewportSize({ width: 360, height: 800 });
+  const { identity } = await createIdentity(page);
+  const names = [
+    "Alice",
+    "Maria del Carmen Fernandez Rui",
+    "The Working Group For The Names Of Plants And Animals In The Dictionary Of Today",
+    "Dana\u2069\u202e",
+  ];
+  expect(names.map((name) => name.length)).toEqual([5, 30, 80, 6]);
+  const entry = (subject: string, name: string) => ({
+    issuer: identity,
+    subject,
+    scope: all,
+    value: "heed" as const,
+    weight: null,
+    saved_name: { name, at: day("2026-01-02") },
+  });
+  const trusted = names.map((name) => ({ name, key: newKey() }));
+  const ignored = names.map((name) => ({ name, key: newKey() }));
+  await setOverlay(page, {
+    trust: trusted.map(({ key, name }) => entry(key, name)),
+    blocked: ignored.map(({ key, name }) => ({
+      identity: key,
+      scope: all,
+      saved_name: entry(key, name).saved_name,
+    })),
+  });
+  await openTrust(page);
+  for (const { name, key } of [...trusted, ...ignored]) {
+    expect(await look(rows(page, key), key), `row of ${name}`).toEqual(intact);
+    await button(rows(page, key), "Make public").click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    expect(await look(dialog, key), `preview of ${name}`).toEqual(intact);
+    await button(dialog, "Cancel").click();
+    await expect(dialog).toHaveCount(0);
+  }
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().setPreferences({ viewMode: "personal" });
+  });
+  const { rootA, rootB } = f.identities;
+  for (const [a, b] of [names.slice(0, 2), names.slice(2)]) {
+    await setOverlay(page, { trust: [entry(rootA, a), entry(rootB, b)] });
+    await page.goto("/word/cukta");
+    const block = page.locator(
+      `article.definition[data-key="${f.definitions.cukta1}"]`,
+    );
+    await expect(block.locator(".score")).toHaveAttribute(
+      "aria-label",
+      /in your personal view$/,
+    );
+    await block.locator("details.judgment-details > summary").click();
+    const table = block.getByRole("region", { name: "Reviewers" });
+    await expect(
+      table.locator(`a[href="${personPath(rootB)}"]`).first(),
+    ).toBeVisible();
+    expect(await look(table, rootA), `trusted by ${a}`).toEqual(intact);
+    expect(await look(table, rootB), `trusted by ${b}`).toEqual(intact);
+  }
+});
+
+const again = "Open the Trust page again to read the rule.";
+const boundsRule =
+  "In the calculation profile of the signed view in use, simple-routes-bounds-v1:";
+/** The "Make public" preview of the private row. The press sends no request. */
+async function previewOf(page: Page, key: string, sent: { all: string[] }) {
+  const before = sent.all.length;
+  await button(rows(page, key), "Make public").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Your public refusal to heed.");
+  const shown = (await dialog.textContent())!;
+  await button(dialog, "Cancel").click();
+  await expect(dialog).toHaveCount(0);
+  await settle(page);
+  expect(sent.all.slice(before)).toEqual([]);
+  return shown;
+}
+/** Opens the Trust page again with the link in the header. */
+async function openAgain(page: Page) {
+  const old = (await page.locator("main .row").first().elementHandle())!;
+  await page.getByRole("link", { name: /^Trust:/ }).click();
+  await expect.poll(() => old.evaluate((node) => node.isConnected)).toBe(false);
+  await expect(
+    page.getByText("Settings and history", { exact: true }),
+  ).toBeVisible();
+}
+
+test("the preview gives no rule of a view that another tab replaced", async ({
+  page,
+  context,
+}) => {
+  const f = fixture();
+  const key = newKey();
+  await createIdentity(page);
+  await setOverlay(page, { blocked: [{ identity: key, scope: all }] });
+  await openTrust(page);
+  const sent = requests(page);
+  expect(await previewOf(page, key, sent)).toContain(boundsRule);
+  const second = await context.newPage();
+  await openTrust(second);
+  const chosen = second.getByText("You chose this view by its event ID.");
+  await second.getByLabel("Signed view event ID").fill(f.views.shun);
+  await button(second.locator("main"), "Use this view").click();
+  await expect(chosen).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(async () =>
+        (await import(String("/src/data/api.ts"))).getPreferredView(),
+      ),
+    )
+    .toBe(f.views.shun);
+  const old = await previewOf(page, key, sent);
+  expect(old).toContain(
+    `its route rule is unavailable: You chose another signed view after this page opened. ${again}`,
+  );
+  expect(old).not.toContain("simple-routes");
+  await openAgain(page);
+  expect(await previewOf(page, key, sent)).toContain(
+    "In the calculation profile of the signed view in use, simple-routes-shun-v1:",
+  );
+  // Back to the server's view, in the other tab.
+  await button(second.locator("main"), "Back to the server's view").click();
+  await expect(chosen).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(async () =>
+        (await import(String("/src/data/api.ts"))).getPreferredView(),
+      ),
+    )
+    .toBeNull();
+  const back = await previewOf(page, key, sent);
+  expect(back).toContain(again);
+  expect(back).not.toContain("simple-routes");
+});
+
+for (const cause of ["a failed request", "no connection"])
+  test(`the preview after ${cause} says how to read the rule`, async ({
+    page,
+    context,
+  }) => {
+    const f = fixture();
+    const key = newKey();
+    await createIdentity(page);
+    await setOverlay(page, { blocked: [{ identity: key, scope: all }] });
+    const sent = requests(page);
+    const record = `**/api/v1/events/${encodeURIComponent(f.view)}*`;
+    if (cause === "no connection") {
+      // The test server sends the code of a page only while it is online.
+      await openTrust(page);
+      await previewOf(page, key, sent);
+      await page.getByRole("link", { name: "jbovlacku" }).first().click();
+      await expect(rows(page, key)).toHaveCount(0);
+      await context.setOffline(true);
+      await page.getByRole("link", { name: /^Trust:/ }).click();
+    } else {
+      // The browser keeps a view that it read, so the first read must fail.
+      await page.route(record, (route) =>
+        route.fulfill({ status: 503, json: { message: "Temporary failure" } }),
+      );
+      await page.goto("/trust");
+    }
+    await expect(rows(page, key)).toHaveCount(1);
+    await settle(page);
+    const reason =
+      cause === "no connection"
+        ? "No connection to the server."
+        : "Temporary failure.";
+    const text = `The signed view in use did not load, so its route rule is unavailable: ${reason} ${again}`;
+    expect(await previewOf(page, key, sent)).toContain(text);
+    if (cause === "no connection") await context.setOffline(false);
+    else await page.unroute(record);
+    expect(await previewOf(page, key, sent)).toContain(text);
+    await openAgain(page);
+    expect(await previewOf(page, key, sent)).toContain(boundsRule);
+  });
