@@ -14,7 +14,8 @@
 //   when the last turn began, also one of another tab.
 // - M4. An announcement says what the store holds. After a refused Discard
 //   the page shows why the record stays.
-// - M5. Only real work shows as work.
+// - M5. Only real work shows as work. A publication with an unfinished member
+//   that failed before shows no progress.
 // - M6. Each shown time is the time of the next operation, and nothing stays
 //   due while the page is idle.
 // - M7. No forbidden request goes out. The rig checks each one. In an action
@@ -650,9 +651,25 @@ export async function runSeed(t: TestContext, seed: number, length = 25) {
       const row = w.records.get(id);
       return row !== undefined && isDone(row);
     };
-    for (const [group, { status }] of shown.groups)
-      if (status === "delivered" && !expected.get(group)!.every(saved))
+    const failed = (id: string) => {
+      const row = ledger.known.get(id)?.row;
+      return Object.keys(row?.peers ?? {}).some((peer) => {
+        const outcome = ledger.outcome(row!, peer);
+        return (
+          outcome &&
+          outcome !== "delivered" &&
+          (ledger.markFailed.has(pair(id, peer)) ||
+            !["never sent", "send started"].includes(outcome))
+        );
+      });
+    };
+    for (const [group, { status }] of shown.groups) {
+      const ids = expected.get(group)!;
+      if (status === "delivered" && !ids.every(saved))
         breaks("M3", "a publication is delivered without its receipts");
+      if (status === "in progress" && ids.some(failed))
+        breaks("M5", "a publication hides a failure behind the next attempt");
+    }
     for (const [group, { complete }] of shown.handovers)
       if (complete && !expected.get(group)!.slice(0, 2).every(saved))
         breaks("M3", "a handover is complete without its receipts");

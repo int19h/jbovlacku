@@ -975,6 +975,7 @@ function savedPublicationView(
     groupSummary(
       (currentItems ?? []).map((item) => app.delivery.summary(item)),
       ids,
+      retrying,
     );
   const paint = () => {
     if (!live()) return;

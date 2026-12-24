@@ -67,6 +67,8 @@ export type PairSummary = {
   work?: Work;
   obstacle?: Obstacle;
   held: boolean;
+  /** No step for the recipient failed before. The mark of a send is no failure. */
+  untried: boolean;
   /** Nothing failed before, nothing is in the way, and the send is under way. */
   firstSend: boolean;
   /** The operation that the text names with a time. */
@@ -116,9 +118,8 @@ function outcomeOf(peer: PeerDelivery, facts: PairFacts): Outcome {
     ? "send started"
     : "never sent";
 }
-/** Nothing was tried for the recipient before, and no step for it failed. */
-const isFresh = (peer: PeerDelivery, facts: PairFacts, outcome: Outcome) =>
-  outcome === "never sent" &&
+const isUntried = (peer: PeerDelivery, facts: PairFacts, outcome: Outcome) =>
+  ["never sent", "send started"].includes(outcome) &&
   peer.attempts === 0 &&
   peer.failure === null &&
   !facts.waited;
@@ -183,6 +184,7 @@ function summarizePair(
   const peer = row.peers[peerId];
   const { work, obstacle, held } = facts;
   const outcome = outcomeOf(peer, facts);
+  const untried = isUntried(peer, facts, outcome);
   let next: PairSummary["next"] = null;
   const timed = (operation: NonNullable<PairSummary["next"]>) => {
     next = operation;
@@ -224,8 +226,10 @@ function summarizePair(
     text: [alone ? "" : outcomeText(peer, facts, outcome), then]
       .filter(Boolean)
       .join(" "),
+    untried,
     firstSend:
-      isFresh(peer, facts, outcome) &&
+      untried &&
+      outcome === "never sent" &&
       !obstacle &&
       (work !== undefined || !held),
   };
@@ -316,9 +320,21 @@ const HEADLINES: Record<GroupStatus, string> = {
   "not delivered": "Saved. Not delivered yet.",
   delivered: "Published.",
 };
-/** One saved publication. A page names the records that it expects. */
-export function groupSummary(records: RecordSummary[], expected: string[]) {
+/**
+ * One saved publication. A page names the records that it expects, and says
+ * whether its own Try now runs. Only that action and a first delivery are
+ * progress. An automatic attempt after a failure changes only the lines, so
+ * the page keeps the outcome that the reader knows, and its controls.
+ */
+export function groupSummary(
+  records: RecordSummary[],
+  expected: string[],
+  trying = false,
+) {
   const unfinished = records.filter(({ delivered }) => !delivered);
+  const first = unfinished.every(({ pairs }) =>
+    pairs.every(({ outcome, untried }) => outcome === "delivered" || untried),
+  );
   const unconfirmed = unfinished.filter((record) => record.unconfirmed);
   // A saved ID whose row is gone is no evidence of delivery.
   const missing = expected.filter(
@@ -328,7 +344,7 @@ export function groupSummary(records: RecordSummary[], expected: string[]) {
     ? "unavailable"
     : missing
       ? "missing"
-      : unfinished.some(({ working }) => working)
+      : (trying || first) && unfinished.some(({ working }) => working)
         ? "in progress"
         : unfinished.some(({ saving }) => saving)
           ? "saving"

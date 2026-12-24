@@ -969,7 +969,10 @@ test("a handover without its records shows the notice until a read works", async
     const shown = (unreadable: boolean) => {
       draw([], unreadable);
       return {
-        notice: !!container.querySelector("[data-handover-read-error]"),
+        // A reader who does not see the page hears it too.
+        notice: !!container.querySelector(
+          "[aria-live] [data-handover-read-error]",
+        ),
         text: container.innerText,
       };
     };
@@ -1586,6 +1589,70 @@ async function refusedRecords(page: Page, count: number) {
     };
   });
 }
+/** The number of attempts of each record that ended with an outcome. */
+const attempts = async (page: Page) =>
+  (await readOutbox(page)).map((row) => row.peers.self.attempts);
+const busyServer = async (page: Page) => {
+  const server = { busy: true };
+  await page.route("**/api/v1/events", (route) =>
+    server.busy
+      ? route.fulfill({ status: 503, json: { message: "Busy." } })
+      : route.continue(),
+  );
+  return server;
+};
+/** Publishes to a busy server. The page stays on the saved publication. */
+async function failedPublication(page: Page) {
+  await createIdentity(page);
+  await publishDraft(page);
+  await page.clock.install();
+  const server = await busyServer(page);
+  await page
+    .locator("aside")
+    .getByRole("button", { name: "Publish", exact: true })
+    .click();
+  await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+  await page.getByRole("button", { name: "Unlock", exact: true }).click();
+  await acceptFirstSignature(page);
+  const saved = page.getByRole("region", { name: "Saved publication" });
+  const retry = saved.getByRole("button", { name: "Try now" });
+  await expect.poll(() => attempts(page)).toEqual([1, 1]);
+  await expect(retry).toBeEnabled();
+  return { server, saved, retry, status: saved.locator("[aria-live]") };
+}
+/** Signs a handover while the server is busy. */
+async function failedHandover(page: Page) {
+  await createIdentity(page);
+  await page.getByRole("link", { name: "Start" }).click();
+  await createSuccessor(page);
+  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  await page.clock.install();
+  const server = await busyServer(page);
+  await page.getByRole("button", { name: "Sign the handover" }).click();
+  const banner = page.getByRole("region", { name: "Handover status" });
+  await expect(banner).toContainText(
+    "Transfer unconfirmed, acceptance unconfirmed.",
+  );
+  await expect.poll(() => attempts(page)).toEqual([1, 1]);
+  return { server, banner };
+}
+/**
+ * Lets the time of the next automatic attempts come. `during` runs while the
+ * first of them asks for its receipt. The result comes after both failed.
+ */
+async function failAgain(
+  page: Page,
+  wait: number,
+  ended: number,
+  during: () => Promise<unknown>,
+) {
+  const lookup = await hold(page, "**/api/v1/receipts/*");
+  await page.clock.fastForward(wait);
+  await lookup.seen;
+  await during();
+  lookup.release();
+  await expect.poll(() => attempts(page)).toEqual([ended, ended]);
+}
 /** Changes the state of each waiting record two times, with no new attempt. */
 async function loseConnection(page: Page) {
   for (const offline of [true, false]) {
@@ -1653,25 +1720,8 @@ for (const how of [...presses, finger]) {
     browserName,
   }) => {
     test.skip(how === finger && browserName !== "chromium");
-    await createIdentity(page);
-    await publishDraft(page);
-    let failing = true;
-    await page.route("**/api/v1/events", (route) =>
-      failing
-        ? route.fulfill({ status: 503, json: { message: "Busy." } })
-        : route.continue(),
-    );
-    await page
-      .locator("aside")
-      .getByRole("button", { name: "Publish", exact: true })
-      .click();
-    await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
-    await page.getByRole("button", { name: "Unlock", exact: true }).click();
-    await acceptFirstSignature(page);
-    const saved = page.getByRole("region", { name: "Saved publication" });
-    const retry = saved.getByRole("button", { name: "Try now" });
-    await expect(retry).toBeEnabled();
-    failing = false;
+    const { server, saved, retry } = await failedPublication(page);
+    server.busy = false;
     const { posts, lookups } = deliveryRequests(page);
     const release = await press(page, retry, how);
     await loseConnection(page);
@@ -1680,23 +1730,108 @@ for (const how of [...presses, finger]) {
     expect(lookups).toHaveLength(2);
     expect(posts).toHaveLength(2);
   });
+
+  test(`Try now of a saved publication pressed with ${how} works once while an automatic attempt starts`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(how === finger && browserName !== "chromium");
+    const { server, saved, retry, status } = await failedPublication(page);
+    server.busy = false;
+    const url = page.url();
+    const { posts, lookups } = deliveryRequests(page);
+    const lookup = await hold(page, "**/api/v1/receipts/*");
+    const release = await press(page, retry, how);
+    await page.clock.fastForward(16_000);
+    await lookup.seen;
+    await page.waitForTimeout(300);
+    await expect(status).toHaveText("Saved. Outcome unconfirmed.");
+    await release();
+    // Now the page's own Try now waits for the attempt that runs.
+    await expect(status).toHaveText("Saved. Sending.");
+    await expect(retry).toBeDisabled();
+    lookup.release();
+    await expect(saved).toContainText("All 2 signed records were accepted.");
+    expect(lookups).toHaveLength(2);
+    expect(posts).toHaveLength(2);
+    expect(page.url()).toBe(url);
+  });
 }
+
+test("automatic attempts after a failure change only the lines of a saved publication", async ({
+  page,
+}) => {
+  const { saved, retry } = await failedPublication(page);
+  await retry.focus();
+  const shown = await saved.evaluateHandle((box) => {
+    const shown: string[] = [];
+    const look = () => {
+      const now = [
+        box.className,
+        box.querySelector("[aria-live]")!.textContent,
+        ...[...box.querySelectorAll("a, button")].map(
+          (control) =>
+            `${control.textContent}${control === document.activeElement ? " has the focus" : ""}`,
+        ),
+      ].join(", ");
+      if (shown.at(-1) !== now) shown.push(now);
+    };
+    look();
+    new MutationObserver(look).observe(box, {
+      attributes: true,
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+    return shown;
+  });
+  const lines = saved.getByRole("list");
+  for (const [index, wait] of [16_000, 31_000].entries())
+    await failAgain(page, wait, index + 2, () =>
+      expect(lines).toContainText("Checking whether the server already has"),
+    );
+  expect(await shown.jsonValue()).toEqual([
+    "notice, Saved. Outcome unconfirmed., See Not delivered, Try now has the focus, Open the record, Retry reading",
+  ]);
+});
+
+test("the handover status announces its headline and no step of an attempt", async ({
+  page,
+}) => {
+  const { server, banner } = await failedHandover(page);
+  const heard = await banner.evaluateHandle((box) => {
+    const heard: string[] = [];
+    const listen = () => {
+      const now = [box, ...box.querySelectorAll<HTMLElement>("*")]
+        .filter((node) => node.matches("[aria-live]"))
+        .map((node) => (node as HTMLElement).innerText)
+        .join(" ");
+      if (heard.at(-1) !== now) heard.push(now);
+    };
+    listen();
+    new MutationObserver(listen).observe(box, {
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+    return heard;
+  });
+  await failAgain(page, 16_000, 2, () =>
+    expect(banner).toContainText("Checking whether the server already has"),
+  );
+  expect(await heard.jsonValue()).toEqual([
+    "Old key retired locally. Transfer unconfirmed, acceptance unconfirmed.",
+  ]);
+  server.busy = false;
+  await page.clock.fastForward(31_000);
+  await expect(banner).toContainText("Handover complete.");
+  expect((await heard.jsonValue()).at(-1)).toMatch(/^Handover complete\./);
+});
 
 test("the link of a handover pressed with the mouse opens one page while its records change", async ({
   page,
 }) => {
-  await createIdentity(page);
-  await page.getByRole("link", { name: "Start" }).click();
-  await createSuccessor(page);
-  for (const box of await page.getByRole("checkbox").all()) await box.check();
-  await page.route("**/api/v1/events", (route) =>
-    route.fulfill({ status: 503, json: { message: "Busy." } }),
-  );
-  await page.getByRole("button", { name: "Sign the handover" }).click();
-  const banner = page.getByRole("region", { name: "Handover status" });
-  await expect(banner).toContainText(
-    "Transfer unconfirmed, acceptance unconfirmed.",
-  );
+  const { banner } = await failedHandover(page);
   const before = await historyLength(page);
   const release = await press(
     page,

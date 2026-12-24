@@ -67,7 +67,8 @@ test("a record whose send mark failed stays listed while a later record is sent"
   assert.equal(look(w).count, 1);
   assert.deepEqual(look(w).file, [0, 1]);
   assert.match(look(w).text(0), /Next try in 15 seconds/);
-  assert.equal(look(w).headline(), "Saved. Sending.");
+  // A failed mark is a failure. The page offers Try now from here on.
+  assert.equal(look(w).headline(), "Saved. Not delivered yet.");
   // The wait ends while the action still runs.
   await w.advance(20_000);
   assert.deepEqual(look(w).listed, [0]);
@@ -80,6 +81,7 @@ test("a record whose send mark failed stays listed while a later record is sent"
   await w.advance(250);
   assert.equal(w.requests.at(-1)?.kind, "post");
   assert.deepEqual(look(w).listed, [0]);
+  assert.equal(look(w).headline(), "Saved. Not delivered yet.");
   again();
   await done;
   await w.flush();

@@ -251,11 +251,25 @@ test("a group has one state, and the first match wins", () => {
   assert.equal(missing.headline, "Saved. Some records are missing here.");
   assert.match(missing.explanation, /^1 of 2 signed records/);
   assert.equal(status(done, other({}, { work: "turn" })), "in progress");
-  // One failed member does not end the progress of the action.
-  assert.equal(
-    status(one({}, unsaved(SENT)), other({}, { work: "send" })),
-    "in progress",
-  );
+  // The mark of another page is no failure.
+  const mark = { sendAttempt: "other", sendStarted: NOW };
+  assert.equal(status(done, other(mark, { work: "lookup" })), "in progress");
+  // After a failure, only the page's own Try now is progress.
+  for (const [failed, answer] of [
+    [one(SENT, { work: "lookup" }), "unconfirmed"],
+    [one(SENT, { work: "send" }), "unconfirmed"],
+    [one({ state: "missing-body" }, { work: "lookup" }), "not delivered"],
+    [one({}, { waited: true, work: "mark" }), "not delivered"],
+    [one(mark, { waited: true, work: "lookup" }), "unconfirmed"],
+    [one({}, unsaved(SENT)), "saving"],
+    [one({}, unsaved(accepted)), "saving"],
+  ] as const) {
+    const records = [failed, other({}, { work: "send" })];
+    const ids = records.map(({ row }) => row.id);
+    assert.equal(group(...records).status, answer);
+    assert.equal(group(...records).failed, true);
+    assert.equal(groupSummary(records, ids, true).status, "in progress");
+  }
   assert.equal(group(done, other({}, { work: "send" })).failed, false);
   // A hold of the scheduler is no work.
   assert.equal(status(done, other({}, { held: true })), "not delivered");

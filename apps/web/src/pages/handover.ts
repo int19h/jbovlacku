@@ -946,7 +946,6 @@ export function renderExisting(
     class: "card",
     role: "region",
     "aria-label": "Handover status",
-    "aria-live": "polite",
   });
   container.append(box);
   const notice = el("p", {
@@ -959,8 +958,14 @@ export function renderExisting(
     style: "font-weight:650;margin:0",
     tabindex: "-1",
   });
+  // Only the headline and a failed read are announced. The lines of the two
+  // events change with each step of each attempt.
+  const live = el("div", { "aria-live": "polite" }, statusLine);
+  box.append(live);
   let shown = "";
   const draw = (rows: OutboxItem[], unreadable: boolean) => {
+    const drawLive = () =>
+      redraw(live, unreadable ? [notice, statusLine] : [statusLine]);
     const [transfer, accept] = [record.transfer, record.accept].map((id) => {
       const row = rows.find((row) => row.id === id);
       return row && app.delivery.summary(row);
@@ -968,21 +973,16 @@ export function renderExisting(
     // A list that this browser could not read does not show that a record is
     // gone. The last known state stays.
     if (unreadable && !(transfer && accept)) {
-      redraw(box, [
-        notice,
-        ...[...box.childNodes].filter((node) => node !== notice),
-      ]);
+      redraw(box, [...box.childNodes], drawLive);
       shown = "";
       return;
     }
     const state = handoverModel(transfer, accept);
-    // This region is live. It changes only when its content does.
     const next = JSON.stringify([state, unreadable]);
     if (next === shown) return;
     shown = next;
     const nodes = [
-      ...(unreadable ? [notice] : []),
-      statusLine,
+      live,
       p(
         `Old key ${shortIdentity(record.old)} → new key ${shortIdentity(record.successor)}. Transfer ${record.transfer.slice(0, 20)}…, acceptance ${record.accept.slice(0, 20)}….`,
         "meta",
@@ -1010,7 +1010,9 @@ export function renderExisting(
     const active = document.activeElement;
     const inside = box.contains(active);
     redraw(box, nodes, () => {
-      statusLine.textContent = state.headline;
+      drawLive();
+      if (statusLine.textContent !== state.headline)
+        statusLine.textContent = state.headline;
       // The link leaves when the handover is complete.
       if (
         inside &&
