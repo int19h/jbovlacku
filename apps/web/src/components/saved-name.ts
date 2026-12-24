@@ -60,13 +60,11 @@ export function savedIdentityLink(
   const anchor = link(
     el("bdi", { text: label }),
     `/identity/${encodeURIComponent(identity)}`,
-    { class: "identity-link", title: fingerprintText(identity) },
+    // Each link has the class, because a redraw can add a name to it later.
+    { class: "identity-link saved-name", title: fingerprintText(identity) },
   );
   // A saved name never appears without the fingerprint. Each has a box of its
   // own, because a name can end with marks that turn the text after it around.
-  if (identity !== self && saved) {
-    anchor.classList.add("saved-name");
-    anchor.append(text(` (${short})`));
-  }
+  if (identity !== self && saved) anchor.append(text(` (${short})`));
   return anchor;
 }

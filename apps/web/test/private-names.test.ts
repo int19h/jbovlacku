@@ -779,6 +779,47 @@ test("a saved name and its fingerprint are apart, and the fingerprint is whole, 
   expect(await look(table, rootA), "trusted by Alice alone").toEqual(intact);
 });
 
+for (const mode of ["Trust", "Ignore"] as const)
+  test(`a private ${mode} row that gets its first saved name shows it apart from the fingerprint`, async ({
+    page,
+    context,
+  }) => {
+    const [key, other] = [newKey(), newKey()];
+    const { identity } = await createIdentity(page);
+    const rule = (subject: string) => ({
+      issuer: identity,
+      subject,
+      scope: all,
+      value: "heed" as const,
+      weight: null,
+    });
+    await setOverlay(
+      page,
+      mode === "Trust"
+        ? { trust: [rule(key), rule(other)] }
+        : {
+            trust: [rule(other)],
+            blocked: [{ identity: key, scope: all }],
+          },
+    );
+    await openTrust(page);
+    const second = await context.newPage();
+    await second.goto("/");
+    await serveNames(second, { [key]: "New name" });
+    await openPerson(second, key);
+    await choose(second, mode);
+    await second.close();
+    const row = rows(page, key);
+    await expect(row.locator("a")).toHaveText(short(key));
+    // Another row leaves. The page then reads the choices again.
+    await button(rows(page, other), "Remove").click();
+    await expect(row.locator("a")).toHaveText(saved("New name", key));
+    expect(await look(row, key)).toEqual(intact);
+    // The preview takes the person from the row.
+    await button(row, "Make public").click();
+    expect(await look(page.getByRole("dialog"), key)).toEqual(intact);
+  });
+
 const again = "Open the Trust page again to read the rule.";
 const boundsRule =
   "In the calculation profile of the signed view in use, simple-routes-bounds-v1:";
@@ -795,7 +836,7 @@ async function previewOf(page: Page, key: string, sent: { all: string[] }) {
   expect(sent.all.slice(before)).toEqual([]);
   return shown;
 }
-/** Opens the Trust page again with the link in the header. */
+/** Opens the Trust page again with the link in the footer. */
 async function openAgain(page: Page) {
   const old = (await page.locator("main .row").first().elementHandle())!;
   await page.getByRole("link", { name: /^Trust:/ }).click();
