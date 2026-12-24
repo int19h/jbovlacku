@@ -188,7 +188,7 @@ Public identity pages show the signed profile, counts, and activity. Trust actio
 Private trust and Ignore controls apply each addition or removal in one storage transaction, so concurrent unrelated choices remain saved.
 The local key edits its public profile, with a signed preview of the name, biography, and HTTPS links under the format limits. A rafsi pair link opens the pair's word and rafsi from the local search packages.
 The browser keeps the key's own records that it fetched from a server, so later signatures read them locally. It handles at most 4,096 own events for each key and 64 concurrent branches. Above those limits it refuses to sign in this browser and says so. After a handover, the events of each earlier key have the same limit of their own.
-The Not delivered page lists waiting and stopped records. The header marker counts the same records, and stopped rows offer Resume and Save as file. “Save them as a file” holds every record without a saved acceptance from each recipient, also one whose first send still runs.
+The Not delivered page lists waiting and stopped records. The header marker counts the same records, and stopped rows offer Resume and Save as file. “Save them as a file” holds every record without a saved acceptance from each recipient, also one whose first send still runs or that another window signed.
 Stopped records stay in the browser until the author resumes delivery. The page describes retry reasons only for waiting records.
 Discard asks first and removes an unfinished stopped record only when no later local own record depends on it.
 Compromise, transfer, and acceptance records must be delivered and cannot be discarded. Fully delivered records keep their signed bytes and receipts.

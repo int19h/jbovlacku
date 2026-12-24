@@ -1826,7 +1826,7 @@ No new signature or silent recipient change occurs.
 
 Accepted dependency waits and index lag remain visible where they affect publication, without being mislabeled delivery failures.
 When no waiting or stopped records remain, remove the header marker. A direct visit to `/outbox` shows a short empty state.
-Keep delivered records and receipts after the page empties. “Save them as a file” exports every record that this browser did not save as delivered, with its body. That can be more than the list shows, for example a record whose first send still runs.
+Keep delivered records and receipts after the page empties. “Save them as a file” exports every record that this browser did not save as delivered, with its body. That can be more than the list shows, for example a record whose first send still runs. Both exports of the page read the saved records at the click, so they hold a record that another window signed. If that read fails, they use the records that the page knows.
 
 A timeout means delivery unknown. The client queries by ID before retrying and can safely resend identical bytes.
 Delivery completes only when the peer receipt confirms the submitted envelope and every required submitted body with matching hash.

@@ -1055,10 +1055,10 @@ test("the label of the endorsement that a publication sends follows its delivery
   expect(page.url()).toBe(url);
 });
 
-/** The file of the waiting records, from the outbox page. */
-async function savedFile(page: Page) {
+/** The file of the waiting records, or of all records, from the outbox page. */
+async function savedFile(page: Page, name = "Save them as a file") {
   const downloading = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Save them as a file" }).click();
+  await page.getByRole("button", { name }).click();
   return (await (await downloading).createReadStream())
     .toArray()
     .then((chunks) => Buffer.concat(chunks as Buffer[]).toString());
@@ -1125,6 +1125,60 @@ for (const later of [
       0,
     );
   });
+
+test("both files of the outbox hold a record that another window signed", async ({
+  page,
+  context,
+}) => {
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  const entries = page.locator("article.definition");
+  const judge = async (index: number, name: string) => {
+    const arrow = entries.nth(index).getByRole("button", { name });
+    await arrow.click();
+    if (!index && name === "Endorse") await acceptFirstSignature(page);
+    await expect(arrow).toHaveAttribute("aria-pressed", "true");
+    await expect(arrow).toBeEnabled();
+  };
+  await judge(0, "Endorse");
+  await expect(entries.first().locator(".own-judgment")).toHaveText("");
+  // The server asks for a long wait, so no timer reads the outbox again.
+  await context.route("**/api/v1/events", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({
+          status: 503,
+          headers: { "retry-after": "900" },
+          json: { message: "Busy." },
+        })
+      : route.continue(),
+  );
+  await judge(0, "Oppose");
+  const other = await context.newPage();
+  await other.goto("/outbox");
+  const list = other.getByRole("list", { name: "Unfinished records" });
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(list).toContainText("Next receipt check in");
+  await judge(1, "Endorse");
+  await expect.poll(async () => (await readOutbox(page)).length).toBe(3);
+  const [first, second, third] = (await readOutbox(page))
+    .sort((a, b) => a.signedAt - b.signedAt)
+    .map(({ transport }) => transport);
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  const lines = async (name?: string) =>
+    (await savedFile(other, name)).trimEnd().split("\n").sort();
+  expect(await lines()).toEqual([second, third].sort());
+  await other.getByText(/^Retained records/).click();
+  expect(await lines("Export every retained record")).toEqual(
+    [first, second, third].sort(),
+  );
+  // Without a read, the file holds the records that the page knows.
+  await other.evaluate(() => {
+    IDBObjectStore.prototype.getAll = () => {
+      throw new DOMException("Test outbox read failure.", "UnknownError");
+    };
+  });
+  expect(await lines()).toEqual([second]);
+});
 
 test("a handover whose results cannot be saved yet shows them on every page", async ({
   page,

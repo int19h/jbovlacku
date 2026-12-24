@@ -51,17 +51,19 @@ export async function outboxPage(
   // Null after a failed read. Undefined before the first read ended.
   let own: Envelope[] | null | undefined;
   let unreadable = false;
-  const model = () =>
+  const model = (items = currentItems) =>
     outboxModel(
-      currentItems.map((item) => app.delivery.summary(item)),
+      items.map((item) => app.delivery.summary(item)),
       own ?? null,
     );
+  /** The rows for a file. Another window can have signed since the last read. */
+  const stored = () => app.delivery.items().catch(() => currentItems);
   const exportActive = button(
     "Save them as a file",
     async () =>
       download(
         `jbovlacku-undelivered-${Date.now()}.jsonl`,
-        exportLines(model().file.items),
+        exportLines(model(await stored()).file.items),
         "application/x-ndjson",
       ),
     { class: "btn btn-quiet" },
@@ -88,7 +90,7 @@ export async function outboxPage(
     async () =>
       download(
         `jbovlacku-records-${Date.now()}.jsonl`,
-        exportLines(currentItems),
+        exportLines(await stored()),
         "application/x-ndjson",
       ),
     { class: "btn btn-quiet" },
