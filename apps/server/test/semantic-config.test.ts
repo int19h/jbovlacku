@@ -120,7 +120,6 @@ export const stateTraversalLimit = () => undefined;
 export const shutdownHost = async () => {};
 export const sendResponseBody = async () => {};
 class Resource { close() {} }
-export class SqliteIndexStore extends Resource {}
 export class SqliteCoordinator extends Resource {
   async discardAbandonedVerifiedRecordStages() {}
 }

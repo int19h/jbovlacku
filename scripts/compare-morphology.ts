@@ -234,17 +234,24 @@ export function lockedRequest(
 }
 
 const extractor = String.raw`
-import hashlib,json,sqlite3,sys
+import hashlib,json,sqlite3,sys,urllib.parse,urllib.request
 from pathlib import Path
 source=Path(sys.argv[1]).resolve()
 output=Path(sys.argv[2]).resolve()
+server=sys.argv[3].rstrip('/')
 def db(name):return sqlite3.connect(f"file:{source/name}?mode=ro&immutable=1",uri=True)
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
-before={name:digest(source/name) for name in ['coordinator.sqlite','indexes.sqlite']}
+def get_json(path):
+ with urllib.request.urlopen(server+path,timeout=60) as r:return json.loads(r.read())
+before={name:digest(source/name) for name in ['coordinator.sqlite']}
 indexed=set()
-with db('indexes.sqlite') as connection:
- for (value,) in connection.execute('SELECT value FROM search_entries'):
-  indexed.add(json.loads(value)['word']['spelling'])
+top=get_json('/api/v1/manifest')
+for pkg in top['packages']:
+ lang=urllib.parse.quote(pkg['language'],safe='')
+ manifest=get_json(f'/api/v1/packages/{lang}')
+ for part in manifest['parts']:
+  for entry in get_json(f"/api/v1/package-parts/{part['hash']}"):
+   indexed.add(entry['word']['spelling'])
 raw=set();seen=set();events=0
 body_hashes=hashlib.sha256()
 with db('coordinator.sqlite') as connection:
@@ -263,11 +270,12 @@ assert before==after,'Dictionary changed during extraction'
 words=sorted(raw|indexed)
 data=(json.dumps(words,ensure_ascii=False,indent=2)+'\n').encode()
 (output/'dictionary-words.json').write_bytes(data)
-print(json.dumps({'source':str(source),'access':'SQLite mode=ro and immutable=1; object files read only; no server','definition_events':events,'distinct_definition_bodies':len(seen),'raw_headwords':len(raw),'indexed_headwords':len(indexed),'union_headwords':len(words),'raw_only':sorted(raw-indexed),'index_only':sorted(indexed-raw),'database_sha256':before,'sorted_body_hashes_sha256':body_hashes.hexdigest(),'words_sha256':hashlib.sha256(data).hexdigest()}))
+print(json.dumps({'source':str(source),'server':server,'access':'SQLite mode=ro and immutable=1; object files read only; indexed spellings from running server package parts','definition_events':events,'distinct_definition_bodies':len(seen),'raw_headwords':len(raw),'indexed_headwords':len(indexed),'union_headwords':len(words),'raw_only':sorted(raw-indexed),'index_only':sorted(indexed-raw),'database_sha256':before,'sorted_body_hashes_sha256':body_hashes.hexdigest(),'words_sha256':hashlib.sha256(data).hexdigest()}))
 `;
 interface Options {
   oracle: string;
   data: string;
+  server: string;
   typedData: string;
   gencmu: string;
   out: string;
@@ -280,7 +288,7 @@ function options(argv: string[]): Options {
   for (let i = 0; i < argv.length; i += 2) {
     if (!argv[i].startsWith("--") || argv[i + 1] === undefined)
       throw Error(
-        "Use --oracle PATH --data PATH --typed-data PATH --gencmu PATH --out PATH. Optional: --random N --combinations N --word-limit N.",
+        "Use --oracle PATH --data PATH --server URL --typed-data PATH --gencmu PATH --out PATH. Optional: --random N --combinations N --word-limit N.",
       );
     fields.set(argv[i].slice(2), argv[i + 1]);
   }
@@ -288,6 +296,11 @@ function options(argv: string[]): Options {
     const value = fields.get(name) ?? (env ? process.env[env] : undefined);
     if (!value) throw Error(`Missing --${name}.`);
     return resolve(value);
+  };
+  const requiredText = (name: string): string => {
+    const value = fields.get(name);
+    if (!value) throw Error(`Missing --${name}.`);
+    return value;
   };
   const count = (name: string, fallback: number): number => {
     const value = Number(fields.get(name) ?? fallback);
@@ -298,6 +311,7 @@ function options(argv: string[]): Options {
   const allowed = new Set([
     "oracle",
     "data",
+    "server",
     "typed-data",
     "gencmu",
     "out",
@@ -310,6 +324,7 @@ function options(argv: string[]): Options {
   return {
     oracle: required("oracle", "JVC_MORPHOLOGY_ORACLE"),
     data: required("data"),
+    server: requiredText("server"),
     typedData: required("typed-data"),
     gencmu: required("gencmu"),
     out: required("out"),
@@ -674,6 +689,7 @@ Required options:
   --oracle PATH       Native morphology-oracle executable.
                       JVC_MORPHOLOGY_ORACLE can supply this path instead.
   --data PATH         Dictionary directory with SQLite databases and objects.
+  --server URL        Running server URL for package manifests and parts.
   --typed-data PATH   PR #31 directory with words.json and gencmu-oracle.json.
   --gencmu PATH       Read-only gencmu checkout with tests/corpus/*.jsonl.
   --out PATH          New evidence directory. Existing summaries are preserved.
@@ -730,7 +746,13 @@ It stops at the first unexpected mismatch and writes the complete request and bo
   const dictionary = JSON.parse(
     execFileSync(
       "python3",
-      ["-c", extractor, configuration.data, configuration.out],
+      [
+        "-c",
+        extractor,
+        configuration.data,
+        configuration.out,
+        configuration.server,
+      ],
       { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
     ),
   );

@@ -25,7 +25,6 @@ import {
   compactRecord,
   type StoredVerifiedRecord,
 } from "./verified-records.ts";
-import type { IndexStore } from "./index-store.ts";
 import type { EvaluationRuntime, EvaluationSession } from "./evaluation.ts";
 import {
   AssistanceService,
@@ -147,7 +146,6 @@ export interface ServiceOptions {
   policyUrl: string;
   publicOrigin?: string;
   corsOrigins?: string[];
-  index?: IndexStore;
   asyncMaterialization?: boolean;
   evaluationRuntime?: EvaluationRuntime;
   checkpoints?: CheckpointStore;
@@ -722,13 +720,6 @@ export class DictionaryService {
             binding.position === metadata.materialized_position;
           try {
             preparePackageSearch(payload.packages);
-            if (restoresMaterialized) {
-              await this.options.index?.restore?.(
-                recoveredId,
-                payload.packages.entries,
-              );
-              await this.options.index?.publish?.(recoveredId, [recoveredId]);
-            }
           } catch (error) {
             session.free();
             throw error;
@@ -997,17 +988,6 @@ export class DictionaryService {
   private packageCache = new Map<string, Promise<MaterializedPackages>>();
   private inFlightPackages = new Set<string>();
   private failedPackageEvaluations = new Set<string>();
-  private requiredIndexSnapshots(...snapshots: (string | null | undefined)[]) {
-    return [
-      ...new Set(
-        [
-          ...this.inFlightPackages,
-          this.completed?.snapshot.snapshot,
-          ...snapshots,
-        ].filter((snapshot): snapshot is string => snapshot != null),
-      ),
-    ];
-  }
   private packageRecords = new Map<string, PackageRecord[]>();
   private prunePackageRecords() {
     const retained = new Set([
@@ -1098,105 +1078,54 @@ export class DictionaryService {
           const startingMetadata = await this.metadata();
           if (startingMetadata.snapshot !== snapshot.snapshot) return;
           let completed = false;
-          try {
-            if (this.options.index) {
-              const base = this.packageBases.get(snapshot.snapshot);
-              let reused = false;
-              if (
-                previous?.entries === built.entries &&
-                base &&
-                this.options.index.reuse
-              )
-                reused =
-                  (await this.options.index.reuse(
-                    base.snapshot,
-                    snapshot.snapshot,
-                  )) !== false;
-              if (!reused)
-                await this.options.index.replace(
-                  snapshot.snapshot,
-                  built.entries,
-                );
-              await this.options.index.publish?.(
+          for (let attempt = 0; attempt < 20; attempt++) {
+            const metadata = await this.metadata();
+            if (metadata.snapshot !== snapshot.snapshot) break;
+            let published =
+              metadata.materialized_snapshot === snapshot.snapshot;
+            if (!published && this.coordinator.markMaterialized)
+              published = await this.coordinator.markMaterialized(
                 snapshot.snapshot,
-                this.requiredIndexSnapshots(
-                  startingMetadata.materialized_snapshot,
-                ),
+                metadata.position,
+              );
+            else if (!published) {
+              const state = await this.coordinator.load();
+              if (state.snapshot !== snapshot.snapshot) break;
+              const next = {
+                ...state,
+                revision: state.revision + 1,
+                materialized_position: state.position,
+                materialized_snapshot: snapshot.snapshot,
+              };
+              published = await this.coordinator.compareAndSwap(
+                state.revision,
+                next,
+                undefined,
+                [],
               );
             }
-            for (let attempt = 0; attempt < 20; attempt++) {
-              const metadata = await this.metadata();
-              if (metadata.snapshot !== snapshot.snapshot) break;
-              let published =
-                metadata.materialized_snapshot === snapshot.snapshot;
-              if (!published && this.coordinator.markMaterialized)
-                published = await this.coordinator.markMaterialized(
-                  snapshot.snapshot,
-                  metadata.position,
-                );
-              else if (!published) {
-                const state = await this.coordinator.load();
-                if (state.snapshot !== snapshot.snapshot) break;
-                const next = {
-                  ...state,
-                  revision: state.revision + 1,
-                  materialized_position: state.position,
-                  materialized_snapshot: snapshot.snapshot,
-                };
-                published = await this.coordinator.compareAndSwap(
-                  state.revision,
-                  next,
-                  undefined,
-                  [],
-                );
+            if (published) {
+              this.completed = { snapshot, position: metadata.position };
+              this.snapshotPositions.set(snapshot.snapshot, metadata.position);
+              completed = true;
+              try {
+                this.saveCheckpoint(snapshot, metadata.position, built);
+              } catch (error) {
+                this.options.reportError?.(error);
               }
-              if (published) {
-                this.completed = { snapshot, position: metadata.position };
-                this.snapshotPositions.set(
-                  snapshot.snapshot,
-                  metadata.position,
-                );
-                completed = true;
-                try {
-                  this.saveCheckpoint(snapshot, metadata.position, built);
-                } catch (error) {
-                  this.options.reportError?.(error);
-                }
-                this.retireSupersededSessions();
-                break;
-              }
-            }
-            if (
-              !completed &&
-              (await this.metadata()).snapshot === snapshot.snapshot
-            )
-              throw new ApiError(
-                503,
-                "busy",
-                "Materialization publication is busy.",
-              );
-          } finally {
-            const previousSnapshot =
-              this.completed?.snapshot.snapshot ??
-              startingMetadata.materialized_snapshot;
-            if (!completed && previousSnapshot && this.options.index) {
-              if (this.options.index.publish)
-                await this.options.index.publish(
-                  previousSnapshot,
-                  this.requiredIndexSnapshots(
-                    startingMetadata.materialized_snapshot,
-                  ),
-                );
-              else {
-                const old = await this.packageCache.get(previousSnapshot);
-                if (old)
-                  await this.options.index.replace(
-                    previousSnapshot,
-                    old.entries,
-                  );
-              }
+              this.retireSupersededSessions();
+              break;
             }
           }
+          if (
+            !completed &&
+            (await this.metadata()).snapshot === snapshot.snapshot
+          )
+            throw new ApiError(
+              503,
+              "busy",
+              "Materialization publication is busy.",
+            );
         });
         this.publication = publish.catch(() => {});
         await publish;
