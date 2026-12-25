@@ -461,6 +461,7 @@ Accepted CgV names and borrowings carry a warning about current BPFK morphology 
 The Form, Type, and full editor screens report selected-kind mismatches as the author types.
 A mismatch blocks client signing unless the author selects a matching type, Other, or an explicit experimental classification.
 Dictionary admission keeps word shape outside record validity.
+The morphology package recognizes single place-conversion spellings and names their candidate base forms, while no page, endpoint, or wizard step uses that helper yet.
 
 ## AI assistance
 

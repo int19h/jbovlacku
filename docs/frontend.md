@@ -672,7 +672,12 @@ The page links related converted spellings without copying their stored definiti
 Conversion-shaped lujvo start with `sel`, `ter`, `vel`, or `xel` under the chosen morphology profile.
 Analysis must recover the first rafsi and the complete base with its joins. Removing three letters is insufficient.
 For example, `selbri` requires the assignment from `bri` to `bridi`.
-A compound base requires the remaining component sequence as a whole. Current automatic recognition excludes conversion chains, arbitrary phrases, and `zei` chains.
+A compound base requires the remaining component sequence as a whole.
+Recognition tests two candidates in order: the normalized tail after the first rafsi and its join, and the remaining parts rebuilt by profile bonding.
+A candidate counts only when the profile parses it back as a non-`zei` lujvo with the exact remaining part texts.
+Current automatic recognition excludes conversion chains and arbitrary phrases.
+A phrase whose base is a `zei` compound counts as one base word.
+Recognition excludes a `zei` compound that contains the conversion.
 The snapshot supplies the rafsi evidence. Missing evidence and parser limits produce an unavailable analysis, not a guessed base.
 Automatic spelling recognition is separate from the core's deterministic frame transformation. An exact descriptor can still identify an experimental base with an explicit predicate frame.
 When a short rafsi names several established bases, show their evidence in separate groups and offer an explicit base choice.
