@@ -472,12 +472,12 @@ export async function lujvoPage(
           }),
         );
         addField.input.value = "";
+        addField.input.focus();
         addResults.replaceChildren();
         shown = null;
         saver.touch();
         renderRows();
         rebuild();
-        addField.input.focus();
       };
       rows.push({
         wordId: hit.word_id,
@@ -591,12 +591,12 @@ export async function lujvoPage(
           }),
         );
         addField.input.value = "";
+        addField.input.focus();
         addResults.replaceChildren();
         shown = null;
         saver.touch();
         renderRows();
         rebuild();
-        addField.input.focus();
       };
       rows.push({
         wordId: null,

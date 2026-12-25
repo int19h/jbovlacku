@@ -314,6 +314,9 @@ test("P13 [F]: Tab to Add as entered and mouse click on Add both add the part an
   }
   await expect(addEntered).toBeFocused();
   await page.keyboard.press("Enter");
+  expect(
+    await addInput.evaluate((el) => document.activeElement === el),
+  ).toBe(true);
 
   await expect(components.locator("li.part")).toHaveCount(1);
   await expect(components.locator("li.part").first()).toContainText("cuk");
@@ -327,6 +330,9 @@ test("P13 [F]: Tab to Add as entered and mouse click on Add both add the part an
   });
   await expect(addDunda).toBeVisible();
   await addDunda.click();
+  expect(
+    await addInput.evaluate((el) => document.activeElement === el),
+  ).toBe(true);
 
   await expect(components.locator("li.part")).toHaveCount(2);
   await expect(addInput).toBeFocused();
@@ -420,6 +426,9 @@ test("P9 [F]: saving the English package in Tab 2 reopens Tab 1 lujvo builder wi
       hasText: "No usable local package is available for word search here",
     }),
   ).toHaveCount(0);
+  await expect(
+    tab1.getByRole("heading", { name: "Build the lujvo", level: 1 }),
+  ).toBeFocused();
   await tab1.getByLabel("Add a part", { exact: true }).fill("cukta");
   await expect(
     tab1
@@ -431,10 +440,7 @@ test("P9 [F]: saving the English package in Tab 2 reopens Tab 1 lujvo builder wi
       .getByRole("list", { name: "Components" })
       .locator("li.part", { hasText: "sance" }),
   ).toHaveCount(1);
-  const activeTag = await tab1.evaluate(
-    () => document.activeElement?.tagName ?? null,
-  );
-  expect(activeTag).not.toBe("BODY");
+  await expect(tab1.getByLabel("Add a part", { exact: true })).toBeFocused();
 });
 
 test("P10 [F]: saving the English package in Tab 2 updates gismu closeness on /new/type and root inventory on /new/gismu", async ({
