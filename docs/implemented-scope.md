@@ -34,6 +34,8 @@ The draft model preserves these hints for review.
 Before a new signature, the author must replace retired tags with current standard or custom HTTPS tags, or remove them.
 Explicit alias replacement preserves the note, abstractor, and relation arity. After that action, identical tags and alternatives appear once.
 
+The shared core computes virtual place-conversion identifiers and converted definition content, while no page, endpoint, or judgment uses them yet.
+
 ## Server and storage
 
 The Node.js server uses local object files and SQLite for admission, receipts, snapshots, search packages, and dictionary API reads.
