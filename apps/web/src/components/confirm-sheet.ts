@@ -29,12 +29,16 @@ export function confirmSheet(
       class: "sheet",
       "aria-labelledby": titleId,
     });
-    const proceed = button(options.confirm, () => dialog.close("ok"), {
-      class: "btn btn-primary",
-    });
-    const cancel = button("Cancel", () => dialog.close("cancel"), {
-      class: "btn btn-quiet",
-    });
+    const proceed = button(
+      options.confirm,
+      () => finish(true, context.signal.aborted),
+      { class: "btn btn-primary" },
+    );
+    const cancel = button(
+      "Cancel",
+      () => finish(false, context.signal.aborted),
+      { class: "btn btn-quiet" },
+    );
     append(
       dialog,
       el("h2", { id: titleId, text: options.title }),
@@ -55,7 +59,6 @@ export function confirmSheet(
       if (settled) return;
       settled = true;
       context.signal.removeEventListener("abort", onAbort);
-      if (dialog.open) dialog.close("cancel");
       dialog.remove();
       if (!aborted) {
         if (!accepted && opener?.isConnected) opener.focus();
@@ -66,6 +69,10 @@ export function confirmSheet(
     };
     const onAbort = () => finish(false, true);
     context.signal.addEventListener("abort", onAbort, { once: true });
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      finish(false, context.signal.aborted);
+    });
     dialog.addEventListener(
       "close",
       () => finish(dialog.returnValue === "ok", context.signal.aborted),
