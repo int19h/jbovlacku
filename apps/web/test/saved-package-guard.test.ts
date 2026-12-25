@@ -1579,9 +1579,9 @@ test("a valid first English pair with an invalid last row selects valid French o
         lujvo?: { components: { gloss: string }[] };
       };
     });
-    expect(savedDraft.lujvo?.components.every((c) => c.gloss !== "book")).toBe(
-      true,
-    );
+    expect(
+      savedDraft.lujvo?.components.every((c) => c.gloss !== "book"),
+    ).toBe(true);
 
     // Without any usable alternative: pair reports invalid package and shows no English link.
     await page.evaluate(async () => {
@@ -2009,135 +2009,131 @@ test("saved shapes reject later-row list holes and over-cap lists before the req
         String("/src/model/builders.ts")
       );
       const { SearchRequestBudget, searchMetrics } = await import(searchUrl);
-      const makeRow = (n: number, extra: Record<string, unknown> = {}) => ({
-        event: "jve1:" + (n + 1).toString(16).padStart(64, "0"),
-        word: { language: "jbo", spelling: "cukta" },
-        language: "en",
-        glosses: [{ language: "en", text: "book", sense: null }],
-        plain_text: "book",
-        classification: { kind: "gismu", selmaho: [] as unknown[] },
-        body: null,
-        issuer: "ed25519:" + "a".repeat(64),
-        notes: false,
-        rafsi: ["cku"],
-        rafsi_complete: true,
-        attribution: null,
-        ...extra,
-      });
-      const stamp = { version: 2, snapshot: "sha256:" + "a".repeat(64) };
-      const classify = async (fn: () => Promise<unknown> | unknown) => {
-        try {
-          await fn();
-          return "accepted";
-        } catch (error) {
-          return error instanceof PackageValidationError
-            ? "PackageValidationError"
-            : (error as Error).constructor.name;
-        }
-      };
-      const askWorker = (pkg: unknown, workLimit: number) =>
-        new Promise<string>((resolveWorker, rejectWorker) => {
-          const worker = new Worker(
-            new URL("/src/data/package-search-worker.ts", location.origin),
-            { type: "module" },
-          );
-          worker.onmessage = ({ data }) => {
-            worker.terminate();
-            resolveWorker(data.code ?? "ok");
-          };
-          worker.onerror = (event) => {
-            worker.terminate();
-            rejectWorker(new Error(event.message));
-          };
-          worker.postMessage({
-            request: 1,
-            key: "guard-case-a",
-            pkg,
-            language: "en",
-            queries: [],
-            options: { workLimit },
-          });
-        });
-
-      const base = {
-        ...stamp,
-        entries: [
-          makeRow(0, { plain_text: "x".repeat(4000) }),
-          makeRow(1, {
-            classification: { kind: "gismu", selmaho: ["BAI", "BAI"] },
-          }),
-        ],
-      };
-      const holey: unknown[] = ["BAI", "BAI"];
-      delete holey[0];
-      const caseA = {
-        ...stamp,
-        entries: [
-          makeRow(0, { plain_text: "x".repeat(4000) }),
-          makeRow(1, { classification: { kind: "gismu", selmaho: holey } }),
-        ],
-      };
-
-      const overCapGlosses = Array.from({ length: 100_000 }, () => ({
-        language: "en",
-        text: "book",
-        sense: null,
-      }));
-      delete overCapGlosses[99_999];
-      const overCapRafsi = Array.from({ length: 100_000 }, () => "cku");
-      delete overCapRafsi[99_999];
-      const watched = new WeakSet<object>([overCapGlosses, overCapRafsi]);
-      let scannedOverCap = 0;
-      const origOwnKeys = Reflect.ownKeys;
-      Reflect.ownKeys = ((target: object) => {
-        if (watched.has(target)) scannedOverCap++;
-        return origOwnKeys(target);
-      }) as typeof Reflect.ownKeys;
-
-      const overGlossPkg = {
-        ...stamp,
-        entries: [
-          makeRow(0, { plain_text: "x".repeat(4000) }),
-          makeRow(1, { glosses: overCapGlosses }),
-        ],
-      };
-      const overRafsiPkg = {
-        ...stamp,
-        entries: [
-          makeRow(0, { plain_text: "x".repeat(4000) }),
-          makeRow(1, { rafsi: overCapRafsi }),
-        ],
-      };
-
+    const makeRow = (n: number, extra: Record<string, unknown> = {}) => ({
+      event: "jve1:" + (n + 1).toString(16).padStart(64, "0"),
+      word: { language: "jbo", spelling: "cukta" },
+      language: "en",
+      glosses: [{ language: "en", text: "book", sense: null }],
+      plain_text: "book",
+      classification: { kind: "gismu", selmaho: [] as unknown[] },
+      body: null,
+      issuer: "ed25519:" + "a".repeat(64),
+      notes: false,
+      rafsi: ["cku"],
+      rafsi_complete: true,
+      attribution: null,
+      ...extra,
+    });
+    const stamp = { version: 2, snapshot: "sha256:" + "a".repeat(64) };
+    const classify = async (fn: () => Promise<unknown> | unknown) => {
       try {
-        const checkAll = async (pkg: unknown) => ({
-          client: await classify(() =>
-            searchPackage(pkg as never, "en", ["cukta"], { workLimit: 20 }),
-          ),
-          worker: await askWorker(pkg, 20),
-          direct: await classify(() =>
-            inventoryFromPackage({ language: "en", pkg: pkg as never }),
-          ),
-          sameStructure: await classify(() =>
-            samePackageStructure(
-              pkg,
-              base as never,
-              new SearchRequestBudget(searchMetrics(), { workLimit: 20 }),
-            ),
-          ),
-        });
-        return {
-          caseA: await checkAll(caseA),
-          overGloss: await checkAll(overGlossPkg),
-          overRafsi: await checkAll(overRafsiPkg),
-          scannedOverCap,
-        };
-      } finally {
-        Reflect.ownKeys = origOwnKeys;
+        await fn();
+        return "accepted";
+      } catch (error) {
+        return error instanceof PackageValidationError
+          ? "PackageValidationError"
+          : (error as Error).constructor.name;
       }
-    },
-    { coreUrl: corePath, searchUrl: searchPath },
-  );
+    };
+    const askWorker = (pkg: unknown, workLimit: number) =>
+      new Promise<string>((resolveWorker, rejectWorker) => {
+        const worker = new Worker(
+          new URL("/src/data/package-search-worker.ts", location.origin),
+          { type: "module" },
+        );
+        worker.onmessage = ({ data }) => {
+          worker.terminate();
+          resolveWorker(data.code ?? "ok");
+        };
+        worker.onerror = (event) => {
+          worker.terminate();
+          rejectWorker(new Error(event.message));
+        };
+        worker.postMessage({
+          request: 1,
+          key: "guard-case-a",
+          pkg,
+          language: "en",
+          queries: [],
+          options: { workLimit },
+        });
+      });
+
+    const base = {
+      ...stamp,
+      entries: [
+        makeRow(0, { plain_text: "x".repeat(4000) }),
+        makeRow(1, { classification: { kind: "gismu", selmaho: ["BAI", "BAI"] } }),
+      ],
+    };
+    const holey: unknown[] = ["BAI", "BAI"];
+    delete holey[0];
+    const caseA = {
+      ...stamp,
+      entries: [
+        makeRow(0, { plain_text: "x".repeat(4000) }),
+        makeRow(1, { classification: { kind: "gismu", selmaho: holey } }),
+      ],
+    };
+
+    const overCapGlosses = Array.from({ length: 100_000 }, () => ({
+      language: "en",
+      text: "book",
+      sense: null,
+    }));
+    delete overCapGlosses[99_999];
+    const overCapRafsi = Array.from({ length: 100_000 }, () => "cku");
+    delete overCapRafsi[99_999];
+    const watched = new WeakSet<object>([overCapGlosses, overCapRafsi]);
+    let scannedOverCap = 0;
+    const origOwnKeys = Reflect.ownKeys;
+    Reflect.ownKeys = ((target: object) => {
+      if (watched.has(target)) scannedOverCap++;
+      return origOwnKeys(target);
+    }) as typeof Reflect.ownKeys;
+
+    const overGlossPkg = {
+      ...stamp,
+      entries: [
+        makeRow(0, { plain_text: "x".repeat(4000) }),
+        makeRow(1, { glosses: overCapGlosses }),
+      ],
+    };
+    const overRafsiPkg = {
+      ...stamp,
+      entries: [
+        makeRow(0, { plain_text: "x".repeat(4000) }),
+        makeRow(1, { rafsi: overCapRafsi }),
+      ],
+    };
+
+    try {
+      const checkAll = async (pkg: unknown) => ({
+        client: await classify(() =>
+          searchPackage(pkg as never, "en", ["cukta"], { workLimit: 20 }),
+        ),
+        worker: await askWorker(pkg, 20),
+        direct: await classify(() =>
+          inventoryFromPackage({ language: "en", pkg: pkg as never }),
+        ),
+        sameStructure: await classify(() =>
+          samePackageStructure(
+            pkg,
+            base as never,
+            new SearchRequestBudget(searchMetrics(), { workLimit: 20 }),
+          ),
+        ),
+      });
+      return {
+        caseA: await checkAll(caseA),
+        overGloss: await checkAll(overGlossPkg),
+        overRafsi: await checkAll(overRafsiPkg),
+        scannedOverCap,
+      };
+    } finally {
+      Reflect.ownKeys = origOwnKeys;
+    }
+  }, { coreUrl: corePath, searchUrl: searchPath });
 
   const expected = {
     client: "PackageValidationError",
@@ -2370,11 +2366,7 @@ test("lujvo ordinary Add selects a fitting alias spelling in either row order an
   ] as const) {
     const rows = await Promise.all(
       spellings.map((sp, idx) =>
-        makeEntry(
-          sp,
-          idx + 1,
-          idx === 0 ? "first shared book" : "second shared book",
-        ),
+        makeEntry(sp, idx + 1, idx === 0 ? "first shared book" : "second shared book"),
       ),
     );
     const partBody = JSON.stringify(rows);
@@ -2385,11 +2377,7 @@ test("lujvo ordinary Add selects a fitting alias spelling in either row order an
       snapshot,
       search_view: view,
       parts: [
-        {
-          hash: partHash,
-          bytes: Buffer.byteLength(partBody),
-          count: rows.length,
-        },
+        { hash: partHash, bytes: Buffer.byteLength(partBody), count: rows.length },
       ],
     });
     const pkgHash = await hashJson(pkgBody);
@@ -2522,12 +2510,8 @@ test("lujvo overlong exact hit labels the 128-byte limit without rescanning entr
         search_status: "active" as const,
       })),
     );
-    const parts: {
-      data: string;
-      hash: string;
-      bytes: number;
-      count: number;
-    }[] = [];
+    const parts: { data: string; hash: string; bytes: number; count: number }[] =
+      [];
     for (let i = 0; i < rows.length; i += 1024) {
       const slice = rows.slice(i, i + 1024);
       const data = JSON.stringify(slice);
@@ -2680,7 +2664,9 @@ test("a valid rafsi pair URL shows Shared core unavailable immediately when Wasm
     await expect(
       page.getByRole("heading", { name: "Shared core unavailable" }),
     ).toBeVisible({ timeout: 3000 });
-    await expect.poll(() => manifestAborted, { timeout: 2000 }).toBe(true);
+    await expect
+      .poll(() => manifestAborted, { timeout: 2000 })
+      .toBe(true);
   } finally {
     markManifestArrived();
     releaseManifest();

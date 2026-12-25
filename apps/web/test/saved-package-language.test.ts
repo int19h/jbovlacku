@@ -107,8 +107,7 @@ async function countWordIds(page: Page) {
       body: source
         .replace(
           marker,
-          marker +
-            "globalThis.wordIdCalls = (globalThis.wordIdCalls ?? 0) + 1;",
+          marker + "globalThis.wordIdCalls = (globalThis.wordIdCalls ?? 0) + 1;",
         )
         .replace(
           batchMarker,
@@ -691,10 +690,7 @@ test("Meaning typed-word check picks up a cross-tab package download on the same
     await store.delete("packages", "en");
   });
   await page.goto("/new/meaning?lang=en");
-  const wordBox = page.getByRole("textbox", {
-    name: "Lojban word",
-    exact: true,
-  });
+  const wordBox = page.getByRole("textbox", { name: "Lojban word", exact: true });
   const typedRegion = page.getByRole("region", { name: "Typed word" });
   await wordBox.fill("broda");
   await expect(typedRegion).toContainText(
@@ -828,10 +824,7 @@ test("Meaning nearby keeps overlong queries local when no local package is usabl
   });
 
   await page.goto("/new/meaning?lang=en");
-  const meaningBox = page.getByRole("textbox", {
-    name: "Meaning",
-    exact: true,
-  });
+  const meaningBox = page.getByRole("textbox", { name: "Meaning", exact: true });
   const nearby = page.getByRole("region", { name: "Close in meaning" });
 
   // Overlong query with no local package shows the local limit error, hides
@@ -1002,7 +995,9 @@ for (const kind of ["dates", "selmaho"] as const)
                   author: null,
                   account: null,
                   dates:
-                    kind === "dates" ? (value as Record<string, string>) : {},
+                    kind === "dates"
+                      ? (value as Record<string, string>)
+                      : {},
                 },
               };
             }),
@@ -1180,9 +1175,8 @@ test("equal content with changed sharing reuses warm index, and four-depth graph
       folded[`d${d}`] = obj;
     }
     const extraRow = makeRow(0);
-    (
-      extraRow.classification.selmaho as unknown as Record<string, unknown>
-    ).extra = folded;
+    (extraRow.classification.selmaho as unknown as Record<string, unknown>).extra =
+      folded;
     let extraRejected = false;
     try {
       await searchPackage(wrap([extraRow]) as any, "en", []);
@@ -1292,73 +1286,14 @@ test("unmodified shared-collection clones keep warm reuse, and long-string cross
     );
     const view = "jve1:" + "9".repeat(64);
     const m1Cases = [
-      [
-        "shared-glosses-20",
-        wrap(
-          Array.from({ length: 128 }, (_, i) =>
-            makeRow(i, { glosses: sharedGlosses20 }),
-          ),
-        ),
-      ],
-      [
-        "shared-long-date",
-        wrap(
-          Array.from({ length: 128 }, (_, i) =>
-            makeRow(i, {
-              attribution: {
-                source: "fixture",
-                author: null,
-                account: null,
-                dates: sharedLongDate,
-              },
-            }),
-          ),
-        ),
-      ],
-      [
-        "shared-selmaho-22",
-        wrap(
-          Array.from({ length: 128 }, (_, i) =>
-            makeRow(i, {
-              classification: { kind: "cmavo", selmaho: sharedSelmaho22 },
-            }),
-          ),
-        ),
-      ],
-      [
-        "shared-rafsi-22",
-        wrap(
-          Array.from({ length: 128 }, (_, i) =>
-            makeRow(i, { rafsi: sharedRafsi22 }),
-          ),
-        ),
-      ],
-      [
-        "shared-dates-23",
-        wrap(
-          Array.from({ length: 128 }, (_, i) =>
-            makeRow(i, {
-              body: "sha256:" + "c".repeat(64),
-              rafsi_complete: true,
-              search_status: { view, status: "active" },
-              attribution: {
-                source: "fixture",
-                author: null,
-                account: { origin: "x", account: 1 },
-                dates: sharedDates23,
-              },
-            }),
-          ),
-        ),
-      ],
+      ["shared-glosses-20", wrap(Array.from({ length: 128 }, (_, i) => makeRow(i, { glosses: sharedGlosses20 })))],
+      ["shared-long-date", wrap(Array.from({ length: 128 }, (_, i) => makeRow(i, { attribution: { source: "fixture", author: null, account: null, dates: sharedLongDate } })))],
+      ["shared-selmaho-22", wrap(Array.from({ length: 128 }, (_, i) => makeRow(i, { classification: { kind: "cmavo", selmaho: sharedSelmaho22 } })))],
+      ["shared-rafsi-22", wrap(Array.from({ length: 128 }, (_, i) => makeRow(i, { rafsi: sharedRafsi22 })))],
+      ["shared-dates-23", wrap(Array.from({ length: 128 }, (_, i) => makeRow(i, { body: "sha256:" + "c".repeat(64), rafsi_complete: true, search_status: { view, status: "active" }, attribution: { source: "fixture", author: null, account: { origin: "x", account: 1 }, dates: sharedDates23 } })))],
     ] as const;
 
-    const m1Results: Array<{
-      label: string;
-      cold: boolean;
-      warm: boolean;
-      hits: number;
-    }> = [];
+    const m1Results: Array<{ label: string; cold: boolean; warm: boolean; hits: number }> = [];
     for (const [label, sample] of m1Cases) {
       const db = `m1-${label}-${Date.now()}`;
       try {

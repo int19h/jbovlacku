@@ -1497,11 +1497,7 @@ export async function identityHeads(
 }
 export async function getIdentity(
   identity: string,
-  options: RequestOptions & {
-    snapshot?: string;
-    view?: string;
-    fresh?: boolean;
-  } = {},
+  options: RequestOptions & { snapshot?: string; view?: string; fresh?: boolean } = {},
 ): Promise<IdentityResponse> {
   if (!identityId(identity)) throw new Error("The identity is invalid.");
   // Read the snapshot pin and the request options once, for the URL, the
