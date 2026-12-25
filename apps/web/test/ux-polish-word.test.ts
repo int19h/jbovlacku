@@ -82,10 +82,11 @@ test("personal view shows definitions while the calculation runs, then scores th
   await expect(
     page.getByRole("link", { name: "Trust: personal view" }),
   ).toBeVisible();
-  // Hold the ranking base open. The definitions must still appear.
+  // Hold the ranking base answer open. The definitions must still appear.
   await page.route("**/api/v1/ranking-base?*", async (route) => {
+    const response = await route.fetch();
     await new Promise((resolve) => setTimeout(resolve, 2500));
-    await route.continue();
+    await route.fulfill({ response }).catch(() => {});
   });
   await page.goto("/word/cukta");
   await expect(page.locator("article.definition").first()).toBeVisible({
@@ -515,8 +516,9 @@ test("scores that arrive later keep focus, scroll position and the status line",
       .grantPermissions(["clipboard-read", "clipboard-write"]);
   await personalMode(page);
   await page.route("**/api/v1/ranking-base?*", async (route) => {
+    const response = await route.fetch();
     await new Promise((resolve) => setTimeout(resolve, 2500));
-    await route.continue();
+    await route.fulfill({ response }).catch(() => {});
   });
   await page.goto("/word/cukta");
   const articles = page.locator("article.definition");
@@ -607,8 +609,9 @@ test("after a failed ranking, a later word page shows the not-ready state and th
   // The connection comes back slowly. A later word page starts a new ranking.
   await page.unroute("**/api/v1/ranking-base?*");
   await page.route("**/api/v1/ranking-base?*", async (route) => {
+    const response = await route.fetch();
     await new Promise((resolve) => setTimeout(resolve, 2500));
-    await route.continue();
+    await route.fulfill({ response }).catch(() => {});
   });
   await page.locator(".tabs .tab").last().click();
   await expect(page).toHaveURL(/lang=all/);
@@ -780,8 +783,9 @@ async function heldPersonal(page: Page) {
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   await page.route("**/api/v1/ranking-base?*", async (route) => {
+    const response = await route.fetch();
     await held;
-    await route.continue();
+    await route.fulfill({ response }).catch(() => {});
   });
   return release;
 }
@@ -988,8 +992,9 @@ test("Continue in the first-signature notice still publishes when the scores arr
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   await page.route("**/api/v1/ranking-base?*", async (route) => {
+    const response = await route.fetch();
     await held;
-    await route.continue();
+    await route.fulfill({ response }).catch(() => {});
   });
   await openWord(page, "cukta");
   await expect(block(page, f.definitions.cukta1)).toBeVisible();
@@ -1149,8 +1154,9 @@ test("a judgment in flight keeps both buttons disabled when scores arrive, so on
   const postHeld = new Promise<void>((resolve) => (allowPost = resolve));
   const signed: { target: string; value: string }[] = [];
   await page.route("**/api/v1/ranking-base?*", async (route) => {
+    const response = await route.fetch();
     await scoreHeld;
-    await route.continue();
+    await route.fulfill({ response }).catch(() => {});
   });
   await page.getByRole("link", { name: /^Trust:/ }).click();
   await page
@@ -2052,8 +2058,9 @@ for (const key of ["no key", "a key"] as const)
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     await page.route("**/api/v1/ranking-base?*", async (route) => {
+      const response = await route.fetch();
       await held;
-      await route.continue();
+      await route.fulfill({ response }).catch(() => {});
     });
     await page.goto("/word/cukta?lang=en");
     await expect(page.locator("article.definition").first()).toBeVisible();

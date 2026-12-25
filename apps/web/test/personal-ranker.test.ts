@@ -751,9 +751,53 @@ test("B2: both forms of private Clear and a private root outside the site's grap
 
 test("B3: two profiles differing only in a full private overlay send equal sorted request lists across all score-bearing pages and Trust, with zero private leaks", async ({
   browser,
+  page,
 }) => {
   test.setTimeout(180_000);
   const fx = fixture();
+  await page.goto("/about");
+  const searchSeed = await page.evaluate(async (coreUrl) => {
+    const core = await import(coreUrl);
+    await core.initializeCore();
+    const author = new Uint8Array(32).fill(183);
+    const wId = core.wordId({ language: "jbo", spelling: "brodabsrina" });
+    const def = core.createEvent(
+      author,
+      [],
+      "b3".repeat(16),
+      {
+        kind: "definition.publish",
+        word: wId,
+        language: "en",
+        parents: [],
+        origin: "native",
+      },
+      {
+        word: { language: "jbo", spelling: "brodabsrina" },
+        language: "en",
+        text: [["Unique search target bthreeprivsearchtoken."]],
+        frame: null,
+        operands: [],
+        glosses: [
+          { language: "en", text: "bthreeprivsearchtoken", sense: null },
+        ],
+        notes: [],
+        etymology: { text: [], formation: null, compound: null },
+        examples: [],
+        classification: { kind: "other", selmaho: [] },
+        labels: [],
+        sources: [],
+        license: {
+          expression: "CC0-1.0",
+          url: "https://creativecommons.org/publicdomain/zero/1.0/",
+          attribution: "",
+        },
+        legacy: null,
+      },
+    );
+    return { events: [def], lastId: def.envelope.id };
+  }, corePath);
+  await admitSigned(page, searchSeed.events, searchSeed.lastId);
   const privateTrustNamed = `ed25519:${"a1".repeat(32)}`;
   const privateTrustUnnamed = `ed25519:${"a2".repeat(32)}`;
   const privateClearSubject = `ed25519:${"a3".repeat(32)}`;
@@ -838,19 +882,14 @@ test("B3: two profiles differing only in a full private overlay send equal sorte
       ).toBeVisible();
       await settle(p);
 
-      // 2. Search with an opened row (remote search before package download)
-      await navigateInApp(p, "/search?q=book&lang=en");
+      // 2. Search with an opened row (remote search on an isolated word before package download)
+      await navigateInApp(p, "/search?q=bthreeprivsearchtoken&lang=en");
       const searchRows = p
         .getByRole("region", { name: "Search results" })
         .locator("article");
-      await expect(searchRows).toHaveCount(2, { timeout: 15000 });
+      await expect(searchRows).toHaveCount(1, { timeout: 15000 });
       await expect(
         searchRows.nth(0).locator(".judgment .score"),
-      ).toHaveAttribute("aria-label", /in your personal view$/, {
-        timeout: 15000,
-      });
-      await expect(
-        searchRows.nth(1).locator(".judgment .score"),
       ).toHaveAttribute("aria-label", /in your personal view$/, {
         timeout: 15000,
       });
@@ -952,44 +991,120 @@ test("B3: two profiles differing only in a full private overlay send equal sorte
 
 test("B4: changing a private choice and opening a word again names no private subject and sends only requests from a plain reload", async ({
   browser,
+  page,
 }) => {
-  const fx = fixture();
   const privateSubject = `ed25519:${"b4".repeat(32)}`;
+  await page.goto("/about");
+  const seeded = await page.evaluate(async (coreUrl) => {
+    const core = await import(coreUrl);
+    await core.initializeCore();
+    const author = new Uint8Array(32).fill(184);
+    const judge = new Uint8Array(32).fill(185);
+    const wId = core.wordId({ language: "jbo", spelling: "brodabforna" });
+    const def = core.createEvent(
+      author,
+      [],
+      "b401".padEnd(32, "0"),
+      {
+        kind: "definition.publish",
+        word: wId,
+        language: "en",
+        parents: [],
+        origin: "native",
+      },
+      {
+        word: { language: "jbo", spelling: "brodabforna" },
+        language: "en",
+        text: [["Isolated word for B4 private choice reload test."]],
+        frame: null,
+        operands: [],
+        glosses: [{ language: "en", text: "bfourisolated", sense: null }],
+        notes: [],
+        etymology: { text: [], formation: null, compound: null },
+        examples: [],
+        classification: { kind: "other", selmaho: [] },
+        labels: [],
+        sources: [],
+        license: {
+          expression: "CC0-1.0",
+          url: "https://creativecommons.org/publicdomain/zero/1.0/",
+          attribution: "",
+        },
+        legacy: null,
+      },
+    );
+    const bless = core.createEvent(
+      judge,
+      [],
+      "b402".padEnd(32, "0"),
+      { kind: "judgment.set", target: def.envelope.id, value: "bless" },
+      null,
+    );
+    return {
+      events: [def, bless],
+      lastId: bless.envelope.id,
+      defId: def.envelope.id,
+      judgeId: core.identityFromSeed(judge),
+    };
+  }, corePath);
+  await admitSigned(page, seeded.events, seeded.lastId);
 
-  // Reference profile: plain reload of /word/cukta in personal view.
+  // Reference profile: plain reload of /word/brodabforna in personal view.
   const refCtx = await browser.newContext();
   let plainReloadSet: Set<string>;
   try {
     const refPage = await refCtx.newPage();
     await setViewMode(refPage, "personal");
     const refTracked = trackRequests(refPage);
-    await refPage.goto("/word/cukta");
+    await refPage.goto("/word/brodabforna");
     await expect(
-      refPage.locator("article.definition .judgment .score").first(),
-    ).toHaveAttribute("aria-label", /in your personal view$/, {
-      timeout: 15000,
-    });
+      refPage
+        .locator(`article.definition[data-key="${seeded.defId}"]`)
+        .locator(".judgment .score"),
+    ).toHaveAttribute(
+      "aria-label",
+      "Score 0: 0 for, 0 against, 1 reviewer, in your personal view",
+      { timeout: 15000 },
+    );
     await settle(refPage);
     plainReloadSet = new Set(refTracked.formatted());
   } finally {
     await refCtx.close();
   }
 
-  // Test profile: open /word/cukta, change private choice, open /word/cukta?fresh=1 (and /word/cukta).
+  // Test profile: open /word/brodabforna with private root q=1 (Score 1), then block the reviewer (Score 0).
   const ctx = await browser.newContext();
   try {
     const p = await ctx.newPage();
     await setViewMode(p, "personal");
-    await navigateInApp(p, "/word/cukta");
-    await expect(
-      p.locator("article.definition .judgment .score").first(),
-    ).toHaveAttribute("aria-label", /in your personal view$/, {
-      timeout: 15000,
+    await setOverlay(p, {
+      root_changes: [
+        {
+          identity: seeded.judgeId,
+          q: { numerator: 1, denominator: 1 },
+        },
+      ],
     });
+    await navigateInApp(p, "/word/brodabforna");
+    await expect(
+      p
+        .locator(`article.definition[data-key="${seeded.defId}"]`)
+        .locator(".judgment .score"),
+    ).toHaveAttribute(
+      "aria-label",
+      "Score 1: 1 for, 0 against, 1 reviewer, in your personal view",
+      { timeout: 15000 },
+    );
     await settle(p);
 
     const tracked = trackRequests(p);
     await setOverlay(p, {
+      root_changes: [
+        {
+          identity: seeded.judgeId,
+          q: { numerator: 1, denominator: 1 },
+        },
+      ],
       blocked: [
         {
           identity: privateSubject,
@@ -1000,23 +1115,26 @@ test("B4: changing a private choice and opening a word again names no private su
           },
         },
         {
-          identity: fx.identities.curator,
+          identity: seeded.judgeId,
           scope: allScope,
         },
       ],
     });
-    await navigateInApp(p, "/word/cukta");
+    await navigateInApp(p, "/word/brodabforna");
     await expect(
       p
-        .locator(`article.definition[data-key="${fx.definitions.cukta1}"]`)
+        .locator(`article.definition[data-key="${seeded.defId}"]`)
         .locator(".judgment .score"),
-    ).toHaveAttribute("aria-label", /^Score 0:.*in your personal view$/, {
-      timeout: 15000,
-    });
+    ).toHaveAttribute(
+      "aria-label",
+      "Score 0: 0 for, 0 against, 1 reviewer, in your personal view",
+      { timeout: 15000 },
+    );
     await settle(p);
 
     for (const entry of tracked.formatted()) {
       expect(entry).not.toContain(privateSubject);
+      expect(entry).not.toContain(seeded.judgeId);
       expect(entry).not.toContain("HiddenSubjectName");
       expect(plainReloadSet.has(entry)).toBe(true);
     }
@@ -1566,7 +1684,7 @@ test("B9: opening a second word sends author lookups in word-response order befo
     const seed = (n: number) => new Uint8Array(32).fill(n);
     const authorA = seed(151);
     const authorB = seed(152);
-    const wId = core.wordId({ language: "jbo", spelling: "zarci" });
+    const wId = core.wordId({ language: "jbo", spelling: "brodabnina" });
     const makeDef = (signer: Uint8Array, nonceHex: string, gloss: string) =>
       core.createEvent(
         signer,
@@ -1580,7 +1698,7 @@ test("B9: opening a second word sends author lookups in word-response order befo
           origin: "native",
         },
         {
-          word: { language: "jbo", spelling: "zarci" },
+          word: { language: "jbo", spelling: "brodabnina" },
           language: "en",
           text: [[`A ${gloss}.`]],
           frame: null,
@@ -1589,7 +1707,7 @@ test("B9: opening a second word sends author lookups in word-response order befo
           notes: [],
           etymology: { text: [], formation: null, compound: null },
           examples: [],
-          classification: { kind: "gismu", selmaho: [] },
+          classification: { kind: "other", selmaho: [] },
           labels: [],
           sources: [],
           license: {
@@ -1661,7 +1779,7 @@ test("B9: opening a second word sends author lookups in word-response order befo
       );
 
       const tracked = trackRequests(p);
-      await navigateInApp(p, "/word/zarci");
+      await navigateInApp(p, "/word/brodabnina");
       await expect(p.locator("main .judgment .score").first()).toHaveAttribute(
         "aria-label",
         /in your personal view$/,
@@ -1799,7 +1917,7 @@ test("B15: after a handover, personal Score details show 'you' for the first key
       const seed = (n: number) => new Uint8Array(32).fill(n);
       const author = seed(161);
       const judge = seed(162);
-      const wId = core.wordId({ language: "jbo", spelling: "facki" });
+      const wId = core.wordId({ language: "jbo", spelling: "brodabfima" });
       const makeDef = (nonceHex: string, gloss: string) =>
         core.createEvent(
           author,
@@ -1813,7 +1931,7 @@ test("B15: after a handover, personal Score details show 'you' for the first key
             origin: "native",
           },
           {
-            word: { language: "jbo", spelling: "facki" },
+            word: { language: "jbo", spelling: "brodabfima" },
             language: "en",
             text: [[`To ${gloss}.`]],
             frame: null,
@@ -1822,7 +1940,7 @@ test("B15: after a handover, personal Score details show 'you' for the first key
             notes: [],
             etymology: { text: [], formation: null, compound: null },
             examples: [],
-            classification: { kind: "gismu", selmaho: [] },
+            classification: { kind: "other", selmaho: [] },
             labels: [],
             sources: [],
             license: {
@@ -1886,7 +2004,7 @@ test("B15: after a handover, personal Score details show 'you' for the first key
     ],
   });
 
-  await navigateInApp(page, "/word/facki");
+  await navigateInApp(page, "/word/brodabfima");
   await expect(page.locator("main .judgment .score").first()).toHaveAttribute(
     "aria-label",
     /in your personal view$/,

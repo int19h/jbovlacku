@@ -154,9 +154,34 @@ test("the Trust page names the publisher and isolates invalid or unrelated priva
   ).toHaveCount(0);
   await expect(
     page.getByText(
-      /This rule depends on accepted continuity in the next calculation snapshot/,
+      "Nobody yet. Open an identity page and choose Trust their judgments.",
     ),
   ).toBeVisible();
+  await expect(page.locator("main .row")).toHaveCount(1);
+  await expect(page.locator("main .row")).toContainText(
+    "This browser holds no ranking inputs now. This rule applies only when the inputs connect its issuer to your key. Open a word in the personal view to see it.",
+  );
+  await page
+    .getByRole("radio", { name: "Mine: site view + my choices" })
+    .check();
+  await page.evaluate(async () =>
+    (await import(String("/src/app/router.ts"))).navigate("/word/cukta"),
+  );
+  await expect(
+    page.locator("article.definition .judgment .score").first(),
+  ).toHaveAttribute("aria-label", /in your personal view$/, { timeout: 15000 });
+  await page.evaluate(async () =>
+    (await import(String("/src/app/router.ts"))).navigate("/trust"),
+  );
+  await expect(
+    page.getByText(
+      "Nobody yet. Open an identity page and choose Trust their judgments.",
+    ),
+  ).toBeVisible();
+  await expect(page.locator("main .row")).toHaveCount(1);
+  await expect(page.locator("main .row")).toContainText(
+    "This rule does not apply. The ranking inputs of that snapshot do not connect its issuer to your key.",
+  );
 });
 
 test("conflicting public trust has its own section and names the shun effect", async ({

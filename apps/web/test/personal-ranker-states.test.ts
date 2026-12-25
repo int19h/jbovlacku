@@ -103,9 +103,81 @@ async function admitSigned(
 
 test("B10: failure modes F1..F9 and F19 show exact reasons without site scores or automatic retries, and Try again and Use the site view work", async ({
   browser,
+  page,
 }) => {
   test.setTimeout(240_000);
   const fx = fixture();
+  await page.goto("/about");
+  const seededTry = await page.evaluate(async (coreUrl) => {
+    const core = await import(coreUrl);
+    await core.initializeCore();
+    const author = new Uint8Array(32).fill(189);
+    const proposer = new Uint8Array(32).fill(190);
+    const judge = new Uint8Array(32).fill(191);
+    const wId = core.wordId({ language: "jbo", spelling: "brodabtena" });
+    const makeBody = (text: string) => ({
+      word: { language: "jbo", spelling: "brodabtena" },
+      language: "en",
+      text: [[text]],
+      frame: null,
+      operands: [],
+      glosses: [{ language: "en", text: "btenisolated", sense: null }],
+      notes: [],
+      etymology: { text: [], formation: null, compound: null },
+      examples: [],
+      classification: { kind: "other", selmaho: [] },
+      labels: [],
+      sources: [],
+      license: {
+        expression: "CC0-1.0",
+        url: "https://creativecommons.org/publicdomain/zero/1.0/",
+        attribution: "",
+      },
+      legacy: null,
+    });
+    const def1 = core.createEvent(
+      author,
+      [],
+      "b101".padEnd(32, "0"),
+      {
+        kind: "definition.publish",
+        word: wId,
+        language: "en",
+        parents: [],
+        origin: "native",
+      },
+      makeBody("Original B10 definition."),
+    );
+    const defRev = core.createEvent(
+      proposer,
+      [],
+      "b102".padEnd(32, "0"),
+      {
+        kind: "definition.publish",
+        word: wId,
+        language: "en",
+        parents: [def1.envelope.id],
+        origin: "native",
+      },
+      makeBody("Proposed B10 revision."),
+    );
+    const bless1 = core.createEvent(
+      judge,
+      [],
+      "b103".padEnd(32, "0"),
+      { kind: "judgment.set", target: def1.envelope.id, value: "bless" },
+      null,
+    );
+    return {
+      events: [def1, defRev, bless1],
+      lastId: bless1.envelope.id,
+      wId,
+      def1: def1.envelope.id,
+      defRev: defRev.envelope.id,
+      judgeId: core.identityFromSeed(judge),
+    };
+  }, corePath);
+  await admitSigned(page, seededTry.events, seededTry.lastId);
   const pinnedSuffix =
     " This row uses the snapshot of its search. Search again to read the current one.";
 
@@ -206,7 +278,13 @@ test("B10: failure modes F1..F9 and F19 show exact reasons without site scores o
                   has: p.getByRole("link", { name: "cukta", exact: true }),
                 })
                 .locator(".judgment .score")
-            : p.locator("article.definition .judgment .score").first();
+            : surface === "word"
+              ? p
+                  .locator(
+                    `article.definition[data-key="${fx.definitions.cukta1}"]`,
+                  )
+                  .locator(".judgment .score")
+              : p.locator("article.definition .judgment .score").first();
         const reason = surface === "search" ? c.pinnedReason : c.expectedReason;
         await expect(score).toHaveAttribute(
           "aria-label",
@@ -245,6 +323,14 @@ test("B10: failure modes F1..F9 and F19 show exact reasons without site scores o
     try {
       const p = await ctx.newPage();
       await setViewMode(p, "personal");
+      await setOverlay(p, {
+        root_changes: [
+          {
+            identity: seededTry.judgeId,
+            q: { numerator: 1, denominator: 1 },
+          },
+        ],
+      });
       let failOnce = true;
       let forceNewBase = false;
       await p.route("**/api/v1/words/**", async (route) => {
@@ -253,22 +339,22 @@ test("B10: failure modes F1..F9 and F19 show exact reasons without site scores o
         if (failOnce) {
           failOnce = false;
           json.ranking_inputs = null;
-          // Omit cuktaRev on the first failed-inputs answer so Try again proves content & revisions refresh from the new answer.
+          // Omit defRev on the first failed-inputs answer so Try again proves content & revisions refresh from the new answer.
           json.definitions = json.definitions.filter(
-            (d: string) => d !== fx.definitions.cuktaRev,
+            (d: string) => d !== seededTry.defRev,
           );
           json.statuses = json.statuses.filter(
-            (s: { event: string }) => s.event !== fx.definitions.cuktaRev,
+            (s: { event: string }) => s.event !== seededTry.defRev,
           );
           json.scores = json.scores.filter(
-            (s: { target: string }) => s.target !== fx.definitions.cuktaRev,
+            (s: { target: string }) => s.target !== seededTry.defRev,
           );
           json.unavailable_scores = json.unavailable_scores.filter(
-            (d: string) => d !== fx.definitions.cuktaRev,
+            (d: string) => d !== seededTry.defRev,
           );
           json.layers = json.layers
             .map((layer: string[]) =>
-              layer.filter((d: string) => d !== fx.definitions.cuktaRev),
+              layer.filter((d: string) => d !== seededTry.defRev),
             )
             .filter((layer: string[]) => layer.length > 0);
         } else if (forceNewBase && json.ranking_inputs) {
@@ -280,8 +366,8 @@ test("B10: failure modes F1..F9 and F19 show exact reasons without site scores o
       await navigateInApp(
         p,
         surface === "word"
-          ? "/word/cukta?lang=all"
-          : `/definition/${encodeURIComponent(fx.definitions.cukta1)}`,
+          ? "/word/brodabtena?lang=all"
+          : `/definition/${encodeURIComponent(seededTry.def1)}`,
       );
       const note = p.getByText(/^Personal scores are unavailable:/);
       await expect(note).toContainText(
@@ -291,45 +377,51 @@ test("B10: failure modes F1..F9 and F19 show exact reasons without site scores o
         await expect(p.getByText("Revision proposed by")).toHaveCount(0);
       } else {
         await expect(
-          p.locator(
-            `article.definition[data-key="${fx.definitions.cuktaRev}"]`,
-          ),
+          p.locator(`article.definition[data-key="${seededTry.defRev}"]`),
         ).toHaveCount(0);
       }
 
+      const defScore =
+        surface === "word"
+          ? p
+              .locator(`article.definition[data-key="${seededTry.def1}"]`)
+              .locator(".judgment .score")
+          : p.locator("article.definition .judgment .score").first();
       const tracked = trackRequests(p);
       await note.getByRole("button", { name: "Try again" }).click();
-      await expect(
-        p.locator("article.definition .judgment .score").first(),
-      ).toHaveAttribute("aria-label", /^Score 6.*in your personal view$/, {
-        timeout: 15000,
-      });
+      await expect(defScore).toHaveAttribute(
+        "aria-label",
+        "Score 1: 1 for, 0 against, 1 reviewer, in your personal view",
+        { timeout: 15000 },
+      );
       await settle(p);
       expect(
         tracked
           .paths()
-          .filter((path) => path.startsWith(`/api/v1/words/${fx.words.cukta}`)),
+          .filter((path) => path.startsWith(`/api/v1/words/${seededTry.wId}`)),
       ).toHaveLength(1);
       if (surface === "definition") {
         await expect(p.getByText("Revision proposed by")).toBeVisible();
       } else {
         await expect(
-          p.locator(
-            `article.definition[data-key="${fx.definitions.cuktaRev}"]`,
-          ),
+          p.locator(`article.definition[data-key="${seededTry.defRev}"]`),
         ).toHaveCount(1);
       }
 
       // Now force a fresh uncached base ID + 503 on ranking-base and verify "Use the site view" switches to site scores.
       forceNewBase = true;
+      await p.evaluate(
+        async (w) => (await import(String("/src/data/api.ts"))).forgetWord(w),
+        seededTry.wId,
+      );
       await p.route("**/api/v1/ranking-base?*", (route) =>
         route.fulfill({ status: 503, body: "unavailable" }),
       );
       await navigateInApp(
         p,
         surface === "word"
-          ? "/word/dunda"
-          : `/definition/${encodeURIComponent(fx.definitions.dunda1)}`,
+          ? "/word/brodabtena?fresh=1"
+          : `/definition/${encodeURIComponent(seededTry.def1)}`,
       );
       const note2 = p.getByText(/^Personal scores are unavailable:/);
       await expect(note2).toBeVisible();
@@ -337,12 +429,10 @@ test("B10: failure modes F1..F9 and F19 show exact reasons without site scores o
       await expect(
         p.getByRole("link", { name: "Trust: site view" }),
       ).toBeVisible();
-      await expect(
-        p.locator("article.definition .judgment .score").first(),
-      ).not.toHaveAttribute("aria-label", /personal/);
-      await expect(
-        p.locator("article.definition .judgment .score").first(),
-      ).toHaveAttribute("aria-label", /^Score /);
+      await expect(defScore).toHaveAttribute(
+        "aria-label",
+        "Score 0: 0 for, 0 against, 1 reviewer",
+      );
     } finally {
       await ctx.close();
     }
@@ -354,6 +444,14 @@ test("B10: failure modes F1..F9 and F19 show exact reasons without site scores o
     try {
       const p = await ctx.newPage();
       await setViewMode(p, "personal");
+      await setOverlay(p, {
+        root_changes: [
+          {
+            identity: seededTry.judgeId,
+            q: { numerator: 1, denominator: 1 },
+          },
+        ],
+      });
       let failWord = true;
       await p.route("**/api/v1/words/**", async (route) => {
         if (failWord) {
@@ -365,7 +463,7 @@ test("B10: failure modes F1..F9 and F19 show exact reasons without site scores o
       });
       await navigateInApp(
         p,
-        `/definition/${encodeURIComponent(fx.definitions.cukta1)}`,
+        `/definition/${encodeURIComponent(seededTry.def1)}`,
       );
       await expect(p.locator("article.definition")).toBeVisible();
       const note = p.getByText(/^Personal scores are unavailable:/);
@@ -376,14 +474,16 @@ test("B10: failure modes F1..F9 and F19 show exact reasons without site scores o
       await note.getByRole("button", { name: "Try again" }).click();
       await expect(
         p.locator("article.definition .judgment .score").first(),
-      ).toHaveAttribute("aria-label", /^Score 6.*in your personal view$/, {
-        timeout: 15000,
-      });
+      ).toHaveAttribute(
+        "aria-label",
+        "Score 1: 1 for, 0 against, 1 reviewer, in your personal view",
+        { timeout: 15000 },
+      );
       await settle(p);
       expect(
         tracked
           .paths()
-          .filter((path) => path.startsWith(`/api/v1/words/${fx.words.cukta}`)),
+          .filter((path) => path.startsWith(`/api/v1/words/${seededTry.wId}`)),
       ).toHaveLength(1);
     } finally {
       await ctx.close();
@@ -646,9 +746,64 @@ test("B11: publishing a record between a search and opening a row on the Node ev
 
 test("B12: facts that can get old obey every freshness and isolation rule in section 3.5", async ({
   browser,
+  page,
 }) => {
   test.setTimeout(180_000);
   const fx = fixture();
+  await page.goto("/about");
+  const seeded = await page.evaluate(async (coreUrl) => {
+    const core = await import(coreUrl);
+    await core.initializeCore();
+    const author = new Uint8Array(32).fill(192);
+    const judge = new Uint8Array(32).fill(193);
+    const wId = core.wordId({ language: "jbo", spelling: "brodabdunda" });
+    const def1 = core.createEvent(
+      author,
+      [],
+      "b121".padEnd(32, "0"),
+      {
+        kind: "definition.publish",
+        word: wId,
+        language: "en",
+        parents: [],
+        origin: "native",
+      },
+      {
+        word: { language: "jbo", spelling: "brodabdunda" },
+        language: "en",
+        text: [["Isolated B12 freshness definition."]],
+        frame: null,
+        operands: [],
+        glosses: [{ language: "en", text: "btwelveisolated", sense: null }],
+        notes: [],
+        etymology: { text: [], formation: null, compound: null },
+        examples: [],
+        classification: { kind: "other", selmaho: [] },
+        labels: [],
+        sources: [],
+        license: {
+          expression: "CC0-1.0",
+          url: "https://creativecommons.org/publicdomain/zero/1.0/",
+          attribution: "",
+        },
+        legacy: null,
+      },
+    );
+    const bless1 = core.createEvent(
+      judge,
+      [],
+      "b122".padEnd(32, "0"),
+      { kind: "judgment.set", target: def1.envelope.id, value: "bless" },
+      null,
+    );
+    return {
+      events: [def1, bless1],
+      lastId: bless1.envelope.id,
+      def1: def1.envelope.id,
+      judgeId: core.identityFromSeed(judge),
+    };
+  }, corePath);
+  await admitSigned(page, seeded.events, seeded.lastId);
 
   // 1. A ranking that ends after its page went away changes nothing on the next page.
   {
@@ -662,7 +817,10 @@ test("B12: facts that can get old obey every freshness and isolation rule in sec
       await p.route("**/api/v1/ranking-base?*", async (route) => {
         if (holdFirst) {
           holdFirst = false;
+          const response = await route.fetch();
           await cuktaBaseHeld;
+          await route.fulfill({ response }).catch(() => {});
+          return;
         }
         await route.continue();
       });
@@ -691,14 +849,14 @@ test("B12: facts that can get old obey every freshness and isolation rule in sec
       await createIdentity(p);
       await setViewMode(p, "personal");
 
-      // First render of dunda warms the 15-second wordCache, definition records, author profiles, and ranking base.
-      await navigateInApp(p, "/word/dunda");
+      // First render of brodabdunda warms the 15-second wordCache, definition records, author profiles, and ranking base.
+      await navigateInApp(p, "/word/brodabdunda");
       const firstScore = p
-        .locator(`article.definition[data-key="${fx.definitions.dunda1}"]`)
+        .locator(`article.definition[data-key="${seeded.def1}"]`)
         .locator(".judgment .score");
       await expect(firstScore).toHaveAttribute(
         "aria-label",
-        /^Score 0:.*in your personal view$/,
+        "Score 0: 0 for, 0 against, 1 reviewer, in your personal view",
         { timeout: 15000 },
       );
       await settle(p);
@@ -710,24 +868,24 @@ test("B12: facts that can get old obey every freshness and isolation rule in sec
       ).toBeVisible();
       await settle(p);
 
-      // Change a private choice and re-render dunda within 15 seconds: scores change with 0 requests.
+      // Change a private choice and re-render brodabdunda within 15 seconds: scores change with 0 requests.
       await setOverlay(p, {
         root_changes: [
           {
-            identity: fx.identities.loner,
+            identity: seeded.judgeId,
             q: { numerator: 1, denominator: 1 },
           },
         ],
       });
       const trackedChoice = trackRequests(p);
-      await navigateInApp(p, "/word/dunda");
+      await navigateInApp(p, "/word/brodabdunda");
       await expect(
         p
-          .locator(`article.definition[data-key="${fx.definitions.dunda1}"]`)
+          .locator(`article.definition[data-key="${seeded.def1}"]`)
           .locator(".judgment .score"),
       ).toHaveAttribute(
         "aria-label",
-        /^Score [1-9]\d*:.*in your personal view$/,
+        "Score 1: 1 for, 0 against, 1 reviewer, in your personal view",
         { timeout: 15000 },
       );
       await settle(p);
@@ -756,7 +914,7 @@ test("B12: facts that can get old obey every freshness and isolation rule in sec
         trust: [
           {
             issuer: key1Backup.identity,
-            subject: fx.identities.loner,
+            subject: seeded.judgeId,
             scope: allScope,
             value: "heed",
             weight: null,
@@ -764,15 +922,17 @@ test("B12: facts that can get old obey every freshness and isolation rule in sec
         ],
       });
 
-      // Render 1 with no key: key1's rule does not apply, so dunda1 is Score 0.
-      await navigateInApp(p, "/word/dunda");
+      // Render 1 with no key: key1's rule does not apply, so def1 is Score 0 with 1 reviewer.
+      await navigateInApp(p, "/word/brodabdunda");
       await expect(
         p
-          .locator(`article.definition[data-key="${fx.definitions.dunda1}"]`)
+          .locator(`article.definition[data-key="${seeded.def1}"]`)
           .locator(".judgment .score"),
-      ).toHaveAttribute("aria-label", /^Score 0:.*in your personal view$/, {
-        timeout: 15000,
-      });
+      ).toHaveAttribute(
+        "aria-label",
+        "Score 0: 0 for, 0 against, 1 reviewer, in your personal view",
+        { timeout: 15000 },
+      );
       await settle(p);
 
       // Import key1 on /identity and enable offline signing so OwnState reads local storage only.
@@ -791,16 +951,16 @@ test("B12: facts that can get old obey every freshness and isolation rule in sec
         .check();
       await settle(p);
 
-      // Render 2 of /word/dunda within 15s: key1's rule now applies, so dunda1 changes to a positive score with 0 requests!
+      // Render 2 of /word/brodabdunda within 15s: key1's rule now applies, so def1 changes to Score 3 with 0 requests!
       const tracked = trackRequests(p);
-      await navigateInApp(p, "/word/dunda");
+      await navigateInApp(p, "/word/brodabdunda");
       await expect(
         p
-          .locator(`article.definition[data-key="${fx.definitions.dunda1}"]`)
+          .locator(`article.definition[data-key="${seeded.def1}"]`)
           .locator(".judgment .score"),
       ).toHaveAttribute(
         "aria-label",
-        /^Score [1-9]\d*:.*in your personal view$/,
+        "Score 3: 3 for, 0 against, 1 reviewer, in your personal view",
         { timeout: 15000 },
       );
       await settle(p);
@@ -820,7 +980,9 @@ test("B12: facts that can get old obey every freshness and isolation rule in sec
       // Warm site-view getWord cache for cukta, then switch to personal view within 15s: personal view still requests inputs=1!
       await p.goto("/word/cukta");
       await expect(
-        p.locator("article.definition .judgment .score").first(),
+        p
+          .locator(`article.definition[data-key="${fx.definitions.cukta1}"]`)
+          .locator(".judgment .score"),
       ).toHaveAttribute("aria-label", /^Score 6:/);
       await setViewMode(p, "personal");
       const tracked = trackRequests(p);
@@ -856,7 +1018,9 @@ test("B12: facts that can get old obey every freshness and isolation rule in sec
 
       await navigateInApp(p, "/word/cukta");
       await expect(
-        p.locator("article.definition .judgment .score").first(),
+        p
+          .locator(`article.definition[data-key="${fx.definitions.cukta1}"]`)
+          .locator(".judgment .score"),
       ).toHaveAttribute("aria-label", /in your personal view$/, {
         timeout: 15000,
       });
@@ -873,7 +1037,9 @@ test("B12: facts that can get old obey every freshness and isolation rule in sec
       useAltBase = true;
       await navigateInApp(p, "/word/cukta?fresh=1");
       await expect(
-        p.locator("article.definition .judgment .score").first(),
+        p
+          .locator(`article.definition[data-key="${fx.definitions.cukta1}"]`)
+          .locator(".judgment .score"),
       ).toHaveAttribute("aria-label", /in your personal view$/, {
         timeout: 15000,
       });
@@ -888,12 +1054,76 @@ test("B13: in the personal view the definition page shows the personal score and
   page,
 }) => {
   const fx = fixture();
-  const seenLabels: string[] = [];
   await setViewMode(page, "personal");
+
+  // Part 1: Shared fixture definition cukta2 (site score +3, personal score 0 when delegate is privately blocked),
+  // verified against an independent createPersonalRanker calculation from the live server state so earlier test
+  // files that added zero-weight judgments on cukta2 are accounted for while proving delegate is blocked.
   await setOverlay(page, {
     blocked: [{ identity: fx.identities.delegate, scope: allScope }],
   });
+  const expectedCukta2 = await page.evaluate(
+    async ({ coreUrl, fx }) => {
+      const core = await import(coreUrl);
+      await core.initializeCore();
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const { getWord } = await import(String("/src/data/api.ts"));
+      const { effectiveOverlay } = await import(String("/src/data/overlay.ts"));
+      const { scoreHeadline } = await import(String("/src/lib/format.ts"));
 
+      const word = await getWord(fx.words.cukta, { fresh: true, inputs: true });
+      const siteScore = word.scores.find(
+        (s: any) => s.target === fx.definitions.cukta2,
+      );
+      const baseAns = await (
+        await fetch(
+          `/api/v1/ranking-base?snapshot=${encodeURIComponent(word.snapshot)}&view=${encodeURIComponent(word.view)}`,
+        )
+      ).json();
+      const saved = await new LocalStore().overlay();
+      const roots = baseAns.base.policy
+        ? baseAns.base.policy.roots.map((r: { identity: string }) => r.identity)
+        : [];
+      const eff = effectiveOverlay(
+        saved,
+        word.view,
+        { identity: null, actors: baseAns.base.key_actor },
+        roots,
+      );
+      const directRanker = core.createPersonalRanker(baseAns.base);
+      let direct: any;
+      try {
+        direct = directRanker.rank(
+          fx.words.cukta,
+          word.ranking_inputs as any,
+          eff,
+          64,
+        );
+      } finally {
+        directRanker.free();
+      }
+      const personalScore = direct.scores.find(
+        (s: any) => s.target === fx.definitions.cukta2,
+      );
+      const delegateEntry = personalScore.reviewers.find(
+        (r: any) => r.identity === fx.identities.delegate,
+      );
+      return {
+        siteNet: siteScore?.net?.[0]?.numerator ?? null,
+        personalNet: personalScore?.net?.[0]?.numerator ?? null,
+        personalSupport: personalScore?.support?.[0]?.numerator ?? null,
+        delegateBlocked: Boolean(delegateEntry?.blocked),
+        expectedAriaLabel: `${scoreHeadline(personalScore).label}, in your personal view`,
+      };
+    },
+    { coreUrl: corePath, fx },
+  );
+  expect(expectedCukta2.siteNet).toBe("3");
+  expect(expectedCukta2.personalNet).toBe("0");
+  expect(expectedCukta2.personalSupport).toBe("0");
+  expect(expectedCukta2.delegateBlocked).toBe(true);
+
+  const seenCukta2Labels: string[] = [];
   await navigateInApp(
     page,
     `/definition/${encodeURIComponent(fx.definitions.cukta2)}`,
@@ -901,16 +1131,105 @@ test("B13: in the personal view the definition page shows the personal score and
   const score = page.locator("main .judgment .score").first();
   await expect(score).toBeVisible();
   const firstLabel = (await score.getAttribute("aria-label")) ?? "";
-  seenLabels.push(firstLabel);
+  seenCukta2Labels.push(firstLabel);
   expect(firstLabel).not.toContain("+3");
+  expect(firstLabel).not.toContain("Score 3");
 
   await expect(score).toHaveAttribute(
     "aria-label",
-    /^Score 0: 0 for, 0 against, 1 reviewer, in your personal view$/,
+    expectedCukta2.expectedAriaLabel,
     { timeout: 6000 },
   );
-  seenLabels.push((await score.getAttribute("aria-label")) ?? "");
-  for (const label of seenLabels) expect(label).not.toContain("+3");
+  seenCukta2Labels.push((await score.getAttribute("aria-label")) ?? "");
+  for (const label of seenCukta2Labels) {
+    expect(label).not.toContain("+3");
+    expect(label).not.toContain("Score 3");
+  }
+  await page.locator("details.judgment-details > summary").click();
+  await expect(page.getByRole("region", { name: "Reviewers" })).toContainText(
+    "blocked by your private choice",
+  );
+
+  // Part 2: Isolated definition created by B13 (site score 0, personal score +1 with 1 reviewer).
+  const seededOwn = await page.evaluate(async (coreUrl) => {
+    const core = await import(coreUrl);
+    await core.initializeCore();
+    const author = new Uint8Array(32).fill(187);
+    const judge = new Uint8Array(32).fill(188);
+    const wId = core.wordId({ language: "jbo", spelling: "brodabtrena" });
+    const def = core.createEvent(
+      author,
+      [],
+      "b131".padEnd(32, "0"),
+      {
+        kind: "definition.publish",
+        word: wId,
+        language: "en",
+        parents: [],
+        origin: "native",
+      },
+      {
+        word: { language: "jbo", spelling: "brodabtrena" },
+        language: "en",
+        text: [["Isolated B13 definition."]],
+        frame: null,
+        operands: [],
+        glosses: [{ language: "en", text: "bthirteenisolated", sense: null }],
+        notes: [],
+        etymology: { text: [], formation: null, compound: null },
+        examples: [],
+        classification: { kind: "other", selmaho: [] },
+        labels: [],
+        sources: [],
+        license: {
+          expression: "CC0-1.0",
+          url: "https://creativecommons.org/publicdomain/zero/1.0/",
+          attribution: "",
+        },
+        legacy: null,
+      },
+    );
+    const bless = core.createEvent(
+      judge,
+      [],
+      "b132".padEnd(32, "0"),
+      { kind: "judgment.set", target: def.envelope.id, value: "bless" },
+      null,
+    );
+    return {
+      events: [def, bless],
+      lastId: bless.envelope.id,
+      defId: def.envelope.id,
+      judgeId: core.identityFromSeed(judge),
+    };
+  }, corePath);
+  await admitSigned(page, seededOwn.events, seededOwn.lastId);
+  await setOverlay(page, {
+    root_changes: [
+      {
+        identity: seededOwn.judgeId,
+        q: { numerator: 1, denominator: 1 },
+      },
+    ],
+  });
+
+  const seenOwnLabels: string[] = [];
+  await navigateInApp(
+    page,
+    `/definition/${encodeURIComponent(seededOwn.defId)}`,
+  );
+  const ownScore = page.locator("main .judgment .score").first();
+  await expect(ownScore).toBeVisible();
+  seenOwnLabels.push((await ownScore.getAttribute("aria-label")) ?? "");
+  await expect(ownScore).toHaveAttribute(
+    "aria-label",
+    "Score 1: 1 for, 0 against, 1 reviewer, in your personal view",
+    { timeout: 6000 },
+  );
+  seenOwnLabels.push((await ownScore.getAttribute("aria-label")) ?? "");
+  for (const label of seenOwnLabels) {
+    expect(label).not.toContain("Score 0");
+  }
 });
 
 test("B16: a word response just below 16 MiB without inputs and above 16 MiB with inputs loads in the personal view, shows F3 on 503 base across pages, and Use the site view works", async ({
@@ -1008,7 +1327,9 @@ test("B16: a word response just below 16 MiB without inputs and above 16 MiB wit
     page.getByRole("link", { name: "Trust: site view" }),
   ).toBeVisible();
   await expect(
-    page.locator("article.definition .judgment .score").first(),
+    page
+      .locator(`article.definition[data-key="${fx.definitions.cukta1}"]`)
+      .locator(".judgment .score"),
   ).toHaveAttribute("aria-label", /^Score 6:/, { timeout: 15000 });
 });
 
@@ -1149,11 +1470,17 @@ test("B18: holding the base for 3 seconds shows no note at 500 ms, shows the not
         0,
       );
 
-      await expect(
-        p.locator("article.definition .judgment .score").first(),
-      ).toHaveAttribute("aria-label", /^Score 6.*in your personal view$/, {
-        timeout: 15000,
-      });
+      const score1 =
+        surface === "word"
+          ? p
+              .locator(`article.definition[data-key="${fx.definitions.cukta1}"]`)
+              .locator(".judgment .score")
+          : p.locator("article.definition .judgment .score").first();
+      await expect(score1).toHaveAttribute(
+        "aria-label",
+        /^Score 6.*in your personal view$/,
+        { timeout: 15000 },
+      );
       await expect(note).toHaveCount(0);
     } finally {
       await ctx1.close();
@@ -1167,8 +1494,9 @@ test("B18: holding the base for 3 seconds shows no note at 500 ms, shows the not
       let releaseBase!: () => void;
       const gate = new Promise<void>((r) => (releaseBase = r));
       await p.route("**/api/v1/ranking-base?*", async (route) => {
+        const response = await route.fetch();
         await gate;
-        await route.continue().catch(() => {});
+        await route.fulfill({ response }).catch(() => {});
       });
 
       await navigateInApp(p, targetPath);
@@ -1178,12 +1506,14 @@ test("B18: holding the base for 3 seconds shows no note at 500 ms, shows the not
       await expect(
         p.getByRole("link", { name: "Trust: site view" }),
       ).toBeVisible();
-      await expect(
-        p.locator("article.definition .judgment .score").first(),
-      ).toHaveAttribute("aria-label", /^Score 6:/);
-      await expect(
-        p.locator("article.definition .judgment .score").first(),
-      ).not.toHaveAttribute("aria-label", /personal/);
+      const score2 =
+        surface === "word"
+          ? p
+              .locator(`article.definition[data-key="${fx.definitions.cukta1}"]`)
+              .locator(".judgment .score")
+          : p.locator("article.definition .judgment .score").first();
+      await expect(score2).toHaveAttribute("aria-label", /^Score 6:/);
+      await expect(score2).not.toHaveAttribute("aria-label", /personal/);
       releaseBase();
     } finally {
       await ctx2.close();
