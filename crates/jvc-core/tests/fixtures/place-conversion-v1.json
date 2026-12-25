@@ -1,0 +1,1942 @@
+{
+  "version": 1,
+  "rule": "place-conversion-v1",
+  "vectors": [
+    {
+      "id": "t1-format-vector",
+      "op": "virtual_definition_id",
+      "input": {
+        "base": "jve1:0000000000000000000000000000000000000000000000000000000000000000",
+        "conversion": "te",
+        "rule": "place-conversion-v1"
+      },
+      "expected": "\"jvv1:621af66a8812cbb27dcdeb5bf42f35b6f9ee9aca6a46a9e04775ad70971c2756\""
+    },
+    {
+      "id": "t1-changed-base",
+      "op": "virtual_definition_id",
+      "input": {
+        "base": "jve1:0000000000000000000000000000000000000000000000000000000000000001",
+        "conversion": "te",
+        "rule": "place-conversion-v1"
+      },
+      "expected": "\"jvv1:af5230803bfefaf2980bf047b6594d1e701a210486bdf3f99c7de44abb5d0c7d\""
+    },
+    {
+      "id": "t1-changed-conversion",
+      "op": "virtual_definition_id",
+      "input": {
+        "base": "jve1:0000000000000000000000000000000000000000000000000000000000000000",
+        "conversion": "se",
+        "rule": "place-conversion-v1"
+      },
+      "expected": "\"jvv1:baa59a9f70002b2f5dd07398fa36fbe4230f6e858fba6cd6576e0feaf0f0f967\""
+    },
+    {
+      "id": "t2-missing-base",
+      "op": "virtual_definition_id",
+      "input": {
+        "conversion": "te",
+        "rule": "place-conversion-v1"
+      },
+      "error": "virtual"
+    },
+    {
+      "id": "t2-missing-conversion",
+      "op": "virtual_definition_id",
+      "input": {
+        "base": "jve1:0000000000000000000000000000000000000000000000000000000000000000",
+        "rule": "place-conversion-v1"
+      },
+      "error": "virtual"
+    },
+    {
+      "id": "t2-missing-rule",
+      "op": "virtual_definition_id",
+      "input": {
+        "base": "jve1:0000000000000000000000000000000000000000000000000000000000000000",
+        "conversion": "te"
+      },
+      "error": "virtual"
+    },
+    {
+      "id": "t2-extra-key",
+      "op": "virtual_definition_id",
+      "input": {
+        "base": "jve1:0000000000000000000000000000000000000000000000000000000000000000",
+        "conversion": "te",
+        "rule": "place-conversion-v1",
+        "extra": 1
+      },
+      "error": "virtual"
+    },
+    {
+      "id": "t2-null-base",
+      "op": "virtual_definition_id",
+      "input": {
+        "base": null,
+        "conversion": "te",
+        "rule": "place-conversion-v1"
+      },
+      "error": "virtual"
+    },
+    {
+      "id": "t2-null-conversion",
+      "op": "virtual_definition_id",
+      "input": {
+        "base": "jve1:0000000000000000000000000000000000000000000000000000000000000000",
+        "conversion": null,
+        "rule": "place-conversion-v1"
+      },
+      "error": "virtual"
+    },
+    {
+      "id": "t2-null-rule",
+      "op": "virtual_definition_id",
+      "input": {
+        "base": "jve1:0000000000000000000000000000000000000000000000000000000000000000",
+        "conversion": "te",
+        "rule": null
+      },
+      "error": "virtual"
+    },
+    {
+      "id": "t2-prefix-jvv1",
+      "op": "virtual_definition_id",
+      "input": {
+        "base": "jvv1:0000000000000000000000000000000000000000000000000000000000000000",
+        "conversion": "te",
+        "rule": "place-conversion-v1"
+      },
+      "error": "virtual"
+    },
+    {
+      "id": "t2-prefix-jvr1",
+      "op": "virtual_definition_id",
+      "input": {
+        "base": "jvr1:0000000000000000000000000000000000000000000000000000000000000000",
+        "conversion": "te",
+        "rule": "place-conversion-v1"
+      },
+      "error": "virtual"
+    },
+    {
+      "id": "t2-prefix-sha256",
+      "op": "virtual_definition_id",
+      "input": {
+        "base": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "conversion": "te",
+        "rule": "place-conversion-v1"
+      },
+      "error": "virtual"
+    },
+    {
+      "id": "t2-base-63-digits",
+      "op": "virtual_definition_id",
+      "input": {
+        "base": "jve1:000000000000000000000000000000000000000000000000000000000000000",
+        "conversion": "te",
+        "rule": "place-conversion-v1"
+      },
+      "error": "virtual"
+    },
+    {
+      "id": "t2-base-uppercase",
+      "op": "virtual_definition_id",
+      "input": {
+        "base": "jve1:A000000000000000000000000000000000000000000000000000000000000000",
+        "conversion": "te",
+        "rule": "place-conversion-v1"
+      },
+      "error": "virtual"
+    },
+    {
+      "id": "t2-conversion-SE",
+      "op": "virtual_definition_id",
+      "input": {
+        "base": "jve1:0000000000000000000000000000000000000000000000000000000000000000",
+        "conversion": "SE",
+        "rule": "place-conversion-v1"
+      },
+      "error": "virtual"
+    },
+    {
+      "id": "t2-conversion-zuhe",
+      "op": "virtual_definition_id",
+      "input": {
+        "base": "jve1:0000000000000000000000000000000000000000000000000000000000000000",
+        "conversion": "zu'e",
+        "rule": "place-conversion-v1"
+      },
+      "error": "virtual"
+    },
+    {
+      "id": "t2-rule-v2",
+      "op": "virtual_definition_id",
+      "input": {
+        "base": "jve1:0000000000000000000000000000000000000000000000000000000000000000",
+        "conversion": "te",
+        "rule": "place-conversion-v2"
+      },
+      "error": "virtual"
+    },
+    {
+      "id": "t2-value-array",
+      "op": "virtual_definition_id",
+      "input": [],
+      "error": "virtual"
+    },
+    {
+      "id": "t2-value-string",
+      "op": "virtual_definition_id",
+      "input": "te",
+      "error": "virtual"
+    },
+    {
+      "id": "t2-value-null",
+      "op": "virtual_definition_id",
+      "input": null,
+      "error": "virtual"
+    },
+    {
+      "id": "t3-no-frame-absent",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        }
+      },
+      "expected": "[]"
+    },
+    {
+      "id": "t3-no-frame-null",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": null
+      },
+      "expected": "[]"
+    },
+    {
+      "id": "t3-constructed-fixed-5",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "constructed-predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 5
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            },
+            {
+              "index": 3
+            },
+            {
+              "index": 4
+            },
+            {
+              "index": 5
+            }
+          ]
+        }
+      },
+      "expected": "[]"
+    },
+    {
+      "id": "t3-fixed-0",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 0
+          }
+        }
+      },
+      "expected": "[]"
+    },
+    {
+      "id": "t3-fixed-1",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 1
+          },
+          "places": [
+            {
+              "index": 1
+            }
+          ]
+        }
+      },
+      "expected": "[]"
+    },
+    {
+      "id": "t3-fixed-2",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 2
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            }
+          ]
+        }
+      },
+      "expected": "[\"se\"]"
+    },
+    {
+      "id": "t3-fixed-3",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 3
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            },
+            {
+              "index": 3
+            }
+          ]
+        }
+      },
+      "expected": "[\"se\",\"te\"]"
+    },
+    {
+      "id": "t3-fixed-5",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 5
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            },
+            {
+              "index": 3
+            },
+            {
+              "index": 4
+            },
+            {
+              "index": 5
+            }
+          ]
+        }
+      },
+      "expected": "[\"se\",\"te\",\"ve\",\"xe\"]"
+    },
+    {
+      "id": "t3-fixed-6",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 6
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            },
+            {
+              "index": 3
+            },
+            {
+              "index": 4
+            },
+            {
+              "index": 5
+            },
+            {
+              "index": 6
+            }
+          ]
+        }
+      },
+      "expected": "[\"se\",\"te\",\"ve\",\"xe\"]"
+    },
+    {
+      "id": "t3-variadic-min0-prefix2",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "variadic",
+            "minimum": 0
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            }
+          ],
+          "tail": {
+            "from": 3
+          }
+        }
+      },
+      "expected": "[]"
+    },
+    {
+      "id": "t3-variadic-min1-prefix2",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "variadic",
+            "minimum": 1
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            }
+          ],
+          "tail": {
+            "from": 3
+          }
+        }
+      },
+      "expected": "[]"
+    },
+    {
+      "id": "t3-variadic-min2-prefix2",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "variadic",
+            "minimum": 2
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            }
+          ],
+          "tail": {
+            "from": 3
+          }
+        }
+      },
+      "expected": "[\"se\"]"
+    },
+    {
+      "id": "t3-variadic-min3-prefix5",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "variadic",
+            "minimum": 3
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            },
+            {
+              "index": 3
+            },
+            {
+              "index": 4
+            },
+            {
+              "index": 5
+            }
+          ],
+          "tail": {
+            "from": 6
+          }
+        }
+      },
+      "expected": "[\"se\",\"te\"]"
+    },
+    {
+      "id": "t3-context-empty",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "context"
+          }
+        }
+      },
+      "expected": "[]"
+    },
+    {
+      "id": "t3-context-1",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "context"
+          },
+          "places": [
+            {
+              "index": 1
+            }
+          ]
+        }
+      },
+      "expected": "[]"
+    },
+    {
+      "id": "t3-context-2",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "context"
+          },
+          "places": [
+            {
+              "index": 2
+            }
+          ]
+        }
+      },
+      "expected": "[]"
+    },
+    {
+      "id": "t3-context-2-3",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "context"
+          },
+          "places": [
+            {
+              "index": 2
+            },
+            {
+              "index": 3
+            }
+          ]
+        }
+      },
+      "expected": "[]"
+    },
+    {
+      "id": "t3-context-1-3",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "context"
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 3
+            }
+          ]
+        }
+      },
+      "expected": "[\"te\"]"
+    },
+    {
+      "id": "t3-context-1-5",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "context"
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 5
+            }
+          ]
+        }
+      },
+      "expected": "[\"xe\"]"
+    },
+    {
+      "id": "t3-context-1-to-6",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "context"
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            },
+            {
+              "index": 3
+            },
+            {
+              "index": 4
+            },
+            {
+              "index": 5
+            },
+            {
+              "index": 6
+            }
+          ]
+        }
+      },
+      "expected": "[\"se\",\"te\",\"ve\",\"xe\"]"
+    },
+    {
+      "id": "t4-ascii-253-gate",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 2
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            }
+          ]
+        }
+      },
+      "expected": "[\"se\"]"
+    },
+    {
+      "id": "t4-ascii-253-convert",
+      "op": "convert_definition",
+      "conversion": "se",
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 2
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            }
+          ]
+        }
+      },
+      "expected": "{\"frame\":{\"arity\":{\"count\":2,\"mode\":\"fixed\"},\"constraints\":[],\"places\":[{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[],\"index\":1,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[],\"index\":2,\"type_hints\":[]}],\"role\":\"predicate\",\"tail\":null},\"glosses\":[],\"language\":\"en\",\"notes\":[],\"operands\":[],\"text\":[[\"test\"]],\"word\":{\"language\":\"jbo\",\"spelling\":\"se aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}"
+    },
+    {
+      "id": "t4-ascii-254-gate",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 2
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            }
+          ]
+        }
+      },
+      "expected": "[]"
+    },
+    {
+      "id": "t4-ascii-254-convert",
+      "op": "convert_definition",
+      "conversion": "se",
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 2
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            }
+          ]
+        }
+      },
+      "error": "conversion"
+    },
+    {
+      "id": "t4-multibyte-253-gate",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "ááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááánan"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "cmevla"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 2
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            }
+          ]
+        }
+      },
+      "expected": "[\"se\"]"
+    },
+    {
+      "id": "t4-multibyte-254-gate",
+      "op": "applicable_conversions",
+      "valid_body": true,
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "áááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááanan"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "cmevla"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 2
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            }
+          ]
+        }
+      },
+      "expected": "[]"
+    },
+    {
+      "id": "t4-multibyte-254-convert",
+      "op": "convert_definition",
+      "conversion": "se",
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "áááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááááanan"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "cmevla"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 2
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            }
+          ]
+        }
+      },
+      "error": "conversion"
+    },
+    {
+      "id": "t5-t6-fixed-5-te",
+      "op": "convert_definition",
+      "conversion": "te",
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [
+          [1, " ", 3, " ", 2],
+          ["1", " and ", "3"],
+          [
+            {
+              "code": "x1 x3"
+            },
+            " ",
+            {
+              "word": {
+                "language": "jbo",
+                "spelling": "vecnu"
+              },
+              "label": "x1 x3"
+            },
+            " ",
+            {
+              "url": "https://example.test/x1",
+              "label": "x1 x3"
+            }
+          ]
+        ],
+        "notes": [[1, " ", 3, " ", 2]],
+        "operands": [
+          {
+            "id": "op1",
+            "category": "term",
+            "cardinality": {
+              "minimum": 1,
+              "maximum": 3
+            },
+            "description": [[1, " ", 3, " ", 2]]
+          }
+        ],
+        "glosses": [
+          {
+            "language": "en",
+            "text": "sell",
+            "sense": null
+          }
+        ],
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 5
+          },
+          "constraints": [[[1, " ", 3, " ", 2]]],
+          "tail": null,
+          "places": [
+            {
+              "index": 1,
+              "glosses": [
+                {
+                  "language": "en",
+                  "text": "seller",
+                  "sense": null
+                }
+              ],
+              "description": [[1, " ", 3, " ", 2]],
+              "constraints": [[[1, " ", 3, " ", 2]]],
+              "defaults": [
+                {
+                  "kind": "suggested",
+                  "value": {
+                    "format": "lojban",
+                    "text": "zo'e"
+                  },
+                  "condition": [[1, " ", 3, " ", 2]],
+                  "explanation": [[1, " ", 3, " ", 2]]
+                }
+              ],
+              "type_hints": [
+                {
+                  "alternatives": [
+                    {
+                      "tags": ["relation"],
+                      "abstractor": null,
+                      "relation_arity": {
+                        "mode": "fixed",
+                        "count": 3
+                      }
+                    }
+                  ],
+                  "note": [[1, " ", 3, " ", 2]]
+                }
+              ],
+              "derivation": [
+                {
+                  "word": {
+                    "language": "jbo",
+                    "spelling": "canja"
+                  },
+                  "definition": null,
+                  "place": 1,
+                  "explanation": [["from place 1"]]
+                }
+              ]
+            },
+            {
+              "index": 2,
+              "glosses": [],
+              "description": [["goods"]],
+              "constraints": [],
+              "defaults": [],
+              "type_hints": [],
+              "derivation": [
+                {
+                  "word": {
+                    "language": "jbo",
+                    "spelling": "canja"
+                  },
+                  "definition": null,
+                  "place": 3,
+                  "explanation": [["from place 3"]]
+                }
+              ]
+            },
+            {
+              "index": 3,
+              "glosses": [
+                {
+                  "language": "en",
+                  "text": "buyer",
+                  "sense": null
+                }
+              ],
+              "description": [["buyer ", 3, " from ", 1, " for ", 4]],
+              "constraints": [],
+              "defaults": [],
+              "type_hints": [],
+              "derivation": []
+            },
+            {
+              "index": 4,
+              "glosses": [],
+              "description": [],
+              "type_hints": [],
+              "defaults": [],
+              "constraints": [],
+              "derivation": []
+            },
+            {
+              "index": 5,
+              "glosses": [],
+              "description": [],
+              "type_hints": [],
+              "defaults": [],
+              "constraints": [],
+              "derivation": []
+            }
+          ]
+        },
+        "classification": {
+          "kind": "gismu",
+          "selmaho": []
+        },
+        "etymology": {
+          "text": [],
+          "formation": null,
+          "compound": null
+        },
+        "examples": [],
+        "labels": [],
+        "sources": [],
+        "license": {
+          "expression": "CC0-1.0",
+          "url": null,
+          "attribution": ""
+        },
+        "legacy": null
+      },
+      "expected": "{\"frame\":{\"arity\":{\"count\":5,\"mode\":\"fixed\"},\"constraints\":[[[3,\" \",1,\" \",2]]],\"places\":[{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[[\"buyer \",1,\" from \",3,\" for \",4]],\"glosses\":[{\"language\":\"en\",\"sense\":null,\"text\":\"buyer\"}],\"index\":1,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[{\"definition\":null,\"explanation\":[[\"from place 3\"]],\"place\":3,\"word\":{\"language\":\"jbo\",\"spelling\":\"canja\"}}],\"description\":[[\"goods\"]],\"glosses\":[],\"index\":2,\"type_hints\":[]},{\"constraints\":[[[3,\" \",1,\" \",2]]],\"defaults\":[{\"condition\":[[3,\" \",1,\" \",2]],\"explanation\":[[3,\" \",1,\" \",2]],\"kind\":\"suggested\",\"value\":{\"format\":\"lojban\",\"text\":\"zo'e\"}}],\"derivation\":[{\"definition\":null,\"explanation\":[[\"from place 1\"]],\"place\":1,\"word\":{\"language\":\"jbo\",\"spelling\":\"canja\"}}],\"description\":[[3,\" \",1,\" \",2]],\"glosses\":[{\"language\":\"en\",\"sense\":null,\"text\":\"seller\"}],\"index\":3,\"type_hints\":[{\"alternatives\":[{\"abstractor\":null,\"relation_arity\":{\"count\":3,\"mode\":\"fixed\"},\"tags\":[\"relation\"]}],\"note\":[[3,\" \",1,\" \",2]]}]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[],\"index\":4,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[],\"index\":5,\"type_hints\":[]}],\"role\":\"predicate\",\"tail\":null},\"glosses\":[{\"language\":\"en\",\"sense\":null,\"text\":\"buyer\"}],\"language\":\"en\",\"notes\":[[3,\" \",1,\" \",2]],\"operands\":[{\"cardinality\":{\"maximum\":3,\"minimum\":1},\"category\":\"term\",\"description\":[[3,\" \",1,\" \",2]],\"id\":\"op1\"}],\"text\":[[3,\" \",1,\" \",2],[\"1\",\" and \",\"3\"],[{\"code\":\"x1 x3\"},\" \",{\"label\":\"x1 x3\",\"word\":{\"language\":\"jbo\",\"spelling\":\"vecnu\"}},\" \",{\"label\":\"x1 x3\",\"url\":\"https://example.test/x1\"}]],\"word\":{\"language\":\"jbo\",\"spelling\":\"te vecnu\"}}"
+    },
+    {
+      "id": "t5-t6-variadic-5-te",
+      "op": "convert_definition",
+      "conversion": "te",
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "jutsi"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "variadic",
+            "minimum": 3
+          },
+          "places": [
+            {
+              "index": 1,
+              "glosses": [],
+              "description": [],
+              "type_hints": [],
+              "defaults": [],
+              "constraints": [],
+              "derivation": []
+            },
+            {
+              "index": 2,
+              "glosses": [],
+              "description": [],
+              "type_hints": [],
+              "defaults": [],
+              "constraints": [],
+              "derivation": []
+            },
+            {
+              "index": 3,
+              "glosses": [],
+              "description": [],
+              "type_hints": [],
+              "defaults": [],
+              "constraints": [],
+              "derivation": []
+            },
+            {
+              "index": 4,
+              "glosses": [],
+              "description": [],
+              "type_hints": [],
+              "defaults": [],
+              "constraints": [],
+              "derivation": []
+            },
+            {
+              "index": 5,
+              "glosses": [],
+              "description": [],
+              "type_hints": [],
+              "defaults": [],
+              "constraints": [],
+              "derivation": []
+            }
+          ],
+          "tail": {
+            "from": 6,
+            "description": [[1, " ", 3, " ", 2]],
+            "type_hints": [
+              {
+                "alternatives": [
+                  {
+                    "tags": ["relation"],
+                    "abstractor": null,
+                    "relation_arity": {
+                      "mode": "variadic",
+                      "minimum": 3
+                    }
+                  }
+                ],
+                "note": [[1, " ", 3, " ", 2]]
+              }
+            ]
+          },
+          "constraints": []
+        }
+      },
+      "expected": "{\"frame\":{\"arity\":{\"minimum\":3,\"mode\":\"variadic\"},\"constraints\":[],\"places\":[{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[],\"index\":1,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[],\"index\":2,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[],\"index\":3,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[],\"index\":4,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[],\"index\":5,\"type_hints\":[]}],\"role\":\"predicate\",\"tail\":{\"description\":[[3,\" \",1,\" \",2]],\"from\":6,\"type_hints\":[{\"alternatives\":[{\"abstractor\":null,\"relation_arity\":{\"minimum\":3,\"mode\":\"variadic\"},\"tags\":[\"relation\"]}],\"note\":[[3,\" \",1,\" \",2]]}]}},\"glosses\":[],\"language\":\"en\",\"notes\":[],\"operands\":[],\"text\":[[\"test\"]],\"word\":{\"language\":\"jbo\",\"spelling\":\"te jutsi\"}}"
+    },
+    {
+      "id": "t7-one-pass-te",
+      "op": "convert_definition",
+      "conversion": "te",
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [[1, " ", 3, " ", 1]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 3
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            },
+            {
+              "index": 3
+            }
+          ]
+        }
+      },
+      "expected": "{\"frame\":{\"arity\":{\"count\":3,\"mode\":\"fixed\"},\"constraints\":[],\"places\":[{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[],\"index\":1,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[],\"index\":2,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[],\"index\":3,\"type_hints\":[]}],\"role\":\"predicate\",\"tail\":null},\"glosses\":[],\"language\":\"en\",\"notes\":[],\"operands\":[],\"text\":[[3,\" \",1,\" \",3]],\"word\":{\"language\":\"jbo\",\"spelling\":\"te vecnu\"}}"
+    },
+    {
+      "id": "t8-context-1-3-6-te",
+      "op": "convert_definition",
+      "conversion": "te",
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "context"
+          },
+          "places": [
+            {
+              "index": 1,
+              "glosses": [
+                {
+                  "language": "en",
+                  "text": "one",
+                  "sense": null
+                }
+              ],
+              "description": [["first"]],
+              "type_hints": [],
+              "defaults": [],
+              "constraints": [],
+              "derivation": []
+            },
+            {
+              "index": 3,
+              "glosses": [
+                {
+                  "language": "en",
+                  "text": "three",
+                  "sense": "third sense"
+                }
+              ],
+              "description": [["third"]],
+              "type_hints": [],
+              "defaults": [],
+              "constraints": [],
+              "derivation": []
+            },
+            {
+              "index": 6,
+              "glosses": [
+                {
+                  "language": "en",
+                  "text": "six",
+                  "sense": null
+                }
+              ],
+              "description": [["sixth"]],
+              "type_hints": [],
+              "defaults": [],
+              "constraints": [],
+              "derivation": []
+            }
+          ]
+        }
+      },
+      "expected": "{\"frame\":{\"arity\":{\"mode\":\"context\"},\"constraints\":[],\"places\":[{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[[\"third\"]],\"glosses\":[{\"language\":\"en\",\"sense\":\"third sense\",\"text\":\"three\"}],\"index\":1,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[[\"first\"]],\"glosses\":[{\"language\":\"en\",\"sense\":null,\"text\":\"one\"}],\"index\":3,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[[\"sixth\"]],\"glosses\":[{\"language\":\"en\",\"sense\":null,\"text\":\"six\"}],\"index\":6,\"type_hints\":[]}],\"role\":\"predicate\",\"tail\":null},\"glosses\":[{\"language\":\"en\",\"sense\":\"third sense\",\"text\":\"three\"}],\"language\":\"en\",\"notes\":[],\"operands\":[],\"text\":[[\"test\"]],\"word\":{\"language\":\"jbo\",\"spelling\":\"te vecnu\"}}"
+    },
+    {
+      "id": "t8-fixed-5-xe",
+      "op": "convert_definition",
+      "conversion": "xe",
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "klama"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 5
+          },
+          "places": [
+            {
+              "index": 1,
+              "glosses": [],
+              "description": [["place-1"]],
+              "type_hints": [],
+              "defaults": [],
+              "constraints": [],
+              "derivation": []
+            },
+            {
+              "index": 2,
+              "glosses": [],
+              "description": [["place-2"]],
+              "type_hints": [],
+              "defaults": [],
+              "constraints": [],
+              "derivation": []
+            },
+            {
+              "index": 3,
+              "glosses": [],
+              "description": [["place-3"]],
+              "type_hints": [],
+              "defaults": [],
+              "constraints": [],
+              "derivation": []
+            },
+            {
+              "index": 4,
+              "glosses": [],
+              "description": [["place-4"]],
+              "type_hints": [],
+              "defaults": [],
+              "constraints": [],
+              "derivation": []
+            },
+            {
+              "index": 5,
+              "glosses": [],
+              "description": [["place-5"]],
+              "type_hints": [],
+              "defaults": [],
+              "constraints": [],
+              "derivation": []
+            }
+          ]
+        }
+      },
+      "expected": "{\"frame\":{\"arity\":{\"count\":5,\"mode\":\"fixed\"},\"constraints\":[],\"places\":[{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[[\"place-5\"]],\"glosses\":[],\"index\":1,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[[\"place-2\"]],\"glosses\":[],\"index\":2,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[[\"place-3\"]],\"glosses\":[],\"index\":3,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[[\"place-4\"]],\"glosses\":[],\"index\":4,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[[\"place-1\"]],\"glosses\":[],\"index\":5,\"type_hints\":[]}],\"role\":\"predicate\",\"tail\":null},\"glosses\":[],\"language\":\"en\",\"notes\":[],\"operands\":[],\"text\":[[\"test\"]],\"word\":{\"language\":\"jbo\",\"spelling\":\"xe klama\"}}"
+    },
+    {
+      "id": "t9-two-glosses-with-sense",
+      "op": "convert_definition",
+      "conversion": "te",
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 3
+          },
+          "places": [
+            {
+              "index": 1,
+              "glosses": [
+                {
+                  "language": "en",
+                  "text": "seller"
+                }
+              ]
+            },
+            {
+              "index": 2
+            },
+            {
+              "index": 3,
+              "glosses": [
+                {
+                  "language": "en",
+                  "text": "buyer"
+                },
+                {
+                  "language": "en",
+                  "text": "purchaser",
+                  "sense": "commerce"
+                }
+              ]
+            }
+          ]
+        },
+        "glosses": [
+          {
+            "language": "en",
+            "text": "sell"
+          }
+        ]
+      },
+      "expected": "{\"frame\":{\"arity\":{\"count\":3,\"mode\":\"fixed\"},\"constraints\":[],\"places\":[{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[{\"language\":\"en\",\"sense\":null,\"text\":\"buyer\"},{\"language\":\"en\",\"sense\":\"commerce\",\"text\":\"purchaser\"}],\"index\":1,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[],\"index\":2,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[{\"language\":\"en\",\"sense\":null,\"text\":\"seller\"}],\"index\":3,\"type_hints\":[]}],\"role\":\"predicate\",\"tail\":null},\"glosses\":[{\"language\":\"en\",\"sense\":null,\"text\":\"buyer\"},{\"language\":\"en\",\"sense\":\"commerce\",\"text\":\"purchaser\"}],\"language\":\"en\",\"notes\":[],\"operands\":[],\"text\":[[\"test\"]],\"word\":{\"language\":\"jbo\",\"spelling\":\"te vecnu\"}}"
+    },
+    {
+      "id": "t9-empty-place-glosses-no-fallback",
+      "op": "convert_definition",
+      "conversion": "te",
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["test"]],
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        },
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 3
+          },
+          "places": [
+            {
+              "index": 1
+            },
+            {
+              "index": 2
+            },
+            {
+              "index": 3
+            }
+          ]
+        },
+        "glosses": [
+          {
+            "language": "en",
+            "text": "sell"
+          },
+          {
+            "language": "en",
+            "text": "trade",
+            "sense": "goods"
+          }
+        ]
+      },
+      "expected": "{\"frame\":{\"arity\":{\"count\":3,\"mode\":\"fixed\"},\"constraints\":[],\"places\":[{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[],\"index\":1,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[],\"index\":2,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[],\"index\":3,\"type_hints\":[]}],\"role\":\"predicate\",\"tail\":null},\"glosses\":[],\"language\":\"en\",\"notes\":[],\"operands\":[],\"text\":[[\"test\"]],\"word\":{\"language\":\"jbo\",\"spelling\":\"te vecnu\"}}"
+    },
+    {
+      "id": "t10-signed-omitted-defaults",
+      "op": "convert_definition",
+      "conversion": "se",
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "dunda"
+        },
+        "language": "en",
+        "text": [[1, " gives ", 2]],
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 2
+          },
+          "places": [
+            {
+              "index": 1,
+              "glosses": [
+                {
+                  "language": "en",
+                  "text": "donor"
+                }
+              ]
+            },
+            {
+              "index": 2,
+              "glosses": [
+                {
+                  "language": "en",
+                  "text": "gift"
+                }
+              ]
+            }
+          ]
+        },
+        "classification": {
+          "kind": "gismu"
+        },
+        "license": {
+          "expression": "CC0-1.0"
+        }
+      },
+      "expected": "{\"frame\":{\"arity\":{\"count\":2,\"mode\":\"fixed\"},\"constraints\":[],\"places\":[{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[{\"language\":\"en\",\"sense\":null,\"text\":\"gift\"}],\"index\":1,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[{\"language\":\"en\",\"sense\":null,\"text\":\"donor\"}],\"index\":2,\"type_hints\":[]}],\"role\":\"predicate\",\"tail\":null},\"glosses\":[{\"language\":\"en\",\"sense\":null,\"text\":\"gift\"}],\"language\":\"en\",\"notes\":[],\"operands\":[],\"text\":[[2,\" gives \",1]],\"word\":{\"language\":\"jbo\",\"spelling\":\"se dunda\"}}"
+    },
+    {
+      "id": "t10-interpreted-defaults",
+      "op": "convert_definition",
+      "conversion": "se",
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "dunda"
+        },
+        "language": "en",
+        "text": [[1, " gives ", 2]],
+        "notes": [],
+        "operands": [],
+        "glosses": [],
+        "frame": {
+          "role": "predicate",
+          "arity": {
+            "mode": "fixed",
+            "count": 2
+          },
+          "places": [
+            {
+              "index": 1,
+              "glosses": [
+                {
+                  "language": "en",
+                  "text": "donor",
+                  "sense": null
+                }
+              ],
+              "description": [],
+              "type_hints": [],
+              "defaults": [],
+              "constraints": [],
+              "derivation": []
+            },
+            {
+              "index": 2,
+              "glosses": [
+                {
+                  "language": "en",
+                  "text": "gift",
+                  "sense": null
+                }
+              ],
+              "description": [],
+              "type_hints": [],
+              "defaults": [],
+              "constraints": [],
+              "derivation": []
+            }
+          ],
+          "tail": null,
+          "constraints": []
+        },
+        "classification": {
+          "kind": "gismu",
+          "selmaho": []
+        },
+        "etymology": {
+          "text": [],
+          "formation": null,
+          "compound": null
+        },
+        "examples": [],
+        "labels": [],
+        "sources": [],
+        "license": {
+          "expression": "CC0-1.0",
+          "url": null,
+          "attribution": ""
+        },
+        "legacy": null
+      },
+      "expected": "{\"frame\":{\"arity\":{\"count\":2,\"mode\":\"fixed\"},\"constraints\":[],\"places\":[{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[{\"language\":\"en\",\"sense\":null,\"text\":\"gift\"}],\"index\":1,\"type_hints\":[]},{\"constraints\":[],\"defaults\":[],\"derivation\":[],\"description\":[],\"glosses\":[{\"language\":\"en\",\"sense\":null,\"text\":\"donor\"}],\"index\":2,\"type_hints\":[]}],\"role\":\"predicate\",\"tail\":null},\"glosses\":[{\"language\":\"en\",\"sense\":null,\"text\":\"gift\"}],\"language\":\"en\",\"notes\":[],\"operands\":[],\"text\":[[2,\" gives \",1]],\"word\":{\"language\":\"jbo\",\"spelling\":\"se dunda\"}}"
+    },
+    {
+      "id": "t12-null-gate",
+      "op": "applicable_conversions",
+      "input": null,
+      "expected": "[]"
+    },
+    {
+      "id": "t12-null-convert",
+      "op": "convert_definition",
+      "conversion": "se",
+      "input": null,
+      "error": "conversion"
+    },
+    {
+      "id": "t12-number-gate",
+      "op": "applicable_conversions",
+      "input": 7,
+      "expected": "[]"
+    },
+    {
+      "id": "t12-number-convert",
+      "op": "convert_definition",
+      "conversion": "se",
+      "input": 7,
+      "error": "conversion"
+    },
+    {
+      "id": "t12-string-gate",
+      "op": "applicable_conversions",
+      "input": "vecnu",
+      "expected": "[]"
+    },
+    {
+      "id": "t12-string-convert",
+      "op": "convert_definition",
+      "conversion": "se",
+      "input": "vecnu",
+      "error": "conversion"
+    },
+    {
+      "id": "t12-array-gate",
+      "op": "applicable_conversions",
+      "input": [1, 2],
+      "expected": "[]"
+    },
+    {
+      "id": "t12-array-convert",
+      "op": "convert_definition",
+      "conversion": "se",
+      "input": [1, 2],
+      "error": "conversion"
+    },
+    {
+      "id": "t12-empty-object-gate",
+      "op": "applicable_conversions",
+      "input": {},
+      "expected": "[]"
+    },
+    {
+      "id": "t12-empty-object-convert",
+      "op": "convert_definition",
+      "conversion": "se",
+      "input": {},
+      "error": "conversion"
+    },
+    {
+      "id": "t12-string-frame-gate",
+      "op": "applicable_conversions",
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["x"]],
+        "frame": "predicate"
+      },
+      "expected": "[]"
+    },
+    {
+      "id": "t12-string-frame-convert",
+      "op": "convert_definition",
+      "conversion": "se",
+      "input": {
+        "word": {
+          "language": "jbo",
+          "spelling": "vecnu"
+        },
+        "language": "en",
+        "text": [["x"]],
+        "frame": "predicate"
+      },
+      "error": "conversion"
+    }
+  ]
+}
