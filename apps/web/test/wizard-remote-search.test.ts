@@ -1753,3 +1753,141 @@ test("N20: slow local check announces the server-search offer once without movin
   await page.waitForTimeout(500);
   expect(await live.read()).toEqual([]);
 });
+
+test("N21: slow package read that ends with no package or a rejected package clears the waiting status unless a server run owns the panel", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  await page.addInitScript(() => {
+    const held: (() => void)[] = [];
+    (globalThis as any).heldPackageReads = held;
+    (globalThis as any).holdPackageReads = false;
+    const origGet = IDBObjectStore.prototype.get;
+    const onsuccessDesc = Object.getOwnPropertyDescriptor(
+      IDBRequest.prototype,
+      "onsuccess",
+    )!;
+    IDBObjectStore.prototype.get = function (key: any) {
+      const req = origGet.call(this, key);
+      if (this.name === "packages" && (globalThis as any).holdPackageReads) {
+        let handler: ((ev: Event) => unknown) | null = null;
+        Object.defineProperty(req, "onsuccess", {
+          configurable: true,
+          get: () => handler,
+          set: (fn) => {
+            handler = fn;
+          },
+        });
+        onsuccessDesc.set!.call(req, (ev: Event) => {
+          if ((globalThis as any).holdPackageReads) {
+            held.push(() => {
+              handler?.call(req, ev);
+            });
+          } else {
+            handler?.call(req, ev);
+          }
+        });
+      }
+      return req;
+    };
+  });
+
+  await page.goto("/new/meaning");
+  const nearby = page.getByRole("region", { name: "Close in meaning" });
+  const nearbyNote = nearby.locator("ol.similar + p");
+  const nearbyStatus = nearby.locator('[role="status"]');
+  const meaning = page.getByLabel("Meaning", { exact: true });
+  const allow = nearby.getByRole("button", {
+    name: "allow server search",
+    exact: true,
+  });
+  await expect(nearby).toBeVisible();
+
+  const slowText =
+    "The local search is slow. You can wait, or allow a search on this server.";
+  const releaseReads = () =>
+    page.evaluate(() => {
+      (globalThis as any).holdPackageReads = false;
+      const held = (globalThis as any).heldPackageReads as (() => void)[];
+      held.splice(0).forEach((release) => release());
+    });
+
+  // 1. Slow package read that ends with no package
+  await meaning.fill("book");
+  await expect(nearby).toContainText("no local package");
+  await page.evaluate(() => {
+    (globalThis as any).holdPackageReads = true;
+  });
+  await page.getByLabel("Language", { exact: true }).selectOption("other");
+  await page.getByLabel("Other language tag", { exact: true }).fill("fr");
+  await expect(allow).toHaveCount(0);
+  await page.waitForFunction(
+    () => (globalThis as any).heldPackageReads.length > 0,
+  );
+  await expect(allow).toBeVisible({ timeout: 7000 });
+  await expect(nearbyStatus).toHaveText(slowText);
+  await releaseReads();
+  await expect(nearby).toContainText("no local package");
+  await expect(nearbyNote).not.toContainText("The local search is slow.");
+  const afterMissing = await nearbyStatus.textContent();
+
+  // 2. Slow package read that ends with a rejected saved package
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const openReq = indexedDB.open("jbovlacku-browser-v1");
+        openReq.onerror = () => reject(openReq.error);
+        openReq.onsuccess = () => {
+          const db = openReq.result;
+          const tx = db.transaction(["packages"], "readwrite");
+          tx.objectStore("packages").put({ broken: true }, "de");
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+  );
+  await page.evaluate(() => {
+    (globalThis as any).holdPackageReads = true;
+  });
+  await page.getByLabel("Other language tag", { exact: true }).fill("de");
+  await expect(allow).toHaveCount(0);
+  await page.waitForFunction(
+    () => (globalThis as any).heldPackageReads.length > 0,
+  );
+  await expect(nearbyStatus).toHaveText(slowText, { timeout: 7000 });
+  await releaseReads();
+  await expect(nearby).toContainText("saved package is invalid");
+  await expect(nearbyNote).not.toContainText("The local search is slow.");
+  const afterRejected = await nearbyStatus.textContent();
+
+  // 3. Slow package read that finishes after a server search preserves the server announcement
+  await page.evaluate(() => {
+    (globalThis as any).holdPackageReads = true;
+  });
+  await page.getByLabel("Language", { exact: true }).selectOption("en");
+  await page.waitForFunction(
+    () => (globalThis as any).heldPackageReads.length > 0,
+  );
+  await expect(allow).toBeVisible({ timeout: 7000 });
+  await allow.click();
+  await page
+    .getByRole("dialog", { name: "Search this server?" })
+    .getByRole("button", { name: "Search", exact: true })
+    .click();
+  await expect(
+    nearby.getByText("searched this server", { exact: true }),
+  ).toBeVisible();
+  const serverAnnouncement = await nearbyStatus.textContent();
+  expect(serverAnnouncement).toContain("Results from");
+  await releaseReads();
+  await page.waitForTimeout(200);
+  expect(await nearbyStatus.textContent()).toBe(serverAnnouncement);
+
+  expect({ afterMissing, afterRejected }).toEqual({
+    afterMissing: "",
+    afterRejected: "",
+  });
+});

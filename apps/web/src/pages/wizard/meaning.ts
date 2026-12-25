@@ -1072,10 +1072,18 @@ export async function meaningPage(
       if (!current()) return;
       source = localFailure(error);
     }
-    if (!terms.length) {
+    const finishLocal = (
+      nextSource: LocalState["source"],
+      hits: SearchHit[] = [],
+      error = "",
+    ) => {
       clearTimeout(slowTimer);
-      local = { source, hits: [], error: "", slow: false };
+      if (remote === null) nearbyLive.textContent = "";
+      local = { source: nextSource, hits, error, slow: false };
       render();
+    };
+    if (!terms.length) {
+      finishLocal(source);
       return;
     }
     if (pkg) {
@@ -1087,61 +1095,30 @@ export async function meaningPage(
           signal: context.signal,
         });
         if (!current()) return;
-        clearTimeout(slowTimer);
-        if (remote === null) nearbyLive.textContent = "";
-        local = {
-          source: "local",
-          hits: found.hits[0],
-          error: "",
-          slow: false,
-        };
-        render();
+        finishLocal("local", found.hits[0]);
         return;
       } catch (error) {
         if (!current()) return;
-        clearTimeout(slowTimer);
-        if (remote === null) nearbyLive.textContent = "";
         if (error instanceof PackageValidationError) {
-          local = {
-            source: localFailure(error),
-            hits: [],
-            error: "",
-            slow: false,
-          };
-          render();
+          finishLocal(localFailure(error));
           return;
         }
         if (
           error instanceof SearchQueryTooLongError ||
           (error instanceof SearchBudgetError && error.phase === "search")
         ) {
-          local = {
-            source: "local",
-            hits: [],
-            error: describe(error),
-            slow: false,
-          };
-          render();
+          finishLocal("local", [], describe(error));
           return;
         }
-        local = {
-          source: "pending",
-          hits: [],
-          error: describe(error),
-          slow: false,
-        };
-        render();
+        finishLocal("pending", [], describe(error));
         return;
       }
     }
-    clearTimeout(slowTimer);
-    local = {
+    finishLocal(
       source,
-      hits: [],
-      error: tooLong(texts) ? new SearchQueryTooLongError().message : "",
-      slow: false,
-    };
-    render();
+      [],
+      tooLong(texts) ? new SearchQueryTooLongError().message : "",
+    );
   };
   render();
   void nearby();
