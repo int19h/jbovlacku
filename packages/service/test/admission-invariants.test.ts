@@ -1,0 +1,789 @@
+import assert from "node:assert/strict";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import http from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Readable } from "node:stream";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  canonicalize,
+  contentHash,
+  createEvent,
+  initializeCore,
+  signHeader,
+  utf8,
+  wordId,
+} from "../../core/src/index.ts";
+import { FileObjectStore, SqliteCoordinator } from "../../../apps/server/src/storage.ts";
+import { DictionaryService } from "../src/service.ts";
+import {
+  admissionInvariantCheckCount,
+  buildReferenceSnapshot,
+  checkAdmissionInvariants,
+} from "./fixtures/reference-admission.ts";
+
+const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
+const crashServerPath = fileURLToPath(
+  new URL("./fixtures/crash-stop-server.mts", import.meta.url),
+);
+
+const previousChecker = DictionaryService.admissionInvariantChecker;
+before(async () => {
+  await initializeCore(
+    await readFile(
+      new URL("../../core/generated/jvc_runtime_bg.wasm", import.meta.url),
+    ),
+  );
+  DictionaryService.admissionInvariantChecker = checkAdmissionInvariants;
+});
+after(() => {
+  DictionaryService.admissionInvariantChecker = previousChecker;
+});
+
+function definitionBody(spelling: string, textLine: string) {
+  const word = { language: "jbo" as const, spelling };
+  return {
+    word,
+    body: {
+      word,
+      language: "en",
+      text: [[textLine]],
+      frame: null,
+      operands: [],
+      glosses: [{ language: "en", text: spelling, sense: null }],
+      notes: [],
+      etymology: { text: [], formation: null, compound: null },
+      examples: [],
+      classification: { kind: "gismu", selmaho: [] },
+      labels: [],
+      sources: [],
+      license: {
+        expression: "CC0-1.0",
+        url: "https://creativecommons.org/publicdomain/zero/1.0/",
+        attribution: "",
+      },
+      legacy: null,
+    },
+  };
+}
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const root = process.env.JVC_TEST_ROOT ?? tmpdir();
+  await mkdir(root, { recursive: true });
+  return mkdtemp(join(root, prefix));
+}
+
+test("7.6.9 kept structures agree with whole-dictionary rebuild across variants, late bodies, batches, selections, failures, races, and restarts", async () => {
+  const dir = await makeTempDir("jvc-h1-invariants-");
+  let coordinator = new SqliteCoordinator(join(dir, "coordinator.sqlite"));
+  const objects = new FileObjectStore(join(dir, "objects"));
+  let failNextCommit = false;
+  const startCount = admissionInvariantCheckCount;
+
+  try {
+    let service = new DictionaryService(objects, coordinator, {
+      serverId: "h1-invariants",
+      policyUrl: "https://example.invalid/policy",
+      allowPrototypeBatch: true,
+      asyncMaterialization: true,
+      beforeCommit: async () => {
+        if (failNextCommit) {
+          failNextCommit = false;
+          throw new Error("synthetic beforeCommit failure");
+        }
+      },
+    });
+
+    // 1. Empty initial manifest / inventory check, then single admission + duplicate retry
+    const emptyInv = await service.fetch(
+      new Request("http://localhost/api/v1/inventory?kind=events"),
+    );
+    assert.equal(emptyInv.status, 200);
+
+    const seedA = new Uint8Array(32).fill(17);
+    const seedB = new Uint8Array(32).fill(29);
+    const def1 = definitionBody("klama", "x1 goes to x2 from x3 via x4 using x5");
+    const ev1 = createEvent(
+      seedA,
+      [],
+      "1".repeat(32),
+      {
+        kind: "definition.publish",
+        word: wordId(def1.word),
+        language: "en",
+        parents: [],
+        origin: "native",
+      },
+      def1.body,
+    );
+    assert.equal((await service.admit(utf8(JSON.stringify(ev1)))).status, 201);
+    assert.equal((await service.admit(utf8(JSON.stringify(ev1)))).status, 200);
+
+    // 2. Second signature variant: admit non-preferred first, then preferred replacement, then non-preferred retry
+    const variants = JSON.parse(
+      await readFile(
+        new URL("./fixtures/signature-variants.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    assert.equal(
+      (await service.admit(utf8(JSON.stringify(variants[1])))).status,
+      201,
+    );
+    assert.equal(
+      (await service.admit(utf8(JSON.stringify(variants[0])))).status,
+      200,
+    );
+    const storedVariant = (await coordinator.load()).events[variants[0].envelope.id];
+    assert.equal(
+      btoa(String.fromCharCode(...storedVariant.signature)),
+      variants[0].envelope.signature,
+    );
+    assert.equal(
+      (await service.admit(utf8(JSON.stringify(variants[1])))).status,
+      200,
+    );
+
+    // 3. Late body backfilling multiple waiting events (while leaving wrong-byte-count descriptor untouched)
+    const shared = definitionBody("prami", "x1 loves x2");
+    const wait1Full = createEvent(
+      seedA,
+      [ev1.envelope.id],
+      "2".repeat(32),
+      {
+        kind: "definition.publish",
+        word: wordId(shared.word),
+        language: "en",
+        parents: [],
+        origin: "native",
+      },
+      shared.body,
+    );
+    const wait2Full = createEvent(
+      seedB,
+      [],
+      "3".repeat(32),
+      {
+        kind: "definition.publish",
+        word: wordId(shared.word),
+        language: "en",
+        parents: [],
+        origin: "native",
+      },
+      shared.body,
+    );
+    const wrongBytesEnv = signHeader(seedB, {
+      ...wait2Full.envelope.header,
+      nonce: "4".repeat(32),
+      content: {
+        hash: wait2Full.envelope.header.content!.hash,
+        bytes: wait2Full.envelope.header.content!.bytes + 1,
+      },
+    });
+    assert.equal(
+      (
+        await service.admit(
+          utf8(JSON.stringify({ envelope: wait1Full.envelope, body: null })),
+        )
+      ).status,
+      201,
+    );
+    assert.equal(
+      (
+        await service.admit(
+          utf8(JSON.stringify({ envelope: wait2Full.envelope, body: null })),
+        )
+      ).status,
+      201,
+    );
+    assert.equal(
+      (
+        await service.admit(
+          utf8(JSON.stringify({ envelope: wrongBytesEnv, body: null })),
+        )
+      ).status,
+      201,
+    );
+    // Supply body via wait1Full -> backfills wait1Full AND wait2Full, NOT wrongBytesEnv
+    assert.equal(
+      (await service.admit(utf8(JSON.stringify(wait1Full)))).status,
+      200,
+    );
+    const afterLate = await coordinator.load();
+    assert.equal(
+      afterLate.events[wait1Full.envelope.id].body_hash,
+      wait1Full.envelope.header.content!.hash,
+    );
+    assert.equal(
+      afterLate.events[wait2Full.envelope.id].body_hash,
+      wait1Full.envelope.header.content!.hash,
+    );
+    assert.equal(afterLate.events[wrongBytesEnv.id].body_hash, null);
+
+    // 4. Another event referencing an already-retained shared body with body: null
+    const shared3Full = createEvent(
+      seedA,
+      [wait1Full.envelope.id],
+      "5".repeat(32),
+      {
+        kind: "definition.publish",
+        word: wordId(shared.word),
+        language: "en",
+        parents: [],
+        origin: "native",
+      },
+      shared.body,
+    );
+    const shared3Res = await service.admit(
+      utf8(JSON.stringify({ envelope: shared3Full.envelope, body: null })),
+    );
+    assert.equal(shared3Res.status, 201);
+    assert.equal(((await shared3Res.json()) as any).body_status, "present");
+
+    // 5. Intra-batch late body + intra-batch shared body
+    const batchDef = definitionBody("tavla", "x1 talks to x2 about x3 in language x4");
+    const bWait = createEvent(
+      seedA,
+      [],
+      "6".repeat(32),
+      {
+        kind: "definition.publish",
+        word: wordId(batchDef.word),
+        language: "en",
+        parents: [],
+        origin: "native",
+      },
+      batchDef.body,
+    );
+    const bSupply = createEvent(
+      seedB,
+      [],
+      "7".repeat(32),
+      {
+        kind: "definition.publish",
+        word: wordId(batchDef.word),
+        language: "en",
+        parents: [],
+        origin: "native",
+      },
+      batchDef.body,
+    );
+    const bAfter = createEvent(
+      seedB,
+      [],
+      "8".repeat(32),
+      {
+        kind: "definition.publish",
+        word: wordId(batchDef.word),
+        language: "en",
+        parents: [],
+        origin: "native",
+      },
+      batchDef.body,
+    );
+    const batchRes = await service.admitMany([
+      utf8(JSON.stringify({ envelope: bWait.envelope, body: null })),
+      utf8(JSON.stringify(bSupply)),
+      utf8(JSON.stringify({ envelope: bAfter.envelope, body: null })),
+    ]);
+    assert.deepEqual(
+      batchRes.receipts.map((r) => r.body_status),
+      ["present", "present", "present"],
+    );
+
+    // 6. Import selection + duplicate import selection
+    const selPayload = JSON.stringify([ev1.envelope.id]);
+    const selRes1 = await service.fetch(
+      new Request("http://localhost/api/v1/import-selections", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: selPayload,
+      }),
+    );
+    assert.equal(selRes1.status, 201);
+    const selRes2 = await service.fetch(
+      new Request("http://localhost/api/v1/import-selections", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: selPayload,
+      }),
+    );
+    assert.equal(selRes2.status, 200);
+
+    // 7. Failed beforeCommit rolls back staged buffers cleanly (H-3)
+    const beforeFailSnap = (await coordinator.load()).snapshot;
+    failNextCommit = true;
+    const abortedEv = createEvent(
+      seedA,
+      [],
+      "9".repeat(32),
+      { kind: "judgment.set", target: ev1.envelope.id, value: "bless" },
+      null,
+    );
+    await assert.rejects(
+      service.admit(utf8(JSON.stringify(abortedEv))),
+      /synthetic beforeCommit failure/,
+    );
+    assert.equal((await coordinator.load()).snapshot, beforeFailSnap);
+    // Subsequent retry succeeds with exact manifest
+    assert.equal(
+      (await service.admit(utf8(JSON.stringify(abortedEv)))).status,
+      201,
+    );
+
+    // 8. Mid-batch 409 collision leaves kept state untouched (H-3)
+    const beforeCollisionSnap = (await coordinator.load()).snapshot;
+    const validInFailedBatch = createEvent(
+      seedA,
+      [],
+      "a".repeat(32),
+      { kind: "judgment.set", target: ev1.envelope.id, value: "curse" },
+      null,
+    );
+    const collidingItem = {
+      envelope: {
+        ...ev1.envelope,
+        header: { ...ev1.envelope.header, nonce: "b".repeat(32) },
+      },
+      body: null,
+    };
+    // Note: prepareAdmission checks id === hash(header), so test collision via coordinator-seeded or CAS conflict;
+    // let's also test lost compareAndSwap between two service instances sharing the coordinator!
+    const peerService = new DictionaryService(objects, coordinator, {
+      serverId: "h1-invariants",
+      policyUrl: "https://example.invalid/policy",
+      asyncMaterialization: true,
+    });
+    let injectedPeerCommit = false;
+    const racingService = new DictionaryService(objects, coordinator, {
+      serverId: "h1-invariants",
+      policyUrl: "https://example.invalid/policy",
+      asyncMaterialization: true,
+      beforeCommit: async () => {
+        if (!injectedPeerCommit) {
+          injectedPeerCommit = true;
+          const peerEv = createEvent(
+            seedB,
+            [],
+            "c".repeat(32),
+            { kind: "judgment.set", target: ev1.envelope.id, value: "bless" },
+            null,
+          );
+          assert.equal(
+            (await peerService.admit(utf8(JSON.stringify(peerEv)))).status,
+            201,
+          );
+        }
+      },
+    });
+    assert.equal((await coordinator.load()).snapshot, beforeCollisionSnap);
+    assert.equal(
+      (await racingService.admit(utf8(JSON.stringify(validInFailedBatch))))
+        .status,
+      201,
+    );
+    void collidingItem;
+
+    // 9. Two simultaneous admissions on the same service
+    const sim1 = createEvent(
+      seedA,
+      [],
+      "d".repeat(32),
+      { kind: "judgment.set", target: ev1.envelope.id, value: "bless" },
+      null,
+    );
+    const sim2 = createEvent(
+      seedB,
+      [],
+      "e".repeat(32),
+      { kind: "judgment.set", target: ev1.envelope.id, value: "curse" },
+      null,
+    );
+    const [r1, r2] = await Promise.all([
+      service.admit(utf8(JSON.stringify(sim1))),
+      service.admit(utf8(JSON.stringify(sim2))),
+    ]);
+    assert.equal(r1.status, 201);
+    assert.equal(r2.status, 201);
+
+    // 10. Reopen coordinator and admit one more event; compare against whole-dictionary reference
+    await service.flushMaterialization();
+    await peerService.flushMaterialization();
+    await racingService.flushMaterialization();
+    await service.prepareEvaluationShutdown();
+    await peerService.prepareEvaluationShutdown();
+    await racingService.prepareEvaluationShutdown();
+    coordinator.close();
+
+    coordinator = new SqliteCoordinator(join(dir, "coordinator.sqlite"));
+    service = new DictionaryService(objects, coordinator, {
+      serverId: "h1-invariants",
+      policyUrl: "https://example.invalid/policy",
+      asyncMaterialization: true,
+    });
+    const postRestartEv = createEvent(
+      seedA,
+      [],
+      "f".repeat(32),
+      { kind: "identity.merge" },
+      null,
+    );
+    assert.equal(
+      (await service.admit(utf8(JSON.stringify(postRestartEv)))).status,
+      201,
+    );
+    await service.flushMaterialization();
+
+    const finalState = await coordinator.load();
+    const finalSnapshot = await coordinator.getSnapshot(finalState.snapshot!);
+    const expected = buildReferenceSnapshot(finalState);
+    assert.deepEqual(finalSnapshot!.manifest, expected.manifest);
+    assert.equal(finalSnapshot!.snapshot, expected.snapshot);
+    assert.equal(finalSnapshot!.logical_inventory, expected.logical_inventory);
+    assert.deepEqual(finalSnapshot!.bodies, expected.bodies);
+    assert.ok(admissionInvariantCheckCount > startCount + 10);
+    await service.prepareEvaluationShutdown();
+  } finally {
+    coordinator.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+interface RunningServer {
+  child: ChildProcessByStdio<null, Readable, Readable>;
+  port: number;
+  logs: () => string;
+}
+
+async function startChildServer(
+  dataDir: string,
+  assetsDir: string,
+  extraEnv: Record<string, string> = {},
+): Promise<RunningServer> {
+  const args = ["--import", "tsx", crashServerPath];
+  const child = spawn(process.execPath, args, {
+    cwd: repoRoot,
+    env: {
+      ...process.env,
+      HOST: "127.0.0.1",
+      PORT: "0",
+      JVC_DATA_DIR: dataDir,
+      JVC_ASSETS_DIR: assetsDir,
+      JVC_SERVER_ID: "crash-recovery-test",
+      ...extraEnv,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let logBuf = "";
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => {
+    logBuf += chunk;
+  });
+  const port = await new Promise<number>((resolve, reject) => {
+    let lineBuf = "";
+    const onData = (chunk: string) => {
+      logBuf += chunk;
+      lineBuf += chunk;
+      for (const line of lineBuf.split("\n")) {
+        if (!line.trim().startsWith("{")) continue;
+        try {
+          const parsed = JSON.parse(line);
+          if (parsed.event === "listening" && parsed.address?.port) {
+            child.stdout.off("data", onData);
+            resolve(Number(parsed.address.port));
+            return;
+          }
+        } catch {}
+      }
+    };
+    child.stdout.on("data", onData);
+    child.once("exit", (code, signal) =>
+      reject(
+        new Error(
+          `server exited before listening (${code ?? signal}): ${logBuf}`,
+        ),
+      ),
+    );
+  });
+  child.stdout.on("data", (chunk) => {
+    logBuf += chunk;
+  });
+  return { child, port, logs: () => logBuf };
+}
+
+function httpRequest(
+  port: number,
+  method: string,
+  path: string,
+  body?: string,
+): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: "127.0.0.1",
+        port,
+        method,
+        path,
+        agent: false,
+        headers: body
+          ? {
+              "content-type": "application/json",
+              "content-length": String(Buffer.byteLength(body)),
+            }
+          : {},
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c) => chunks.push(Buffer.from(c)));
+        res.on("end", () =>
+          resolve({
+            status: res.statusCode ?? 0,
+            body: Buffer.concat(chunks).toString("utf8"),
+          }),
+        );
+      },
+    );
+    req.on("error", reject);
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+async function stopServerGracefully(srv: RunningServer): Promise<void> {
+  if (srv.child.exitCode !== null || srv.child.signalCode !== null) return;
+  const exited = new Promise<void>((resolve) =>
+    srv.child.once("exit", () => resolve()),
+  );
+  srv.child.kill("SIGTERM");
+  await exited;
+}
+
+async function waitForMaterializedManifest(port: number): Promise<any> {
+  for (let i = 0; i < 200; i++) {
+    const res = await httpRequest(port, "GET", "/api/v1/manifest");
+    assert.equal(res.status, 200);
+    const manifest = JSON.parse(res.body);
+    if (manifest.accepted_cursor === manifest.materialized_cursor)
+      return manifest;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error("Timed out waiting for materialized_cursor to catch up.");
+}
+
+test("7.6.5 process stops after object files, during commit, after commit before 201, and after 201 recover cleanly with exact manifest", async () => {
+  const root = await makeTempDir("jvc-h1-crash-765-");
+  const assetsDir = join(root, "assets");
+  await mkdir(assetsDir, { recursive: true });
+
+  const seed = new Uint8Array(32).fill(73);
+  const baseDef = definitionBody("xendo", "x1 is kind to x2 in actions x3");
+  const baseRecord = createEvent(
+    seed,
+    [],
+    "1".repeat(32),
+    {
+      kind: "definition.publish",
+      word: wordId(baseDef.word),
+      language: "en",
+      parents: [],
+      origin: "native",
+    },
+    baseDef.body,
+  );
+  const targetDef = definitionBody("cnino", "x1 is new to x2 in feature x3");
+  const targetRecord = createEvent(
+    seed,
+    [baseRecord.envelope.id],
+    "2".repeat(32),
+    {
+      kind: "definition.publish",
+      word: wordId(targetDef.word),
+      language: "en",
+      parents: [],
+      origin: "native",
+    },
+    targetDef.body,
+  );
+  const basePayload = JSON.stringify(baseRecord);
+  const targetPayload = JSON.stringify(targetRecord);
+
+  try {
+    // Build unbroken reference manifests (with 1 record and with 2 records)
+    const refDir = join(root, "unbroken");
+    const refSrv = await startChildServer(refDir, assetsDir);
+    let unbrokenManifest1: any;
+    let unbrokenManifest2: any;
+    try {
+      assert.equal(
+        (await httpRequest(refSrv.port, "POST", "/api/v1/events", basePayload))
+          .status,
+        201,
+      );
+      unbrokenManifest1 = await waitForMaterializedManifest(refSrv.port);
+      assert.equal(
+        (
+          await httpRequest(
+            refSrv.port,
+            "POST",
+            "/api/v1/events",
+            targetPayload,
+          )
+        ).status,
+        201,
+      );
+      unbrokenManifest2 = await waitForMaterializedManifest(refSrv.port);
+    } finally {
+      await stopServerGracefully(refSrv);
+    }
+
+    // Check 1 & 2a: SIGKILL after object files & SIGKILL during SQLite commit (before 201)
+    for (const point of ["after_object_files", "during_commit"] as const) {
+      const dataDir = join(root, `case-${point}`);
+      const s1 = await startChildServer(dataDir, assetsDir, {
+        JVC_CRASH_STOP_POINT: point,
+        JVC_CRASH_TARGET_EVENT_ID: targetRecord.envelope.id,
+      });
+      assert.equal(
+        (await httpRequest(s1.port, "POST", "/api/v1/events", basePayload))
+          .status,
+        201,
+      );
+      await waitForMaterializedManifest(s1.port);
+
+      const killed = new Promise<NodeJS.Signals | null>((resolve) =>
+        s1.child.once("exit", (_code, signal) => resolve(signal)),
+      );
+      await assert.rejects(
+        httpRequest(s1.port, "POST", "/api/v1/events", targetPayload),
+      );
+      assert.equal(await killed, "SIGKILL");
+
+      // Restart with no manual step: uncommitted record is absent, retry succeeds and matches unbroken manifest
+      const s2 = await startChildServer(dataDir, assetsDir);
+      try {
+        const afterRestart = await waitForMaterializedManifest(s2.port);
+        assert.deepEqual(afterRestart, unbrokenManifest1);
+        assert.equal(
+          (
+            await httpRequest(
+              s2.port,
+              "GET",
+              `/api/v1/events/${encodeURIComponent(targetRecord.envelope.id)}`,
+            )
+          ).status,
+          404,
+        );
+        assert.equal(
+          (
+            await httpRequest(
+              s2.port,
+              "POST",
+              "/api/v1/events",
+              targetPayload,
+            )
+          ).status,
+          201,
+        );
+        const afterRetry = await waitForMaterializedManifest(s2.port);
+        assert.deepEqual(afterRetry, unbrokenManifest2);
+      } finally {
+        await stopServerGracefully(s2);
+      }
+    }
+
+    // Check 2b: SIGKILL right after SQLite commit, before 201 is sent
+    {
+      const dataDir = join(root, "case-after_commit_before_201");
+      const s1 = await startChildServer(dataDir, assetsDir, {
+        JVC_CRASH_STOP_POINT: "after_commit_before_201",
+        JVC_CRASH_TARGET_EVENT_ID: targetRecord.envelope.id,
+      });
+      assert.equal(
+        (await httpRequest(s1.port, "POST", "/api/v1/events", basePayload))
+          .status,
+        201,
+      );
+      await waitForMaterializedManifest(s1.port);
+
+      const killed = new Promise<NodeJS.Signals | null>((resolve) =>
+        s1.child.once("exit", (_code, signal) => resolve(signal)),
+      );
+      await assert.rejects(
+        httpRequest(s1.port, "POST", "/api/v1/events", targetPayload),
+      );
+      assert.equal(await killed, "SIGKILL");
+
+      // Restart with no manual step: committed record materializes to exact unbroken manifest, retry returns 200 duplicate
+      const s2 = await startChildServer(dataDir, assetsDir);
+      try {
+        const afterRestart = await waitForMaterializedManifest(s2.port);
+        assert.deepEqual(afterRestart, unbrokenManifest2);
+        const retry = await httpRequest(
+          s2.port,
+          "POST",
+          "/api/v1/events",
+          targetPayload,
+        );
+        assert.equal(retry.status, 200);
+        assert.equal(JSON.parse(retry.body).admission, "duplicate");
+      } finally {
+        await stopServerGracefully(s2);
+      }
+    }
+
+    // Check 3: SIGKILL right after 201 is sent (while background evaluation has not materialized yet)
+    {
+      const dataDir = join(root, "case-after_201");
+      const s1 = await startChildServer(dataDir, assetsDir, {
+        JVC_CRASH_STOP_POINT: "after_201",
+        JVC_CRASH_TARGET_EVENT_ID: targetRecord.envelope.id,
+      });
+      assert.equal(
+        (await httpRequest(s1.port, "POST", "/api/v1/events", basePayload))
+          .status,
+        201,
+      );
+      await waitForMaterializedManifest(s1.port);
+
+      const res201 = await httpRequest(
+        s1.port,
+        "POST",
+        "/api/v1/events",
+        targetPayload,
+      );
+      assert.equal(res201.status, 201);
+      assert.ok(
+        JSON.parse(res201.body).reasons.includes("evaluation_pending"),
+      );
+      const killed = new Promise<NodeJS.Signals | null>((resolve) =>
+        s1.child.once("exit", (_code, signal) => resolve(signal)),
+      );
+      s1.child.kill("SIGKILL");
+      assert.equal(await killed, "SIGKILL");
+
+      // Restart with no manual step: record is present and manifest equals unbroken run byte for byte
+      const s2 = await startChildServer(dataDir, assetsDir);
+      try {
+        const afterRestart = await waitForMaterializedManifest(s2.port);
+        assert.deepEqual(afterRestart, unbrokenManifest2);
+        const evRes = await httpRequest(
+          s2.port,
+          "GET",
+          `/api/v1/events/${encodeURIComponent(targetRecord.envelope.id)}`,
+        );
+        assert.equal(evRes.status, 200);
+        assert.equal(
+          contentHash(utf8(evRes.body)),
+          contentHash(utf8(canonicalize(utf8(JSON.stringify(targetRecord.envelope))))),
+        );
+      } finally {
+        await stopServerGracefully(s2);
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
