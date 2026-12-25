@@ -1,0 +1,184 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import type { PeerDelivery } from "../../src/data/store.ts";
+import {
+  first,
+  json,
+  notFound,
+  nth,
+  profile,
+  receiptFor,
+  REFUSED,
+  reported,
+  rig,
+  rowFor,
+  variantBytes,
+  variantHash,
+  variants,
+} from "./delivery-rig.ts";
+
+/** The rig with one record and one recipient. */
+function fixture(t: TestContext, signed = profile(9)) {
+  const f = rig(t);
+  const [item] = f.add(rowFor(signed));
+  return Object.assign(f, {
+    item,
+    /** Fails the next saves of one kind of outcome for the record. */
+    failSaves(count: number, kind: (next: PeerDelivery) => boolean) {
+      f.control.failOutcome = (id, _peer, next) =>
+        id === item.id && kind(next) && count-- > 0;
+    },
+    kinds: () => f.requests.map(({ kind }) => kind),
+  });
+}
+const isAccepted = (next: PeerDelivery) => next.state === "accepted";
+
+test("a failed save of Try now is in its report and still retries", async (t) => {
+  const f = fixture(t);
+  f.failSaves(1, isAccepted);
+  await assert.rejects(reported(f.engine.tryNow(f.item.id)), {
+    name: "QuotaExceededError",
+  });
+  await f.advance(1_000);
+  assert.deepEqual(f.kinds(), ["post"]);
+  assert.equal(f.peer().state, "accepted");
+});
+
+for (const failSave of [true, false]) {
+  test(`a failed envelope read retries verification ${failSave ? "after a failed receipt save" : "after reopening the engine"}`, async (t) => {
+    const f = fixture(t, variants[1]);
+    const receipt = receiptFor(f.item, { envelope_hash: variantHash });
+    assert.notEqual(receipt.envelope_hash, receiptFor(f.item).envelope_hash);
+    let reads = 0;
+    f.control.respond = ({ kind }) => {
+      if (kind !== "envelope")
+        return json(kind === "post" ? 201 : 200, receipt);
+      if (++reads === (failSave ? 2 : 1))
+        throw new TypeError("The connection to the envelope endpoint dropped.");
+      return new Response(variantBytes);
+    };
+    if (failSave) {
+      // The first envelope read verifies the variant. The acceptance save
+      // fails, and a local replay commits it without another request.
+      f.failSaves(1, isAccepted);
+      await assert.rejects(reported(f.engine.tryNow(f.item.id)), {
+        name: "QuotaExceededError",
+      });
+      await f.advance(1_000);
+    } else {
+      // Reuse only persisted state after the envelope read fails.
+      await f.engine.tryNow(f.item.id);
+      assert.equal(f.peer().verifyReceipt, true);
+      f.reload();
+      await f.advance(15_000);
+      await f.engine.tick();
+    }
+    assert.deepEqual(
+      f.kinds(),
+      failSave
+        ? ["post", "envelope"]
+        : ["post", "envelope", "receipt", "envelope"],
+    );
+    assert.equal(f.peer().state, "accepted");
+    assert.equal(f.row().transport, f.item.transport);
+  });
+}
+
+test("a saved refusal hides a pending verification until its local write commits", async (t) => {
+  const f = fixture(t, variants[1]);
+  Object.assign(f.item.peers.self, REFUSED, { attempts: 0 });
+  const receipt = receiptFor(f.item, { envelope_hash: variantHash });
+  let lookups = 0;
+  let envelopes = 0;
+  f.control.respond = ({ kind }) => {
+    assert.notEqual(kind, "post");
+    if (kind === "receipt")
+      return ++lookups === 2 ? notFound() : json(200, receipt);
+    if (++envelopes === 1) throw new TypeError("The envelope read failed.");
+    return new Response(variantBytes);
+  };
+  f.failSaves(1, (next) => next.verifyReceipt === true);
+  await assert.rejects(reported(f.engine.tryNow(f.item.id)), {
+    name: "QuotaExceededError",
+  });
+  assert.equal(lookups, 1);
+  assert.equal(f.peer().state, "refused");
+  // The local write saves the open verification. No request runs meanwhile.
+  await f.advance(1_000);
+  assert.equal(lookups, 1);
+  assert.equal(f.peer().verifyReceipt, true);
+  // The saved check runs on its network time. A 404 keeps it open.
+  await f.advance(14_000);
+  assert.equal(lookups, 2);
+  assert.equal(f.peer().verifyReceipt, true);
+  assert.equal(f.peer().state, "unknown");
+  await f.advance(30_000);
+  assert.equal(lookups, 3);
+  assert.equal(envelopes, 2);
+  assert.equal(f.peer().state, "accepted");
+  assert.equal(f.row().transport, f.item.transport);
+});
+
+test("one record's repeated receipt write failure leaves other records due", async (t) => {
+  const f = fixture(t);
+  const [independent, dependent] = f.add(
+    rowFor(profile(10), ["self"], "unrelated"),
+    rowFor(profile(11), ["self"], f.item.group, 1),
+  );
+  const sent = () => f.requests.map(({ id }) => id);
+  f.failSaves(3, isAccepted);
+  await f.engine.tick();
+  // The tab knows that the server accepted the first record, so its
+  // dependent does not wait for the failed save.
+  assert.deepEqual(sent(), [f.item.id, dependent.id, independent.id]);
+  assert.equal(f.records.get(independent.id)?.peers.self.state, "accepted");
+  // Local retries after 1 s and 2 s fail, the one 4 s later commits.
+  for (let second = 1; second <= 6; second++) {
+    await f.advance(1_000);
+    assert.equal(f.peer().state, "queued");
+  }
+  await f.advance(1_000);
+  assert.equal(f.peer().state, "accepted");
+  assert.equal(f.row().transport, f.item.transport);
+  assert.deepEqual(f.kinds(), ["post", "post", "post"]);
+  assert.deepEqual(sent(), [f.item.id, dependent.id, independent.id]);
+});
+
+for (const source of ["tick", "page change", "new reader"] as const) {
+  test(`delivery recovers after the list read of a ${source} fails`, async (t) => {
+    const f = fixture(t);
+    f.control.failList = nth(1);
+    if (source === "tick") await f.engine.tick();
+    else if (source === "page change") await f.engine.invalidate();
+    else await f.open();
+    assert.deepEqual(f.kinds(), []);
+    await f.advance(15_000);
+    assert.deepEqual(f.kinds(), ["post"]);
+    assert.equal(f.peer().state, "accepted");
+  });
+}
+
+for (const action of ["invalidate", "discard", "resume"] as const) {
+  test(`${action} keeps delivery active after a listener throws`, async (t) => {
+    const f = fixture(t);
+    if (action === "resume") f.item.stopped = true;
+    let failNotice = false;
+    f.engine.subscribe(() => {
+      if (!failNotice) return;
+      failNotice = false;
+      throw new Error("Test listener failure.");
+    });
+    await f.flush();
+    failNotice = true;
+    // Storage refuses to discard a record that is not stopped.
+    if (action === "discard")
+      await assert.rejects(
+        reported(f.engine.discard(f.item.id)),
+        /Stop retrying/,
+      );
+    else await f.engine[action](f.item.id);
+    await f.advance(250);
+    assert.deepEqual(f.kinds(), ["post"]);
+    assert.equal(f.peer().state, "accepted");
+  });
+}

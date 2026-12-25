@@ -18,6 +18,7 @@ import {
   checkbox,
 } from "../lib/dom.ts";
 import { fingerprintText, shortIdentity } from "../lib/format.ts";
+import { redraw } from "../lib/redraw.ts";
 import { navigate, type RenderContext, type Route } from "../app/router.ts";
 import type { App } from "../app/context.ts";
 import { createKey, parseBackup, unlockKey } from "../data/keys.ts";
@@ -33,7 +34,7 @@ import {
   type HandoverRecord,
   type PeerKnowledge,
 } from "../data/lifecycle.ts";
-import { savedPeer } from "../data/delivery.ts";
+import { handoverModel } from "../data/delivery-summary.ts";
 import type { Envelope } from "../model/types.ts";
 import type { KeyBackup, OutboxItem, SavedRecipient } from "../data/store.ts";
 import type { Peer } from "../data/api.ts";
@@ -60,29 +61,7 @@ export function configuredPeers(app: App): {
   }
   return { recipients, peers };
 }
-/** The delivery state of a stored handover, from the outbox. */
-export async function handoverState(
-  app: App,
-  record: HandoverRecord,
-): Promise<{
-  transfer: OutboxItem | null;
-  accept: OutboxItem | null;
-  transferDone: boolean;
-  acceptDone: boolean;
-}> {
-  const items = await app.delivery.items();
-  const transfer = items.find((i) => i.id === record.transfer) ?? null;
-  const accept = items.find((i) => i.id === record.accept) ?? null;
-  const done = (item: OutboxItem | null) =>
-    item !== null &&
-    Object.values(item.peers).every((peer) => peer.state === "accepted");
-  return {
-    transfer,
-    accept,
-    transferDone: done(transfer),
-    acceptDone: done(accept),
-  };
-}
+
 /** Everything the preview depends on. A changed digest needs renewed approval. */
 interface Gathered {
   history: OwnHistory;
@@ -713,19 +692,20 @@ export async function handoverPage(
           transfer: fresh.transfer.id,
         });
         const { recipients } = configuredPeers(app);
-        const record = await queueRecoveryAcceptance(
-          app.store,
-          fresh.transfer,
-          outboxItem(transport, crypto.randomUUID(), 0, recipients),
-          old,
-          backup,
+        const transfer = fresh.transfer;
+        const accept = outboxItem(
+          transport,
+          crypto.randomUUID(),
+          0,
+          recipients,
         );
-        session.adoptSuccessor(backup, key);
-        app.own.invalidate();
-        await app.delivery.invalidate();
-        void app.delivery
-          .deliver(record.transfer, true)
-          .then(() => app.delivery.deliver(record.accept, true));
+        await saveAndDeliver(
+          app,
+          [transfer.id, accept.id],
+          () =>
+            queueRecoveryAcceptance(app.store, transfer, accept, old, backup),
+          () => session.adoptSuccessor(backup, key),
+        );
         navigate("/identity");
         app.announce(
           "One recovery acceptance is saved and uploading. The old key stays retired.",
@@ -877,20 +857,20 @@ export async function handoverPage(
           { kind: "identity.accept", transfer: transfer.envelope.id },
         );
         const group = crypto.randomUUID();
-        const record = await queueHandover(app.store, {
-          transfer: outboxItem(transfer, group, 0, recipients),
-          accept: outboxItem(accept, group, 1, recipients),
-          successor: successor!.backup,
-          old,
-          successorTested,
-          expectedHeads: fresh.storedHeads,
-        });
-        session.adoptSuccessor(successor!.backup, successor!.key);
-        app.own.invalidate();
-        await app.delivery.invalidate();
-        void app.delivery
-          .deliver(record.transfer, true)
-          .then(() => app.delivery.deliver(record.accept, true));
+        await saveAndDeliver(
+          app,
+          [transfer.envelope.id, accept.envelope.id],
+          () =>
+            queueHandover(app.store, {
+              transfer: outboxItem(transfer, group, 0, recipients),
+              accept: outboxItem(accept, group, 1, recipients),
+              successor: successor!.backup,
+              old,
+              successorTested,
+              expectedHeads: fresh.storedHeads,
+            }),
+          () => session.adoptSuccessor(successor!.backup, successor!.key),
+        );
         navigate("/identity");
         app.announce("Old key retired. The handover is saved and uploading.");
       });
@@ -937,7 +917,29 @@ export async function handoverPage(
   renderRecovery();
   renderApprove();
 }
-/** The status of a stored handover, for the key page and this page. */
+/**
+ * Saves lifecycle records and gives each one its first explicit delivery turn.
+ * The turn exists before the records do, so no automatic turn comes first.
+ */
+export async function saveAndDeliver(
+  app: App,
+  ids: string[],
+  save: () => Promise<OutboxItem[]>,
+  adopt?: () => void,
+) {
+  const action = app.delivery.holdAutomatic(ids);
+  try {
+    const rows = await save();
+    action.saved(rows);
+    adopt?.();
+    app.own.invalidate();
+    void app.delivery.deliverGroup(ids, action).finally(action.release);
+  } catch (error) {
+    action.release();
+    throw error;
+  }
+}
+
 export function renderExisting(
   container: HTMLElement,
   app: App,
@@ -947,97 +949,83 @@ export function renderExisting(
     class: "card",
     role: "region",
     "aria-label": "Handover status",
-    "aria-live": "polite",
   });
   container.append(box);
-  let updateGeneration = 0;
-  let shownGeneration = 0;
-  const update = async () => {
-    const mine = ++updateGeneration;
-    let state: Awaited<ReturnType<typeof handoverState>>;
-    try {
-      state = await handoverState(app, record);
-    } catch {
-      // A failed read keeps the last shown state. It must not cancel an
-      // older successful read that is still to be shown.
+  const notice = el("p", {
+    class: "small notice",
+    "data-handover-read-error": "",
+    text: "This browser could not read the handover records. The last known state stays below.",
+  });
+  const statusLine = el("p", {
+    class: "small",
+    style: "font-weight:650;margin:0",
+    tabindex: "-1",
+  });
+  // Only the headline and a failed read are announced. The lines of the two
+  // events change with each step of each attempt.
+  const live = el("div", { "aria-live": "polite" }, statusLine);
+  box.append(live);
+  let shown = "";
+  const draw = (rows: OutboxItem[], unreadable: boolean) => {
+    const drawLive = () =>
+      redraw(live, unreadable ? [notice, statusLine] : [statusLine]);
+    const [transfer, accept] = [record.transfer, record.accept].map((id) => {
+      const row = rows.find((row) => row.id === id);
+      return row && app.delivery.summary(row);
+    });
+    // A list that this browser could not read does not show that a record is
+    // gone. The last known state stays.
+    if (unreadable && !(transfer && accept)) {
+      redraw(box, [...box.childNodes], drawLive);
+      shown = "";
       return;
     }
-    // Show the most recent successful result. Only a result that a newer
-    // call has already shown replaces this one.
-    if (!box.isConnected || mine < shownGeneration) return;
-    shownGeneration = mine;
-    // Focus is decided here, not before the read. A reader who moved focus
-    // elsewhere during the read keeps that choice. The kind of element that
-    // had focus decides which replacement gets it back.
-    const active = document.activeElement;
-    const focusKind =
-      active && box.contains(active) ? active.tagName : null;
-    box.replaceChildren();
-    const line =
-      state.transferDone && state.acceptDone
-        ? "Handover complete. The new key is active, and the old key is retired."
-        : state.transferDone
-          ? "Old key retired, acceptance waiting."
-          : state.acceptDone
-            ? "Acceptance delivered, transfer waiting."
-            : "Old key retired locally. Both events are waiting to upload.";
-    const statusLine = el("p", {
-      class: "small",
-      style: "font-weight:650;margin:0",
-      text: line,
-      tabindex: "-1",
-    });
-    box.append(statusLine);
-    box.append(
+    const state = handoverModel(transfer, accept);
+    const next = JSON.stringify([state, unreadable]);
+    if (next === shown) return;
+    shown = next;
+    const nodes = [
+      live,
       p(
         `Old key ${shortIdentity(record.old)} → new key ${shortIdentity(record.successor)}. Transfer ${record.transfer.slice(0, 20)}…, acceptance ${record.accept.slice(0, 20)}….`,
         "meta",
       ),
-    );
-    const peerLine = (item: OutboxItem | null, name: string) => {
-      if (!item) return p(`${name}: not in this browser's outbox.`, "meta");
-      return p(
-        `${name}: ${Object.entries(item.peers)
-          .map(
-            ([id, peer]) => `${savedPeer(item, id)?.label ?? id} ${peer.state}`,
-          )
-          .join(", ")}.`,
-        "meta",
-      );
-    };
-    box.append(
-      peerLine(state.transfer, "Transfer"),
-      peerLine(state.accept, "Acceptance"),
-    );
-    if (!(state.transferDone && state.acceptDone))
-      box.append(
-        p(
-          "Retries reuse the stored events and look the receipt up by event ID first. No replacement acceptance is ever signed automatically. Retry or resume delivery from Not delivered.",
-          "small",
-        ),
-        el(
-          "p",
-          { class: "small" },
-          link("Not delivered", "/outbox", { class: "touch-link" }),
-        ),
-      );
-    else
-      box.append(
-        p(
-          "Your public trust choices and judgments move through the continuity group once peers see the acceptance. People who heed the old key can migrate their heed to the new key; that is their signed choice. A view publisher can replace the old root entry. Retired-key possession can still disrupt references that rely on the old key.",
-          "small",
-        ),
-      );
-    if (focusKind) {
-      if (state.transferDone && state.acceptDone)
+      ...state.lines.map((line) => p(line, "meta")),
+      ...(state.complete
+        ? [
+            p(
+              "Your public trust choices and judgments move through the continuity group once peers see the acceptance. People who heed the old key can migrate their heed to the new key; that is their signed choice. A view publisher can replace the old root entry. Retired-key possession can still disrupt references that rely on the old key.",
+              "small",
+            ),
+          ]
+        : [
+            p(
+              "Retries reuse the stored events and look the receipt up by event ID first. No replacement acceptance is ever signed automatically. Retry or resume delivery from Not delivered.",
+              "small",
+            ),
+            el(
+              "p",
+              { class: "small" },
+              link("Not delivered", "/outbox", { class: "touch-link" }),
+            ),
+          ]),
+    ];
+    const active = document.activeElement;
+    const inside = box.contains(active);
+    redraw(box, nodes, () => {
+      drawLive();
+      if (statusLine.textContent !== state.headline)
+        statusLine.textContent = state.headline;
+      // The link leaves when the handover is complete.
+      if (
+        inside &&
+        !active!.isConnected &&
+        document.activeElement === document.body
+      )
         statusLine.focus({ preventScroll: true });
-      else if (focusKind === "A")
-        box.querySelector("a")?.focus({ preventScroll: true });
-      else statusLine.focus({ preventScroll: true });
-    }
+    });
   };
-  void update();
-  const unsubscribe = app.delivery.subscribe(() => void update());
+  const unsubscribe = app.delivery.watch(draw);
   const observer = new MutationObserver(() => {
     if (!box.isConnected) {
       unsubscribe();

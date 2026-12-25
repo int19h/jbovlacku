@@ -574,8 +574,10 @@ test("a POST that reached the server and timed out while the browser reports off
   await expect(page.locator("main")).toContainText(
     "The server did not answer.",
   );
-  await expect(page.locator("main")).not.toContainText(
-    "Waiting for a connection.",
+  // The connection is the reason for the wait. It never stands alone, as it
+  // does for a record that was never sent.
+  await expect(page.locator("main")).toContainText(
+    "before it sends the same bytes again. Waiting for a connection.",
   );
   log.length = 0;
   await page.getByRole("button", { name: "Try now" }).first().click();
@@ -648,9 +650,7 @@ test("Resume while offline keeps a header-only outcome and retries a refused rec
   await page.context().setOffline(true);
   const result = await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
-    const { DeliveryEngine, describePeer } = await import(
-      String("/src/data/delivery.ts")
-    );
+    const { DeliveryEngine } = await import(String("/src/data/delivery.ts"));
     const store = new LocalStore();
     const record = (id: string, peer: object) => ({
       id,
@@ -696,10 +696,12 @@ test("Resume while offline keeps a header-only outcome and retries a refused rec
     const before = Date.now();
     await engine.resume("header-only");
     await engine.resume("refused");
-    const peerOf = async (id: string) =>
-      (await store.get("outbox", id)).peers.self;
-    const headerOnly = await peerOf("header-only");
-    const refused = await peerOf("refused");
+    const rowOf = (id: string) => store.get("outbox", id);
+    const textOf = async (id: string) =>
+      engine.summary(await rowOf(id)).pairs[0].text;
+    const headerOnly = (await rowOf("header-only")).peers.self;
+    const refused = (await rowOf("refused")).peers.self;
+    const texts = [await textOf("header-only"), await textOf("refused")];
     const stopped = [
       (await store.get("outbox", "header-only")).stopped,
       (await store.get("outbox", "refused")).stopped,
@@ -711,14 +713,14 @@ test("Resume while offline keeps a header-only outcome and retries a refused rec
         state: headerOnly.state,
         attempts: headerOnly.attempts,
         scheduled: headerOnly.nextAttempt >= before,
-        text: describePeer(headerOnly),
+        text: texts[0],
       },
       refused: {
         state: refused.state,
         failure: refused.failure,
         attempts: refused.attempts,
         scheduled: refused.nextAttempt >= before,
-        text: describePeer(refused),
+        text: texts[1],
       },
       stopped,
     };
@@ -729,14 +731,14 @@ test("Resume while offline keeps a header-only outcome and retries a refused rec
       state: "missing-body",
       attempts: 1,
       scheduled: true,
-      text: "The server has the header without its body.",
+      text: "The server has the header without its body. Waiting for a connection.",
     },
     refused: {
       state: "unknown",
       failure: null,
       attempts: 1,
       scheduled: true,
-      text: "A server refused this record before. Resume retries it. The client asks whether the record arrived before it sends the same bytes again.",
+      text: "A server refused this record before. Resume retries it. The client asks whether the record arrived before it sends the same bytes again. Waiting for a connection.",
     },
     stopped: [false, false],
   });
@@ -1189,12 +1191,18 @@ test("a first send whose POST started says that it waits for confirmation", asyn
 }) => {
   await page.goto("/outbox");
   const text = await page.evaluate(async () => {
-    const { describePeer, freshPeer } = await import(
+    const { DeliveryEngine, freshPeer } = await import(
       String("/src/data/delivery.ts")
     );
-    return describePeer({ ...freshPeer(), sendStarted: Date.now() });
+    const peer = { ...freshPeer(), sendAttempt: "x", sendStarted: Date.now() };
+    return new DeliveryEngine({ list: async () => [] }).summary({
+      id: "row",
+      peers: { self: peer },
+    }).pairs[0].text;
   });
-  expect(text).toBe("A send started. Its outcome is not confirmed yet.");
+  expect(text).toContain(
+    "Delivery is unconfirmed. A send started, and the browser asks for the receipt before it sends again.",
+  );
 });
 
 test("the local-only setting names its condition and how to publish without it", async ({

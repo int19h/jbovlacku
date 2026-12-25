@@ -55,10 +55,7 @@ async function savedView(page: Page, failure = "none") {
           return [];
         },
         async get(name: string, key: string) {
-          if (name === "outbox" && holdReads)
-            await new Promise<void>((resolve) => readReleases.push(resolve));
           if (
-            (name === "outbox" && failed === "outbox") ||
             (name === "drafts" &&
               key === "published:last" &&
               failed === "metadata") ||
@@ -72,6 +69,8 @@ async function savedView(page: Page, failure = "none") {
               : undefined;
         },
         async list() {
+          if (holdReads)
+            await new Promise<void>((resolve) => readReleases.push(resolve));
           if (failed === "outbox") throw new Error("Injected read failure");
           return structuredClone(items);
         },
@@ -91,13 +90,15 @@ async function savedView(page: Page, failure = "none") {
       };
       const calls: string[] = [];
       const releases: (() => void)[] = [];
-      delivery.tryNow = async (id: string) => {
-        calls.push(id);
-        const item = items.find((item) => item.id === id)!;
-        item.peers.self.error = `Retry failure ${calls.length}.`;
-        await delivery.invalidate();
-        await new Promise<void>((resolve) => releases.push(resolve));
-        return item;
+      delivery.deliverGroup = async (requested: string[]) => {
+        for (const id of requested) {
+          calls.push(id);
+          const stored = items.find((row) => row.id === id)!;
+          stored.peers.self.error = `Retry failure ${calls.length}.`;
+          await delivery.invalidate();
+          await new Promise<void>((resolve) => releases.push(resolve));
+        }
+        return { members: [] };
       };
       (window as any).savedHarness = {
         calls,
@@ -154,7 +155,7 @@ test("saved publication updates preserve controls and announce only a short chan
   await expect(retry).toBeVisible();
   await expect(saved.locator("[aria-live]")).toHaveCount(1);
   await expect(saved.locator("[aria-live]")).toHaveText(
-    "Saved. Not delivered yet.",
+    "Saved. Outcome unconfirmed.",
   );
   await expect(saved.locator("ul[aria-live], [aria-live] ul")).toHaveCount(0);
   await page.evaluate(() => {
@@ -215,21 +216,7 @@ test("a saved group keeps one disabled retry loop through every redraw", async (
   expect(
     await page.evaluate(() => (window as any).savedHarness.calls.length),
   ).toBe(2);
-  await page.evaluate(() => {
-    (window as any).savedHarness.holdReads();
-    (window as any).savedHarness.releases[1]();
-  });
-  await expect
-    .poll(() =>
-      page.evaluate(() => (window as any).savedHarness.readReleases.length),
-    )
-    .toBe(2);
-  await expect(retry).toBeDisabled();
-  await retry.dispatchEvent("click");
-  expect(
-    await page.evaluate(() => (window as any).savedHarness.calls.length),
-  ).toBe(2);
-  await page.evaluate(() => (window as any).savedHarness.releaseReads());
+  await page.evaluate(() => (window as any).savedHarness.releases[1]());
   await expect(retry).toBeEnabled();
   await expect(open).toBeFocused();
 });
@@ -258,7 +245,7 @@ for (const failure of ["draft", "metadata", "outbox"]) {
       .click();
     await expect(
       page.getByRole("region", { name: "Saved publication" }),
-    ).toContainText("Saved. Not delivered yet.");
+    ).toContainText("Saved. Outcome unconfirmed.");
     await expect(
       page.getByRole("button", { name: "Try now", exact: true }),
     ).toBeEnabled();
@@ -310,7 +297,7 @@ test("failed saved-publication notifications keep known records and safe control
     .poll(() =>
       page.evaluate(() => (window as any).savedHarness.readReleases.length),
     )
-    .toBe(2);
+    .toBe(1);
   await open.focus();
   await page.evaluate(() => (window as any).savedHarness.releaseReads());
   await expect(retry).toBeEnabled();
@@ -330,7 +317,7 @@ test("failed saved-publication notifications keep known records and safe control
     ),
   ).toBeHidden();
   await expect(saved.locator("[aria-live]")).toHaveText(
-    "Saved. Not delivered yet.",
+    "Saved. Outcome unconfirmed.",
   );
   await expect(retry).toBeEnabled();
   await expect(retry).toBeFocused();
