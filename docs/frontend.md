@@ -931,7 +931,7 @@ With a typed gismu or fu'ivla, type confirmation opens Places.
 A typed gismu shows nonblocking identical, final-vowel, and similar-consonant warnings beside confirmation, with links to every known conflicting word.
 Publish repeats that conflict review. Missing inventory coverage remains visible.
 An optional link opens the gismu builder at `/new/gismu?evidence=1&start=1` for source-language evidence without replacing an equivalent typed spelling.
-The `start=1` parameter sets the manual form and selection from the typed headword once and leaves the URL, so a reload keeps a later manual choice.
+The `start=1` parameter sets the manual form and selection from the typed headword once and leaves the URL, so a reload keeps a later choice.
 Scoring uses the normalized form. The headword and its evidence binding keep the exact typed bytes.
 A different normalized candidate requires replacement confirmation.
 A typed lujvo opens the component builder. Cmavo, compound cmavo, letterals, cmevla, and other kinds open Form with the spelling filled in.

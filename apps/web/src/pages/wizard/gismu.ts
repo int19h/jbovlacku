@@ -129,7 +129,7 @@ export async function gismuPage(
     evidenceOnly
       ? (detectWord(spelling).normalized ?? spelling.trim())
       : spelling.trim();
-  if (evidenceOnly && (startEvidence || !state.manual)) {
+  if (evidenceOnly && (startEvidence || !existingBuilder)) {
     state.manual = scoringForm(draft.spelling);
     state.selected = state.manual;
   }

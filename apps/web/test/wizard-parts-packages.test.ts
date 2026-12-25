@@ -1563,3 +1563,93 @@ test("P22 [F]: holding Enter through repeats in Add a part starts no extra looku
   await expect(components.locator("li.part")).toHaveCount(1);
   await expect(components.locator("li.part")).toContainText("cukta");
 });
+
+test("P23 [F]: cleared manual form and chosen generated candidate in Gismu evidence mode survive Use the current packages and page reload", async ({
+  context,
+  page: tab1,
+}) => {
+  await seedEvidenceGismuOnType(tab1);
+  await tab1.goto("/new/type");
+  await tab1
+    .getByRole("link", { name: "Add source-language evidence", exact: true })
+    .click();
+  await expect(
+    tab1.getByRole("heading", { name: "Make a gismu", level: 1 }),
+  ).toBeVisible();
+
+  const clearAndChooseGenerated = async () => {
+    await tab1.getByLabel("Type a form yourself", { exact: true }).fill("");
+    await tab1
+      .getByRole("button", { name: "Choose cukta", exact: true })
+      .click();
+    await expect(
+      tab1.getByRole("region", { name: "Selected form" }).locator("#sel-h"),
+    ).toHaveText("cukta");
+    await expect(tab1.locator("main").getByRole("status").last()).toHaveText(
+      "Saved in this browser",
+    );
+  };
+
+  await clearAndChooseGenerated();
+
+  // 1. Package change in Tab 2, then Use the current packages
+  const tab2 = await context.newPage();
+  await downloadEnglishPackage(tab2);
+  await tab2.close();
+
+  const useBtn = tab1.getByRole("button", {
+    name: "Use the current packages",
+    exact: true,
+  });
+  await expect(useBtn).toBeVisible({ timeout: 3000 });
+  await useBtn.click();
+  await expect(useBtn).toHaveCount(0);
+  const selectedRegion = tab1.getByRole("region", { name: "Selected form" });
+  await expect(selectedRegion).toContainText(
+    "Root inventory: local package of snapshot",
+  );
+  await tab1.waitForTimeout(400);
+
+  const afterButton = {
+    draft: await readGismuChoice(tab1),
+    pageManual: await tab1
+      .getByLabel("Type a form yourself", { exact: true })
+      .inputValue(),
+    pageSelected: await selectedRegion.locator("#sel-h").textContent(),
+  };
+
+  // Re-establish cleared manual form + chosen cukta only if the button path overwrote it,
+  // so the reload check is tested from the same saved state on 7285473e too.
+  if (
+    afterButton.pageManual !== "" ||
+    afterButton.pageSelected !== "cukta"
+  ) {
+    await clearAndChooseGenerated();
+  }
+
+  // 2. Plain page reload
+  await tab1.reload();
+  await expect(
+    tab1.getByRole("heading", { name: "Make a gismu", level: 1 }),
+  ).toBeVisible();
+  await expect(selectedRegion.locator("#sel-h")).toBeVisible();
+  await tab1.waitForTimeout(400);
+
+  const afterReload = {
+    draft: await readGismuChoice(tab1),
+    pageManual: await tab1
+      .getByLabel("Type a form yourself", { exact: true })
+      .inputValue(),
+    pageSelected: await selectedRegion.locator("#sel-h").textContent(),
+  };
+
+  const expectedState = {
+    draft: { spelling: "cukte", manual: "", selected: "cukta" },
+    pageManual: "",
+    pageSelected: "cukta",
+  };
+  expect({ afterButton, afterReload }).toEqual({
+    afterButton: expectedState,
+    afterReload: expectedState,
+  });
+});
