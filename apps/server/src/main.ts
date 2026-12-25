@@ -43,6 +43,7 @@ import {
 } from "../../../packages/importer/src/load-config.ts";
 import {
   canonicalPeerAddress,
+  isAbortError,
   nodeClientNetwork,
   nodeAssistanceIdentityAvailable,
   isEmbeddingRoute,
@@ -465,9 +466,9 @@ const server = createServer((incoming, outgoing) => {
               if (abandoned) return;
               if (value.done) controller.close();
               else controller.enqueue(value.value);
-            } catch (error) {
-              abortRequest();
-              throw error;
+            } catch {
+              cancellation.abort();
+              throw cancellation.signal.reason;
             }
           },
           cancel() {
@@ -488,7 +489,7 @@ const server = createServer((incoming, outgoing) => {
         if (abandoned) incoming.destroy();
       });
     } catch (error) {
-      if (cancellation.signal.aborted) {
+      if (isAbortError(cancellation.signal, error)) {
         outgoing.end();
         return;
       }

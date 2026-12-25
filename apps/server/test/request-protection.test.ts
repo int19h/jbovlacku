@@ -112,39 +112,51 @@ function sendRawTcp(port: number, rawRequest: string): Promise<string> {
 }
 
 async function startMockProvider() {
-  const server = createHttpServer((_req, res) => {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(
-      JSON.stringify({
-        model: "mock-model",
-        choices: [
-          {
-            finish_reason: "tool_calls",
-            message: {
-              role: "assistant",
-              content: "ok",
-              tool_calls: [
-                {
-                  id: "call-1",
-                  type: "function",
-                  function: {
-                    name: "submit_answer",
-                    arguments: JSON.stringify({
-                      word_type: "cmavo",
-                      alternative: null,
-                      alternative_reason: null,
-                      existing: null,
-                      reason: "Grammar particle.",
-                    }),
+  const server = createHttpServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const text = Buffer.concat(chunks).toString("utf8");
+      if (text.includes("hold-ai-provider")) {
+        const timer = setTimeout(() => {
+          if (!res.writableEnded) res.end();
+        }, 30000);
+        req.once("close", () => clearTimeout(timer));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          model: "mock-model",
+          choices: [
+            {
+              finish_reason: "tool_calls",
+              message: {
+                role: "assistant",
+                content: "ok",
+                tool_calls: [
+                  {
+                    id: "call-1",
+                    type: "function",
+                    function: {
+                      name: "submit_answer",
+                      arguments: JSON.stringify({
+                        word_type: "cmavo",
+                        alternative: null,
+                        alternative_reason: null,
+                        existing: null,
+                        reason: "Grammar particle.",
+                      }),
+                    },
                   },
-                },
-              ],
+                ],
+              },
             },
-          },
-        ],
-        usage: { prompt_tokens: 10, completion_tokens: 10, cost: 0.0001 },
-      }),
-    );
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 10, cost: 0.0001 },
+        }),
+      );
+    });
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const port = (server.address() as { port: number }).port;
@@ -180,7 +192,7 @@ async function createAssetsFixture(baseDir: string): Promise<string> {
 
 async function spawnServer(
   extraEnv: Record<string, string | undefined> = {},
-  options: { withAi?: boolean } = {},
+  options: { withAi?: boolean; entryPath?: string } = {},
 ): Promise<RunningServer> {
   const directory = await mkdtemp(join(testRoot, "srv-"));
   const assetsDir = await createAssetsFixture(directory);
@@ -223,7 +235,11 @@ async function spawnServer(
 
   const child: ChildProcess = spawn(
     process.execPath,
-    ["--import", "tsx", join(root, "apps/server/src/main.ts")],
+    [
+      "--import",
+      "tsx",
+      options.entryPath ?? join(root, "apps/server/src/main.ts"),
+    ],
     { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] },
   );
   let out = "";
@@ -235,31 +251,38 @@ async function spawnServer(
     err += String(chunk);
   });
 
-  const port = await new Promise<number>((resolvePort, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error(`Server startup timed out: ${out}\n${err}`)),
-      30000,
-    );
-    const check = () => {
-      for (const line of out.split("\n")) {
-        if (!line.trim()) continue;
-        try {
-          const parsed = JSON.parse(line);
-          if (parsed.event === "listening" && parsed.address?.port) {
-            clearTimeout(timer);
-            resolvePort(Number(parsed.address.port));
-            return;
-          }
-        } catch {}
-      }
-    };
-    child.stdout!.on("data", check);
-    child.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Server exited early (${code}): ${err || out}`));
+  let port: number;
+  try {
+    port = await new Promise<number>((resolvePort, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`Server startup timed out: ${out}\n${err}`)),
+        30000,
+      );
+      const check = () => {
+        for (const line of out.split("\n")) {
+          if (!line.trim()) continue;
+          try {
+            const parsed = JSON.parse(line);
+            if (parsed.event === "listening" && parsed.address?.port) {
+              clearTimeout(timer);
+              resolvePort(Number(parsed.address.port));
+              return;
+            }
+          } catch {}
+        }
+      };
+      child.stdout!.on("data", check);
+      child.once("exit", (code) => {
+        clearTimeout(timer);
+        reject(new Error(`Server exited early (${code}): ${err || out}`));
+      });
+      check();
     });
-    check();
-  });
+  } catch (error) {
+    await provider?.close();
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
 
   // Ensure ready before probing routes.
   const deadline = Date.now() + 15000;
@@ -293,6 +316,19 @@ async function spawnServer(
     },
     stop,
   };
+}
+
+function errorStderrLines(srv: RunningServer): string[] {
+  return srv
+    .stderr()
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        Boolean(line) &&
+        !line.includes("ExperimentalWarning: Transform Types") &&
+        !line.includes("Use `node --trace-warnings"),
+    );
 }
 
 const assistPayload = JSON.stringify({
@@ -469,7 +505,7 @@ test("3.8.4 malformed Host and bad percent-encoding get 400 with empty error out
       });
       assert.equal(badApi.status, 400, `Expected 400 over HTTP on ${path}`);
     }
-    assert.equal(srv.stderr(), "");
+    assert.deepEqual(errorStderrLines(srv), []);
   } finally {
     await srv.stop();
   }
@@ -1151,7 +1187,7 @@ test("3.7 extra client-error boundary checks: invalid batch UTF-8, TRACE method,
       `GET //evil.example/api/v1/capabilities HTTP/1.1\r\nHost: 127.0.0.1:${srv.port}\r\nConnection: close\r\n\r\n`,
     );
     assert.match(doubleSlashRaw.split("\r\n")[0], /^HTTP\/1\.1 400\b/);
-    assert.equal(srv.stderr(), "");
+    assert.deepEqual(errorStderrLines(srv), []);
   } finally {
     await srv.stop();
   }
@@ -1299,7 +1335,7 @@ test("R3-F3 aborted uploads and disconnected clients never call reportError whil
     );
     await sendAbortedUpload(srv.port, "/api/v1/prototype/batch", 1000, '{"env');
     await new Promise((done) => setTimeout(done, 120));
-    assert.equal(srv.stderr(), "");
+    assert.deepEqual(errorStderrLines(srv), []);
   } finally {
     await srv.stop();
   }
@@ -1449,5 +1485,299 @@ test("R3-Removal1 container host names with underscores work in JVC_ALLOWED_HOST
     assert.equal(writeRes.status, 201);
   } finally {
     await allowedSrv.stop();
+  }
+});
+
+test("disconnect after upload or during read still reports server failures once while cancellations stay quiet", async () => {
+  const hookDir = await mkdtemp(join(testRoot, "disconnect-hook-"));
+  const hookStatePath = join(hookDir, "state.json");
+  const entryPath = join(hookDir, "entry.mts");
+  try {
+    await writeFile(hookStatePath, JSON.stringify({ mode: "normal" }));
+    await writeFile(
+      entryPath,
+      [
+        `import { readFileSync, writeFileSync } from "node:fs";`,
+        `import { setTimeout as delay } from "node:timers/promises";`,
+        `import { pathToFileURL } from "node:url";`,
+        `import { Worker } from "node:worker_threads";`,
+        `const storageMod = await import(pathToFileURL(${JSON.stringify(join(root, "apps/server/src/storage.ts"))}).href);`,
+        `const FileObjectStore = storageMod.FileObjectStore;`,
+        `const statePath = process.env.JVC_TEST_HOOK_FILE!;`,
+        `const currentMode = () => JSON.parse(readFileSync(statePath, "utf8")).mode as string;`,
+        `const resetMode = () => writeFileSync(statePath, JSON.stringify({ mode: "normal" }));`,
+        `const origPut = FileObjectStore.prototype.put;`,
+        `FileObjectStore.prototype.put = async function (hash: string, bytes: Uint8Array) {`,
+        `  const mode = currentMode();`,
+        `  if (mode === "fail-event-put" || mode === "fail-batch-put") {`,
+        `    resetMode();`,
+        `    console.log(JSON.stringify({ event: "hook_started", mode, hash }));`,
+        `    await delay(120);`,
+        `    console.log(JSON.stringify({ event: "hook_threw", mode }));`,
+        `    throw Object.assign(new Error("simulated " + mode + " EIO"), { code: "EIO" });`,
+        `  }`,
+        `  return origPut.call(this, hash, bytes);`,
+        `};`,
+        `const origGet = FileObjectStore.prototype.get;`,
+        `FileObjectStore.prototype.get = async function (hash: string) {`,
+        `  const mode = currentMode();`,
+        `  if (mode === "fail-read-get") {`,
+        `    resetMode();`,
+        `    console.log(JSON.stringify({ event: "hook_started", mode, hash }));`,
+        `    await delay(120);`,
+        `    console.log(JSON.stringify({ event: "hook_threw", mode }));`,
+        `    throw Object.assign(new Error("simulated " + mode + " EIO"), { code: "EIO" });`,
+        `  }`,
+        `  return origGet.call(this, hash);`,
+        `};`,
+        `const origPostMessage = Worker.prototype.postMessage;`,
+        `Worker.prototype.postMessage = function (value: any, ...rest: any[]) {`,
+        `  if (value && typeof value === "object" && value.query === "/^holdpattern/") {`,
+        `    console.log(JSON.stringify({ event: "hook_started", mode: "hold-pattern" }));`,
+        `    return;`,
+        `  }`,
+        `  return (origPostMessage as any).call(this, value, ...rest);`,
+        `};`,
+        `await import(pathToFileURL(${JSON.stringify(join(root, "apps/server/src/main.ts"))}).href);`,
+      ].join("\n"),
+    );
+
+    const srv = await spawnServer(
+      {
+        JVC_PROTOTYPE_BATCH: "enabled",
+        JVC_TEST_HOOK_FILE: hookStatePath,
+      },
+      { withAi: true, entryPath },
+    );
+
+    const waitForStdoutEvent = async (
+      eventName: string,
+      mode: string,
+      fromLength: number,
+    ) => {
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline) {
+        const slice = srv.stdout().slice(fromLength);
+        for (const line of slice.split("\n")) {
+          if (!line.trim()) continue;
+          try {
+            const parsed = JSON.parse(line);
+            if (parsed.event === eventName && parsed.mode === mode) return;
+          } catch {}
+        }
+        await new Promise((done) => setTimeout(done, 15));
+      }
+      throw new Error(`Timed out waiting for ${eventName} (${mode})`);
+    };
+
+    const sendCompleteRequestAndDisconnectOnHook = async (
+      rawRequest: Buffer,
+      mode: string,
+    ) => {
+      const startOffset = srv.stdout().length;
+      await writeFile(hookStatePath, JSON.stringify({ mode }));
+      const socket = createConnection({ host: "127.0.0.1", port: srv.port });
+      socket.on("error", () => {});
+      await once(socket, "connect");
+      socket.write(rawRequest);
+      await waitForStdoutEvent("hook_started", mode, startOffset);
+      socket.destroy();
+      await waitForStdoutEvent("hook_threw", mode, startOffset);
+      await new Promise((done) => setTimeout(done, 120));
+    };
+
+    const parseStderrLines = () =>
+      errorStderrLines(srv).map((line) => JSON.parse(line));
+
+    try {
+      const host = `127.0.0.1:${srv.port}`;
+
+      // Admit one normal event and one view first for the read and pattern-search cases.
+      const seededEvent = signedMerge();
+      const seedRes = await sendHttp(srv.port, {
+        method: "POST",
+        path: "/api/v1/events",
+        headers: {
+          host,
+          origin: `http://${host}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(seededEvent),
+      });
+      assert.equal(seedRes.status, 201);
+
+      const view = createEvent(
+        new Uint8Array(32).fill(59),
+        [],
+        "f".repeat(32),
+        { kind: "view.publish", parents: [] },
+        {
+          name: "R4 pattern view",
+          description: [],
+          roots: [],
+          rafsi_threshold: { numerator: 1, denominator: 1 },
+          H: { numerator: 3, denominator: 1 },
+          alpha: { numerator: 1, denominator: 2 },
+          excluded: [],
+          calculation: "simple-routes-bounds-v1",
+          work: 1000,
+          import_sets: [],
+          account_witnesses: [],
+          account_authority: false,
+          notes: [],
+        },
+      );
+      const viewRes = await sendHttp(srv.port, {
+        method: "POST",
+        path: "/api/v1/events",
+        headers: {
+          host,
+          origin: `http://${host}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(view),
+      });
+      assert.equal(viewRes.status, 201);
+      for (let i = 0; i < 60; i++) {
+        const m = await sendHttp(srv.port, {
+          path: "/api/v1/manifest",
+          headers: { host },
+        });
+        const parsed = JSON.parse(m.body) as {
+          accepted_cursor: string;
+          materialized_cursor: string;
+        };
+        if (parsed.accepted_cursor === parsed.materialized_cursor) break;
+        await new Promise((done) => setTimeout(done, 25));
+      }
+
+      // 1. Complete event upload -> client disconnect -> failed write -> 1 report.
+      srv.clearStderr();
+      const eventBody = Buffer.from(JSON.stringify(signedMerge()), "utf8");
+      await sendCompleteRequestAndDisconnectOnHook(
+        Buffer.concat([
+          Buffer.from(
+            `POST /api/v1/events HTTP/1.1\r\nHost: ${host}\r\nOrigin: http://${host}\r\nContent-Type: application/json\r\nContent-Length: ${eventBody.length}\r\n\r\n`,
+            "utf8",
+          ),
+          eventBody,
+        ]),
+        "fail-event-put",
+      );
+      const eventReports = parseStderrLines();
+
+      // 2. Complete batch upload -> client disconnect -> failed write -> 1 report.
+      srv.clearStderr();
+      const batchBody = Buffer.from(
+        JSON.stringify(signedMerge()) + "\n",
+        "utf8",
+      );
+      await sendCompleteRequestAndDisconnectOnHook(
+        Buffer.concat([
+          Buffer.from(
+            `POST /api/v1/prototype/batch HTTP/1.1\r\nHost: ${host}\r\nOrigin: http://${host}\r\nContent-Type: application/x-ndjson\r\nContent-Length: ${batchBody.length}\r\n\r\n`,
+            "utf8",
+          ),
+          batchBody,
+        ]),
+        "fail-batch-put",
+      );
+      const batchReports = parseStderrLines();
+
+      // 3. Read request -> client disconnect -> failed read -> 1 report.
+      srv.clearStderr();
+      await sendCompleteRequestAndDisconnectOnHook(
+        Buffer.from(
+          `GET /api/v1/events/${encodeURIComponent(seededEvent.envelope.id)} HTTP/1.1\r\nHost: ${host}\r\n\r\n`,
+          "utf8",
+        ),
+        "fail-read-get",
+      );
+      const readReports = parseStderrLines();
+
+      assert.deepEqual(
+        {
+          event: eventReports.length,
+          batch: batchReports.length,
+          read: readReports.length,
+        },
+        { event: 1, batch: 1, read: 1 },
+      );
+      assert.equal(eventReports[0].event, "service_failure");
+      assert.match(eventReports[0].error, /fail-event-put EIO/);
+      assert.equal(batchReports[0].event, "service_failure");
+      assert.match(batchReports[0].error, /fail-batch-put EIO/);
+      assert.equal(readReports[0].event, "service_failure");
+      assert.match(readReports[0].error, /fail-read-get EIO/);
+
+      // 4. Quiet cases: broken upload, canceled pattern search, canceled AI request.
+      srv.clearStderr();
+      await sendAbortedUpload(srv.port, "/api/v1/events", 1000, '{"env');
+      await sendAbortedUpload(srv.port, "/api/v1/assist", 1000, '{"ope');
+
+      // Canceled pattern search through the real HTTP listener.
+      const patternOffset = srv.stdout().length;
+      const patternSocket = createConnection({
+        host: "127.0.0.1",
+        port: srv.port,
+      });
+      patternSocket.on("error", () => {});
+      await once(patternSocket, "connect");
+      patternSocket.write(
+        `GET /api/v1/search?q=${encodeURIComponent("/^holdpattern/")}&language=en&view=${encodeURIComponent(view.envelope.id)} HTTP/1.1\r\nHost: ${host}\r\n\r\n`,
+      );
+      await waitForStdoutEvent("hook_started", "hold-pattern", patternOffset);
+      patternSocket.destroy();
+      await new Promise((done) => setTimeout(done, 150));
+
+      // Canceled AI request (running job canceled via DELETE /api/v1/jobs/:id).
+      const sessionRes = await sendHttp(srv.port, {
+        path: "/api/v1/session",
+        headers: { host, origin: `http://${host}` },
+      });
+      assert.equal(sessionRes.status, 200);
+      const rawCookie = sessionRes.headers["set-cookie"];
+      const cookie = (
+        Array.isArray(rawCookie) ? rawCookie[0] : rawCookie
+      )!.split(";")[0];
+      const csrf = (JSON.parse(sessionRes.body) as { csrf: string }).csrf;
+      const holdPayload = JSON.stringify({
+        ...JSON.parse(assistPayload),
+        meaning: "hold-ai-provider",
+      });
+      const startJobRes = await sendHttp(srv.port, {
+        method: "POST",
+        path: "/api/v1/assist",
+        headers: {
+          host,
+          origin: `http://${host}`,
+          cookie,
+          "x-csrf-token": csrf,
+          "content-type": "application/json",
+        },
+        body: holdPayload,
+      });
+      assert.equal(startJobRes.status, 202);
+      const jobId = (JSON.parse(startJobRes.body) as { job: string }).job;
+      await new Promise((done) => setTimeout(done, 100));
+      const cancelJobRes = await sendHttp(srv.port, {
+        method: "DELETE",
+        path: `/api/v1/jobs/${encodeURIComponent(jobId)}`,
+        headers: {
+          host,
+          origin: `http://${host}`,
+          cookie,
+          "x-csrf-token": csrf,
+        },
+      });
+      assert.equal(cancelJobRes.status, 200);
+      await new Promise((done) => setTimeout(done, 150));
+
+      assert.deepEqual(errorStderrLines(srv), []);
+    } finally {
+      await srv.stop();
+    }
+  } finally {
+    await rm(hookDir, { recursive: true, force: true });
   }
 });

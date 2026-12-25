@@ -1,3 +1,4 @@
+import { isAbortError } from "./inference.ts";
 import { BackgroundSemanticIndexer } from "./semantic/background.ts";
 import { languageTag } from "./language.ts";
 import { prepareAdmissionRecords } from "./admission-records.ts";
@@ -2084,24 +2085,42 @@ export class DictionaryService {
     if (!reader)
       throw new ApiError(400, "transport", "Request body is missing.");
     const abort = () => {
-      void reader.cancel(signal?.reason).catch(() => {});
+      void reader
+        .cancel(signal?.aborted ? signal.reason : request.signal.reason)
+        .catch(() => {});
     };
+    request.signal.addEventListener("abort", abort, { once: true });
     signal?.addEventListener("abort", abort, { once: true });
     const chunks: Uint8Array[] = [];
     let length = 0;
     try {
-      if (signal?.aborted) abort();
-      signal?.throwIfAborted();
+      if (signal?.aborted) {
+        abort();
+        throw signal.reason;
+      }
+      if (request.signal.aborted) {
+        abort();
+        throw request.signal.reason;
+      }
       for (;;) {
-        const { done, value } = await reader.read();
-        signal?.throwIfAborted();
+        let done: boolean;
+        let value: Uint8Array | undefined;
+        try {
+          ({ done, value } = await reader.read());
+        } catch (error) {
+          if (signal?.aborted) throw signal.reason;
+          if (request.signal.aborted) throw request.signal.reason;
+          throw error;
+        }
+        if (signal?.aborted) throw signal.reason;
+        if (request.signal.aborted) throw request.signal.reason;
         if (done) break;
-        length += value.length;
+        length += value!.length;
         if (length > max) {
           void reader.cancel().catch(() => {});
           throw new ApiError(413, "size", "Request exceeds the byte limit.");
         }
-        chunks.push(value);
+        chunks.push(value!);
       }
       const result = new Uint8Array(length);
       let offset = 0;
@@ -2111,6 +2130,7 @@ export class DictionaryService {
       }
       return result;
     } finally {
+      request.signal.removeEventListener("abort", abort);
       signal?.removeEventListener("abort", abort);
       reader.releaseLock();
     }
@@ -2147,7 +2167,7 @@ export class DictionaryService {
             ? { "Retry-After": "1" }
             : {},
         );
-      else if (request.signal.aborted)
+      else if (isAbortError(request.signal, error))
         response = json(
           {
             code: "request_canceled",
@@ -2270,7 +2290,8 @@ export class DictionaryService {
           ),
         );
       } catch (error) {
-        if (error instanceof ApiError || request.signal.aborted) throw error;
+        if (error instanceof ApiError || isAbortError(request.signal, error))
+          throw error;
         throw new ApiError(
           400,
           "transport",
@@ -2387,7 +2408,8 @@ export class DictionaryService {
           ),
         );
       } catch (error) {
-        if (error instanceof ApiError || request.signal.aborted) throw error;
+        if (error instanceof ApiError || isAbortError(request.signal, error))
+          throw error;
         throw new ApiError(
           400,
           "transport",

@@ -952,6 +952,11 @@ const costSum = (old: number | null, value: number | null) =>
   old === null || value === null || !Number.isFinite(old + value)
     ? null
     : old + value;
+export function isAbortError(signal: AbortSignal, error: unknown): boolean {
+  return (
+    signal.aborted && signal.reason !== undefined && error === signal.reason
+  );
+}
 export function abortable<T>(
   promise: Promise<T>,
   signal: AbortSignal,

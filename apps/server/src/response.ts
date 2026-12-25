@@ -17,23 +17,19 @@ export async function sendResponseBody(
       const { done, value } = await reader.read();
       if (done || closed) break;
       if (!outgoing.write(value))
-        await new Promise<void>((resolve, reject) => {
+        await new Promise<void>((resolve) => {
           const cleanup = () => {
             outgoing.off("drain", drained);
             outgoing.off("close", drained);
-            outgoing.off("error", failed);
+            outgoing.off("error", drained);
           };
           const drained = () => {
             cleanup();
             resolve();
           };
-          const failed = (error: Error) => {
-            cleanup();
-            reject(error);
-          };
           outgoing.once("drain", drained);
           outgoing.once("close", drained);
-          outgoing.once("error", failed);
+          outgoing.once("error", drained);
           if (outgoing.destroyed) drained();
         });
     }
