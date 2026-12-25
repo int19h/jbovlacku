@@ -654,3 +654,237 @@ test("P12 [F]: 313-word, 20,032-claim package builds lujvo candidates without st
   await expect(result).not.toContainText("The builder stopped:");
   await expect(result.locator(".builder-form")).toBeVisible({ timeout: 3000 });
 });
+
+test("P15: /new/gismu?evidence=1 keeps live evidence mode and drops a consumed resume parameter when packages change in another tab", async ({
+  context,
+  page: tab1,
+}) => {
+  let dialogs = 0;
+  tab1.on("dialog", (d) => {
+    dialogs += 1;
+    void d.accept();
+  });
+  await tab1.goto("/");
+  const savedKey = await tab1.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { newDraft } = await import(String("/src/model/draft.ts"));
+    const store = new LocalStore();
+    const evidenceDraft = newDraft({
+      meaning: "almost book",
+      spelling: "CUKTE",
+      typedSpelling: true,
+      kind: "gismu",
+      step: 3,
+      gismu: {
+        preset: null,
+        rows: [
+          {
+            id: "r1",
+            language: "en",
+            name: "English",
+            weight: { numerator: "1", denominator: "1" },
+            word: "book",
+            input: "cukte",
+            sense: "",
+            note: "",
+          },
+        ],
+        candidates: "source-letters",
+        window: 32,
+        manual: "cukte",
+        selected: "cukte",
+        acknowledged: [],
+        reason: "",
+      },
+    });
+    const first = await store.switchDraft(null, evidenceDraft);
+    const second = await store.switchDraft(
+      first.revision,
+      newDraft({ meaning: "other draft", step: 1 }),
+    );
+    return second.savedDrafts![0].key;
+  });
+
+  await tab1.goto(
+    `/new/gismu?evidence=1&resume=${encodeURIComponent(savedKey)}`,
+  );
+  const selected = tab1.getByRole("region", { name: "Selected form" });
+  await expect(selected).toContainText("No usable local package is available.");
+  // loadDraft consumed resume and removed it from the live URL, leaving ?evidence=1.
+  await expect(tab1).toHaveURL(/\/new\/gismu\?evidence=1$/);
+  await tab1.evaluate(() => {
+    const urls: string[] = [];
+    (globalThis as any).__reopenReplaceUrls = urls;
+    const origReplace = history.replaceState;
+    history.replaceState = function (
+      data: any,
+      unused: string,
+      url?: string | URL | null,
+    ) {
+      if (url != null) urls.push(String(url));
+      return origReplace.call(this, data, unused, url);
+    };
+  });
+
+  const tab2 = await context.newPage();
+  await downloadEnglishPackage(tab2);
+  await tab2.close();
+
+  await expect(selected).toContainText(
+    "Root inventory: local package of snapshot",
+  );
+  // After reopen, live mode ?evidence=1 stays and consumed resume is never re-injected from stale route.params.
+  await expect(tab1).toHaveURL(/\/new\/gismu\?evidence=1$/);
+  const reopenUrls = await tab1.evaluate(
+    () => (globalThis as any).__reopenReplaceUrls as string[],
+  );
+  expect(reopenUrls.every((u) => !u.includes("resume="))).toBe(true);
+  expect(reopenUrls.some((u) => u.endsWith("/new/gismu?evidence=1"))).toBe(
+    true,
+  );
+
+  // Verify evidenceOnly mode is active: acknowledging the conflict and clicking Use cukte
+  // asks zero replacement dialogs and preserves typed spelling "CUKTE" with typedSpelling true.
+  for (const box of await selected.getByRole("checkbox").all()) {
+    await box.check();
+  }
+  await tab1.getByRole("button", { name: "Use cukte", exact: true }).click();
+  await expect(tab1).toHaveURL(/\/new\/places$/);
+  expect(dialogs).toBe(0);
+
+  const stored = await tab1.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const draft: any = await new LocalStore().get("drafts", "current");
+    return { spelling: draft.spelling, typedSpelling: draft.typedSpelling };
+  });
+  expect(stored).toEqual({ spelling: "CUKTE", typedSpelling: true });
+});
+
+test("P16: a conflicted ?resume=saved:<uuid> step keeps the current draft with its last edit and retains the saved draft after a package change", async ({
+  context,
+  page: tab1,
+}) => {
+  await tab1.goto("/");
+  const savedKey = await tab1.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { newDraft } = await import(String("/src/model/draft.ts"));
+    const store = new LocalStore();
+    const parked = newDraft({
+      meaning: "parked draft",
+      spelling: "parked",
+      kind: "lujvo",
+      step: 3,
+      lujvo: {
+        profile: "cll",
+        components: [
+          {
+            id: "p1",
+            spelling: "dunda",
+            kind: "gismu",
+            definition: null,
+            gloss: "",
+            claims: [],
+            locked: null,
+          },
+        ],
+        selected: null,
+        acknowledged: [],
+        typed: null,
+        joins: [],
+      },
+    });
+    const first = await store.switchDraft(null, parked);
+    const active = newDraft({
+      meaning: "active draft",
+      kind: "lujvo",
+      step: 3,
+      lujvo: {
+        profile: "cll",
+        components: [
+          {
+            id: "a1",
+            spelling: "sance",
+            kind: "gismu",
+            definition: null,
+            gloss: "",
+            claims: [],
+            locked: null,
+          },
+        ],
+        selected: null,
+        acknowledged: [],
+        typed: null,
+        joins: [],
+      },
+    });
+    const second = await store.switchDraft(first.revision, active);
+    return second.savedDrafts![0].key;
+  });
+
+  // Simulate a concurrent tab updating "current" right after loadDraft reads it and before switchDraft runs.
+  await tab1.addInitScript(() => {
+    const origGet = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function (key: any) {
+      const req = origGet.call(this, key);
+      if (
+        !(globalThis as any).__bumpedCurrentOnce &&
+        this.name === "drafts" &&
+        key === "current" &&
+        this.transaction?.mode === "readonly" &&
+        location.search.includes("resume=")
+      ) {
+        (globalThis as any).__bumpedCurrentOnce = true;
+        req.addEventListener("success", () => {
+          if (!req.result) return;
+          const db = req.transaction!.db;
+          const tx = db.transaction("drafts", "readwrite");
+          tx.objectStore("drafts").put(
+            { ...req.result, revision: crypto.randomUUID() },
+            "current",
+          );
+        });
+      }
+      return req;
+    };
+  });
+
+  await tab1.goto(`/new/lujvo?resume=${encodeURIComponent(savedKey)}`);
+  const components = tab1.getByRole("list", { name: "Components" });
+  await expect(components.locator("li.part")).toHaveCount(1);
+  await expect(components.locator("li.part").first()).toContainText("sance");
+  // Conflicted resume stays in location.search while the saved row stays untouched.
+  expect(tab1.url()).toContain("resume=");
+
+  // Author makes an edit to the active draft before another tab changes packages.
+  const addInput = tab1.getByLabel("Add a part", { exact: true });
+  await addInput.fill("broda");
+  await addInput.press("Enter");
+  await expect(components.locator("li.part")).toHaveCount(2);
+
+  const tab2 = await context.newPage();
+  await downloadEnglishPackage(tab2);
+  await tab2.close();
+
+  // Wait for reopen with the new package (missing-package note disappears / word search works).
+  await expect(tab1).toHaveURL(/\/new\/lujvo$/);
+  await expect(components.locator("li.part")).toHaveCount(2);
+  await expect(components.locator("li.part").nth(0)).toContainText("sance");
+  await expect(components.locator("li.part").nth(1)).toContainText("broda");
+
+  const after = await tab1.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const store = new LocalStore();
+    const current: any = await store.get("drafts", "current");
+    const saved = await store.savedDrafts();
+    return {
+      meaning: current.meaning,
+      parts: current.lujvo.components.map((c: any) => c.spelling),
+      savedKeys: saved.map((s: any) => s.key),
+    };
+  });
+  expect(after).toEqual({
+    meaning: "active draft",
+    parts: ["sance", "broda"],
+    savedKeys: [savedKey],
+  });
+});

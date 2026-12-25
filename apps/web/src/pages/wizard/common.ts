@@ -586,7 +586,9 @@ export function reopenOnPackageChange(
     if (!context.live()) return;
     stop();
     saver.detach();
-    navigate(`${route.path}${route.params.size ? `?${route.params}` : ""}`, {
+    const params = new URLSearchParams(location.search);
+    params.delete("resume");
+    navigate(`${route.path}${params.size ? `?${params}` : ""}`, {
       replace: true,
     });
     app.announce(
