@@ -546,7 +546,7 @@ test("a bad loaded-view file and a pin for another server are refused", async ()
   // Two servers on one data directory: the second start is refused.
   const s = await startServer(join(root, "data"), 8795);
   try {
-    await assert.rejects(() => startServer(join(root, "data"), 8796), /locked/);
+    await assert.rejects(() => startServer(join(root, "data"), 8796), /in use/);
     // A pin taken on one server refuses a fresh identity on another.
     // The pin is taken after a first event, so its snapshot differs
     // from a fresh empty server.

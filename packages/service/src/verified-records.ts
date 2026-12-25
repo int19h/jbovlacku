@@ -193,6 +193,7 @@ export async function* streamVerifiedRecords(
   ids: Iterable<string>,
 ) {
   const pending: StoredVerifiedRecord[] = [];
+  let yielded = 0;
   try {
     for await (const item of orderedPrefetch(ids, (id) =>
       readVerifiedRecord(coordinator, objects, id, events[id], pending),
@@ -200,6 +201,8 @@ export async function* streamVerifiedRecords(
       while (pending.length >= 256)
         await retainVerifiedRecords(coordinator, pending.splice(0, 256));
       yield item;
+      if (++yielded % 128 === 0)
+        await new Promise<void>((resolve) => setImmediate(resolve));
     }
   } finally {
     while (pending.length)
