@@ -16,6 +16,7 @@ import {
 import { DictionaryService } from "../src/service.ts";
 import { emptyState } from "../src/storage.ts";
 import { MemoryCoordinator } from "./fixtures/memory-coordinator.ts";
+import { rejectOnAbort } from "./fixtures/abort-fetch.ts";
 import {
   parseAssistRequest,
   runAssistance,
@@ -2257,10 +2258,9 @@ test("cancellation aborts upstream and prevents additional turns, concurrent wor
       concurrency: 1,
       fetch: ((_url, init) => {
         calls++;
-        init?.signal?.addEventListener("abort", () => {
+        return rejectOnAbort(init?.signal, () => {
           aborted = true;
         });
-        return new Promise(() => {});
       }) as typeof fetch,
     }),
   });

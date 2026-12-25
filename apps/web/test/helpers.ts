@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 export const corePath = `/@fs${resolve("packages/core/src/browser.ts")}`;
+export const abortFetchPath = `/@fs${resolve("packages/service/test/fixtures/abort-fetch.ts")}`;
 export interface Fixture {
   origin: string;
   /** The server's selected view: the two-root view under the bounds profile. */
