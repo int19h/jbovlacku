@@ -3,9 +3,11 @@ import {
   acceptFirstSignature,
   corePath,
   createIdentity,
+  createSuccessor,
   fixture,
   openWord,
   PASSPHRASE,
+  failLifecycleListener,
 } from "./helpers.ts";
 
 async function outboxItems(page: Page) {
@@ -22,32 +24,6 @@ async function endorseFirst(page: Page, word = "cukta") {
     .getByRole("button", { name: "Endorse" });
   await endorse.click();
 }
-/** Creates the successor key on the handover page and passes its backup test. */
-async function createSuccessor(page: Page) {
-  await page.getByLabel("New passphrase for the new key").fill(PASSPHRASE);
-  await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
-  const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Create the new key" }).click();
-  await page
-    .getByRole("button", { name: "Download the new key's backup" })
-    .click();
-  const download = await downloadPromise;
-  const path = await download.path();
-  const fingerprint = (
-    await page
-      .getByRole("region", { name: "New key" })
-      .locator(".fingerprint")
-      .innerText()
-  ).replace(/\s+/g, "");
-  await page.getByLabel("Backup file").setInputFiles(path!);
-  await page.getByLabel("Its passphrase").fill(PASSPHRASE);
-  await page.getByRole("button", { name: "Test the backup" }).click();
-  await expect(page.locator("main").getByRole("status").last()).toContainText(
-    "recovers the new key",
-  );
-  return "ed25519:" + fingerprint.replace(/^ed25519/, "");
-}
-
 // Mirror routes fetch from the page. A route handler that is still running
 // when the test ends must not fail the test after the browser closes.
 test.afterEach(async ({ page }) => {
@@ -87,13 +63,18 @@ test("a planned handover persists both events and the new key before upload, sur
   await expect(sign).toBeDisabled();
   for (const box of await page.getByRole("checkbox").all()) await box.check();
   await expect(sign).toBeEnabled();
+  await failLifecycleListener(page, "identity");
   await sign.click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-failed-subscriber",
+    "identity",
+  );
   await expect(page.locator("#app > [role=status]")).toContainText(
     "Old key retired",
   );
   await expect(
     page.getByRole("region", { name: "Handover status" }),
-  ).toContainText("Old key retired, acceptance waiting.");
+  ).toContainText("Old key retired, acceptance unconfirmed.");
   // Both events and the new key were saved together.
   const items = await outboxItems(page);
   const transfer = items.find((i: any) => i.label.action === "key handover");
@@ -218,7 +199,12 @@ test("a compromise notice previews retained and excluded records, needs approval
     .getByRole("checkbox", { name: /cannot prove which holder/ })
     .check();
   await expect(sign).toBeEnabled();
+  await failLifecycleListener(page, "history");
   await sign.click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-failed-subscriber",
+    "history",
+  );
   await expect(page.locator("#app > [role=status]")).toContainText(
     "compromise notice is saved",
   );
@@ -976,4 +962,50 @@ test("a compromise notice refuses a 65th safe record before any unlock, and save
   await boxes.nth(0).uncheck();
   await expect(boxes.nth(64)).toBeEnabled();
   await expect(page.locator("main")).toContainText("63 of 64 records named.");
+});
+
+test("one planned handover gives each failed record one turn", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await endorseFirst(page);
+  await acceptFirstSignature(page);
+  await expect(page.locator("#app > [role=status]")).toHaveText(
+    "Your endorsement is published.",
+  );
+  await page.getByRole("link", { name: /key (unlocked|locked)/ }).click();
+  await page.getByRole("link", { name: "Start" }).click();
+  await createSuccessor(page);
+  const sign = page.getByRole("button", { name: "Sign the handover" });
+  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  const sends: string[] = [];
+  await page.route("**/api/v1/receipts/**", (route) =>
+    route.fulfill({
+      status: 404,
+      json: { message: "Missing." },
+    }),
+  );
+  await page.route("**/api/v1/events", (route) => {
+    sends.push(route.request().postDataJSON().envelope.header.action.kind);
+    return route.fulfill({
+      status: 503,
+      headers: { "Retry-After": "600" },
+      json: { message: "Busy." },
+    });
+  });
+  await sign.click();
+  await expect(page.locator("#app > [role=status]")).toContainText(
+    "Old key retired",
+  );
+  await expect
+    .poll(
+      async () =>
+        (await outboxItems(page)).filter(
+          (row: { peers: { self: { state: string; sendStarted?: number } } }) =>
+            row.peers.self.state === "unknown" &&
+            row.peers.self.sendStarted === undefined,
+        ).length,
+    )
+    .toBe(2);
+  expect(sends).toEqual(["identity.transfer", "identity.accept"]);
 });

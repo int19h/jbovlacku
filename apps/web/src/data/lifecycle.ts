@@ -552,7 +552,7 @@ export interface HandoverRecord {
 /**
  * Persists the transfer, the acceptance, the encrypted successor key, the
  * retired old key, and both identities' heads in one transaction. Nothing is
- * sent before this transaction completes.
+ * sent before this transaction completes. Returns the two saved rows.
  */
 export async function queueHandover(
   store: LocalStore,
@@ -565,7 +565,7 @@ export async function queueHandover(
     /** The previewed frontier. The stored heads must still equal it. */
     expectedHeads: string[];
   },
-): Promise<HandoverRecord> {
+): Promise<OutboxItem[]> {
   const { transfer, accept, successor, old } = options;
   const transferEnvelope = (JSON.parse(transfer.transport) as Transport)
     .envelope;
@@ -676,16 +676,19 @@ export async function queueHandover(
       );
     tx.onerror = () => {};
   });
-  return record;
+  return [transfer, accept];
 }
-/** Saves one recovery acceptance and retires the old key before any send. */
+/**
+ * Saves one recovery acceptance and retires the old key before any send.
+ * Returns the two saved rows.
+ */
 export async function queueRecoveryAcceptance(
   store: LocalStore,
   transfer: Envelope,
   accept: OutboxItem,
   old: KeyBackup,
   successor: KeyBackup,
-): Promise<HandoverRecord> {
+): Promise<OutboxItem[]> {
   verifyEnvelope(utf8(JSON.stringify(transfer)));
   const acceptance = (JSON.parse(accept.transport) as Transport).envelope;
   verifyEnvelope(utf8(JSON.stringify(acceptance)));
@@ -784,14 +787,17 @@ export async function queueRecoveryAcceptance(
       );
     tx.onerror = () => {};
   });
-  return record;
+  return [transferItem, accept];
 }
-/** Persists a compromise notice and marks the key, before any send. */
+/**
+ * Persists a compromise notice and marks the key, before any send. Returns the
+ * saved row.
+ */
 export async function queueCompromise(
   store: LocalStore,
   item: OutboxItem,
   expectedHeads: string[],
-): Promise<void> {
+): Promise<OutboxItem[]> {
   const envelope = (JSON.parse(item.transport) as Transport).envelope;
   if (envelope.header.action.kind !== "identity.compromise")
     throw new Error("The record is not a compromise notice.");
@@ -846,6 +852,7 @@ export async function queueCompromise(
       );
     tx.onerror = () => {};
   });
+  return [item];
 }
 /** A lifecycle write that found a different stored state than its preview. */
 export class LifecycleConflictError extends Error {}

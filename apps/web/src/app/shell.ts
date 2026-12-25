@@ -6,7 +6,7 @@ import { el, link, icon, sr, text, append, button } from "../lib/dom.ts";
 import { navigate, routes, type Route } from "./router.ts";
 import type { Session } from "./session.ts";
 import type { DeliveryEngine } from "../data/delivery.ts";
-import { isNotDelivered } from "../data/delivery.ts";
+import { headerModel } from "../data/delivery-summary.ts";
 import { shortIdentity } from "../lib/format.ts";
 import type { OutboxItem } from "../data/store.ts";
 
@@ -81,6 +81,8 @@ export function buildShell(
   const add = link(null, routes.add, { class: "btn btn-primary" });
   append(add, icon("plus", "", 18), text("Add a word"));
   const marker = link(null, routes.outbox, { class: "id-link undelivered" });
+  const markerCount = el("span", { class: "count" });
+  marker.append(icon("warn", "", 20), markerCount);
   marker.hidden = true;
   const identityLink = link(null, routes.localIdentity, { class: "id-link" });
   append(tools, add, marker, identityLink);
@@ -164,16 +166,15 @@ export function buildShell(
   session.subscribe(renderIdentity);
   renderIdentity();
   const renderMarker = (items: OutboxItem[]) => {
-    const count = items.filter((item) => isNotDelivered(item)).length;
+    const count = headerModel(items.map((item) => delivery.summary(item)));
     marker.hidden = count === 0;
-    marker.replaceChildren(
-      icon("warn", "", 20),
-      el("span", { class: "count", text: String(count) }),
-    );
+    markerCount.textContent = String(count);
     marker.setAttribute("aria-label", `${count} not delivered`);
     marker.title = `${count} not delivered`;
   };
-  delivery.subscribe(renderMarker);
+  // The first page starts the first read, after the core is ready. A read
+  // before that would start a send whose answer nothing can check.
+  delivery.follow((_news, unfinished) => renderMarker(unfinished));
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
   return {
     main,

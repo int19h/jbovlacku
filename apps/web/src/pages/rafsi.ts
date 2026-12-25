@@ -3,6 +3,7 @@
  * known assignments of a rafsi across words from this server's version 2
  * search package. `/claim/<word>` signs a claim with its pair blessing.
  */
+import { announce } from "../data/delivery-summary.ts";
 import {
   rafsiPairId,
   stripAcuteAccents,
@@ -622,7 +623,7 @@ export async function claimPage(
                   legacy: null,
                 };
                 const requests = navigationCount();
-                const results = await app.signer.publish([
+                const result = await app.signer.publish([
                   {
                     action: {
                       kind: "rafsi.publish",
@@ -641,18 +642,15 @@ export async function claimPage(
                     body: null,
                   },
                 ]);
-                const done = results.every((item) =>
-                  Object.values(item.peers).every(
-                    (peer) => peer.state === "accepted",
-                  ),
-                );
                 // The word page opens only if the reader did not go elsewhere.
                 if (navigationCount() === requests)
                   navigate(`${routes.word(spelling)}?fresh=1`);
                 app.announce(
-                  done
-                    ? `Published the claim ${value} for ${spelling} with your endorsement.`
-                    : "The claim is signed and saved here. Delivery is not finished. See Not delivered.",
+                  announce.signed(
+                    result,
+                    `Published the claim ${value} for ${spelling} with your endorsement.`,
+                    "The claim is signed and saved here. Delivery is not finished. See Not delivered.",
+                  ),
                 );
               },
             );

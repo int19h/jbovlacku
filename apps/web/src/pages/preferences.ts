@@ -32,7 +32,7 @@ import {
   savedRowReader,
   savedSpellingChecks,
 } from "../data/saved-package.ts";
-import type { Preferences } from "../data/store.ts";
+import { exportLines, type Preferences } from "../data/store.ts";
 
 /** The outcome of one render of the Settings package list. */
 interface RenderResult {
@@ -1032,7 +1032,7 @@ async function preferencesBody(context: RenderContext, app: App) {
         async () =>
           download(
             `jbovlacku-records-${Date.now()}.jsonl`,
-            await app.delivery.exportLines(await app.delivery.items()),
+            exportLines(await app.delivery.items()),
             "application/x-ndjson",
           ),
         { class: "btn" },

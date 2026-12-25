@@ -22,6 +22,7 @@ import {
   checkbox,
 } from "../../lib/dom.ts";
 import { fingerprintText, shortIdentity } from "../../lib/format.ts";
+import { actsOn, redraw } from "../../lib/redraw.ts";
 import {
   navigate,
   routes,
@@ -45,14 +46,16 @@ import {
 import { definitionBlock } from "../../components/definition.ts";
 import { identityProfile, profileName } from "../../components/attribution.ts";
 import { getWord, selfPeer } from "../../data/api.ts";
-import { describePeer, isNotDelivered } from "../../data/delivery.ts";
 import {
   PublicationConflictError,
-  labelIndex,
-  resolvedLabel,
   type OutboxItem,
   type PublicationRecord,
 } from "../../data/store.ts";
+import {
+  announce,
+  groupSummary,
+  isDelivered,
+} from "../../data/delivery-summary.ts";
 import type { GroupItem, SignedGroup } from "../../app/actions.ts";
 import type { Envelope, Formation } from "../../model/types.ts";
 import {
@@ -141,7 +144,7 @@ export async function publishPage(
     );
     const outcome = el("div");
     main.append(outcome);
-    savedPublicationView(app, outcome, context)(undefined, last.ids);
+    savedPublicationView(app, outcome, context)(last.ids);
     return;
   }
   const saver = new DraftSaver(app, draft);
@@ -812,7 +815,7 @@ export async function publishPage(
               if (error instanceof PublicationConflictError) {
                 if (error.kind === "already-published" && error.record) {
                   bindSaved();
-                  renderSaved(undefined, error.record.ids);
+                  renderSaved(error.record.ids);
                   app.announce(error.message);
                   return;
                 }
@@ -836,39 +839,39 @@ export async function publishPage(
               }
               throw error;
             }
-            bindSaved();
-            renderSaved(signed.items);
-            const results: OutboxItem[] = [];
-            for (const item of signed.items) {
-              const delivered = await app.delivery.deliver(item.id, true);
-              results.push(delivered ?? item);
+            try {
+              bindSaved();
+              // The action starts first, so the first paint shows its progress.
+              const delivery = app.delivery.deliverGroup(
+                signed.ids,
+                signed.action,
+              );
+              renderSaved(signed.ids, signed.items);
+              const { members } = await delivery;
+              if (!context.live()) return;
+              const [{ record: definition }] = members;
+              if (
+                typeof definition === "object" &&
+                definition.pairs.some(({ outcome }) => outcome === "delivered")
+              ) {
+                navigate(
+                  `${routes.word(body.word.spelling, body.language)}&fresh=1`,
+                );
+                const unfinished = members.filter(
+                  (member) => !isDelivered(member),
+                );
+                app.announce(
+                  unfinished.length
+                    ? `Published ${body.word.spelling}. ${unfinished.length} signed record${unfinished.length === 1 ? " has" : "s have"} unfinished delivery. See Not delivered.`
+                    : `Published ${body.word.spelling} with your endorsement${claims.length ? ` and ${claims.length} rafsi claim${claims.length === 1 ? "" : "s"}` : ""}.`,
+                );
+              } else
+                app.announce(
+                  "The records are signed and saved here. Delivery is not finished. See Not delivered.",
+                );
+            } finally {
+              signed.action.release();
             }
-            if (!context.live()) return;
-            const definitionAccepted = results.some(
-              (item) =>
-                item.id === signed.ids[0] &&
-                Object.values(item.peers).some(
-                  (peer) => peer.state === "accepted",
-                ),
-            );
-            if (definitionAccepted) {
-              navigate(
-                `${routes.word(body.word.spelling, body.language)}&fresh=1`,
-              );
-              const unfinished = results.filter((item) =>
-                Object.values(item.peers).some(
-                  (peer) => peer.state !== "accepted",
-                ),
-              );
-              app.announce(
-                unfinished.length
-                  ? `Published ${body.word.spelling}. ${unfinished.length} signed record${unfinished.length === 1 ? " has" : "s have"} unfinished delivery. See Not delivered.`
-                  : `Published ${body.word.spelling} with your endorsement${claims.length ? ` and ${claims.length} rafsi claim${claims.length === 1 ? "" : "s"}` : ""}.`,
-              );
-
-              return;
-            }
-            renderSaved(results);
           },
         );
       } catch (error) {
@@ -941,38 +944,9 @@ export async function publishPage(
   refreshPublish();
   if (published) {
     bindSaved();
-    renderSaved(undefined, published.ids);
+    renderSaved(published.ids);
   }
 }
-/** The values that the saved group actually shows. Retry timestamps stay private to delivery. */
-function savedGroupState(items: OutboxItem[]) {
-  const unfinished = items.filter((item) =>
-    Object.values(item.peers).some((peer) => peer.state !== "accepted"),
-  );
-  const failed = unfinished.some((item) => isNotDelivered(item));
-  const sending = unfinished.length > 0 && !failed;
-  const labels = labelIndex(items);
-  return {
-    unfinished,
-    failed,
-    sending,
-    headline: sending
-      ? "Saved. Sending."
-      : unfinished.length
-        ? "Saved. Not delivered yet."
-        : "Published.",
-    explanation: sending
-      ? `All ${items.length} signed records are saved in this browser. Their first delivery is in progress.`
-      : unfinished.length
-        ? `${unfinished.length} of ${items.length} signed records did not finish delivery. They are kept in this browser with their exact bytes and sent again automatically. Publishing again would create a second definition, so this page offers delivery of the saved records instead.`
-        : `All ${items.length} signed records were accepted.`,
-    lines: items.map((item) => {
-      const label = resolvedLabel(item, labels);
-      return `${label.action} ${label.subject}: ${Object.values(item.peers).map(describePeer).join(" ")}`;
-    }),
-  };
-}
-
 /** Keeps every saved-group path current until its route closes. */
 function savedPublicationView(
   app: App,
@@ -991,25 +965,22 @@ function savedPublicationView(
   // A later-step failure note belongs to outcome and survives group updates.
   let bound = false;
   let unsubscribe: (() => void) | undefined;
-  let generation = 0;
   let currentItems: OutboxItem[] | undefined;
   let ids: string[] = [];
   let previous = "";
   let readFailed = false;
-  let reading = false;
   let retrying = false;
   const live = () => context.live() && !context.signal.aborted;
+  const summarized = () =>
+    groupSummary(
+      (currentItems ?? []).map((item) => app.delivery.summary(item)),
+      ids,
+      retrying,
+    );
   const paint = () => {
     if (!live()) return;
-    const focused =
-      document.activeElement instanceof HTMLElement &&
-      (content.contains(document.activeElement) ||
-        readFailure.contains(document.activeElement))
-        ? document.activeElement
-        : null;
-    const action = focused?.dataset.savedAction;
     const items = currentItems ?? [];
-    const state = savedGroupState(items);
+    const state = summarized();
     const headline = readFailed
       ? "Saved publication could not be read."
       : !currentItems
@@ -1017,97 +988,68 @@ function savedPublicationView(
         : !items.length
           ? "Saved records are unavailable."
           : state.headline;
-    if (status.textContent !== headline) status.textContent = headline;
-    box.className =
-      state.sending && !readFailed ? "saved-publication-progress" : "notice";
-    readFailure.hidden = !readFailed;
-    readAgain.disabled = reading;
     const signature = JSON.stringify({
       headline,
       explanation: state.explanation,
       lines: state.lines,
       failed: state.failed,
       open: items[0]?.id,
-      retryDisabled: retrying || readFailed,
+      retrying,
+      readFailed,
     });
     if (signature === previous) return;
     previous = signature;
-    content.replaceChildren();
-    if (currentItems)
-      renderSavedGroup(content, items, state, retry, retrying || readFailed);
-    if (
-      focused &&
-      action &&
-      (!focused.isConnected || (focused === readAgain && !readFailed))
-    ) {
-      const controls = [
-        ...content.querySelectorAll<HTMLElement>("[data-saved-action]"),
-      ];
-      const replacement =
-        controls.find(
-          (node) =>
-            node.dataset.savedAction === action &&
-            !node.hasAttribute("disabled"),
-        ) ??
-        controls.find(
-          (node) =>
-            action === "read" &&
-            node.dataset.savedAction === "retry" &&
-            !node.hasAttribute("disabled"),
-        ) ??
-        controls.find((node) => node.dataset.savedAction === "open");
-      replacement?.focus();
-    }
-  };
-  const refresh = async () => {
-    if (reading || !live()) return;
-    const focusedRead = document.activeElement === readAgain;
-    reading = true;
-    const current = generation;
-    paint();
-    try {
-      const stored = await Promise.all(
-        ids.map((id) => app.store.get<OutboxItem>("outbox", id)),
+    const failed = readFailed;
+    const disabled = retrying || failed;
+    const again = actsOn(
+      button("Try now", retry, { class: "btn", "data-saved-action": "retry" }),
+      ids,
+    );
+    const focused = document.activeElement as HTMLButtonElement | null;
+    const inside = content.contains(focused) || focused === readAgain;
+    const nodes = currentItems
+      ? savedGroup(items, state, state.failed || retrying ? again : null)
+      : [];
+    // The lines around a pressed control can move it too, so they change
+    // together with the content.
+    redraw(content, nodes, () => {
+      if (status.textContent !== headline) status.textContent = headline;
+      box.className =
+        state.status === "in progress" && !failed
+          ? "saved-publication-progress"
+          : "notice";
+      readFailure.hidden = !failed;
+      const controls = content.querySelectorAll<HTMLButtonElement>(
+        "[data-saved-action]",
       );
-      if (!live() || current !== generation) return;
-      currentItems = stored.filter((item): item is OutboxItem => Boolean(item));
-      readFailed = false;
-    } catch {
-      if (live() && current === generation) readFailed = true;
-    } finally {
-      reading = false;
-      paint();
+      for (const node of controls)
+        if (node.dataset.savedAction === "retry") node.disabled = disabled;
+      const now = document.activeElement;
       if (
-        focusedRead &&
-        live() &&
-        (document.activeElement === document.body ||
-          document.activeElement === readAgain)
-      ) {
-        const next = readFailed
-          ? readAgain
-          : content.querySelector<HTMLElement>(
-              '[data-saved-action="retry"]:not([disabled]), [data-saved-action="open"]',
-            );
-        next?.focus();
-      }
-    }
+        inside &&
+        (now === document.body || now === focused) &&
+        (!focused!.isConnected ||
+          focused!.disabled ||
+          (focused === readAgain && !failed))
+      )
+        [...controls].find((node) => !node.disabled)?.focus();
+    });
   };
   const retry = async () => {
     if (retrying || readFailed || !currentItems || !live()) return;
-    const unfinished = savedGroupState(currentItems).unfinished;
     retrying = true;
-    paint();
     try {
-      for (const item of unfinished) await app.delivery.tryNow(item.id);
-    } catch (error) {
-      app.announce(describe(error));
+      // The action starts first, so this paint shows its progress.
+      const delivery = app.delivery.deliverGroup(ids);
+      paint();
+      const outcome = announce.groupRetry(await delivery);
+      if (outcome) app.announce(outcome);
     } finally {
-      await refresh();
       retrying = false;
       paint();
     }
   };
-  const readAgain = button("Retry reading", refresh, {
+  const readAgain = button("Retry reading", () => app.delivery.invalidate(), {
     class: "btn",
     "data-saved-action": "read",
   });
@@ -1117,62 +1059,43 @@ function savedPublicationView(
     ),
     readAgain,
   );
-  context.signal.addEventListener(
-    "abort",
-    () => {
-      generation++;
-      unsubscribe?.();
-    },
-    { once: true },
-  );
-  return (
-    initial: OutboxItem[] | undefined,
-    savedIds = initial?.map((item) => item.id) ?? [],
-  ) => {
+  context.signal.addEventListener("abort", () => unsubscribe?.(), {
+    once: true,
+  });
+  /** Shows the group. A group that this page just signed brings its rows. */
+  return (savedIds: string[], initial?: OutboxItem[]) => {
     if (!box.parentNode) {
       if (bound) outcome.append(box);
       else outcome.replaceChildren(box);
     }
     bound = true;
     unsubscribe?.();
-    const current = ++generation;
     ids = savedIds;
     currentItems = initial;
     readFailed = false;
-    const render = (items: OutboxItem[]) => {
-      if (!live() || current !== generation) return;
-      currentItems = ids
-        .map((id) => items.find((item) => item.id === id))
-        .filter((item): item is OutboxItem => Boolean(item));
-      readFailed = false;
-      paint();
-    };
     paint();
-    if (!context.signal.aborted)
-      unsubscribe = app.delivery.subscribe(render, () => {
-        if (!live() || current !== generation) return;
-        readFailed = true;
-        paint();
-      });
-    if (!initial) void refresh();
+    if (!live()) return;
+    unsubscribe = app.delivery.watch((rows, unreadable) => {
+      const known = ids.flatMap((id) => rows.filter((row) => row.id === id));
+      // A list that this browser could not read does not show that a record
+      // is gone. The last known records stay.
+      if (!unreadable || known.length >= (currentItems ?? ids).length)
+        currentItems = known;
+      readFailed = unreadable;
+      paint();
+    }, initial);
   };
 }
 
 /** The saved group has ordinary text and actions outside the short live status. */
-function renderSavedGroup(
-  content: HTMLElement,
+function savedGroup(
   items: OutboxItem[],
-  state: ReturnType<typeof savedGroupState>,
-  retry: () => Promise<void>,
-  retryDisabled: boolean,
-) {
+  state: ReturnType<typeof groupSummary>,
+  retry: HTMLElement | null,
+): Node[] {
   const definition = items[0];
-  if (!definition) {
-    content.append(
-      p("These saved records are no longer available in this browser."),
-    );
-    return;
-  }
+  if (!definition)
+    return [p("These saved records are no longer available in this browser.")];
   const explanation = p(state.explanation);
   if (state.failed)
     explanation.append(
@@ -1182,21 +1105,14 @@ function renderSavedGroup(
   const list = el("ul", { class: "small", style: "margin:8px 0 0" });
   for (const line of state.lines) list.append(el("li", { text: line }));
   const actions = el("div", { class: "actions", style: "margin-top:8px" });
-  if (state.failed)
-    actions.append(
-      button("Try now", retry, {
-        class: "btn",
-        disabled: retryDisabled,
-        "data-saved-action": "retry",
-      }),
-    );
+  if (retry) actions.append(retry);
   actions.append(
     link("Open the record", routes.definition(definition.id), {
       class: "btn btn-quiet",
       "data-saved-action": "open",
     }),
   );
-  content.append(
+  return [
     explanation,
     list,
     actions,
@@ -1204,5 +1120,5 @@ function renderSavedGroup(
       "This is a local preview of your signed record. It is not the server's public state until a receipt confirms it.",
       "meta",
     ),
-  );
+  ];
 }

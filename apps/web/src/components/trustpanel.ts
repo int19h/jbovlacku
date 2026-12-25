@@ -18,7 +18,7 @@ import { scopeKey } from "../data/history.ts";
 import { checkedScope } from "../data/scope.ts";
 import { identityLink } from "./attribution.ts";
 import { nameToSave } from "./saved-name.ts";
-import { deliveryAccepted } from "../data/delivery.ts";
+import { announce, type ActionResult } from "../data/delivery-summary.ts";
 
 export function describeScope(scope: TrustScope): string {
   if (scope.kind === "*" && scope.word === "*" && scope.language === "*")
@@ -33,24 +33,24 @@ export function describeScope(scope: TrustScope): string {
 /** Said after a public trust signature: an older snapshot never includes it. */
 export const PENDING_NOTE =
   " Your personal view includes it after delivery, when you recompute for the snapshot that holds it.";
-type Delivered = { peers: Record<string, { state: string }> }[];
-/** True when the first delivery of the signed record was accepted. */
-const accepted = (results: Delivered) => deliveryAccepted(results);
 /** The status after a public trust signature, by the first delivery outcome. */
-export function publicTrustOutcome(results: Delivered): string {
+export function publicTrustOutcome(result: ActionResult): string {
   return (
-    (accepted(results)
-      ? "Signed. Others can build on it. It stays in history after you undo it."
-      : "Signed and saved here. Delivery is not finished. See Not delivered. It stays in history after you undo it.") +
-    PENDING_NOTE
+    announce.signed(
+      result,
+      "Signed. Others can build on it. It stays in history after you undo it.",
+      "Signed and saved here. Delivery is not finished. See Not delivered. It stays in history after you undo it.",
+    ) + PENDING_NOTE
   );
 }
 /** The status after a public clear, by the first delivery outcome. */
-export function publicClearOutcome(results: Delivered): string {
+export function publicClearOutcome(result: ActionResult): string {
   return (
-    (accepted(results)
-      ? "Signed a clear. The earlier public choice stays in history."
-      : "Signed a clear and saved here. Delivery is not finished. See Not delivered. The earlier public choice stays in history.") +
+    announce.signed(
+      result,
+      "Signed a clear. The earlier public choice stays in history.",
+      "Signed a clear and saved here. Delivery is not finished. See Not delivered. The earlier public choice stays in history.",
+    ) +
     " Your personal view follows the clear after delivery, when you recompute for the snapshot that holds it. A private Ignore stays until you remove it."
   );
 }
@@ -371,13 +371,13 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
           `${mode === "trust" ? "Trusting" : "Ignoring"} ${shortIdentity(subject)} publicly`,
           async () => {
             if (!(await app.session.firstSignatureDisclosure())) return;
-            const results = await app.signer.publish([
+            const result = await app.signer.publish([
               {
                 action: { kind: "trust.set", subject, scope, value },
                 body: null,
               },
             ]);
-            app.announce(publicTrustOutcome(results));
+            app.announce(publicTrustOutcome(result));
             options.onDone();
           },
         );

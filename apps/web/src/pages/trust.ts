@@ -144,9 +144,7 @@ export async function trustPage(
   );
   onDisconnect(
     rules,
-    app.own.subscribe(({ delivered }) => {
-      if (!delivered) readAgain();
-    }),
+    app.own.subscribe(() => readAgain()),
     context.signal,
   );
   await draw();
@@ -231,12 +229,12 @@ async function ruleLists(
               const row = view.rows.find(
                 (row) => headIds(row).join() === headIds(drawn).join(),
               );
-              const results = await app.signer.publish(
+              const result = await app.signer.publish(
                 undoTrust(row ?? drawn, view),
               );
               const { publicClearOutcome } =
                 await import("../components/trustpanel.ts");
-              app.announce(publicClearOutcome(results));
+              app.announce(publicClearOutcome(result));
             },
           );
         } catch (error) {
@@ -695,10 +693,10 @@ async function makePublic(
     async () => {
       if (!(await app.session.firstSignatureDisclosure())) return;
       try {
-        const results = await app.signer.publish([
+        const result = await app.signer.publish([
           { action: { kind: "trust.set", subject, scope, value }, body: null },
         ]);
-        app.announce(publicTrustOutcome(results));
+        app.announce(publicTrustOutcome(result));
       } catch (error) {
         app.announce(describe(error));
       }
