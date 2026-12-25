@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { durableDirectory } from "./storage.ts";
@@ -18,14 +17,7 @@ async function readLockOwner(
       role?: unknown;
       pid?: unknown;
     };
-    if (
-      typeof parsed?.role === "string" &&
-      parsed.role.trim().length > 0 &&
-      !/[\r\n\0]/.test(parsed.role) &&
-      typeof parsed?.pid === "number" &&
-      Number.isInteger(parsed.pid) &&
-      parsed.pid > 0
-    ) {
+    if (typeof parsed?.role === "string" && typeof parsed?.pid === "number") {
       return { role: parsed.role, pid: parsed.pid };
     }
   } catch {}
@@ -62,21 +54,14 @@ export async function lockDataDirectory(directory: string, role: string) {
     throw error;
   }
 
-  const tempOwnerPath = join(
-    directory,
-    `.node-data-lock.owner.${process.pid}.${randomUUID()}.tmp`,
-  );
   try {
     const metadata = JSON.stringify({
       role,
       pid: process.pid,
       started: new Date().toISOString(),
     });
-    await writeFile(tempOwnerPath, metadata, { mode: 0o600 });
-    await rename(tempOwnerPath, ownerPath);
-  } catch {
-    await unlink(tempOwnerPath).catch(() => {});
-  }
+    await writeFile(ownerPath, metadata, { mode: 0o600 });
+  } catch {}
 
   let released = false;
   return async () => {

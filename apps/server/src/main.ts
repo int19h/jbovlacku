@@ -282,9 +282,6 @@ const lifecycle = createLifecycleServer({
   corsOrigins,
   servicePromise: hostPromise,
   startedAtMs: startupStartedAt,
-  onStartupFailed: () => {
-    process.exitCode = 1;
-  },
 });
 lifecycleState = () => lifecycle.state();
 

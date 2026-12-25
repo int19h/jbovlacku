@@ -26,10 +26,13 @@ export function stateTraversalLimit(value: string | number | undefined) {
   return number;
 }
 
+export type LoadedViewCoordinator = Coordinator &
+  Required<Pick<Coordinator, "getEvent" | "hasSelection">>;
+
 /** Check retained signed evidence rather than a snapshot that later writes replace. */
 export async function checkLoadedView(
   value: LoadedView,
-  coordinator: Coordinator,
+  coordinator: LoadedViewCoordinator,
   objects: ObjectStore,
 ) {
   if (
@@ -47,18 +50,8 @@ export async function checkLoadedView(
   )
     throw new Error("The loaded view configuration is invalid.");
   stateTraversalLimit(value.state_traversal_limit);
-  let event: Awaited<ReturnType<NonNullable<Coordinator["getEvent"]>>>;
-  let selectionRetained: (hash: string) => Promise<boolean>;
-  if (coordinator.getEvent && coordinator.hasSelection) {
-    event = await coordinator.getEvent(value.view);
-    const checkSelection = coordinator.hasSelection.bind(coordinator);
-    selectionRetained = (hash) => checkSelection(hash);
-  } else {
-    const state = await coordinator.load();
-    event = state.events[value.view] ?? null;
-    selectionRetained = async (hash) => state.selections.includes(hash);
-  }
-  if (!event?.body_hash || !(await selectionRetained(value.selection)))
+  const event = await coordinator.getEvent(value.view);
+  if (!event?.body_hash || !(await coordinator.hasSelection(value.selection)))
     throw new Error(
       "The loaded view or its selection is not retained. Rerun the loader.",
     );
@@ -72,7 +65,7 @@ export async function checkLoadedView(
   let allSelectionsRetained = true;
   if (Array.isArray(viewBody.import_sets)) {
     for (const set of viewBody.import_sets as { selection: string }[]) {
-      if (!(await selectionRetained(set.selection))) {
+      if (!(await coordinator.hasSelection(set.selection))) {
         allSelectionsRetained = false;
         break;
       }
