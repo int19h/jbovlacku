@@ -820,6 +820,7 @@ The conversion offer reads “Use te vecnu” for either `te vecnu` or an unambi
 The author can inspect the conversion, edit the base places, or write a different meaning through the ordinary lujvo or Other path.
 The offer never asserts semantic equivalence from spelling alone. An unavailable analysis preserves the draft and explains its missing evidence.
 The author can continue with another definition of that word. An unavailable check says that the word could not be checked.
+An in-app dialog asks before the server check, and a failed server check offers a retry without another dialog.
 A local package only establishes presence or absence in its named language and snapshot.
 
 The author can use `___` for argument placeholders, but ordinary prose also works.
@@ -837,7 +838,9 @@ Before approval on the Places step, the author sees each part and the places tha
 
 The nearby-definition panel uses its local lexical package by default. It does not inherit remote upload from the ordinary search setting.
 If the package is missing, offer a download or continue manually. No private draft uploads passively.
-An explicit remote lexical request requires disclosure and consent for the text sent.
+An explicit remote lexical request opens an in-app dialog that names the server, the definition language, and up to six query words.
+After consent, the panel sends one request for each word, pins the snapshot and view of the first answer, and ranks the combined results.
+Edits that keep the same words and language keep the results without new requests. A failed run offers a retry without another dialog.
 A “by meaning” choice enables the selected semantic-search profile after consent.
 The panel shows exact words, definitions, and languages beside each result.
 

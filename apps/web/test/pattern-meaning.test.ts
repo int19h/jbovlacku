@@ -70,7 +70,9 @@ test("consented remote nearby meanings preserve literal punctuation", async ({
   for (const meaning of ["x1 is a C*-algebra", "name@example.org"]) {
     const input = page.getByLabel("Meaning", { exact: true });
     if ((await input.inputValue()) !== meaning) await input.fill(meaning);
-    page.once("dialog", (dialog) => dialog.accept());
+    await page
+      .getByRole("button", { name: "allow server search", exact: true })
+      .click();
     const [response] = await Promise.all([
       page.waitForResponse(
         (response) =>
@@ -78,7 +80,8 @@ test("consented remote nearby meanings preserve literal punctuation", async ({
           response.request().method() === "POST",
       ),
       page
-        .getByRole("button", { name: "allow server search", exact: true })
+        .getByRole("dialog", { name: "Search this server?" })
+        .getByRole("button", { name: "Search", exact: true })
         .click(),
     ]);
     expect(response.status()).toBe(200);

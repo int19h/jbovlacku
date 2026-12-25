@@ -510,9 +510,16 @@ export async function identityPage(
         { class: "btn" },
       ),
     ),
-    p(
-      "A key backup contains no drafts or undelivered records. Export those from Settings and Not delivered.",
-      "meta",
+    el(
+      "p",
+      { class: "meta" },
+      text(
+        "A key backup contains no drafts or undelivered records. Export those from ",
+      ),
+      link("Settings", routes.preferences),
+      text(" and "),
+      link("Not delivered", routes.outbox),
+      text("."),
     ),
   );
   const offline = checkbox(
