@@ -402,6 +402,8 @@ test("N7 [F]: failing the third request shows no partial hits and offers retry s
 
   failThird = false;
   const beforeRetryCount = postCount;
+  expect(beforeRetryCount).toBeGreaterThanOrEqual(3);
+  expect(beforeRetryCount).toBeLessThanOrEqual(5);
   await retry.click();
   await expect(page.locator("dialog[open]")).toHaveCount(0);
   await expect(
@@ -1275,4 +1277,551 @@ test("S1 [F]: search.ts package notes and identity.ts backup note render links t
   await expect(
     identityNote.getByRole("link", { name: "Not delivered", exact: true }),
   ).toHaveAttribute("href", "/outbox", { timeout: 3000 });
+});
+
+test("N17a: holding Enter through repeats on allow server search keeps the dialog open with zero requests, and the next Enter confirms at once", async ({
+  page,
+}) => {
+  const watched = watchSearches(page);
+  await page.goto("/new/meaning");
+
+  const nearby = page.getByRole("region", { name: "Close in meaning" });
+  await page.getByLabel("Meaning", { exact: true }).fill("quiet book");
+  const allow = nearby.getByRole("button", {
+    name: "allow server search",
+    exact: true,
+  });
+  await expect(allow).toBeVisible();
+  await allow.focus();
+  await expect(allow).toBeFocused();
+
+  const searchDialog = page.getByRole("dialog", {
+    name: "Search this server?",
+  });
+  await page.keyboard.down("Enter");
+  await expect(searchDialog).toBeVisible();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(100);
+  expect(watched.requests).toHaveLength(0);
+  await expect(searchDialog).toBeVisible();
+  await page.keyboard.up("Enter");
+  await expect(searchDialog).toBeVisible();
+  await expect(
+    searchDialog.getByRole("button", { name: "Search", exact: true }),
+  ).toBeFocused();
+  expect(watched.requests).toHaveLength(0);
+
+  // Author can still read and cancel with zero requests.
+  await page.keyboard.press("Escape");
+  await expect(searchDialog).toHaveCount(0);
+  await expect(allow).toBeFocused();
+  expect(watched.requests).toHaveLength(0);
+
+  // Hold Enter through repeat again, release, then immediately press Enter once to confirm.
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect(searchDialog).toBeVisible();
+  expect(watched.requests).toHaveLength(0);
+  await page.keyboard.press("Enter");
+  await expect(searchDialog).toHaveCount(0);
+  await expect(
+    nearby.getByText("searched this server", { exact: true }),
+  ).toBeVisible();
+  expect(watched.requests).toHaveLength(2);
+});
+
+test("N17b: holding Enter through repeats on Check this word on the server keeps the dialog open with zero requests, and the next Enter confirms at once", async ({
+  page,
+}) => {
+  const wordUrls: string[] = [];
+  page.on("request", (req) => {
+    if (new URL(req.url()).pathname.startsWith("/api/v1/words/"))
+      wordUrls.push(req.url());
+  });
+
+  await page.goto("/new/meaning");
+  await page.getByLabel("Lojban word", { exact: true }).fill("cukta");
+  const typedPanel = page.getByRole("region", {
+    name: "Typed word",
+    exact: true,
+  });
+  const checkBtn = typedPanel.getByRole("button", {
+    name: "Check this word on the server",
+    exact: true,
+  });
+  await expect(checkBtn).toBeVisible();
+  await checkBtn.focus();
+  await expect(checkBtn).toBeFocused();
+
+  const wordDialog = page.getByRole("dialog", {
+    name: "Check this word on this server?",
+  });
+  await page.keyboard.down("Enter");
+  await expect(wordDialog).toBeVisible();
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(100);
+  expect(wordUrls).toHaveLength(0);
+  await expect(wordDialog).toBeVisible();
+  await page.keyboard.up("Enter");
+  await expect(wordDialog).toBeVisible();
+  await expect(
+    wordDialog.getByRole("button", { name: "Check", exact: true }),
+  ).toBeFocused();
+  expect(wordUrls).toHaveLength(0);
+
+  await page.keyboard.press("Escape");
+  await expect(wordDialog).toHaveCount(0);
+  await expect(checkBtn).toBeFocused();
+  expect(wordUrls).toHaveLength(0);
+
+  // Hold Enter through repeat again, release, then immediately press Enter once to confirm.
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect(wordDialog).toBeVisible();
+  expect(wordUrls).toHaveLength(0);
+  await page.keyboard.press("Enter");
+  await expect(wordDialog).toHaveCount(0);
+  await expect(typedPanel).toContainText("Already exists:");
+  expect(wordUrls).toHaveLength(1);
+});
+
+test("N18a: held Space across dialog open and repeat does not accept the dialog, and the next Space press confirms at once", async ({
+  page,
+}) => {
+  const watched = watchSearches(page);
+  await page.goto("/new/meaning");
+  const nearby = page.getByRole("region", { name: "Close in meaning" });
+  await page.getByLabel("Meaning", { exact: true }).fill("quiet book");
+  const allow = nearby.getByRole("button", {
+    name: "allow server search",
+    exact: true,
+  });
+  await expect(allow).toBeVisible();
+  const searchDialog = page.getByRole("dialog", {
+    name: "Search this server?",
+  });
+
+  // 1. Hold Space on the opener through repeat, then release: opens on keyup and stays open.
+  await allow.focus();
+  await page.keyboard.down(" ");
+  await page.keyboard.down(" ");
+  await page.keyboard.up(" ");
+  await expect(searchDialog).toBeVisible();
+  expect(watched.requests).toHaveLength(0);
+  await page.keyboard.press("Escape");
+  await expect(searchDialog).toHaveCount(0);
+  expect(watched.requests).toHaveLength(0);
+
+  // 2. Space already held down when the dialog opens, repeated and released on Search: stays open.
+  await allow.focus();
+  await page.keyboard.down(" ");
+  await page.keyboard.press("Enter");
+  await expect(searchDialog).toBeVisible();
+  await page.keyboard.down(" ");
+  await page.keyboard.up(" ");
+  await page.waitForTimeout(100);
+  expect(watched.requests).toHaveLength(0);
+  await expect(searchDialog).toBeVisible();
+
+  // Immediate fresh Space confirms at once.
+  await page.keyboard.press(" ");
+  await expect(searchDialog).toHaveCount(0);
+  await expect(
+    nearby.getByText("searched this server", { exact: true }),
+  ).toBeVisible();
+  expect(watched.requests).toHaveLength(2);
+});
+
+test("N18b: a pointer press still down when the dialog opens does not accept it, and the next pointer press confirms at once", async ({
+  page,
+}) => {
+  const wordUrls: string[] = [];
+  page.on("request", (req) => {
+    if (new URL(req.url()).pathname.startsWith("/api/v1/words/"))
+      wordUrls.push(req.url());
+  });
+
+  await page.goto("/new/meaning");
+  await page.getByLabel("Lojban word", { exact: true }).fill("cukta");
+  const typedPanel = page.getByRole("region", {
+    name: "Typed word",
+    exact: true,
+  });
+  const checkBtn = typedPanel.getByRole("button", {
+    name: "Check this word on the server",
+    exact: true,
+  });
+  await expect(checkBtn).toBeVisible();
+  const wordDialog = page.getByRole("dialog", {
+    name: "Check this word on this server?",
+  });
+
+  // Measure where the dialog's Check button renders, then cancel.
+  await checkBtn.click();
+  await expect(wordDialog).toBeVisible();
+  const confirmBtn = wordDialog.getByRole("button", {
+    name: "Check",
+    exact: true,
+  });
+  const box = await confirmBtn.boundingBox();
+  expect(box).not.toBeNull();
+  const cx = box!.x + box!.width / 2;
+  const cy = box!.y + box!.height / 2;
+  await page.keyboard.press("Escape");
+  await expect(wordDialog).toHaveCount(0);
+
+  // Start a pointer press before the dialog opens and keep it down across showModal().
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await checkBtn.focus();
+  await page.keyboard.press("Enter");
+  await expect(wordDialog).toBeVisible();
+
+  // Neither a pointer-detail click arriving before any post-open pointerdown nor releasing the held pointer accepts Check.
+  await confirmBtn.evaluate((el) => {
+    el.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }),
+    );
+  });
+  await page.mouse.up();
+  await page.waitForTimeout(100);
+  expect(wordUrls).toHaveLength(0);
+  await expect(wordDialog).toBeVisible();
+
+  // Immediate fresh pointer click after release confirms at once.
+  await confirmBtn.click();
+  await expect(wordDialog).toHaveCount(0);
+  await expect(typedPanel).toContainText("Already exists:");
+  expect(wordUrls).toHaveLength(1);
+});
+
+async function watchLiveAnnouncements(page: Page) {
+  await page.evaluate(() => {
+    const log: string[] = [];
+    (globalThis as any).__liveLog = log;
+    const seen = new WeakMap<Element, string>();
+    const selector = '[aria-live], [role="status"], [role="alert"]';
+    for (const el of document.querySelectorAll(selector)) {
+      seen.set(el, (el.textContent ?? "").trim());
+    }
+    const scan = () => {
+      for (const el of document.querySelectorAll(selector)) {
+        const next = (el.textContent ?? "").trim();
+        const prev = seen.get(el) ?? "";
+        if (next !== prev) {
+          seen.set(el, next);
+          if (next) log.push(next);
+        }
+      }
+    };
+    const observer = new MutationObserver(scan);
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+  });
+  return {
+    read: () => page.evaluate(() => [...((globalThis as any).__liveLog ?? [])]),
+    clear: () =>
+      page.evaluate(() => {
+        const selector = '[aria-live], [role="status"], [role="alert"]';
+        for (const el of document.querySelectorAll(selector)) {
+          void el.textContent;
+        }
+        ((globalThis as any).__liveLog as string[]).length = 0;
+      }),
+  };
+}
+
+test("N19: nearby server search announces hits, zero hits, failed run, and retry outcomes once without moving focus, and stays silent on redraw, replaced run, and page change", async ({
+  page,
+}) => {
+  let mode: "real" | "empty" | "fail" | "hold" = "real";
+  let releaseHeld: (() => void) | null = null;
+  let failCallIndex = 0;
+
+  await page.route("**/api/v1/search", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    if (mode === "fail") {
+      failCallIndex += 1;
+      if (failCallIndex === 1) return route.continue();
+      return route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({
+          code: "internal",
+          message: "Synthetic nearby failure.",
+          event: null,
+          field: null,
+        }),
+      });
+    }
+    if (mode === "empty") {
+      const response = await route.fetch();
+      const json = await response.json();
+      return route.fulfill({
+        response,
+        body: JSON.stringify({ ...json, hits: [], next_cursor: null }),
+      });
+    }
+    if (mode === "hold") {
+      await new Promise<void>((resolve) => {
+        releaseHeld = resolve;
+      });
+      return route.continue();
+    }
+    return route.continue();
+  });
+
+  await page.goto("/");
+  await page.getByRole("link", { name: "Add a word" }).click();
+  await expect(page).toHaveURL(/\/new\/meaning$/);
+  const host = new URL(page.url()).host;
+  const nearby = page.getByRole("region", { name: "Close in meaning" });
+  const meaning = page.getByLabel("Meaning", { exact: true });
+  const savedIndicator = page.locator("main").getByRole("status").last();
+  await expect(nearby).toBeVisible();
+  const live = await watchLiveAnnouncements(page);
+
+  const allow = nearby.getByRole("button", {
+    name: "allow server search",
+    exact: true,
+  });
+
+  // 1. Run with hits
+  mode = "real";
+  await meaning.fill("written book");
+  await expect(allow).toBeVisible();
+  await expect(savedIndicator).toHaveText("Saved in this browser");
+  await live.clear();
+  await allow.click();
+  await page
+    .getByRole("dialog", { name: "Search this server?" })
+    .getByRole("button", { name: "Search", exact: true })
+    .click();
+  await expect(
+    nearby
+      .locator("ol.similar")
+      .getByRole("link", { name: "cukta", exact: true }),
+  ).toBeVisible();
+  await expect(nearby.locator("#similar-h")).toBeFocused();
+  const shownWords = await nearby
+    .locator("ol.similar li a.hw")
+    .allInnerTexts();
+  const hitAnnouncements = await live.read();
+
+  // 2. Run with no hits
+  mode = "empty";
+  await meaning.fill("olive lakes");
+  await expect(allow).toBeVisible();
+  await expect(savedIndicator).toHaveText("Saved in this browser");
+  await live.clear();
+  await allow.click();
+  await page
+    .getByRole("dialog", { name: "Search this server?" })
+    .getByRole("button", { name: "Search", exact: true })
+    .click();
+  await expect(
+    nearby.getByText("searched this server", { exact: true }),
+  ).toBeVisible();
+  await expect(nearby.locator("#similar-h")).toBeFocused();
+  const emptyAnnouncements = await live.read();
+
+  // 3. Run that fails
+  mode = "fail";
+  failCallIndex = 0;
+  await meaning.fill("olive forest");
+  await expect(allow).toBeVisible();
+  await expect(savedIndicator).toHaveText("Saved in this browser");
+  await live.clear();
+  await allow.click();
+  await page
+    .getByRole("dialog", { name: "Search this server?" })
+    .getByRole("button", { name: "Search", exact: true })
+    .click();
+  const retry = nearby.getByRole("button", {
+    name: "retry server search",
+    exact: true,
+  });
+  await expect(retry).toBeVisible();
+  await expect(nearby.locator("#similar-h")).toBeFocused();
+  const failAnnouncements = await live.read();
+
+  // 4. Retry of the failed run
+  mode = "empty";
+  await live.clear();
+  await retry.click();
+  await expect(
+    nearby.getByText("searched this server", { exact: true }),
+  ).toBeVisible();
+  await expect(nearby.locator("#similar-h")).toBeFocused();
+  const retryAnnouncements = await live.read();
+
+  // Verify all four runs together so the red run on 4517a2f5 records all four as [].
+  expect({
+    hitsRun: hitAnnouncements.length,
+    emptyRun: emptyAnnouncements.length,
+    failRun: failAnnouncements.length,
+    retryRun: retryAnnouncements.length,
+  }).toEqual({ hitsRun: 1, emptyRun: 1, failRun: 1, retryRun: 1 });
+  expect(hitAnnouncements[0]).toContain(
+    `${shownWords.length === 1 ? "1 close definition" : `${shownWords.length} close definitions`} found`,
+  );
+  expect(hitAnnouncements[0]).toContain(`Results from ${host}`);
+  for (const w of shownWords) {
+    expect(hitAnnouncements[0]).toContain(w);
+  }
+  expect(emptyAnnouncements).toEqual([
+    `No close definitions found on ${host}. A new word is fine.`,
+  ]);
+  expect(failAnnouncements[0]).toContain("Synthetic nearby failure.");
+  expect(failAnnouncements[0].toLowerCase()).toContain("retry server search");
+  expect(retryAnnouncements).toEqual([
+    `No close definitions found on ${host}. A new word is fine.`,
+  ]);
+
+  // 5. Redraw (same-key punctuation edit) announces nothing again.
+  await live.clear();
+  await page.evaluate(() => {
+    const box = document.querySelector<HTMLTextAreaElement>("textarea")!;
+    box.value = "olive forest!";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await page.waitForTimeout(550);
+  expect(
+    (await live.read()).filter(
+      (msg) => msg !== "Saving…" && msg !== "Saved in this browser",
+    ),
+  ).toEqual([]);
+
+  // 6. Replaced run (abandoned by new-word edit while in flight) announces nothing.
+  mode = "hold";
+  await meaning.fill("blue bird");
+  await expect(allow).toBeVisible();
+  await expect(savedIndicator).toHaveText("Saved in this browser");
+  await live.clear();
+  await allow.click();
+  await page
+    .getByRole("dialog", { name: "Search this server?" })
+    .getByRole("button", { name: "Search", exact: true })
+    .click();
+  await expect.poll(() => releaseHeld !== null).toBe(true);
+  await meaning.fill("green tree");
+  await expect(allow).toBeVisible();
+  await expect(savedIndicator).toHaveText("Saved in this browser");
+  await live.clear();
+  const releaseReplaced = releaseHeld as (() => void) | null;
+  releaseHeld = null;
+  releaseReplaced?.();
+  await page.waitForTimeout(300);
+  expect(await live.read()).toEqual([]);
+
+  // 7. Page change while a run is in flight announces nothing from the left run.
+  await live.clear();
+  await allow.click();
+  await page
+    .getByRole("dialog", { name: "Search this server?" })
+    .getByRole("button", { name: "Search", exact: true })
+    .click();
+  await expect.poll(() => releaseHeld !== null).toBe(true);
+  await page.evaluate(() => history.back());
+  await expect(page).toHaveURL(/\/$/);
+  await expect(
+    page.getByRole("heading", { name: "Search", level: 1 }),
+  ).toBeFocused();
+  const releaseAborted = releaseHeld as (() => void) | null;
+  releaseHeld = null;
+  releaseAborted?.();
+  await page.waitForTimeout(300);
+  expect(
+    (await live.read()).filter(
+      (msg) => msg !== "Type a word or a meaning to search.",
+    ),
+  ).toEqual([]);
+});
+
+test("N20: slow local check announces the server-search offer once without moving focus, and a late local answer after server search announces nothing", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  await downloadEnglishPackage(page);
+  await page.addInitScript(() => {
+    const held: (() => void)[] = [];
+    (globalThis as any).heldNearby = held;
+    (globalThis as any).holdNearbyActive = true;
+    const NativeWorker = globalThis.Worker;
+    globalThis.Worker = class extends NativeWorker {
+      postMessage(message: any, ...options: unknown[]) {
+        const send = () =>
+          Reflect.apply(super.postMessage, this, [message, ...options]);
+        if ((globalThis as any).holdNearbyActive && message.options?.nearby)
+          held.push(send);
+        else send();
+      }
+    };
+  });
+
+  await page.goto("/new/meaning");
+  const nearby = page.getByRole("region", { name: "Close in meaning" });
+  const meaning = page.getByLabel("Meaning", { exact: true });
+  const savedIndicator = page.locator("main").getByRole("status").last();
+  await expect(nearby).toBeVisible();
+  const live = await watchLiveAnnouncements(page);
+
+  await meaning.focus();
+  await meaning.fill("book");
+  await page.waitForFunction(() => (globalThis as any).heldNearby.length > 0);
+  await expect(savedIndicator).toHaveText("Saved in this browser");
+  await live.clear();
+
+  const allow = nearby.getByRole("button", {
+    name: "allow server search",
+    exact: true,
+  });
+  await expect(allow).toBeVisible({ timeout: 7000 });
+  await expect(meaning).toBeFocused();
+  expect(await live.read()).toEqual([
+    "The local search is slow. You can wait, or allow a search on this server.",
+  ]);
+
+  // Same-key edit while slow offer is already shown does not repeat the slow announcement.
+  await live.clear();
+  await page.evaluate(() => {
+    const box = document.querySelector<HTMLTextAreaElement>("textarea")!;
+    box.value = "book!";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await page.waitForTimeout(550);
+  expect(
+    (await live.read()).filter(
+      (msg) => msg !== "Saving…" && msg !== "Saved in this browser",
+    ),
+  ).toEqual([]);
+
+  // Complete a server search, then release late local worker answers: zero announcements from late local answers.
+  await live.clear();
+  await allow.click();
+  await page
+    .getByRole("dialog", { name: "Search this server?" })
+    .getByRole("button", { name: "Search", exact: true })
+    .click();
+  await expect(
+    nearby
+      .locator("ol.similar")
+      .getByRole("link", { name: "cukta", exact: true }),
+  ).toBeVisible();
+  expect(await live.read()).toHaveLength(1);
+
+  await live.clear();
+  await page.evaluate(() => {
+    (globalThis as any).holdNearbyActive = false;
+    const held = (globalThis as any).heldNearby as (() => void)[];
+    held.splice(0).forEach((release) => release());
+  });
+  await page.waitForTimeout(500);
+  expect(await live.read()).toEqual([]);
 });

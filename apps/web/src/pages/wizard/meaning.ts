@@ -673,7 +673,13 @@ export async function meaningPage(
   );
   const list = el("ol", { class: "similar" });
   const note = actsOn(el("p", { class: "meta" }), "nearby-note");
-  right.append(list, note);
+  const nearbyLive = el("p", {
+    class: "sr",
+    role: "status",
+    "aria-live": "polite",
+    "aria-atomic": "true",
+  });
+  right.append(list, note, nearbyLive);
   const currentTexts = () =>
     nearbyTerms(meaning.input.value).map(nearbyTermText);
   const makeKey = (texts = currentTexts(), lang = draft.language) =>
@@ -713,6 +719,7 @@ export async function meaningPage(
       clearTimeout(timer);
       clearTimeout(slowTimer);
       remote?.controller.abort();
+      remote = null;
     },
     { once: true },
   );
@@ -783,12 +790,13 @@ export async function meaningPage(
       controller,
     };
     remote = run;
+    nearbyLive.textContent = "";
     render();
     try {
       const first = await remoteDraftSearch(texts[0], lang, 10, {
         signal: controller.signal,
       });
-      if (remote !== run) return;
+      if (remote !== run || !context.live()) return;
       const pinned = { snapshot: first.snapshot, view: first.view };
       const rest = await Promise.all(
         texts
@@ -803,17 +811,23 @@ export async function meaningPage(
             ),
           ),
       );
-      if (remote !== run) return;
+      if (remote !== run || !context.live()) return;
       run.hits = rankNearby([first, ...rest].map((answer) => answer.hits));
       run.state = "done";
       render();
+      const shown = run.hits.slice(0, 6);
+      nearbyLive.textContent = shown.length
+        ? `${plural(shown.length, "close definition")} found. Results from ${location.host}: ${shown.map((hit) => hit.word.spelling).join(", ")}.`
+        : `No close definitions found on ${location.host}. A new word is fine.`;
     } catch (error) {
       controller.abort();
-      if (remote !== run) return;
+      if (remote !== run || !context.live()) return;
       run.state = "failed";
       run.hits = [];
       run.error = describe(error);
       render();
+      const trimmed = run.error.trimEnd();
+      nearbyLive.textContent = `${trimmed}${/[.!?]$/.test(trimmed) ? "" : "."} You can retry server search.`;
     }
   };
   const allowButtonStyle = {
@@ -1004,6 +1018,7 @@ export async function meaningPage(
         error: "",
         slow: false,
       };
+      nearbyLive.textContent = "";
       render();
     }
     clearTimeout(timer);
@@ -1020,8 +1035,13 @@ export async function meaningPage(
     clearTimeout(slowTimer);
     slowTimer = setTimeout(() => {
       if (!current()) return;
+      const wasOffering = canOfferServer(texts);
       local.slow = true;
       render();
+      if (!wasOffering && canOfferServer(texts)) {
+        nearbyLive.textContent =
+          "The local search is slow. You can wait, or allow a search on this server.";
+      }
     }, 5000);
     const localFailure = (error: unknown): LocalState["source"] => {
       const invalid = error instanceof PackageValidationError;
@@ -1068,6 +1088,7 @@ export async function meaningPage(
         });
         if (!current()) return;
         clearTimeout(slowTimer);
+        if (remote === null) nearbyLive.textContent = "";
         local = {
           source: "local",
           hits: found.hits[0],
@@ -1079,6 +1100,7 @@ export async function meaningPage(
       } catch (error) {
         if (!current()) return;
         clearTimeout(slowTimer);
+        if (remote === null) nearbyLive.textContent = "";
         if (error instanceof PackageValidationError) {
           local = {
             source: localFailure(error),
