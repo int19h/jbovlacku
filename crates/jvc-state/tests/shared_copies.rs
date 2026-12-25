@@ -760,6 +760,7 @@ fn ranking_inputs_copy_each_list_once() {
                     "id": format!("jve1:{i:064x}"), "kind": "rafsi.publish", "language": null,
                     "assignment": assignment, "eligible": "eligible",
                     "content_available": true, "status": "active", "effective": true,
+                    "imported": false, "conversions": [], "frame_reviewed": false,
                 })
             })
             .collect();
@@ -775,12 +776,12 @@ fn ranking_inputs_copy_each_list_once() {
                 .collect()
         };
         let base: RankingBase = serde_json::from_value(json!({
-            "version": 1, "view": format!("jve1:{:064x}", 1), "available": true, "reasons": [],
+            "version": 2, "view": format!("jve1:{:064x}", 1), "available": true, "reasons": [],
             "policy": null, "key_actor": {}, "suspended": {}, "trust": trust("*"),
         }))
         .unwrap();
         let inputs: WordInputs = serde_json::from_value(json!({
-            "version": 1, "publications": publications,
+            "version": 2, "publications": publications, "groups": [],
             "judgments": {assignment.as_str(): judgments}, "trust": trust(&word),
         }))
         .unwrap();

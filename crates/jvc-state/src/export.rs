@@ -1,7 +1,7 @@
 use super::*;
 use serde::ser::SerializeMap;
 
-pub const STATE_EXPORT_VERSION: u8 = 2;
+pub const STATE_EXPORT_VERSION: u8 = 3;
 
 /// The full public state for one evaluation.
 #[derive(Serialize)]
@@ -80,6 +80,8 @@ impl Serialize for ExportPublications<'_> {
                     deciding_claim: &publication.deciding_claim,
                     missing: &publication.missing,
                     content_available: publication.content_available,
+                    conversions: jvc_core::conversion_names(publication.conversions),
+                    frame_reviewed: publication.frame_reviewed,
                     eligible: &publication.eligible,
                     status: &publication.status,
                     reasons: &publication.reasons,
@@ -111,6 +113,8 @@ struct ExportPublication<'a> {
     deciding_claim: &'a Option<String>,
     missing: &'a BTreeSet<String>,
     content_available: bool,
+    conversions: Vec<&'static str>,
+    frame_reviewed: bool,
     eligible: &'a Eligibility,
     status: &'a Status,
     reasons: &'a BTreeSet<String>,

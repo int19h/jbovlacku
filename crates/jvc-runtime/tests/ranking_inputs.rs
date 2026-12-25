@@ -1,8 +1,9 @@
 //! Ranking from the public ranking inputs gives the JSON that ranking the full
 //! evaluation gives. These tests guard the wire: if ranking reads a field that
 //! the wire lacks, the two results differ.
-use jvc_runtime::rank_word_state;
-use jvc_state::{Evaluation, RankingBase, WordInputs};
+use jvc_core::virtual_definition_id_parts;
+use jvc_runtime::{rank_word_state, rank_word_state_with_groups};
+use jvc_state::{ConversionGroup, Evaluation, RankingBase, WordInputs};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::rc::Rc;
@@ -33,6 +34,10 @@ const VISITOR: u8 = 15;
 const GUEST: u8 = 16;
 /// Known to no public record.
 const OUTSIDE: u8 = 17;
+/// Known only from a judgment on the canonical converted word's stored definition.
+const CANON_JUDGE: u8 = 18;
+/// Known only from a judgment on a virtual target.
+const VIRTUAL_JUDGE: u8 = 19;
 const OLD_ROOT: u8 = 0x86;
 const OLD_EXCLUDED: u8 = 0x88;
 const OLD_SUSPENDED: u8 = 0x89;
@@ -64,6 +69,22 @@ fn states_word() -> String {
 fn quiet_word() -> String {
     id("jvw1:", 4)
 }
+/// Base word whose definitions feed conversion groups.
+fn base_word() -> String {
+    id("jvw1:", 6)
+}
+/// Second base word that holds a retained definition without a body.
+fn missing_base_word() -> String {
+    id("jvw1:", 7)
+}
+/// Canonical converted word (`te` + base).
+fn canonical_converted_word() -> String {
+    id("jvw1:", 8)
+}
+/// Alias converted word (`ter` + base lujvo).
+fn alias_converted_word() -> String {
+    id("jvw1:", 9)
+}
 fn words() -> [String; 5] {
     [
         scoped_word(),
@@ -93,7 +114,13 @@ struct Publications {
 }
 impl Publications {
     /// Adds a publication with ordinary states, and then applies `changes`.
-    fn add(&mut self, word: &str, language: Option<&str>, assignment: Option<u32>, changes: Value) {
+    fn add(
+        &mut self,
+        word: &str,
+        language: Option<&str>,
+        assignment: Option<u32>,
+        changes: Value,
+    ) -> String {
         let event = id("jve1:", self.publications.len() as u32 + 1);
         let mut publication = json!({
             "id": event, "issuer": key(ANN), "word": word, "language": language,
@@ -103,13 +130,18 @@ impl Publications {
             "account": null, "authority": "native", "controller": null, "claim": null,
             "observations": [], "status_frontier": [], "deciding_claim": null,
             "controller_candidates": [], "missing": [], "reasons": [],
-            "content_available": true, "eligible": "eligible", "status": "active",
+            "content_available": true, "conversions": 0, "frame_reviewed": false,
+            "eligible": "eligible", "status": "active",
         });
         let mut interpretation = json!("effective");
+        let mut receipt_body = json!("valid");
+        let mut receipt_reasons = json!([]);
         let mut judgments = json!([[ROOT_TWO, "bless"]]);
         for (field, value) in changes.as_object().unwrap() {
             match field.as_str() {
                 "interpretation" => interpretation = value.clone(),
+                "receipt_body" => receipt_body = value.clone(),
+                "receipt_reasons" => receipt_reasons = value.clone(),
                 "judgments" => judgments = value.clone(),
                 _ => publication[field] = value.clone(),
             }
@@ -123,9 +155,20 @@ impl Publications {
         }
         self.receipts.insert(
             event.clone(),
-            json!({"interpretation": interpretation, "body": "valid", "reasons": []}),
+            json!({"interpretation": interpretation, "body": receipt_body, "reasons": receipt_reasons}),
         );
-        self.publications.insert(event, publication);
+        self.publications.insert(event.clone(), publication);
+        event
+    }
+
+    fn judge_virtual(&mut self, base: &str, conv: &str, rows: &[(u8, &str)]) -> String {
+        let target = virtual_definition_id_parts(base, conv).unwrap();
+        for (person, verdict) in rows {
+            self.judgments
+                .entry(target.clone())
+                .or_insert_with(|| json!({}))[key(*person)] = json!(verdict);
+        }
+        target
     }
 }
 
@@ -257,7 +300,7 @@ fn evaluation_json(calculation: &str) -> Value {
 
     let rule = |actor: u8, subject: u8, scope: Value, values: &[&str]| json!({"actor": key(actor), "subject": key(subject), "scope": scope, "values": values});
     let mut key_actor: Map<String, Value> =
-        (1..=16).map(|n| (key(n), Value::String(key(n)))).collect();
+        (1..=19).map(|n| (key(n), Value::String(key(n)))).collect();
     for (old, person) in [
         (OLD_ROOT, ROOT_MOVED),
         (OLD_EXCLUDED, EXCLUDED_MOVED),
@@ -563,7 +606,7 @@ fn ranking_inputs_have_the_documented_wire_form() {
     assert_eq!(
         serde_json::to_value(&base).unwrap(),
         json!({
-            "version": 1, "view": view(), "available": true, "reasons": [],
+            "version": 2, "view": view(), "available": true, "reasons": [],
             "policy": {
                 "calculation": EXACT[0], "H": q(3, 1), "alpha": q(1, 2), "work": 1_000_000,
                 "roots": [{"identity": key(OLD_ROOT), "q": q(3, 2)}],
@@ -588,12 +631,13 @@ fn ranking_inputs_have_the_documented_wire_form() {
     assert_eq!(
         serde_json::to_value(&inputs).unwrap(),
         json!({
-            "version": 1,
+            "version": 2,
             "publications": [{
                 "id": quiet, "kind": "definition.publish", "language": "en", "assignment": null,
                 "eligible": "eligible", "content_available": true, "status": "active",
-                "effective": true,
+                "effective": true, "imported": false, "conversions": [], "frame_reviewed": false,
             }],
+            "groups": [],
             "judgments": {quiet: {key(ROOT_TWO): "bless"}},
             "trust": [rule(BOB, scope("*", &quiet_word(), "*"))],
         })
@@ -606,7 +650,7 @@ fn ranking_inputs_have_the_documented_wire_form() {
 }
 
 #[test]
-fn an_unknown_ranking_input_version_is_refused() {
+fn i2_version_one_and_unknown_ranking_input_versions_are_refused() {
     let full = evaluation(evaluation_json(EXACT[0]));
     let (base, inputs) = (full.ranking_base(), full.word_inputs(&quiet_word()));
     let refused = |base: &RankingBase, inputs: &WordInputs| {
@@ -615,9 +659,292 @@ fn an_unknown_ranking_input_version_is_refused() {
             .code
             == "ranking_inputs"
     };
-    let (mut next_base, mut next_inputs) = (base.clone(), inputs.clone());
-    next_base.version = 2;
-    next_inputs.version = 2;
-    assert!(refused(&next_base, &inputs));
-    assert!(refused(&base, &next_inputs));
+    for bad_version in [0, 1, 3] {
+        let (mut bad_base, mut bad_inputs) = (base.clone(), inputs.clone());
+        bad_base.version = bad_version;
+        bad_inputs.version = bad_version;
+        assert!(refused(&bad_base, &inputs), "base version {bad_version}");
+        assert!(refused(&base, &bad_inputs), "inputs version {bad_version}");
+        assert!(
+            refused(&bad_base, &bad_inputs),
+            "both version {bad_version}"
+        );
+    }
+}
+
+fn extended_virtual_evaluation_json(
+    calculation: &str,
+) -> (Value, ConversionGroup, ConversionGroup) {
+    let mut value = evaluation_json(calculation);
+    let mut all = Publications {
+        publications: serde_json::from_value(value["publications"].take()).unwrap(),
+        receipts: serde_json::from_value(value["receipts"].take()).unwrap(),
+        judgments: serde_json::from_value(value["judgments"].take()).unwrap(),
+    };
+    let base_w = base_word();
+    let missing_base_w = missing_base_word();
+    let canon_w = canonical_converted_word();
+    let alias_w = alias_converted_word();
+
+    // Stored unjudged imported definition FIRST (smaller ID), then unjudged native definition
+    // (larger ID), so zero-order category sorting puts native BEFORE import and fails if
+    // `imported` were restored as `false`!
+    let d_canon_import_unjudged = all.add(
+        &canon_w,
+        Some("en"),
+        None,
+        json!({"imported": true, "judgments": []}),
+    );
+    let d_canon_native_unjudged = all.add(
+        &canon_w,
+        Some("en"),
+        None,
+        json!({"imported": false, "frame_reviewed": true, "judgments": []}),
+    );
+    assert!(d_canon_import_unjudged < d_canon_native_unjudged);
+
+    // Stored judged definition on canonical_word so its judge CANON_JUDGE enters the
+    // `(definition, canonical_word, "en")` context even when ranking `alias_word`!
+    all.add(
+        &canon_w,
+        Some("en"),
+        None,
+        json!({"judgments": [[CANON_JUDGE, "bless"]]}),
+    );
+
+    // Stored unjudged imported and native definitions on alias_word too, plus a judged one.
+    let d_alias_import_unjudged = all.add(
+        &alias_w,
+        Some("en"),
+        None,
+        json!({"imported": true, "judgments": []}),
+    );
+    let d_alias_native_unjudged = all.add(
+        &alias_w,
+        Some("en"),
+        None,
+        json!({"imported": false, "frame_reviewed": true, "judgments": []}),
+    );
+    assert!(d_alias_import_unjudged < d_alias_native_unjudged);
+    all.add(
+        &alias_w,
+        Some("en"),
+        None,
+        json!({"judgments": [[ANN, "bless"], [BOB, "curse"]]}),
+    );
+
+    // Base publications on base_word (conversions bitmask 3 = se | te):
+    // 1. Unreviewed imported active base (unjudged virtual -> category 3).
+    let b_unrev = all.add(
+        &base_w,
+        Some("en"),
+        None,
+        json!({"imported": true, "conversions": 3, "frame_reviewed": false, "judgments": []}),
+    );
+    // 2. Reviewed imported active base (judged virtual).
+    let b_rev_judged = all.add(
+        &base_w,
+        Some("en"),
+        None,
+        json!({"imported": true, "conversions": 3, "frame_reviewed": true}),
+    );
+    all.judge_virtual(
+        &b_rev_judged,
+        "te",
+        &[(VIRTUAL_JUDGE, "bless"), (CID, "curse"), (READER, "bless")],
+    );
+    // 3. Native active base (unjudged virtual -> category 1).
+    all.add(
+        &base_w,
+        Some("en"),
+        None,
+        json!({"imported": false, "conversions": 3, "frame_reviewed": true, "judgments": []}),
+    );
+    // 4. Deprecated base with three judgments on its virtual.
+    let b_dep = all.add(
+        &base_w,
+        Some("en"),
+        None,
+        json!({"conversions": 3, "frame_reviewed": true, "status": "deprecated"}),
+    );
+    all.judge_virtual(
+        &b_dep,
+        "te",
+        &[(ROOT_TWO, "bless"), (ANN, "bless"), (BOB, "curse")],
+    );
+    // 5. Valid body lacking "te" (conversions = 1 = se only).
+    let b_no_te = all.add(&base_w, Some("en"), None, json!({"conversions": 1}));
+    let _ = (b_unrev, b_no_te);
+    // 6. Unselected import with "te".
+    all.add(
+        &base_w,
+        Some("en"),
+        None,
+        json!({"imported": true, "conversions": 3, "eligible": "not_selected"}),
+    );
+
+    // Second base word holding a retained base WITHOUT a body (real missing-body receipt state)
+    // plus an invalid-body base (must produce none, not unavailable).
+    let b_missing = all.add(
+        &missing_base_w,
+        Some("en"),
+        None,
+        json!({
+            "content_available": false,
+            "eligible": "unknown",
+            "interpretation": "unavailable",
+            "receipt_body": "missing",
+            "receipt_reasons": ["body_unavailable"],
+            "judgments": []
+        }),
+    );
+    all.judge_virtual(&b_missing, "te", &[(ROOT_TWO, "bless")]);
+    all.add(
+        &missing_base_w,
+        Some("en"),
+        None,
+        json!({
+            "content_available": false,
+            "eligible": "unknown",
+            "interpretation": "unavailable",
+            "receipt_body": "invalid:schema",
+            "receipt_reasons": ["body_unavailable"],
+            "judgments": []
+        }),
+    );
+
+    value["publications"] = Value::Object(all.publications);
+    value["receipts"] = Value::Object(all.receipts);
+    value["judgments"] = Value::Object(all.judgments);
+
+    // Trust rules scoped to `context_word` (`canon_w`) AND to `alias_w`, including an edge
+    // through CANON_JUDGE so losing `context_publications` on `alias_w` would alter scores!
+    let rule = |actor: u8, subject: u8, scope: Value, values: &[&str]| json!({"actor": key(actor), "subject": key(subject), "scope": scope, "values": values});
+    let rules = value["trust"].as_array_mut().unwrap();
+    rules.push(rule(
+        ROOT_TWO,
+        VIRTUAL_JUDGE,
+        scope("definition", &canon_w, "en"),
+        &["heed"],
+    ));
+    rules.push(rule(
+        ROOT_TWO,
+        CANON_JUDGE,
+        scope("definition", &canon_w, "en"),
+        &["heed"],
+    ));
+    rules.push(rule(
+        CANON_JUDGE,
+        VIRTUAL_JUDGE,
+        scope("definition", &canon_w, "en"),
+        &["heed"],
+    ));
+    rules.push(rule(
+        READER,
+        VIRTUAL_JUDGE,
+        scope("definition", &canon_w, "en"),
+        &["shun"],
+    ));
+    rules.push(rule(
+        ROOT_HALF,
+        ANN,
+        scope("definition", &alias_w, "en"),
+        &["heed"],
+    ));
+
+    let clean_group = ConversionGroup {
+        base_word: base_w,
+        conversion: "te".into(),
+        context_word: canon_w.clone(),
+    };
+    let missing_group = ConversionGroup {
+        base_word: missing_base_w,
+        conversion: "se".into(),
+        context_word: id("jvw1:", 10),
+    };
+    (value, clean_group, missing_group)
+}
+
+#[test]
+fn i1_virtual_groups_context_rules_missing_body_and_imported_zero_order_match_full_evaluation() {
+    for calculation in EXACT {
+        let (value, clean_group, mut missing_group) = extended_virtual_evaluation_json(calculation);
+        // Set missing_group conversion to "te" so it matches the blessed virtual on b_missing.
+        missing_group.conversion = "te".into();
+        let full = evaluation(value);
+        let canon_w = canonical_converted_word();
+        let alias_w = alias_converted_word();
+
+        for (label, overlay) in overlays() {
+            let refused = [
+                "suspended issuer",
+                "suspended issuer by an old key",
+                "another base view",
+            ]
+            .contains(&label);
+
+            for word in [&canon_w, &alias_w] {
+                for groups in [
+                    vec![clean_group.clone()],
+                    vec![clean_group.clone(), missing_group.clone()],
+                ] {
+                    let base: RankingBase = over_the_wire(&full.ranking_base());
+                    let inputs: WordInputs =
+                        over_the_wire(&full.word_inputs_with_groups(word, &groups).unwrap());
+                    assert_eq!(inputs.conversion_groups(), groups);
+                    let small = Evaluation::from_ranking_inputs(&base, word, &inputs).unwrap();
+
+                    let rank_with = |ev: &Evaluation, gs: &[ConversionGroup]| {
+                        let scoped = ev.with_overlay(overlay.clone().map(Rc::new), |issuer| {
+                            ev.lifecycle.is_suspended(issuer)
+                        });
+                        serde_json::to_vec(
+                            &rank_word_state_with_groups(&scoped, word, Some(64), gs).unwrap(),
+                        )
+                        .unwrap()
+                    };
+                    let expected_bytes = rank_with(&full, &groups);
+                    let actual_bytes = rank_with(&small, &inputs.conversion_groups());
+                    assert_eq!(
+                        actual_bytes,
+                        expected_bytes,
+                        "{calculation}, {label}, {word}, groups={}",
+                        groups.len()
+                    );
+
+                    if !refused && groups.len() == 1 {
+                        let parsed: Value = serde_json::from_slice(&actual_bytes).unwrap();
+                        assert!(parsed["unavailable_scores"].as_array().unwrap().is_empty());
+                        let flat_layers: Vec<&str> = parsed["layers"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .flat_map(|layer| layer.as_array().unwrap())
+                            .map(|v| v.as_str().unwrap())
+                            .collect();
+                        // Verify native unjudged precedes imported unjudged despite larger event ID.
+                        let (imp_id, nat_id) = if word == &canon_w {
+                            (id("jve1:", 45), id("jve1:", 46))
+                        } else {
+                            (id("jve1:", 48), id("jve1:", 49))
+                        };
+                        let pos_nat = flat_layers.iter().position(|id| *id == nat_id).unwrap();
+                        let pos_imp = flat_layers.iter().position(|id| *id == imp_id).unwrap();
+                        assert!(
+                            pos_nat < pos_imp,
+                            "{calculation}, {label}: native {nat_id} must precede imported {imp_id}"
+                        );
+                    }
+                    if !refused && groups.len() == 2 {
+                        let parsed: Value = serde_json::from_slice(&actual_bytes).unwrap();
+                        assert_eq!(
+                            parsed["unavailable_scores"].as_array().unwrap().len(),
+                            1,
+                            "missing-body base produces one unavailable virtual; invalid-body produces none"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

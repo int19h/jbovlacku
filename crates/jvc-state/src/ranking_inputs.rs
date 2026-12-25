@@ -8,19 +8,24 @@
 //! - `selected_view`, `available`, and `reasons`
 //! - in the view policy: `calculation`, `H`, `alpha`, `work`, the `identity`
 //!   and `q` of each root, and the `identity` of each exclusion
-//! - in a publication of the word: `id`, `kind`, `language`, `assignment`,
-//!   `eligible`, `content_available`, and `status`
-//! - whether the receipt of a publication is `effective`
-//! - the judgments on those publications and on their rafsi assignments
+//! - in a publication of the word or of a conversion group: `id`, `kind`,
+//!   `language`, `assignment`, `eligible`, `content_available`, `status`,
+//!   `effective`, `imported`, `conversions`, `frame_reviewed`, and
+//!   `missing_body`
+//! - the conversion groups of the request, with their base publications and
+//!   any separate `context_word` publications
+//! - the judgments on those publications, on their rafsi assignments, and on
+//!   the virtual targets of the groups
 //! - `lifecycle.key_actor` and `lifecycle.suspended`
-//! - in a trust rule: `actor`, `subject`, `scope`, and `values`
+//! - in a trust rule: `actor`, `subject`, `scope`, and `values` (for the word
+//!   and for every `context_word`)
 //!
 //! If ranking reads a new field, that field needs a place here.
 //! `crates/jvc-runtime/tests/ranking_inputs.rs` compares both paths.
 use super::*;
 use serde_json::json;
 
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 
 /// The part that is the same for every word.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -74,6 +79,19 @@ pub struct RankingScope {
     pub language: String,
 }
 
+/// One conversion group with the base publications that ranking reads, plus
+/// the `context_word` publications when `context_word` differs from the
+/// ranked word.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RankingGroup {
+    pub base_word: String,
+    pub conversion: String,
+    pub context_word: String,
+    pub publications: Vec<RankingPublication>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context_publications: Vec<RankingPublication>,
+}
+
 /// The part that belongs to one word.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WordInputs {
@@ -81,11 +99,26 @@ pub struct WordInputs {
     /// Every publication of the word, sorted by ID. Ranking skips some of
     /// them, but the people of a ranking context come from all of them.
     pub publications: Vec<RankingPublication>,
-    /// By publication ID or rafsi assignment ID, and then by person.
+    /// The conversion groups of the request, in request order.
+    pub groups: Vec<RankingGroup>,
+    /// By publication ID, rafsi assignment ID, or virtual ID, and then by person.
     pub judgments: BTreeMap<String, BTreeMap<String, Judgment>>,
-    /// The rules whose scope names this word.
+    /// The rules whose scope names this word or a group's `context_word`.
     pub trust: Vec<RankingRule>,
 }
+impl WordInputs {
+    pub fn conversion_groups(&self) -> Vec<ConversionGroup> {
+        self.groups
+            .iter()
+            .map(|group| ConversionGroup {
+                base_word: group.base_word.clone(),
+                conversion: group.conversion.clone(),
+                context_word: group.context_word.clone(),
+            })
+            .collect()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RankingPublication {
     pub id: String,
@@ -99,6 +132,12 @@ pub struct RankingPublication {
     pub status: Status,
     /// The receipt interpretation of the publication is `effective`.
     pub effective: bool,
+    pub imported: bool,
+    pub conversions: Vec<String>,
+    pub frame_reviewed: bool,
+    /// True only when a causally retained publication lacks its body.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing_body: bool,
 }
 
 fn text(value: ValueView) -> String {
@@ -112,8 +151,44 @@ fn ratio(value: ValueView) -> Ratio {
         denominator: value.index("denominator").as_i64().unwrap_or(0),
     }
 }
+fn parse_conversion_bits(names: &[String]) -> Option<u8> {
+    let mut mask = 0u8;
+    let mut prev_bit = 0u8;
+    for name in names {
+        let bit = jvc_core::conversion_bit(name)?;
+        if bit <= prev_bit {
+            return None;
+        }
+        prev_bit = bit;
+        mask |= bit;
+    }
+    Some(mask)
+}
 
 impl Evaluation {
+    fn ranking_publication(&self, publication: &Publication) -> RankingPublication {
+        RankingPublication {
+            id: publication.id.clone(),
+            kind: publication.kind.clone(),
+            language: publication.language.clone(),
+            assignment: publication.assignment.clone(),
+            eligible: publication.eligible.clone(),
+            content_available: publication.content_available,
+            status: publication.status.clone(),
+            effective: self
+                .receipts
+                .get(&publication.id)
+                .is_some_and(|receipt| receipt.interpretation == Interpretation::Effective),
+            imported: publication.imported,
+            conversions: jvc_core::conversion_names(publication.conversions)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            frame_reviewed: publication.frame_reviewed,
+            missing_body: self.base_has_missing_body(publication),
+        }
+    }
+
     pub fn ranking_base(&self) -> RankingBase {
         RankingBase {
             version: VERSION,
@@ -147,7 +222,7 @@ impl Evaluation {
                 .map(|(key, actor)| (key.clone(), actor.clone()))
                 .collect(),
             suspended: self.lifecycle.suspended.clone(),
-            trust: self.ranking_rules("*"),
+            trust: self.ranking_rules_for_words(&["*"]),
         }
     }
 
@@ -157,19 +232,7 @@ impl Evaluation {
             .publications
             .values()
             .filter(|publication| publication.word == word)
-            .map(|publication| RankingPublication {
-                id: publication.id.clone(),
-                kind: publication.kind.clone(),
-                language: publication.language.clone(),
-                assignment: publication.assignment.clone(),
-                eligible: publication.eligible.clone(),
-                content_available: publication.content_available,
-                status: publication.status.clone(),
-                effective: self
-                    .receipts
-                    .get(&publication.id)
-                    .is_some_and(|receipt| receipt.interpretation == Interpretation::Effective),
-            })
+            .map(|publication| self.ranking_publication(publication))
             .collect();
         // Many publications can claim one assignment.
         let targets: BTreeSet<&str> = publications
@@ -181,16 +244,92 @@ impl Evaluation {
         WordInputs {
             version: VERSION,
             publications,
+            groups: Vec::new(),
             judgments,
-            trust: self.ranking_rules(word),
+            trust: self.ranking_rules_for_words(&[word]),
         }
     }
 
-    fn ranking_rules(&self, word: &str) -> Vec<RankingRule> {
+    /// One pass over the publications and the trust rules, including the
+    /// requested conversion groups.
+    pub fn word_inputs_with_groups(
+        &self,
+        word: &str,
+        groups: &[ConversionGroup],
+    ) -> jvc_core::Result<WordInputs> {
+        validate_conversion_groups(groups)?;
+        if groups.is_empty() {
+            return Ok(self.word_inputs(word));
+        }
+        let mut publications = Vec::new();
+        let mut ranking_groups: Vec<RankingGroup> = groups
+            .iter()
+            .map(|group| RankingGroup {
+                base_word: group.base_word.clone(),
+                conversion: group.conversion.clone(),
+                context_word: group.context_word.clone(),
+                publications: Vec::new(),
+                context_publications: Vec::new(),
+            })
+            .collect();
+        let mut virtual_targets = BTreeSet::new();
+        for publication in self.publications.values() {
+            if publication.word == word {
+                publications.push(self.ranking_publication(publication));
+            }
+            for (index, group) in groups.iter().enumerate() {
+                if publication.word == group.base_word {
+                    ranking_groups[index]
+                        .publications
+                        .push(self.ranking_publication(publication));
+                    if let Some(candidate) = self.virtual_candidate(group, publication) {
+                        virtual_targets.insert(candidate.id);
+                    }
+                }
+                if group.context_word != word && publication.word == group.context_word {
+                    ranking_groups[index]
+                        .context_publications
+                        .push(self.ranking_publication(publication));
+                }
+            }
+        }
+        let mut targets: BTreeSet<&str> = publications
+            .iter()
+            .chain(
+                ranking_groups
+                    .iter()
+                    .flat_map(|group| &group.context_publications),
+            )
+            .flat_map(|p| std::iter::once(&p.id).chain(&p.assignment))
+            .map(String::as_str)
+            .collect();
+        targets.extend(virtual_targets.iter().map(String::as_str));
+        let judgments = policy::judgments_for_targets(targets.into_iter(), &self.judgments);
+        let mut scoped_words = BTreeSet::from([word]);
+        for group in groups {
+            scoped_words.insert(group.context_word.as_str());
+        }
+        let scoped_words: Vec<&str> = scoped_words.into_iter().collect();
+        Ok(WordInputs {
+            version: VERSION,
+            publications,
+            groups: ranking_groups,
+            judgments,
+            trust: self.ranking_rules_for_words(&scoped_words),
+        })
+    }
+
+    fn ranking_rules_for_words(&self, words: &[&str]) -> Vec<RankingRule> {
         let mut rules: Vec<_> = self
             .trust
             .iter()
-            .filter(|rule| rule.scope.view().index("word").as_str() == Some(word))
+            .filter(|rule| {
+                rule.scope
+                    .view()
+                    .index("word")
+                    .as_str()
+                    .is_some_and(|w| words.contains(&w))
+            })
             .map(|rule| {
                 let scope = rule.scope.view();
                 RankingRule {
@@ -222,6 +361,14 @@ impl Evaluation {
                 "ranking input version is unsupported",
             ));
         }
+        let groups = inputs.conversion_groups();
+        validate_conversion_groups(&groups).map_err(|error| {
+            if error.code == "resource_unavailable" {
+                error
+            } else {
+                jvc_core::Error::new("ranking_inputs", error.message)
+            }
+        })?;
         let mut result = empty_evaluation(&EvaluationOptions {
             selected_view: base.view.clone(),
             import_selections: BTreeMap::new(),
@@ -260,30 +407,47 @@ impl Evaluation {
                 values: rule.values.clone(),
             })
             .collect();
-        for publication in &inputs.publications {
-            result.receipts.insert(
-                publication.id.clone(),
+        let mut insert_publication = |owner_word: &str,
+                                      publication: &RankingPublication|
+         -> jvc_core::Result<()> {
+            let conversions = parse_conversion_bits(&publication.conversions).ok_or_else(|| {
+                jvc_core::Error::new("ranking_inputs", "invalid publication conversions")
+            })?;
+            let receipt = if publication.effective {
                 Receipt {
-                    interpretation: if publication.effective {
-                        Interpretation::Effective
+                    interpretation: Interpretation::Effective,
+                    body: if publication.content_available {
+                        "valid".into()
                     } else {
-                        Interpretation::Inert
+                        "missing".into()
                     },
+                    reasons: BTreeSet::new(),
+                }
+            } else if publication.missing_body && !publication.content_available {
+                Receipt {
+                    interpretation: Interpretation::Unavailable,
+                    body: "missing".into(),
+                    reasons: BTreeSet::from(["body_unavailable".to_owned()]),
+                }
+            } else {
+                Receipt {
+                    interpretation: Interpretation::Inert,
                     body: String::new(),
                     reasons: BTreeSet::new(),
-                },
-            );
+                }
+            };
+            result.receipts.insert(publication.id.clone(), receipt);
             result.publications.insert(
                 publication.id.clone(),
                 Publication {
                     id: publication.id.clone(),
                     issuer: String::new(),
                     kind: publication.kind.clone(),
-                    word: word.into(),
+                    word: owner_word.into(),
                     language: publication.language.clone(),
                     assignment: publication.assignment.clone(),
                     lineage: BTreeMap::new(),
-                    imported: false,
+                    imported: publication.imported,
                     source: None,
                     source_record: None,
                     account: None,
@@ -297,11 +461,25 @@ impl Evaluation {
                     witness_contributions: Contributions::default(),
                     missing: BTreeSet::new(),
                     content_available: publication.content_available,
+                    conversions,
+                    frame_reviewed: publication.frame_reviewed,
                     eligible: publication.eligible.clone(),
                     status: publication.status.clone(),
                     reasons: BTreeSet::new(),
                 },
             );
+            Ok(())
+        };
+        for publication in &inputs.publications {
+            insert_publication(word, publication)?;
+        }
+        for group in &inputs.groups {
+            for publication in &group.publications {
+                insert_publication(&group.base_word, publication)?;
+            }
+            for publication in &group.context_publications {
+                insert_publication(&group.context_word, publication)?;
+            }
         }
         Ok(result)
     }

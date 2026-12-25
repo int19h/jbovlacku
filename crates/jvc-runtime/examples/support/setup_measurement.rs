@@ -247,7 +247,7 @@ pub fn small_shapes() -> AllocationCoverage {
         "lineage":{}, "imported":false, "source":null, "source_record":null, "account":null,
         "authority":"native", "controller":null, "claim":null, "observations":[], "status_frontier":[],
         "deciding_claim":null, "controller_candidates":[], "missing":[],
-        "content_available":true, "eligible":"eligible", "status":"active", "reasons":[]
+        "content_available":true, "conversions":0, "frame_reviewed":false, "eligible":"eligible", "status":"active", "reasons":[]
     });
     for n in [
         0, 1, 2, 5, 6, 7, 10, 11, 12, 13, 17, 23, 24, 63, 64, 65, 80, 81, 82, 87, 88, 89, 90, 95,

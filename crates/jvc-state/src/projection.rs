@@ -1,7 +1,7 @@
 use super::*;
 use jvc_core::{Error, Result};
 
-pub const PROJECTION_ROW_VERSION: u8 = 1;
+pub const PROJECTION_ROW_VERSION: u8 = 2;
 const MAX_ROW_BYTES: usize = 1024 * 1024;
 const KINDS: &[&str] = &[
     "identity.merge",
@@ -53,6 +53,8 @@ impl ProjectionRow {
         if !retained && self.node.body_hash.is_some() {
             self.node.body = None;
             self.node.body_label = "missing".into();
+            self.node.conversions = 0;
+            self.node.frame_reviewed = false;
         }
     }
 
@@ -128,6 +130,16 @@ impl ProjectionRow {
         }
         output.push(u8::from(node.semantic));
         output.push(body_code);
+        if node.conversions > 0x0f
+            || ((!node.semantic || node.kind != "definition.publish" || body_code != 2)
+                && (node.conversions != 0 || node.frame_reviewed))
+        {
+            return Err(Error::new(
+                "projection_row",
+                "conversion flags do not match record",
+            ));
+        }
+        output.push(node.conversions | (u8::from(node.frame_reviewed) << 4));
         if let Some(reason) = invalid_reason {
             put_bytes(&mut output, reason.as_bytes())?;
         }
@@ -189,6 +201,12 @@ impl ProjectionRow {
         if body_code > 4 {
             return Err(Error::new("projection_row", "unknown body code"));
         }
+        let conversion_flags = input.byte()?;
+        if conversion_flags > 0x1f {
+            return Err(Error::new("projection_row", "invalid conversion flags"));
+        }
+        let conversions = conversion_flags & 0x0f;
+        let frame_reviewed = (conversion_flags & 0x10) != 0;
         let invalid_reason = if body_code >= 3 {
             Some(input.text()?.to_owned())
         } else {
@@ -218,6 +236,25 @@ impl ProjectionRow {
         if kind != expected_kind.as_deref().unwrap_or_default() {
             return Err(Error::new("projection_row", "kind does not match action"));
         }
+        if (!semantic || kind != "definition.publish" || body_code != 2)
+            && (conversions != 0 || frame_reviewed)
+        {
+            return Err(Error::new(
+                "projection_row",
+                "conversion flags do not match record",
+            ));
+        }
+        if semantic
+            && kind == "definition.publish"
+            && body_code == 2
+            && action.view().index("origin").as_str() == Some("native")
+            && !frame_reviewed
+        {
+            return Err(Error::new(
+                "projection_row",
+                "native definition requires reviewed frame",
+            ));
+        }
         let body_label = match body_code {
             0 => "absent".into(),
             1 => "missing".into(),
@@ -236,6 +273,8 @@ impl ProjectionRow {
                 body_hash,
                 body,
                 body_label,
+                conversions,
+                frame_reviewed,
             },
         })
     }
@@ -318,6 +357,8 @@ mod tests {
                 body_hash: Some(text_id("sha256:", [4; 32])),
                 body: Some(CompactValue::from(&json!({"legacy": null}))),
                 body_label: "valid".into(),
+                conversions: 0,
+                frame_reviewed: false,
             },
         }
     }
