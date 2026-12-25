@@ -1,0 +1,1239 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { before, test } from "node:test";
+
+(globalThis as { location?: unknown }).location = {
+  origin: "http://peer.test",
+  host: "peer.test",
+};
+(globalThis as { window?: unknown }).window = globalThis;
+
+const core = await import("../../../../packages/core/src/index.ts");
+const { RequestError, TransportError } = await import("../../src/data/api.ts");
+const { emptyOverlay } = await import("../../src/data/store.ts");
+const { effectiveOverlay, overlayDigest } =
+  await import("../../src/data/overlay.ts");
+const { Ranker, RankerError } = await import("../../src/data/ranker.ts");
+const { RankWorker } = await import("../../src/workers/rank.ts");
+
+import type { Overlay } from "../../src/data/store.ts";
+import type {
+  RankWorkerPort,
+  RankingBaseData,
+  WordWithInputs,
+} from "../../src/data/ranker.ts";
+import type {
+  CoreRanking,
+  RankWorkerRequest,
+  RankWorkerResponse,
+} from "../../src/workers/rank.ts";
+
+before(async () => {
+  await core.initializeCore(
+    await readFile(
+      new URL(
+        "../../../../packages/core/generated/jvc_runtime_bg.wasm",
+        import.meta.url,
+      ),
+    ),
+  );
+});
+
+const hash = (ch: string) => `sha256:${ch.repeat(64)}`;
+const event = (ch: string) => `jve1:${ch.repeat(64)}`;
+const word = (ch: string) => `jvw1:${ch.repeat(64)}`;
+const key = (ch: string) => `ed25519:${ch.repeat(64)}`;
+const allScope = {
+  kind: "*" as const,
+  word: "*" as const,
+  language: "*" as const,
+};
+
+function makeBase(
+  viewId = event("a"),
+  actors: Record<string, string> = {},
+  roots: string[] = [],
+): RankingBaseData {
+  return {
+    version: 1,
+    view: viewId,
+    available: true,
+    reasons: [],
+    policy: {
+      calculation: "simple-routes-shun-v1",
+      H: { numerator: 3, denominator: 1 },
+      alpha: { numerator: 1, denominator: 2 },
+      work: 1000,
+      roots: roots.map((identity) => ({
+        identity,
+        q: { numerator: 1, denominator: 1 },
+      })),
+      excluded: [],
+    },
+    key_actor: actors,
+    suspended: {},
+    trust: [],
+  };
+}
+
+function makeWordResponse(
+  baseId: string,
+  options: {
+    snapshot?: string;
+    view?: string;
+    logicalInventory?: string;
+    inputs?: unknown;
+    omitInputs?: boolean;
+  } = {},
+): WordWithInputs {
+  const snapshot = options.snapshot ?? hash("1");
+  const view = options.view ?? event("a");
+  if (options.omitInputs) return { snapshot, view };
+  return {
+    snapshot,
+    view,
+    ranking_inputs:
+      "inputs" in options
+        ? options.inputs
+        : {
+            version: 1,
+            base: baseId,
+            logical_inventory: options.logicalInventory ?? hash("9"),
+            publications: [],
+            judgments: {},
+            trust: [],
+          },
+  };
+}
+
+function coreResult(overlayHash: string, target = event("d")): CoreRanking {
+  return {
+    calculation: {
+      incomplete_identities: [],
+      suspensions: [],
+      algorithm: "simple-routes-shun-v1",
+      budget: 1000,
+      completed: 4,
+      exact: true,
+      overlay: overlayHash,
+    },
+    scores: [
+      {
+        target,
+        support: [
+          { numerator: "1", denominator: "1" },
+          { numerator: "1", denominator: "1" },
+        ],
+        opposition: [
+          { numerator: "0", denominator: "1" },
+          { numerator: "0", denominator: "1" },
+        ],
+        net: [
+          { numerator: "1", denominator: "1" },
+          { numerator: "1", denominator: "1" },
+        ],
+        direct_reviewers: 1,
+        status: "active",
+        reviewers: [],
+        reviewers_complete: true,
+      },
+    ],
+    layers: [[target]],
+    unavailable_scores: [],
+  };
+}
+
+class FakeWorker implements RankWorkerPort {
+  onmessage: ((event: MessageEvent<RankWorkerResponse>) => void) | null = null;
+  onerror: ((event: ErrorEvent) => void) | null = null;
+  onmessageerror: ((event: MessageEvent) => void) | null = null;
+  messages: RankWorkerRequest[] = [];
+  terminated = 0;
+  handler: (
+    request: RankWorkerRequest,
+    worker: FakeWorker,
+  ) => Promise<RankWorkerResponse | null> | RankWorkerResponse | null;
+
+  constructor(
+    handler?: (
+      request: RankWorkerRequest,
+      worker: FakeWorker,
+    ) => Promise<RankWorkerResponse | null> | RankWorkerResponse | null,
+  ) {
+    this.handler =
+      handler ??
+      ((request) => ({
+        type: "ranked",
+        id: request.id,
+        result: coreResult(overlayDigest(request.overlay)),
+      }));
+  }
+
+  postMessage(message: RankWorkerRequest) {
+    const copy = structuredClone(message);
+    this.messages.push(copy);
+    queueMicrotask(async () => {
+      if (this.terminated > 0) return;
+      const reply = await this.handler(copy, this);
+      if (this.terminated > 0 || !reply) return;
+      this.onmessage?.({ data: reply } as MessageEvent<RankWorkerResponse>);
+    });
+  }
+
+  terminate() {
+    this.terminated++;
+  }
+}
+
+function gate() {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { wait, release };
+}
+
+test("U1: two words share a cached or in-flight base, a third base drops the oldest, and a dropped base is requested again", async () => {
+  let currentOverlay: Overlay = emptyOverlay();
+  const session = { identity: key("1") as string | null };
+  const baseCalls: { snapshot: string; view: string }[] = [];
+  const holdD = gate();
+  let dEntered!: () => void;
+  const dStarted = new Promise<void>((resolve) => {
+    dEntered = resolve;
+  });
+  const baseIdForSnapshot = new Map<string, string>([
+    [hash("1"), hash("a")],
+    [hash("2"), hash("b")],
+    [hash("3"), hash("c")],
+    [hash("4"), hash("d")],
+  ]);
+  const workers: FakeWorker[] = [];
+  const ranker = new Ranker(
+    { overlay: async () => structuredClone(currentOverlay) },
+    session,
+    async ({ snapshot, view }) => {
+      baseCalls.push({ snapshot, view });
+      const id = baseIdForSnapshot.get(snapshot)!;
+      if (id === hash("d")) {
+        dEntered();
+        await holdD.wait;
+      }
+      return { id, snapshot, view, base: makeBase(view) };
+    },
+    () => {
+      const w = new FakeWorker();
+      workers.push(w);
+      return w;
+    },
+  );
+
+  // Two words naming base A cause one base request, and the worker gets base A once.
+  await ranker.rank(
+    word("1"),
+    makeWordResponse(hash("a"), { snapshot: hash("1") }),
+  );
+  await ranker.rank(
+    word("2"),
+    makeWordResponse(hash("a"), { snapshot: hash("1") }),
+  );
+  assert.equal(baseCalls.length, 1);
+  assert.equal(workers[0].messages.length, 2);
+  assert.notEqual(workers[0].messages[0].base, undefined);
+  assert.equal(workers[0].messages[1].base, undefined);
+
+  // Base B loads alongside base A (2 bases kept).
+  await ranker.rank(
+    word("3"),
+    makeWordResponse(hash("b"), { snapshot: hash("2") }),
+  );
+  assert.equal(baseCalls.length, 2);
+
+  // Base C is the third base and drops the oldest (base A).
+  await ranker.rank(
+    word("4"),
+    makeWordResponse(hash("c"), { snapshot: hash("3") }),
+  );
+  assert.equal(baseCalls.length, 3);
+
+  // Base B is still in memory, so another word on base B causes no request.
+  await ranker.rank(
+    word("5"),
+    makeWordResponse(hash("b"), { snapshot: hash("2") }),
+  );
+  assert.equal(baseCalls.length, 3);
+
+  // Base A was dropped, so a word naming base A causes a new request and sends base A to the worker again.
+  const workerCountBeforeReadd = workers[0].messages.length;
+  await ranker.rank(
+    word("6"),
+    makeWordResponse(hash("a"), { snapshot: hash("1") }),
+  );
+  assert.equal(baseCalls.length, 4);
+  assert.notEqual(workers[0].messages[workerCountBeforeReadd].base, undefined);
+
+  // Touching base B (currently older than base A) refreshes base B ahead of base A, so base D drops base A and keeps base B.
+  await ranker.rank(
+    word("9"),
+    makeWordResponse(hash("b"), { snapshot: hash("2") }),
+  );
+  assert.equal(baseCalls.length, 4);
+
+  // Two concurrent calls needing base D share one base request.
+  const firstD = ranker.rank(
+    word("7"),
+    makeWordResponse(hash("d"), { snapshot: hash("4") }),
+  );
+  const secondD = ranker.rank(
+    word("8"),
+    makeWordResponse(hash("d"), { snapshot: hash("4") }),
+  );
+  await dStarted;
+  assert.equal(baseCalls.length, 5);
+  holdD.release();
+  await Promise.all([firstD, secondD]);
+  assert.equal(baseCalls.length, 5);
+
+  // Base B stayed in the two-base cache after base D loaded, while base A was dropped.
+  await ranker.rank(
+    word("a"),
+    makeWordResponse(hash("b"), { snapshot: hash("2") }),
+  );
+  assert.equal(baseCalls.length, 5);
+  await ranker.rank(
+    word("b"),
+    makeWordResponse(hash("a"), { snapshot: hash("1") }),
+  );
+  assert.equal(baseCalls.length, 6);
+});
+
+test("U2: the same key ranks once, concurrent identical keys share one ranking, and result 65 drops the oldest result", async () => {
+  const hold = gate();
+  let holdNext = false;
+  let started!: () => void;
+  const rankStarted = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const worker = new FakeWorker(async (request) => {
+    if (holdNext) {
+      holdNext = false;
+      started();
+      await hold.wait;
+    }
+    return {
+      type: "ranked",
+      id: request.id,
+      result: coreResult(overlayDigest(request.overlay)),
+    };
+  });
+  let baseCalls = 0;
+  const ranker = new Ranker(
+    { overlay: async () => emptyOverlay() },
+    { identity: key("1") },
+    async ({ snapshot, view }) => {
+      baseCalls++;
+      return { id: hash("a"), snapshot, view, base: makeBase(view) };
+    },
+    () => worker,
+  );
+
+  // The same key twice sequentially causes one ranking.
+  const r1 = await ranker.rank(word("1"), makeWordResponse(hash("a")));
+  const r2 = await ranker.rank(word("1"), makeWordResponse(hash("a")));
+  assert.deepEqual(r2, r1);
+  assert.equal(worker.messages.length, 1);
+  assert.equal(baseCalls, 1);
+
+  // Two calls with the same key at the same time share one ranking.
+  holdNext = true;
+  const c1 = ranker.rank(word("2"), makeWordResponse(hash("a")));
+  const c2 = ranker.rank(word("2"), makeWordResponse(hash("a")));
+  await rankStarted;
+  hold.release();
+  const [shared1, shared2] = await Promise.all([c1, c2]);
+  assert.deepEqual(shared1, shared2);
+  assert.equal(worker.messages.length, 2);
+
+  // Fill the cache to 64 entries total (words 0..63, reusing word("1") and word("2") or fresh IDs).
+  const freshRanker = new Ranker(
+    { overlay: async () => emptyOverlay() },
+    { identity: key("1") },
+    async ({ snapshot, view }) => ({
+      id: hash("a"),
+      snapshot,
+      view,
+      base: makeBase(view),
+    }),
+    () => worker,
+  );
+  const beforeFill = worker.messages.length;
+  const wordAt = (i: number) =>
+    `jvw1:${i.toString(16).padStart(64, "0")}`;
+  for (let i = 0; i < 64; i++)
+    await freshRanker.rank(wordAt(i), makeWordResponse(hash("a")));
+  assert.equal(worker.messages.length - beforeFill, 64);
+
+  // Touch entry 0 so entry 1 becomes the one used longest ago.
+  await freshRanker.rank(wordAt(0), makeWordResponse(hash("a")));
+  assert.equal(worker.messages.length - beforeFill, 64);
+
+  // Result 65 drops entry 1 (used longest ago) and keeps entry 0.
+  await freshRanker.rank(wordAt(64), makeWordResponse(hash("a")));
+  assert.equal(worker.messages.length - beforeFill, 65);
+
+  await freshRanker.rank(wordAt(0), makeWordResponse(hash("a")));
+  assert.equal(worker.messages.length - beforeFill, 65);
+
+  await freshRanker.rank(wordAt(1), makeWordResponse(hash("a")));
+  assert.equal(worker.messages.length - beforeFill, 66);
+});
+
+test("U3: changing saved private choices ranks again with no base request, while changing saved_name alone does not rank again", async () => {
+  let saved: Overlay = emptyOverlay();
+  const me = key("1");
+  const subject = key("2");
+  let baseCalls = 0;
+  const worker = new FakeWorker();
+  const ranker = new Ranker(
+    { overlay: async () => structuredClone(saved) },
+    { identity: me },
+    async ({ snapshot, view }) => {
+      baseCalls++;
+      return { id: hash("a"), snapshot, view, base: makeBase(view) };
+    },
+    () => worker,
+  );
+
+  const first = await ranker.rank(word("1"), makeWordResponse(hash("a")));
+  assert.equal(baseCalls, 1);
+  assert.equal(worker.messages.length, 1);
+
+  // Change the saved overlay: add a private trust rule.
+  saved = {
+    ...emptyOverlay(),
+    trust: [
+      {
+        issuer: me,
+        subject,
+        scope: allScope,
+        value: "heed",
+        weight: null,
+      },
+    ],
+  };
+  const second = await ranker.rank(word("1"), makeWordResponse(hash("a")));
+  assert.equal(baseCalls, 1);
+  assert.equal(worker.messages.length, 2);
+  assert.notEqual(second.overlay, first.overlay);
+  assert.equal(worker.messages[1].overlay.trust.length, 1);
+
+  // Change saved_name alone: no base request and no new ranking.
+  saved = {
+    ...saved,
+    trust: [
+      {
+        ...saved.trust[0],
+        saved_name: { name: "Alice", at: "2026-01-02T12:00:00.000Z" },
+      },
+    ],
+  };
+  const third = await ranker.rank(word("1"), makeWordResponse(hash("a")));
+  assert.equal(baseCalls, 1);
+  assert.equal(worker.messages.length, 2);
+  assert.deepEqual(third, second);
+});
+
+test("U4: changing the session identity ranks again with the new public_shun_issuer and sends no request", async () => {
+  const session: { identity: string | null } = { identity: key("1") };
+  let baseCalls = 0;
+  const worker = new FakeWorker();
+  const ranker = new Ranker(
+    { overlay: async () => emptyOverlay() },
+    session,
+    async ({ snapshot, view }) => {
+      baseCalls++;
+      return { id: hash("a"), snapshot, view, base: makeBase(view) };
+    },
+    () => worker,
+  );
+
+  await ranker.rank(word("1"), makeWordResponse(hash("a")));
+  assert.equal(baseCalls, 1);
+  assert.equal(worker.messages.length, 1);
+  assert.equal(worker.messages[0].overlay.public_shun_issuer, key("1"));
+
+  session.identity = key("2");
+  await ranker.rank(word("1"), makeWordResponse(hash("a")));
+  assert.equal(baseCalls, 1);
+  assert.equal(worker.messages.length, 2);
+  assert.equal(worker.messages[1].overlay.public_shun_issuer, key("2"));
+
+  session.identity = null;
+  await ranker.rank(word("1"), makeWordResponse(hash("a")));
+  assert.equal(baseCalls, 1);
+  assert.equal(worker.messages.length, 3);
+  assert.equal(worker.messages[2].overlay.public_shun_issuer, null);
+});
+
+test("U5: null, absent, or unreadable ranking_inputs fail with F1, F1, F2 and start no base request or ranking", async () => {
+  let baseCalls = 0;
+  let workerStarts = 0;
+  const ranker = new Ranker(
+    { overlay: async () => emptyOverlay() },
+    { identity: key("1") },
+    async () => {
+      baseCalls++;
+      throw new Error("Base must not be requested.");
+    },
+    () => {
+      workerStarts++;
+      return new FakeWorker();
+    },
+  );
+
+  await assert.rejects(
+    ranker.rank(word("1"), makeWordResponse(hash("a"), { inputs: null })),
+    (error: unknown) =>
+      error instanceof RankerError &&
+      error.code === "F1" &&
+      error.message === "This server sent no ranking inputs for this word.",
+  );
+
+  await assert.rejects(
+    ranker.rank(word("1"), makeWordResponse(hash("a"), { omitInputs: true })),
+    (error: unknown) =>
+      error instanceof RankerError &&
+      error.code === "F1" &&
+      error.message === "This server sent no ranking inputs for this word.",
+  );
+
+  for (const bad of [
+    "unreadable",
+    42,
+    [],
+    {},
+    { base: "not-a-hash", logical_inventory: hash("9") },
+    { base: hash("a"), logical_inventory: null },
+    { base: hash("a") },
+  ]) {
+    await assert.rejects(
+      ranker.rank(word("1"), makeWordResponse(hash("a"), { inputs: bad })),
+      (error: unknown) =>
+        error instanceof RankerError &&
+        error.code === "F2" &&
+        error.message ===
+          "This browser cannot read the ranking inputs that this server sent.",
+    );
+  }
+
+  assert.equal(baseCalls, 0);
+  assert.equal(workerStarts, 0);
+});
+
+test("U6: a base answer with another id, snapshot, view, or base.view fails with F5 and is not kept", async () => {
+  const snap = hash("1");
+  const view = event("a");
+  const expectedBaseId = hash("b");
+  let nextAnswer: unknown = null;
+  let baseCalls = 0;
+  const worker = new FakeWorker();
+  const ranker = new Ranker(
+    { overlay: async () => emptyOverlay() },
+    { identity: key("1") },
+    async () => {
+      baseCalls++;
+      return nextAnswer;
+    },
+    () => worker,
+  );
+
+  const mismatches = [
+    { id: hash("c"), snapshot: snap, view, base: makeBase(view) },
+    { id: expectedBaseId, snapshot: hash("2"), view, base: makeBase(view) },
+    { id: expectedBaseId, snapshot: snap, view: event("b"), base: makeBase(view) },
+    { id: expectedBaseId, snapshot: snap, view, base: makeBase(event("b")) },
+    { id: expectedBaseId, snapshot: snap, view, base: { view, key_actor: { bad: 7 }, policy: null } },
+  ];
+
+  for (const [index, wrong] of mismatches.entries()) {
+    nextAnswer = wrong;
+    await assert.rejects(
+      ranker.rank(
+        word("1"),
+        makeWordResponse(expectedBaseId, { snapshot: snap, view }),
+      ),
+      (error: unknown) =>
+        error instanceof RankerError &&
+        error.code === "F5" &&
+        error.message ===
+          "This server sent a ranking base that does not match this word.",
+    );
+    assert.equal(baseCalls, index + 1);
+    assert.equal(worker.messages.length, 0);
+  }
+
+  // Because none of the mismatched bases was kept, the next call asks again and succeeds.
+  nextAnswer = { id: expectedBaseId, snapshot: snap, view, base: makeBase(view) };
+  await ranker.rank(
+    word("1"),
+    makeWordResponse(expectedBaseId, { snapshot: snap, view }),
+  );
+  assert.equal(baseCalls, mismatches.length + 1);
+  assert.equal(worker.messages.length, 1);
+});
+
+test("U7: base request failures with 503, 410, and network error give F3, F3, F4 once per call, and the next call asks again", async () => {
+  let baseCalls = 0;
+  let outcome: () => Promise<unknown> = async () => {
+    throw new RequestError(503, "Unavailable", "resource_unavailable");
+  };
+  const worker = new FakeWorker();
+  const ranker = new Ranker(
+    { overlay: async () => emptyOverlay() },
+    { identity: key("1") },
+    async () => {
+      baseCalls++;
+      return outcome();
+    },
+    () => worker,
+  );
+
+  await assert.rejects(
+    ranker.rank(word("1"), makeWordResponse(hash("a"))),
+    (error: unknown) =>
+      error instanceof RankerError &&
+      error.code === "F3" &&
+      error.message ===
+        "This server did not send the ranking base for this snapshot.",
+  );
+  assert.equal(baseCalls, 1);
+
+  outcome = async () => {
+    throw new RequestError(410, "Expired", "snapshot_expired");
+  };
+  await assert.rejects(
+    ranker.rank(word("1"), makeWordResponse(hash("a"))),
+    (error: unknown) =>
+      error instanceof RankerError &&
+      error.code === "F3" &&
+      error.message ===
+        "This server did not send the ranking base for this snapshot.",
+  );
+  assert.equal(baseCalls, 2);
+
+  outcome = async () => {
+    throw new TransportError("No connection to the server.", "offline");
+  };
+  await assert.rejects(
+    ranker.rank(word("1"), makeWordResponse(hash("a"))),
+    (error: unknown) =>
+      error instanceof RankerError &&
+      error.code === "F4" &&
+      error.message ===
+        "The ranking base did not load. No connection to the server.",
+  );
+  assert.equal(baseCalls, 3);
+
+  // No background retry happens by itself.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(baseCalls, 3);
+
+  // The next call asks again and succeeds.
+  outcome = async () => ({
+    id: hash("a"),
+    snapshot: hash("1"),
+    view: event("a"),
+    base: makeBase(event("a")),
+  });
+  await ranker.rank(word("1"), makeWordResponse(hash("a")));
+  assert.equal(baseCalls, 4);
+  assert.equal(worker.messages.length, 1);
+});
+
+test("U8: aborting a waiting call drops it from the queue, and aborting the running call ends the worker and sends bases to the next worker", async () => {
+  const holds = new Map<string, { wait: Promise<void>; release: () => void }>();
+  const started = new Map<string, () => void>();
+  const waitStarted = (w: string) =>
+    new Promise<void>((resolve) => started.set(w, resolve));
+  const workers: FakeWorker[] = [];
+  let baseCalls = 0;
+
+  const ranker = new Ranker(
+    { overlay: async () => emptyOverlay() },
+    { identity: key("1") },
+    async ({ snapshot, view }) => {
+      baseCalls++;
+      return { id: hash("a"), snapshot, view, base: makeBase(view) };
+    },
+    () => {
+      const w = new FakeWorker(async (request) => {
+        started.get(request.word)?.();
+        const hold = holds.get(request.word);
+        if (hold) await hold.wait;
+        return {
+          type: "ranked",
+          id: request.id,
+          result: coreResult(overlayDigest(request.overlay)),
+        };
+      });
+      workers.push(w);
+      return w;
+    },
+  );
+
+  // Hold word 1 as the running call, queue word 2 and word 3 behind it.
+  const hold1 = gate();
+  holds.set(word("1"), hold1);
+  const w1Running = waitStarted(word("1"));
+
+  const abortWaiting = new AbortController();
+  const call1 = ranker.rank(word("1"), makeWordResponse(hash("a")));
+  const call2 = ranker.rank(
+    word("2"),
+    makeWordResponse(hash("a")),
+    abortWaiting.signal,
+  );
+  const call3 = ranker.rank(word("3"), makeWordResponse(hash("a")));
+
+  await w1Running;
+  assert.equal(workers.length, 1);
+  assert.equal(workers[0].messages.length, 1);
+
+  // Abort waiting call 2: it leaves the queue, worker 1 stays alive, calls 1 and 3 finish.
+  abortWaiting.abort();
+  await assert.rejects(
+    call2,
+    (error: unknown) =>
+      !(error instanceof RankerError) &&
+      (error as { name?: string })?.name === "AbortError",
+  );
+  assert.equal(workers[0].terminated, 0);
+
+  hold1.release();
+  const [res1, res3] = await Promise.all([call1, call3]);
+  assert.equal(res1.scores.length, 1);
+  assert.equal(res3.scores.length, 1);
+  assert.deepEqual(
+    workers[0].messages.map((m) => m.word),
+    [word("1"), word("3")],
+  );
+
+  // Shared running call only ends when every caller leaves.
+  const hold4 = gate();
+  holds.set(word("4"), hold4);
+  const w4Running = waitStarted(word("4"));
+  const abortSharedA = new AbortController();
+  const abortSharedB = new AbortController();
+  const sharedA = ranker.rank(
+    word("4"),
+    makeWordResponse(hash("a")),
+    abortSharedA.signal,
+  );
+  const sharedB = ranker.rank(
+    word("4"),
+    makeWordResponse(hash("a")),
+    abortSharedB.signal,
+  );
+  await w4Running;
+  abortSharedA.abort();
+  await assert.rejects(
+    sharedA,
+    (error: unknown) => !(error instanceof RankerError),
+  );
+  assert.equal(workers[0].terminated, 0);
+  hold4.release();
+  const sharedResult = await sharedB;
+  assert.equal(sharedResult.scores.length, 1);
+
+  // Aborting the sole running call terminates worker 1, caches nothing, and a queued call behind it runs on worker 2 with the base sent again.
+  const hold5 = gate();
+  holds.set(word("5"), hold5);
+  const w5Running = waitStarted(word("5"));
+  const abortRunning = new AbortController();
+  const call5 = ranker.rank(
+    word("5"),
+    makeWordResponse(hash("a")),
+    abortRunning.signal,
+  );
+  await w5Running;
+  const call6 = ranker.rank(word("6"), makeWordResponse(hash("a")));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  abortRunning.abort();
+  await assert.rejects(
+    call5,
+    (error: unknown) =>
+      !(error instanceof RankerError) &&
+      (error as { name?: string })?.name === "AbortError",
+  );
+  assert.equal(workers[0].terminated, 1);
+
+  const res6 = await call6;
+  assert.equal(res6.scores.length, 1);
+  assert.equal(workers.length, 2);
+  assert.notEqual(workers[1].messages[0].base, undefined);
+
+  // Word 5 was not cached when aborted, so ranking it now sends a worker request on worker 2.
+  holds.delete(word("5"));
+  const messagesBeforeRetry = workers[1].messages.length;
+  const retried5 = await ranker.rank(word("5"), makeWordResponse(hash("a")));
+  assert.equal(retried5.scores.length, 1);
+  assert.equal(workers[1].messages.length, messagesBeforeRetry + 1);
+  assert.equal(workers[1].messages[messagesBeforeRetry].base, undefined);
+  // Base A stayed cached on the page side, so no new /ranking-base request was sent.
+  assert.equal(baseCalls, 1);
+});
+
+test("U9: continuity starts null, holds the last successful ranking's snapshot, view, and key_actor, and does not change on failures", async () => {
+  const oldKey = key("8");
+  const currentKey = key("1");
+  let failBase = false;
+  let failStore = false;
+  let failCore = false;
+  let failWorker = false;
+  const ranker = new Ranker(
+    {
+      overlay: async () => {
+        if (failStore) throw new Error("Storage unavailable.");
+        return emptyOverlay();
+      },
+    },
+    { identity: currentKey },
+    async ({ snapshot, view }) => {
+      if (failBase) throw new RequestError(503, "Unavailable");
+      return {
+        id: snapshot === hash("1") ? hash("a") : hash("b"),
+        snapshot,
+        view,
+        base: makeBase(
+          view,
+          snapshot === hash("1") ? { [oldKey]: currentKey } : { [key("7")]: key("6") },
+        ),
+      };
+    },
+    () =>
+      new FakeWorker((request) => {
+        if (failCore)
+          return {
+            type: "error",
+            id: request.id,
+            kind: "core",
+            message: "unsupported version",
+          };
+        if (failWorker)
+          return {
+            type: "error",
+            id: request.id,
+            kind: "worker",
+            message: "worker crashed",
+          };
+        return {
+          type: "ranked",
+          id: request.id,
+          result: coreResult(overlayDigest(request.overlay)),
+        };
+      }),
+  );
+
+  const currentContinuity = () => ranker.continuity;
+  assert.equal(currentContinuity(), null);
+
+  await ranker.rank(
+    word("1"),
+    makeWordResponse(hash("a"), { snapshot: hash("1"), view: event("a") }),
+  );
+  const expected = {
+    snapshot: hash("1"),
+    view: event("a"),
+    actors: { [oldKey]: currentKey },
+  };
+  assert.deepEqual(currentContinuity(), expected);
+
+  // Mutating the returned copy does not mutate internal state.
+  (currentContinuity()!.actors as Record<string, string>)[oldKey] = key("9");
+  assert.deepEqual(currentContinuity(), expected);
+
+  const otherWord = makeWordResponse(hash("b"), {
+    snapshot: hash("2"),
+    view: event("b"),
+  });
+
+  // Null inputs failure (F1) leaves continuity unchanged.
+  await assert.rejects(
+    ranker.rank(word("2"), { snapshot: hash("2"), view: event("b"), ranking_inputs: null }),
+  );
+  assert.deepEqual(ranker.continuity, expected);
+
+  // Base 503 failure (F3) leaves continuity unchanged.
+  failBase = true;
+  await assert.rejects(ranker.rank(word("2"), otherWord));
+  failBase = false;
+  assert.deepEqual(ranker.continuity, expected);
+
+  // Store read failure (F8) leaves continuity unchanged.
+  failStore = true;
+  await assert.rejects(
+    ranker.rank(word("2"), otherWord),
+    (error: unknown) =>
+      error instanceof RankerError &&
+      error.code === "F8" &&
+      error.message ===
+        "This browser did not read your private choices: Storage unavailable.",
+  );
+  failStore = false;
+  assert.deepEqual(ranker.continuity, expected);
+
+  // Core refusal (F6) leaves continuity unchanged.
+  failCore = true;
+  await assert.rejects(
+    ranker.rank(word("2"), otherWord),
+    (error: unknown) => error instanceof RankerError && error.code === "F6",
+  );
+  failCore = false;
+  assert.deepEqual(ranker.continuity, expected);
+
+  // Worker error (F7) leaves continuity unchanged.
+  failWorker = true;
+  await assert.rejects(
+    ranker.rank(word("2"), otherWord),
+    (error: unknown) =>
+      error instanceof RankerError &&
+      error.code === "F7" &&
+      error.message === "The local ranking did not run: worker crashed",
+  );
+  failWorker = false;
+  assert.deepEqual(ranker.continuity, expected);
+});
+
+test("U10: the message sent to the worker contains no saved_name", async () => {
+  const me = key("1");
+  const saved: Overlay = {
+    ...emptyOverlay(),
+    trust: [
+      {
+        issuer: me,
+        subject: key("2"),
+        scope: allScope,
+        value: "heed",
+        weight: null,
+        saved_name: { name: "PrivateAlice", at: "2026-01-02T12:00:00.000Z" },
+      },
+    ],
+    blocked: [
+      {
+        identity: key("3"),
+        scope: allScope,
+        reason: "local note",
+        saved_name: { name: "PrivateBob", at: "2026-01-02T12:00:00.000Z" },
+      },
+    ],
+  };
+  const worker = new FakeWorker();
+  const ranker = new Ranker(
+    { overlay: async () => structuredClone(saved) },
+    { identity: me },
+    async ({ snapshot, view }) => ({
+      id: hash("a"),
+      snapshot,
+      view,
+      base: makeBase(view),
+    }),
+    () => worker,
+  );
+
+  await ranker.rank(word("1"), makeWordResponse(hash("a")));
+  assert.equal(worker.messages.length, 1);
+  const message = worker.messages[0];
+  assert.equal(message.overlay.trust.length, 1);
+  assert.equal(message.overlay.blocked.length, 1);
+  const serialized = JSON.stringify(message);
+  assert.equal(serialized.includes("saved_name"), false);
+  assert.equal(serialized.includes("PrivateAlice"), false);
+  assert.equal(serialized.includes("PrivateBob"), false);
+});
+
+test("U12: the worker keeps two base rankers and frees the third, and a core error returns F6 while the worker stays usable", async () => {
+  let initCalls = 0;
+  const freed: string[] = [];
+  const created: string[] = [];
+  const spyWorker = new RankWorker(
+    async () => {
+      initCalls++;
+    },
+    (base) => {
+      const tag = String((base as unknown as { view: string }).view);
+      created.push(tag);
+      return {
+        rank: () => coreResult(hash("f")),
+        free: () => {
+          freed.push(tag);
+        },
+      };
+    },
+  );
+  // Constructing the worker does not load WebAssembly before the first ranking.
+  assert.equal(initCalls, 0);
+
+  const send = (id: number, baseId: string, viewTag?: string) =>
+    spyWorker.handle({
+      type: "rank",
+      id,
+      baseId,
+      ...(viewTag ? { base: makeBase(viewTag) } : {}),
+      word: word("1"),
+      inputs: {},
+      overlay: effectiveOverlay(emptyOverlay(), event("a"), { identity: null }, []),
+      reviewers: 64,
+    });
+
+  await send(1, hash("1"), event("1"));
+  assert.equal(initCalls, 1);
+  await send(2, hash("2"), event("2"));
+  assert.deepEqual(spyWorker.retainedBases, [hash("1"), hash("2")]);
+  assert.deepEqual(freed, []);
+
+  // Touch base 1 so base 2 is oldest, then load base 3 -> base 2 is freed.
+  await send(3, hash("1"));
+  await send(4, hash("3"), event("3"));
+  assert.deepEqual(spyWorker.retainedBases, [hash("1"), hash("3")]);
+  assert.deepEqual(freed, [event("2")]);
+  assert.equal(created.length, 3);
+
+  // If worker startup or runtime crashes, Ranker fails with F7 and starts a new worker on the next call.
+  let attempts = 0;
+  const crashRanker = new Ranker(
+    { overlay: async () => emptyOverlay() },
+    { identity: null },
+    async ({ snapshot, view }) => ({
+      id: hash("a"),
+      snapshot,
+      view,
+      base: makeBase(view),
+    }),
+    () => {
+      attempts++;
+      if (attempts === 1) throw new Error("Worker blocked.");
+      if (attempts === 2) {
+        const w = new FakeWorker(() => null);
+        queueMicrotask(() => {
+          w.onerror?.({ message: "Worker script error." } as ErrorEvent);
+        });
+        return w;
+      }
+      return new FakeWorker();
+    },
+  );
+  await assert.rejects(
+    crashRanker.rank(word("1"), makeWordResponse(hash("a"))),
+    (error: unknown) =>
+      error instanceof RankerError &&
+      error.code === "F7" &&
+      error.message === "The local ranking did not run: Worker blocked.",
+  );
+  await assert.rejects(
+    crashRanker.rank(word("1"), makeWordResponse(hash("a"))),
+    (error: unknown) =>
+      error instanceof RankerError &&
+      error.code === "F7" &&
+      error.message === "The local ranking did not run: Worker script error.",
+  );
+  const recovered = await crashRanker.rank(
+    word("1"),
+    makeWordResponse(hash("a")),
+  );
+  assert.equal(recovered.scores.length, 1);
+  assert.equal(attempts, 3);
+
+  // Real WebAssembly core through RankWorker and Ranker: core refusal gives F6 and worker stays usable.
+  const seed = (n: number) => new Uint8Array(32).fill(n);
+  const [readerSeed, annSeed, bobSeed] = [31, 32, 33].map(seed);
+  const definitionBody = JSON.parse(
+    await readFile(
+      new URL(
+        "../../../../crates/jvc-core/tests/fixtures/definition.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  const realWordId = core.wordId(definitionBody.word);
+  const viewEvent = core.createEvent(
+    readerSeed,
+    [],
+    "1".repeat(32),
+    { kind: "view.publish", parents: [] },
+    {
+      name: "Unit test view",
+      description: [],
+      roots: [
+        {
+          identity: core.identityFromSeed(annSeed),
+          q: { numerator: 1, denominator: 1 },
+        },
+      ],
+      rafsi_threshold: { numerator: 1, denominator: 1 },
+      H: { numerator: 3, denominator: 1 },
+      alpha: { numerator: 1, denominator: 2 },
+      excluded: [],
+      calculation: "simple-routes-shun-v1",
+      work: 1000,
+      import_sets: [],
+      account_witnesses: [],
+      account_authority: false,
+      notes: [],
+    },
+  );
+  const defEvent = core.createEvent(
+    annSeed,
+    [],
+    "2".repeat(32),
+    {
+      kind: "definition.publish",
+      word: realWordId,
+      language: definitionBody.language,
+      parents: [],
+      origin: "native",
+    },
+    definitionBody,
+  );
+  const blessEvent = core.createEvent(
+    bobSeed,
+    [],
+    "3".repeat(32),
+    { kind: "judgment.set", target: defEvent.envelope.id, value: "bless" },
+    null,
+  );
+  const evalSession = core.evaluateSession({
+    events: [viewEvent, defEvent, blessEvent].map((e) =>
+      JSON.stringify(e.envelope),
+    ),
+    bodies: {
+      [viewEvent.envelope.id]: core.canonicalize(
+        core.utf8(JSON.stringify(viewEvent.body)),
+      ),
+      [defEvent.envelope.id]: core.canonicalize(
+        core.utf8(JSON.stringify(defEvent.body)),
+      ),
+    },
+    selected_view: viewEvent.envelope.id,
+    import_selections: {},
+  });
+  try {
+    const baseText = evalSession.rankingBase();
+    const baseId = core.contentHash(core.utf8(baseText));
+    const parsedBase = JSON.parse(baseText) as RankingBaseData;
+    const wordInputs = evalSession.rankingInputs(realWordId);
+    const snap = hash("7");
+    const logicalInv = hash("8");
+
+    const realRankWorker = new RankWorker();
+    let realWorkerStarts = 0;
+    let realWorkerTerminates = 0;
+    const bridgePort = (): RankWorkerPort => {
+      realWorkerStarts++;
+      const port: RankWorkerPort = {
+        onmessage: null,
+        onerror: null,
+        postMessage(req) {
+          queueMicrotask(async () => {
+            const reply = await realRankWorker.handle(req);
+            port.onmessage?.({
+              data: reply,
+            } as MessageEvent<RankWorkerResponse>);
+          });
+        },
+        terminate() {
+          realWorkerTerminates++;
+        },
+      };
+      return port;
+    };
+
+    const me = core.identityFromSeed(readerSeed);
+    const savedOverlay: Overlay = {
+      ...emptyOverlay(),
+      trust: [
+        {
+          issuer: me,
+          subject: core.identityFromSeed(bobSeed),
+          scope: allScope,
+          value: "heed",
+          weight: null,
+        },
+      ],
+    };
+    const ranker = new Ranker(
+      { overlay: async () => structuredClone(savedOverlay) },
+      { identity: me },
+      async ({ snapshot, view }) => ({
+        id: baseId,
+        snapshot,
+        view,
+        base: parsedBase,
+      }),
+      bridgePort,
+    );
+
+    // Core refuses an unsupported version (browser makes no check of version) -> F6.
+    await assert.rejects(
+      ranker.rank(realWordId, {
+        snapshot: snap,
+        view: viewEvent.envelope.id,
+        ranking_inputs: {
+          ...wordInputs,
+          version: 2,
+          base: baseId,
+          logical_inventory: logicalInv,
+        },
+      }),
+      (error: unknown) =>
+        error instanceof RankerError &&
+        error.code === "F6" &&
+        error.message ===
+          "The local ranking failed: ranking input version is unsupported",
+    );
+    assert.equal(realWorkerStarts, 1);
+    assert.equal(realWorkerTerminates, 0);
+
+    // The same worker stays usable and produces the exact full-session ranking.
+    const ranked = await ranker.rank(realWordId, {
+      snapshot: snap,
+      view: viewEvent.envelope.id,
+      ranking_inputs: {
+        ...wordInputs,
+        base: baseId,
+        logical_inventory: logicalInv,
+      },
+    });
+    assert.equal(realWorkerStarts, 1);
+    assert.equal(realWorkerTerminates, 0);
+
+    const expectedOverlay = effectiveOverlay(
+      savedOverlay,
+      viewEvent.envelope.id,
+      { identity: me, actors: parsedBase.key_actor },
+      parsedBase.policy!.roots.map((r) => r.identity),
+    );
+    const fullWithOverlay = evalSession.withOverlay(expectedOverlay);
+    try {
+      const expectedCore = fullWithOverlay.rankWord(realWordId, 64);
+      assert.equal(ranked.snapshot, snap);
+      assert.equal(ranked.view, viewEvent.envelope.id);
+      assert.equal(ranked.overlay, overlayDigest(expectedOverlay));
+      assert.deepEqual(ranked.scores, expectedCore.scores);
+      assert.deepEqual(ranked.layers, expectedCore.layers);
+      assert.deepEqual(
+        ranked.unavailable_scores,
+        expectedCore.unavailable_scores,
+      );
+      assert.deepEqual(ranked.calculation, {
+        ...expectedCore.calculation,
+        inventory: snap,
+        logical_inventory: logicalInv,
+      });
+    } finally {
+      fullWithOverlay.free();
+    }
+  } finally {
+    evalSession.free();
+  }
+});
