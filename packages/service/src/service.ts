@@ -2508,14 +2508,11 @@ export class DictionaryService {
       });
     }
     if (path === "/capabilities") {
-      let profiles: Awaited<ReturnType<SemanticSearch["profiles"]>> = [];
+      let embeddingProfiles: string[] = [];
       try {
         if (this.semantic)
-          profiles = await this.semantic.profiles(
-            await this.semanticContext(
-              null,
-              this.options.selectedView ?? zeroView,
-            ),
+          embeddingProfiles = await this.semantic.configuredProfiles(
+            this.options.selectedView ?? zeroView,
           );
       } catch {
         // Optional meaning search must not hide independent host capabilities.
@@ -2535,13 +2532,13 @@ export class DictionaryService {
           "identity.profile",
         ],
         features: {
-          semantic_search: profiles.some((profile) => profile.query_available),
+          semantic_search: embeddingProfiles.length > 0,
           assistance: this.assistance.capabilities().length > 0,
           account_observation: false,
           lensisku_bridge: false,
           derived_exchange: false,
         },
-        embedding_profiles: profiles.map((profile) => profile.id),
+        embedding_profiles: embeddingProfiles,
         assistance_profiles: this.assistance.capabilities(),
         git_mirror: null,
         account_witness_service: null,
