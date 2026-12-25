@@ -619,7 +619,6 @@ function rebasePackage(
 export async function rebasePackages(
   previous: MaterializedPackages,
   snapshot: string,
-  _objects?: ObjectStore,
 ): Promise<MaterializedPackages> {
   const packages: Record<string, MaterializedPackage> = {};
   const packages2: Record<string, MaterializedPackage> = {};

@@ -1041,15 +1041,14 @@ test("package publication keeps its session until a third evaluation can use a f
   await service.flushMaterialization();
   const gate = deferred();
   const entered = deferred();
-  const put = objects.put.bind(objects);
+  const origMark = coordinator.markMaterialized.bind(coordinator);
   const complete = coordinator.state.materialized_snapshot;
-  objects.put = async (hash, bytes) => {
-    const value = JSON.parse(new TextDecoder().decode(bytes));
-    if (value.parts && value.snapshot !== complete) {
+  coordinator.markMaterialized = async (snapshot, position) => {
+    if (snapshot !== complete) {
       entered.resolve();
       await gate.promise;
     }
-    await put(hash, bytes);
+    return origMark(snapshot, position);
   };
   try {
     const second = judgment(
@@ -1095,7 +1094,7 @@ test("package publication keeps its session until a third evaluation can use a f
     assert.ok(internals.evaluationCache.size <= 2);
   } finally {
     gate.resolve();
-    objects.put = put;
+    coordinator.markMaterialized = origMark;
     await service.flushMaterialization();
   }
 });
@@ -2083,8 +2082,8 @@ test("a failed background job keeps the old snapshot and a read retries it", asy
   );
 });
 
-test("a failed rebased manifest write keeps the previous publication and can retry", async () => {
-  const { service, objects, definition, profile } = await fixture();
+test("a failed rebased package part check keeps the previous publication and can retry", async () => {
+  const { service, definition, profile } = await fixture();
   const initial = await read(service, "/manifest");
   const entry = judgment(
     definition.envelope.id,
@@ -2092,16 +2091,15 @@ test("a failed rebased manifest write keeps the previous publication and can ret
     [profile.envelope.id],
     "bless",
   );
-  const put = objects.put.bind(objects);
+  const parts = (service as any).parts;
+  const size = parts.size.bind(parts);
   let fail = true;
-  objects.put = async (hash, bytes) => {
-    const value = JSON.parse(new TextDecoder().decode(bytes));
-    if (fail && value.parts && value.snapshot !== initial.snapshot)
-      throw new Error("Manifest write failed.");
-    await put(hash, bytes);
+  parts.size = async (hash: string) => {
+    if (fail) throw new Error("Part check failed.");
+    return size(hash);
   };
   await service.admitMany([utf8(JSON.stringify(entry))]);
-  await assert.rejects(service.flushMaterialization(), /Manifest write failed/);
+  await assert.rejects(service.flushMaterialization(), /Part check failed/);
   assert.equal((service as any).completed.snapshot.snapshot, initial.snapshot);
   fail = false;
   assert.equal((await read(service, "/manifest")).snapshot, initial.snapshot);
