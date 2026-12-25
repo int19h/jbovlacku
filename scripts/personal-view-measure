@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { chromium } from "playwright";
+import { initializeCore, wordId } from "../packages/core/src/index.ts";
 import { distribution } from "./browser-eval-baseline/metrics.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -120,6 +121,7 @@ for (const requiredPath of [
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 const sha256Hex = (bytes) => createHash("sha256").update(bytes).digest("hex");
+await initializeCore(await readFile(wasmPath));
 
 async function assertPortFree(targetPort) {
   const probe = createServer();
@@ -191,14 +193,29 @@ async function discoverWords(origin, snapshot) {
       );
     }
     const partJson = await partRes.json();
-    for (const entry of partJson.entries) {
+    const entries = Array.isArray(partJson) ? partJson : partJson?.entries;
+    if (!Array.isArray(entries)) {
+      throw new Error(
+        `Unexpected package part payload for ${part.hash}: expected array.`,
+      );
+    }
+    for (const entry of entries) {
       if (entry.word?.language !== "jbo") continue;
-      const existing = byWord.get(entry.word_id);
+      const status =
+        typeof entry.search_status === "string"
+          ? entry.search_status
+          : entry.search_status?.status;
+      if (status === "retired") continue;
+      const wId =
+        typeof entry.word_id === "string"
+          ? entry.word_id
+          : wordId({ language: "jbo", spelling: entry.word.spelling });
+      const existing = byWord.get(wId);
       if (existing) {
         existing.defCount++;
       } else {
-        byWord.set(entry.word_id, {
-          wordId: entry.word_id,
+        byWord.set(wId, {
+          wordId: wId,
           spelling: entry.word.spelling,
           defCount: 1,
         });
@@ -498,16 +515,11 @@ async function runProductUiTrial(options) {
       const baselineStorage = await page.evaluate(async () => {
         const localKeys = Object.keys(localStorage).sort();
         const cacheNames = (await caches.keys()).sort();
-        const storeNames = await new Promise((res, rej) => {
-          const req = indexedDB.open("jbovlacku");
-          req.onsuccess = () => {
-            const db = req.result;
-            const names = [...db.objectStoreNames].sort();
-            db.close();
-            res(names);
-          };
-          req.onerror = () => rej(req.error);
-        });
+        const modUrl = "/__measure/page-thread-ranker.js";
+        const { LocalStore } = await import(modUrl);
+        const store = new LocalStore();
+        const db = await store.database;
+        const storeNames = [...db.objectStoreNames].sort();
         return { localKeys, cacheNames, storeNames };
       });
 
@@ -533,7 +545,7 @@ async function runProductUiTrial(options) {
         undefined,
         { timeout: 60000 },
       );
-      await delay(400);
+      await delay(1000);
       page.off("request", onFirstReq);
 
       const m1Timing = await page.evaluate(() => ({
@@ -601,37 +613,17 @@ async function runProductUiTrial(options) {
       await delay(300);
 
       await page.evaluate(async () => {
-        await new Promise((res, rej) => {
-          const req = indexedDB.open("jbovlacku");
-          req.onsuccess = () => {
-            const db = req.result;
-            const tx = db.transaction("prefs", "readwrite");
-            tx.objectStore("prefs").put(
-              {
-                version: 1,
-                base_view: null,
-                root_changes: [],
-                trust: [],
-                blocked: [
-                  {
-                    identity: "ed25519:" + "ab".repeat(32),
-                    scope: { kind: "*", word: "*", language: "*" },
-                  },
-                ],
-                work: null,
-              },
-              "overlay",
-            );
-            tx.oncomplete = () => {
-              db.close();
-              res();
-            };
-            tx.onerror = () => {
-              db.close();
-              rej(tx.error);
-            };
-          };
-          req.onerror = () => rej(req.error);
+        const modUrl = "/__measure/page-thread-ranker.js";
+        const { LocalStore, emptyOverlay } = await import(modUrl);
+        const store = new LocalStore();
+        await store.setOverlay({
+          ...emptyOverlay(),
+          blocked: [
+            {
+              identity: "ed25519:" + "ab".repeat(32),
+              scope: { kind: "*", word: "*", language: "*" },
+            },
+          ],
         });
       });
 
@@ -685,61 +677,28 @@ async function runProductUiTrial(options) {
       const afterStorage = await page.evaluate(async (baseline) => {
         const localKeys = Object.keys(localStorage).sort();
         const cacheNames = (await caches.keys()).sort();
-        const idbState = await new Promise((res, rej) => {
-          const req = indexedDB.open("jbovlacku");
-          req.onsuccess = () => {
-            const db = req.result;
-            const storeNames = [...db.objectStoreNames].sort();
-            const targetStores = [
-              "inventory",
-              "records",
-              "projections",
-              "selections",
-            ];
-            const counts = {};
-            const present = targetStores.filter((s) =>
-              db.objectStoreNames.contains(s),
-            );
-            if (present.length === 0) {
-              db.close();
-              res({ storeNames, counts });
-              return;
-            }
-            const tx = db.transaction(present, "readonly");
-            let pending = present.length;
-            for (const name of present) {
-              const cReq = tx.objectStore(name).count();
-              cReq.onsuccess = () => {
-                counts[name] = cReq.result;
-                if (--pending === 0) {
-                  db.close();
-                  res({ storeNames, counts });
-                }
-              };
-              cReq.onerror = () => {
-                db.close();
-                rej(cReq.error);
-              };
-            }
-          };
-          req.onerror = () => rej(req.error);
-        });
+        const modUrl = "/__measure/page-thread-ranker.js";
+        const { LocalStore } = await import(modUrl);
+        const store = new LocalStore();
+        const db = await store.database;
+        const storeNames = [...db.objectStoreNames].sort();
+        const counts = {
+          inventory: (await store.keys("inventory")).length,
+          records: (await store.keys("records")).length,
+          projections: (await store.keys("projections")).length,
+          selections: (await store.keys("selections")).length,
+        };
         const newLocalStorageKeys = localKeys.filter(
           (k) => !baseline.localKeys.includes(k),
         );
         const newCaches = cacheNames.filter(
           (c) => !baseline.cacheNames.includes(c),
         );
-        const newStores = idbState.storeNames.filter(
+        const newStores = storeNames.filter(
           (s) => !baseline.storeNames.includes(s),
         );
         return {
-          counts: {
-            inventory: idbState.counts.inventory ?? 0,
-            records: idbState.counts.records ?? 0,
-            projections: idbState.counts.projections ?? 0,
-            selections: idbState.counts.selections ?? 0,
-          },
+          counts,
           newStores,
           newLocalStorageKeys,
           newCaches,
@@ -802,7 +761,7 @@ async function runProductUiTrial(options) {
         .locator('article.definition .judgment .score[aria-label^="Score "]')
         .first()
         .waitFor({ timeout: 60000 });
-      await delay(400);
+      await delay(1000);
       page.off("request", onSiteReq);
 
       let peakRendererPss = 0;
@@ -1136,6 +1095,7 @@ try {
       `import { initializeCore, createPersonalRanker } from ${JSON.stringify(join(root, "packages/core/src/browser.ts"))};`,
       `import { effectiveOverlay, overlayDigest } from ${JSON.stringify(join(root, "apps/web/src/data/overlay.ts"))};`,
       `import { LocalStore, emptyOverlay } from ${JSON.stringify(join(root, "apps/web/src/data/store.ts"))};`,
+      `export { initializeCore, createPersonalRanker, effectiveOverlay, overlayDigest, LocalStore, emptyOverlay };`,
       `window.__pageRanker = { initializeCore, createPersonalRanker, effectiveOverlay, overlayDigest, LocalStore, emptyOverlay };`,
     ].join("\n"),
   );
