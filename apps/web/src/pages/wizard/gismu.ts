@@ -36,7 +36,12 @@ import {
   icon,
   describe,
 } from "../../lib/dom.ts";
-import { navigate, type RenderContext, type Route } from "../../app/router.ts";
+import {
+  navigate,
+  replaceQuery,
+  type RenderContext,
+  type Route,
+} from "../../app/router.ts";
 import type { App } from "../../app/context.ts";
 import type { Draft } from "../../model/draft.ts";
 import type { RichText } from "../../model/types.ts";
@@ -68,7 +73,7 @@ import {
   confirmKindChange,
   DraftSaver,
   loadDraft,
-  reopenOnPackageChange,
+  packageChangeNotice,
   stepBar,
 } from "./common.ts";
 
@@ -116,15 +121,21 @@ export async function gismuPage(
   saver.touch();
   const existingBuilder = draft.gismu;
   const state = (draft.gismu ??= newGismuState());
+  const url = new URL(location.href);
   const evidenceOnly =
-    route.params.get("evidence") === "1" && !!draft.typedSpelling;
+    url.searchParams.get("evidence") === "1" && !!draft.typedSpelling;
+  const startEvidence = url.searchParams.get("start") === "1";
   const scoringForm = (spelling: string) =>
     evidenceOnly
       ? (detectWord(spelling).normalized ?? spelling.trim())
       : spelling.trim();
-  if (evidenceOnly) {
+  if (evidenceOnly && (startEvidence || !state.manual)) {
     state.manual = scoringForm(draft.spelling);
     state.selected = state.manual;
+  }
+  if (url.searchParams.has("start")) {
+    url.searchParams.delete("start");
+    replaceQuery(url.searchParams);
   }
   const presets = builderPresets();
   if (!existingBuilder && draft.formation?.sources.length) {
@@ -138,11 +149,11 @@ export async function gismuPage(
     state.rows = presetRows(presets[0], []);
     saver.touch();
   }
-  reopenOnPackageChange(app, context, saver, route);
+  const notice = packageChangeNotice(app, context, saver);
   const saved = await savedPackages(app.store);
   if (!context.live()) return;
   const { inventory, invalid: packageInvalid } = savedInventory(saved);
-  main.append(stepBar(draft, 3));
+  main.append(stepBar(draft, 3), notice);
   const columns = el("div", { class: "two-col" });
   const section = el("section", {
     "aria-labelledby": "h1",

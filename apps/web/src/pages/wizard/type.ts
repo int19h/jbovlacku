@@ -24,7 +24,7 @@ import {
   DraftSaver,
   formPath,
   loadDraft,
-  reopenOnPackageChange,
+  packageChangeNotice,
   stepBar,
 } from "./common.ts";
 
@@ -137,7 +137,8 @@ export async function typePage(
       : spelling && draft.kind === "lujvo"
         ? "Link the lujvo parts"
         : nextActionLabel(draft.kind);
-  main.append(stepBar(draft, 2));
+  const notice = packageChangeNotice(app, context, saver);
+  main.append(stepBar(draft, 2), notice);
   const columns = el("div", { class: "two-col" });
   const section = el("section", { "aria-labelledby": "h1", class: "main-col" });
   section.append(
@@ -172,7 +173,6 @@ export async function typePage(
     role: "region",
     "aria-label": "Gismu closeness",
   });
-  reopenOnPackageChange(app, context, saver, route);
   const saved = await savedPackages(app.store);
   if (!context.live()) return;
   // The inventory is built when the closeness check first needs it, as on
@@ -233,7 +233,7 @@ export async function typePage(
       }
     }
     rootWarnings.append(
-      link("Add source-language evidence", "/new/gismu?evidence=1", {
+      link("Add source-language evidence", "/new/gismu?evidence=1&start=1", {
         class: "touch-link",
       }),
     );

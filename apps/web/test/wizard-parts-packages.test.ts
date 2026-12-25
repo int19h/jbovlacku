@@ -379,7 +379,10 @@ test("P14: early Enter on a single inexact listed word shows the list first, and
   await expect(addInput).toBeFocused();
 });
 
-test("P9 [F]: saving the English package in Tab 2 reopens Tab 1 lujvo builder with the new package while keeping draft components", async ({
+const PACKAGE_NOTICE_TEXT =
+  "The saved search packages changed in another tab. This step still uses the packages from when it opened.";
+
+test("P9 [F]: saving the English package twice in Tab 2 keeps Tab 1 field node, focus, URL, and draft revision, announces one notice once, and updates on Use the current packages", async ({
   context,
   page: tab1,
 }) => {
@@ -407,43 +410,114 @@ test("P9 [F]: saving the English package in Tab 2 reopens Tab 1 lujvo builder wi
     },
   });
   await tab1.goto("/new/lujvo");
+  const components = tab1.getByRole("list", { name: "Components" });
   await expect(
-    tab1
-      .getByRole("list", { name: "Components" })
-      .locator("li.part", { hasText: "sance" }),
+    components.locator("li.part", { hasText: "sance" }),
   ).toHaveCount(1);
-  await tab1.getByLabel("Add a part", { exact: true }).fill("cukta");
   await expect(
-    tab1.getByRole("button", { name: "Add cukta as entered" }),
+    tab1.locator("main").getByRole("status").last(),
+  ).toHaveText("Saved in this browser");
+
+  const addInput = tab1.getByLabel("Add a part", { exact: true });
+  await addInput.focus();
+  await addInput.fill("cuk");
+  await expect(
+    tab1.getByRole("button", { name: "Add cuk as entered" }),
   ).toBeVisible();
+  await expect(addInput).toBeFocused();
+
+  const inputHandleBefore = await addInput.elementHandle();
+  const urlBefore = tab1.url();
+  const revisionBefore = await tab1.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const d: any = await new LocalStore().get("drafts", "current");
+    return String(d.revision);
+  });
+
+  await tab1.evaluate(() => {
+    const seen: string[] = [];
+    (globalThis as any).__p9StatusAnnouncements = seen;
+    const statusEl = document.querySelector("#app > [role=status]")!;
+    let prev = (statusEl.textContent ?? "").trim();
+    const obs = new MutationObserver(() => {
+      const next = (statusEl.textContent ?? "").trim();
+      if (next !== prev) {
+        prev = next;
+        if (next) seen.push(next);
+      }
+    });
+    obs.observe(statusEl, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+  });
 
   const tab2 = await context.newPage();
   await downloadEnglishPackage(tab2);
+  await tab2.getByRole("button", { name: "Refresh English", exact: true }).click();
+  await expect(tab2.locator("#app > [role=status]")).toHaveText(
+    "The English package is refreshed.",
+  );
   await tab2.close();
+  await tab1.waitForTimeout(450);
 
+  await expect(addInput).toHaveValue("cuk", { timeout: 1500 });
+  await expect(addInput).toBeFocused();
+  expect(
+    await addInput.evaluate((el, prev) => el === prev, inputHandleBefore),
+  ).toBe(true);
+  expect(tab1.url()).toBe(urlBefore);
+  const revisionAfterSignal = await tab1.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const d: any = await new LocalStore().get("drafts", "current");
+    return String(d.revision);
+  });
+  expect(revisionAfterSignal).toBe(revisionBefore);
+
+  const notices = tab1.locator("main p.notice", {
+    hasText: PACKAGE_NOTICE_TEXT,
+  });
+  const useButtons = tab1.getByRole("button", {
+    name: "Use the current packages",
+    exact: true,
+  });
+  await expect(notices).toHaveCount(1, { timeout: 3000 });
+  await expect(useButtons).toHaveCount(1);
+
+  const announcements = await tab1.evaluate(
+    () => (globalThis as any).__p9StatusAnnouncements as string[],
+  );
+  expect(announcements.filter((text) => text === PACKAGE_NOTICE_TEXT)).toEqual([
+    PACKAGE_NOTICE_TEXT,
+  ]);
+
+  await useButtons.click();
+  await expect(notices).toHaveCount(0);
+  await expect(useButtons).toHaveCount(0);
   await expect(
     tab1.locator("main", {
       hasText: "No usable local package is available for word search here",
     }),
   ).toHaveCount(0);
-  await expect(
-    tab1.getByRole("heading", { name: "Build the lujvo", level: 1 }),
-  ).toBeFocused();
-  await tab1.getByLabel("Add a part", { exact: true }).fill("cukta");
+  expect(
+    await tab1.evaluate(() => document.activeElement?.tagName ?? "BODY"),
+  ).not.toBe("BODY");
+
+  const reopenedInput = tab1.getByLabel("Add a part", { exact: true });
+  await reopenedInput.fill("cukta");
   await expect(
     tab1
       .getByRole("list", { name: "Matching words" })
       .getByRole("button", { name: "Add cukta", exact: true }),
   ).toBeVisible();
+  await expect(components.locator("li.part")).toHaveCount(1);
   await expect(
-    tab1
-      .getByRole("list", { name: "Components" })
-      .locator("li.part", { hasText: "sance" }),
+    components.locator("li.part", { hasText: "sance" }),
   ).toHaveCount(1);
-  await expect(tab1.getByLabel("Add a part", { exact: true })).toBeFocused();
 });
 
-test("P10 [F]: saving the English package in Tab 2 updates gismu closeness on /new/type and root inventory on /new/gismu", async ({
+test("P10 [F]: saving the English package in Tab 2 leaves gismu closeness on /new/type and root inventory on /new/gismu unchanged with one notice until Use the current packages", async ({
   context,
   page: tab1,
 }) => {
@@ -451,7 +525,7 @@ test("P10 [F]: saving the English package in Tab 2 updates gismu closeness on /n
   await seedDraft(tab1, {
     meaning: "almost book",
     spelling: "cukte",
-    typedSpelling: true,
+    typedSpelling: "cukte",
     kind: "gismu",
     step: 2,
   });
@@ -469,13 +543,27 @@ test("P10 [F]: saving the English package in Tab 2 updates gismu closeness on /n
     return String(pkg.snapshot);
   });
 
+  const typeNotices = tab1.locator("main p.notice", {
+    hasText: PACKAGE_NOTICE_TEXT,
+  });
+  const typeUseBtn = tab1.getByRole("button", {
+    name: "Use the current packages",
+    exact: true,
+  });
+  await expect(typeNotices).toHaveCount(1, { timeout: 3000 });
+  await expect(typeUseBtn).toHaveCount(1);
+  await expect(closeness).toContainText(
+    "Gismu closeness is unknown because there is no usable local package.",
+  );
+
+  await typeUseBtn.click();
+  await expect(typeNotices).toHaveCount(0);
   await expect(closeness).toContainText(
     `Gismu closeness in local snapshot ${snapshot}.`,
-    { timeout: 4000 },
   );
   await expect(closeness).toContainText("Last vowel differs from cukta");
 
-  // Part B: /new/gismu after first removing the package, opening /new/gismu, then downloading in Tab 2
+  // Part B: /new/gismu after removing the package, opening /new/gismu, then downloading in Tab 2
   await tab2.goto("/preferences");
   await tab2.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(
@@ -515,13 +603,25 @@ test("P10 [F]: saving the English package in Tab 2 updates gismu closeness on /n
   await downloadEnglishPackage(tab2);
   await tab2.close();
 
+  const gismuNotices = tab1.locator("main p.notice", {
+    hasText: PACKAGE_NOTICE_TEXT,
+  });
+  const gismuUseBtn = tab1.getByRole("button", {
+    name: "Use the current packages",
+    exact: true,
+  });
+  await expect(gismuNotices).toHaveCount(1, { timeout: 3000 });
+  await expect(gismuUseBtn).toHaveCount(1);
+  await expect(selected).toContainText("No usable local package is available.");
+
+  await gismuUseBtn.click();
+  await expect(gismuNotices).toHaveCount(0);
   await expect(selected).toContainText(
     `Root inventory: local package of snapshot ${snapshot.slice(7, 19)}….`,
-    { timeout: 4000 },
   );
 });
 
-test("P11: removing the package in Tab 2 while Tab 1 has /new/lujvo open shows the missing-package note and keeps both components", async ({
+test("P11 [F]: removing the package in Tab 2 while Tab 1 has /new/lujvo open keeps components, list, and candidates with one notice until Use the current packages", async ({
   context,
   page: tab1,
 }) => {
@@ -539,8 +639,8 @@ test("P11: removing the package in Tab 2 while Tab 1 has /new/lujvo open shows t
           kind: "gismu",
           definition: null,
           gloss: "book",
-          claims: [],
-          locked: null,
+          claims: [{ rafsi: "cku", pair: "pair-cku" }],
+          locked: "cku",
         },
         {
           id: "c2",
@@ -548,8 +648,8 @@ test("P11: removing the package in Tab 2 while Tab 1 has /new/lujvo open shows t
           kind: "gismu",
           definition: null,
           gloss: "sound",
-          claims: [],
-          locked: null,
+          claims: [{ rafsi: "sna", pair: "pair-sna" }],
+          locked: "sna",
         },
       ],
       selected: null,
@@ -560,7 +660,15 @@ test("P11: removing the package in Tab 2 while Tab 1 has /new/lujvo open shows t
   });
   await tab1.goto("/new/lujvo");
   const components = tab1.getByRole("list", { name: "Components" });
+  const matching = tab1.getByRole("list", { name: "Matching words" });
+  const result = tab1.getByRole("region", { name: "Result", exact: true });
   await expect(components.locator("li.part")).toHaveCount(2);
+  await expect(result.locator(".builder-form")).toHaveText("ckusna");
+  await tab1.getByLabel("Add a part", { exact: true }).fill("book");
+  await expect(
+    matching.getByRole("button", { name: "Add cukta", exact: true }),
+  ).toBeVisible();
+  const resultBefore = await result.textContent();
 
   const tab2 = await context.newPage();
   await tab2.goto("/preferences");
@@ -570,16 +678,30 @@ test("P11: removing the package in Tab 2 while Tab 1 has /new/lujvo open shows t
   ).toBeVisible();
   await tab2.close();
 
-  await expect(tab1.locator("main")).toContainText(
-    "No usable local package is available.",
-  );
+  const notices = tab1.locator("main p.notice", {
+    hasText: PACKAGE_NOTICE_TEXT,
+  });
+  const useBtn = tab1.getByRole("button", {
+    name: "Use the current packages",
+    exact: true,
+  });
+  await expect(notices).toHaveCount(1, { timeout: 3000 });
+  await expect(useBtn).toHaveCount(1);
   await expect(components.locator("li.part")).toHaveCount(2);
-  await expect(components).toContainText("cukta");
-  await expect(components).toContainText("sance");
-  await tab1.getByLabel("Add a part", { exact: true }).fill("zbasu");
+  await expect(
+    matching.getByRole("button", { name: "Add cukta", exact: true }),
+  ).toBeVisible();
+  expect(await result.textContent()).toBe(resultBefore);
+
+  await useBtn.click();
+  await expect(notices).toHaveCount(0);
   await expect(tab1.locator("main")).toContainText(
     "No usable local package is available for word search here.",
   );
+  await expect(result).toContainText("No usable local package is available.");
+  await expect(components.locator("li.part")).toHaveCount(2);
+  await expect(components).toContainText("cukta");
+  await expect(components).toContainText("sance");
 });
 
 test("P12 [F]: 313-word, 20,032-claim package builds lujvo candidates without stopping", async ({
@@ -661,7 +783,7 @@ test("P12 [F]: 313-word, 20,032-claim package builds lujvo candidates without st
   await expect(result.locator(".builder-form")).toBeVisible({ timeout: 3000 });
 });
 
-test("P15: /new/gismu?evidence=1 keeps live evidence mode and drops a consumed resume parameter when packages change in another tab", async ({
+test("P15 [F]: /new/gismu?evidence=1 keeps live evidence mode and drops a consumed resume parameter when Use the current packages is pressed", async ({
   context,
   page: tab1,
 }) => {
@@ -678,7 +800,7 @@ test("P15: /new/gismu?evidence=1 keeps live evidence mode and drops a consumed r
     const evidenceDraft = newDraft({
       meaning: "almost book",
       spelling: "CUKTE",
-      typedSpelling: true,
+      typedSpelling: "CUKTE",
       kind: "gismu",
       step: 3,
       gismu: {
@@ -716,7 +838,6 @@ test("P15: /new/gismu?evidence=1 keeps live evidence mode and drops a consumed r
   );
   const selected = tab1.getByRole("region", { name: "Selected form" });
   await expect(selected).toContainText("No usable local package is available.");
-  // loadDraft consumed resume and removed it from the live URL, leaving ?evidence=1.
   await expect(tab1).toHaveURL(/\/new\/gismu\?evidence=1$/);
   await tab1.evaluate(() => {
     const urls: string[] = [];
@@ -736,10 +857,17 @@ test("P15: /new/gismu?evidence=1 keeps live evidence mode and drops a consumed r
   await downloadEnglishPackage(tab2);
   await tab2.close();
 
+  const useBtn = tab1.getByRole("button", {
+    name: "Use the current packages",
+    exact: true,
+  });
+  await expect(useBtn).toBeVisible({ timeout: 3000 });
+  await expect(selected).toContainText("No usable local package is available.");
+
+  await useBtn.click();
   await expect(selected).toContainText(
     "Root inventory: local package of snapshot",
   );
-  // After reopen, live mode ?evidence=1 stays and consumed resume is never re-injected from stale route.params.
   await expect(tab1).toHaveURL(/\/new\/gismu\?evidence=1$/);
   const reopenUrls = await tab1.evaluate(
     () => (globalThis as any).__reopenReplaceUrls as string[],
@@ -749,8 +877,6 @@ test("P15: /new/gismu?evidence=1 keeps live evidence mode and drops a consumed r
     true,
   );
 
-  // Verify evidenceOnly mode is active: acknowledging the conflict and clicking Use cukte
-  // asks zero replacement dialogs and preserves typed spelling "CUKTE" with typedSpelling true.
   for (const box of await selected.getByRole("checkbox").all()) {
     await box.check();
   }
@@ -763,10 +889,10 @@ test("P15: /new/gismu?evidence=1 keeps live evidence mode and drops a consumed r
     const draft: any = await new LocalStore().get("drafts", "current");
     return { spelling: draft.spelling, typedSpelling: draft.typedSpelling };
   });
-  expect(stored).toEqual({ spelling: "CUKTE", typedSpelling: true });
+  expect(stored).toEqual({ spelling: "CUKTE", typedSpelling: "CUKTE" });
 });
 
-test("P16: a conflicted ?resume=saved:<uuid> step keeps the current draft with its last edit and retains the saved draft after a package change", async ({
+test("P16 [F]: a conflicted ?resume=saved:<uuid> step keeps the current draft with its last edit and retains the saved draft after Use the current packages", async ({
   context,
   page: tab1,
 }) => {
@@ -827,7 +953,6 @@ test("P16: a conflicted ?resume=saved:<uuid> step keeps the current draft with i
     return second.savedDrafts![0].key;
   });
 
-  // Simulate a concurrent tab updating "current" right after loadDraft reads it and before switchDraft runs.
   await tab1.addInitScript(() => {
     const origGet = IDBObjectStore.prototype.get;
     IDBObjectStore.prototype.get = function (key: any) {
@@ -858,10 +983,8 @@ test("P16: a conflicted ?resume=saved:<uuid> step keeps the current draft with i
   const components = tab1.getByRole("list", { name: "Components" });
   await expect(components.locator("li.part")).toHaveCount(1);
   await expect(components.locator("li.part").first()).toContainText("sance");
-  // Conflicted resume stays in location.search while the saved row stays untouched.
   expect(tab1.url()).toContain("resume=");
 
-  // Author makes an edit to the active draft before another tab changes packages.
   const addInput = tab1.getByLabel("Add a part", { exact: true });
   await addInput.fill("broda");
   await addInput.press("Enter");
@@ -871,7 +994,14 @@ test("P16: a conflicted ?resume=saved:<uuid> step keeps the current draft with i
   await downloadEnglishPackage(tab2);
   await tab2.close();
 
-  // Wait for reopen with the new package (missing-package note disappears / word search works).
+  const useBtn = tab1.getByRole("button", {
+    name: "Use the current packages",
+    exact: true,
+  });
+  await expect(useBtn).toBeVisible({ timeout: 3000 });
+  expect(tab1.url()).toContain("resume=");
+
+  await useBtn.click();
   await expect(tab1).toHaveURL(/\/new\/lujvo$/);
   await expect(components.locator("li.part")).toHaveCount(2);
   await expect(components.locator("li.part").nth(0)).toContainText("sance");
@@ -893,4 +1023,543 @@ test("P16: a conflicted ?resume=saved:<uuid> step keeps the current draft with i
     parts: ["sance", "broda"],
     savedKeys: [savedKey],
   });
+});
+
+async function seedEvidenceGismuOnType(page: Page) {
+  await seedDraft(page, {
+    meaning: "almost book",
+    spelling: "cukte",
+    typedSpelling: "cukte",
+    kind: "gismu",
+    step: 2,
+    gismu: {
+      preset: null,
+      rows: [
+        {
+          id: "r1",
+          language: "en",
+          name: "English",
+          weight: { numerator: "1", denominator: "1" },
+          word: "book",
+          input: "cukta",
+          sense: "",
+          note: "",
+        },
+      ],
+      candidates: "source-letters",
+      window: 32,
+      manual: "",
+      selected: null,
+      acknowledged: [],
+      reason: "",
+    },
+  });
+}
+
+async function readGismuChoice(page: Page) {
+  return page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const current: any = await new LocalStore().get("drafts", "current");
+    return {
+      spelling: current.spelling,
+      manual: current.gismu?.manual ?? null,
+      selected: current.gismu?.selected ?? null,
+    };
+  });
+}
+
+test("P17 [F]: chosen manual form in Gismu evidence mode survives a cross-tab package change and Use the current packages", async ({
+  context,
+  page: tab1,
+}) => {
+  await seedEvidenceGismuOnType(tab1);
+  await tab1.goto("/new/type");
+  await tab1
+    .getByRole("link", { name: "Add source-language evidence", exact: true })
+    .click();
+  await expect(
+    tab1.getByRole("heading", { name: "Make a gismu", level: 1 }),
+  ).toBeVisible();
+
+  const manualField = tab1.getByLabel("Type a form yourself", { exact: true });
+  const selectedRegion = tab1.getByRole("region", { name: "Selected form" });
+  await manualField.fill("broda");
+  await tab1.getByRole("button", { name: "Choose broda", exact: true }).click();
+  await expect(selectedRegion.locator("#sel-h")).toHaveText("broda");
+  await expect(
+    tab1.locator("main").getByRole("status").last(),
+  ).toHaveText("Saved in this browser");
+
+  const tab2 = await context.newPage();
+  await downloadEnglishPackage(tab2);
+  await tab2.close();
+  await tab1.waitForTimeout(450);
+
+  expect(await readGismuChoice(tab1)).toEqual({
+    spelling: "cukte",
+    manual: "broda",
+    selected: "broda",
+  });
+  await expect(manualField).toHaveValue("broda");
+  await expect(selectedRegion.locator("#sel-h")).toHaveText("broda");
+
+  const useBtn = tab1.getByRole("button", {
+    name: "Use the current packages",
+    exact: true,
+  });
+  await expect(useBtn).toBeVisible({ timeout: 3000 });
+  await useBtn.click();
+  await expect(useBtn).toHaveCount(0);
+  await expect(selectedRegion).toContainText(
+    "Root inventory: local package of snapshot",
+  );
+
+  expect(await readGismuChoice(tab1)).toEqual({
+    spelling: "cukte",
+    manual: "broda",
+    selected: "broda",
+  });
+  await expect(
+    tab1.getByLabel("Type a form yourself", { exact: true }),
+  ).toHaveValue("broda");
+  await expect(selectedRegion.locator("#sel-h")).toHaveText("broda");
+});
+
+test("P18 [F]: chosen manual form in Gismu evidence mode survives page reload with evidence=1 and no start parameter", async ({
+  page,
+}) => {
+  await seedEvidenceGismuOnType(page);
+  await page.goto("/new/type");
+  await page
+    .getByRole("link", { name: "Add source-language evidence", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Make a gismu", level: 1 }),
+  ).toBeVisible();
+
+  await page.getByLabel("Type a form yourself", { exact: true }).fill("broda");
+  await page.getByRole("button", { name: "Choose broda", exact: true }).click();
+  await expect(
+    page.getByRole("region", { name: "Selected form" }).locator("#sel-h"),
+  ).toHaveText("broda");
+  await expect(
+    page.locator("main").getByRole("status").last(),
+  ).toHaveText("Saved in this browser");
+
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Make a gismu", level: 1 }),
+  ).toBeVisible();
+
+  const url = new URL(page.url());
+  expect(url.searchParams.get("evidence")).toBe("1");
+  expect(url.searchParams.has("start")).toBe(false);
+  expect(await readGismuChoice(page)).toEqual({
+    spelling: "cukte",
+    manual: "broda",
+    selected: "broda",
+  });
+  await expect(
+    page.getByLabel("Type a form yourself", { exact: true }),
+  ).toHaveValue("broda");
+  await expect(
+    page.getByRole("region", { name: "Selected form" }).locator("#sel-h"),
+  ).toHaveText("broda");
+});
+
+test("P19: re-entering Gismu evidence mode through Type resets manual form and selection to the headword and removes start from the URL", async ({
+  page,
+}) => {
+  await seedEvidenceGismuOnType(page);
+  await page.goto("/new/type");
+  await page
+    .getByRole("link", { name: "Add source-language evidence", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Make a gismu", level: 1 }),
+  ).toBeVisible();
+
+  await page.getByLabel("Type a form yourself", { exact: true }).fill("broda");
+  await page.getByRole("button", { name: "Choose broda", exact: true }).click();
+  await expect(
+    page.getByRole("region", { name: "Selected form" }).locator("#sel-h"),
+  ).toHaveText("broda");
+  await expect(
+    page.locator("main").getByRole("status").last(),
+  ).toHaveText("Saved in this browser");
+
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Make a gismu", level: 1 }),
+  ).toBeVisible();
+
+  await page.getByRole("link", { name: "Back", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "What kind of word?", level: 1 }),
+  ).toBeVisible();
+  await page
+    .getByRole("link", { name: "Add source-language evidence", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Make a gismu", level: 1 }),
+  ).toBeVisible();
+
+  const url = new URL(page.url());
+  expect(url.searchParams.get("evidence")).toBe("1");
+  expect(url.searchParams.has("start")).toBe(false);
+  await expect(
+    page.getByLabel("Type a form yourself", { exact: true }),
+  ).toHaveValue("cukte");
+  await expect(
+    page.getByRole("region", { name: "Selected form" }).locator("#sel-h"),
+  ).toHaveText("cukte");
+});
+
+test("P20 [F]: uncommitted values in all four change-only fields survive a package change while focused and commit on programmatic click of Use the current packages", async ({
+  context,
+  page: tab1,
+}) => {
+  const tab2 = await context.newPage();
+  await tab2.goto("/");
+  let pkgSeq = 0;
+  const triggerPackageChange = async () => {
+    pkgSeq += 1;
+    const fillChar = String(pkgSeq % 10);
+    await tab2.evaluate(async (ch) => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      await new LocalStore().put("packages", "en", {
+        version: 2,
+        snapshot: "sha256:" + ch.repeat(64),
+        entries: [],
+      });
+    }, fillChar);
+  };
+
+  // 1. Lujvo ordinary part: "Other rafsi you know"
+  await seedDraft(tab1, {
+    meaning: "sound maker",
+    kind: "lujvo",
+    step: 3,
+    lujvo: {
+      profile: "cll",
+      components: [
+        {
+          id: "c1",
+          spelling: "sance",
+          kind: "gismu",
+          definition: null,
+          gloss: "",
+          claims: [],
+          locked: null,
+        },
+      ],
+      selected: null,
+      acknowledged: [],
+      typed: null,
+      joins: [],
+    },
+  });
+  await tab1.goto("/new/lujvo");
+  const otherRafsi = tab1.getByLabel("Other rafsi you know", { exact: true });
+  await otherRafsi.focus();
+  await tab1.keyboard.type("san, sa'e");
+  await triggerPackageChange();
+  await tab1.waitForTimeout(500);
+  await expect(otherRafsi).toHaveValue("san, sa'e", { timeout: 1500 });
+  await expect(otherRafsi).toBeFocused();
+  const btn1 = tab1.getByRole("button", {
+    name: "Use the current packages",
+    exact: true,
+  });
+  await expect(btn1).toBeVisible({ timeout: 3000 });
+  await btn1.evaluate((el: HTMLElement) => el.click());
+  await expect(btn1).toHaveCount(0);
+  await expect(
+    tab1.getByLabel("Other rafsi you know", { exact: true }),
+  ).toHaveValue("san, sa'e");
+  expect(
+    await tab1.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const d: any = await new LocalStore().get("drafts", "current");
+      return d.lujvo.components[0].claims.map((c: any) => c.rafsi);
+    }),
+  ).toEqual(["san", "sa'e"]);
+
+  // 2. Lujvo fixed typed part: "Other source word for part 1"
+  await seedDraft(tab1, {
+    meaning: "book sound",
+    spelling: "ckusna",
+    typedSpelling: "ckusna",
+    kind: "lujvo",
+    step: 3,
+  });
+  await tab1.goto("/new/lujvo");
+  const otherSource = tab1.getByLabel("Other source word for part 1", {
+    exact: true,
+  });
+  await otherSource.focus();
+  await tab1.keyboard.type("cukta");
+  await triggerPackageChange();
+  await tab1.waitForTimeout(500);
+  await expect(otherSource).toHaveValue("cukta", { timeout: 1500 });
+  await expect(otherSource).toBeFocused();
+  const btn2 = tab1.getByRole("button", {
+    name: "Use the current packages",
+    exact: true,
+  });
+  await expect(btn2).toBeVisible({ timeout: 3000 });
+  await btn2.evaluate((el: HTMLElement) => el.click());
+  await expect(btn2).toHaveCount(0);
+  await expect(
+    tab1.getByLabel("Other source word for part 1", { exact: true }),
+  ).toHaveValue("cukta");
+  expect(
+    await tab1.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const d: any = await new LocalStore().get("drafts", "current");
+      return d.lujvo.components[0].spelling;
+    }),
+  ).toBe("cukta");
+
+  // 3. Gismu custom language tag: "Language tag of row 1"
+  await seedDraft(tab1, {
+    meaning: "book root",
+    kind: "gismu",
+    step: 3,
+    gismu: {
+      preset: null,
+      rows: [
+        {
+          id: "r1",
+          language: "",
+          name: "",
+          weight: { numerator: "1", denominator: "1" },
+          word: "livre",
+          input: "livr",
+          sense: "",
+          note: "",
+        },
+      ],
+      candidates: "source-letters",
+      window: 32,
+      manual: "",
+      selected: null,
+      acknowledged: [],
+      reason: "",
+    },
+  });
+  await tab1.goto("/new/gismu");
+  const langTag = tab1.getByLabel("Language tag of row 1", { exact: true });
+  await langTag.focus();
+  await tab1.keyboard.type("fr");
+  await triggerPackageChange();
+  await tab1.waitForTimeout(500);
+  await expect(langTag).toHaveValue("fr", { timeout: 1500 });
+  await expect(langTag).toBeFocused();
+  const btn3 = tab1.getByRole("button", {
+    name: "Use the current packages",
+    exact: true,
+  });
+  await expect(btn3).toBeVisible({ timeout: 3000 });
+  await btn3.evaluate((el: HTMLElement) => el.click());
+  await expect(btn3).toHaveCount(0);
+  await expect(
+    tab1.getByLabel("Language tag of row 1", { exact: true }),
+  ).toHaveValue("fr");
+  expect(
+    await tab1.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const d: any = await new LocalStore().get("drafts", "current");
+      return d.gismu.rows[0].language;
+    }),
+  ).toBe("fr");
+
+  // 4. Gismu weight field: "Weight numerator of row 1"
+  await seedDraft(tab1, {
+    meaning: "book root",
+    kind: "gismu",
+    step: 3,
+    gismu: {
+      preset: null,
+      rows: [
+        {
+          id: "r1",
+          language: "fr",
+          name: "fr",
+          weight: null,
+          word: "livre",
+          input: "livr",
+          sense: "",
+          note: "",
+        },
+      ],
+      candidates: "source-letters",
+      window: 32,
+      manual: "",
+      selected: null,
+      acknowledged: [],
+      reason: "",
+    },
+  });
+  await tab1.goto("/new/gismu");
+  const weightNum = tab1.getByLabel("Weight numerator of row 1", {
+    exact: true,
+  });
+  await weightNum.focus();
+  await tab1.keyboard.type("27");
+  await triggerPackageChange();
+  await tab1.waitForTimeout(500);
+  await expect(weightNum).toHaveValue("27", { timeout: 1500 });
+  await expect(weightNum).toBeFocused();
+  const btn4 = tab1.getByRole("button", {
+    name: "Use the current packages",
+    exact: true,
+  });
+  await expect(btn4).toBeVisible({ timeout: 3000 });
+  await btn4.evaluate((el: HTMLElement) => el.click());
+  await expect(btn4).toHaveCount(0);
+  await expect(
+    tab1.getByLabel("Weight numerator of row 1", { exact: true }),
+  ).toHaveValue("27");
+  expect(
+    await tab1.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const d: any = await new LocalStore().get("drafts", "current");
+      return d.gismu.rows[0].weight;
+    }),
+  ).toEqual({ numerator: "27", denominator: "1" });
+
+  await tab2.close();
+});
+
+test("P21 [F]: removing the English package in Tab B while Tab A has /new/lujvo or /new/gismu open keeps Tab B's cmavo type and revision", async ({
+  context,
+  page: tabA,
+}) => {
+  const tabB = await context.newPage();
+
+  for (const [kind, routePath, heading] of [
+    ["lujvo", "/new/lujvo", "Build the lujvo"],
+    ["gismu", "/new/gismu", "Make a gismu"],
+  ] as const) {
+    await downloadEnglishPackage(tabB);
+    await seedDraft(tabA, {
+      meaning: "cross-tab kind test",
+      kind,
+      step: 3,
+    });
+    await tabA.goto(routePath);
+    await expect(
+      tabA.getByRole("heading", { name: heading, level: 1 }),
+    ).toBeVisible();
+    await expect(
+      tabA.locator("main").getByRole("status").last(),
+    ).toHaveText("Saved in this browser");
+
+    await tabB.goto("/new/type");
+    await tabB.getByRole("radio", { name: /^cmavo/ }).check();
+    await expect(
+      tabB.locator("main").getByRole("status").last(),
+    ).toHaveText("Saved in this browser");
+    const writtenByB = await tabB.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const d: any = await new LocalStore().get("drafts", "current");
+      return { kind: d.kind, revision: String(d.revision) };
+    });
+    expect(writtenByB.kind).toBe("cmavo");
+
+    await tabB.goto("/preferences");
+    await tabB.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(
+      tabB.getByText("The English package is removed from this browser."),
+    ).toBeVisible();
+    await tabA.waitForTimeout(500);
+
+    const afterRemove = await tabA.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const d: any = await new LocalStore().get("drafts", "current");
+      return { kind: d.kind, revision: String(d.revision) };
+    });
+    expect(afterRemove).toEqual({
+      kind: "cmavo",
+      revision: writtenByB.revision,
+    });
+    await expect(
+      tabA.locator("main p.notice", { hasText: PACKAGE_NOTICE_TEXT }),
+    ).toHaveCount(1, { timeout: 3000 });
+  }
+
+  await tabB.close();
+});
+
+test("P22 [F]: holding Enter through repeats in Add a part starts no extra lookup and adds no inexact row, and a fresh Enter adds it once", async ({
+  page,
+}) => {
+  await downloadEnglishPackage(page);
+  await page.addInitScript(() => {
+    const held: (() => void)[] = [];
+    (globalThis as any).heldPartLookups = held;
+    (globalThis as any).holdPartLookup = false;
+    (globalThis as any).partLookupCount = 0;
+    const NativeWorker = globalThis.Worker;
+    globalThis.Worker = class extends NativeWorker {
+      postMessage(message: any, ...options: unknown[]) {
+        const send = () =>
+          Reflect.apply(super.postMessage, this, [message, ...options]);
+        if (Array.isArray(message?.terms) || Array.isArray(message?.queries)) {
+          (globalThis as any).partLookupCount += 1;
+        }
+        if ((globalThis as any).holdPartLookup) held.push(send);
+        else send();
+      }
+    };
+  });
+  await seedDraft(page, { meaning: "written thing", kind: "lujvo", step: 3 });
+  await page.goto("/new/lujvo");
+  const addInput = page.getByLabel("Add a part", { exact: true });
+  const results = page.getByRole("list", { name: "Matching words" });
+  const components = page.getByRole("list", { name: "Components" });
+
+  await page.getByRole("radio", { name: "CLL rules" }).check();
+  await page.evaluate(() => {
+    (globalThis as any).partLookupCount = 0;
+    (globalThis as any).holdPartLookup = true;
+  });
+  await addInput.focus();
+  await addInput.fill("written");
+
+  // First Enter starts the lookup before the 200 ms debounce fires.
+  await page.keyboard.down("Enter");
+  await page.waitForFunction(
+    () => (globalThis as any).heldPartLookups.length > 0,
+  );
+  // One repeat while the lookup is still in flight must start no second lookup.
+  await page.keyboard.down("Enter");
+  await page.evaluate(() => {
+    (globalThis as any).holdPartLookup = false;
+    const held = (globalThis as any).heldPartLookups as (() => void)[];
+    held.splice(0).forEach((release) => release());
+  });
+
+  await expect(
+    results.getByRole("button", { name: "Add cukta", exact: true }),
+  ).toBeVisible();
+  // Three more repeats after the list is visible, still without releasing Enter.
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+
+  const afterHeld = {
+    components: await components.locator("li.part").count(),
+    lookups: await page.evaluate(
+      () => (globalThis as any).partLookupCount as number,
+    ),
+  };
+  expect(afterHeld).toEqual({ components: 0, lookups: 1 });
+
+  // One new Enter press after release adds cukta once.
+  await page.keyboard.press("Enter");
+  await expect(components.locator("li.part")).toHaveCount(1);
+  await expect(components.locator("li.part")).toContainText("cukta");
 });

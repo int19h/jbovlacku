@@ -373,8 +373,9 @@ A draft saved by the earlier prototype opens a choice to export it, convert it i
 The lujvo builder says whether a candidate spelling is taken in the local package and on the server.
 The rafsi page lists known assignments across words from version 2 packages, and the claim page signs a claim with its pair blessing.
 The lujvo builder offers short rafsi, gismu stems, whole gismu, whole-word parts under the extended profile, locks, CLL scores, recovered parts, and every competing rafsi claim from the local package.
-Pressing Enter in “Add a part” activates an exact match or a single visible row or as-entered form, and announces when several words match.
-The Type, Lujvo, and Gismu wizard steps save the draft and open again automatically with the current packages when another tab saves or removes a search package.
+Pressing Enter in “Add a part” activates an exact match or a single visible row or as-entered form, ignores repeated events from a held key, and announces when several words match.
+When another tab saves or removes a search package, the Type, Lujvo, and Gismu wizard steps never open again by themselves. Each step keeps its current state and shows one notice with the button “Use the current packages”.
+In Gismu evidence mode, the Type link passes `start=1` to set the manual form and selection from the typed headword on entry and removes `start` from the URL so reloads keep a later choice.
 Both builders accept saved-package inventories of any size without charging linear inventory setup against the candidate conflict work budget.
 A combination above 128 bytes leaves shorter candidates available.
 The bounded rejected list shows parse failures before examples of overlong spellings.

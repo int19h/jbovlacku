@@ -564,38 +564,44 @@ export async function discardDraft(app: App, draft: Draft) {
 export function forgetDraft() {
   pendingSaver?.detach();
 }
-/**
- * Opens a builder step again when another tab saves or removes a search
- * package. Unsaved edits flush first so the draft is preserved.
- */
-export function reopenOnPackageChange(
+const PACKAGE_CHANGE_MESSAGE =
+  "The saved search packages changed in another tab. This step still uses the packages from when it opened.";
+/** Shows one notice with a reopen button when another tab changes saved search packages. */
+export function packageChangeNotice(
   app: App,
   context: RenderContext,
   saver: DraftSaver,
-  route: Route,
-): void {
-  let reopening = false;
-  const stop = app.store.onPackagesChanged(async () => {
-    if (reopening || !context.live()) return;
-    reopening = true;
-    const saved = await saver.flush();
-    if (!saved) {
-      reopening = false;
-      return;
-    }
-    if (!context.live()) return;
+): HTMLElement {
+  const box = el("div");
+  let shown = false;
+  let running = false;
+  const stop = app.store.onPackagesChanged(() => {
+    if (shown || !context.live()) return;
+    shown = true;
     stop();
-    saver.detach();
-    const params = new URLSearchParams(location.search);
-    params.delete("resume");
-    navigate(`${route.path}${params.size ? `?${params}` : ""}`, {
-      replace: true,
-    });
-    app.announce(
-      "The saved search packages changed in another tab. This step was opened again with the current packages.",
+    const reopen = async () => {
+      if (running || !context.live()) return;
+      running = true;
+      (document.activeElement as HTMLElement | null)?.blur();
+      if (!(await saver.flush()) || !context.live()) {
+        running = false;
+        return;
+      }
+      saver.detach();
+      const params = new URLSearchParams(location.search);
+      params.delete("resume");
+      navigate(`${location.pathname}${params.size ? `?${params}` : ""}`, {
+        replace: true,
+      });
+    };
+    box.append(
+      p(PACKAGE_CHANGE_MESSAGE, "notice"),
+      button("Use the current packages", reopen, { class: "btn btn-quiet" }),
     );
+    app.announce(PACKAGE_CHANGE_MESSAGE);
   });
   context.signal.addEventListener("abort", stop, { once: true });
+  return box;
 }
 export function wizardTitle(route: Route): string {
   const step = steps.find((s) => s.path === route.path);

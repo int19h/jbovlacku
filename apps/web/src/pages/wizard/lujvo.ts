@@ -86,7 +86,7 @@ import {
   confirmKindChange,
   DraftSaver,
   loadDraft,
-  reopenOnPackageChange,
+  packageChangeNotice,
   stepBar,
 } from "./common.ts";
 
@@ -123,7 +123,7 @@ export async function lujvoPage(
     return;
   }
   saver.touch();
-  reopenOnPackageChange(app, context, saver, route);
+  const notice = packageChangeNotice(app, context, saver);
   const saved = await savedPackages(app.store);
   if (!context.live()) return;
   // An unusable saved package shows its message, and the builder goes on
@@ -195,7 +195,7 @@ export async function lujvoPage(
             : null,
     };
   };
-  main.append(stepBar(draft, 3));
+  main.append(stepBar(draft, 3), notice);
   const columns = el("div", { class: "two-col" });
   const section = el("section", { "aria-labelledby": "h1", class: "main-col" });
   section.append(
@@ -651,6 +651,7 @@ export async function lujvoPage(
     if (event.key !== "Enter" || event.isComposing || event.keyCode === 229)
       return;
     event.preventDefault();
+    if (event.repeat) return;
     const query = addField.input.value.trim();
     if (!query) return;
     let seen = true;
