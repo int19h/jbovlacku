@@ -127,11 +127,12 @@ test("browser core and personal scores keep an effective definition in the first
       const personal = await viewScores(
         {
           session: { preferences: { viewMode: "personal" } },
-          personal: {
-            rankWord: async () => ({
+          ranker: {
+            rank: async () => ({
               ...rank,
               snapshot,
               view: view.envelope.id,
+              overlay: "sha256:" + "2".repeat(64),
             }),
           },
         } as any,

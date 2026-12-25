@@ -82,17 +82,18 @@ test("personal view shows definitions while the calculation runs, then scores th
   await expect(
     page.getByRole("link", { name: "Trust: personal view" }),
   ).toBeVisible();
-  // Hold the record download open. The definitions must still appear.
-  await page.route("**/api/v1/manifest*", async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 6000));
+  // Hold the ranking base open. The definitions must still appear.
+  await page.route("**/api/v1/ranking-base?*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 2500));
     await route.continue();
   });
   await page.goto("/word/cukta");
-  const panel = page.getByRole("region", { name: "Personal view" });
   await expect(page.locator("article.definition").first()).toBeVisible({
     timeout: 4000,
   });
-  await expect(panel).toContainText(/Downloading|Calculating/);
+  await expect(
+    page.getByText(/^Personal scores are not ready yet\./),
+  ).toBeVisible();
   await expect(
     page
       .locator("article.definition")
@@ -513,17 +514,15 @@ test("scores that arrive later keep focus, scroll position and the status line",
       .context()
       .grantPermissions(["clipboard-read", "clipboard-write"]);
   await personalMode(page);
-  await page.route("**/api/v1/manifest*", async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 6000));
+  await page.route("**/api/v1/ranking-base?*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 2500));
     await route.continue();
   });
   await page.goto("/word/cukta");
   const articles = page.locator("article.definition");
   await expect(articles.first()).toBeVisible({ timeout: 4000 });
   await expect(
-    page.getByText(
-      /^Personal scores are unavailable: The local calculation is not ready yet\./,
-    ),
+    page.getByText(/^Personal scores are not ready yet\./),
   ).toBeVisible();
   // The page must never go blank while the scores arrive.
   await page.evaluate(() => {
@@ -558,9 +557,9 @@ test("scores that arrive later keep focus, scroll position and the status line",
   await expect(
     articles.first().getByRole("img", { name: /in your personal view$/ }),
   ).toBeVisible({ timeout: 40000 });
-  await expect(page.getByText(/^Personal scores are unavailable/)).toHaveCount(
-    0,
-  );
+  await expect(
+    page.getByText(/^Personal scores are (?:not ready yet|unavailable)/),
+  ).toHaveCount(0);
   const after = await page.evaluate(() => {
     const active = document.activeElement as HTMLElement;
     return {
@@ -586,12 +585,12 @@ test("scores that arrive later keep focus, scroll position and the status line",
   await expect(status).toHaveText(announced!);
 });
 
-test("after a failed calculation, a later word page shows the retry and then its scores", async ({
+test("after a failed ranking, a later word page shows the not-ready state and then its scores", async ({
   page,
 }) => {
   await page.goto("/word/cukta");
   await expect(page.locator("article.definition").first()).toBeVisible();
-  await page.route("**/api/v1/manifest*", (route) => route.abort());
+  await page.route("**/api/v1/ranking-base?*", (route) => route.abort());
   await page.getByRole("link", { name: /^Trust:/ }).click();
   await page
     .getByRole("radio", { name: "Mine: site view + my choices" })
@@ -600,31 +599,31 @@ test("after a failed calculation, a later word page shows the retry and then its
     page.getByRole("link", { name: "Trust: personal view" }),
   ).toBeVisible();
   await page.goBack();
-  const note = page.getByText(/^Personal scores are unavailable:/);
-  await expect(note).toContainText("No connection to the server.", {
-    timeout: 30000,
-  });
-  // The connection comes back slowly. A later word page starts a retry.
-  await page.unroute("**/api/v1/manifest*");
-  await page.route("**/api/v1/manifest*", async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 4000));
+  const unavailableNote = page.getByText(/^Personal scores are unavailable:/);
+  await expect(unavailableNote).toContainText(
+    "The ranking base did not load. No connection to the server.",
+    { timeout: 30000 },
+  );
+  // The connection comes back slowly. A later word page starts a new ranking.
+  await page.unroute("**/api/v1/ranking-base?*");
+  await page.route("**/api/v1/ranking-base?*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 2500));
     await route.continue();
   });
   await page.locator(".tabs .tab").last().click();
   await expect(page).toHaveURL(/lang=all/);
-  const panel = page.getByRole("region", { name: "Personal view" });
-  await expect(panel).toContainText(/Downloading|Calculating/);
-  // While the retry runs, the old failure is not the page state.
-  await expect(note).toContainText("The local calculation is not ready yet.");
-  await expect(note).not.toContainText("No connection");
-  // The retry's scores replace the note when it settles.
+  const notReadyNote = page.getByText(/^Personal scores are not ready yet\./);
+  // While the new ranking runs, the old failure is not the page state.
+  await expect(notReadyNote).toBeVisible();
+  await expect(unavailableNote).toHaveCount(0);
+  // The scores replace the note when the ranking settles.
   await expect(
     page
       .locator("article.definition")
       .first()
       .getByRole("img", { name: /in your personal view$/ }),
   ).toBeVisible({ timeout: 40000 });
-  await expect(note).toHaveCount(0);
+  await expect(notReadyNote).toHaveCount(0);
 });
 
 /** Serves the synthetic 12-language lujvo used by the tab tests. */
@@ -769,7 +768,7 @@ test("phone language tabs show the selected tab, with unclipped focus ring and u
 
 // Round 3: the in-place update of personal scores, and the key-creation return.
 
-/** Turns on the personal view and holds the record download until released. */
+/** Turns on the personal view and holds the ranking base until released. */
 async function heldPersonal(page: Page) {
   await page.goto("/trust");
   await page
@@ -780,7 +779,7 @@ async function heldPersonal(page: Page) {
   ).toBeVisible();
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route("**/api/v1/manifest*", async (route) => {
+  await page.route("**/api/v1/ranking-base?*", async (route) => {
     await held;
     await route.continue();
   });
@@ -988,7 +987,7 @@ test("Continue in the first-signature notice still publishes when the scores arr
   ).toBeVisible();
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route("**/api/v1/manifest*", async (route) => {
+  await page.route("**/api/v1/ranking-base?*", async (route) => {
     await held;
     await route.continue();
   });
@@ -1002,10 +1001,8 @@ test("Continue in the first-signature notice still publishes when the scores arr
   });
   await expect(dialog).toBeVisible();
   release();
-  // Let the calculation finish while the notice is open.
-  await expect(
-    page.getByRole("region", { name: "Personal view" }),
-  ).toContainText("calculated in this browser", { timeout: 40000 });
+  // Let the ranking finish while the notice is open.
+  await scored(page, f.definitions.cukta1);
   await dialog.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("status")).toContainText(
     "Your endorsement is published.",
@@ -1015,51 +1012,6 @@ test("Continue in the first-signature notice still publishes when the scores arr
   await expect(
     block(page, f.definitions.cukta1).getByRole("button", { name: "Endorse" }),
   ).toHaveAttribute("aria-pressed", "true", { timeout: 15000 });
-});
-
-test("after a cancelled calculation, later word pages keep score details", async ({
-  page,
-}) => {
-  await createIdentity(page);
-  await openWord(page, "cukta");
-  const endorsed = page.locator("article.definition").first();
-  const key = await endorsed.getAttribute("data-key");
-  await endorsed.getByRole("button", { name: "Endorse" }).click();
-  await acceptFirstSignature(page);
-  await expect(page.getByRole("status")).toContainText(
-    "Your endorsement is published.",
-  );
-  const siteDetails = await page.locator("details.judgment-details").count();
-  expect(siteDetails).toBeGreaterThan(0);
-  // The calculation's download is held until the reader cancels it.
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route("**/api/v1/records?*", async (route) => {
-    await held;
-    await route.continue().catch(() => {});
-  });
-  await page.getByRole("link", { name: /^Trust:/ }).click();
-  await page
-    .getByRole("radio", { name: "Mine: site view + my choices" })
-    .check();
-  await openWord(page, "cukta");
-  const panel = page.getByRole("region", { name: "Personal view" });
-  await expect(panel).toContainText(/Downloading/);
-  await panel.getByRole("button", { name: "Cancel" }).click();
-  await expect(panel).toContainText("The local calculation was cancelled.");
-  release();
-  await page.locator(".tabs .tab").last().click();
-  await expect(page).toHaveURL(/lang=all/);
-  await expect(page.locator("article.definition").first()).toBeVisible();
-  await expect(page.locator("details.judgment-details")).toHaveCount(
-    siteDetails,
-  );
-  // The reader can still clear their judgment from the details.
-  const details = block(page, key!).locator("details.judgment-details");
-  await details.locator("summary").click();
-  await expect(
-    details.getByRole("button", { name: /Clear my judgment/ }),
-  ).toBeVisible();
 });
 
 test("a return path never becomes another host after dot segments collapse", async ({
@@ -1106,52 +1058,6 @@ test("declining the first-signature notice does not carry the key page's status 
   // Read once: a retrying "not" assertion would also pass if some later
   // render cleared the line.
   expect(await line.textContent()).not.toContain("Test it below");
-});
-
-test("a page updated after a failure keeps following the calculation in open score details", async ({
-  page,
-}) => {
-  await page.goto("/trust");
-  await page
-    .getByRole("radio", { name: "Mine: site view + my choices" })
-    .check();
-  await expect(
-    page.getByRole("link", { name: "Trust: personal view" }),
-  ).toBeVisible();
-  // The first calculation is held, so the page renders provisionally, and
-  // then fails. The settled part replaces the provisional one in place.
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => (release = resolve));
-  let offline = false;
-  await page.route("**/api/v1/inventory?*", async (route) => {
-    await held;
-    return offline
-      ? route.abort()
-      : route.fulfill({ status: 500, body: "broken" });
-  });
-  await page.goto("/word/cukta?lang=en");
-  const note = page.getByText(/^Personal scores are unavailable:/);
-  await expect(note).toContainText("The local calculation is not ready yet.");
-  release();
-  await expect(note).toContainText("Request failed (500).", { timeout: 30000 });
-  const details = page
-    .locator("article.definition")
-    .first()
-    .locator("details.judgment-details");
-  await details.locator("summary").click();
-  await expect(details.locator(".body")).toContainText("Request failed (500).");
-  // A retry that fails differently updates the swapped-in part in place.
-  offline = true;
-  const panel = page.getByRole("region", { name: "Personal view" });
-  await panel.getByRole("button", { name: "Recompute from records" }).click();
-  await expect(panel).toContainText("No connection to the server.");
-  await expect(note).toContainText("No connection to the server.");
-  await expect(details).toHaveAttribute("open", "");
-  const reason = details
-    .locator(".body p.small")
-    .filter({ hasText: "Your personal view" });
-  await expect(reason).toContainText("No connection to the server.");
-  await expect(reason).not.toContainText("Request failed (500).");
 });
 
 // Round 4: the reader's own action right after the swap wins.
@@ -1242,7 +1148,7 @@ test("a judgment in flight keeps both buttons disabled when scores arrive, so on
   let allowPost!: () => void;
   const postHeld = new Promise<void>((resolve) => (allowPost = resolve));
   const signed: { target: string; value: string }[] = [];
-  await page.route("**/api/v1/inventory?*", async (route) => {
+  await page.route("**/api/v1/ranking-base?*", async (route) => {
     await scoreHeld;
     await route.continue();
   });
@@ -1328,12 +1234,13 @@ test("a press that started before the scores still opens the summary on release"
   await summary.scrollIntoViewIfNeeded();
   await summary.hover();
   await page.mouse.down();
+  const baseLoaded = page.waitForResponse(
+    (r) => r.url().includes("/api/v1/ranking-base") && r.ok(),
+  );
   release();
-  // The calculation finishes while the button is still down.
-  await expect(
-    page.getByRole("region", { name: "Personal view" }),
-  ).toContainText("calculated in this browser", { timeout: 40000 });
-  await page.waitForTimeout(300);
+  // The ranking finishes while the button is still down.
+  await baseLoaded;
+  await page.waitForTimeout(800);
   await page.mouse.up();
   await expect(summary.locator("xpath=..")).toHaveAttribute("open", "");
   await expect(
@@ -1552,7 +1459,9 @@ async function endorsedAndHeld(page: Page) {
   const endorse = entry.getByRole("button", { name: "Endorse" });
   await endorse.click();
   await acceptFirstSignature(page);
-  await expect(page.getByRole("status")).toContainText("Your endorsement is published.");
+  await expect(page.getByRole("status")).toContainText(
+    "Your endorsement is published.",
+  );
   await expect(endorse).toHaveAttribute("aria-pressed", "true", {
     timeout: 20000,
   });
@@ -1698,7 +1607,9 @@ test("after Clear my judgment succeeds, no second clear is offered before the hi
   const endorse = entry.getByRole("button", { name: "Endorse" });
   await endorse.click();
   await acceptFirstSignature(page);
-  await expect(page.getByRole("status")).toContainText("Your endorsement is published.");
+  await expect(page.getByRole("status")).toContainText(
+    "Your endorsement is published.",
+  );
   await expect(endorse).toHaveAttribute("aria-pressed", "true", {
     timeout: 20000,
   });
@@ -1775,12 +1686,13 @@ test("a press that starts while the definitions load holds back the reorder", as
       definitions.length,
     );
     before = await order(page);
+    const baseLoaded = page.waitForResponse(
+      (r) => r.url().includes("/api/v1/ranking-base") && r.ok(),
+    );
     releaseScores();
-    // The calculation finishes while the button is down. The scores wait
+    // The ranking finishes while the button is down. The scores wait
     // for the release, and the order stays meanwhile.
-    await expect(
-      page.getByText(/Personal view calculated in this browser from/),
-    ).toBeVisible({ timeout: 40000 });
+    await baseLoaded;
     await page.waitForTimeout(1500);
     expect(await order(page)).toEqual(before);
   } finally {
@@ -1920,7 +1832,9 @@ for (const path of ["reopened Score details", "the Endorse arrow"] as const)
     const clear = entry.getByRole("button", { name: "Clear my judgment" });
     await endorse.click();
     await acceptFirstSignature(page);
-    await expect(page.getByRole("status")).toContainText("Your endorsement is published.");
+    await expect(page.getByRole("status")).toContainText(
+      "Your endorsement is published.",
+    );
     await expect(endorse).toHaveAttribute("aria-pressed", "true", {
       timeout: 20000,
     });
@@ -1982,61 +1896,23 @@ for (const path of ["reopened Score details", "the Endorse arrow"] as const)
 test("a focused note says at once that matching personal scores arrived", async ({
   page,
 }) => {
-  await page.goto("/trust");
-  await page
-    .getByRole("radio", { name: "Mine: site view + my choices" })
-    .check();
-  await expect(
-    page.getByRole("link", { name: "Trust: personal view" }),
-  ).toBeVisible();
-  // The word's ranking first reports a ready calculation for another
-  // snapshot, which shows the recompute button, and then waits. When the
-  // test lets it go on, the status is ready for this snapshot again.
-  await page.evaluate(async () => {
-    const { PersonalCalculator } = await import(
-      String("/src/data/personal.ts")
-    );
-    const rank = PersonalCalculator.prototype.rankWord;
-    let release!: () => void;
-    const turn = new Promise<void>((resolve) => (release = resolve));
-    (window as any).finishRank = release;
-    PersonalCalculator.prototype.rankWord = async function (
-      this: any,
-      ...args: any[]
-    ) {
-      const result = await rank.apply(this, args);
-      const ready = this.status;
-      this.set({ ...ready, snapshot: "jvsnap:" + "1".repeat(64) });
-      await turn;
-      this.set(ready);
-      return result;
-    };
+  const release = await heldPersonal(page);
+  await page.goto("/word/cukta");
+  const useSite = page.getByRole("button", {
+    name: "Use the site view",
   });
-  // An in-app link keeps the patched calculator.
-  await page.evaluate(() => {
-    const anchor = document.createElement("a");
-    anchor.href = "/word/cukta";
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-  });
-  const recompute = page.getByRole("button", {
-    name: "Recompute for this snapshot",
-  });
-  await expect(recompute).toBeVisible();
-  await recompute.focus();
-  const note = recompute.locator("..");
-  await expect(note).toContainText("Personal scores are unavailable:");
-  await page.evaluate(() => (window as any).finishRank());
+  await expect(useSite).toBeVisible();
+  await useSite.focus();
+  const note = useSite.locator("..");
+  await expect(note).toContainText("Personal scores are not ready yet.");
+  release();
   await scored(page);
-  await expect(recompute).toBeFocused();
-  await expect(note).toContainText(
-    "Personal scores for this snapshot are shown.",
-  );
-  await expect(note).not.toContainText("Personal scores are unavailable");
+  await expect(useSite).toBeFocused();
+  await expect(note).toContainText("Personal scores are shown.");
+  await expect(note).not.toContainText("Personal scores are not ready yet.");
   // The note leaves when focus does.
   await page.keyboard.press("Tab");
-  await expect(recompute).toHaveCount(0);
+  await expect(useSite).toHaveCount(0);
 });
 
 test("Score details opened and closed during a history read stop redrawing after the reader leaves", async ({
@@ -2118,38 +1994,10 @@ test("Score details opened and closed during a history read stop redrawing after
   expect(await page.evaluate(() => (window as any).detachedDraws)).toBe(0);
 });
 
-test("a focused note on a page with no score says that the calculation finished", async ({
+test("a focused note on a page with no score says that the ranking finished", async ({
   page,
 }) => {
-  await page.goto("/trust");
-  await page
-    .getByRole("radio", { name: "Mine: site view + my choices" })
-    .check();
-  await expect(
-    page.getByRole("link", { name: "Trust: personal view" }),
-  ).toBeVisible();
-  // As in the test above: a ready status for another snapshot first, then
-  // the real result for this one.
-  await page.evaluate(async () => {
-    const { PersonalCalculator } = await import(
-      String("/src/data/personal.ts")
-    );
-    const rank = PersonalCalculator.prototype.rankWord;
-    let release!: () => void;
-    const turn = new Promise<void>((resolve) => (release = resolve));
-    (window as any).finishRank = release;
-    PersonalCalculator.prototype.rankWord = async function (
-      this: any,
-      ...args: any[]
-    ) {
-      const result = await rank.apply(this, args);
-      const ready = this.status;
-      this.set({ ...ready, snapshot: "jvsnap:" + "1".repeat(64) });
-      await turn;
-      this.set(ready);
-      return result;
-    };
-  });
+  const release = await heldPersonal(page);
   // Every definition record of ckusro fails to load, so the page has no
   // score. Earlier tests in a full run can add revisions to ckusro, so the
   // test does not rely on its one imported definition.
@@ -2161,25 +2009,18 @@ test("a focused note on a page with no score says that the calculation finished"
         })
       : route.continue(),
   );
-  await page.evaluate(() => {
-    const anchor = document.createElement("a");
-    anchor.href = "/word/ckusro";
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-  });
+  await page.goto("/word/ckusro");
   await expect(page.locator(".definition .notice").first()).toBeVisible();
-  const recompute = page.getByRole("button", {
-    name: "Recompute for this snapshot",
+  const useSite = page.getByRole("button", {
+    name: "Use the site view",
   });
-  await expect(recompute).toBeVisible();
-  await recompute.focus();
-  const note = recompute.locator("..");
-  await page.evaluate(() => (window as any).finishRank());
-  await expect(note).toContainText(
-    "The personal calculation for this snapshot finished.",
-  );
-  await expect(recompute).toBeFocused();
+  await expect(useSite).toBeVisible();
+  await useSite.focus();
+  const note = useSite.locator("..");
+  await expect(note).toContainText("Personal scores are not ready yet.");
+  release();
+  await expect(note).toContainText("The personal ranking finished.");
+  await expect(useSite).toBeFocused();
   await expect(note).not.toContainText("are shown");
   expect(await page.locator("main .judgment .score").count()).toBe(0);
 });
@@ -2206,11 +2047,11 @@ for (const key of ["no key", "a key"] as const)
     await expect(
       page.getByRole("link", { name: "Trust: personal view" }),
     ).toBeVisible();
-    // The calculation waits for the inventory. The reader's own history,
+    // The ranking waits for the base. The reader's own history,
     // which a key needs, does not.
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
-    await page.route("**/api/v1/inventory?*", async (route) => {
+    await page.route("**/api/v1/ranking-base?*", async (route) => {
       await held;
       await route.continue();
     });

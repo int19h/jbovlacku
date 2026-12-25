@@ -53,10 +53,6 @@ test("the personal view calculates scores locally from verified records and a pr
   expect(site[0]).toMatch(/^Score 6/);
   await choosePersonal(page);
   await openWord(page, "cukta");
-  const panel = page.getByRole("region", { name: "Personal view" });
-  await expect(panel).toContainText(
-    /Personal view calculated in this browser from \d+ verified records/,
-  );
   await expect(originalScore).toHaveAttribute(
     "aria-label",
     /^Score 6.*in your personal view$/,
@@ -76,11 +72,13 @@ test("the personal view calculates scores locally from verified records and a pr
       `^Score 0: 0 for, 0 against, ${reviewers} reviewers?, in your personal view$`,
     ),
   );
-  // The same publication lists its reviewer with the private block from the local calculation.
+  // The same publication lists its reviewer with the private block from the local ranking.
   const details = original.locator("details.judgment-details");
   await details.locator("summary").click();
   await expect(details).toContainText("blocked by your private choice");
-  await expect(details).toContainText("calculated in this browser");
+  await expect(details).toContainText(
+    "This browser calculated it from this server's public ranking inputs and your private choices.",
+  );
   // The search row uses the same local calculation.
   await page.getByLabel("Search words and meanings").fill("book");
   await page.getByLabel("Search words and meanings").press("Enter");
@@ -100,87 +98,6 @@ test("the personal view calculates scores locally from verified records and a pr
   await openWord(page, "cukta");
   await expect(originalScore).toHaveAttribute("aria-label", /^Score 6/);
   await expect(originalScore).not.toHaveAttribute("aria-label", /personal/);
-});
-
-test("cancelling the download keeps personal scores unavailable and offers the site view", async ({
-  page,
-}) => {
-  let release: () => void = () => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route("**/api/v1/records?*", async (route) => {
-    await held;
-    await route.continue().catch(() => {});
-  });
-  await page.goto("/trust");
-  await page
-    .getByRole("radio", { name: "Mine: site view + my choices" })
-    .check();
-  await openWord(page, "cukta");
-  const panel = page.getByRole("region", { name: "Personal view" });
-  await expect(panel).toContainText(/Downloading/);
-  await panel.getByRole("button", { name: "Cancel" }).click();
-  await expect(panel).toContainText("The local calculation was cancelled.");
-  await expect(firstScore(page)).toHaveAttribute(
-    "aria-label",
-    "Score unavailable in the personal view",
-  );
-  await expect(
-    page.getByText(
-      /Personal scores are unavailable: The local calculation was cancelled/,
-    ),
-  ).toBeVisible();
-  await expect(page.getByRole("img", { name: /^Score 6/ })).toHaveCount(0);
-  release();
-  await page.unroute("**/api/v1/records?*");
-  await panel.getByRole("button", { name: "Recompute from records" }).click();
-  await expect(panel).toContainText(/Personal view calculated in this browser/);
-  await expect(firstScore(page)).toHaveAttribute(
-    "aria-label",
-    /^Score 6.*personal view$/,
-  );
-  await panel.getByRole("button", { name: "Use the site view" }).click();
-  await expect(
-    page.getByRole("link", { name: "Trust: site view" }),
-  ).toBeVisible();
-  await expect(firstScore(page)).toHaveAttribute("aria-label", /^Score 6/);
-});
-
-test("a records page that omits an inventory record or alters a body never produces a personal score", async ({
-  page,
-}) => {
-  await page.route("**/api/v1/records?*", async (route) => {
-    const response = await route.fetch();
-    const json = await response.json();
-    // Omit one record of the last page, so the transport ends one record short.
-    if (json.next === null) json.items = json.items.slice(1);
-    await route.fulfill({ response, json });
-  });
-  await page.goto("/trust");
-  await page
-    .getByRole("radio", { name: "Mine: site view + my choices" })
-    .check();
-  await openWord(page, "cukta");
-  const panel = page.getByRole("region", { name: "Personal view" });
-  await expect(panel).toContainText(
-    /inventory records are missing from the records transport/,
-  );
-  await expect(firstScore(page)).toHaveAttribute(
-    "aria-label",
-    "Score unavailable in the personal view",
-  );
-  await page.unroute("**/api/v1/records?*");
-  await page.route("**/api/v1/records?*", async (route) => {
-    const response = await route.fetch();
-    const json = await response.json();
-    const item = json.items[0];
-    item.body = { ...(item.body ?? {}), tampered: true };
-    await route.fulfill({ response, json });
-  });
-  await panel.getByRole("button", { name: "Recompute from records" }).click();
-  await expect(panel).toContainText(/does not match its signed hash/);
-  await expect(
-    page.getByRole("img", { name: /^Score \d.*personal view$/ }),
-  ).toHaveCount(0);
 });
 
 test("recompute from records compares a local site view calculation with the server scores", async ({
@@ -261,14 +178,20 @@ test("the personal view adds the signing identity as a root so its own endorseme
     await receiptsReady;
     await route.continue();
   });
-  let manifests = 0;
+  let freshWords = 0;
+  await page.route("**/api/v1/words/**", async (route) => {
+    freshWords++;
+    await route.continue();
+  });
   try {
     await third.getByRole("button", { name: "Endorse" }).click();
     await acceptFirstSignature(page);
     await expect(page.getByRole("status")).toHaveText(
       "Your endorsement is published.",
     );
-    // Publishing also reloads own history, which reads a manifest independently.
+    // The word page's cache-warming refresh waits on receipts before it reads the word again.
+    await expect.poll(() => receiptReads).toBeGreaterThan(0);
+    expect(freshWords).toBe(0);
     await expect
       .poll(() => page.evaluate(() => (window as any).ownRefreshGate.waiting))
       .toBe(true);
@@ -280,25 +203,16 @@ test("the personal view adds the signing identity as a root so its own endorseme
     await expect(
       third.getByRole("button", { name: "Endorse" }),
     ).toHaveAttribute("aria-pressed", "true");
-    await page.route("**/api/v1/manifest", async (route) => {
-      manifests++;
-      await route.continue();
-    });
-    const panel = page.getByRole("region", { name: "Personal view" });
-    const receiptsBeforeRecompute = receiptReads;
-    await panel.getByRole("button", { name: "Recompute from records" }).click();
-    await expect(
-      panel.getByRole("button", { name: "Cancel", exact: true }),
-    ).toBeVisible();
-    await expect
-      .poll(() => receiptReads)
-      .toBeGreaterThan(receiptsBeforeRecompute);
-    expect(manifests).toBe(0);
+    expect(freshWords).toBe(0);
   } finally {
     releaseReceipts();
     await page.evaluate(() => (window as any).ownRefreshGate.release());
   }
-  await expect.poll(() => manifests).toBeGreaterThan(0);
+  await expect.poll(() => freshWords).toBeGreaterThan(0);
+  await page.evaluate(async () => {
+    const { navigate } = await import(String("/src/app/router.ts"));
+    navigate("/word/cukta?fresh=1", { replace: true });
+  });
   await expect(
     page
       .locator("article.definition", { hasText: "Third meaning" })
@@ -315,148 +229,6 @@ test("the personal view adds the signing identity as a root so its own endorseme
     has: page.locator(`a[href="/identity/${encodeURIComponent(identity)}"]`),
   });
   await expect(ownReviewer).toContainText("root of the view (q=1)");
-});
-
-test("a body that became available is fetched for a cached record, and malformed transports are refused", async ({
-  page,
-}) => {
-  await page.goto("/trust");
-  await page
-    .getByRole("radio", { name: "Mine: site view + my choices" })
-    .check();
-  await openWord(page, "cukta");
-  const panel = page.getByRole("region", { name: "Personal view" });
-  await expect(panel).toContainText(/Personal view calculated in this browser/);
-  // Forget the body of one cached definition. The inventory still lists it as retained.
-  const target = await page.evaluate(async () => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const store = new LocalStore();
-    const inventory = await store.get("inventory", "latest");
-    for (const id of inventory.events) {
-      const record = await store.get("records", id);
-      if (
-        record.body &&
-        record.bodyStatus === "present" &&
-        JSON.parse(record.envelope).header.action.kind === "definition.publish"
-      ) {
-        await store.delete("records", id);
-        await store.put("records", id, {
-          ...record,
-          body: null,
-          bodyStatus: "missing",
-        });
-        return { id, hash: record.bodyHash };
-      }
-    }
-    return null;
-  });
-  expect(target).not.toBeNull();
-  let bodyFetches = 0;
-  page.on("request", (request) => {
-    if (
-      decodeURIComponent(request.url()).includes(
-        `/api/v1/bodies/${target!.hash}`,
-      )
-    )
-      bodyFetches++;
-  });
-  // The cached inventory alone cannot serve a calculation: the retained body is not cached.
-  await page.evaluate(async () => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    void new LocalStore();
-  });
-  await page.reload();
-  await page.goto("/word/cukta");
-  await expect(panel).toContainText(/retained by the snapshot but not cached/);
-  // Recompute fetches exactly that body and the calculation completes.
-  await panel.getByRole("button", { name: "Recompute from records" }).click();
-  await expect(panel).toContainText(/Personal view calculated in this browser/);
-  expect(bodyFetches).toBeGreaterThanOrEqual(1);
-  const restored = await page.evaluate(async (id) => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    return (await new LocalStore().get("records", id)).bodyStatus;
-  }, target!.id);
-  expect(restored).toBe("present");
-  // A records page that does not advance is refused.
-  await page.route("**/api/v1/records?*", async (route) => {
-    const url = new URL(route.request().url());
-    url.searchParams.delete("after");
-    const response = await route.fetch({ url: url.href });
-    const json = await response.json();
-    json.next = json.items.at(-1).id;
-    await route.fulfill({ response, json });
-  });
-  await page.evaluate(async () => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const store = new LocalStore();
-    const inventory = await store.get("inventory", "latest");
-    await store.delete("records", inventory.events.at(-1));
-  });
-  await panel.getByRole("button", { name: "Recompute from records" }).click();
-  await expect(panel).toContainText(
-    /did not advance|traversal did not advance|needed more pages/,
-  );
-  await page.unroute("**/api/v1/records?*");
-  // A manifest whose digests do not match its inventory is refused before any record counts.
-  await page.route("**/api/v1/manifest", async (route) => {
-    const response = await route.fetch();
-    const json = await response.json();
-    json.manifest.events.hash = "sha256:" + "0".repeat(64);
-    await route.fulfill({ response, json });
-  });
-  await panel.getByRole("button", { name: "Recompute from records" }).click();
-  await expect(panel).toContainText(/does not match the manifest digests/);
-  await page.unroute("**/api/v1/manifest");
-  await panel.getByRole("button", { name: "Recompute from records" }).click();
-  await expect(panel).toContainText(/Personal view calculated in this browser/);
-});
-
-test("a cached body takes part only when the selected snapshot retains it", async ({
-  page,
-}) => {
-  await page.goto("/trust");
-  await page
-    .getByRole("radio", { name: "Mine: site view + my choices" })
-    .check();
-  await openWord(page, "cukta");
-  await expect(
-    page.getByRole("region", { name: "Personal view" }),
-  ).toContainText(/Personal view calculated in this browser/);
-  const result = await page.evaluate(async () => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const { loadRecords } = await import(String("/src/data/records.ts"));
-    const store = new LocalStore();
-    const a = await store.get("inventory", "latest");
-    // Snapshot B has the same events but retains no bodies.
-    const b = { ...a, snapshot: "sha256:" + "b".repeat(64), bodies: [] };
-    const withA = await loadRecords(store, a);
-    const withB = await loadRecords(store, b);
-    // An empty cache for B: the same envelopes without any body.
-    const empty = new LocalStore(`empty-cache-${Date.now()}`);
-    for (const id of a.events) {
-      const record = await store.get("records", id);
-      await empty.put("records", id, {
-        ...record,
-        body: null,
-        bodyStatus: record.bodyHash ? "missing" : "none",
-      });
-    }
-    for (const hash of a.selections)
-      await empty.put("selections", hash, await store.get("selections", hash));
-    const fromEmpty = await loadRecords(empty, b);
-    return {
-      bodiesA: Object.keys(withA.bodies).length,
-      bodiesB: Object.keys(withB.bodies).length,
-      sameAsEmpty: JSON.stringify(withB) === JSON.stringify(fromEmpty),
-      cachedBodies: (await store.list("records")).filter((r: any) => r.body)
-        .length,
-    };
-  });
-  expect(result.bodiesA).toBeGreaterThan(0);
-  expect(result.bodiesB).toBe(0);
-  expect(result.sameAsEmpty).toBe(true);
-  // The cache keeps the bodies for snapshot A.
-  expect(result.cachedBodies).toBe(result.bodiesA);
 });
 
 test("an authenticated record that the schema cannot interpret stays inert and never disables the local calculation", async ({
@@ -771,115 +543,14 @@ test("an authenticated record that the schema cannot interpret stays inert and n
   expect(result.malformed).toEqual(result.cleared);
 });
 
-test("the personal view refuses a calculation from another snapshot and offers a recompute for this snapshot", async ({
-  page,
-}) => {
-  await createIdentity(page);
-  await choosePersonal(page);
-  await openWord(page, "cukta");
-  const panel = page.getByRole("region", { name: "Personal view" });
-  await expect(panel).toContainText(/Personal view calculated in this browser/);
-  await expect(firstScore(page)).toHaveAttribute(
-    "aria-label",
-    /in your personal view$/,
-  );
-  // A new signed judgment moves the server to a newer snapshot. The judged
-  // word is outside the exact-count fixtures, so test order does not matter.
-  await openWord(page, "vlacku");
-  await page
-    .locator("article.definition")
-    .first()
-    .getByRole("button", { name: "Endorse" })
-    .click();
-  await acceptFirstSignature(page);
-  await expect(page.getByRole("status")).toHaveText(
-    "Your endorsement is published.",
-  );
-  // The next word page shows the newer snapshot. The old calculation is not shown beside it.
-  // The word is fetched fresh, past the short response cache, inside the app.
-  await page.evaluate(() => {
-    const anchor = document.createElement("a");
-    anchor.href = "/word/cukta?fresh=1";
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-  });
-  await expect(page).toHaveTitle("cukta · jbovlacku");
-  await expect(
-    page.getByText(
-      /Personal scores are unavailable: The local calculation uses another snapshot or view/,
-    ),
-  ).toBeVisible();
-  await expect(firstScore(page)).toHaveAttribute(
-    "aria-label",
-    "Score unavailable in the personal view",
-  );
-  const provenance = page.locator("details.word-source");
-  const mismatch = provenance.getByText(
-    /^The local calculation is for snapshot .* but this content is from snapshot/,
-  );
-  await expect(mismatch).toBeHidden();
-  await provenance.locator(":scope > summary").click();
-  await expect(mismatch).toBeVisible();
-  await page
-    .getByRole("button", { name: "Recompute for this snapshot" })
-    .click();
-  await expect(firstScore(page)).toHaveAttribute(
-    "aria-label",
-    /in your personal view$/,
-  );
-  // The own endorsement now counts on the judged word.
-  await openWord(page, "vlacku");
-  const judged = page.locator("article.definition").first();
-  await expect(judged.getByRole("img")).toHaveAttribute(
-    "aria-label",
-    /: 1 for, .*in your personal view$/,
-  );
-  await expect(judged.getByRole("button", { name: "Endorse" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  // Search rows follow the same rule. Another judgment makes the calculation stale again.
-  await judged.getByRole("button", { name: "Endorse" }).click();
-  await expect(page.getByRole("status")).toHaveText(
-    "Your judgment is cleared.",
-  );
-  // Ordinary search can serve the previous completed snapshot during evaluation.
-  // Wait for this clear before checking that the cached calculation is stale.
-  await page.evaluate(async () => {
-    const { getManifest } = await import(String("/src/data/api.ts"));
-    await getManifest({ fresh: true });
-  });
-  await page.getByLabel("Search words and meanings").fill("book");
-  await page.getByLabel("Search words and meanings").press("Enter");
-  const results = page.getByRole("region", { name: "Search results" });
-  const row = results.locator("article").first();
-  const unavailable = row.getByRole("img", {
-    name: "Score unavailable in the personal view",
-  });
-  await expect(unavailable).toBeVisible();
-  await expect(unavailable).toHaveAttribute(
-    "title",
-    /The local calculation is for snapshot .* but this content is from snapshot/,
-  );
-  const searchPanel = page.getByRole("region", { name: "Personal view" });
-  await searchPanel
-    .getByRole("button", { name: "Recompute from records" })
-    .click();
-  await expect(
-    results
-      .locator("article")
-      .first()
-      .getByRole("img", { name: /in your personal view$/ }),
-  ).toBeVisible();
-});
-
 test("cancel during record loading never lets the old run touch the new calculation, and a failed shared load does not answer another mode", async ({
   page,
 }) => {
   await page.goto("/");
   // Deterministic through the module. Records reads of the first run wait on a gate.
-  const outcome = await page.evaluate(async () => {
+  const outcome = await page.evaluate(async (coreUrl) => {
+    const core = await import(coreUrl);
+    await core.initializeCore();
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const { PersonalCalculator } = await import(
       String("/src/data/personal.ts")
@@ -926,7 +597,7 @@ test("cancel during record loading never lets the old run touch the new calculat
       finalSnapshot: (calc.status as any).snapshot,
       rankingSnapshot: ranking.snapshot,
     };
-  });
+  }, corePath);
   expect(outcome.afterCancel).toBe("failed");
   expect(outcome.automatic).toBe("failed:cancelled");
   expect(outcome.second).toBe("ready");
@@ -967,7 +638,9 @@ test("a calculation binds its digest to the one overlay it sends, and a choice c
   page,
 }) => {
   await page.goto("/");
-  const outcome = await page.evaluate(async () => {
+  const outcome = await page.evaluate(async (coreUrl) => {
+    const core = await import(coreUrl);
+    await core.initializeCore();
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const { PersonalCalculator } = await import(
       String("/src/data/personal.ts")
@@ -1046,7 +719,7 @@ test("a calculation binds its digest to the one overlay it sends, and a choice c
     } finally {
       window.Worker = RealWorker;
     }
-  });
+  }, corePath);
   expect(outcome.bound.state).toBe("ready");
   expect(outcome.bound.matches).toBe(true);
   expect(outcome.result).toBe("ready");
@@ -1060,7 +733,9 @@ test("cancel during the cache-reuse check does not restart the calculation, and 
   page,
 }) => {
   await page.goto("/");
-  const outcome = await page.evaluate(async () => {
+  const outcome = await page.evaluate(async (coreUrl) => {
+    const core = await import(coreUrl);
+    await core.initializeCore();
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const { PersonalCalculator } = await import(
       String("/src/data/personal.ts")
@@ -1123,7 +798,7 @@ test("cancel during the cache-reuse check does not restart the calculation, and 
         states: states.slice(marker2),
       },
     };
-  });
+  }, corePath);
   expect(outcome.afterCancel.result).toBe("failed:cancelled");
   expect(outcome.afterCancel.statesAfterCancel).toEqual([]);
   expect(outcome.afterCancel.finalState).toBe("failed");
@@ -1347,180 +1022,6 @@ test("an old ready-state reuse check released after a newer calculation leaves t
     scoreUnchanged: true,
     newerScore: "0",
   });
-});
-
-test("the Personal view panel completes with available scores when the snapshot holds a record the schema cannot interpret", async ({
-  page,
-}) => {
-  await page.goto("/trust");
-  await page
-    .getByRole("radio", { name: "Mine: site view + my choices" })
-    .check();
-  await expect(
-    page.getByRole("link", { name: "Trust: personal view" }),
-  ).toBeVisible();
-  // A synthetic snapshot: the server's records plus one authenticated record with an unknown action.
-  const synthetic = await page.evaluate(
-    async ({ corePath }) => {
-      const core = await import(corePath);
-      await core.initializeCore();
-      const canon = (value: unknown) =>
-        core.canonicalize(core.utf8(JSON.stringify(value)));
-      const hash = (value: unknown) =>
-        core.contentHash(core.utf8(canon(value)));
-      const saved = globalThis.fetch;
-      const server = await (await saved("/api/v1/manifest")).json();
-      // Read every records page. The shared test server can hold more
-      // records than one page.
-      const base: { id: string; envelope: any; body: unknown }[] = [];
-      for (let after = ""; ; ) {
-        const page = await (
-          await saved(
-            `/api/v1/records?snapshot=${encodeURIComponent(server.snapshot)}&limit=200${after ? `&after=${encodeURIComponent(after)}` : ""}`,
-          )
-        ).json();
-        base.push(...page.items);
-        if (page.next === null || !page.items.length) break;
-        after = page.items.at(-1).id;
-      }
-      const selectionsIds = (
-        await (
-          await saved(
-            `/api/v1/inventory?kind=import_selections&snapshot=${encodeURIComponent(server.snapshot)}`,
-          )
-        ).json()
-      ).ids as string[];
-      const stranger = new Uint8Array(32).fill(205);
-      const body = { future: "data" };
-      const envelope = core.signHeader(stranger, {
-        version: 1,
-        issuer: core.identityFromSeed(stranger),
-        previous: [],
-        nonce: "f".repeat(32),
-        action: { kind: "future.unknown" },
-        content: { hash: hash(body), bytes: core.utf8(canon(body)).length },
-      });
-      const items = [...base, { id: envelope.id, envelope, body }].sort(
-        (x, y) => (x.id < y.id ? -1 : 1),
-      );
-      const events = items.map((i) => i.id);
-      const bodies = [
-        ...new Set(
-          items
-            .filter((i) => i.envelope.header.content)
-            .map((i) => i.envelope.header.content.hash),
-        ),
-      ].sort();
-      const manifest = {
-        version: 1,
-        events: {
-          count: events.length,
-          hash: core.contentHash(
-            core.utf8(items.map((i) => canon(i.envelope) + "\n").join("")),
-          ),
-        },
-        bodies: { count: bodies.length, hash: hash(bodies) },
-        import_selections: {
-          count: selectionsIds.length,
-          hash: hash(selectionsIds),
-        },
-      };
-      const snapshot = hash(manifest);
-      const logical = hash({
-        events,
-        bodies,
-        import_selections: selectionsIds,
-      });
-      const zeroWord = "/words/jvw1:" + "0".repeat(64);
-      // The page's own requests see the synthetic snapshot. Word responses are bound to it.
-      globalThis.fetch = (async (input: any, init?: any) => {
-        const url = new URL(
-          String(input instanceof Request ? input.url : input),
-          location.origin,
-        );
-        const json = (value: unknown) =>
-          new Response(JSON.stringify(value), {
-            headers: { "content-type": "application/json" },
-          });
-        // Any other request that names the synthetic snapshot asks the server for its own snapshot.
-        const toServer = () => {
-          if (url.searchParams.get("snapshot") === snapshot)
-            url.searchParams.set("snapshot", server.snapshot);
-          return saved(url.href, init);
-        };
-        if (url.pathname.endsWith("/manifest"))
-          return json({
-            snapshot,
-            logical_inventory: logical,
-            manifest,
-            accepted_cursor: "x.1",
-            materialized_cursor: "x.1",
-            packages: [],
-          });
-        if (url.pathname.endsWith("/inventory")) {
-          const kind = url.searchParams.get("kind")!;
-          return json({
-            snapshot,
-            kind,
-            ids: { events, bodies, import_selections: selectionsIds }[kind],
-            next: null,
-          });
-        }
-        if (url.pathname.endsWith("/records")) {
-          const after = url.searchParams.get("after") ?? "";
-          const rest = items.filter((item) => item.id > after);
-          const page = rest.slice(0, 200);
-          return json({
-            snapshot,
-            logical_inventory: logical,
-            items: page,
-            next: rest.length > page.length ? page.at(-1)!.id : null,
-          });
-        }
-        if (url.pathname.includes(zeroWord)) {
-          const real = await (await toServer()).json();
-          return json({ snapshot, view: real.view });
-        }
-        if (url.pathname.includes("/words/")) {
-          const real = await (
-            await saved(
-              `/api/v1${url.pathname.slice(url.pathname.indexOf("/words/"))}?snapshot=${encodeURIComponent(server.snapshot)}`,
-            )
-          ).json();
-          return json({ ...real, snapshot, logical_inventory: logical });
-        }
-        return toServer();
-      }) as typeof fetch;
-      return { snapshot, inert: envelope.id, events: events.length };
-    },
-    { corePath },
-  );
-  await openWord(page, "cukta");
-  const panel = page.getByRole("region", { name: "Personal view" });
-  await expect(panel).toContainText(
-    `Personal view calculated in this browser from ${synthetic.events} verified records.`,
-  );
-  await expect(panel).not.toContainText(synthetic.snapshot.slice(7, 19));
-  const provenance = page.locator("details.word-source");
-  await expect(provenance.getByText(/^Snapshot /)).toBeHidden();
-  await provenance.locator(":scope > summary").click();
-  await expect(provenance.getByText(/^Snapshot /)).toContainText(
-    synthetic.snapshot.slice(7, 19),
-  );
-  await expect(panel).not.toContainText("The evaluation reports");
-  await expect(firstScore(page)).toHaveAttribute(
-    "aria-label",
-    /^Score 6: 6 for, 0 against, \d+ reviewers?, in your personal view$/,
-  );
-  await expect(page.getByText(/Personal scores are unavailable/)).toHaveCount(
-    0,
-  );
-  const stored = await page.evaluate(async (id) => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const record = await new LocalStore().get("records", id);
-    return record?.bodyStatus ?? null;
-  }, synthetic.inert);
-  expect(stored).toBe("invalid");
 });
 
 test("the breakdown follows both root routes to one reviewer, and a privately blocked reviewer is labeled blocked", async ({

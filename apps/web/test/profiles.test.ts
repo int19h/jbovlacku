@@ -196,9 +196,11 @@ test("the personal view follows the chosen profile, private blocks and own publi
   await useView(page, f.views.shun);
   await choosePersonal(page);
   await page.goto("/word/dunda");
-  const panel = page.getByRole("region", { name: "Personal view" });
-  await expect(panel).toContainText(/Personal view calculated in this browser/);
-  // The local calculation under the chosen view equals a direct core calculation
+  await expect(score(page, "Gives something")).toHaveAttribute(
+    "aria-label",
+    /in your personal view$/,
+  );
+  // The local ranking under the chosen view equals a direct core calculation
   // with the same overlay, which adds this identity as a root.
   const expected = await page.evaluate(
     async ({ corePath, view, wordId }) => {
@@ -208,9 +210,7 @@ test("the personal view follows the chosen profile, private blocks and own publi
         String("/src/data/records.ts")
       );
       const { LocalStore } = await import(String("/src/data/store.ts"));
-      const { effectiveOverlay } = await import(
-        String("/src/data/overlay.ts")
-      );
+      const { effectiveOverlay } = await import(String("/src/data/overlay.ts"));
       const store = new LocalStore();
       const inventory = await syncRecords(store);
       const records = await loadRecords(store, inventory);
@@ -252,9 +252,6 @@ test("the personal view follows the chosen profile, private blocks and own publi
     new RegExp(
       `Exact value ${expected.nets[d1].replace("/1", "")}.*In your personal view`,
     ),
-  );
-  await expect(panel).toContainText(
-    /Personal view calculated in this browser from \d+ verified records/,
   );
   // A private Ignore of curator2 removes every route through curator2 in the
   // personal view only. Outcast keeps D's route and its own allowance.
@@ -324,14 +321,11 @@ test("the personal view follows the chosen profile, private blocks and own publi
     await getManifest({ fresh: true });
     navigate("/word/dunda?fresh=1");
   });
-  // The word view now includes the shun, but the local calculation still
-  // uses the persisted pre-shun inventory. Recompute includes the new record.
-  await page
-    .getByRole("button", { name: "Recompute for this snapshot" })
-    .click();
-  await expect(
-    page.getByRole("region", { name: "Personal view" }),
-  ).toContainText(/Personal view calculated in this browser/);
+  // The fresh word response carries the ranking inputs of the post-shun snapshot.
+  await expect(score(page, "Donates a gift")).toHaveAttribute(
+    "aria-label",
+    /in your personal view$/,
+  );
   const donate = page
     .locator("article.definition", { hasText: "Donates a gift" })
     .locator("details.judgment-details");
@@ -431,18 +425,20 @@ test("an unknown profile or a resource failure leaves scores unavailable without
     "Ranking for this word is unavailable in this snapshot.",
   );
   await page.unroute("**/api/v1/words/**");
-  // The local cache keys by view: a calculation for one view never answers for another.
+  // The local cache keys by view: a ranking for one view never answers for another.
   await choosePersonal(page);
   await page.goto("/word/dunda");
-  await expect(
-    page.getByRole("region", { name: "Personal view" }),
-  ).toContainText(/calculated in this browser/);
+  await expect(score(page, "Gives something")).toHaveAttribute(
+    "aria-label",
+    /in your personal view$/,
+  );
   const underShun = await score(page, "Gives something").getAttribute("title");
   await useView(page, f.views.shunGraphBounds);
   await page.goto("/word/dunda");
-  await expect(
-    page.getByRole("region", { name: "Personal view" }),
-  ).toContainText(/calculated in this browser/);
+  await expect(score(page, "Gives something")).toHaveAttribute(
+    "aria-label",
+    /in your personal view$/,
+  );
   const underBounds = await score(page, "Gives something").getAttribute(
     "title",
   );

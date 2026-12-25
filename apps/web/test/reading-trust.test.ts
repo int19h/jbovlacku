@@ -204,7 +204,7 @@ test("conflicting public trust has its own section and names the shun effect", a
   ).toContainText(/Values: (heed, shun|shun, heed)\./);
 });
 
-test("an ordinary signature keeps the loaded personal calculation for its snapshot", async ({
+test("an ordinary signature keeps the personal scores on the open word page", async ({
   page,
 }) => {
   await createIdentity(page);
@@ -213,21 +213,50 @@ test("an ordinary signature keeps the loaded personal calculation for its snapsh
     .getByRole("radio", { name: "Mine: site view + my choices" })
     .check();
   await openWord(page, "cukta");
-  const panel = page.getByRole("region", {
-    name: "Personal view",
-    exact: true,
+  await expect(
+    page
+      .locator("article.definition")
+      .first()
+      .getByRole("img", { name: /in your personal view$/ }),
+  ).toBeVisible();
+  const readScores = () =>
+    page
+      .locator("article.definition .judgment .score")
+      .evaluateAll((nodes) =>
+        nodes.map((node) => node.getAttribute("aria-label")),
+      );
+  const before = await readScores();
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/api/v1/"))
+      requests.push(decodeURIComponent(url.pathname + url.search));
   });
-  await expect(panel).toContainText("Personal view calculated in this browser");
-  const before = await panel.innerText();
-  await page
+  const firstEndorse = page
     .locator("article.definition")
     .first()
-    .getByRole("button", { name: "Endorse" })
-    .click();
+    .getByRole("button", { name: "Endorse" });
+  await firstEndorse.click();
   await acceptFirstSignature(page);
   await expect(page.locator("#app > [role=status]")).toContainText("published");
-  await expect(panel).toContainText("Personal view calculated in this browser");
-  expect(await panel.innerText()).toBe(before);
+  await expect(firstEndorse).toHaveAttribute("aria-pressed", "true");
+  await expect
+    .poll(
+      () => requests.filter((path) => path.startsWith("/api/v1/words/")).length,
+    )
+    .toBe(1);
+  await page.waitForTimeout(300);
+  expect(await readScores()).toEqual(before);
+  const wordReads = requests.filter((path) =>
+    path.startsWith("/api/v1/words/"),
+  );
+  expect(wordReads).toHaveLength(1);
+  expect(wordReads[0]).toContain("inputs=1");
+  expect(
+    requests.filter((path) =>
+      /^\/api\/v1\/(ranking-base|records|inventory)\b/.test(path),
+    ),
+  ).toEqual([]);
 });
 
 test("a lost acceptance search shows authenticated peer evidence and blocks another signature", async ({
@@ -1245,15 +1274,12 @@ test("private rule labels use the loaded calculation continuity across a newer a
 }) => {
   const transfer = await transferFixture(page);
   const result = await page.evaluate(
-    async ({ transfer, corePath, passphrase, subject }) => {
-      const core = await import(corePath);
+    async ({ transfer, passphrase, subject, cuktaWord }) => {
       const { LocalStore, emptyOverlay } = await import(
         String("/src/data/store.ts")
       );
-      const { syncRecords } = await import(String("/src/data/records.ts"));
-      const { PersonalCalculator } = await import(
-        String("/src/data/personal.ts")
-      );
+      const { getWord } = await import(String("/src/data/api.ts"));
+      const { Ranker } = await import(String("/src/data/ranker.ts"));
       const { trustPage } = await import(String("/src/pages/trust.ts"));
       const { signWith } = await import(String("/src/data/lifecycle.ts"));
       const { unlockKey } = await import(String("/src/data/keys.ts"));
@@ -1267,12 +1293,16 @@ test("private rule labels use the loaded calculation continuity across a newer a
         weight: { numerator: 1, denominator: 1 },
       });
       await store.setOverlay(overlay);
-      const cached = await syncRecords(store);
-      const personal = new PersonalCalculator(store, async () => ({
+      const session = {
         identity: transfer.successor.identity,
-      }));
-      const initial = await personal.ensure();
-      if (initial.state !== "ready") throw new Error(JSON.stringify(initial));
+        preferences: { viewMode: "personal" },
+      };
+      const ranker = new Ranker(store, session);
+      const wordBefore = await getWord(cuktaWord, {
+        fresh: true,
+        inputs: true,
+      });
+      await ranker.rank(cuktaWord, wordBefore);
       const acceptance = await signWith(
         await unlockKey(transfer.successor, passphrase),
         transfer.successor.identity,
@@ -1285,7 +1315,7 @@ test("private rule labels use the loaded calculation continuity across a newer a
         body: JSON.stringify(acceptance),
       });
       if (!response.ok) throw new Error(await response.text());
-      // Admission precedes evaluation. Wait before requesting the newer calculation.
+      // Admission precedes evaluation. Wait before requesting the newer word inputs.
       const deadline = Date.now() + 10000;
       for (;;) {
         const response = await fetch(
@@ -1307,14 +1337,12 @@ test("private rule labels use the loaded calculation continuity across a newer a
       const main = document.createElement("main");
       const app = {
         store,
-        personal,
-        session: {
-          identity: transfer.successor.identity,
-          preferences: { viewMode: "personal" },
-        },
+        ranker,
+        personal: { forgetView: async () => {} },
+        session,
         own: { trust: async () => null, subscribe: () => () => {} },
       };
-      const render = async () => {
+      const render = async (activeApp = app) => {
         main.replaceChildren();
         await trustPage(
           {} as any,
@@ -1324,7 +1352,7 @@ test("private rule labels use the loaded calculation continuity across a newer a
             live: () => true,
             signal: new AbortController().signal,
           } as any,
-          app as any,
+          activeApp as any,
         );
         const trusted = [...main.querySelectorAll("h2")].find(
           (node) => node.textContent === "People I trust",
@@ -1339,19 +1367,23 @@ test("private rule labels use the loaded calculation continuity across a newer a
         };
       };
       const beforeRefresh = await render();
-      const refreshed = await personal.ensure({ refresh: true });
-      if (refreshed.state !== "ready")
-        throw new Error(JSON.stringify(refreshed));
+      const wordAfter = await getWord(cuktaWord, {
+        fresh: true,
+        inputs: true,
+      });
+      await ranker.rank(cuktaWord, wordAfter);
       const afterRefresh = await render();
-      personal.invalidate();
-      const withoutCalculation = await render();
-      personal.cancel();
+      const freshRanker = new Ranker(store, session);
+      const withoutCalculation = await render({
+        ...app,
+        ranker: freshRanker,
+      });
       const db = await store.database;
       db.close();
       indexedDB.deleteDatabase(db.name);
       return {
-        cached: cached.snapshot,
-        refreshed: refreshed.snapshot,
+        cached: wordBefore.snapshot,
+        refreshed: wordAfter.snapshot,
         beforeRefresh,
         afterRefresh,
         withoutCalculation,
@@ -1359,22 +1391,22 @@ test("private rule labels use the loaded calculation continuity across a newer a
     },
     {
       transfer,
-      corePath,
       passphrase: PASSPHRASE,
       subject: fixture().identities.curator,
+      cuktaWord: fixture().words.cukta,
     },
   );
   expect(result.cached).not.toBe(result.refreshed);
   expect(result.beforeRefresh.trusted).toBe(false);
   expect(result.beforeRefresh.text).toContain(result.cached);
   expect(result.beforeRefresh.text).toContain(
-    "This rule does not apply in the loaded personal calculation.",
+    "This rule does not apply. The ranking inputs of that snapshot do not connect its issuer to your key.",
   );
   expect(result.afterRefresh.trusted).toBe(true);
   expect(result.afterRefresh.text).toContain(result.refreshed);
   expect(result.withoutCalculation.trusted).toBe(false);
   expect(result.withoutCalculation.text).toContain(
-    "No personal calculation is loaded. This rule depends on accepted continuity in the next calculation snapshot.",
+    "This browser holds no ranking inputs now. This rule applies only when the inputs connect its issuer to your key. Open a word in the personal view to see it.",
   );
 });
 

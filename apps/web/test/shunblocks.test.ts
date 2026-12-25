@@ -210,7 +210,7 @@ async function signPublic(
   if (options.first) await acceptFirstSignature(page);
 }
 const PENDING_NOTE =
-  "Your personal view includes it after delivery, when you recompute for the snapshot that holds it.";
+  "Your personal view includes it after delivery, in each snapshot that holds it.";
 async function recomputeForSnapshot(page: Page, path: string) {
   // Delivery confirms storage before package publication finishes. Keep this
   // document alive while its matching accepted receipts wait for that view.
@@ -226,21 +226,21 @@ async function recomputeForSnapshot(page: Page, path: string) {
       response.request().method() === "GET"
     );
   });
-  await page.goto(path);
+  await page.goto(`${path}?fresh=1`);
   const response = await wordResponse;
   expect(response.status()).toBe(200);
+  await expect(
+    page
+      .locator("article.definition")
+      .first()
+      .getByRole("img", { name: /in your personal view$/ }),
+  ).toBeVisible({ timeout: 30000 });
   await expect(page.locator("main p", { hasText: /^Snapshot / })).toContainText(
     snapshot.slice(7, 19),
   );
-  await page
-    .getByRole("button", { name: "Recompute for this snapshot" })
-    .click();
-  await expect(
-    page.getByRole("region", { name: "Personal view" }),
-  ).toContainText(/Personal view calculated in this browser/, {
-    // The calculation is CPU-bound and slows down late in a full browser run.
-    timeout: 60000,
-  });
+  await expect(page.locator("main p", { hasText: /^Snapshot / })).toContainText(
+    "personal view calculated in this browser",
+  );
 }
 
 test("a signed public shun is pending until delivered and never changes an older snapshot, a recompute labels the block from the result, a private Trust rule does not cancel it, both reasons show on one reviewer, and the private reason survives a public clear", async ({
@@ -253,13 +253,12 @@ test("a signed public shun is pending until delivered and never changes an older
   await choosePersonal(page);
   await page.goto("/word/dunda");
   await expect(
-    page.getByRole("region", { name: "Personal view" }),
-  ).toContainText(/Personal view calculated in this browser/, {
-    // The calculation is CPU-bound and slows down late in a full browser run.
-    timeout: 60000,
-  });
+    page
+      .locator("article.definition")
+      .first()
+      .getByRole("img", { name: /in your personal view$/ }),
+  ).toBeVisible({ timeout: 30000 });
   const snapshotLine = page.locator("main p", { hasText: /^Snapshot / });
-  // The line changes after the region does, when the page reads the scores.
   await expect(snapshotLine).toContainText(
     "personal view calculated in this browser",
   );
@@ -281,10 +280,13 @@ test("a signed public shun is pending until delivered and never changes an older
   // The older snapshot is unchanged: same snapshot, same weight, no recompute
   // offer. The word page opens inside the app, so the pending request lives on.
   await openWord(page, "dunda");
-  await expect(snapshotLine).toHaveText(before!);
   await expect(
-    page.getByRole("button", { name: "Recompute for this snapshot" }),
-  ).toBeHidden();
+    page
+      .locator("article.definition")
+      .first()
+      .getByRole("img", { name: /in your personal view$/ }),
+  ).toBeVisible({ timeout: 30000 });
+  await expect(snapshotLine).toHaveText(before!);
   await openDetails(page, "Donates a gift");
   await expect(curator.row).toContainText("+9/2");
   await expect(curator.row).not.toContainText("blocked");
@@ -333,11 +335,11 @@ test("a signed public shun is pending until delivered and never changes an older
   );
   await page.goto("/word/dunda");
   await expect(
-    page.getByRole("region", { name: "Personal view" }),
-  ).toContainText(/Personal view calculated in this browser/, {
-    // The calculation is CPU-bound and slows down late in a full browser run.
-    timeout: 60000,
-  });
+    page
+      .locator("article.definition")
+      .first()
+      .getByRole("img", { name: /in your personal view$/ }),
+  ).toBeVisible({ timeout: 30000 });
   await openDetails(page, "Donates a gift");
   await expect(curator.row).toContainText(
     "blocked in your personal view by your public shun",
@@ -359,11 +361,11 @@ test("a signed public shun is pending until delivered and never changes an older
   );
   await page.goto("/word/dunda");
   await expect(
-    page.getByRole("region", { name: "Personal view" }),
-  ).toContainText(/Personal view calculated in this browser/, {
-    // The calculation is CPU-bound and slows down late in a full browser run.
-    timeout: 60000,
-  });
+    page
+      .locator("article.definition")
+      .first()
+      .getByRole("img", { name: /in your personal view$/ }),
+  ).toBeVisible({ timeout: 30000 });
   await openDetails(page, "Donates a gift");
   await expect(curator.row).toContainText(
     "blocked in your personal view by your public shun and blocked by your private choice",
@@ -413,11 +415,11 @@ test("a broad public shun with a narrower public heed blocks a reviewer in the r
   // for the snapshot that holds both records.
   await page.goto("/word/cukta");
   await expect(
-    page.getByRole("region", { name: "Personal view" }),
-  ).toContainText(/Personal view calculated in this browser/, {
-    // The calculation is CPU-bound and slows down late in a full browser run.
-    timeout: 60000,
-  });
+    page
+      .locator("article.definition")
+      .first()
+      .getByRole("img", { name: /in your personal view$/ }),
+  ).toBeVisible({ timeout: 30000 });
   // English definition context: the narrower heed overrides the broad shun.
   const curated = page.locator("article.definition", {
     has: page.locator(
