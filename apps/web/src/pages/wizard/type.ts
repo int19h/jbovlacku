@@ -88,7 +88,11 @@ export function nextActionLabel(kind: LexicalKind | null): string {
       return "Enter the form";
   }
 }
-export async function typePage(route: Route, context: RenderContext, app: App) {
+export async function typePage(
+  route: Route,
+  context: RenderContext,
+  app: App,
+) {
   const { main } = context;
   context.title("Add a word: Type");
   main.className = "surface-wizard";

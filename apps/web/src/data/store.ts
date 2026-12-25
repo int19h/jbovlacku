@@ -512,7 +512,9 @@ export class LocalStore {
           };
           revision.onsuccess = () => {
             rev =
-              typeof revision.result === "string" ? revision.result : undefined;
+              typeof revision.result === "string"
+                ? revision.result
+                : undefined;
             revDone = true;
             maybeDone();
           };
@@ -524,7 +526,9 @@ export class LocalStore {
         } else {
           revision.onsuccess = () => {
             const rev =
-              typeof revision.result === "string" ? revision.result : undefined;
+              typeof revision.result === "string"
+                ? revision.result
+                : undefined;
             if (rev !== undefined) {
               const old = this.packageCache.get(id);
               if (old && old.revision === rev) {

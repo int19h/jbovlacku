@@ -199,10 +199,7 @@ export async function lujvoPage(
   if (packageInvalid) section.append(p(INVALID_PACKAGE_MESSAGE, "notice"));
   if (restoredInvalid)
     section.append(
-      p(
-        "A saved source exceeded the builder limits. Choose the source again.",
-        "notice",
-      ),
+      p("A saved source exceeded the builder limits. Choose the source again.", "notice"),
     );
   section.append(
     el(
@@ -493,8 +490,9 @@ export async function lujvoPage(
         text(` ${kindLabel(kind)}`, "meta"),
         text(
           ` · ${
-            entry.glosses.map((g) => g.text).join(", ") ||
-            entry.plain_text.slice(0, 60)
+            entry.glosses
+              .map((g) => g.text)
+              .join(", ") || entry.plain_text.slice(0, 60)
           }`,
           "meta",
         ),
@@ -535,11 +533,11 @@ export async function lujvoPage(
     const hasEnteredHit = Boolean(enteredHit);
     const hasUsableEnteredHit = Boolean(
       enteredHit &&
-      (enteredHit.fittingEntry !== undefined
-        ? enteredHit.fittingEntry
-        : enteredHit.entries.find((row) =>
-            fitsComponentSpelling(row.word.spelling),
-          )),
+        (enteredHit.fittingEntry !== undefined
+          ? enteredHit.fittingEntry
+          : enteredHit.entries.find((row) =>
+              fitsComponentSpelling(row.word.spelling),
+            )),
     );
     if (
       enteredSpelling &&
