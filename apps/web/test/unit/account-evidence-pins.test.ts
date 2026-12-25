@@ -50,7 +50,7 @@ const status = {
   account_authority_applied: true,
 };
 const wordResponse = (pin: { snapshot: string; view: string }) => ({
-  status_version: 2,
+  status_version: 3,
   ...pin,
   word: { language: "jbo", spelling: "cukta" },
   definitions: [event],

@@ -9,7 +9,10 @@ import {
   identityFromSeed,
   initializeCore,
   utf8,
+  virtualDefinitionId,
   wordId,
+  type ConversionGroup,
+  type VirtualDescriptor,
 } from "../src/index.ts";
 
 before(async () => {
@@ -184,6 +187,136 @@ test("a personal ranker reports the errors of the core", async () => {
       failure(() => createPersonalRanker({} as never)).code,
       "ranking_inputs",
     );
+    const baseV1 = { ...JSON.parse(session.rankingBase()), version: 1 };
+    const badBaseRanker = createPersonalRanker(baseV1);
+    try {
+      assert.equal(
+        failure(() => badBaseRanker.rank(word, inputs)).code,
+        "ranking_inputs",
+      );
+    } finally {
+      badBaseRanker.free();
+    }
+    assert.equal(
+      failure(() => ranker.rank(word, { ...inputs, version: 1 } as never)).code,
+      "ranking_inputs",
+    );
+  } finally {
+    ranker.free();
+    session.free();
+  }
+});
+
+test("personal ranker and session rank virtual conversion groups identically", async () => {
+  const body = JSON.parse(
+    await readFile(
+      new URL(
+        "../../../crates/jvc-core/tests/fixtures/definition.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  const baseWord = wordId(body.word);
+  const canonicalWord = wordId({ language: "jbo", spelling: "te banli" });
+  const aliasWord = wordId({ language: "jbo", spelling: "terbanli" });
+  const view = createEvent(
+    reader,
+    [],
+    "1".repeat(32),
+    { kind: "view.publish", parents: [] },
+    {
+      name: "Virtual ranking inputs",
+      description: [],
+      roots: [{ identity: identityFromSeed(ann), q: one }],
+      rafsi_threshold: one,
+      H: { numerator: 3, denominator: 1 },
+      alpha: { numerator: 1, denominator: 2 },
+      excluded: [],
+      calculation: "simple-routes-shun-v1",
+      work: 1000,
+      import_sets: [],
+      account_witnesses: [],
+      account_authority: false,
+      notes: [],
+    },
+  );
+  const baseDef = createEvent(
+    ann,
+    [],
+    "2".repeat(32),
+    {
+      kind: "definition.publish",
+      word: baseWord,
+      language: body.language,
+      parents: [],
+      origin: "native",
+    },
+    body,
+  );
+  const descriptor: VirtualDescriptor = {
+    base: baseDef.envelope.id,
+    conversion: "te",
+    rule: "place-conversion-v1",
+  };
+  const vTarget = virtualDefinitionId(descriptor);
+  const vJudgment = createEvent(
+    bob,
+    [],
+    "3".repeat(32),
+    {
+      kind: "judgment.set",
+      target: vTarget,
+      value: "bless",
+      virtual: descriptor,
+    },
+    null,
+  );
+  const contextRule = createEvent(
+    ann,
+    [baseDef.envelope.id],
+    "4".repeat(32),
+    {
+      kind: "trust.set",
+      subject: identityFromSeed(bob),
+      scope: { kind: "definition", word: canonicalWord, language: "en" },
+      value: "heed",
+    },
+    null,
+  );
+  const session = evaluateSession({
+    events: [view, baseDef, vJudgment, contextRule].map((event) =>
+      JSON.stringify(event.envelope),
+    ),
+    bodies: Object.fromEntries(
+      [view, baseDef].map((event) => [
+        event.envelope.id,
+        canonicalize(utf8(JSON.stringify(event.body))),
+      ]),
+    ),
+    selected_view: view.envelope.id,
+    import_selections: {},
+  });
+  const ranker = createPersonalRanker(JSON.parse(session.rankingBase()));
+  const groups: ConversionGroup[] = [
+    {
+      base_word: baseWord,
+      conversion: "te",
+      context_word: canonicalWord,
+    },
+  ];
+  try {
+    const inputs = session.rankingInputs(aliasWord, groups);
+    assert.equal(inputs.version, 2);
+    assert.equal(inputs.groups.length, 1);
+    assert.deepEqual(inputs.groups[0].publications[0].conversions, [
+      "se",
+      "te",
+    ]);
+    const expected = session.rankWord(aliasWord, 16, groups);
+    const actual = ranker.rank(aliasWord, inputs, undefined, 16);
+    assert.deepEqual(actual, expected);
+    assert.deepEqual(actual.layers, [[vTarget]]);
   } finally {
     ranker.free();
     session.free();

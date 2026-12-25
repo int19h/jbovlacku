@@ -94,17 +94,33 @@ export async function serveEvaluationWorker(beforeFinish?: () => void) {
           return;
         case "rank":
           result = JSON.parse(
-            value.reviewers === undefined
-              ? session!.rank(value.word)
-              : session!.rank_with_reviewers(value.word, value.reviewers),
+            value.groups !== undefined
+              ? session!.rank_groups(
+                  value.word,
+                  value.reviewers,
+                  encoder.encode(JSON.stringify(value.groups)),
+                )
+              : value.reviewers === undefined
+                ? session!.rank(value.word)
+                : session!.rank_with_reviewers(value.word, value.reviewers),
           );
           break;
         case "rankingBase":
           result = session!.ranking_base();
           break;
-        case "rankingInputs":
-          result = JSON.parse(session!.ranking_inputs(value));
+        case "rankingInputs": {
+          const word = typeof value === "string" ? value : value.word;
+          const groups = typeof value === "string" ? undefined : value.groups;
+          result = JSON.parse(
+            groups !== undefined
+              ? session!.ranking_inputs_with_groups(
+                  word,
+                  encoder.encode(JSON.stringify(groups)),
+                )
+              : session!.ranking_inputs(word),
+          );
           break;
+        }
         case "resultCheckpoint":
         case "checkpoint": {
           const bytes =
