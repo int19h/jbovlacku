@@ -227,7 +227,7 @@ A failed wait keeps delivery accepted and offers a refresh. Ordinary reads and e
 After a profile publication, the profile page uses the same wait before it requests the current claim.
 The page bypasses its cached profile and shows a pending notice during the wait.
 If the wait fails, the page offers a profile refresh without another signature.
-Personal recomputation waits before it requests the manifest for the next snapshot.
+Site-view record recomputation waits before it requests the manifest for the next snapshot.
 The manifest lists that snapshot's inventory and packages.
 Cancellation stops these waits without removing accepted delivery evidence.
 
@@ -1242,6 +1242,14 @@ npx tsx scripts/personal-view-parity.ts DATA_DIR WORK_DIR --shards 4
 
 Run it after a change to the Rust ranking code or to the ranking inputs. It only reads `DATA_DIR`. `WORK_DIR` must be outside it.
 Each shard needs about 1 GiB of memory. With `--capture EVENTS.jsonl`, it uses the trust rules and judgments of a synthetic activity capture and adds more overlays.
+
+`scripts/personal-view-measure` measures the personal view on a disposable copy of a server data directory:
+
+```sh
+node --import tsx scripts/personal-view-measure --data COPY_DIR --out OUT_DIR
+```
+
+Do not point `--data` at a live server directory. The script starts a local server on the disposable copy and runs at least five trials under `cpu1` and `cpu6`. Under `cpu1`, it measures the browser worker path from word-response arrival to rendered personal scores. Under `cpu6`, the phone condition uses Chromium with a 390 by 844 viewport and `Emulation.setCPUThrottlingRate` set to 6. That DevTools setting does not slow a Web Worker, so `cpu6` runs WebAssembly startup, base loading, and `createPersonalRanker` on the page thread. The standing phone memory budget is 1 GiB of proportional set size (PSS) for the renderer process, including its workers.
 
 The [ranking guide](../crates/jvc-rank/README.md) describes its independent route oracle and eleven measurement scenarios.
 Its measurement script uses `CARGO_TARGET_DIR` or the repository's `target` directory.
