@@ -336,7 +336,12 @@ class Scorer {
       : rational(value, this.denominator);
   }
 }
-/** The search completes or throws. The window limits only the returned rows. */
+/**
+ * Scores and ranks gismu candidates. The search completes or throws, and the
+ * window limits only the returned rows. When `detailBudget` is omitted, the
+ * default budget adds the linear inventory setup bound. A passed budget is
+ * used as given.
+ */
 export function generateGismu(
   request: GismuRequest,
   detailBudget?: DetailBudget,

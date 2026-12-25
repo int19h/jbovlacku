@@ -177,7 +177,7 @@ Identifier: `https://github.com/int19h/jbovlacku/blob/main/docs/morphology.md#ze
 
 Under `extended-v4`, headword analysis recognizes `word zei word` and longer chains as lujvo.
 The component words retain their complete spellings. They do not need rafsi.
-The analysis returns each component as a `core` part with ` zei ` before every part after the first.
+The analysis returns each component as a `core` part with `zei` before every part after the first.
 Its `words` array still contains the individual words, including each `zei` cmavo.
 The CLL profile and extended versions `2` and `3` retain their earlier behavior.
 

@@ -1129,12 +1129,12 @@ test("construction and validation preserve each resource diagnostic", () => {
     buildLujvo({
       ...request(),
       inventory: {
-        claims: Array(20_001).fill({
-          rafsi: "cku",
-          word: "w",
-          spelling: "cukta",
-          pair: "pair-cku",
-        }),
+        claims: Array.from({ length: 20_001 }, (_, index) => ({
+          rafsi: "sak",
+          word: `w-${index}`,
+          spelling: "sakli",
+          pair: `pair-sak-${index}`,
+        })),
       },
     }).candidates.length > 0,
   );

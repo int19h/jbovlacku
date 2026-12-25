@@ -586,10 +586,9 @@ export function reopenOnPackageChange(
     if (!context.live()) return;
     stop();
     saver.detach();
-    navigate(
-      `${route.path}${route.params.size ? `?${route.params}` : ""}`,
-      { replace: true },
-    );
+    navigate(`${route.path}${route.params.size ? `?${route.params}` : ""}`, {
+      replace: true,
+    });
     app.announce(
       "The saved search packages changed in another tab. This step was opened again with the current packages.",
     );

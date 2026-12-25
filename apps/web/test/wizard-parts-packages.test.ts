@@ -55,9 +55,9 @@ test("P2 [F]: pressing Enter with the English package saved adds cukta with its 
   ).toBeVisible();
   await expect(addInput).toHaveValue("");
   await expect(addInput).toBeFocused();
-  await expect(
-    page.locator("main").getByRole("status").last(),
-  ).toHaveText("Saved in this browser");
+  await expect(page.locator("main").getByRole("status").last()).toHaveText(
+    "Saved in this browser",
+  );
   const claims = await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const draft: any = await new LocalStore().get("drafts", "current");
@@ -95,7 +95,11 @@ test("P4 [F]: pressing Enter on CUKTA or cu,kta adds cukta with its package rafs
     await seedDraft(page, { meaning: "book thing", kind: "lujvo", step: 3 });
     await page.goto("/new/lujvo");
     const addInput = page.getByLabel("Add a part", { exact: true });
+    const results = page.getByRole("list", { name: "Matching words" });
     await addInput.fill(typed);
+    await expect(
+      results.getByRole("button", { name: "Add cukta", exact: true }),
+    ).toBeVisible();
     await addInput.press("Enter");
 
     const components = page.getByRole("list", { name: "Components" });
@@ -104,9 +108,9 @@ test("P4 [F]: pressing Enter on CUKTA or cu,kta adds cukta with its package rafs
     await expect(
       components.getByLabel("Exact definition of cukta", { exact: true }),
     ).toBeVisible();
-    await expect(
-      page.locator("main").getByRole("status").last(),
-    ).toHaveText("Saved in this browser");
+    await expect(page.locator("main").getByRole("status").last()).toHaveText(
+      "Saved in this browser",
+    );
     const component = await page.evaluate(async () => {
       const { LocalStore } = await import(String("/src/data/store.ts"));
       const draft: any = await new LocalStore().get("drafts", "current");
@@ -178,9 +182,9 @@ test("P5 [F]: fixture package with case-distinct pair cukta and Cukta adds each 
   await addInput.press("Enter");
   await expect(components.locator("li.part")).toHaveCount(2);
 
-  await expect(
-    page.locator("main").getByRole("status").last(),
-  ).toHaveText("Saved in this browser");
+  await expect(page.locator("main").getByRole("status").last()).toHaveText(
+    "Saved in this browser",
+  );
 
   const savedComponents = await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
@@ -210,15 +214,32 @@ test("P6: pressing Enter when multiple Add rows match and none is exact adds not
   await page.goto("/new/lujvo");
   const addInput = page.getByLabel("Add a part", { exact: true });
   const results = page.getByRole("list", { name: "Matching words" });
+  const components = page.getByRole("list", { name: "Components" });
 
-  // "book" matches multiple words in the seeded English package, with no exact Jbo headword "book".
+  // 1. With an "as entered" row: "book" lists word rows plus "Add book as entered".
   await addInput.fill("book");
   await expect(
     results.getByRole("button", { name: /^Add / }).nth(1),
   ).toBeVisible();
+  await expect(
+    results.getByRole("button", { name: "Add book as entered", exact: true }),
+  ).toBeVisible();
   await addInput.press("Enter");
+  await expect(components.locator("li.part")).toHaveCount(0);
+  await expect(page.locator("#app > [role=status]")).toHaveText(
+    "Several words match. Choose one from the list.",
+  );
 
-  const components = page.getByRole("list", { name: "Components" });
+  // 2. Without an "as entered" row: under CLL rules, "without" has non-Lojban "w" (normalized === null) and matches cukta and dunda.
+  await page.getByRole("radio", { name: "CLL rules" }).check();
+  await addInput.fill("without");
+  await expect(
+    results.getByRole("button", { name: /^Add / }).nth(1),
+  ).toBeVisible();
+  await expect(
+    results.getByRole("button", { name: /as entered/i }),
+  ).toHaveCount(0);
+  await addInput.press("Enter");
   await expect(components.locator("li.part")).toHaveCount(0);
   await expect(page.locator("#app > [role=status]")).toHaveText(
     "Several words match. Choose one from the list.",
@@ -264,6 +285,92 @@ test("P8: Enter keydown with isComposing true adds no component row", async ({
   await expect(
     page.getByRole("list", { name: "Components" }).locator("li.part"),
   ).toHaveCount(0);
+});
+
+test("P13 [F]: Tab to Add as entered and mouse click on Add both add the part and return focus to Add a part", async ({
+  page,
+}) => {
+  await downloadEnglishPackage(page);
+  await seedDraft(page, { meaning: "book gift", kind: "lujvo", step: 3 });
+  await page.goto("/new/lujvo");
+  const addInput = page.getByLabel("Add a part", { exact: true });
+  const results = page.getByRole("list", { name: "Matching words" });
+  const components = page.getByRole("list", { name: "Components" });
+
+  await addInput.focus();
+  await addInput.fill("cuk");
+  const addEntered = results.getByRole("button", {
+    name: "Add cuk as entered",
+    exact: true,
+  });
+  await expect(
+    results.getByRole("button", { name: "Add cukta", exact: true }),
+  ).toBeVisible();
+  await expect(addEntered).toBeVisible();
+
+  for (let i = 0; i < 8; i++) {
+    if (await addEntered.evaluate((el) => document.activeElement === el)) break;
+    await page.keyboard.press("Tab");
+  }
+  await expect(addEntered).toBeFocused();
+  await page.keyboard.press("Enter");
+
+  await expect(components.locator("li.part")).toHaveCount(1);
+  await expect(components.locator("li.part").first()).toContainText("cuk");
+  await expect(addInput).toBeFocused();
+
+  // Also check mouse click on a listed "Add" button returns focus to the field.
+  await addInput.fill("dunda");
+  const addDunda = results.getByRole("button", {
+    name: "Add dunda",
+    exact: true,
+  });
+  await expect(addDunda).toBeVisible();
+  await addDunda.click();
+
+  await expect(components.locator("li.part")).toHaveCount(2);
+  await expect(addInput).toBeFocused();
+
+  await expect(page.locator("main").getByRole("status").last()).toHaveText(
+    "Saved in this browser",
+  );
+  const firstClaims = await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const draft: any = await new LocalStore().get("drafts", "current");
+    return draft.lujvo.components[0].claims;
+  });
+  expect(firstClaims).toEqual([]);
+});
+
+test("P14: early Enter on a single inexact listed word shows the list first, and a second Enter adds it", async ({
+  page,
+}) => {
+  await downloadEnglishPackage(page);
+  await seedDraft(page, { meaning: "written thing", kind: "lujvo", step: 3 });
+  await page.goto("/new/lujvo");
+  const addInput = page.getByLabel("Add a part", { exact: true });
+  const results = page.getByRole("list", { name: "Matching words" });
+  const components = page.getByRole("list", { name: "Components" });
+
+  await page.getByRole("radio", { name: "CLL rules" }).check();
+  await addInput.focus();
+  // Under CLL rules, "written" has non-Lojban "w" (no "as entered" row) and matches only cukta ("is a written volume about").
+  await addInput.fill("written");
+  await addInput.press("Enter");
+
+  await expect(
+    results.getByRole("button", { name: "Add cukta", exact: true }),
+  ).toBeVisible();
+  await expect(
+    results.getByRole("button", { name: /as entered/i }),
+  ).toHaveCount(0);
+  await expect(components.locator("li.part")).toHaveCount(0);
+
+  // Second Enter now sees the rendered list and adds cukta.
+  await addInput.press("Enter");
+  await expect(components.locator("li.part")).toHaveCount(1);
+  await expect(components.locator("li.part")).toContainText("cukta");
+  await expect(addInput).toBeFocused();
 });
 
 test("P9 [F]: saving the English package in Tab 2 reopens Tab 1 lujvo builder with the new package while keeping draft components", async ({
@@ -452,11 +559,13 @@ test("P11: removing the package in Tab 2 while Tab 1 has /new/lujvo open shows t
   const tab2 = await context.newPage();
   await tab2.goto("/preferences");
   await tab2.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(
+    tab2.getByText("The English package is removed from this browser."),
+  ).toBeVisible();
   await tab2.close();
 
   await expect(tab1.locator("main")).toContainText(
     "No usable local package is available.",
-    { timeout: 4000 },
   );
   await expect(components.locator("li.part")).toHaveCount(2);
   await expect(components).toContainText("cukta");

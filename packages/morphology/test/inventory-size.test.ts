@@ -38,7 +38,8 @@ function makeClaims(wordCount: number, perWord: number): RafsiInventoryClaim[] {
   const claims: RafsiInventoryClaim[] = [];
   for (let w = 0; w < wordCount; w++) {
     const word = `word-${w}`;
-    const spelling = w === 0 ? "cukta" : w === 1 ? "sinxa" : `brod${VOWELS[w % 5]}`;
+    const spelling =
+      w === 0 ? "cukta" : w === 1 ? "sinxa" : `brod${VOWELS[w % 5]}`;
     for (let r = 0; r < perWord; r++) {
       const rafsi =
         w === 0 && r === 0

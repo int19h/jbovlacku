@@ -888,6 +888,7 @@ export type EnterPartDecision =
 export function enterChoice(
   shown: ShownPartSearch,
   queryIdentity: string | null,
+  seen: boolean,
 ): EnterPartDecision {
   if (shown.failed) return { kind: "none" };
   if (queryIdentity !== null) {
@@ -897,7 +898,10 @@ export function enterChoice(
     if (exact) return { kind: "add", row: exact };
   }
   const addable = shown.rows.filter((row) => row.add !== null);
-  if (addable.length === 1) return { kind: "add", row: addable[0] };
+  if (addable.length === 1) {
+    if (addable[0].entered || seen) return { kind: "add", row: addable[0] };
+    return { kind: "none" };
+  }
   if (addable.length >= 2) return { kind: "ambiguous" };
   return { kind: "none" };
 }

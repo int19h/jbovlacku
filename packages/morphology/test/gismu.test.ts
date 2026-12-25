@@ -218,9 +218,9 @@ test("resource bounds precede normalization and exact arithmetic", () => {
     generateGismu({
       ...request(),
       inventory: {
-        gismu: Array.from({ length: 20_001 }, () => ({
+        gismu: Array.from({ length: 20_001 }, (_, index) => ({
           spelling: "sakli",
-          word: "word",
+          word: `word-${index}`,
         })),
       },
     }).candidates.length,

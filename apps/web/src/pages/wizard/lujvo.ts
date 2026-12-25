@@ -84,7 +84,6 @@ import {
   reopenOnPackageChange,
   stepBar,
 } from "./common.ts";
-export { enterChoice };
 
 function originLabel(origin: string): string | null {
   switch (origin) {
@@ -200,7 +199,10 @@ export async function lujvoPage(
   if (packageInvalid) section.append(p(INVALID_PACKAGE_MESSAGE, "notice"));
   if (restoredInvalid)
     section.append(
-      p("A saved source exceeded the builder limits. Choose the source again.", "notice"),
+      p(
+        "A saved source exceeded the builder limits. Choose the source again.",
+        "notice",
+      ),
     );
   section.append(
     el(
@@ -478,6 +480,7 @@ export async function lujvoPage(
         saver.touch();
         renderRows();
         rebuild();
+        addField.input.focus();
       };
       rows.push({
         wordId: hit.word_id,
@@ -490,9 +493,8 @@ export async function lujvoPage(
         text(` ${kindLabel(kind)}`, "meta"),
         text(
           ` · ${
-            entry.glosses
-              .map((g) => g.text)
-              .join(", ") || entry.plain_text.slice(0, 60)
+            entry.glosses.map((g) => g.text).join(", ") ||
+            entry.plain_text.slice(0, 60)
           }`,
           "meta",
         ),
@@ -533,11 +535,11 @@ export async function lujvoPage(
     const hasEnteredHit = Boolean(enteredHit);
     const hasUsableEnteredHit = Boolean(
       enteredHit &&
-        (enteredHit.fittingEntry !== undefined
-          ? enteredHit.fittingEntry
-          : enteredHit.entries.find((row) =>
-              fitsComponentSpelling(row.word.spelling),
-            )),
+      (enteredHit.fittingEntry !== undefined
+        ? enteredHit.fittingEntry
+        : enteredHit.entries.find((row) =>
+            fitsComponentSpelling(row.word.spelling),
+          )),
     );
     if (
       enteredSpelling &&
@@ -596,6 +598,7 @@ export async function lujvoPage(
         saver.touch();
         renderRows();
         rebuild();
+        addField.input.focus();
       };
       rows.push({
         wordId: null,
@@ -636,16 +639,14 @@ export async function lujvoPage(
     }, 200);
   });
   addField.input.addEventListener("keydown", async (event) => {
-    if (
-      event.key !== "Enter" ||
-      event.isComposing ||
-      event.keyCode === 229
-    )
+    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229)
       return;
     event.preventDefault();
     const query = addField.input.value.trim();
     if (!query) return;
+    let seen = true;
     if (searchTimer !== undefined || !shown || shown.query !== query) {
+      seen = false;
       clearTimeout(searchTimer);
       searchTimer = undefined;
       const expected = partSearch + 1;
@@ -659,7 +660,7 @@ export async function lujvoPage(
       )
         return;
     }
-    const decision = enterChoice(shown, queryIdentityOf(query));
+    const decision = enterChoice(shown, queryIdentityOf(query), seen);
     if (decision.kind === "add") decision.row.add!();
     else if (decision.kind === "ambiguous")
       app.announce("Several words match. Choose one from the list.");
