@@ -1488,7 +1488,7 @@ test("a losing startup keeps the winner marker across a restart", async () => {
       winner = await startServer(data, 9631);
       winnerId = await readLive(9631);
     } catch (error: any) {
-      assert.match(String(error?.message ?? error), /data directory is locked/);
+      assert.match(String(error?.message ?? error), /data directory is in use/);
       await writeFile(pause + ".go", "go");
       winnerId = await readLive(9632);
       const disk = JSON.parse(await readFile(join(data, "disposable.json"), "utf8")).server_id as string;

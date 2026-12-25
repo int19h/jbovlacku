@@ -469,7 +469,7 @@ test(
       assert.equal(storageClosed, false);
       await assert.rejects(
         lockDataDirectory(directory, "shutdown-contender"),
-        /lock|already/i,
+        /data directory is in use by shutdown-test/,
       );
       finishSave.resolve();
       await shuttingDown;
