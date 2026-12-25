@@ -348,8 +348,12 @@ test("personal roots use accepted continuity from the cached snapshot, including
       const { LocalStore, emptyOverlay } = await import(
         String("/src/data/store.ts")
       );
-      const { PersonalCalculator, effectiveOverlay, overlayDigest } =
-        await import(String("/src/data/personal.ts"));
+      const { PersonalCalculator } = await import(
+        String("/src/data/personal.ts")
+      );
+      const { effectiveOverlay, overlayDigest } = await import(
+        String("/src/data/overlay.ts")
+      );
       const oldSeed = crypto.getRandomValues(new Uint8Array(32));
       const nextSeed = crypto.getRandomValues(new Uint8Array(32));
       const old = core.identityFromSeed(oldSeed),

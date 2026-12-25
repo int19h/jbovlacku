@@ -81,9 +81,10 @@ test("every personal calculation sends a version 2 overlay with the session iden
   const outcome = await page.evaluate(
     async ({ other }) => {
       const { LocalStore } = await import(String("/src/data/store.ts"));
-      const { PersonalCalculator, overlayDigest } = await import(
+      const { PersonalCalculator } = await import(
         String("/src/data/personal.ts")
       );
+      const { overlayDigest } = await import(String("/src/data/overlay.ts"));
       const store = new LocalStore();
       const identity = (await store.get("keys", "selected")).identity;
       // Every worker load is recorded, whatever the core answers.

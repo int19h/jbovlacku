@@ -969,9 +969,10 @@ test("a calculation binds its digest to the one overlay it sends, and a choice c
   await page.goto("/");
   const outcome = await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
-    const { PersonalCalculator, overlayDigest } = await import(
+    const { PersonalCalculator } = await import(
       String("/src/data/personal.ts")
     );
+    const { overlayDigest } = await import(String("/src/data/overlay.ts"));
     const store = new LocalStore();
     // Every worker load is recorded. The real worker still evaluates.
     const loads: any[] = [];
@@ -1140,7 +1141,8 @@ const calculatorHarness = `async (corePath) => {
   const core = await import(corePath);
   await core.initializeCore();
   const { LocalStore } = await import("/src/data/store.ts");
-  const { PersonalCalculator, overlayDigest } = await import("/src/data/personal.ts");
+  const { PersonalCalculator } = await import("/src/data/personal.ts");
+  const { overlayDigest } = await import("/src/data/overlay.ts");
   const store = new LocalStore("calculator-test-" + crypto.randomUUID());
   const loads = [];
   const RealWorker = window.Worker;

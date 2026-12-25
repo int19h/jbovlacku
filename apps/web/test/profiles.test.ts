@@ -209,7 +209,7 @@ test("the personal view follows the chosen profile, private blocks and own publi
       );
       const { LocalStore } = await import(String("/src/data/store.ts"));
       const { effectiveOverlay } = await import(
-        String("/src/data/personal.ts")
+        String("/src/data/overlay.ts")
       );
       const store = new LocalStore();
       const inventory = await syncRecords(store);
