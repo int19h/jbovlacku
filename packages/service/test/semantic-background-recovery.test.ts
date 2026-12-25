@@ -23,6 +23,7 @@ import {
   profileId,
 } from "../src/semantic/profile.ts";
 import type { IndexDocument } from "../src/semantic/source.ts";
+import { rejectOnAbort } from "./fixtures/abort-fetch.ts";
 
 before(async () =>
   initializeCore(
@@ -210,6 +211,7 @@ const charge = async (budget: SqliteAssistanceBudgetStore) =>
 
 test("background recovery completes busy then 5xx then timeout then success with exact shared charges", async (t) => {
   const gate = deferred();
+  t.after(() => gate.resolve());
   let calls = 0;
   const sizes: number[] = [];
   const f = await fixture(
@@ -223,14 +225,7 @@ test("background recovery completes busy then 5xx then timeout then success with
         return success();
       }
       if (calls === 2) return new Response("Unknown", { status: 503 });
-      if (calls === 3)
-        return await new Promise<Response>((_resolve, reject) => {
-          init!.signal!.addEventListener(
-            "abort",
-            () => reject(init!.signal!.reason),
-            { once: true },
-          );
-        });
+      if (calls === 3) return await rejectOnAbort(init?.signal);
       return success(size);
     },
     9,
@@ -253,13 +248,13 @@ test("background recovery completes busy then 5xx then timeout then success with
   );
   gate.resolve();
   await occupying;
-  f.config.timeoutMs = 200;
   await f.next(background);
   assert.equal(
     calls,
     2,
     "A busy background job must retry without operator selection",
   );
+  f.config.timeoutMs = 200;
   await f.next(background);
   await f.assistance.drainEmbeddingTransports();
   assert.equal(calls, 3);
@@ -374,6 +369,7 @@ for (const window of ["hourlyBudgetUsd", "dailyBudgetUsd"] as const) {
 
 test("background retry waits for timed-out transport drain even when another slot is free", async (t) => {
   const gate = deferred();
+  t.after(() => gate.resolve());
   let calls = 0;
   const f = await fixture(
     t,
@@ -947,3 +943,30 @@ for (const hint of ["31536000", "9007199254740991"]) {
     assert(Math.abs((await charge(f.budget)) - (quote + cost)) < 1e-12);
   });
 }
+
+test("background timeout transport drains at once when its request signal is already aborted", async (t) => {
+  let calls = 0;
+  let sawPreAborted = false;
+  const f = await fixture(
+    t,
+    async (_url, init) => {
+      if (++calls === 1) {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        sawPreAborted = init?.signal?.aborted === true;
+        return await rejectOnAbort(init?.signal);
+      }
+      return success();
+    },
+    1,
+    { timeoutMs: 40 },
+  );
+  const background = f.host();
+  await background.cycle();
+  assert.equal((await f.job()).error, "embedding_timeout");
+  await f.assistance.drainEmbeddingTransports();
+  assert.equal(sawPreAborted, true);
+  f.config.timeoutMs = 2000;
+  await f.next(background);
+  assert.equal(calls, 2);
+  assert.equal((await f.job()).state, "completed");
+});

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { rejectOnAbort } from "../../../../packages/service/test/fixtures/abort-fetch.ts";
 
 (globalThis as { location?: unknown }).location = {
   origin: "http://local.test",
@@ -63,11 +64,7 @@ test("current profile reads keep the page signal without starting another receip
     async (url: string, options: RequestInit) => {
       assert.match(url, /\/identities\//);
       signal = options.signal;
-      return new Promise<Response>((_resolve, reject) =>
-        signal!.addEventListener("abort", () => reject(signal!.reason), {
-          once: true,
-        }),
-      );
+      return rejectOnAbort(signal);
     },
   );
   const work = identityProfile(identity, {
@@ -125,13 +122,7 @@ test("a page does not inherit an attribution request's missing cancellation sign
         return new Promise<Response>((resolve) => {
           release = resolve;
         });
-      return new Promise<Response>((_resolve, reject) =>
-        options.signal!.addEventListener(
-          "abort",
-          () => reject(options.signal!.reason),
-          { once: true },
-        ),
-      );
+      return rejectOnAbort(options.signal);
     },
   );
   const optional = identityProfile(identity);

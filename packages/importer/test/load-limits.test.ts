@@ -39,7 +39,7 @@ after(async () => {
     await rm(directory, { recursive: true, force: true });
 });
 
-test("loader accepts more than 200000 admitted events and 400000 carrier records with no quota", async () => {
+test("loader accepts more than 200000 admitted events and 400000 carrier records with no quota", { timeout: 900000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "jvc-import-load-limits-"));
   directories.push(root);
   const proposal = join(root, "proposal");
