@@ -21,6 +21,7 @@ import {
   parseConfiguredOrigins,
   parseHostHeader,
   parseHostName,
+  parseOptionalConfiguredOrigin,
   parseRequestTarget,
   requestUrlBase,
 } from "../src/host.ts";
@@ -503,6 +504,14 @@ test("3.8.6 CIDR proxy ranges and forwarded address lists resolve rightmost untr
     "198.51.100.7",
   );
   assert.equal(
+    nodeClientNetwork("10.1.2.3", "garbage, 198.51.100.7", trusted),
+    "198.51.100.7",
+  );
+  assert.equal(
+    nodeClientNetwork("10.1.2.3", "198.51.100.7, garbage", trusted),
+    "",
+  );
+  assert.equal(
     nodeClientNetwork("10.1.2.3", "198.51.100.7", trusted),
     "198.51.100.7",
   );
@@ -838,7 +847,7 @@ test("3.8.17 JVC_PROXY_DIAGNOSTIC logs first 5 requests only and without it no l
   try {
     for (let i = 1; i <= 8; i++) {
       const res = await sendHttp(diagSrv.port, {
-        path: "/api/health/live",
+        path: "/api/v1/capabilities",
         headers: {
           host: `127.0.0.1:${diagSrv.port}`,
           "x-forwarded-for": `192.0.2.1, 198.51.100.${i}`,
@@ -853,17 +862,13 @@ test("3.8.17 JVC_PROXY_DIAGNOSTIC logs first 5 requests only and without it no l
       .map((line) => JSON.parse(line))
       .filter((entry) => entry.event === "proxy_diagnostic");
     assert.equal(diagLines.length, 5);
-    // Request 1 was spawnServer's readiness check without forwarding headers.
     assert.equal(diagLines[0].peer, "127.0.0.1");
-    assert.equal(diagLines[0].client_network, "");
-    assert.deepEqual(diagLines[0].headers, {});
-    assert.equal(diagLines[1].peer, "127.0.0.1");
-    assert.equal(diagLines[1].client_network, "198.51.100.1");
+    assert.equal(diagLines[0].client_network, "198.51.100.1");
     assert.equal(
-      diagLines[1].headers["x-forwarded-for"],
+      diagLines[0].headers["x-forwarded-for"],
       "192.0.2.1, 198.51.100.1",
     );
-    assert.equal(diagLines[4].client_network, "198.51.100.4");
+    assert.equal(diagLines[4].client_network, "198.51.100.5");
   } finally {
     await diagSrv.stop();
   }
@@ -926,6 +931,18 @@ test("pure functions: host, origin, URL base, ETag, and proxy network tables", (
       /JVC_PUBLIC_ORIGIN/,
     );
   }
+  assert.equal(
+    parseOptionalConfiguredOrigin("JVC_PUBLIC_ORIGIN", undefined),
+    undefined,
+  );
+  assert.equal(
+    parseOptionalConfiguredOrigin("JVC_PUBLIC_ORIGIN", ""),
+    undefined,
+  );
+  assert.equal(
+    parseOptionalConfiguredOrigin("JVC_PUBLIC_ORIGIN", "https://dict.example"),
+    "https://dict.example",
+  );
   assert.deepEqual(parseConfiguredOrigins("JVC_CORS_ORIGINS", undefined), []);
   assert.deepEqual(parseConfiguredOrigins("JVC_CORS_ORIGINS", ""), []);
   assert.throws(
@@ -937,21 +954,24 @@ test("pure functions: host, origin, URL base, ETag, and proxy network tables", (
     /JVC_CORS_ORIGINS/,
   );
 
-  assert.deepEqual(parseAllowedHosts("10.0.2.2, TEST.LOCAL , [2001:DB8::1]"), [
-    "10.0.2.2",
-    "test.local",
-    "[2001:db8::1]",
-  ]);
+  assert.deepEqual(
+    parseAllowedHosts("10.0.2.2, TEST.LOCAL , [2001:DB8::1], my_service"),
+    ["10.0.2.2", "test.local", "[2001:db8::1]", "my_service"],
+  );
+  assert.equal(parseHostName("dict.example."), "dict.example.");
   for (const badHost of [
     "http://10.0.2.2",
     "10.0.2.2:8080",
+    "10.0.2.2:80",
     "*.example.com",
     "example.com/path",
+    "user@example.com",
+    "local%68ost",
     "::1",
+    "127.1",
     "0x7f.1",
     "2130706433",
     "999.1.1.1",
-    "a..b",
   ]) {
     assert.equal(parseHostName(badHost), null);
     assert.throws(
@@ -1134,5 +1154,300 @@ test("3.7 extra client-error boundary checks: invalid batch UTF-8, TRACE method,
     assert.equal(srv.stderr(), "");
   } finally {
     await srv.stop();
+  }
+});
+
+function sendAbortedUpload(
+  port: number,
+  path: string,
+  declaredLength: number,
+  partialBody: string,
+): Promise<void> {
+  return new Promise((resolvePromise, reject) => {
+    const socket = createConnection({ host: "127.0.0.1", port }, () => {
+      const raw =
+        `POST ${path} HTTP/1.1\r\n` +
+        `Host: 127.0.0.1:${port}\r\n` +
+        `Content-Type: application/json\r\n` +
+        `Content-Length: ${declaredLength}\r\n\r\n` +
+        partialBody;
+      socket.write(raw, () => {
+        setTimeout(() => {
+          socket.destroy();
+          resolvePromise();
+        }, 15);
+      });
+    });
+    socket.on("error", (err) => {
+      if ((err as NodeJS.ErrnoException).code === "ECONNRESET")
+        resolvePromise();
+      else reject(err);
+    });
+  });
+}
+
+test("R3-F1 health probes do not consume JVC_PROXY_DIAGNOSTIC lines or trigger client_address_missing", async () => {
+  const diagSrv = await spawnServer({
+    JVC_PROXY_DIAGNOSTIC: "enabled",
+    JVC_TRUSTED_PROXY_ADDRESSES: "127.0.0.1",
+    JVC_CLIENT_IP_HEADER: "x-forwarded-for",
+  });
+  try {
+    for (const path of [
+      "/api/health/live",
+      "/api/health/ready",
+      "/api/health/live",
+      "/api/health/ready",
+      "/api/health/live",
+    ]) {
+      const res = await sendHttp(diagSrv.port, {
+        path,
+        headers: { host: "health.internal" },
+      });
+      assert.equal(res.status, 200);
+    }
+    const apiRes = await sendHttp(diagSrv.port, {
+      path: "/api/v1/capabilities",
+      headers: {
+        host: `127.0.0.1:${diagSrv.port}`,
+        "x-forwarded-for": "198.51.100.7",
+      },
+    });
+    assert.equal(apiRes.status, 200);
+
+    const outEntries = diagSrv
+      .stdout()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    const diagLines = outEntries.filter((e) => e.event === "proxy_diagnostic");
+    const missingLines = outEntries.filter(
+      (e) => e.event === "client_address_missing",
+    );
+    assert.equal(diagLines.length, 1);
+    assert.equal(diagLines[0].client_network, "198.51.100.7");
+    assert.equal(missingLines.length, 0);
+  } finally {
+    await diagSrv.stop();
+  }
+
+  const warnSrv = await spawnServer({
+    JVC_TRUSTED_PROXY_ADDRESSES: "127.0.0.1",
+  });
+  try {
+    const healthRes = await sendHttp(warnSrv.port, {
+      path: "/api/health/live",
+      headers: { host: "health.internal" },
+    });
+    assert.equal(healthRes.status, 200);
+    const beforeApi = warnSrv
+      .stdout()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+      .filter((e) => e.event === "client_address_missing");
+    assert.equal(beforeApi.length, 0);
+
+    const apiNoHeader = await sendHttp(warnSrv.port, {
+      path: "/api/v1/capabilities",
+      headers: { host: `127.0.0.1:${warnSrv.port}` },
+    });
+    assert.equal(apiNoHeader.status, 200);
+    const afterApi = warnSrv
+      .stdout()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+      .filter((e) => e.event === "client_address_missing");
+    assert.equal(afterApi.length, 1);
+  } finally {
+    await warnSrv.stop();
+  }
+});
+
+test("R3-F2 forwarded header list reads right-to-left and ignores malformed entries to the left of the client address", async () => {
+  const trusted = trustedProxyAddresses("10.0.0.0/8,127.0.0.1");
+  assert.equal(
+    nodeClientNetwork("10.1.2.3", "garbage, 198.51.100.7", trusted),
+    "198.51.100.7",
+  );
+  assert.equal(
+    nodeClientNetwork(
+      "10.1.2.3",
+      "203.0.113.9, garbage, 198.51.100.7, 10.0.0.2",
+      trusted,
+    ),
+    "198.51.100.7",
+  );
+  assert.equal(
+    nodeClientNetwork("10.1.2.3", "198.51.100.7, garbage", trusted),
+    "",
+  );
+});
+
+test("R3-F3 aborted uploads and disconnected clients never call reportError while real handler failures still report", async () => {
+  const srv = await spawnServer({ JVC_PROTOTYPE_BATCH: "enabled" });
+  try {
+    srv.clearStderr();
+    await sendAbortedUpload(srv.port, "/api/v1/events", 1000, '{"env');
+    await sendAbortedUpload(srv.port, "/api/v1/search", 1000, '{"q":');
+    await sendAbortedUpload(
+      srv.port,
+      "/api/v1/import-selections",
+      1000,
+      '["jve',
+    );
+    await sendAbortedUpload(srv.port, "/api/v1/prototype/batch", 1000, '{"env');
+    await new Promise((done) => setTimeout(done, 120));
+    assert.equal(srv.stderr(), "");
+  } finally {
+    await srv.stop();
+  }
+
+  const wasmBytes = await readFile(
+    join(root, "packages/core/generated/jvc_runtime_bg.wasm"),
+  );
+  const patternScanner = new NodePatternScanner(wasmBytes);
+  const errors: unknown[] = [];
+  const coordinator = new SqliteCoordinator(":memory:");
+  try {
+    const memoryObjects = new Map<string, Uint8Array>();
+    let failNextGet = false;
+    const service = new DictionaryService(
+      {
+        get: async (h) => {
+          if (failNextGet) {
+            failNextGet = false;
+            throw new Error("simulated disk read failure");
+          }
+          return memoryObjects.get(h) ?? null;
+        },
+        put: async (h, b) => {
+          memoryObjects.set(h, b);
+        },
+      },
+      coordinator,
+      {
+        serverId: "test",
+        policyUrl: "https://example.invalid/policy",
+        patternScanner: patternScanner.scan,
+        reportError: (error) => errors.push(error),
+      },
+    );
+    const view = createEvent(
+      new Uint8Array(32).fill(57),
+      [],
+      "e".repeat(32),
+      { kind: "view.publish", parents: [] },
+      {
+        name: "F3 test view",
+        description: [],
+        roots: [],
+        rafsi_threshold: { numerator: 1, denominator: 1 },
+        H: { numerator: 3, denominator: 1 },
+        alpha: { numerator: 1, denominator: 2 },
+        excluded: [],
+        calculation: "simple-routes-bounds-v1",
+        work: 1000,
+        import_sets: [],
+        account_witnesses: [],
+        account_authority: false,
+        notes: [],
+      },
+    );
+    await service.admit(new TextEncoder().encode(JSON.stringify(view)));
+
+    const abortController = new AbortController();
+    abortController.abort();
+    const canceledSearch = await service.fetch(
+      new Request(
+        `http://localhost/api/v1/search?q=${encodeURIComponent("/^kla/")}&language=en&view=${encodeURIComponent(view.envelope.id)}`,
+        { signal: abortController.signal },
+      ),
+    );
+    assert.equal(canceledSearch.status, 499);
+    assert.equal(errors.length, 0);
+
+    failNextGet = true;
+    const realFailure = await service.fetch(
+      new Request(
+        `http://localhost/api/v1/package-parts/sha256:${"a".repeat(64)}`,
+      ),
+    );
+    assert.equal(realFailure.status, 503);
+    assert.equal(errors.length, 1);
+    assert.match(String(errors[0]), /simulated disk read failure/);
+  } finally {
+    await patternScanner.close();
+    coordinator.close();
+  }
+});
+
+test("R3-F4 empty JVC_PUBLIC_ORIGIN counts as unset", async () => {
+  const srv = await spawnServer({ JVC_PUBLIC_ORIGIN: "" });
+  try {
+    const host = `127.0.0.1:${srv.port}`;
+    const readRes = await sendHttp(srv.port, {
+      path: "/api/v1/capabilities",
+      headers: { host },
+    });
+    assert.equal(readRes.status, 200);
+    const writeRes = await sendHttp(srv.port, {
+      method: "POST",
+      path: "/api/v1/events",
+      headers: {
+        host,
+        origin: `http://${host}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(signedMerge()),
+    });
+    assert.equal(writeRes.status, 201);
+  } finally {
+    await srv.stop();
+  }
+});
+
+test("R3-Removal1 container host names with underscores work in JVC_ALLOWED_HOSTS and get 421 when unlisted while shorthand IPv4 stays 400", async () => {
+  const unlistedSrv = await spawnServer();
+  try {
+    const unlistedUnderscore = await sendHttp(unlistedSrv.port, {
+      path: "/api/v1/capabilities",
+      headers: { host: `my_service:${unlistedSrv.port}` },
+    });
+    assert.equal(unlistedUnderscore.status, 421);
+
+    for (const badHost of ["2130706433", "127.1", "local%68ost"]) {
+      const badRes = await sendHttp(unlistedSrv.port, {
+        path: "/api/v1/capabilities",
+        headers: { host: badHost },
+      });
+      assert.equal(badRes.status, 400, `Expected 400 for Host: ${badHost}`);
+    }
+  } finally {
+    await unlistedSrv.stop();
+  }
+
+  const allowedSrv = await spawnServer({ JVC_ALLOWED_HOSTS: "my_service" });
+  try {
+    const host = `my_service:${allowedSrv.port}`;
+    const readRes = await sendHttp(allowedSrv.port, {
+      path: "/api/v1/capabilities",
+      headers: { host, origin: `http://${host}` },
+    });
+    assert.equal(readRes.status, 200);
+    const writeRes = await sendHttp(allowedSrv.port, {
+      method: "POST",
+      path: "/api/v1/events",
+      headers: {
+        host,
+        origin: `http://${host}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(signedMerge()),
+    });
+    assert.equal(writeRes.status, 201);
+  } finally {
+    await allowedSrv.stop();
   }
 });

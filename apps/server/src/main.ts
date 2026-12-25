@@ -5,9 +5,9 @@ import {
   ifNoneMatchMatches,
   isHealthProbe,
   parseAllowedHosts,
-  parseConfiguredOrigin,
   parseConfiguredOrigins,
   parseHostHeader,
+  parseOptionalConfiguredOrigin,
   parseRequestTarget,
   proxyDiagnosticHeaders,
   requestUrlBase,
@@ -55,10 +55,10 @@ import {
   SqliteIndexStore,
 } from "./storage.ts";
 const directory = resolve(process.env.JVC_DATA_DIR ?? "data/node");
-const publicOrigin =
-  process.env.JVC_PUBLIC_ORIGIN === undefined
-    ? undefined
-    : parseConfiguredOrigin("JVC_PUBLIC_ORIGIN", process.env.JVC_PUBLIC_ORIGIN);
+const publicOrigin = parseOptionalConfiguredOrigin(
+  "JVC_PUBLIC_ORIGIN",
+  process.env.JVC_PUBLIC_ORIGIN,
+);
 const corsOrigins = parseConfiguredOrigins(
   "JVC_CORS_ORIGINS",
   process.env.JVC_CORS_ORIGINS,
@@ -255,7 +255,6 @@ const activeRequests = new Set<Promise<void>>();
 let stopping = false;
 let proxyDiagnosticCount = 0;
 let loggedClientAddressMissing = false;
-const FORBIDDEN_FETCH_METHODS = new Set(["CONNECT", "TRACE", "TRACK"]);
 const server = createServer((incoming, outgoing) => {
   outgoing.setHeader("x-content-type-options", "nosniff");
   outgoing.once("finish", () => {
@@ -268,6 +267,13 @@ const server = createServer((incoming, outgoing) => {
       outgoing.end("The service is stopping.");
       return;
     }
+    const cancellation = new AbortController();
+    const abortRequest = () => {
+      if (!outgoing.writableFinished) cancellation.abort();
+    };
+    incoming.once("aborted", abortRequest);
+    incoming.once("error", abortRequest);
+    outgoing.once("close", abortRequest);
     try {
       const parsedHost = parseHostHeader(incoming.headers.host);
       if (!parsedHost) {
@@ -278,10 +284,8 @@ const server = createServer((incoming, outgoing) => {
         outgoing.end("Bad request.");
         return;
       }
-      if (
-        !isHealthProbe(incoming.method, incoming.url) &&
-        !acceptedHostSet.has(parsedHost.hostname)
-      ) {
+      const healthProbe = isHealthProbe(incoming.method, incoming.url);
+      if (!healthProbe && !acceptedHostSet.has(parsedHost.hostname)) {
         incoming.resume();
         outgoing.writeHead(421, {
           "content-type": "text/plain; charset=utf-8",
@@ -306,7 +310,7 @@ const server = createServer((incoming, outgoing) => {
         forwardedHeader,
         trustedProxies,
       );
-      if (proxyDiagnosticEnabled && proxyDiagnosticCount < 5) {
+      if (!healthProbe && proxyDiagnosticEnabled && proxyDiagnosticCount < 5) {
         proxyDiagnosticCount++;
         console.log(
           JSON.stringify({
@@ -318,6 +322,7 @@ const server = createServer((incoming, outgoing) => {
         );
       }
       if (
+        !healthProbe &&
         trustedProxies.length > 0 &&
         clientNetwork === "" &&
         !loggedClientAddressMissing
@@ -420,8 +425,7 @@ const server = createServer((incoming, outgoing) => {
         }
         return;
       }
-      const method = (incoming.method ?? "GET").toUpperCase();
-      if (FORBIDDEN_FETCH_METHODS.has(method)) {
+      if (incoming.method === "TRACE") {
         incoming.resume();
         outgoing.writeHead(405, {
           "content-type": "application/json; charset=utf-8",
@@ -438,28 +442,15 @@ const server = createServer((incoming, outgoing) => {
         return;
       }
       const headers = new Headers();
-      try {
-        for (const [key, value] of Object.entries(incoming.headers)) {
-          if (value !== undefined)
-            headers.set(key, Array.isArray(value) ? value.join(",") : value);
-        }
-      } catch {
-        incoming.resume();
-        outgoing.writeHead(400, {
-          "content-type": "text/plain; charset=utf-8",
-        });
-        outgoing.end("Bad request.");
-        return;
+      for (const [key, value] of Object.entries(incoming.headers)) {
+        if (value !== undefined)
+          headers.set(key, Array.isArray(value) ? value.join(",") : value);
       }
       const init: RequestInit & { duplex?: string } = {
         method: incoming.method,
         headers,
+        signal: cancellation.signal,
       };
-      const cancellation = new AbortController();
-      init.signal = cancellation.signal;
-      outgoing.once("close", () => {
-        if (!outgoing.writableFinished) cancellation.abort();
-      });
       let abandoned = false;
       if (incoming.method !== "GET" && incoming.method !== "HEAD") {
         const source = (
@@ -469,10 +460,15 @@ const server = createServer((incoming, outgoing) => {
         ).getReader();
         init.body = new ReadableStream<Uint8Array>({
           async pull(controller) {
-            const value = await source.read();
-            if (abandoned) return;
-            if (value.done) controller.close();
-            else controller.enqueue(value.value);
+            try {
+              const value = await source.read();
+              if (abandoned) return;
+              if (value.done) controller.close();
+              else controller.enqueue(value.value);
+            } catch (error) {
+              abortRequest();
+              throw error;
+            }
           },
           cancel() {
             abandoned = true;
@@ -492,6 +488,10 @@ const server = createServer((incoming, outgoing) => {
         if (abandoned) incoming.destroy();
       });
     } catch (error) {
+      if (cancellation.signal.aborted) {
+        outgoing.end();
+        return;
+      }
       console.error(
         JSON.stringify({ code: "request_failed", message: String(error) }),
       );

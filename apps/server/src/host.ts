@@ -27,6 +27,14 @@ export function parseConfiguredOrigin(setting: string, value: string): string {
   return value;
 }
 
+export function parseOptionalConfiguredOrigin(
+  setting: string,
+  raw: string | undefined,
+): string | undefined {
+  if (raw === undefined || raw.trim() === "") return undefined;
+  return parseConfiguredOrigin(setting, raw.trim());
+}
+
 export function parseConfiguredOrigins(
   setting: string,
   raw: string | undefined,
@@ -40,43 +48,16 @@ export function parseConfiguredOrigins(
 export function parseHostName(raw: string): string | null {
   if (!raw || /[\s/\\?#@*%]/.test(raw)) return null;
   if (raw.startsWith("[")) {
-    if (!/^\[[A-Fa-f0-9:.]+\]$/.test(raw)) return null;
-    try {
-      const parsed = new URL(`http://${raw}`);
-      if (parsed.host !== parsed.hostname || parsed.pathname !== "/")
-        return null;
-      return parsed.hostname.toLowerCase();
-    } catch {
-      return null;
-    }
-  }
-  if (raw.includes("[") || raw.includes("]") || raw.includes(":")) return null;
-  if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(raw)) {
-    const parts = raw.split(".");
-    const valid = parts.every((part) => {
-      const n = Number(part);
-      return n >= 0 && n <= 255 && String(n) === part;
-    });
-    return valid ? raw : null;
-  }
-  if (raw.length > 253) return null;
-  const labels = raw.split(".");
-  if (
-    labels.some(
-      (label) =>
-        !label.length ||
-        label.length > 63 ||
-        !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(label),
-    )
-  )
+    if (!raw.endsWith("]")) return null;
+  } else if (raw.includes(":") || raw.includes("]")) {
     return null;
-  const last = labels[labels.length - 1];
-  if (/^\d+$/.test(last) || /^0[xX][0-9A-Fa-f]+$/.test(last)) return null;
+  }
   try {
     const lower = raw.toLowerCase();
     const parsed = new URL(`http://${lower}`);
-    if (parsed.hostname !== lower || parsed.host !== lower) return null;
-    return lower;
+    // Reject shorthand, integer, or hex IPv4 forms that URL rewrites to 127.0.0.1.
+    if (!raw.startsWith("[") && parsed.hostname !== lower) return null;
+    return parsed.hostname.toLowerCase();
   } catch {
     return null;
   }

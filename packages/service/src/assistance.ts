@@ -2501,6 +2501,7 @@ export class AssistanceService {
       } catch (error) {
         if (
           error instanceof AssistanceError ||
+          request.signal.aborted ||
           (isObject(error) && typeof error.status === "number")
         )
           throw error;

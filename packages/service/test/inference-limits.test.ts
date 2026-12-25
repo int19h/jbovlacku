@@ -80,6 +80,17 @@ test("Node proxy trust selects rightmost untrusted client IP from trusted proxy 
     identify("10.1.2.3", "198.51.100.8, garbage", ["10.0.0.0/8"]),
     "",
   );
+  assert.equal(
+    identify("10.1.2.3", "garbage, 198.51.100.8", ["10.0.0.0/8"]),
+    "198.51.100.8",
+  );
+  assert.equal(
+    identify("10.1.2.3", "203.0.113.9, garbage, 198.51.100.7, 10.0.0.2", [
+      "10.0.0.0/8",
+      "127.0.0.1",
+    ]),
+    "198.51.100.7",
+  );
   assert.equal(identify("127.0.0.1", "198.51.100.8", ["::1"]), "");
 });
 

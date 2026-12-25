@@ -189,7 +189,8 @@ export function normalizeClientNetwork(address: string): string {
 
 /**
  * When trusted proxies are configured and the peer is in a trusted range,
- * resolve the rightmost address in the forwarded list outside the trusted ranges.
+ * scan the forwarded list from the right, skip trusted proxy addresses, and
+ * resolve the first non-trusted entry without parsing entries to its left.
  */
 export function nodeClientNetwork(
   remote: string,
@@ -207,17 +208,13 @@ export function nodeClientNetwork(
   }
   if (!ranges.some((range) => matchesTrustedRange(peer, range))) return "";
   if (!forwarded || !forwarded.trim()) return "";
-  const items = forwarded.split(",").map((item) => item.trim());
-  const parsedItems: ParsedIpAddress[] = [];
-  for (const item of items) {
-    const address = clientAddress(item);
-    if (!address) return "";
-    parsedItems.push(address);
-  }
-  for (let index = parsedItems.length - 1; index >= 0; index--) {
-    const candidate = parsedItems[index];
+  const items = forwarded.split(",");
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index].trim();
+    const candidate = clientAddress(item);
+    if (!candidate) return "";
     if (!ranges.some((range) => matchesTrustedRange(candidate, range)))
-      return normalizeClientNetwork(items[index]);
+      return normalizeClientNetwork(item);
   }
   return "";
 }

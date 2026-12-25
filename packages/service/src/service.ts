@@ -2147,6 +2147,16 @@ export class DictionaryService {
             ? { "Retry-After": "1" }
             : {},
         );
+      else if (request.signal.aborted)
+        response = json(
+          {
+            code: "request_canceled",
+            message: "The request was canceled.",
+            event: null,
+            field: null,
+          },
+          499,
+        );
       else {
         let detail: { code?: string; message?: string } = {};
         try {
@@ -2176,7 +2186,6 @@ export class DictionaryService {
     }
     if (request.body && !request.bodyUsed && !request.body.locked)
       await request.body.cancel().catch(() => {});
-    response.headers.set("x-content-type-options", "nosniff");
     if (origin && (this.options.corsOrigins ?? []).includes(origin)) {
       response.headers.set("access-control-allow-origin", origin);
       response.headers.set("vary", "Origin");
@@ -2260,7 +2269,7 @@ export class DictionaryService {
           ),
         );
       } catch (error) {
-        if (error instanceof ApiError) throw error;
+        if (error instanceof ApiError || request.signal.aborted) throw error;
         throw new ApiError(
           400,
           "transport",
@@ -2303,29 +2312,19 @@ export class DictionaryService {
           "semantic_unavailable",
           "Meaning search is unavailable on this server.",
         );
-      try {
-        return json(
-          await this.semantic.search(
-            context,
-            {
-              query: fields.query,
-              language,
-              profile: fields.profile,
-              limit: Number(fields.limit),
-            },
-            network,
-            request.signal,
-          ),
-        );
-      } catch (error) {
-        if (request.signal.aborted)
-          throw new ApiError(
-            499,
-            "semantic_canceled",
-            "The search was canceled.",
-          );
-        throw error;
-      }
+      return json(
+        await this.semantic.search(
+          context,
+          {
+            query: fields.query,
+            language,
+            profile: fields.profile,
+            limit: Number(fields.limit),
+          },
+          network,
+          request.signal,
+        ),
+      );
     }
     if (request.method === "POST" && path === "/events")
       return this.admit(await this.requestBytes(request));
@@ -2387,7 +2386,7 @@ export class DictionaryService {
           ),
         );
       } catch (error) {
-        if (error instanceof ApiError) throw error;
+        if (error instanceof ApiError || request.signal.aborted) throw error;
         throw new ApiError(
           400,
           "transport",
@@ -2692,29 +2691,18 @@ export class DictionaryService {
           "Search group must be lojban or definitions.",
         );
       const packages = await this.packages(snapshot);
-      let ordered: Awaited<ReturnType<typeof lexicalSearchAsync>>;
-      try {
-        ordered = await lexicalSearchAsync(
-          packages.entries,
-          query,
-          language,
-          evaluation,
-          includeRetired,
-          packages.searchRafsi,
-          this.options.patternScanner,
-          request.signal,
-          { patterns: !literal, ...(group ? { group } : {}) },
-          packages.searchMeta,
-        );
-      } catch (error) {
-        if (request.signal.aborted)
-          throw new ApiError(
-            499,
-            "search_canceled",
-            "The search was canceled.",
-          );
-        throw error;
-      }
+      const ordered = await lexicalSearchAsync(
+        packages.entries,
+        query,
+        language,
+        evaluation,
+        includeRetired,
+        packages.searchRafsi,
+        this.options.patternScanner,
+        request.signal,
+        { patterns: !literal, ...(group ? { group } : {}) },
+        packages.searchMeta,
+      );
       const cursorHash = this.hashJson({
         search: "patterns-v3",
         query,
