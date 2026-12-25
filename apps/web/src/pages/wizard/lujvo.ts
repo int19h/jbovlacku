@@ -44,7 +44,12 @@ import {
   icon,
   describe,
 } from "../../lib/dom.ts";
-import { navigate, type RenderContext, type Route } from "../../app/router.ts";
+import {
+  navigate,
+  routes,
+  type RenderContext,
+  type Route,
+} from "../../app/router.ts";
 import type { App } from "../../app/context.ts";
 import { getWord, RequestError } from "../../data/api.ts";
 import type { Draft } from "../../model/draft.ts";
@@ -294,6 +299,21 @@ export async function lujvoPage(
   addRow.append(addField.wrapper);
   section.append(addRow, addResults);
   if (fixedParts) addRow.hidden = true;
+  if (!cached && !fixedParts) {
+    section.append(
+      el(
+        "p",
+        { class: "meta" },
+        text(
+          packageInvalid
+            ? "The saved search package is invalid, so word search is unavailable here. Download another package in "
+            : "No usable local package is available for word search here. Download one in ",
+        ),
+        link("Settings", routes.preferences),
+        text(", or add a form as entered."),
+      ),
+    );
+  }
   if (!fixedParts)
     section.append(
       assistanceAction(app, draft, saver, context, {
@@ -616,15 +636,6 @@ export async function lujvoPage(
       );
       addResults.append(item);
     }
-    if (!cached)
-      addResults.append(
-        el("li", {
-          class: "meta",
-          text: packageInvalid
-            ? "The saved search package is invalid, so word search is unavailable here. Download another package on the Settings page, or add a form as entered."
-            : "No usable local package is available for word search here. Download one on the Settings page, or add a form as entered.",
-        }),
-      );
     shown = { query, failed, rows };
   };
   addField.input.addEventListener("input", () => {

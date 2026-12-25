@@ -136,8 +136,11 @@ One work budget (200,000,000 work units) and one deadline (300,000 milliseconds)
 Saved-package validation and search run in a static module worker. Search pages, nearby lookup, and lujvo part lookup share two prepared packages by distinct in-memory identity.
 Local search transfers references for 20 results per group initially. Show all fetches only the remaining results through the 1,000-word browser limit. Displays cap what they render: part lookup shows at most 1,000 entries of one hit and names how many more the hit carries, the rafsi page shows at most 1,000 matching pairs, and the typed-word check shows the first 100 definitions with a Show all action that renders the rest in batches of 50. Actions use the whole set: lujvo Add records every definition and claim of the hit in one synchronous step, and the typed-word Show all renders every remaining definition.
 Nearby lookup ignores late results after meaning or language edits and recovers when the current language package returns.
-If no local package is usable, or if local search cannot start or cannot prepare the package, consent lets nearby lookup use the server. Overlong queries and search-phase budget limits stay local.
-The panel reports a server search while that request is in progress.
+When no local package is usable, or local search cannot start, cannot prepare the package, or runs for five seconds without an answer, an in-app consent dialog lets nearby lookup use the server.
+That consent names up to six query words, the host, and the definition language.
+The server search sends one request for each word and pins the snapshot and view of the first answer.
+The panel reports a server search while requests run, keeps results across edits that leave the words unchanged, and offers a retry after a failure.
+Overlong queries and search-phase budget limits stay local.
 
 The server prepares lexical indexes during package materialization, before completed snapshots become readable.
 Within one page session, `LocalStore.get` checks durable revision markers and retains at most two language snapshots in memory.

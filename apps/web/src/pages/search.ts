@@ -340,12 +340,20 @@ export async function searchPage(
       }
     if (missingEvidence || differentView)
       results.before(
-        p(
-          differentView
-            ? "Known-word ordering evidence in this package covers the server view. It cannot establish known words in your chosen view. Definitions comes first. Remote search can use your chosen view."
-            : "Known-word ordering is unavailable for this package. Download a new package in Settings. Definitions comes first.",
-          "notice",
-        ),
+        differentView
+          ? p(
+              "Known-word ordering evidence in this package covers the server view. It cannot establish known words in your chosen view. Definitions comes first. Remote search can use your chosen view.",
+              "notice",
+            )
+          : el(
+              "p",
+              { class: "notice" },
+              text(
+                "Known-word ordering is unavailable for this package. Download a new package in ",
+              ),
+              link("Settings", routes.preferences),
+              text(". Definitions comes first."),
+            ),
       );
   }
 
@@ -364,16 +372,31 @@ export async function searchPage(
     searching.remove();
     count.textContent = "Type a word or a meaning to search.";
     if (app.session.preferences.searchMode === "local" && !cached) {
-      const note = p(
+      const note =
         packageProblem === "invalid"
-          ? `The saved search package for ${languageName(language)} is invalid. Searches use this server.`
+          ? p(
+              `The saved search package for ${languageName(language)} is invalid. Searches use this server.`,
+              "small",
+            )
           : packageProblem === "unreadable"
-            ? `The saved search package for ${languageName(language)} could not be read. Searches use this server.`
+            ? p(
+                `The saved search package for ${languageName(language)} could not be read. Searches use this server.`,
+                "small",
+              )
             : packageProblem === "storage"
-              ? "Browser storage is unavailable. Searches use this server."
-              : `No downloaded search package for ${languageName(language)}. Searches use this server until one is downloaded in Settings.`,
-        "small",
-      );
+              ? p(
+                  "Browser storage is unavailable. Searches use this server.",
+                  "small",
+                )
+              : el(
+                  "p",
+                  { class: "small" },
+                  text(
+                    `No downloaded search package for ${languageName(language)}. Searches use this server until one is downloaded in `,
+                  ),
+                  link("Settings", routes.preferences),
+                  text("."),
+                );
       results.append(note);
     } else if (cached)
       provenanceBody.append(
@@ -695,12 +718,15 @@ export async function searchPage(
     group.failed = true;
     const notice = el("div", { class: "read-error", tabindex: "-1" });
     notice.append(
-      p(
-        error instanceof TransportError && !cached
-          ? `${error.message} Download a search package in Settings to search without a connection.`
-          : describe(error),
-        "notice",
-      ),
+      error instanceof TransportError && !cached
+        ? el(
+            "p",
+            { class: "notice" },
+            text(`${error.message} Download a search package in `),
+            link("Settings", routes.preferences),
+            text(" to search without a connection."),
+          )
+        : p(describe(error), "notice"),
     );
     appendReadRetry(notice, error, context, app.announce);
     group.rows.append(notice);
