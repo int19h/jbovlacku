@@ -40,11 +40,13 @@ export function serializeSnapshotCache(snapshot: Snapshot): string {
   return value;
 }
 
+export function freezeValue<T>(value: T): T {
+  if (!value || typeof value !== "object" || Object.isFrozen(value))
+    return value;
+  for (const item of Object.values(value)) freezeValue(item);
+  return Object.freeze(value);
+}
+
 export function freezeSnapshotCache(snapshot: Snapshot): void {
-  function freeze(value: unknown): void {
-    if (!value || typeof value !== "object" || Object.isFrozen(value)) return;
-    for (const item of Object.values(value)) freeze(item);
-    Object.freeze(value);
-  }
-  freeze(snapshot);
+  freezeValue(snapshot);
 }

@@ -20,9 +20,9 @@ import {
 } from "./storage.ts";
 import type { SqliteConnection } from "./sqlite.ts";
 interface SnapshotRow {
-  cache_schema: 1;
+  cache_schema: 1 | 2;
   event_revision: number;
-  value: Omit<Snapshot, "events">;
+  value: Omit<Snapshot, "events" | "bodies"> & { bodies?: string[] };
 }
 export class SqlRowsCoordinator {
   private loaded?: State;
@@ -327,24 +327,34 @@ export class SqlRowsCoordinator {
   }
   private decodeSnapshot(text: string): Snapshot {
     const parsed = JSON.parse(text) as Snapshot | SnapshotRow;
-    const snapshot =
-      "cache_schema" in parsed
-        ? {
-            ...parsed.value,
-            events: Object.fromEntries(
-              this.sql
-                .exec(
-                  "SELECT event,value FROM snapshot_event_versions WHERE start_revision<=? AND (end_revision IS NULL OR end_revision>?) ORDER BY event",
-                  parsed.event_revision,
-                  parsed.event_revision,
-                )
-                .map((row) => [
-                  String(row.event),
-                  JSON.parse(String(row.value)),
-                ]),
+    let snapshot: Snapshot;
+    if ("cache_schema" in parsed) {
+      const events = Object.fromEntries(
+        this.sql
+          .exec(
+            "SELECT event,value FROM snapshot_event_versions WHERE start_revision<=? AND (end_revision IS NULL OR end_revision>?) ORDER BY event",
+            parsed.event_revision,
+            parsed.event_revision,
+          )
+          .map((row) => [String(row.event), JSON.parse(String(row.value))]),
+      );
+      const bodies = Array.isArray(parsed.value.bodies)
+        ? parsed.value.bodies
+        : [
+            ...new Set(
+              Object.values(events)
+                .map((event) => event.body_hash)
+                .filter((hash): hash is string => hash !== null),
             ),
-          }
-        : parsed;
+          ].sort();
+      snapshot = {
+        ...parsed.value,
+        events,
+        bodies,
+      };
+    } else {
+      snapshot = parsed;
+    }
     this.rememberSnapshot(snapshot);
     return snapshot;
   }
@@ -491,9 +501,9 @@ export class SqlRowsCoordinator {
         value,
       );
     }
-    const { events, ...value } = snapshot;
+    const { events, bodies: _bodies, ...value } = snapshot;
     const serialized = serializeSnapshotCacheValue({
-      cache_schema: 1,
+      cache_schema: 2,
       event_revision: revision,
       value,
     } satisfies SnapshotRow);
