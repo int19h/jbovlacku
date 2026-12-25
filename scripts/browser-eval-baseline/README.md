@@ -22,16 +22,9 @@ cp -a --reflink=auto "$JVC_BENCH_SOURCE" "$JVC_BENCH_ROOT/data"
 printf '%s\n' disposable-browser-evaluation-copy > "$JVC_BENCH_ROOT/data/.browser-eval-disposable-copy"
 ```
 
-If the new copy contains `.node-data-lock`, remove only its copied lock before starting this harness.
-Inspect that copied directory first.
-The usual lock contains only `owner.json`.
-Never remove the source lock or stop its server.
-
-```sh
-ls -la "$JVC_BENCH_ROOT/data/.node-data-lock"
-rm "$JVC_BENCH_ROOT/data/.node-data-lock/owner.json"
-rmdir "$JVC_BENCH_ROOT/data/.node-data-lock"
-```
+The Node server holds an operating-system lock on `.node-data-lock.sqlite`.
+A copied data directory is never locked, even if the source server was running when the copy was made.
+No lock cleanup step is needed on the copy. Never stop the source server or alter the source directory.
 
 Install the dependencies and pinned tools described in the [development guide](../../docs/development.md).
 Set the build and browser paths below for your environment.

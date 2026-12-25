@@ -320,8 +320,8 @@ It records the selected view and explicit traversal budget in `loaded-view.json`
 Node startup reads that file. `JVC_VIEW` and `JVC_STATE_TRAVERSAL_LIMIT` provide explicit overrides.
 A repeat load reuses accepted event positions. It does not create new signatures.
 
-The loader and Node server hold an exclusive `.node-data-lock` in the target directory.
-If a process leaves that lock, settle the process before removing its exact lock directory.
+The loader, Node server, and semantic operator commands hold an exclusive operating-system lock on `.node-data-lock.sqlite` in the target directory.
+The kernel releases that lock automatically when the holding process exits, and a copied data directory is never locked.
 Keep the proposal journal and external source archive available for retries and source inspection.
 The SQL archive records the digest and path of the external dump instead of copying it into the proposal.
 Rights remain unknown in this extraction. Local loading grants no publication authority.
