@@ -1653,6 +1653,10 @@ async function approvedNotice(page: Page, key: "selected" | "retired") {
     );
   };
 }
+const savedNotice = async (page: Page) =>
+  (await readOutbox(page)).find(
+    ({ label }) => label.action === "compromise notice",
+  )!;
 for (const [key, failure] of [
   ["selected", "503"],
   ["selected", "403"],
@@ -1683,19 +1687,18 @@ for (const [key, failure] of [
     }
     const { posts, lookups } = deliveryRequests(page);
     await sign();
-    const notice = async () =>
-      (await readOutbox(page)).find(
-        ({ label }) => label.action === "compromise notice",
-      )!;
     if (failure === "failed save")
       await expect.poll(() => outboxAborts(page)).toBeGreaterThan(0);
     else
       await expect
-        .poll(async () => (await notice()).peers.self.attempts)
+        .poll(async () => (await savedNotice(page)).peers.self.attempts)
         .toBeGreaterThan(0);
     await page.waitForTimeout(2_000);
-    const { transport, peers } = await notice();
-    expect({ posts, lookups }).toEqual({ posts: [transport], lookups: [] });
+    const { id, transport, peers } = await savedNotice(page);
+    expect(posts).toEqual([transport]);
+    // A page can ask for the receipt of the earlier judgment, until the view
+    // shows that record.
+    expect(lookups).not.toContain(id);
     if (failure === "failed save")
       return expect(await outboxAborts(page)).toBe(1);
     expect(peers.self).toMatchObject({
@@ -1724,8 +1727,9 @@ test("a compromise notice is sent at once in a browser that reports no connectio
       ),
     )
     .toBe(true);
-  expect(posts).toHaveLength(1);
-  expect(lookups).toHaveLength(1);
+  const { id, transport } = await savedNotice(page);
+  expect(posts).toEqual([transport]);
+  expect(lookups.filter((lookup) => lookup === id)).toHaveLength(1);
 });
 
 /** The number of attempts of each record that ended with an outcome. */
