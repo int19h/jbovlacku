@@ -2176,11 +2176,19 @@ export class DictionaryService {
     }
     if (request.body && !request.bodyUsed && !request.body.locked)
       await request.body.cancel().catch(() => {});
+    response.headers.set("x-content-type-options", "nosniff");
     if (origin && (this.options.corsOrigins ?? []).includes(origin)) {
       response.headers.set("access-control-allow-origin", origin);
       response.headers.set("vary", "Origin");
     }
     return response;
+  }
+  private decodePath(value: string): string {
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      throw new ApiError(400, "path", "Request path encoding is invalid.");
+    }
   }
   private async route(request: Request, network: string): Promise<Response> {
     const url = new URL(request.url);
@@ -2215,7 +2223,12 @@ export class DictionaryService {
         16 * 1024 * 1024,
         "application/x-ndjson",
       );
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      let text: string;
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        throw new ApiError(400, "transport", "Batch must contain valid UTF-8.");
+      }
       const lines = text.endsWith("\n")
         ? text.slice(0, -1).split("\n")
         : text.split("\n");
@@ -2555,12 +2568,12 @@ export class DictionaryService {
       });
     }
     if (path.startsWith("/receipts/")) {
-      const id = decodeURIComponent(path.slice(10));
+      const id = this.decodePath(path.slice(10));
       this.identifier(id, "jve1:");
       return json(await this.receipt(id));
     }
     if (path.startsWith("/events/")) {
-      const id = decodeURIComponent(path.slice(8));
+      const id = this.decodePath(path.slice(8));
       this.identifier(id, "jve1:");
       const snapshot = await this.snapshot(url.searchParams.get("snapshot"));
       const event = snapshot.events[id];
@@ -2570,7 +2583,7 @@ export class DictionaryService {
     }
     for (const prefix of ["/bodies/", "/import-selections/"])
       if (path.startsWith(prefix)) {
-        const hash = decodeURIComponent(path.slice(prefix.length));
+        const hash = this.decodePath(path.slice(prefix.length));
         this.identifier(hash, "sha256:");
         const snapshot = await this.snapshot(url.searchParams.get("snapshot"));
         const inventory =
@@ -2580,7 +2593,7 @@ export class DictionaryService {
         return this.objectResponse(hash);
       }
     if (path.startsWith("/identity-heads/")) {
-      const identity = decodeURIComponent(path.slice(16));
+      const identity = this.decodePath(path.slice(16));
       this.identifier(identity, "ed25519:");
       const snapshot = await this.snapshot(url.searchParams.get("snapshot"));
       const own = Object.entries(snapshot.events).filter(
@@ -2602,7 +2615,7 @@ export class DictionaryService {
       });
     }
     if (path.startsWith("/packages/")) {
-      const language = this.language(decodeURIComponent(path.slice(10)));
+      const language = this.language(this.decodePath(path.slice(10)));
       const snapshot = await this.interpretedSnapshot(
         url.searchParams.get("snapshot"),
       );
@@ -2619,7 +2632,7 @@ export class DictionaryService {
       return this.objectResponse(pkg.hash);
     }
     if (path.startsWith("/package-parts/")) {
-      const hash = decodeURIComponent(path.slice(15));
+      const hash = this.decodePath(path.slice(15));
       this.identifier(hash, "sha256:");
       const bytes = await this.objects.get(hash);
       if (!bytes)
@@ -2679,18 +2692,29 @@ export class DictionaryService {
           "Search group must be lojban or definitions.",
         );
       const packages = await this.packages(snapshot);
-      const ordered = await lexicalSearchAsync(
-        packages.entries,
-        query,
-        language,
-        evaluation,
-        includeRetired,
-        packages.searchRafsi,
-        this.options.patternScanner,
-        request.signal,
-        { patterns: !literal, ...(group ? { group } : {}) },
-        packages.searchMeta,
-      );
+      let ordered: Awaited<ReturnType<typeof lexicalSearchAsync>>;
+      try {
+        ordered = await lexicalSearchAsync(
+          packages.entries,
+          query,
+          language,
+          evaluation,
+          includeRetired,
+          packages.searchRafsi,
+          this.options.patternScanner,
+          request.signal,
+          { patterns: !literal, ...(group ? { group } : {}) },
+          packages.searchMeta,
+        );
+      } catch (error) {
+        if (request.signal.aborted)
+          throw new ApiError(
+            499,
+            "search_canceled",
+            "The search was canceled.",
+          );
+        throw error;
+      }
       const cursorHash = this.hashJson({
         search: "patterns-v3",
         query,
@@ -2756,7 +2780,7 @@ export class DictionaryService {
       });
     }
     if (path.startsWith("/words/")) {
-      const id = decodeURIComponent(path.slice(7));
+      const id = this.decodePath(path.slice(7));
       this.identifier(id, "jvw1:");
       const snapshot = await this.interpretedSnapshot(
         url.searchParams.get("snapshot"),
@@ -2978,7 +3002,7 @@ export class DictionaryService {
       });
     }
     if (path.startsWith("/identities/")) {
-      const rest = decodeURIComponent(path.slice(12));
+      const rest = this.decodePath(path.slice(12));
       const parts = rest.split("/");
       const [identity, section] = parts;
       this.identifier(identity, "ed25519:");
