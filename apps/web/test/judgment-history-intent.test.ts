@@ -2,11 +2,17 @@ import { generateKeyPairSync } from "node:crypto";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import {
   acceptFirstSignature,
+  center,
   corePath,
   createIdentity,
+  finger,
   fixture,
+  hold,
   openWord,
   PASSPHRASE,
+  press,
+  presses,
+  touch,
 } from "./helpers.ts";
 import type { Envelope } from "../src/model/types.ts";
 
@@ -21,6 +27,7 @@ const details = (entry: ReturnType<typeof block>) =>
 const busy = (route: Route) =>
   route.fulfill({ status: 503, json: { message: "Temporary failure." } });
 const heads = "**/api/v1/identity-heads/**";
+const receipts = "**/api/v1/receipts/*";
 function trustSubject() {
   const { publicKey } = generateKeyPairSync("ed25519");
   const point = publicKey.export({ format: "jwk" }).x!;
@@ -153,6 +160,7 @@ for (const path of ["word", "definition"] as const)
       "aria-pressed",
       "false",
     );
+    const sent = posts(page);
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     await page.route("**/api/v1/events", async (route) => {
@@ -169,15 +177,18 @@ for (const path of ["word", "definition"] as const)
     try {
       await endorse(block(page, cukta1)).click();
       await acceptFirstSignature(page);
-      await expect.poll(() => localActions(page)).toBe(1);
+      // The page leaves during the upload, and no server says what came of it.
+      await expect.poll(() => sent.length).toBe(1);
+      expect(await localActions(page)).toBe(1);
       await page.route(heads, busy);
+      await page.route(receipts, busy);
       await page.goto(open(cukta1));
       await expect(endorse(entry(cukta1))).toHaveAttribute(
         "aria-pressed",
         "true",
       );
-      await expect(entry(cukta1).locator(".own-judgment")).toHaveText(
-        "Your endorsement is not delivered yet",
+      await expect(ownLabel(entry(cukta1))).toHaveText(
+        labelText("endorsement", "not confirmed"),
       );
       if (path === "definition") await openInApp(page, open(cukta2));
       const other = entry(cukta2);
@@ -185,6 +196,7 @@ for (const path of ["word", "definition"] as const)
       await expect(endorse(other)).not.toHaveAttribute("aria-pressed");
       // The server answers again. The next page in the app asks it.
       await page.unroute(heads, busy);
+      await page.unroute(receipts, busy);
       await openInApp(page, "/about");
       await expect(page).toHaveTitle(/About/);
       await openInApp(page, open(cukta2));
@@ -333,7 +345,7 @@ test("a first judgment signs from saved history when the history read fails", as
   await expect(status(page)).toHaveText(savedHere);
   await expect(arrow).toHaveAttribute("aria-pressed", "true");
   await expect(entry.locator(".own-judgment")).toHaveText(
-    "Your endorsement is not delivered yet",
+    "Delivery of your endorsement is not confirmed. See Not delivered.",
   );
   expect(await localActions(page)).toBe(count + 1);
   expect(await lastAction(page)).toEqual({
@@ -1153,28 +1165,6 @@ test("the Trust page asks nothing about a key that the reader trusted on its ide
   expect(asked).toEqual([]);
 });
 
-/** Holds one request that matches, or only its answer, until the release. */
-async function hold(
-  page: Page,
-  url: string,
-  { after = 0, answer = false } = {},
-) {
-  let release!: () => void;
-  let start!: () => void;
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  const seen = new Promise<void>((resolve) => (start = resolve));
-  let count = 0;
-  await page.route(url, async (route) => {
-    if (count++ !== after) return route.fallback();
-    const response = answer ? await route.fetch() : undefined;
-    start();
-    await gate;
-    await (response ? route.fulfill({ response }) : route.continue()).catch(
-      () => {},
-    );
-  });
-  return { seen, release };
-}
 const uploads = "**/api/v1/events";
 /** Opens the preview of a claim, and returns its publish button. */
 async function previewClaim(page: Page, word: string, rafsi: string) {
@@ -1314,7 +1304,7 @@ for (const place of ["the view ID field", "a rule"] as const)
       ).toHaveCount(1);
   });
 
-test("the Trust page shows Undo and Make public while their uploads are open", async ({
+test("the open Trust page shows Undo and Make public before and after their delivery", async ({
   page,
 }) => {
   const [undone, shared] = [trustSubject(), trustSubject()];
@@ -1338,6 +1328,7 @@ test("the Trust page shows Undo and Make public while their uploads are open", a
     clear.release();
   }
   await expect(status(page)).toContainText("Signed a clear.");
+  await expect(trustRow(page, undone)).toHaveCount(0);
   const rule = await hold(page, uploads);
   try {
     await page.getByRole("button", { name: "Make public" }).click();
@@ -1351,6 +1342,12 @@ test("the Trust page shows Undo and Make public while their uploads are open", a
     rule.release();
   }
   await expect(status(page)).toContainText("Signed. Others can build on it.");
+  await expect(undo(trustRow(page, shared))).toHaveCount(1);
+  // A later draw of the private rows keeps the new public rows.
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(trustRow(page, shared)).toHaveCount(1);
+  await expect(undo(trustRow(page, shared))).toHaveCount(1);
+  await expect(trustRow(page, undone)).toHaveCount(0);
 });
 
 test("a claim that ends after the reader opened another page leaves that page open", async ({
@@ -1375,45 +1372,12 @@ test("a claim that ends after the reader opened another page leaves that page op
   await expect(page).toHaveTitle(/About/);
 });
 
-const presses = ["mouse", "Space"] as const;
-const finger = "a finger" as const;
-/** Only Chromium lets a test hold a finger on the screen. */
-type Press = (typeof presses)[number] | typeof finger;
-/** Puts a finger on a point. The result lifts it. */
-async function touch(page: Page, point: { x: number; y: number }) {
-  const browser = await page.context().newCDPSession(page);
-  const send = (type: "touchStart" | "touchEnd") =>
-    browser.send("Input.dispatchTouchEvent", {
-      type,
-      touchPoints: type === "touchStart" ? [point] : [],
-    });
-  await send("touchStart");
-  return () => send("touchEnd");
-}
-async function center(control: ReturnType<typeof undo>) {
-  const box = (await control.boundingBox())!;
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-}
 /** Stops the browser from scrolling when content above the view changes. */
 const noScrollAnchor = (page: Page) =>
   page.evaluate(() => {
     document.documentElement.style.overflowAnchor = "none";
     document.body.style.overflowAnchor = "none";
   });
-/** Starts a press on a control. The result ends the press. */
-async function press(page: Page, control: ReturnType<typeof undo>, how: Press) {
-  await control.scrollIntoViewIfNeeded();
-  if (how === "Space") {
-    await control.focus();
-    await page.keyboard.down("Space");
-    return () => page.keyboard.up("Space");
-  }
-  const point = await center(control);
-  if (how === finger) return touch(page, point);
-  await page.mouse.move(point.x, point.y);
-  await page.mouse.down();
-  return () => page.mouse.up();
-}
 /** Lets a held history read answer, and gives the page time to draw it. */
 async function answerRead(page: Page, read: { release(): void }) {
   const answer = page.waitForResponse(heads);
@@ -1911,4 +1875,174 @@ for (const pointer of ["got no click", "is still down"] as const)
     } finally {
       await context.close();
     }
+  });
+
+const ownLabel = (entry: ReturnType<typeof block>) =>
+  entry.locator(".own-judgment");
+const labelText = (judgment: string, state?: string) =>
+  state
+    ? `Delivery of your ${judgment} is ${state}. See Not delivered.`
+    : `Your ${judgment} is not delivered yet.`;
+/** The values of `aria-pressed` on Endorse and Oppose. */
+const pressed = (entry: ReturnType<typeof block>) =>
+  Promise.all(
+    ["Endorse", "Oppose"].map((name) =>
+      entry
+        .getByRole("button", { name, exact: true })
+        .first()
+        .getAttribute("aria-pressed"),
+    ),
+  );
+/** Signs a judgment on the word page. The first upload of it gets a 503. */
+async function judgeWithFailure(
+  page: Page,
+  judgment: "endorsement" | "opposition" | "clear",
+) {
+  const target = fixture().definitions.cukta1;
+  await createIdentity(page);
+  await page.clock.install();
+  if (judgment === "clear") await endorseCukta(page, target);
+  else await openWord(page, "cukta");
+  const entry = block(page, target);
+  const name = judgment === "opposition" ? "Oppose" : "Endorse";
+  const sent = posts(page);
+  await page.route(uploads, busy, { times: 1 });
+  await entry.getByRole("button", { name, exact: true }).first().click();
+  if (judgment !== "clear") await acceptFirstSignature(page);
+  await expect(status(page)).toHaveText(savedHere);
+  const arrows = [
+    String(judgment === "endorsement"),
+    String(judgment === "opposition"),
+  ];
+  expect(await pressed(entry)).toEqual(arrows);
+  await expect(ownLabel(entry)).toHaveText(
+    labelText(judgment, "not confirmed"),
+  );
+  return { entry, sent, arrows };
+}
+
+for (const judgment of ["endorsement", "opposition", "clear"] as const) {
+  test(`the label of an own ${judgment} goes after a later delivery on the open page`, async ({
+    page,
+  }) => {
+    const { entry, sent, arrows } = await judgeWithFailure(page, judgment);
+    const url = page.url();
+    const signed = await localActions(page);
+    await page.clock.fastForward(16_000);
+    await expect(ownLabel(entry)).toHaveText("");
+    expect(await pressed(entry)).toEqual(arrows);
+    // The same record went out again, and the page stayed open.
+    expect(sent.map(({ id }) => id)).toEqual([sent[0].id, sent[0].id]);
+    expect(await localActions(page)).toBe(signed);
+    expect(page.url()).toBe(url);
+  });
+
+  test(`the label of an own ${judgment} says that delivery stopped`, async ({
+    page,
+  }) => {
+    const { entry, arrows } = await judgeWithFailure(page, judgment);
+    await page.getByRole("link", { name: "1 not delivered" }).click();
+    await page.getByRole("button", { name: "Stop retrying" }).click();
+    await expect(status(page)).toContainText("Stopped.");
+    await openInApp(page, "/word/cukta");
+    for (const load of ["in the app", "again"]) {
+      if (load === "again") await page.reload();
+      await expect(ownLabel(entry)).toHaveText(labelText(judgment, "stopped"));
+      expect(await pressed(entry)).toEqual(arrows);
+    }
+  });
+}
+
+test("the label of an own judgment says that the server refused it, and the actions stay", async ({
+  page,
+}) => {
+  const { entry, arrows } = await judgeWithFailure(page, "endorsement");
+  await details(entry).click();
+  const clear = entry.getByRole("button", { name: "Clear my judgment" });
+  const action = (await clear.elementHandle())!;
+  await page.route(uploads, (route) =>
+    route.fulfill({ status: 422, json: { message: "Not accepted." } }),
+  );
+  await page.clock.fastForward(16_000);
+  await expect(ownLabel(entry)).toHaveText(labelText("endorsement", "refused"));
+  expect(await pressed(entry)).toEqual(arrows);
+  expect(await action.evaluate((node) => node.isConnected)).toBe(true);
+});
+
+for (const [first, second] of [
+  ["bless", "bless"],
+  ["bless", "curse"],
+] as const)
+  test(`the label covers each current head of ${first === second ? "equal" : "conflicting"} judgments`, async ({
+    page,
+  }) => {
+    const target = fixture().definitions.cukta1;
+    const backup = await createIdentity(page);
+    await page.route(uploads, (route) =>
+      route.request().method() === "POST" ? busy(route) : route.continue(),
+    );
+    await page.clock.install();
+    // Two tabs signed at the same time, and the reader stopped one record.
+    await page.evaluate(
+      async ({ backup, passphrase, corePath, target, values }) => {
+        const core = await import(corePath);
+        await core.initializeCore();
+        const { unlockKey } = await import(String("/src/data/keys.ts"));
+        const { outboxItem, signWith } = await import(
+          String("/src/data/lifecycle.ts")
+        );
+        const { LocalStore } = await import(String("/src/data/store.ts"));
+        const key = await unlockKey(backup, passphrase);
+        for (const [index, value] of values.entries()) {
+          const item = outboxItem(
+            await signWith(key, backup.identity, [], {
+              kind: "judgment.set",
+              target,
+              value,
+            }),
+            `tab ${index}`,
+            0,
+            {
+              self: {
+                origin: location.origin,
+                base: "/api/v1",
+                label: "This server",
+              },
+            },
+          );
+          await new LocalStore().queueGroup([{ ...item, stopped: !index }]);
+        }
+      },
+      {
+        backup: backup as any,
+        passphrase: PASSPHRASE,
+        corePath,
+        target,
+        values: [first, second],
+      },
+    );
+    await page.goto("/word/cukta");
+    const entry = block(page, target);
+    const stopped = labelText("endorsement", "stopped");
+    const waits = labelText(
+      second === "bless" ? "endorsement" : "opposition",
+      "not confirmed",
+    );
+    await expect(ownLabel(entry)).toContainText(stopped);
+    await expect(ownLabel(entry)).toContainText(waits);
+    const conflict =
+      first === second
+        ? ""
+        : " Your judgment conflicts between devices. Endorsement, Opposition";
+    const arrows = first === second ? ["true", "false"] : [null, null];
+    expect(await pressed(entry)).toEqual(arrows);
+    await page.unroute(uploads);
+    await page.clock.fastForward(16_000);
+    await expect(ownLabel(entry)).not.toContainText(waits);
+    expect(
+      (await ownLabel(entry).innerText())
+        .replace("Opposition, Endorsement", "Endorsement, Opposition")
+        .trim(),
+    ).toBe(stopped + conflict);
+    expect(await pressed(entry)).toEqual(arrows);
   });

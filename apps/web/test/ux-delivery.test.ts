@@ -194,7 +194,7 @@ test("a stopped in-flight row clears when all recipients accept", async ({
   await seed(page);
   const result = await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
-    const { isNotDelivered } = await import(String("/src/data/delivery.ts"));
+    const { DeliveryEngine } = await import(String("/src/data/delivery.ts"));
     const store = new LocalStore();
     const leaf = await store.mergeOutbox("leaf", (item: OutboxItem) => ({
       ...item,
@@ -205,7 +205,7 @@ test("a stopped in-flight row clears when all recipients accept", async ({
         ]),
       ),
     }));
-    return isNotDelivered(leaf!);
+    return new DeliveryEngine(store).summary(leaf!).listed;
   });
   expect(result).toBe(false);
   await page.reload();
@@ -1078,10 +1078,7 @@ test("rediscovery shows the author a notice for an owned key that is not selecte
         subscribe: () => () => {},
       },
       {
-        subscribe: (listener: (items: unknown[]) => void) => {
-          listener([]);
-          return () => {};
-        },
+        follow: () => () => {},
       },
     );
     await store.restoreServerOwn(retired.backup.identity, [record.envelope]);
@@ -1317,7 +1314,7 @@ for (const mixed of [false, true]) {
     await page.reload();
     const intro = page.locator("main > p.muted");
     await expect(intro).toContainText(
-      "Stopped records stay in this browser and are not sent again until you select Resume.",
+      "Stopped records stay in this browser. Automatic sends stay paused until you select Resume. A send you already requested can still start.",
     );
     await expect(intro).not.toContainText("Some delivery outcomes are unknown");
     if (mixed) {

@@ -2582,14 +2582,15 @@ test("a later clear replaces an earlier pending endorsement on the word page", a
   );
   await endorse.click();
   await acceptFirstSignature(page);
-  await expect(entry).toContainText("Your endorsement is not delivered yet");
+  const label = entry.locator(".own-judgment");
+  await expect(label).toHaveText(
+    "Delivery of your endorsement is not confirmed. See Not delivered.",
+  );
   await endorse.click();
   await expect(page.getByRole("status")).toHaveText(
     "Your judgment is cleared.",
   );
   await page.reload();
   await expect(endorse).toHaveAttribute("aria-pressed", "false");
-  await expect(entry).not.toContainText(
-    "Your endorsement is not delivered yet",
-  );
+  await expect(label).toHaveText("");
 });

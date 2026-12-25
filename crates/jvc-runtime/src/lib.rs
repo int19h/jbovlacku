@@ -45,6 +45,23 @@ pub fn definition_omit_defaults(bytes: &[u8]) -> std::result::Result<String, JsV
     ))
 }
 #[wasm_bindgen]
+pub fn virtual_definition_identifier(bytes: &[u8]) -> std::result::Result<String, JsValue> {
+    output(jvc_core::virtual_definition_id(&parse_json(bytes).map_err(fail)?).map_err(fail)?)
+}
+#[wasm_bindgen]
+pub fn definition_applicable_conversions(bytes: &[u8]) -> std::result::Result<String, JsValue> {
+    output(jvc_core::applicable_conversions(
+        &parse_json(bytes).map_err(fail)?,
+    ))
+}
+#[wasm_bindgen]
+pub fn definition_convert(bytes: &[u8], conversion: &str) -> std::result::Result<String, JsValue> {
+    output(
+        jvc_core::convert_definition(&parse_json(bytes).map_err(fail)?, conversion)
+            .map_err(fail)?,
+    )
+}
+#[wasm_bindgen]
 pub fn runtime_verify_record(bytes: &[u8]) -> std::result::Result<String, JsValue> {
     let event = verify_envelope(bytes).map_err(fail)?;
     output(

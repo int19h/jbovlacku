@@ -1,21 +1,23 @@
 /** Not delivered: unfinished records, retries, stop, export, and resume. */
-import { el, p, link, text, button, describe, download } from "../lib/dom.ts";
-import { clockTime, dayMonth, inDuration } from "../lib/format.ts";
+import { el, p, link, text, button, download } from "../lib/dom.ts";
+import { clockTime, dayMonth } from "../lib/format.ts";
+import { actsOn, redraw } from "../lib/redraw.ts";
 import type { RenderContext, Route } from "../app/router.ts";
 import type { App } from "../app/context.ts";
 import {
-  describePeer,
-  isNotDelivered,
-  isFinished,
+  announce,
+  outboxModel,
   recipientLabel,
-} from "../data/delivery.ts";
-import {
-  ownGraph,
-  dependentIds,
-  requiresLifecycleDelivery,
-} from "../data/outbox-graph.ts";
+  type OutboxControl,
+  type OutboxRow,
+} from "../data/delivery-summary.ts";
 import type { Envelope } from "../model/types.ts";
-import { labelIndex, resolvedLabel, type OutboxItem } from "../data/store.ts";
+import {
+  exportLines,
+  labelIndex,
+  resolvedLabel,
+  type OutboxItem,
+} from "../data/store.ts";
 
 export async function outboxPage(
   _route: Route,
@@ -44,30 +46,42 @@ export async function outboxPage(
   const intro = el("p", { class: "muted", style: "margin:6px 0 20px" });
   const list = el("ol", { "aria-label": "Unfinished records" });
   const empty = el("p", { class: "small" });
-  const exportLine = el("p", { class: "small", style: "margin-top:16px" });
-  main.append(intro, list, empty, exportLine);
+  const readProblem = el("div", { class: "notice", hidden: true });
   let currentItems: OutboxItem[] = [];
-  let currentActive: OutboxItem[] = [];
+  // Null after a failed read. Undefined before the first read ended.
+  let own: Envelope[] | null | undefined;
+  let unreadable = false;
+  const model = (items = currentItems) =>
+    outboxModel(
+      items.map((item) => app.delivery.summary(item)),
+      own ?? null,
+    );
+  /** The rows for a file. Another window can have signed since the last read. */
+  const stored = () => app.delivery.items().catch(() => currentItems);
   const exportActive = button(
     "Save them as a file",
     async () =>
       download(
         `jbovlacku-undelivered-${Date.now()}.jsonl`,
-        await app.delivery.exportLines(currentActive),
+        exportLines(model(await stored()).file.items),
         "application/x-ndjson",
       ),
     { class: "btn btn-quiet" },
   );
-  exportLine.append(
-    text("Clearing browser data would lose these. "),
+  const before = el("span");
+  const after = el("span");
+  const exportLine = el(
+    "p",
+    { class: "small", style: "margin-top:16px", hidden: true },
+    before,
     exportActive,
-    text(
-      " to send from another device. A closed browser does not deliver in the background.",
-    ),
+    after,
   );
+  main.append(readProblem, intro, list, empty, exportLine);
   const retained = el("details", {
     class: "disclosure",
     style: "margin-top:24px",
+    hidden: true,
   });
   const retainedSummary = el("summary");
   const retainedBody = el("div", { class: "body" });
@@ -76,7 +90,7 @@ export async function outboxPage(
     async () =>
       download(
         `jbovlacku-records-${Date.now()}.jsonl`,
-        await app.delivery.exportLines(currentItems),
+        exportLines(await stored()),
         "application/x-ndjson",
       ),
     { class: "btn btn-quiet" },
@@ -87,166 +101,145 @@ export async function outboxPage(
     el("div", { class: "actions", style: "margin-top:8px" }, exportAll),
   );
   main.append(retained);
-  let generation = 0;
-  const render = async (items: OutboxItem[]) => {
-    const current = ++generation;
-    const own = await app.store.list<Envelope>("ownhistory").catch(() => null);
-    if (!context.live() || current !== generation) return;
-    currentItems = items;
+  /**
+   * Does what a control says to the newest state of its record. A button stays
+   * while the list changes, so it holds only the ID of the record.
+   */
+  const act = async (name: OutboxControl, id: string) => {
+    const row = model().rows.find(({ record }) => record.row.id === id);
+    if (!row?.controls.includes(name)) return;
+    const { delivery } = app;
+    switch (name) {
+      case "try":
+        if (row.busy) return;
+        return app.announce(announce.tryNow(await delivery.tryNow(id)));
+      case "stop":
+        return app.announce(announce.stop(await delivery.stop(id)));
+      case "resume":
+        return app.announce(announce.resume(await delivery.resume(id)));
+      case "export":
+        return download(
+          `jbovlacku-record-${id.slice(5, 17)}.jsonl`,
+          row.record.row.transport + "\n",
+          "application/x-ndjson",
+        );
+      case "discard": {
+        if (
+          !confirm(
+            "Discard this local signed record and its receipts? This cannot be undone. This does not retract a copy that a server already holds.",
+          )
+        )
+          return;
+        const result = await delivery.discard(id);
+        if (!result.error) app.own.invalidate();
+        app.announce(announce.discard(result));
+      }
+    }
+  };
+  const render = () => {
+    if (!context.live() || own === undefined) return;
+    const items = currentItems;
+    const failed = unreadable;
+    const { rows, reasons, file, delivered } = model();
     const focused = document.activeElement as HTMLElement | null;
-    const focusedRow = focused?.closest<HTMLElement>("[data-outbox-record]");
-    const focusId = focusedRow?.dataset.outboxRecord;
-    const focusAction = focused?.dataset.outboxAction;
-    const active = items.filter((item) => isNotDelivered(item));
-    currentActive = active;
-    const waiting = active.filter((item) => !item.stopped);
-    const stopped = active.filter((item) => item.stopped);
-    const kinds = new Set(
-      waiting.flatMap((item) =>
-        Object.values(item.peers).map((peer) =>
-          peer.failure === "unresolved" ? "unresolved" : peer.state,
-        ),
-      ),
-    );
-    const reasons: string[] = [];
-    if (kinds.has("unresolved"))
-      reasons.push(
-        "Some records have no saved recipient address. This browser cannot send them. Export them to use another client.",
+    const focusId = focused?.closest<HTMLElement>("[data-outbox-record]")
+      ?.dataset.outboxRecord;
+    const nodes = rows.map((entry) => row(entry, act));
+    // A change above or below a pressed control can move it too. So the rest
+    // of the page follows the list.
+    redraw(list, nodes, () => {
+      rows.forEach(({ busy }, index) =>
+        list.children[index]
+          .querySelector('[data-outbox-action="try"]')
+          ?.setAttribute("aria-disabled", String(busy)),
       );
-    if (kinds.has("refused"))
-      reasons.push(
-        "A server refused some records. Refused recipients wait until you try again.",
-      );
-    if (kinds.has("missing-body"))
-      reasons.push(
-        "A server stored a signed header without its required body.",
-      );
-    if (kinds.has("unknown"))
-      reasons.push(
-        waiting.some((item) => Object.values(item.peers).some((peer) => peer.state === "unknown" && peer.failure === "offline"))
-          ? "Some delivery outcomes are unknown. No connection to the server was reported for some records. The client asks for receipts before it sends the same bytes again."
-          : "Some delivery outcomes are unknown. The client asks for receipts before it sends the same bytes again.",
-      );
-    if (kinds.has("queued"))
-      reasons.push(
-        navigator.onLine
-          ? "Some records wait for another attempt."
-          : "Some records wait for a connection.",
-      );
-    if (waiting.length)
-      reasons.push(
-        "Waiting records stay in this browser. Eligible retries continue while the app is open. A closed browser does not deliver in the background.",
-      );
-    if (stopped.length)
-      reasons.push(
-        "Stopped records stay in this browser and are not sent again until you select Resume.",
-      );
-    intro.hidden = active.length === 0;
-    intro.textContent = reasons.join(" ");
-    list.replaceChildren();
-    const dependencies = new Map<string, Set<string> | null>();
-    for (const identity of new Set(active.map((item) => item.identity))) {
-      try {
-        dependencies.set(
-          identity,
-          own === null ? null : dependentIds(ownGraph(items, own, identity)),
-        );
-      } catch {
-        dependencies.set(identity, null);
-      }
-    }
-    const labels = labelIndex(items);
-    for (const item of active) {
-      const dependents = dependencies.get(item.identity);
-      let discardState: "lifecycle" | "leaf" | "dependent" | "unavailable" =
-        "unavailable";
-      try {
-        discardState = requiresLifecycleDelivery(item)
-          ? "lifecycle"
-          : dependents
-            ? dependents.has(item.id)
-              ? "dependent"
-              : "leaf"
-            : "unavailable";
-      } catch {
-        /* Keep unreadable local records available for export. */
-      }
-      list.append(row(app, item, discardState, labels));
-    }
-    empty.textContent = active.length ? "" : "No unfinished records.";
-    exportLine.hidden = active.length === 0;
-    const delivered = items.filter(isFinished);
-    retainedSummary.textContent = `Retained records (${delivered.length} delivered)`;
-    retained.hidden = delivered.length === 0;
-    const nodes: Node[] = [];
-    if (delivered.length) {
-      const ol = el("ol", { class: "small" });
-      for (const item of delivered.slice(-50).reverse()) {
-        const li = el("li", { class: "row", "data-outbox-record": item.id });
-        li.append(
-          el(
-            "span",
-            { class: "t" },
-            el(
-              "span",
-              {},
-              el("strong", { text: resolvedLabel(item, labels).subject }),
-              text(` ${resolvedLabel(item, labels).action}`, "meta"),
-            ),
-            el("small", {
-              text: Object.entries(item.peers)
-                .map(
-                  ([peerId, peer]) =>
-                    `${recipientLabel(item, peerId)}: delivered${peer.receipt ? `, interpretation ${peer.receipt.interpretation}` : ""}`,
-                )
-                .join(" · "),
-            }),
-          ),
-          link("open", item.label.href, {
-            class: "small",
-            "data-outbox-action": "open",
-          }),
-        );
-        ol.append(li);
-      }
-      nodes.push(ol);
-    }
-    if (!items.length)
-      nodes.push(p("No signed records in this browser.", "small"));
-    retainedBody.replaceChildren(...nodes);
-    // Keep the disclosure and restore a replaced control without moving focus
-    // away from any control that survived this update.
-    if (focused && !focused.isConnected && focusId) {
+      readProblem.hidden = !failed;
+      intro.hidden = exportLine.hidden = rows.length === 0;
+      intro.textContent = reasons;
+      empty.textContent = rows.length || failed ? "" : "No unfinished records.";
+      before.textContent = file.before;
+      after.textContent = file.after;
+      retainedSummary.textContent = `Retained records (${delivered.length} delivered)`;
+      retained.hidden = delivered.length === 0;
+      redraw(retainedBody, retainedRecords(items, delivered));
+      // The focused control can leave with its row or its state. A press that
+      // held back this draw can have moved the focus since then.
+      if (
+        !focusId ||
+        focused!.isConnected ||
+        document.activeElement !== document.body
+      )
+        return;
       const replacement = [
         ...main.querySelectorAll<HTMLElement>("[data-outbox-record]"),
       ].find((node) => node.dataset.outboxRecord === focusId);
-      const control = [
-        ...(replacement?.querySelectorAll<HTMLElement>(
-          "[data-outbox-action]",
-        ) ?? []),
-      ].find((node) => node.dataset.outboxAction === focusAction);
-      const nextFocus =
-        control ?? replacement?.querySelector<HTMLElement>("button, a");
-      (nextFocus && (!retained.contains(nextFocus) || retained.open)
-        ? nextFocus
+      const next = replacement?.querySelector<HTMLElement>("button, a");
+      (next && (!retained.contains(next) || retained.open)
+        ? next
         : heading
       ).focus();
-    }
+    });
   };
-  const unsubscribe = app.delivery.subscribe(render);
+  readProblem.append(
+    p("This browser could not read the saved records."),
+    button("Retry reading", () => app.delivery.invalidate(), { class: "btn" }),
+  );
+  const unsubscribe = app.delivery.watch(async (items, failed, kind) => {
+    currentItems = items;
+    unreadable = failed;
+    // Discard needs the graph of the own history. It is as old as the list.
+    if (kind === "all" || (kind === "unreadable" && own === undefined))
+      own = await app.store.list<Envelope>("ownhistory").catch(() => null);
+    render();
+  });
   context.signal.addEventListener("abort", () => unsubscribe());
 }
+/** The last delivered records, and a line for a browser without records. */
+function retainedRecords(items: OutboxItem[], delivered: OutboxItem[]) {
+  if (!items.length) return [p("No signed records in this browser.", "small")];
+  if (!delivered.length) return [];
+  const labels = labelIndex(items);
+  const ol = el("ol", { class: "small" });
+  for (const item of delivered.slice(-50).reverse()) {
+    const { subject, action } = resolvedLabel(item, labels);
+    const li = el("li", { class: "row", "data-outbox-record": item.id });
+    li.append(
+      el(
+        "span",
+        { class: "t" },
+        el(
+          "span",
+          {},
+          el("strong", { text: subject }),
+          text(` ${action}`, "meta"),
+        ),
+        el("small", {
+          text: Object.entries(item.peers)
+            .map(
+              ([peerId, peer]) =>
+                `${recipientLabel(item, peerId)}: delivered${peer.receipt ? `, interpretation ${peer.receipt.interpretation}` : ""}`,
+            )
+            .join(" · "),
+        }),
+      ),
+      link("open", item.label.href, { class: "small" }),
+    );
+    ol.append(actsOn(li, item.id));
+  }
+  return [ol];
+}
+const CONTROLS: Record<OutboxControl, string> = {
+  try: "Try now",
+  stop: "Stop retrying",
+  resume: "Resume",
+  export: "Save as file",
+  discard: "Discard",
+};
 function row(
-  app: App,
-  item: OutboxItem,
-  discardState:
-    | "lifecycle"
-    | "leaf"
-    | "dependent"
-    | "unavailable" = "unavailable",
-  labels: Map<string, string> = new Map(),
-): HTMLElement {
-  const label = resolvedLabel(item, labels);
+  { record, label, lines, controls }: OutboxRow,
+  act: (name: OutboxControl, id: string) => unknown,
+) {
+  const item = record.row;
   const li = el("li", { class: "row", "data-outbox-record": item.id });
   const info = el("span", { class: "t" });
   const signed = item.signedAt ? new Date(item.signedAt) : null;
@@ -266,149 +259,17 @@ function row(
       ),
       text(` ${label.action}${when ? ` · ${when}` : ""}`, "meta"),
     ),
+    ...lines.map((line) => el("small", { text: line })),
   );
-  for (const [peerId, peer] of Object.entries(item.peers)) {
-    if (peer.state === "accepted" && Object.keys(item.peers).length === 1)
-      continue;
-    const parts: string[] = [];
-    if (Object.keys(item.peers).length > 1)
-      parts.push(`${recipientLabel(item, peerId)}:`);
-    if (peer.lastAttempt)
-      parts.push(`Last try ${clockTime(new Date(peer.lastAttempt))}.`);
-    parts.push(
-      // A timeout keeps its own text. The browser's offline report does
-      // not show that a request that timed out was never sent.
-      !navigator.onLine &&
-        peer.failure !== "unresolved" &&
-        peer.failure !== "timeout" &&
-        peer.state !== "accepted" &&
-        peer.state !== "refused"
-        ? "Waiting for a connection."
-        : describePeer(peer),
-    );
-    if (
-      !item.stopped &&
-      navigator.onLine &&
-      peer.nextAttempt &&
-      peer.state !== "accepted" &&
-      peer.state !== "refused"
-    )
-      parts.push(`Next try ${inDuration(peer.nextAttempt - Date.now())}.`);
-    if (peer.failure === "unresolved")
-      // A migrated record saved no address. Preferences never supply one.
-      parts.push(
-        "This browser cannot send it. Export is the only path: save the record as a file and submit it with another client, then stop retrying here.",
-      );
-    info.append(el("small", { text: parts.join(" ") }));
-  }
-  if (item.stopped) info.append(el("small", { text: "Stopped" }));
-  li.append(info);
-  if (item.stopped) {
-    li.append(
-      button(
-        "Resume",
-        async () => {
-          try {
-            await app.delivery.resume(item.id);
-            app.announce(
-              "Delivery resumed with the same signed bytes and recipients.",
-            );
-          } catch (error) {
-            app.announce(describe(error));
-          }
-        },
-        {
-          class: "btn",
-          "data-outbox-action": "resume",
-        },
-      ),
-      button(
-        "Save as file",
-        () =>
-          download(
-            `jbovlacku-record-${item.id.slice(5, 17)}.jsonl`,
-            item.transport + "\n",
-            "application/x-ndjson",
-          ),
-        {
-          class: "btn btn-quiet",
-          "data-outbox-action": "export",
-        },
-      ),
-    );
-    if (discardState === "leaf")
-      li.append(
-        button(
-          "Discard",
-          async () => {
-            if (
-              !confirm(
-                "Discard this local signed record and its receipts? This cannot be undone. This does not retract a copy that a server already holds.",
-              )
-            )
-              return;
-            try {
-              await app.delivery.discard(item.id);
-              app.own.invalidate();
-              app.announce(
-                "Discarded the local signed record and its receipts. Server copies stay public.",
-              );
-            } catch (error) {
-              app.announce(describe(error));
-            }
-          },
-          { class: "btn btn-quiet", "data-outbox-action": "discard" },
-        ),
-      );
-    else
-      info.append(
-        el("small", {
-          text:
-            discardState === "lifecycle"
-              ? "This lifecycle record must be delivered. Resume it or save it as a file."
-              : discardState === "dependent"
-                ? "Later records depend on this record. Resume it or save it as a file."
-                : "Local history is unavailable. Resume this record or save it as a file.",
-        }),
-      );
-    return li;
-  }
-  const tryNow = button(
-    "Try now",
-    async () => {
-      if (tryNow.getAttribute("aria-disabled") === "true") return;
-      tryNow.setAttribute("aria-disabled", "true");
-      try {
-        const result = await app.delivery.tryNow(item.id);
-        const states = result
-          ? Object.values(result.peers).map((peer) => peer.state)
-          : [];
-        app.announce(
-          states.every((state) => state === "accepted")
-            ? "Delivered."
-            : "Still not delivered. The row shows the latest outcome.",
-        );
-      } catch (error) {
-        app.announce(describe(error));
-      } finally {
-        tryNow.removeAttribute("aria-disabled");
-      }
-    },
-    { class: "btn", "data-outbox-action": "try" },
+  li.append(
+    info,
+    ...controls.map((name) =>
+      button(CONTROLS[name], () => act(name, item.id), {
+        class: `btn${name === "try" || name === "resume" ? "" : " btn-quiet"}`,
+        "data-outbox-action": name,
+      }),
+    ),
   );
-  const stop = button(
-    "Stop retrying",
-    async () => {
-      await app.delivery.stop(item.id);
-      app.announce(
-        "Stopped. The signed record and its receipts stay in this browser. Stop affects only this record. Records that depend on it keep their own state; use the controls on their rows. This does not retract a public record or cancel a request already in flight.",
-      );
-    },
-    {
-      class: "btn btn-quiet",
-      "data-outbox-action": "stop",
-    },
-  );
-  li.append(tryNow, stop);
-  return li;
+  // Every control of the row acts on this record and on nothing else.
+  return actsOn(li, item.id);
 }

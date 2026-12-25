@@ -383,7 +383,7 @@ test("conflicted judgments expose both branches and Clear even when scores are u
           }),
         }),
       },
-      delivery: { items: async () => [] },
+      delivery: { unfinished: () => [], follow: () => () => {} },
       signer: {
         publish: async (records: any[]) => {
           const history = {
@@ -407,7 +407,11 @@ test("conflicted judgments expose both branches and Clear even when scores are u
           };
           records[0].checkHistory(history);
           (window as any).resolved = records[0].action.value;
-          return [{ peers: { mirror: { state: "refused" } } }];
+          return {
+            members: [
+              { id: "signed", record: { delivered: false }, saving: false },
+            ],
+          };
         },
       },
       announce: (message: string) => {
