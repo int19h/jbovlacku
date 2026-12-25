@@ -430,12 +430,14 @@ test("the outbox shows a proved receipt mismatch after pending verification", as
 /**
  * Aborts the next `count` outbox writes in this page whose peer state is
  * `state` and that carry no send mark. `releaseOutboxAborts` ends it early.
+ * `outboxAborts` gives the number of aborted writes.
  */
 async function abortOutboxWrites(page: Page, state: string, count = 1) {
   await page.evaluate(
     ({ state, count }) => {
       let left = count;
       Object.assign(window, {
+        outboxAborts: 0,
         releaseOutboxAborts: () => {
           left = 0;
         },
@@ -455,6 +457,7 @@ async function abortOutboxWrites(page: Page, state: string, count = 1) {
           )
         ) {
           left--;
+          (window as unknown as { outboxAborts: number }).outboxAborts++;
           this.transaction.abort();
         }
         return request;
@@ -463,6 +466,10 @@ async function abortOutboxWrites(page: Page, state: string, count = 1) {
     { state, count },
   );
 }
+const outboxAborts = (page: Page) =>
+  page.evaluate(
+    () => (window as unknown as { outboxAborts: number }).outboxAborts,
+  );
 const releaseOutboxAborts = (page: Page) =>
   page.evaluate(() =>
     (
@@ -1589,6 +1596,138 @@ async function refusedRecords(page: Page, count: number) {
     };
   });
 }
+/**
+ * Opens the page of the compromise notice and approves a cutoff. The key is
+ * the selected one, or one that a handover retired. Returns the last step.
+ */
+async function approvedNotice(page: Page, key: "selected" | "retired") {
+  const { identity } = await createIdentity(page);
+  await openWord(page, "cukta");
+  await page
+    .locator("article.definition")
+    .first()
+    .getByRole("button", { name: "Endorse" })
+    .click();
+  await acceptFirstSignature(page);
+  const status = page.locator("#app > [role=status]");
+  await expect(status).toHaveText("Your endorsement is published.");
+  await page.getByRole("link", { name: /key (unlocked|locked)/ }).click();
+  if (key === "retired") {
+    await page.getByRole("link", { name: "Start" }).click();
+    await createSuccessor(page);
+    for (const box of await page.getByRole("checkbox").all()) await box.check();
+    await page.getByRole("button", { name: "Sign the handover" }).click();
+    await expect(
+      page.getByRole("region", { name: "Handover status" }),
+    ).toContainText("Handover complete.");
+    await expect
+      .poll(async () =>
+        (await readOutbox(page)).every(
+          ({ peers }) => peers.self.state === "accepted",
+        ),
+      )
+      .toBe(true);
+  }
+  await page.getByRole("link", { name: "Report", exact: true }).click();
+  if (key === "retired")
+    await page.getByLabel("Which key").selectOption(identity);
+  await page
+    .getByRole("list", { name: "Own records in causal order" })
+    .getByRole("checkbox")
+    .first()
+    .check();
+  await page
+    .getByRole("checkbox", { name: /cannot prove which holder/ })
+    .check();
+  return async () => {
+    await page.getByRole("button", { name: "Sign the notice" }).click();
+    if (key === "retired") {
+      const dialog = page.getByRole("dialog", {
+        name: /Unlock the retired key/,
+      });
+      await dialog.getByLabel("Passphrase of the retired key").fill(PASSPHRASE);
+      await dialog.getByRole("button", { name: "Unlock" }).click();
+    }
+    await expect(status).toContainText(
+      "The compromise notice is saved and uploading.",
+    );
+  };
+}
+for (const [key, failure] of [
+  ["selected", "503"],
+  ["selected", "403"],
+  ["selected", "lost reply"],
+  ["selected", "failed save"],
+  ["retired", "503"],
+  ["retired", "403"],
+] as const)
+  test(`a compromise notice of a ${key} key gets one first attempt with a ${failure}`, async ({
+    page,
+  }) => {
+    const sign = await approvedNotice(page, key);
+    await page.route("**/api/v1/events", async (route) => {
+      if (failure === "lost reply") {
+        expect((await route.fetch()).status()).toBe(201);
+        return route.abort("connectionreset");
+      }
+      return route.fulfill({
+        status: failure === "403" ? 403 : 503,
+        headers: failure === "403" ? {} : { "retry-after": "120" },
+        json: { message: "Not now." },
+      });
+    });
+    if (failure === "failed save") {
+      // Without a timer, only another turn can try the save again.
+      await freeze(page);
+      await abortOutboxWrites(page, "unknown", 100);
+    }
+    const { posts, lookups } = deliveryRequests(page);
+    await sign();
+    const notice = async () =>
+      (await readOutbox(page)).find(
+        ({ label }) => label.action === "compromise notice",
+      )!;
+    if (failure === "failed save")
+      await expect.poll(() => outboxAborts(page)).toBeGreaterThan(0);
+    else
+      await expect
+        .poll(async () => (await notice()).peers.self.attempts)
+        .toBeGreaterThan(0);
+    await page.waitForTimeout(2_000);
+    const { transport, peers } = await notice();
+    expect({ posts, lookups }).toEqual({ posts: [transport], lookups: [] });
+    if (failure === "failed save")
+      return expect(await outboxAborts(page)).toBe(1);
+    expect(peers.self).toMatchObject({
+      attempts: 1,
+      state: failure === "403" ? "refused" : "unknown",
+    });
+    if (failure === "503")
+      expect(peers.self.nextAttempt! - Date.now()).toBeGreaterThan(100_000);
+  });
+
+test("a compromise notice is sent at once in a browser that reports no connection", async ({
+  page,
+}) => {
+  const sign = await approvedNotice(page, "selected");
+  const { posts, lookups } = deliveryRequests(page);
+  // The report of a browser can be wrong. The attempt then asks for a receipt
+  // first, so that a failed request shows that nothing was sent.
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "onLine", { get: () => false }),
+  );
+  await sign();
+  await expect
+    .poll(async () =>
+      (await readOutbox(page)).every(
+        ({ peers }) => peers.self.state === "accepted",
+      ),
+    )
+    .toBe(true);
+  expect(posts).toHaveLength(1);
+  expect(lookups).toHaveLength(1);
+});
+
 /** The number of attempts of each record that ended with an outcome. */
 const attempts = async (page: Page) =>
   (await readOutbox(page)).map((row) => row.peers.self.attempts);

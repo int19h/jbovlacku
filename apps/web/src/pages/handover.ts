@@ -699,7 +699,7 @@ export async function handoverPage(
           0,
           recipients,
         );
-        await saveAndDeliverHandover(
+        await saveAndDeliver(
           app,
           [transfer.id, accept.id],
           () =>
@@ -857,7 +857,7 @@ export async function handoverPage(
           { kind: "identity.accept", transfer: transfer.envelope.id },
         );
         const group = crypto.randomUUID();
-        await saveAndDeliverHandover(
+        await saveAndDeliver(
           app,
           [transfer.envelope.id, accept.envelope.id],
           () =>
@@ -917,18 +917,21 @@ export async function handoverPage(
   renderRecovery();
   renderApprove();
 }
-/** Saves the handover and gives each member its first explicit delivery turn. */
-async function saveAndDeliverHandover(
+/**
+ * Saves lifecycle records and gives each one its first explicit delivery turn.
+ * The turn exists before the records do, so no automatic turn comes first.
+ */
+export async function saveAndDeliver(
   app: App,
   ids: string[],
   save: () => Promise<OutboxItem[]>,
-  adopt: () => void,
+  adopt?: () => void,
 ) {
   const action = app.delivery.holdAutomatic(ids);
   try {
     const rows = await save();
     action.saved(rows);
-    adopt();
+    adopt?.();
     app.own.invalidate();
     void app.delivery.deliverGroup(ids, action).finally(action.release);
   } catch (error) {

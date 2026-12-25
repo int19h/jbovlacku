@@ -789,12 +789,15 @@ export async function queueRecoveryAcceptance(
   });
   return [transferItem, accept];
 }
-/** Persists a compromise notice and marks the key, before any send. */
+/**
+ * Persists a compromise notice and marks the key, before any send. Returns the
+ * saved row.
+ */
 export async function queueCompromise(
   store: LocalStore,
   item: OutboxItem,
   expectedHeads: string[],
-): Promise<void> {
+): Promise<OutboxItem[]> {
   const envelope = (JSON.parse(item.transport) as Transport).envelope;
   if (envelope.header.action.kind !== "identity.compromise")
     throw new Error("The record is not a compromise notice.");
@@ -849,6 +852,7 @@ export async function queueCompromise(
       );
     tx.onerror = () => {};
   });
+  return [item];
 }
 /** A lifecycle write that found a different stored state than its preview. */
 export class LifecycleConflictError extends Error {}
