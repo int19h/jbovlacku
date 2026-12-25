@@ -700,13 +700,18 @@ for (const outcome of ["leave", "deadline"] as const) {
       const fetch = window.fetch.bind(window);
       window.fetch = (input, options) => {
         if (String(input).includes("/api/v1/events/")) {
-          options?.signal?.addEventListener(
-            "abort",
-            () => {
-              (window as unknown as { variantAborts: number }).variantAborts++;
-            },
-            { once: true },
-          );
+          if (options?.signal?.aborted)
+            (window as unknown as { variantAborts: number }).variantAborts++;
+          else
+            options?.signal?.addEventListener(
+              "abort",
+              () => {
+                (
+                  window as unknown as { variantAborts: number }
+                ).variantAborts++;
+              },
+              { once: true },
+            );
         }
         return fetch(input, options);
       };
