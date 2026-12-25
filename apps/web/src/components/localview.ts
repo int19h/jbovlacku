@@ -232,35 +232,24 @@ export function statusText(
       return "Download complete.";
     }
     case "evaluating":
-      return `Calculating the ${status.mode} view from ${plural(status.events, "verified record")}…`;
+      return `Calculating the site view from ${plural(status.events, "verified record")}…`;
     case "ready":
-      return `${status.mode === "personal" ? "Personal" : "Site"} view calculated in this browser from ${plural(status.events, "verified record")}${includeSnapshot ? ` of snapshot ${status.snapshot.slice(7, 19)}…` : "."}${status.available ? "" : ` The evaluation reports: ${status.reasons.join("; ")}.`}`;
+      return `Site view calculated in this browser from ${plural(status.events, "verified record")}${includeSnapshot ? ` of snapshot ${status.snapshot.slice(7, 19)}…` : "."}${status.available ? "" : ` The evaluation reports: ${status.reasons.join("; ")}.`}`;
     case "failed":
       return status.message;
   }
 }
 /**
- * A live status region for the local calculation with Cancel, Try again, and
- * the explicit switch to the site view.
+ * A live status region for the site-view record comparison, with Cancel and
+ * Recompute from records.
  */
 export function calculationPanel(
   app: App,
   options: {
+    mode: "site";
     label: string;
     includeSnapshot?: boolean;
-    onRefresh?: () => void;
-    /**
-     * The snapshot and view of the content beside this panel, when the page
-     * has one. A ready calculation for another snapshot or view is reported
-     * as unavailable for this content, never as the content's calculation.
-     */
-    expected?: { snapshot: string; view: string };
-    /** The text for a page where no calculation has started yet. */
-    idleText?: string;
-  } & (
-    | { mode: "personal"; context: RenderContext }
-    | { mode: "site"; context?: RenderContext }
-  ),
+  },
 ): HTMLElement {
   // Amber marks only a failure or scores that are unavailable. Progress and
   // a finished calculation use the quiet surface. Both have the same box, so
@@ -285,66 +274,20 @@ export function calculationPanel(
   const retry = button(
     "Recompute from records",
     () => {
-      void app.personal
-        .ensure({ mode: options.mode, refresh: true })
-        .then((status) => {
-          // A failed refresh keeps its message. Only a ready calculation re-renders the page.
-          if (
-            status.state === "ready" &&
-            region.isConnected &&
-            (!options.context || options.context.live())
-          )
-            options.onRefresh?.();
-        });
+      void app.personal.ensure({ mode: "site", refresh: true });
     },
     { class: "btn btn-quiet" },
   );
-  const useSite = button(
-    "Use the site view",
-    async () => {
-      try {
-        await app.session.setPreferences({ viewMode: "site" });
-      } catch {
-        return;
-      }
-      if (!region.isConnected || (options.context && !options.context.live()))
-        return;
-      navigate(location.pathname + location.search, { replace: true });
-    },
-    { class: "btn" },
-  );
   actions.append(cancel, retry);
-  if (options.mode === "personal") actions.append(useSite);
   region.append(line, actions);
   const update = (status: PersonalStatus) => {
-    // One state for the whole page: a calculation that is ready for another
-    // snapshot or view does not score this content, so the panel says so
-    // instead of presenting that calculation as this page's.
-    const expected = options.expected;
-    const differs =
-      status.state === "ready" && expected
-        ? status.snapshot !== expected.snapshot && status.view !== expected.view
-          ? "snapshot and view"
-          : status.snapshot !== expected.snapshot
-            ? "snapshot"
-            : status.view !== expected.view
-              ? "view"
-              : null
-        : null;
-    // A previous calculation is named by the mode that produced it.
-    line.textContent =
-      status.state === "ready" && differs
-        ? `${status.mode === "personal" ? "Personal" : "Site"} view calculated in this browser from ${plural(status.events, "verified record")} for another ${differs}. Personal scores are unavailable for this ${differs}.`
-        : status.state === "idle" && options.idleText
-          ? options.idleText
-          : statusText(status, options.includeSnapshot);
+    line.textContent = statusText(status, options.includeSnapshot);
     const busy =
       status.state === "downloading" || status.state === "evaluating";
     cancel.hidden = !busy;
     retry.disabled = busy;
     const warning =
       status.state === "failed" ||
-      Boolean(differs) ||
       (status.state === "ready" && !status.available);
     region.classList.toggle("notice", warning);
     region.classList.toggle("sunk", !warning);

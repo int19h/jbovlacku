@@ -47,9 +47,9 @@ export interface JudgmentOptions {
   score: ScoreRecord | null | undefined;
   /** Unavailable means the server could not compute the score. */
   unavailable: boolean;
-  /** True when the score comes from the local personal calculation. */
+  /** True when the score comes from the local personal ranking. */
   personal?: boolean;
-  /** Why no score is shown in the personal view, when the local calculation has none. */
+  /** Why no score is shown in the personal view, when the local ranking has none. */
   reason?: string;
   /** Deprecated or other status, when known. */
   status?: string;
@@ -380,7 +380,7 @@ export function scoreSlot(
 }
 /** The explanation of an unavailable personal score, for one reason. */
 export function personalReasonText(reason: string | undefined): string {
-  return `Your personal view applies private choices from this browser. ${reason ?? "The local calculation has no score for this item."} No numeric score is assumed. The site view scores are available after switching the view on the Trust page.`;
+  return `Your personal view applies private choices from this browser. ${reason ?? "The local ranking has no score for this item."} No numeric score is assumed. The site view scores are available after switching the view on the Trust page.`;
 }
 /** The reviewer disclosure. It states the aggregate evidence of the calculation. */
 export function scoreDetails(
@@ -492,14 +492,15 @@ export function scoreDetails(
       body.append(slot);
       void (async () => {
         try {
-          const detailed = score.reviewers
-            ? score
-            : (
-                await getWord(target.word!, {
-                  reviewers: true,
-                  snapshot: options.calculation?.inventory,
-                })
-              ).scores.find((s) => s.target === target.id);
+          const detailed =
+            options.personal || score.reviewers
+              ? score
+              : (
+                  await getWord(target.word!, {
+                    reviewers: true,
+                    snapshot: options.calculation?.inventory,
+                  })
+                ).scores.find((s) => s.target === target.id);
           // The personal trust graph names people from private choices. A
           // request for their names would reveal those choices.
           const names = options.personal
@@ -537,6 +538,12 @@ export function scoreDetails(
           const tbody = el("tbody");
           // The reader's own key is named "you", not by its fingerprint.
           const self = app.session.identity;
+          const continuity = options.personal
+            ? (app.ranker?.continuity ?? null)
+            : null;
+          const actor = (key: string) => continuity?.actors[key] ?? key;
+          const isReader = (identity: string) =>
+            Boolean(self && actor(identity) === actor(self));
           const person = (identity: string, start = false) =>
             identityLink(
               identity,
@@ -545,8 +552,10 @@ export function scoreDetails(
           let savedShown = false;
           const truster = (identity: string) => {
             if (!names) return person(identity);
+            if (isReader(identity))
+              return savedIdentityLink(identity, identity, null);
             const saved = names.get(identity);
-            if (saved && identity !== self) savedShown = true;
+            if (saved) savedShown = true;
             return savedIdentityLink(identity, self ?? null, saved);
           };
           for (const reviewer of reviewers) {
@@ -643,7 +652,15 @@ export function scoreDetails(
               ),
             );
           const you = app.session.identity;
-          if (you && !reviewers.some((r) => r.identity === you))
+          const readerListed = Boolean(
+            you &&
+            reviewers.some((r) =>
+              options.personal
+                ? actor(r.identity) === actor(you)
+                : r.identity === you,
+            ),
+          );
+          if (you && !readerListed)
             slot.append(p("You: not in this view yet.", "meta"));
           slot.append(
             p(
@@ -663,7 +680,7 @@ export function scoreDetails(
         "p",
         { class: "meta" },
         options.personal
-          ? "The score adds the weight of each reviewer in your personal view, calculated in this browser from the downloaded records. "
+          ? "The score adds the weight of each reviewer in your personal view. This browser calculated it from this server's public ranking inputs and your private choices. "
           : "The score adds the weight of each reviewer in the site view. ",
         el("a", { href: "/trust", text: "Trust page" }),
         ".",
