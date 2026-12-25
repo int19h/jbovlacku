@@ -38,8 +38,12 @@ import {
 import { getWord, loadRecord } from "../data/api.ts";
 import type { PackageEntryV2, RafsiBody } from "../model/types.ts";
 import { identityLink } from "../components/attribution.ts";
-import { viewScores, wantsRankingInputs } from "../components/localview.ts";
-import { judgmentControl, scoreDetails } from "../components/judgment.ts";
+import {
+  PERSONAL_NOT_READY_REASON,
+  viewScores,
+  wantsRankingInputs,
+} from "../components/localview.ts";
+import { scoreSlot } from "../components/judgment.ts";
 import { renderRichText } from "../model/richtext.ts";
 import { editorLoadError } from "../components/editor-load-error.ts";
 import {
@@ -237,15 +241,14 @@ async function pairCard(
     ),
   );
   try {
+    const personal = wantsRankingInputs(app);
     const word = await getWord(id, {
       signal: context.signal,
-      inputs: wantsRankingInputs(app),
+      inputs: personal,
     });
     if (!context.live()) return card;
     const assignment = word.assignments.find((a) => a.id === pair);
-    const view = await viewScores(app, id, word);
-    if (!context.live()) return card;
-    const score = view.scores.find((s) => s.target === pair) ?? null;
+    const eligible = Boolean(assignment && assignment.status === "eligible");
     const byline = el("div", { class: "byline" });
     byline.append(
       text(
@@ -262,24 +265,66 @@ async function pairCard(
       describe: (value: string) =>
         `${value === "bless" ? "Endorsing" : value === "curse" ? "Opposing" : "Clearing your judgment on"} rafsi ${rafsi} for ${w.spelling}`,
     };
-    const options = {
-      score,
-      unavailable:
-        !assignment ||
-        assignment.status !== "eligible" ||
-        view.unavailable_scores.includes(pair) ||
-        !score,
-      personal: view.personal,
-      reason: view.reason ?? undefined,
-      calculation: view.calculation,
-      large: true,
-      // The card joins the document after the claim records load.
-      signal: context.signal,
-    };
-    byline.append(
-      judgmentControl(app, target, options),
-      scoreDetails(app, target, options),
-    );
+    if (personal) {
+      const live = { reason: PERSONAL_NOT_READY_REASON as string | undefined };
+      const slot = scoreSlot(
+        app,
+        target,
+        {
+          score: null,
+          unavailable: true,
+          personal: true,
+          get reason() {
+            return live.reason;
+          },
+          calculation: null,
+          large: true,
+          // The card joins the document after the claim records load.
+          signal: context.signal,
+        },
+        byline,
+        true,
+      );
+      void viewScores(app, id, word, { signal: context.signal }).then(
+        (view) => {
+          if (!context.live()) return;
+          const score = view.scores.find((s) => s.target === pair) ?? null;
+          live.reason = view.reason ?? undefined;
+          slot.update({
+            score,
+            unavailable:
+              !eligible ||
+              view.calculation === null ||
+              view.unavailable_scores.includes(pair) ||
+              !score,
+            calculation: view.calculation,
+          });
+        },
+      );
+    } else {
+      const view = await viewScores(app, id, word);
+      if (!context.live()) return card;
+      const score = view.scores.find((s) => s.target === pair) ?? null;
+      scoreSlot(
+        app,
+        target,
+        {
+          score,
+          unavailable:
+            !eligible ||
+            view.calculation === null ||
+            view.unavailable_scores.includes(pair) ||
+            !score,
+          personal: false,
+          calculation: view.calculation,
+          large: true,
+          // The card joins the document after the claim records load.
+          signal: context.signal,
+        },
+        byline,
+        false,
+      );
+    }
     card.append(byline);
     for (const claim of assignment?.claims ?? []) {
       if (!context.live()) return card;
