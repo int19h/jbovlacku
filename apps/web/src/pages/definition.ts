@@ -7,9 +7,15 @@ import {
 } from "../components/comparison.ts";
 /** One immutable definition revision, with its receipt and an optional comparison. */
 import { el, p, link, text, describe } from "../lib/dom.ts";
-import { routes, type RenderContext, type Route } from "../app/router.ts";
+import {
+  navigate,
+  routes,
+  type RenderContext,
+  type Route,
+} from "../app/router.ts";
 import type { App } from "../app/context.ts";
 import {
+  forgetWord,
   getReceipt,
   getWord,
   loadDefinition,
@@ -23,10 +29,19 @@ import {
   type RafsiBody,
   type WordResponse,
 } from "../model/types.ts";
-import { definitionBlock } from "../components/definition.ts";
+import {
+  definitionBlock,
+  updateDefinitionScore,
+} from "../components/definition.ts";
+import { personalReasonText } from "../components/judgment.ts";
 import { renderRichText } from "../model/richtext.ts";
 import { identityLink } from "../components/attribution.ts";
-import { wantsRankingInputs } from "../components/localview.ts";
+import {
+  PERSONAL_NOT_READY_REASON,
+  personalScoresNote,
+  viewScores,
+  wantsRankingInputs,
+} from "../components/localview.ts";
 
 export async function definitionPage(
   route: Route,
@@ -109,15 +124,23 @@ export async function definitionPage(
     "meta",
   );
   main.append(head, lead);
+  const personal = wantsRankingInputs(app);
   let word: WordResponse | null = null;
+  let wordError: unknown = null;
   const wordKey = definition.envelope.header.action.word as string;
   try {
     word = await getWord(wordKey, {
       signal: context.signal,
-      inputs: wantsRankingInputs(app),
+      inputs: personal,
     });
-  } catch {}
+  } catch (error) {
+    wordError = error;
+  }
   if (!context.live()) return;
+  const viewPromise =
+    personal && word
+      ? viewScores(app, wordKey, word, { signal: context.signal })
+      : null;
   const siblings: LoadedRecord<DefinitionBody>[] = [];
   if (word)
     await Promise.all(
@@ -128,23 +151,95 @@ export async function definitionPage(
       }),
     );
   if (!context.live()) return;
-  const score = word?.scores.find((s) => s.target === id) ?? null;
   const inWord = word?.definitions.includes(id) ?? false;
-  main.append(
-    definitionBlock(app, definition, {
-      score,
-      unavailable:
-        !word ||
-        word.calculation === null ||
-        !inWord ||
-        word.unavailable_scores.includes(id) ||
-        !score,
-      status: word?.statuses.find((s) => s.event === id)?.state,
-      calculation: word?.calculation,
+  const status = word?.statuses.find((s) => s.event === id)?.state;
+  if (!personal) {
+    const score = word?.scores.find((s) => s.target === id) ?? null;
+    main.append(
+      definitionBlock(app, definition, {
+        score,
+        unavailable:
+          !word ||
+          word.calculation === null ||
+          !inWord ||
+          word.unavailable_scores.includes(id) ||
+          !score,
+        status,
+        calculation: word?.calculation,
+        revisions: siblings,
+        word,
+      }),
+    );
+  } else if (!word) {
+    const reason = `The word did not load. ${describe(wordError)}`;
+    const block = definitionBlock(app, definition, {
+      score: null,
+      unavailable: true,
+      personal: true,
+      reason,
+      revisions: siblings,
+      word: null,
+    });
+    main.append(block);
+    const scoresNote = personalScoresNote(app, context, {
+      insert: (note) => block.after(note),
+      onRetry: () => {
+        forgetWord(wordKey);
+        navigate(location.pathname + location.search, { replace: true });
+      },
+    });
+    scoresNote.showUnavailable(reason);
+  } else {
+    const live = { reason: PERSONAL_NOT_READY_REASON as string | undefined };
+    const block = definitionBlock(app, definition, {
+      score: null,
+      unavailable: true,
+      personal: true,
+      get reason() {
+        return live.reason;
+      },
+      status,
+      calculation: null,
       revisions: siblings,
       word,
-    }),
-  );
+      deferScoreDetails: true,
+    });
+    main.append(block);
+    const scoresNote = personalScoresNote(app, context, {
+      insert: (note) => block.after(note),
+      onRetry: () => {
+        forgetWord(wordKey);
+        navigate(location.pathname + location.search, { replace: true });
+      },
+    });
+    scoresNote.scheduleNotReady();
+    void viewPromise!.then((settled) => {
+      if (!context.live() || !block.isConnected) return;
+      const score = settled.scores.find((s) => s.target === id) ?? null;
+      const unavailable =
+        settled.calculation === null ||
+        !inWord ||
+        settled.unavailable_scores.includes(id) ||
+        !score;
+      live.reason = settled.reason ?? undefined;
+      updateDefinitionScore(block, {
+        score,
+        unavailable,
+        calculation: settled.calculation,
+      });
+      if (settled.reason !== null) {
+        scoresNote.showUnavailable(settled.reason);
+        for (const reasonNode of block.querySelectorAll<HTMLElement>(
+          "details.judgment-details [data-personal-reason]",
+        ))
+          reasonNode.textContent = personalReasonText(settled.reason);
+      } else {
+        scoresNote.settle(
+          block.querySelector(".judgment .score:not(.unavailable)") !== null,
+        );
+      }
+    });
+  }
   if (word && !inWord)
     main.append(
       p(
