@@ -66,13 +66,18 @@ fn states_word() -> String {
 fn quiet_word() -> String {
     id("jvw1:", 4)
 }
-fn words() -> [String; 5] {
+/// It has native and imported definitions in one language, each with and without a judgment.
+fn imported_word() -> String {
+    id("jvw1:", 6)
+}
+fn words() -> [String; 6] {
     [
         scoped_word(),
         multilingual_word(),
         states_word(),
         quiet_word(),
         id("jvw1:", 5), // No publication names this word.
+        imported_word(),
     ]
 }
 fn q(numerator: i64, denominator: i64) -> Value {
@@ -269,6 +274,31 @@ fn evaluation_json(calculation: &str) -> Value {
         all.add(&word, None, Some(assignment), json!({"eligible": eligible}));
     }
     all.add(&quiet_word(), Some("en"), None, json!({}));
+    // Imported definitions come before native ones in ID order, so any rule
+    // that puts native definitions first changes the layers on the full path.
+    let word = imported_word();
+    for (imported, judgments) in [
+        (true, json!([[READER, "bless"]])),
+        (false, json!([[READER, "bless"]])),
+        (true, json!([])),
+        (false, json!([])),
+    ] {
+        all.add(
+            &word,
+            Some("en"),
+            None,
+            if imported {
+                json!({
+                    "imported": true,
+                    "authority": "none",
+                    "source": "jbovlaste",
+                    "judgments": judgments,
+                })
+            } else {
+                judged(judgments)
+            },
+        );
+    }
 
     let rule = |actor: u8, subject: u8, scope: Value, values: &[&str]| json!({"actor": key(actor), "subject": key(subject), "scope": scope, "values": values});
     let mut key_actor: Map<String, Value> =
