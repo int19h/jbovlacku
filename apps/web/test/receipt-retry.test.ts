@@ -33,18 +33,42 @@ async function freeze(page: Page) {
 function deliveryRequests(page: Page) {
   const posts: string[] = [];
   const lookups: string[] = [];
+  const events: (
+    | { kind: "post"; transport: string }
+    | { kind: "lookup"; id: string }
+  )[] = [];
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname;
     if (
       request.method() === "POST" &&
       path === "/api/v1/events" &&
       !request.headers()["x-fixture-seed"]
-    )
-      posts.push(request.postData()!);
-    if (request.method() === "GET" && path.startsWith("/api/v1/receipts/"))
-      lookups.push(decodeURIComponent(path.slice("/api/v1/receipts/".length)));
+    ) {
+      const transport = request.postData()!;
+      posts.push(transport);
+      events.push({ kind: "post", transport });
+    }
+    if (request.method() === "GET" && path.startsWith("/api/v1/receipts/")) {
+      const id = decodeURIComponent(path.slice("/api/v1/receipts/".length));
+      lookups.push(id);
+      events.push({ kind: "lookup", id });
+    }
   });
-  return { posts, lookups };
+  return {
+    posts,
+    lookups,
+    lookupsBeforePost(id: string, transport: string) {
+      const postIndex = events.findIndex(
+        (event) => event.kind === "post" && event.transport === transport,
+      );
+      if (postIndex < 0) return [];
+      return events
+        .slice(0, postIndex)
+        .flatMap((event) =>
+          event.kind === "lookup" && event.id === id ? [event.id] : [],
+        );
+    },
+  };
 }
 
 function readOutbox(page: Page, database?: string): Promise<OutboxItem[]> {
@@ -1713,7 +1737,7 @@ test("a compromise notice is sent at once in a browser that reports no connectio
   page,
 }) => {
   const sign = await approvedNotice(page, "selected");
-  const { posts, lookups } = deliveryRequests(page);
+  const { posts, lookupsBeforePost } = deliveryRequests(page);
   // The report of a browser can be wrong. The attempt then asks for a receipt
   // first, so that a failed request shows that nothing was sent.
   await page.evaluate(() =>
@@ -1729,7 +1753,8 @@ test("a compromise notice is sent at once in a browser that reports no connectio
     .toBe(true);
   const { id, transport } = await savedNotice(page);
   expect(posts).toEqual([transport]);
-  expect(lookups.filter((lookup) => lookup === id)).toHaveLength(1);
+  // A page can also ask for the receipt after admission while the view catches up.
+  expect(lookupsBeforePost(id, transport)).toHaveLength(1);
 });
 
 /** The number of attempts of each record that ended with an outcome. */
