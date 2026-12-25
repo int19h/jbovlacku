@@ -2,13 +2,13 @@
  * Local ranking from public server inputs and private choices in this browser.
  * Bases and results stay in memory only. Private choices never leave the device.
  */
-import { describe } from "../lib/dom.ts";
+import { describe } from "../lib/format.ts";
 import {
   hashId,
   type Calculation,
   type ScoreRecord,
 } from "../model/types.ts";
-import { RequestError } from "./api.ts";
+import { getRankingBaseBytes, RequestError } from "./api.ts";
 import {
   effectiveOverlay,
   overlayDigest,
@@ -110,6 +110,28 @@ export class RankingBaseShapeError extends Error {
     super("This server sent a ranking base that does not match this word.");
   }
 }
+
+/** Builds a base reader that parses UTF-8 JSON bytes and turns non-JSON 200 bodies into `RankingBaseShapeError`. */
+export function createBaseReader(
+  readBytes: (options: {
+    snapshot: string;
+    view: string;
+    signal: AbortSignal;
+  }) => Promise<Uint8Array> = getRankingBaseBytes,
+): BaseReader {
+  return async ({ snapshot, view, signal }) => {
+    const bytes = await readBytes({ snapshot, view, signal });
+    try {
+      return JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+      );
+    } catch {
+      throw new RankingBaseShapeError();
+    }
+  };
+}
+
+export const readRankingBase: BaseReader = createBaseReader();
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -271,7 +293,7 @@ export class Ranker {
   constructor(
     private readonly store: RankerStore,
     private readonly session: RankerSession,
-    private readonly readBase: BaseReader,
+    private readonly readBase: BaseReader = readRankingBase,
     private readonly startWorker: () => RankWorkerPort = defaultWorker,
   ) {}
 
@@ -314,6 +336,8 @@ export class Ranker {
       roots,
     );
     const digest = overlayDigest(overlay);
+    // Snapshot, view, and word ID fix the inputs in version 1. A later
+    // parameter that gives distinct inputs for one word must join this key.
     const resultKey = JSON.stringify([
       word.snapshot,
       word.view,

@@ -9,11 +9,26 @@ import { before, test } from "node:test";
 (globalThis as { window?: unknown }).window = globalThis;
 
 const core = await import("../../../../packages/core/src/index.ts");
-const { RequestError, TransportError } = await import("../../src/data/api.ts");
+const {
+  API_BYTE_LIMIT,
+  ByteLimitError,
+  RANKING_BASE_BYTE_LIMIT,
+  RequestError,
+  TransportError,
+  WORD_INPUTS_BYTE_LIMIT,
+  forgetWord,
+  getRankingBaseBytes,
+  getWord,
+} = await import("../../src/data/api.ts");
 const { emptyOverlay } = await import("../../src/data/store.ts");
 const { effectiveOverlay, overlayDigest } =
   await import("../../src/data/overlay.ts");
-const { Ranker, RankerError } = await import("../../src/data/ranker.ts");
+const {
+  Ranker,
+  RankerError,
+  RankingBaseShapeError,
+  readRankingBase,
+} = await import("../../src/data/ranker.ts");
 const { RankWorker } = await import("../../src/workers/rank.ts");
 
 import type { Overlay } from "../../src/data/store.ts";
@@ -949,6 +964,220 @@ test("U10: the message sent to the worker contains no saved_name", async () => {
   assert.equal(serialized.includes("saved_name"), false);
   assert.equal(serialized.includes("PrivateAlice"), false);
   assert.equal(serialized.includes("PrivateBob"), false);
+});
+
+test("U11: getWord adds inputs=1 for the home peer only with separate cache entries, enforces exact byte limits, and readRankingBase turns non-JSON 200 into RankingBaseShapeError", async () => {
+  assert.equal(API_BYTE_LIMIT, 16 * 1024 * 1024);
+  assert.equal(RANKING_BASE_BYTE_LIMIT, 16 * 1024 * 1024 + 4 * 1024);
+  assert.equal(
+    WORD_INPUTS_BYTE_LIMIT,
+    16 * 1024 * 1024 + 4 * 1024 * 1024 + 4 * 1024,
+  );
+
+  const originalFetch = globalThis.fetch;
+  const seenUrls: string[] = [];
+  let responder: (url: string) => Response = () =>
+    new Response("unhandled", { status: 500 });
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input.toString();
+    seenUrls.push(url);
+    return responder(url);
+  }) as typeof fetch;
+
+  const streamBytes = (bodyText: string) => {
+    const encoded = new TextEncoder().encode(bodyText);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const step = 1024 * 1024;
+        for (let offset = 0; offset < encoded.length; offset += step)
+          controller.enqueue(encoded.subarray(offset, offset + step));
+        controller.close();
+      },
+    });
+    return new Response(stream, { status: 200 });
+  };
+
+  const validWordJson = (
+    targetSize: number,
+    extra: Record<string, unknown> = {},
+  ) => {
+    const template = {
+      status_version: 2,
+      snapshot: hash("1"),
+      view: event("a"),
+      calculation: null,
+      word: { language: "jbo", spelling: "" },
+      definitions: [],
+      rafsi: [],
+      assignments: [],
+      scores: [],
+      statuses: [],
+      layers: [],
+      unavailable_scores: [],
+      ...extra,
+    };
+    const emptyBytes = new TextEncoder().encode(JSON.stringify(template)).length;
+    assert.ok(targetSize >= emptyBytes);
+    template.word.spelling = "a".repeat(targetSize - emptyBytes);
+    const result = JSON.stringify(template);
+    assert.equal(new TextEncoder().encode(result).length, targetSize);
+    return result;
+  };
+
+  const validBaseJson = (targetSize: number) => {
+    const template = {
+      id: hash("b"),
+      snapshot: hash("1"),
+      view: event("a"),
+      base: {
+        view: event("a"),
+        policy: { roots: [] },
+        key_actor: {} as Record<string, string>,
+        padding: "",
+      },
+    };
+    const emptyBytes = new TextEncoder().encode(JSON.stringify(template)).length;
+    assert.ok(targetSize >= emptyBytes);
+    template.base.padding = "x".repeat(targetSize - emptyBytes);
+    const result = JSON.stringify(template);
+    assert.equal(new TextEncoder().encode(result).length, targetSize);
+    return result;
+  };
+
+  try {
+    const targetWord = word("9");
+    forgetWord(targetWord);
+
+    // 1. Home peer adds inputs=1 with inputs: true; other peer does not. Two cache entries on home peer.
+    responder = (url) =>
+      streamBytes(
+        validWordJson(
+          512,
+          url.includes("inputs=1")
+            ? { ranking_inputs: "unreadable-inputs-still-load-word" }
+            : {},
+        ),
+      );
+    const withoutFlag = await getWord(targetWord);
+    const withFlag = await getWord(targetWord, { inputs: true });
+    assert.equal(withoutFlag.ranking_inputs, undefined);
+    assert.equal(withFlag.ranking_inputs, "unreadable-inputs-still-load-word");
+    // Repeat calls hit their separate cache entries without new fetches.
+    await getWord(targetWord);
+    await getWord(targetWord, { inputs: true });
+    assert.deepEqual(seenUrls, [
+      `/api/v1/words/${encodeURIComponent(targetWord)}`,
+      `/api/v1/words/${encodeURIComponent(targetWord)}?inputs=1`,
+    ]);
+
+    // forgetWord removes both cached entries.
+    forgetWord(targetWord);
+    seenUrls.length = 0;
+    await getWord(targetWord);
+    await getWord(targetWord, { inputs: true });
+    assert.equal(seenUrls.length, 2);
+
+    // Non-home peer omits inputs=1 even when inputs: true is passed.
+    const otherPeer = {
+      id: "mirror",
+      base: "https://other.test/api/v1",
+      label: "other.test",
+    };
+    seenUrls.length = 0;
+    await getWord(targetWord, { peer: otherPeer, inputs: true, fresh: true });
+    assert.deepEqual(seenUrls, [
+      `https://other.test/api/v1/words/${encodeURIComponent(targetWord)}`,
+    ]);
+
+    // 2. Exact byte limits on getWord without and with inputs=1.
+    const limitWord = word("8");
+    forgetWord(limitWord);
+    responder = () => streamBytes(validWordJson(API_BYTE_LIMIT));
+    const atDefaultLimit = await getWord(limitWord, { fresh: true });
+    assert.equal(atDefaultLimit.snapshot, hash("1"));
+
+    responder = () => streamBytes(validWordJson(API_BYTE_LIMIT + 1));
+    await assert.rejects(
+      getWord(limitWord, { fresh: true }),
+      (err: unknown) => err instanceof ByteLimitError,
+    );
+    // Non-home peer with inputs: true still enforces the 16 MiB limit (no flag).
+    await assert.rejects(
+      getWord(limitWord, { peer: otherPeer, inputs: true, fresh: true }),
+      (err: unknown) => err instanceof ByteLimitError,
+    );
+
+    responder = () => streamBytes(validWordJson(WORD_INPUTS_BYTE_LIMIT));
+    const atInputsLimit = await getWord(limitWord, {
+      inputs: true,
+      fresh: true,
+    });
+    assert.equal(atInputsLimit.snapshot, hash("1"));
+
+    responder = () => streamBytes(validWordJson(WORD_INPUTS_BYTE_LIMIT + 1));
+    await assert.rejects(
+      getWord(limitWord, { inputs: true, fresh: true }),
+      (err: unknown) => err instanceof ByteLimitError,
+    );
+    forgetWord(limitWord);
+
+    // 3. Base read enforces 16 MiB + 4 KiB, and turns HTTP 200 non-JSON into RankingBaseShapeError (F5).
+    const ctrl = new AbortController();
+    responder = () => streamBytes(validBaseJson(RANKING_BASE_BYTE_LIMIT));
+    const baseBytes = await getRankingBaseBytes({
+      snapshot: hash("1"),
+      view: event("a"),
+      signal: ctrl.signal,
+    });
+    assert.equal(baseBytes.byteLength, RANKING_BASE_BYTE_LIMIT);
+
+    responder = () => streamBytes(validBaseJson(RANKING_BASE_BYTE_LIMIT + 1));
+    await assert.rejects(
+      readRankingBase({
+        snapshot: hash("1"),
+        view: event("a"),
+        signal: ctrl.signal,
+      }),
+      (err: unknown) => err instanceof ByteLimitError,
+    );
+
+    // Ranker maps ByteLimitError on base read to F4.
+    const defaultRanker = new Ranker(
+      { overlay: async () => emptyOverlay() },
+      { identity: null },
+      readRankingBase,
+      () => new FakeWorker(),
+    );
+    await assert.rejects(
+      defaultRanker.rank(word("1"), makeWordResponse(hash("b"))),
+      (err: unknown) =>
+        err instanceof RankerError &&
+        err.code === "F4" &&
+        err.message ===
+          "The ranking base did not load. The response exceeds the browser byte limit.",
+    );
+
+    // HTTP 200 non-JSON throws RankingBaseShapeError and Ranker maps it to F5.
+    responder = () => new Response("<html>not json</html>", { status: 200 });
+    await assert.rejects(
+      readRankingBase({
+        snapshot: hash("1"),
+        view: event("a"),
+        signal: ctrl.signal,
+      }),
+      (err: unknown) => err instanceof RankingBaseShapeError,
+    );
+    await assert.rejects(
+      defaultRanker.rank(word("1"), makeWordResponse(hash("b"))),
+      (err: unknown) =>
+        err instanceof RankerError &&
+        err.code === "F5" &&
+        err.message ===
+          "This server sent a ranking base that does not match this word.",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("U12: the worker keeps two base rankers and frees the third, and a core error returns F6 while the worker stays usable", async () => {
