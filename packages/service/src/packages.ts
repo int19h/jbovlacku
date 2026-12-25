@@ -8,7 +8,7 @@ import {
   utf8,
   type EvaluationPackageRecord,
 } from "../../core/src/index.ts";
-import type { ObjectStore, Snapshot } from "./storage.ts";
+import type { ObjectStore, PartStore, Snapshot } from "./storage.ts";
 import { orderedPrefetch, readRecordBytes } from "./record-reads.ts";
 import {
   PREVIEW_SELMAHO_COUNT,
@@ -194,6 +194,97 @@ export function plainDefinitionText(value: unknown): string {
 }
 const canonical = (value: unknown) =>
   utf8(canonicalize(utf8(JSON.stringify(value))));
+
+export const DEFAULT_PART_MAX_ROWS = 2000;
+export const DEFAULT_PART_MAX_BYTES = 4194304;
+export interface PackageSplitLimits {
+  maxRows?: number;
+  maxBytes?: number;
+}
+export interface EncodedPackagePart {
+  hash: string;
+  bytes: Uint8Array;
+  count: number;
+}
+
+const EVENT_ID_PATTERN = /^jve1:[0-9a-f]{64}$/;
+
+function eventIdBit(eventId: string, depth: number): 0 | 1 {
+  const code = eventId.charCodeAt(5 + (depth >> 2));
+  const nibble = code <= 57 ? code - 48 : code - 87;
+  return (nibble & (8 >> (depth & 3))) === 0 ? 0 : 1;
+}
+
+export function canonicalManifestBytes(manifest: SearchPackage): Uint8Array {
+  return canonical(manifest);
+}
+
+/**
+ * Divide sorted rows of one language by successive bits of the 256-bit event ID
+ * so part boundaries depend only on the set of rows, not insertion history.
+ */
+export function splitPackageEntries<T extends { event: string }>(
+  selected: readonly T[],
+  limits: PackageSplitLimits = {},
+): EncodedPackagePart[] {
+  if (selected.length === 0) return [];
+  const maxRows = limits.maxRows ?? DEFAULT_PART_MAX_ROWS;
+  const maxBytes = limits.maxBytes ?? DEFAULT_PART_MAX_BYTES;
+  if (!Number.isInteger(maxRows) || maxRows < 1)
+    throw new Error("maxRows must be a positive integer.");
+  if (!Number.isInteger(maxBytes) || maxBytes < 1)
+    throw new Error("maxBytes must be a positive integer.");
+  const encoded: Uint8Array[] = new Array(selected.length);
+  const prefixBytes = new Float64Array(selected.length + 1);
+  for (let i = 0; i < selected.length; i++) {
+    const id = selected[i].event;
+    if (!EVENT_ID_PATTERN.test(id))
+      throw new Error(`Invalid package row event ID: ${id}`);
+    if (i > 0 && !(selected[i - 1].event < id))
+      throw new Error("Package rows must be strictly sorted by event ID.");
+    const bytes = canonical(selected[i]);
+    encoded[i] = bytes;
+    prefixBytes[i + 1] = prefixBytes[i] + bytes.length;
+  }
+  const stack: [number, number, number][] = [[0, selected.length, 0]];
+  const out: EncodedPackagePart[] = [];
+  while (stack.length > 0) {
+    const [start, end, depth] = stack.pop()!;
+    const count = end - start;
+    if (count <= 0) continue;
+    const partBytes = 2 + (count - 1) + (prefixBytes[end] - prefixBytes[start]);
+    if (count === 1 || (count <= maxRows && partBytes <= maxBytes)) {
+      const bytes = new Uint8Array(partBytes);
+      bytes[0] = 91;
+      let offset = 1;
+      for (let i = start; i < end; i++) {
+        if (i > start) bytes[offset++] = 44;
+        bytes.set(encoded[i], offset);
+        offset += encoded[i].length;
+      }
+      bytes[offset] = 93;
+      out.push({ hash: contentHash(bytes), bytes, count });
+      continue;
+    }
+    if (depth >= 256)
+      throw new Error("Duplicate event IDs cannot be split past 256 bits.");
+    let low = start;
+    let high = end;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (eventIdBit(selected[mid].event, depth) === 0) low = mid + 1;
+      else high = mid;
+    }
+    if (low < end) stack.push([low, end, depth + 1]);
+    if (start < low) stack.push([start, low, depth + 1]);
+  }
+  return out;
+}
+
+export type PackagePartWriter = Pick<PartStore, "put" | "get"> & {
+  size?(hash: string): Promise<number | null>;
+};
+
 export async function buildPackages(
   snapshot: Snapshot,
   objects: ObjectStore,
@@ -204,7 +295,11 @@ export async function buildPackages(
   searchPreparation?: SearchPreparation,
   searchDefinitions?: MaterializedPackages["searchDefinitions"],
   searchView?: string,
+  partStore?: PackagePartWriter,
+  splitLimits?: PackageSplitLimits,
+  onPartReferenced?: (hash: string) => void,
 ): Promise<MaterializedPackages> {
+  const targetParts: PackagePartWriter = partStore ?? objects;
   const entries: SearchEntry[] = [];
   const entries2: SearchEntryV2[] = [];
   const included =
@@ -432,46 +527,35 @@ export async function buildPackages(
         version === 1 ? reuse?.previous.packages : reuse?.previous.packages2
       )?.[language];
       if (previous && !changedLanguages.has(language)) {
-        packages[language] = await rebasePackage(
-          previous,
-          snapshot.snapshot,
-          objects,
-        );
+        for (const part of previous.manifest.parts)
+          onPartReferenced?.(part.hash);
+        packages[language] = rebasePackage(previous, snapshot.snapshot);
         continue;
       }
+      const previousPartHashes = new Set(
+        previous?.manifest.parts.map((part) => part.hash) ?? [],
+      );
+      const splitParts = splitPackageEntries(selected, splitLimits);
       const parts: SearchPackage["parts"] = [];
-      let part: Uint8Array[] = [];
-      let partBytes = 2;
-      async function save() {
-        if (!part.length) return;
-        // Each entry is already canonical. Array punctuation preserves those bytes.
-        const bytes = new Uint8Array(partBytes);
-        bytes[0] = 91;
-        let offset = 1;
-        for (const [index, entry] of part.entries()) {
-          if (index) bytes[offset++] = 44;
-          bytes.set(entry, offset);
-          offset += entry.length;
+      for (const item of splitParts) {
+        let alreadyStored = false;
+        if (previousPartHashes.has(item.hash)) {
+          const existingSize = targetParts.size
+            ? await targetParts.size(item.hash)
+            : ((await targetParts.get(item.hash))?.byteLength ?? null);
+          alreadyStored = existingSize === item.bytes.length;
         }
-        bytes[offset] = 93;
-        const hash = contentHash(bytes);
-        await objects.put(hash, bytes);
-        parts.push({ hash, bytes: bytes.length, count: part.length });
-        part = [];
-        partBytes = 2;
+        if (alreadyStored) {
+          onPartReferenced?.(item.hash);
+        } else {
+          await targetParts.put(item.hash, item.bytes);
+        }
+        parts.push({
+          hash: item.hash,
+          bytes: item.bytes.length,
+          count: item.count,
+        });
       }
-      for (const entry of selected) {
-        const encoded = canonical(entry);
-        const entryBytes = encoded.length;
-        if (
-          part.length === 2000 ||
-          partBytes + entryBytes + (part.length ? 1 : 0) > 4194304
-        )
-          await save();
-        partBytes += entryBytes + (part.length ? 1 : 0);
-        part.push(encoded);
-      }
-      await save();
       const manifest: SearchPackage = {
         version,
         language,
@@ -483,7 +567,6 @@ export async function buildPackages(
       };
       const bytes = canonical(manifest);
       const hash = contentHash(bytes);
-      await objects.put(hash, bytes);
       packages[language] = { manifest, hash, bytes: bytes.length };
     }
     return packages;
@@ -523,43 +606,27 @@ export async function buildPackages(
   );
 }
 
-async function rebasePackage(
+function rebasePackage(
   previous: MaterializedPackage,
   snapshot: string,
-  objects: ObjectStore,
-): Promise<MaterializedPackage> {
+): MaterializedPackage {
   const manifest = { ...previous.manifest, snapshot };
   const bytes = canonical(manifest);
   const hash = contentHash(bytes);
-  await objects.put(hash, bytes);
   return { manifest, hash, bytes: bytes.length };
 }
 
 export async function rebasePackages(
   previous: MaterializedPackages,
   snapshot: string,
-  objects: ObjectStore,
+  _objects?: ObjectStore,
 ): Promise<MaterializedPackages> {
   const packages: Record<string, MaterializedPackage> = {};
   const packages2: Record<string, MaterializedPackage> = {};
-  const jobs = [
-    { previous: previous.packages, result: packages },
-    { previous: previous.packages2, result: packages2 },
-  ].flatMap(({ previous, result }) =>
-    Object.keys(previous)
-      .sort()
-      .map((language) => ({
-        language,
-        previous: previous[language],
-        result,
-      })),
-  );
-  for await (const { value: job, result } of orderedPrefetch(
-    jobs,
-    (job) => rebasePackage(job.previous, snapshot, objects),
-    8,
-  ))
-    job.result[job.language] = result;
+  for (const language of Object.keys(previous.packages).sort())
+    packages[language] = rebasePackage(previous.packages[language], snapshot);
+  for (const language of Object.keys(previous.packages2).sort())
+    packages2[language] = rebasePackage(previous.packages2[language], snapshot);
   return preparePackageSearch({
     ...previous,
     packages,

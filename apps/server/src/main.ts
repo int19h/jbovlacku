@@ -36,6 +36,7 @@ import { qwenRequestRoute } from "../../../packages/service/src/semantic/profile
 import {
   durableDirectory,
   FileObjectStore,
+  FilePartStore,
   SqliteCoordinator,
 } from "./storage.ts";
 const directory = resolve(process.env.JVC_DATA_DIR ?? "data/node");
@@ -78,6 +79,7 @@ async function initializeService() {
     );
     await coordinator.discardAbandonedVerifiedRecordStages();
     const objects = new FileObjectStore(join(directory, "objects"));
+    const parts = new FilePartStore(join(directory, "package-parts"));
     const loadedView = await readLoadedView(directory);
     if (loadedView) await checkLoadedView(loadedView, coordinator, objects);
     const traversal = stateTraversalLimit(
@@ -122,6 +124,7 @@ async function initializeService() {
     }
     const service = new DictionaryService(objects, coordinator, {
       assistance,
+      parts,
       patternScanner: patternScanner.scan,
       semantic:
         vectors && scanner && semanticProfile

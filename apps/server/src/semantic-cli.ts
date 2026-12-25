@@ -30,7 +30,11 @@ import {
   semanticVectorLimits,
   SqliteVectorStore,
 } from "./semantic.ts";
-import { FileObjectStore, SqliteCoordinator } from "./storage.ts";
+import {
+  FileObjectStore,
+  FilePartStore,
+  SqliteCoordinator,
+} from "./storage.ts";
 import { nodeAssistance, SqliteAssistanceBudgetStore } from "./assistance.ts";
 import { NodeEvaluationRuntime } from "./evaluation.ts";
 import { FileCheckpointStore } from "./checkpoint.ts";
@@ -126,6 +130,7 @@ async function withSemanticService<T>(
     {
       serverId: "semantic-index-operator",
       policyUrl: "https://example.invalid/policy",
+      parts: new FilePartStore(join(directory, "package-parts")),
       selectedView: generation?.view ?? process.env.JVC_VIEW ?? loaded?.view,
       stateLimits:
         traversal === undefined ? undefined : { traversal, claim_depth: 1024 },

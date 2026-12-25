@@ -128,6 +128,7 @@ export class NodeEvaluationRuntime extends Resource {}
 export class NodePatternScanner extends Resource {}
 export class NodeVectorScanner extends Resource {}
 export class FileObjectStore extends Resource {}
+export class FilePartStore extends Resource {}
 export class FileCheckpointStore extends Resource {}
 export const semanticVectorLimits = () => ({
   associations: Number(state.env.JVC_SEMANTIC_STORE_ASSOCIATIONS ?? 300000),

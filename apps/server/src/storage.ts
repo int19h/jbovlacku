@@ -1,5 +1,13 @@
 import { sqliteConnection } from "../../../packages/service/src/sqlite.ts";
-import { mkdir, open, readFile, link, stat, unlink } from "node:fs/promises";
+import {
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  link,
+  stat,
+  unlink,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
@@ -11,6 +19,7 @@ import { SqlRowsCoordinator } from "../../../packages/service/src/sql-coordinato
 import { DatabaseSync } from "node:sqlite";
 import {
   type ObjectStore,
+  type PartStore,
   type Coordinator,
 } from "../../../packages/service/src/storage.ts";
 export async function syncDirectory(path: string): Promise<void> {
@@ -97,6 +106,94 @@ export class FileObjectStore implements ObjectStore {
     }
     await syncDirectory(this.directory);
     this.onIo?.("sync");
+  }
+}
+export class FilePartStore implements PartStore {
+  constructor(
+    private directory: string,
+    private onIo?: (operation: "read" | "write" | "sync" | "delete") => void,
+  ) {}
+  private path(hash: string) {
+    if (!/^sha256:[a-f0-9]{64}$/.test(hash))
+      throw new Error("Invalid part key.");
+    return join(this.directory, hash.replaceAll(":", "-"));
+  }
+  async get(hash: string): Promise<Uint8Array | null> {
+    try {
+      const path = this.path(hash);
+      this.onIo?.("read");
+      return await readFile(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  }
+  async size(hash: string): Promise<number | null> {
+    try {
+      return (await stat(this.path(hash))).size;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  }
+  async put(hash: string, bytes: Uint8Array): Promise<void> {
+    await durableDirectory(this.directory);
+    const path = this.path(hash);
+    try {
+      await stat(path);
+      this.onIo?.("read");
+      const old = await readFile(path);
+      if (!Buffer.from(bytes).equals(old))
+        throw new Error("Part hash collision.");
+      await syncDirectory(this.directory);
+      this.onIo?.("sync");
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    const temporary = join(this.directory, `.pending-${randomUUID()}`);
+    const file = await open(temporary, "wx", 0o600);
+    try {
+      this.onIo?.("write");
+      await file.writeFile(bytes);
+      await file.sync();
+      await file.close();
+      try {
+        await link(temporary, path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        this.onIo?.("read");
+        const old = await readFile(path);
+        if (!Buffer.from(bytes).equals(old))
+          throw new Error("Part hash collision.");
+      }
+    } finally {
+      await file.close();
+      await unlink(temporary);
+    }
+    await syncDirectory(this.directory);
+    this.onIo?.("sync");
+  }
+  async delete(hash: string): Promise<void> {
+    try {
+      const path = this.path(hash);
+      this.onIo?.("delete");
+      await unlink(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  async list(): Promise<string[]> {
+    try {
+      const names = await readdir(this.directory);
+      return names
+        .filter((name) => /^sha256-[a-f0-9]{64}$/.test(name))
+        .map((name) => `sha256:${name.slice(7)}`)
+        .sort();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
   }
 }
 export interface CheckpointPin {
