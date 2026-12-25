@@ -963,6 +963,7 @@ Fixed typed layout requires an exact construction under the selected evidence pr
 If a historical profile cannot construct that spelling, ordinary profile controls remain available.
 
 The fallback shows the current word's analyzed parts. Missing sources permit another analysis after a local package becomes available.
+Type, the lujvo builder, and the gismu generator read the saved search packages when they open, and open again automatically after saving the draft when another tab saves or removes a search package.
 Repeated unresolved analysis preserves an ordinary profile that the author already chose.
 
 A spelling accepted from the ordinary builder keeps editable component rows when the builder reopens.

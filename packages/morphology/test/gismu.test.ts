@@ -214,18 +214,17 @@ test("resource bounds precede normalization and exact arithmetic", () => {
       ),
     "source word bytes",
   );
-  fails(
-    () =>
-      generateGismu({
-        ...request(),
-        inventory: {
-          gismu: Array.from({ length: 20_001 }, () => ({
-            spelling: "sakli",
-            word: "word",
-          })),
-        },
-      }),
-    "inventory rows",
+  assert.equal(
+    generateGismu({
+      ...request(),
+      inventory: {
+        gismu: Array.from({ length: 20_001 }, () => ({
+          spelling: "sakli",
+          word: "word",
+        })),
+      },
+    }).candidates.length,
+    4,
   );
 });
 test("rejects invalid scoring input and missing source evidence exactly", () => {

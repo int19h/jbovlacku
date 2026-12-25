@@ -635,9 +635,9 @@ export function buildLujvoWithDetailBudget(
   }
   if (request.components.length < 2 || request.components.length > 64)
     invalid("A lujvo needs 2 through 64 components.");
-  requireLimit("inventory claims", (inventory.claims ?? []).length, 20_000);
   if (profile === "extended-v4" && joins.includes(ZEI_JOIN))
     return buildZeiLujvo(request);
+  detailBudget.allowWork((inventory.claims ?? []).length);
   for (const component of request.components) {
     requireLimit("component bytes", bytes(component.spelling), 128);
     requireLimit("component claims", (component.claims ?? []).length, 64);

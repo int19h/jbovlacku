@@ -24,6 +24,7 @@ import {
   DraftSaver,
   formPath,
   loadDraft,
+  reopenOnPackageChange,
   stepBar,
 } from "./common.ts";
 
@@ -88,7 +89,7 @@ export function nextActionLabel(kind: LexicalKind | null): string {
   }
 }
 export async function typePage(
-  _route: Route,
+  route: Route,
   context: RenderContext,
   app: App,
 ) {
@@ -171,6 +172,7 @@ export async function typePage(
     role: "region",
     "aria-label": "Gismu closeness",
   });
+  reopenOnPackageChange(app, context, saver, route);
   const saved = await savedPackages(app.store);
   if (!context.live()) return;
   // The inventory is built when the closeness check first needs it, as on

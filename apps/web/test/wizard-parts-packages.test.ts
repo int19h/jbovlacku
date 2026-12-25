@@ -1,0 +1,547 @@
+import { expect, test, type Page } from "@playwright/test";
+import { corePath } from "./helpers.ts";
+
+test.use({ actionTimeout: 10000 });
+test.setTimeout(60000);
+
+async function seedDraft(page: Page, patch: Record<string, unknown>) {
+  await page.goto("/");
+  await page.evaluate(async (init) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { newDraft } = await import(String("/src/model/draft.ts"));
+    await new LocalStore().put("drafts", "current", newDraft(init as never));
+  }, patch);
+}
+
+async function downloadEnglishPackage(page: Page) {
+  await page.goto("/preferences");
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  await expect(page.locator("#app > [role=status]")).toHaveText(
+    "The English search package is saved in this browser.",
+  );
+}
+
+test("P1 [F]: pressing Enter in Add a part without a package adds sance as entered and keeps focus in the empty field", async ({
+  page,
+}) => {
+  await seedDraft(page, { meaning: "sound thing", kind: "lujvo", step: 3 });
+  await page.goto("/new/lujvo");
+  const addInput = page.getByLabel("Add a part", { exact: true });
+  await addInput.fill("sance");
+  await addInput.press("Enter");
+
+  const components = page.getByRole("list", { name: "Components" });
+  await expect(components.locator("li.part")).toHaveCount(1, { timeout: 3000 });
+  await expect(components.locator("li.part")).toContainText("sance");
+  await expect(addInput).toHaveValue("");
+  await expect(addInput).toBeFocused();
+});
+
+test("P2 [F]: pressing Enter with the English package saved adds cukta with its package rafsi", async ({
+  page,
+}) => {
+  await downloadEnglishPackage(page);
+  await seedDraft(page, { meaning: "book thing", kind: "lujvo", step: 3 });
+  await page.goto("/new/lujvo");
+  const addInput = page.getByLabel("Add a part", { exact: true });
+  await addInput.fill("cukta");
+  await addInput.press("Enter");
+
+  const components = page.getByRole("list", { name: "Components" });
+  await expect(components.locator("li.part")).toHaveCount(1);
+  await expect(components.locator("li.part")).toContainText("cukta");
+  await expect(
+    components.getByLabel("Exact definition of cukta", { exact: true }),
+  ).toBeVisible();
+  await expect(addInput).toHaveValue("");
+  await expect(addInput).toBeFocused();
+  await expect(
+    page.locator("main").getByRole("status").last(),
+  ).toHaveText("Saved in this browser");
+  const claims = await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const draft: any = await new LocalStore().get("drafts", "current");
+    return draft.lujvo.components[0].claims.map((c: any) => c.rafsi);
+  });
+  expect(claims).toContain("cku");
+});
+
+test("P3 [F]: typing CUKTA or cu,kta with the English package offers cukta once with Add and no Add as entered button", async ({
+  page,
+}) => {
+  await downloadEnglishPackage(page);
+  await seedDraft(page, { meaning: "book thing", kind: "lujvo", step: 3 });
+  await page.goto("/new/lujvo");
+  const addInput = page.getByLabel("Add a part", { exact: true });
+  const results = page.getByRole("list", { name: "Matching words" });
+
+  for (const typed of ["CUKTA", "cu,kta"]) {
+    await addInput.fill(typed);
+    await expect(
+      results.getByRole("button", { name: "Add cukta", exact: true }),
+    ).toBeVisible();
+    await expect(
+      results.getByRole("button", { name: /as entered/i }),
+    ).toHaveCount(0, { timeout: 2000 });
+    await expect(results.locator("li.similar-item")).toHaveCount(1);
+  }
+});
+
+test("P4 [F]: pressing Enter on CUKTA or cu,kta adds cukta with its package rafsi", async ({
+  page,
+}) => {
+  await downloadEnglishPackage(page);
+  for (const typed of ["CUKTA", "cu,kta"]) {
+    await seedDraft(page, { meaning: "book thing", kind: "lujvo", step: 3 });
+    await page.goto("/new/lujvo");
+    const addInput = page.getByLabel("Add a part", { exact: true });
+    await addInput.fill(typed);
+    await addInput.press("Enter");
+
+    const components = page.getByRole("list", { name: "Components" });
+    await expect(components.locator("li.part")).toHaveCount(1);
+    await expect(components.locator("li.part")).toContainText("cukta");
+    await expect(
+      components.getByLabel("Exact definition of cukta", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.locator("main").getByRole("status").last(),
+    ).toHaveText("Saved in this browser");
+    const component = await page.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const draft: any = await new LocalStore().get("drafts", "current");
+      return {
+        spelling: draft.lujvo.components[0].spelling,
+        rafsi: draft.lujvo.components[0].claims.map((c: any) => c.rafsi),
+      };
+    });
+    expect(component.spelling).toBe("cukta");
+    expect(component.rafsi).toContain("cku");
+  }
+});
+
+test("P5 [F]: fixture package with case-distinct pair cukta and Cukta adds each word with its own identity and claims on Enter", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const expectedIds = await page.evaluate(async (path) => {
+    const core = await import(path);
+    await core.initializeCore();
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { newDraft } = await import(String("/src/model/draft.ts"));
+    const store = new LocalStore();
+    const mkRow = (ev: string, spelling: string, rafsi: string) => ({
+      event: "jve1:" + ev.repeat(64),
+      word: { language: "jbo", spelling },
+      language: "en",
+      glosses: [{ language: "en", text: `book ${spelling}`, sense: null }],
+      plain_text: `book ${spelling}`,
+      classification: { kind: "gismu", selmaho: [] },
+      body: null,
+      issuer: "ed25519:" + "a".repeat(64),
+      notes: false,
+      rafsi: [rafsi],
+      rafsi_complete: true,
+      attribution: null,
+    });
+    await store.setPreferences({
+      definitionLanguage: "en",
+      searchMode: "local",
+    });
+    await store.put("packages", "en", {
+      version: 2,
+      snapshot: "sha256:" + "a".repeat(64),
+      entries: [mkRow("1", "cukta", "cku"), mkRow("2", "Cukta", "cuk")],
+    });
+    await store.put(
+      "drafts",
+      "current",
+      newDraft({ meaning: "case pair test", kind: "lujvo", step: 3 }),
+    );
+    const lowerWord = core.wordId({ language: "jbo", spelling: "cukta" });
+    const upperWord = core.wordId({ language: "jbo", spelling: "Cukta" });
+    return {
+      lowerPair: core.rafsiPairId(lowerWord, "cku"),
+      upperPair: core.rafsiPairId(upperWord, "cuk"),
+    };
+  }, corePath);
+
+  await page.goto("/new/lujvo");
+  const addInput = page.getByLabel("Add a part", { exact: true });
+  const components = page.getByRole("list", { name: "Components" });
+
+  await addInput.fill("Cukta");
+  await addInput.press("Enter");
+  await expect(components.locator("li.part")).toHaveCount(1);
+
+  await addInput.fill("cukta");
+  await addInput.press("Enter");
+  await expect(components.locator("li.part")).toHaveCount(2);
+
+  await expect(
+    page.locator("main").getByRole("status").last(),
+  ).toHaveText("Saved in this browser");
+
+  const savedComponents = await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const draft: any = await new LocalStore().get("drafts", "current");
+    return draft.lujvo.components.map((c: any) => ({
+      spelling: c.spelling,
+      claims: c.claims,
+    }));
+  });
+  expect(savedComponents).toEqual([
+    {
+      spelling: "Cukta",
+      claims: [{ rafsi: "cuk", pair: expectedIds.upperPair }],
+    },
+    {
+      spelling: "cukta",
+      claims: [{ rafsi: "cku", pair: expectedIds.lowerPair }],
+    },
+  ]);
+});
+
+test("P6: pressing Enter when multiple Add rows match and none is exact adds nothing and announces the choice message", async ({
+  page,
+}) => {
+  await downloadEnglishPackage(page);
+  await seedDraft(page, { meaning: "book thing", kind: "lujvo", step: 3 });
+  await page.goto("/new/lujvo");
+  const addInput = page.getByLabel("Add a part", { exact: true });
+  const results = page.getByRole("list", { name: "Matching words" });
+
+  // "book" matches multiple words in the seeded English package, with no exact Jbo headword "book".
+  await addInput.fill("book");
+  await expect(
+    results.getByRole("button", { name: /^Add / }).nth(1),
+  ).toBeVisible();
+  await addInput.press("Enter");
+
+  const components = page.getByRole("list", { name: "Components" });
+  await expect(components.locator("li.part")).toHaveCount(0);
+  await expect(page.locator("#app > [role=status]")).toHaveText(
+    "Several words match. Choose one from the list.",
+  );
+});
+
+test("P7 [F]: typing cukta and pressing Enter within 50 ms and again immediately adds exactly one component row", async ({
+  page,
+}) => {
+  await downloadEnglishPackage(page);
+  await seedDraft(page, { meaning: "book thing", kind: "lujvo", step: 3 });
+  await page.goto("/new/lujvo");
+  const addInput = page.getByLabel("Add a part", { exact: true });
+  await addInput.focus();
+  await addInput.fill("cukta");
+  // Within the 200 ms input timer, press Enter twice right away.
+  await Promise.all([addInput.press("Enter"), addInput.press("Enter")]);
+  await page.waitForTimeout(350);
+
+  const components = page.getByRole("list", { name: "Components" });
+  await expect(components.locator("li.part")).toHaveCount(1, { timeout: 3000 });
+  await expect(components.locator("li.part")).toContainText("cukta");
+});
+
+test("P8: Enter keydown with isComposing true adds no component row", async ({
+  page,
+}) => {
+  await seedDraft(page, { meaning: "sound thing", kind: "lujvo", step: 3 });
+  await page.goto("/new/lujvo");
+  const addInput = page.getByLabel("Add a part", { exact: true });
+  await addInput.fill("sance");
+  await addInput.evaluate((el) => {
+    el.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+        isComposing: true,
+      }),
+    );
+  });
+  await page.waitForTimeout(300);
+  await expect(
+    page.getByRole("list", { name: "Components" }).locator("li.part"),
+  ).toHaveCount(0);
+});
+
+test("P9 [F]: saving the English package in Tab 2 reopens Tab 1 lujvo builder with the new package while keeping draft components", async ({
+  context,
+  page: tab1,
+}) => {
+  await seedDraft(tab1, {
+    meaning: "sound book",
+    kind: "lujvo",
+    step: 3,
+    lujvo: {
+      profile: "cll",
+      components: [
+        {
+          id: "c1",
+          spelling: "sance",
+          kind: "gismu",
+          definition: null,
+          gloss: "",
+          claims: [],
+          locked: null,
+        },
+      ],
+      selected: null,
+      acknowledged: [],
+      typed: null,
+      joins: [],
+    },
+  });
+  await tab1.goto("/new/lujvo");
+  await expect(
+    tab1
+      .getByRole("list", { name: "Components" })
+      .locator("li.part", { hasText: "sance" }),
+  ).toHaveCount(1);
+  await tab1.getByLabel("Add a part", { exact: true }).fill("cukta");
+  await expect(
+    tab1.getByRole("button", { name: "Add cukta as entered" }),
+  ).toBeVisible();
+
+  const tab2 = await context.newPage();
+  await downloadEnglishPackage(tab2);
+  await tab2.close();
+
+  await expect(
+    tab1.locator("main", {
+      hasText: "No usable local package is available for word search here",
+    }),
+  ).toHaveCount(0);
+  await tab1.getByLabel("Add a part", { exact: true }).fill("cukta");
+  await expect(
+    tab1
+      .getByRole("list", { name: "Matching words" })
+      .getByRole("button", { name: "Add cukta", exact: true }),
+  ).toBeVisible();
+  await expect(
+    tab1
+      .getByRole("list", { name: "Components" })
+      .locator("li.part", { hasText: "sance" }),
+  ).toHaveCount(1);
+  const activeTag = await tab1.evaluate(
+    () => document.activeElement?.tagName ?? null,
+  );
+  expect(activeTag).not.toBe("BODY");
+});
+
+test("P10 [F]: saving the English package in Tab 2 updates gismu closeness on /new/type and root inventory on /new/gismu", async ({
+  context,
+  page: tab1,
+}) => {
+  // Part A: /new/type with a typed gismu draft ("cukte")
+  await seedDraft(tab1, {
+    meaning: "almost book",
+    spelling: "cukte",
+    typedSpelling: true,
+    kind: "gismu",
+    step: 2,
+  });
+  await tab1.goto("/new/type");
+  const closeness = tab1.getByRole("region", { name: "Gismu closeness" });
+  await expect(closeness).toContainText(
+    "Gismu closeness is unknown because there is no usable local package.",
+  );
+
+  const tab2 = await context.newPage();
+  await downloadEnglishPackage(tab2);
+  const snapshot = await tab2.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const pkg: any = await new LocalStore().get("packages", "en");
+    return String(pkg.snapshot);
+  });
+
+  await expect(closeness).toContainText(
+    `Gismu closeness in local snapshot ${snapshot}.`,
+    { timeout: 4000 },
+  );
+  await expect(closeness).toContainText("Last vowel differs from cukta");
+
+  // Part B: /new/gismu after first removing the package, opening /new/gismu, then downloading in Tab 2
+  await tab2.goto("/preferences");
+  await tab2.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(
+    tab2.getByText("The English package is removed from this browser."),
+  ).toBeVisible();
+
+  await seedDraft(tab1, {
+    meaning: "almost book",
+    kind: "gismu",
+    step: 3,
+    gismu: {
+      preset: null,
+      rows: [
+        {
+          id: "r1",
+          language: "en",
+          name: "English",
+          weight: { numerator: "1", denominator: "1" },
+          word: "book",
+          input: "cukte",
+          sense: "",
+          note: "",
+        },
+      ],
+      candidates: "source-letters",
+      window: 32,
+      manual: "cukte",
+      selected: "cukte",
+      acknowledged: [],
+      reason: "",
+    },
+  });
+  await tab1.goto("/new/gismu");
+  const selected = tab1.getByRole("region", { name: "Selected form" });
+  await expect(selected).toContainText("No usable local package is available.");
+
+  await downloadEnglishPackage(tab2);
+  await tab2.close();
+
+  await expect(selected).toContainText(
+    `Root inventory: local package of snapshot ${snapshot.slice(7, 19)}….`,
+    { timeout: 4000 },
+  );
+});
+
+test("P11: removing the package in Tab 2 while Tab 1 has /new/lujvo open shows the missing-package note and keeps both components", async ({
+  context,
+  page: tab1,
+}) => {
+  await downloadEnglishPackage(tab1);
+  await seedDraft(tab1, {
+    meaning: "sound book",
+    kind: "lujvo",
+    step: 3,
+    lujvo: {
+      profile: "cll",
+      components: [
+        {
+          id: "c1",
+          spelling: "cukta",
+          kind: "gismu",
+          definition: null,
+          gloss: "book",
+          claims: [],
+          locked: null,
+        },
+        {
+          id: "c2",
+          spelling: "sance",
+          kind: "gismu",
+          definition: null,
+          gloss: "sound",
+          claims: [],
+          locked: null,
+        },
+      ],
+      selected: null,
+      acknowledged: [],
+      typed: null,
+      joins: [],
+    },
+  });
+  await tab1.goto("/new/lujvo");
+  const components = tab1.getByRole("list", { name: "Components" });
+  await expect(components.locator("li.part")).toHaveCount(2);
+
+  const tab2 = await context.newPage();
+  await tab2.goto("/preferences");
+  await tab2.getByRole("button", { name: "Remove", exact: true }).click();
+  await tab2.close();
+
+  await expect(tab1.locator("main")).toContainText(
+    "No usable local package is available.",
+    { timeout: 4000 },
+  );
+  await expect(components.locator("li.part")).toHaveCount(2);
+  await expect(components).toContainText("cukta");
+  await expect(components).toContainText("sance");
+  await tab1.getByLabel("Add a part", { exact: true }).fill("zbasu");
+  await expect(tab1.locator("main")).toContainText(
+    "No usable local package is available for word search here.",
+  );
+});
+
+test("P12 [F]: 313-word, 20,032-claim package builds lujvo candidates without stopping", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { newDraft } = await import(String("/src/model/draft.ts"));
+    const consonants = [..."bcdfgjklmnprstvxz"];
+    const vowels = [..."aeiou"];
+    const pool: string[] = [];
+    for (const c1 of consonants)
+      for (const v1 of vowels)
+        for (const c2 of consonants) {
+          if (c1 === c2) continue;
+          pool.push(`${c1}${v1}${c2}`);
+          if (pool.length >= 400) break;
+        }
+    const gismuForms: string[] = ["cukta", "zbasu"];
+    for (const c1 of consonants)
+      for (const v1 of vowels)
+        for (const c2 of consonants)
+          for (const c3 of consonants) {
+            if (gismuForms.length >= 313) break;
+            if (c2 === c3 || !"mnlr".includes(c2)) continue;
+            const form = `${c1}${v1}${c2}${c3}a`;
+            if (form !== "cukta" && form !== "zbasu") gismuForms.push(form);
+          }
+
+    const entries = gismuForms.slice(0, 313).map((spelling, idx) => {
+      const rafsi =
+        idx === 0
+          ? ["cku", ...pool.filter((r) => r !== "cku").slice(0, 63)]
+          : idx === 1
+            ? ["zba", ...pool.filter((r) => r !== "zba").slice(0, 63)]
+            : pool.slice(0, 64);
+      return {
+        event: "jve1:" + (idx + 1).toString(16).padStart(64, "0"),
+        word: { language: "jbo", spelling },
+        language: "en",
+        glosses: [{ language: "en", text: `gloss-${idx}`, sense: null }],
+        plain_text: `gloss-${idx}`,
+        classification: { kind: "gismu", selmaho: [] },
+        body: null,
+        issuer: "ed25519:" + "a".repeat(64),
+        notes: false,
+        rafsi,
+        rafsi_complete: true,
+        attribution: null,
+      };
+    });
+    const store = new LocalStore();
+    await store.setPreferences({
+      definitionLanguage: "en",
+      searchMode: "local",
+    });
+    await store.put("packages", "en", {
+      version: 2,
+      snapshot: "sha256:" + "c".repeat(64),
+      entries,
+    });
+    await store.put(
+      "drafts",
+      "current",
+      newDraft({ meaning: "large claim inventory", kind: "lujvo", step: 3 }),
+    );
+  });
+
+  await page.goto("/new/lujvo");
+  const addInput = page.getByLabel("Add a part", { exact: true });
+  await addInput.fill("cukta");
+  await page.getByRole("button", { name: "Add cukta", exact: true }).click();
+  await addInput.fill("zbasu");
+  await page.getByRole("button", { name: "Add zbasu", exact: true }).click();
+
+  const result = page.getByRole("region", { name: "Result", exact: true });
+  await expect(result).not.toContainText("The builder stopped:");
+  await expect(result.locator(".builder-form")).toBeVisible({ timeout: 3000 });
+});

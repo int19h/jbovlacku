@@ -323,6 +323,7 @@ The result card distinguishes required and optional hyphens. A worse score never
 
 A component change that invalidates a join choice exposes that boundary for review instead of silently resetting it.
 “Add a part” appears with “AI Suggest parts” and “AI Suggest a lujvo.”
+Pressing Enter in “Add a part” adds the exact typed word or the single offered choice, and keeps focus in the field. When two or more words match with no exact match, Enter adds nothing and asks the author to choose from the list.
 “Other forms from these parts” opens a table of forms, component sequences, scores, and Use controls.
 
 The right column shows current prose, preserved meaning, “AI Rewrite for <form>,” and the suggestion panel.

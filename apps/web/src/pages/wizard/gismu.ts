@@ -68,6 +68,7 @@ import {
   confirmKindChange,
   DraftSaver,
   loadDraft,
+  reopenOnPackageChange,
   stepBar,
 } from "./common.ts";
 
@@ -137,6 +138,7 @@ export async function gismuPage(
     state.rows = presetRows(presets[0], []);
     saver.touch();
   }
+  reopenOnPackageChange(app, context, saver, route);
   const saved = await savedPackages(app.store);
   if (!context.live()) return;
   const { inventory, invalid: packageInvalid } = savedInventory(saved);

@@ -17,6 +17,7 @@ import {
   navigate,
   replaceQuery,
   routes,
+  type RenderContext,
   type Route,
 } from "../../app/router.ts";
 import type { App } from "../../app/context.ts";
@@ -562,6 +563,38 @@ export async function discardDraft(app: App, draft: Draft) {
 /** Stops the active saver without touching storage, after a commit removed the draft. */
 export function forgetDraft() {
   pendingSaver?.detach();
+}
+/**
+ * Opens a builder step again when another tab saves or removes a search
+ * package. Unsaved edits flush first so the draft is preserved.
+ */
+export function reopenOnPackageChange(
+  app: App,
+  context: RenderContext,
+  saver: DraftSaver,
+  route: Route,
+): void {
+  let reopening = false;
+  const stop = app.store.onPackagesChanged(async () => {
+    if (reopening || !context.live()) return;
+    reopening = true;
+    const saved = await saver.flush();
+    if (!saved) {
+      reopening = false;
+      return;
+    }
+    if (!context.live()) return;
+    stop();
+    saver.detach();
+    navigate(
+      `${route.path}${route.params.size ? `?${route.params}` : ""}`,
+      { replace: true },
+    );
+    app.announce(
+      "The saved search packages changed in another tab. This step was opened again with the current packages.",
+    );
+  });
+  context.signal.addEventListener("abort", stop, { once: true });
 }
 export function wizardTitle(route: Route): string {
   const step = steps.find((s) => s.path === route.path);
