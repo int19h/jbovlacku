@@ -317,19 +317,19 @@ test("4.6.2 SIGTERM during startup exits 0 within 2s and both SIGTERM and SIGKIL
     return proc;
   };
   try {
-    // Part A: main-compatible startup SIGTERM proof (as soon as lock is taken, before listening).
-    const early = track(spawnServerProcess(dataDir, assetsDir, {}, true));
+    // Part A: main-compatible startup SIGTERM proof (as soon as lock is taken, before ready).
+    const early = track(spawnServerProcess(dataDir, assetsDir));
     const lockWaitStart = Date.now();
     while (
       !existsSync(join(dataDir, ".node-data-lock")) &&
       !existsSync(join(dataDir, ".node-data-lock.sqlite")) &&
-      Date.now() - lockWaitStart < 2000
+      Date.now() - lockWaitStart < 5000
     ) {
       await new Promise((done) => setTimeout(done, 2));
     }
     const earlyStop = await early.killAndWait("SIGTERM");
 
-    const afterEarly = track(spawnServerProcess(dataDir, assetsDir, {}, true));
+    const afterEarly = track(spawnServerProcess(dataDir, assetsDir));
     const afterEarlyListening = await afterEarly.waitForJsonEvent("listening");
     await waitUntilReadyHttp(afterEarlyListening.address.port);
     await afterEarly.killAndWait("SIGTERM");
