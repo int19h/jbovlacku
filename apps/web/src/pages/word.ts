@@ -56,10 +56,11 @@ import { identityLink } from "../components/attribution.ts";
 import { renderRichText } from "../model/richtext.ts";
 import { zbalermorna } from "../lib/zbalermorna.ts";
 import {
-  calculationPanel,
+  PERSONAL_NOT_READY_REASON,
+  personalScoresNote,
   provenanceLine,
-  staleReason,
   viewScores,
+  wantsRankingInputs,
   type ViewScores,
 } from "../components/localview.ts";
 import { recomputePanel } from "../components/recompute.ts";
@@ -108,6 +109,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     word = await getWord(id, {
       signal: context.signal,
       fresh: route.params.has("fresh"),
+      inputs: wantsRankingInputs(app),
     });
   } catch (error) {
     if (!context.live()) return;
@@ -269,6 +271,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       );
     return;
   }
+  const personal = wantsRankingInputs(app);
+  const viewPromise = viewScores(app, id, word, { signal: context.signal });
   // Load every definition record. Group by language.
   const records = new Map<string, LoadedRecord<DefinitionBody>>();
   const failures = new Map<string, string>();
@@ -440,59 +444,30 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   });
   stripWatch.observe(tabs);
   onDisconnect(tabs, () => stripWatch.disconnect(), context.signal);
-  const personal = app.session.preferences.viewMode === "personal";
-  // A refreshed calculation names the latest snapshot. The page then
-  // fetches the word again, so content and scores come from one snapshot.
+  // A retry fetches the word again without the 15-second cache, so content
+  // and scores come from one fresh response.
   const rerender = () => {
     const url = new URL(location.href);
     url.searchParams.set("fresh", "1");
     navigate(url.pathname + url.search, { replace: true });
   };
-  if (personal)
-    main.append(
-      calculationPanel(app, {
-        mode: "personal",
-        context,
-        label: "Personal view",
-        includeSnapshot: false,
-        expected: { snapshot: word.snapshot, view: word.view },
-        onRefresh: rerender,
-      }),
-    );
-  // Scores under the selected view. In the personal view the definitions
-  // render at once while the local calculation runs. When it settles, the
-  // page updates in place: every definition, control and disclosure stays,
-  // and only the scores, the notes and, while the reader has not started
-  // to read, the order change.
-  const viewPromise = viewScores(app, id, word);
-  const status = app.personal.status;
-  // A cancel is settled: no automatic call restarts it, so the page shows
-  // its reason with every control, as for any settled state. After any
-  // other failure, viewScores has already started a new calculation, so
-  // the old failure is not the current state, and the page is provisional
-  // until that calculation settles.
-  const cancelled =
-    personal && status.state === "failed" && status.kind === "cancelled";
-  const provisional = personal && status.state !== "ready" && !cancelled;
-  // In both cases the page renders before viewScores settles.
-  const early = provisional || cancelled;
-  let view: ViewScores;
-  if (early) {
-    view = {
-      personal: true,
-      reason:
-        status.state === "failed" && cancelled
-          ? status.message
-          : "The local calculation is not ready yet.",
-      stale: false,
-      snapshot: word.snapshot,
-      view: word.view,
-      calculation: null,
-      scores: [],
-      layers: [],
-      unavailable_scores: [],
-    };
-  } else view = await viewPromise;
+  // Scores under the selected view. In the personal view the page always
+  // draws first without scores in the order of the word response. When the
+  // local ranking settles, the page updates in place: every definition,
+  // control and disclosure stays, and only the scores, the notes and, while
+  // the reader has not started to read, the order change.
+  let view: ViewScores = personal
+    ? {
+        personal: true,
+        reason: PERSONAL_NOT_READY_REASON,
+        snapshot: word.snapshot,
+        view: word.view,
+        calculation: null,
+        scores: [],
+        layers: [],
+        unavailable_scores: [],
+      }
+    : await viewPromise;
   if (!context.live()) return;
   const own = app.session.preferences.myJudgmentsFirst
     ? await app.own.registers()
@@ -519,115 +494,23 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const statusOf = (definition: string) =>
     word.statuses.find((s) => s.event === definition)?.state;
   // The part of the page that depends on scores. It is built once. A
-  // settled calculation updates it in place.
+  // settled ranking updates it in place.
   const part = el("div", { class: "word-scored" });
   main.append(part);
-  // The current reason for unavailable personal scores. The page reads it
-  // when it builds each score, and the note's listener keeps it current.
-  const live = { reason: view.reason ?? undefined, stale: view.stale };
-  let staleLine: HTMLElement | null = null;
-  const staleNote =
-    "The local calculation uses another snapshot or view. Recompute from records for these definitions.";
-  const unavailableTitle = "Score unavailable in the personal view.";
-  /** The reason that a calculation status gives, or null for a ready one for this snapshot. */
-  const statusReason = (
-    status: typeof app.personal.status,
-  ): { reason: string; stale: boolean } | null => {
-    if (status.state === "ready")
-      return status.snapshot === word.snapshot && status.view === word.view
-        ? null
-        : { reason: staleReason(status, word), stale: true };
-    if (status.state === "failed")
-      return { reason: status.message, stale: false };
-    return {
-      reason:
-        status.state === "idle"
-          ? "No local calculation yet."
-          : "The local calculation is not ready yet.",
-      stale: false,
-    };
-  };
-  let note: HTMLElement | null = null;
-  let showNote: ((reason: string, stale: boolean) => void) | null = null;
-  /**
-   * Says that the calculation settled, for a note that stays while it has
-   * focus: that scores are shown, or, when the page displays no score, that
-   * the calculation finished.
-   */
-  let noteShown: ((scoresShown: boolean) => void) | null = null;
-  if (view.personal && view.reason) {
-    const shown = p("", "small");
-    note = shown;
-    const noteText = text("");
-    shown.append(noteText);
-    let recompute: HTMLButtonElement | null = null;
-    // The note follows the live calculation state, like the panel above it.
-    // A later failure, cancel, or retry replaces the reason instead of
-    // leaving the first reason beside a panel that says another. The text
-    // changes in place, and the recompute button, once shown, stays in the
-    // document, so a reader who activated it keeps focus on it.
-    showNote = (reason: string, stale: boolean) => {
-      noteText.textContent = `Personal scores are unavailable: ${reason} ${myJudgmentsFirst ? "Your judgments appear first, followed by event order." : "Definitions appear in event order."} No numeric score is assumed.`;
-      if (stale && !recompute) {
-        recompute = button(
-          "Recompute for this snapshot",
-          () => {
-            void app.personal
-              .ensure({ mode: "personal", refresh: true })
-              .then((status) => {
-                if (status.state === "ready") rerender();
-              });
-          },
-          { class: "btn btn-quiet" },
-        );
-        shown.append(text(" "), recompute);
-      }
-    };
-    showNote(view.stale ? staleNote : view.reason, view.stale);
-    noteShown = (scoresShown) => {
-      showNote = null;
-      noteText.textContent = scoresShown
-        ? "Personal scores for this snapshot are shown."
-        : "The personal calculation for this snapshot finished.";
-    };
-    part.append(shown);
-    // Every place that states the reason follows the current status: the
-    // note, the "Source and scores" line, and the score titles and details.
-    // The first call reconciles a status that changed while the page read
-    // the reader's own history. The listener ends when the note leaves the
-    // page, for example when scores arrive.
-    onDisconnect(
-      shown,
-      app.personal.subscribe((status) => {
-        // A note kept for focus after the scores arrived follows no status.
-        if (!context.live() || !showNote) return;
-        const current = statusReason(status);
-        // A ready calculation for this snapshot: the page's own read gives
-        // its reason, which can be specific to this word. The settled read
-        // updates the page.
-        if (!current) return;
-        const { reason, stale } = current;
-        live.reason = reason;
-        live.stale = stale;
-        showNote?.(stale ? staleNote : reason, stale);
-        if (staleLine) {
-          staleLine.textContent = reason;
-          staleLine.hidden = !stale;
-        }
-        for (const score of part.querySelectorAll<HTMLElement>(
-          ".judgment .score.unavailable",
-        ))
-          if (score.title.startsWith(unavailableTitle))
-            score.title = `${unavailableTitle} ${reason}`;
-        // An open "Score details" disclosure keeps its place, its controls,
-        // and focus. Only its reason text changes.
-        for (const text of part.querySelectorAll<HTMLElement>(
-          "details.judgment-details [data-personal-reason]",
-        ))
-          text.textContent = personalReasonText(reason);
-      }),
-    );
-  }
+  // The current reason for unavailable personal scores. Each score control
+  // reads it through a getter.
+  const live = { reason: view.reason ?? undefined };
+  const orderSentence = myJudgmentsFirst
+    ? "Your judgments appear first, followed by event order."
+    : "Definitions appear in event order.";
+  const scoresNote = personal
+    ? personalScoresNote(app, context, {
+        insert: (note) => part.prepend(note),
+        order: orderSentence,
+        onRetry: rerender,
+      })
+    : null;
+  scoresNote?.scheduleNotReady();
   if (!view.personal && view.calculation === null)
     part.append(
       p("Ranking is unavailable for this word. No score is assumed.", "small"),
@@ -641,13 +524,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       "div",
       { class: "body" },
       provenance,
-      view.personal && view.reason
-        ? (staleLine = el("p", {
-            class: "small",
-            text: live.stale ? (live.reason ?? "") : "",
-            hidden: !live.stale,
-          }))
-        : null,
       personal ? null : recomputePanel(app, id, word),
     ),
   );
@@ -750,7 +626,10 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const refresh = () => {
     void (async () => {
       try {
-        await getWord(id, { fresh: true });
+        await getWord(id, {
+          fresh: true,
+          inputs: wantsRankingInputs(app),
+        });
       } catch {}
     })();
   };
@@ -778,9 +657,9 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       revisions: allRecords,
       word,
       onChange: refresh,
-      // Score details show reviewers, which a provisional render does not
+      // Score details show reviewers, which a first personal draw does not
       // know yet. The update adds them.
-      deferScoreDetails: provisional,
+      deferScoreDetails: personal,
     });
     block.dataset.key = definition;
     blocks.set(definition, block);
@@ -951,7 +830,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         assignment: entry.assignment,
         eligible,
         // As for definitions, score details wait for known scores.
-        slot: scoreSlot(app, target, judgmentOptions, byline, provisional),
+        slot: scoreSlot(app, target, judgmentOptions, byline, personal),
       });
       card.append(byline);
       card.append(
@@ -1027,43 +906,13 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       part.getBoundingClientRect().top < 0
     );
   };
-  if (early)
+  if (personal)
     void viewPromise.then(async (settled) => {
       if (!context.live() || !part.isConnected) return;
-      // A cancel settles with the same reason. Nothing changes then.
-      if (!settled.calculation && settled.reason === view.reason) return;
       await pressFinished();
       if (!context.live() || !part.isConnected) return;
       view = settled;
-      let keptNote = false;
-      // A read that ended without scores can be older than the status: a
-      // retry may have failed differently since. The status then gives the
-      // reason, as the note's listener does.
-      const current = settled.calculation
-        ? null
-        : statusReason(app.personal.status);
-      live.reason = current?.reason ?? settled.reason ?? undefined;
-      live.stale = current?.stale ?? settled.stale;
-      if (settled.personal && live.reason) {
-        showNote?.(live.stale ? staleNote : live.reason, live.stale);
-        for (const text of part.querySelectorAll<HTMLElement>(
-          "details.judgment-details [data-personal-reason]",
-        ))
-          text.textContent = personalReasonText(live.reason);
-      } else {
-        // Scores are known. The note leaves the page, which ends its
-        // listener.
-        // A reader who has focus in it keeps the note until focus leaves.
-        const done = note;
-        note = null;
-        // Its text changes at once, after the scores below are drawn.
-        if (done?.contains(document.activeElement)) {
-          keptNote = true;
-          done.addEventListener("focusout", () => done.remove(), {
-            once: true,
-          });
-        } else done?.remove();
-      }
+      live.reason = settled.reason ?? undefined;
       // The line changes in place. Its leading parts keep their nodes
       // while their text is the same, so a selection in them stays.
       const kept = [...provenance.childNodes];
@@ -1077,10 +926,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         unchanged++;
       for (const node of kept.slice(unchanged)) node.remove();
       provenance.append(...fresh.slice(unchanged));
-      if (staleLine) {
-        staleLine.textContent = live.stale ? (live.reason ?? "") : "";
-        staleLine.hidden = !live.stale;
-      }
       profileSlot.replaceChildren(
         ...(unknownProfileOf(settled) ? [profileNote(settled)] : []),
       );
@@ -1094,10 +939,17 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
           unavailable: !eligible || scored.unavailable,
         });
       }
-      if (keptNote)
-        noteShown?.(
+      if (settled.reason !== null) {
+        scoresNote?.showUnavailable(settled.reason);
+        for (const reasonNode of part.querySelectorAll<HTMLElement>(
+          "details.judgment-details [data-personal-reason]",
+        ))
+          reasonNode.textContent = personalReasonText(settled.reason);
+      } else {
+        scoresNote?.settle(
           part.querySelector(".judgment .score:not(.unavailable)") !== null,
         );
+      }
       const order = orderOf(settled).ordered.map((o) => o.id);
       const same = order.join(" ") === currentOrder().join(" ");
       if (same || !readerStarted()) {

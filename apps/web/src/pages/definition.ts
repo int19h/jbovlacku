@@ -26,6 +26,7 @@ import {
 import { definitionBlock } from "../components/definition.ts";
 import { renderRichText } from "../model/richtext.ts";
 import { identityLink } from "../components/attribution.ts";
+import { wantsRankingInputs } from "../components/localview.ts";
 
 export async function definitionPage(
   route: Route,
@@ -111,7 +112,10 @@ export async function definitionPage(
   let word: WordResponse | null = null;
   const wordKey = definition.envelope.header.action.word as string;
   try {
-    word = await getWord(wordKey, { signal: context.signal });
+    word = await getWord(wordKey, {
+      signal: context.signal,
+      inputs: wantsRankingInputs(app),
+    });
   } catch {}
   if (!context.live()) return;
   const siblings: LoadedRecord<DefinitionBody>[] = [];

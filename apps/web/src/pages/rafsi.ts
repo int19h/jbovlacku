@@ -38,7 +38,7 @@ import {
 import { getWord, loadRecord } from "../data/api.ts";
 import type { PackageEntryV2, RafsiBody } from "../model/types.ts";
 import { identityLink } from "../components/attribution.ts";
-import { viewScores } from "../components/localview.ts";
+import { viewScores, wantsRankingInputs } from "../components/localview.ts";
 import { judgmentControl, scoreDetails } from "../components/judgment.ts";
 import { renderRichText } from "../model/richtext.ts";
 import { editorLoadError } from "../components/editor-load-error.ts";
@@ -237,7 +237,10 @@ async function pairCard(
     ),
   );
   try {
-    const word = await getWord(id, { signal: context.signal });
+    const word = await getWord(id, {
+      signal: context.signal,
+      inputs: wantsRankingInputs(app),
+    });
     if (!context.live()) return card;
     const assignment = word.assignments.find((a) => a.id === pair);
     const view = await viewScores(app, id, word);

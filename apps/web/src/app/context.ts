@@ -186,6 +186,7 @@ export class OwnState {
 export interface App {
   store: LocalStore;
   personal: import("../data/personal.ts").PersonalCalculator;
+  ranker: import("../data/ranker.ts").Ranker;
   session: Session;
   delivery: DeliveryEngine;
   signer: Signer;

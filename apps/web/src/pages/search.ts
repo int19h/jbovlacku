@@ -66,7 +66,11 @@ import type {
   SearchHit,
   WordResponse,
 } from "../model/types.ts";
-import { calculationPanel, viewScores } from "../components/localview.ts";
+import {
+  calculationPanel,
+  viewScores,
+  wantsRankingInputs,
+} from "../components/localview.ts";
 import { judgmentControl } from "../components/judgment.ts";
 import {
   attribution,
@@ -1070,6 +1074,7 @@ function hitRow(
           snapshot: remote.snapshot,
           view: remote.view,
           signal: context.signal,
+          inputs: wantsRankingInputs(app),
         });
       } catch {}
       if (!context.live()) return;
