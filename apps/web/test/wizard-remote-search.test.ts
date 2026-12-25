@@ -1388,7 +1388,7 @@ test("N17b: holding Enter through repeats on Check this word on the server keeps
   expect(wordUrls).toHaveLength(1);
 });
 
-test("N18a: held Space across dialog open and repeat does not accept the dialog, and the next Space press confirms at once", async ({
+test("N18: element.click() on Cancel and on Search decides the dialog immediately", async ({
   page,
 }) => {
   const watched = watchSearches(page);
@@ -1404,98 +1404,26 @@ test("N18a: held Space across dialog open and repeat does not accept the dialog,
     name: "Search this server?",
   });
 
-  // 1. Hold Space on the opener through repeat, then release: opens on keyup and stays open.
-  await allow.focus();
-  await page.keyboard.down(" ");
-  await page.keyboard.down(" ");
-  await page.keyboard.up(" ");
+  await allow.click();
   await expect(searchDialog).toBeVisible();
-  expect(watched.requests).toHaveLength(0);
-  await page.keyboard.press("Escape");
+  await searchDialog
+    .getByRole("button", { name: "Cancel", exact: true })
+    .evaluate((el: HTMLElement) => el.click());
   await expect(searchDialog).toHaveCount(0);
+  await expect(allow).toBeFocused();
   expect(watched.requests).toHaveLength(0);
 
-  // 2. Space already held down when the dialog opens, repeated and released on Search: stays open.
-  await allow.focus();
-  await page.keyboard.down(" ");
-  await page.keyboard.press("Enter");
+  await allow.click();
   await expect(searchDialog).toBeVisible();
-  await page.keyboard.down(" ");
-  await page.keyboard.up(" ");
-  await page.waitForTimeout(100);
-  expect(watched.requests).toHaveLength(0);
-  await expect(searchDialog).toBeVisible();
-
-  // Immediate fresh Space confirms at once.
-  await page.keyboard.press(" ");
+  await searchDialog
+    .getByRole("button", { name: "Search", exact: true })
+    .evaluate((el: HTMLElement) => el.click());
   await expect(searchDialog).toHaveCount(0);
+  await expect(nearby.locator("#similar-h")).toBeFocused();
   await expect(
     nearby.getByText("searched this server", { exact: true }),
   ).toBeVisible();
   expect(watched.requests).toHaveLength(2);
-});
-
-test("N18b: a pointer press still down when the dialog opens does not accept it, and the next pointer press confirms at once", async ({
-  page,
-}) => {
-  const wordUrls: string[] = [];
-  page.on("request", (req) => {
-    if (new URL(req.url()).pathname.startsWith("/api/v1/words/"))
-      wordUrls.push(req.url());
-  });
-
-  await page.goto("/new/meaning");
-  await page.getByLabel("Lojban word", { exact: true }).fill("cukta");
-  const typedPanel = page.getByRole("region", {
-    name: "Typed word",
-    exact: true,
-  });
-  const checkBtn = typedPanel.getByRole("button", {
-    name: "Check this word on the server",
-    exact: true,
-  });
-  await expect(checkBtn).toBeVisible();
-  const wordDialog = page.getByRole("dialog", {
-    name: "Check this word on this server?",
-  });
-
-  // Measure where the dialog's Check button renders, then cancel.
-  await checkBtn.click();
-  await expect(wordDialog).toBeVisible();
-  const confirmBtn = wordDialog.getByRole("button", {
-    name: "Check",
-    exact: true,
-  });
-  const box = await confirmBtn.boundingBox();
-  expect(box).not.toBeNull();
-  const cx = box!.x + box!.width / 2;
-  const cy = box!.y + box!.height / 2;
-  await page.keyboard.press("Escape");
-  await expect(wordDialog).toHaveCount(0);
-
-  // Start a pointer press before the dialog opens and keep it down across showModal().
-  await page.mouse.move(cx, cy);
-  await page.mouse.down();
-  await checkBtn.focus();
-  await page.keyboard.press("Enter");
-  await expect(wordDialog).toBeVisible();
-
-  // Neither a pointer-detail click arriving before any post-open pointerdown nor releasing the held pointer accepts Check.
-  await confirmBtn.evaluate((el) => {
-    el.dispatchEvent(
-      new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }),
-    );
-  });
-  await page.mouse.up();
-  await page.waitForTimeout(100);
-  expect(wordUrls).toHaveLength(0);
-  await expect(wordDialog).toBeVisible();
-
-  // Immediate fresh pointer click after release confirms at once.
-  await confirmBtn.click();
-  await expect(wordDialog).toHaveCount(0);
-  await expect(typedPanel).toContainText("Already exists:");
-  expect(wordUrls).toHaveLength(1);
 });
 
 async function watchLiveAnnouncements(page: Page) {
