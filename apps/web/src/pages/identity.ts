@@ -384,8 +384,7 @@ export async function identityPage(
           unlockError.hidden = false;
           app.announce(unlockError.textContent);
           submit.disabled = false;
-          if (focus.shouldRestore())
-            pass.input.focus({ preventScroll: true });
+          if (focus.shouldRestore()) pass.input.focus({ preventScroll: true });
         }
       });
       lockRow.append(form);
@@ -735,7 +734,9 @@ function importBackupForm(
     () => {
       pass.input.type = pass.input.type === "password" ? "text" : "password";
       reveal.textContent =
-        pass.input.type === "password" ? "Reveal passphrase" : "Hide passphrase";
+        pass.input.type === "password"
+          ? "Reveal passphrase"
+          : "Hide passphrase";
     },
     { class: "btn btn-quiet" },
   );
@@ -867,8 +868,7 @@ function backupTestForm(
       testError.hidden = false;
       app.announce(testError.textContent);
       submit.disabled = false;
-      if (focus.shouldRestore())
-        pass.input.focus({ preventScroll: true });
+      if (focus.shouldRestore()) pass.input.focus({ preventScroll: true });
     }
   });
   return form;

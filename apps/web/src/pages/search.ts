@@ -247,8 +247,10 @@ export async function searchPage(
   if (punctuationNote) main.append(p(punctuationNote, "meta"));
   // Search source: the downloaded package in local mode, otherwise this server.
   let cached: CachedPackage | undefined;
-  let packageProblem: "storage" | "unreadable" | "invalid" | undefined =
-    app.session.storageAvailable ? undefined : "storage";
+  let packageProblem: "storage" | "unreadable" | "invalid" | undefined = app
+    .session.storageAvailable
+    ? undefined
+    : "storage";
   let initialLocal: PackageSearchResult | undefined;
   if (
     app.session.preferences.searchMode === "local" &&
@@ -1205,8 +1207,7 @@ function hitRow(
       }
     } else meta.append(text("Author unavailable in this package"));
     if (entry?.classification.selmaho.length) {
-      selmaho.textContent = entry.classification.selmaho
-        .join(", ");
+      selmaho.textContent = entry.classification.selmaho.join(", ");
       selmaho.hidden = false;
     }
   }

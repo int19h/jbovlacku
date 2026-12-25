@@ -35,14 +35,14 @@ For a personal view, its label reads “Trust: personal view.” The label follo
 The footer uses 13px text, 14px vertical padding, and gaps of 6px by 18px.
 Editor action bars supplement this navigation. They do not remove it.
 
-| Surface | Maximum width | Main padding |
-| --- | --- | --- |
-| Search | 40rem | 18px top, 20px sides, 56px bottom |
-| Word | 44rem | 36px top, 20px sides, 64px bottom |
-| Local identity, public identity, trust | 40rem | 36px top, 20px sides, 64px bottom |
-| Not delivered | 44rem | 36px top, 20px sides, 64px bottom |
-| Wizard | 64rem | 32px top and sides of 20px |
-| Publish step | 64rem | 32px top, 20px sides, 48px bottom |
+| Surface                                | Maximum width | Main padding                      |
+| -------------------------------------- | ------------- | --------------------------------- |
+| Search                                 | 40rem         | 18px top, 20px sides, 56px bottom |
+| Word                                   | 44rem         | 36px top, 20px sides, 64px bottom |
+| Local identity, public identity, trust | 40rem         | 36px top, 20px sides, 64px bottom |
+| Not delivered                          | 44rem         | 36px top, 20px sides, 64px bottom |
+| Wizard                                 | 64rem         | 32px top and sides of 20px        |
+| Publish step                           | 64rem         | 32px top, 20px sides, 48px bottom |
 
 Widths include the horizontal padding. The main content fills available space up to its maximum width.
 The page uses neutral background, a surface header, and thin separators.
@@ -56,19 +56,19 @@ An orthography choice changes display only. Copy controls offer an explicit form
 The gismu source table includes Noto Sans Devanagari, Noto Sans Arabic, and Noto Sans SC.
 Self-host the required fonts, script subsets, and symbols. Retain their notices under the [dependency guide](dependencies.md).
 
-| Use | Size | Weight | Other values |
-| --- | --- | --- | --- |
-| Body | 16px | 400 | Line height 1.5 |
-| Result headword | 21px | 640 | Letter spacing -0.01em |
-| Result definition | 17px | 400 | Line height 1.55 |
-| Word headword and selected builder form | 44px | 680 | Line height 1.1, letter spacing -0.025em |
-| Word definition | 21px | 400 | Same layout for all alternatives |
-| Editor heading | 28px | 660 | Line height 1.2, letter spacing -0.015em |
-| Metadata and field labels | 13px | 400 | Secondary or tertiary text |
-| Header search | 18px | 400 | Minimum height 48px |
-| Step label | 14px | 500 | Current step weight 650 |
-| Step number | 12px | 650 | 24px circle |
-| AI tag | 11px | 700 | Letter spacing 0.06em |
+| Use                                     | Size | Weight | Other values                             |
+| --------------------------------------- | ---- | ------ | ---------------------------------------- |
+| Body                                    | 16px | 400    | Line height 1.5                          |
+| Result headword                         | 21px | 640    | Letter spacing -0.01em                   |
+| Result definition                       | 17px | 400    | Line height 1.55                         |
+| Word headword and selected builder form | 44px | 680    | Line height 1.1, letter spacing -0.025em |
+| Word definition                         | 21px | 400    | Same layout for all alternatives         |
+| Editor heading                          | 28px | 660    | Line height 1.2, letter spacing -0.015em |
+| Metadata and field labels               | 13px | 400    | Secondary or tertiary text               |
+| Header search                           | 18px | 400    | Minimum height 48px                      |
+| Step label                              | 14px | 500    | Current step weight 650                  |
+| Step number                             | 12px | 650    | 24px circle                              |
+| AI tag                                  | 11px | 700    | Letter spacing 0.06em                    |
 
 Lower-ranked definitions use secondary text without a smaller or incomplete block.
 Scores and place numbers use tabular figures. Names use `<bdi>` to isolate their writing direction.
@@ -85,25 +85,25 @@ The theme follows the system preference. Settings can provide an explicit appear
 These tokens define the starting palette. Implementations must meet the frontend's WCAG 2.2 AA release target.
 Decorative separators do not establish sufficient contrast for interactive boundaries or selected states.
 
-| Token | Light | Dark | Use |
-| --- | --- | --- | --- |
-| `bg` | `#f7f7f4` | `#121315` | Page background |
-| `surface` | `#ffffff` | `#1a1c1f` | Header, fields, cards |
-| `sunk` | `#eeeeea` | `#222429` | Place strips, quiet hover |
-| `line` | `#e3e3dd` | `#2c2f34` | Decorative separators |
-| `line2` | `#c9c9c1` | `#3d4147` | Secondary decorative borders |
-| `ink` | `#1a1c1e` | `#ecebe6` | Main text |
-| `ink2` | `#474c52` | `#c0c2c5` | Secondary text |
-| `ink3` | `#656b72` | `#9da1a7` | Metadata |
-| `accent` | `#0e6a5b` | `#5ec4ab` | Links, selected state |
-| `accent-hover` | `#0a5549` | `#7fd3be` | Active hover |
-| `on-accent` | `#ffffff` | `#06201a` | Text on primary buttons |
-| `accent-soft` | `#e2efea` | `#16352e` | Selected backgrounds, AI tag |
-| `mark` | `#d6ece4` | `#1f4a40` | Search matches |
-| `warn` | `#7a4a00` | `#f0c47e` | Warning text |
-| `warn-soft` | `#fbf0d9` | `#33270f` | Warning backgrounds |
-| `warn-line` | `#e9cf9b` | `#5b4520` | Warning border |
-| `focus` | `#2b63d9` | `#8db0ff` | Keyboard focus |
+| Token          | Light     | Dark      | Use                          |
+| -------------- | --------- | --------- | ---------------------------- |
+| `bg`           | `#f7f7f4` | `#121315` | Page background              |
+| `surface`      | `#ffffff` | `#1a1c1f` | Header, fields, cards        |
+| `sunk`         | `#eeeeea` | `#222429` | Place strips, quiet hover    |
+| `line`         | `#e3e3dd` | `#2c2f34` | Decorative separators        |
+| `line2`        | `#c9c9c1` | `#3d4147` | Secondary decorative borders |
+| `ink`          | `#1a1c1e` | `#ecebe6` | Main text                    |
+| `ink2`         | `#474c52` | `#c0c2c5` | Secondary text               |
+| `ink3`         | `#656b72` | `#9da1a7` | Metadata                     |
+| `accent`       | `#0e6a5b` | `#5ec4ab` | Links, selected state        |
+| `accent-hover` | `#0a5549` | `#7fd3be` | Active hover                 |
+| `on-accent`    | `#ffffff` | `#06201a` | Text on primary buttons      |
+| `accent-soft`  | `#e2efea` | `#16352e` | Selected backgrounds, AI tag |
+| `mark`         | `#d6ece4` | `#1f4a40` | Search matches               |
+| `warn`         | `#7a4a00` | `#f0c47e` | Warning text                 |
+| `warn-soft`    | `#fbf0d9` | `#33270f` | Warning backgrounds          |
+| `warn-line`    | `#e9cf9b` | `#5b4520` | Warning border               |
+| `focus`        | `#2b63d9` | `#8db0ff` | Keyboard focus               |
 
 Amber appears on warnings and conflicts. State never depends on color alone.
 Focus uses a 3px outline with a 2px offset. Search matches use a 3px radius and 2px horizontal padding.
@@ -254,7 +254,7 @@ The right column is “Close in meaning,” with existing words and exact defini
 Both columns can start from a 360px basis and stack at narrow widths.
 
 “By words” uses a local package initially and does not inherit ordinary remote-search upload settings.
-If that package is missing, the note links to Settings for download and offers a server search.
+If that package is missing, the note links to Settings for download and offers a server search. When a local check takes more than five seconds, the panel also offers a server search while the check continues.
 Changing the query words or language discards nearby results and errors. Each lookup reads the current language package, so a later download restores local suggestions.
 
 An explicit remote lexical request opens an in-app dialog that names the server, the language, and up to six query words.
@@ -397,12 +397,12 @@ The firmer text starts at six places. The note never blocks Next or Publish and 
 Offer “Hide for this draft” with a 44px touch target. Keep that choice in the local draft only, outside signed records.
 Use the warning colors and a named disclosure for the help. Keep the text readable at 360 CSS pixels.
 
-| Arity control | Format representation | Required behavior |
-| --- | --- | --- |
-| “Exactly N” | `{"mode":"fixed","count":N}` | Declare each place from 1 through N. |
-| “N or more” | `{"mode":"variadic","minimum":N}` | Provide the required prefix and tail. |
-| “Depends on context” | `{"mode":"context"}` | Keep explicit declarations without a completeness claim. |
-| Unspecified structure | `frame: null` | Preserve uncertainty rather than guessing zero places. |
+| Arity control         | Format representation             | Required behavior                                        |
+| --------------------- | --------------------------------- | -------------------------------------------------------- |
+| “Exactly N”           | `{"mode":"fixed","count":N}`      | Declare each place from 1 through N.                     |
+| “N or more”           | `{"mode":"variadic","minimum":N}` | Provide the required prefix and tail.                    |
+| “Depends on context”  | `{"mode":"context"}`              | Keep explicit declarations without a completeness claim. |
+| Unspecified structure | `frame: null`                     | Preserve uncertainty rather than guessing zero places.   |
 
 Kind of thing is a convenient view over the full `type_hints` schema.
 It preserves alternatives, tags, custom HTTPS tags, abstractors, relation arity, and notes.

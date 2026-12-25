@@ -18,7 +18,10 @@ interface RecordedSearch {
   response?: SearchResponse;
 }
 
-function watchSearches(page: Page, options: { captureResponses?: boolean } = {}) {
+function watchSearches(
+  page: Page,
+  options: { captureResponses?: boolean } = {},
+) {
   const requests: RecordedSearch["body"][] = [];
   const responses: { q: string; data: SearchResponse }[] = [];
   let nativeDialogs = 0;
@@ -87,7 +90,9 @@ test("N1 [F]: multi-word nearby server search sends five requests with pinned sn
       nearby.getByText("searched this server", { exact: true }),
     ).toBeVisible();
   } else {
-    await expect.poll(() => watched.responses.length, { timeout: 5000 }).toBeGreaterThanOrEqual(1);
+    await expect
+      .poll(() => watched.responses.length, { timeout: 5000 })
+      .toBeGreaterThanOrEqual(1);
   }
 
   expect(watched.requests.map((r) => r.q)).toEqual([
@@ -172,7 +177,9 @@ test("N3 [F]: multi-word nearby server search ranks combined hits identically to
       nearby.getByText("searched this server", { exact: true }),
     ).toBeVisible();
   } else {
-    await expect.poll(() => watched.responses.length, { timeout: 5000 }).toBeGreaterThanOrEqual(1);
+    await expect
+      .poll(() => watched.responses.length, { timeout: 5000 })
+      .toBeGreaterThanOrEqual(1);
   }
 
   const terms = ["small", "blue", "library", "author", "dictionary"];
@@ -197,6 +204,7 @@ test("N4 [F]: edits that leave nearby words unchanged send zero requests and kee
   await page.goto("/new/meaning");
   const nearby = page.getByRole("region", { name: "Close in meaning" });
   const meaning = page.getByLabel("Meaning", { exact: true });
+  await expect(nearby).toBeVisible();
   await meaning.fill("a small blue bird that sings");
   await nearby
     .getByRole("button", { name: "allow server search", exact: true })
@@ -249,6 +257,7 @@ test("N5: changing a word ends consent, clears the list, and restores allow serv
   await page.goto("/new/meaning");
   const nearby = page.getByRole("region", { name: "Close in meaning" });
   const meaning = page.getByLabel("Meaning", { exact: true });
+  await expect(nearby).toBeVisible();
   await meaning.fill("a small blue bird that sings");
   await nearby
     .getByRole("button", { name: "allow server search", exact: true })
@@ -309,6 +318,7 @@ test("N6 [F]: changing a word while the first request is in flight sends no rema
   await page.goto("/new/meaning");
   const nearby = page.getByRole("region", { name: "Close in meaning" });
   const meaning = page.getByLabel("Meaning", { exact: true });
+  await expect(nearby).toBeVisible();
   await meaning.fill("a small blue bird that sings");
   await nearby
     .getByRole("button", { name: "allow server search", exact: true })
@@ -620,11 +630,277 @@ test("N13: saved local package shows no server control and sends zero search req
   await page.getByLabel("Meaning", { exact: true }).fill("written work");
   await expect(serverButtons).toHaveCount(0);
   await expect(
-    nearby.locator("ol.similar").getByRole("link", { name: "cukta", exact: true }),
+    nearby
+      .locator("ol.similar")
+      .getByRole("link", { name: "cukta", exact: true }),
   ).toBeVisible();
   await expect(nearby).toContainText("by words, from the downloaded package");
   await expect(serverButtons).toHaveCount(0);
   expect(watched.requests).toHaveLength(0);
+});
+
+test("N14 [F]: MutationObserver records no server control, keeps downloaded-package label after first answer, and shows no empty-result flash while checking", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "Chromium-only in spec 3.7");
+  await downloadEnglishPackage(page);
+  const watched = watchSearches(page);
+
+  await page.goto("/new/meaning");
+  const nearby = page.getByRole("region", { name: "Close in meaning" });
+  const meaning = page.getByLabel("Meaning", { exact: true });
+  await expect(nearby).toBeVisible();
+
+  await page.evaluate(() => {
+    const panel = document.querySelector<HTMLElement>(
+      'section[aria-labelledby="similar-h"]',
+    )!;
+    const states: {
+      hasAllowButton: boolean;
+      hasDownloadText: boolean;
+      modeText: string;
+      noteText: string;
+      afterFirstAnswer: boolean;
+      checkRunning: boolean;
+    }[] = [];
+    let firstAnswered = false;
+    let checkRunning = false;
+    (globalThis as any).__n14States = states;
+    (globalThis as any).__setN14CheckRunning = (v: boolean) => {
+      checkRunning = v;
+    };
+    const record = () => {
+      const text = panel.textContent ?? "";
+      const buttons = [...panel.querySelectorAll("button")].map(
+        (b) => b.textContent?.trim() ?? "",
+      );
+      const modeText =
+        panel
+          .querySelector("#similar-h")
+          ?.parentElement?.querySelector("span.meta")?.textContent ?? "";
+      const noteText = panel.querySelector("ol.similar + p")?.textContent ?? "";
+      const hitsCount = panel.querySelectorAll("ol.similar li").length;
+      if (modeText.includes("from the downloaded package") && hitsCount > 0) {
+        firstAnswered = true;
+        checkRunning = false;
+      }
+      states.push({
+        hasAllowButton: buttons.includes("allow server search"),
+        hasDownloadText: text.includes("Download a search package"),
+        modeText,
+        noteText,
+        afterFirstAnswer: firstAnswered,
+        checkRunning,
+      });
+    };
+    record();
+    const observer = new MutationObserver(record);
+    observer.observe(panel, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+    });
+  });
+
+  await meaning.focus();
+  for (const ch of "book") {
+    await page.evaluate(() => (globalThis as any).__setN14CheckRunning(true));
+    await page.keyboard.type(ch);
+    await page.waitForTimeout(150);
+  }
+  await expect(
+    nearby
+      .locator("ol.similar")
+      .getByRole("link", { name: "cukta", exact: true }),
+  ).toBeVisible();
+
+  for (const ch of " paper") {
+    await page.evaluate(() => (globalThis as any).__setN14CheckRunning(true));
+    await page.keyboard.type(ch);
+    await page.waitForTimeout(150);
+  }
+  await page.waitForTimeout(600);
+  await expect(
+    nearby
+      .locator("ol.similar")
+      .getByRole("link", { name: "cukta", exact: true }),
+  ).toBeVisible();
+
+  const states = await page.evaluate(
+    () =>
+      (globalThis as any).__n14States as {
+        hasAllowButton: boolean;
+        hasDownloadText: boolean;
+        modeText: string;
+        noteText: string;
+        afterFirstAnswer: boolean;
+        checkRunning: boolean;
+      }[],
+  );
+  expect(states.length).toBeGreaterThan(0);
+  expect(states.some((s) => s.hasAllowButton)).toBe(false);
+  expect(states.some((s) => s.hasDownloadText)).toBe(false);
+  const afterFirst = states.filter((s) => s.afterFirstAnswer);
+  expect(afterFirst.length).toBeGreaterThan(0);
+  for (const s of afterFirst) {
+    expect(s.modeText).toContain("from the downloaded package");
+  }
+  for (const s of states.filter((s) => s.checkRunning)) {
+    expect(s.noteText).not.toContain("No close definitions found");
+  }
+  expect(watched.requests).toHaveLength(0);
+});
+
+test("N15: held local check offers server search after 5 seconds and keeps the server run when local answers arrive", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  await downloadEnglishPackage(page);
+  await page.addInitScript(() => {
+    const held: (() => void)[] = [];
+    (globalThis as any).heldNearby = held;
+    (globalThis as any).holdNearbyActive = true;
+    const NativeWorker = globalThis.Worker;
+    globalThis.Worker = class extends NativeWorker {
+      postMessage(message: any, ...options: unknown[]) {
+        const send = () =>
+          Reflect.apply(super.postMessage, this, [message, ...options]);
+        if ((globalThis as any).holdNearbyActive && message.options?.nearby)
+          held.push(send);
+        else send();
+      }
+    };
+  });
+  const watched = watchSearches(page);
+
+  await page.goto("/new/meaning");
+  const nearby = page.getByRole("region", { name: "Close in meaning" });
+  const meaning = page.getByLabel("Meaning", { exact: true });
+  await expect(nearby).toBeVisible();
+  await meaning.fill("book");
+  await page.waitForFunction(() => (globalThis as any).heldNearby.length > 0);
+
+  // Within the first 4 seconds of the local check: no allow button.
+  await page.waitForTimeout(3300);
+  await expect(
+    nearby.getByRole("button", { name: "allow server search", exact: true }),
+  ).toHaveCount(0);
+
+  // After 5 seconds: allow button and the slow note appear.
+  const allow = nearby.getByRole("button", {
+    name: "allow server search",
+    exact: true,
+  });
+  await expect(allow).toBeVisible({ timeout: 3500 });
+  await expect(nearby).toContainText(
+    "The local search is slow. You can wait, or allow a search on this server.",
+  );
+
+  await allow.click();
+  const dialog = page.getByRole("dialog", { name: "Search this server?" });
+  await dialog.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(
+    nearby.getByText("searched this server", { exact: true }),
+  ).toBeVisible();
+  expect(watched.requests).toHaveLength(1);
+  expect(watched.requests[0].q).toBe("book");
+  const firstRow = nearby.locator("ol.similar li").first();
+  await expect(firstRow).toBeVisible();
+
+  const labelBefore = await nearby
+    .getByText("searched this server", { exact: true })
+    .elementHandle();
+  const rowBefore = await firstRow.elementHandle();
+
+  // Release held worker messages: server run stays, zero new requests, same DOM nodes.
+  await page.evaluate(() => {
+    (globalThis as any).holdNearbyActive = false;
+    const held = (globalThis as any).heldNearby as (() => void)[];
+    held.splice(0).forEach((release) => release());
+  });
+  await page.waitForTimeout(400);
+  expect(watched.requests).toHaveLength(1);
+  expect(
+    await nearby
+      .getByText("searched this server", { exact: true })
+      .evaluate((el, prev) => el === prev, labelBefore),
+  ).toBe(true);
+  expect(await firstRow.evaluate((el, prev) => el === prev, rowBefore)).toBe(
+    true,
+  );
+
+  // Change the word: local answer takes over with no server control.
+  await meaning.fill("written volume");
+  await expect(nearby).toContainText("by words, from the downloaded package");
+  await expect(
+    nearby
+      .locator("ol.similar")
+      .getByRole("link", { name: "cukta", exact: true }),
+  ).toBeVisible();
+  await expect(
+    nearby.getByRole("button", { name: /server search/i }),
+  ).toHaveCount(0);
+  expect(watched.requests).toHaveLength(1);
+});
+
+test("N16: releasing a slow local check without consent removes the button, shows local hits, and moves focus to #similar-h", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  await downloadEnglishPackage(page);
+  await page.addInitScript(() => {
+    const held: (() => void)[] = [];
+    (globalThis as any).heldNearby = held;
+    (globalThis as any).holdNearbyActive = true;
+    const NativeWorker = globalThis.Worker;
+    globalThis.Worker = class extends NativeWorker {
+      postMessage(message: any, ...options: unknown[]) {
+        const send = () =>
+          Reflect.apply(super.postMessage, this, [message, ...options]);
+        if ((globalThis as any).holdNearbyActive && message.options?.nearby)
+          held.push(send);
+        else send();
+      }
+    };
+  });
+  const watched = watchSearches(page);
+
+  await page.goto("/new/meaning");
+  const nearby = page.getByRole("region", { name: "Close in meaning" });
+  await page.getByLabel("Meaning", { exact: true }).fill("book");
+  await page.waitForFunction(() => (globalThis as any).heldNearby.length > 0);
+
+  const allow = nearby.getByRole("button", {
+    name: "allow server search",
+    exact: true,
+  });
+  await expect(allow).toBeVisible({ timeout: 7000 });
+  await expect(nearby).toContainText(
+    "The local search is slow. You can wait, or allow a search on this server.",
+  );
+
+  await allow.focus();
+  await expect(allow).toBeFocused();
+
+  await page.evaluate(() => {
+    (globalThis as any).holdNearbyActive = false;
+    const held = (globalThis as any).heldNearby as (() => void)[];
+    held.splice(0).forEach((release) => release());
+  });
+
+  await expect(allow).toHaveCount(0);
+  await expect(nearby).not.toContainText("The local search is slow.");
+  await expect(
+    nearby
+      .locator("ol.similar")
+      .getByRole("link", { name: "cukta", exact: true }),
+  ).toBeVisible();
+  expect(watched.requests).toHaveLength(0);
+  expect(await page.evaluate(() => document.activeElement?.id ?? null)).toBe(
+    "similar-h",
+  );
 });
 
 test("T1 [F]: typed-word server check uses in-app dialog with accurate disclosure and sends no language parameter", async ({
@@ -659,9 +935,7 @@ test("T1 [F]: typed-word server check uses in-app dialog with accurate disclosur
     name: "Check this word on this server?",
   });
   await expect(dialog).toBeVisible({ timeout: 3000 });
-  await expect(dialog).toContainText(
-    `This asks ${host} for the word "cukta".`,
-  );
+  await expect(dialog).toContainText(`This asks ${host} for the word "cukta".`);
   await expect(dialog).toContainText(
     "The request sends this word. It does not send your meaning text or the definition language.",
   );
@@ -913,7 +1187,8 @@ test("S1 [F]: search.ts package notes and identity.ts backup note render links t
   await page.goto("/search?q=book&lang=en");
   const offlineNote = page
     .locator("main .read-error p.notice", {
-      hasText: "Download a search package in Settings to search without a connection.",
+      hasText:
+        "Download a search package in Settings to search without a connection.",
     })
     .first();
   await expect(offlineNote).toBeVisible();

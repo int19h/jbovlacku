@@ -682,8 +682,9 @@ export async function meaningPage(
     texts.some((term) => term.length > SEARCH_QUERY_LENGTH_LIMIT);
   type LocalState = {
     source: "pending" | "local" | "missing" | "invalid" | "unavailable";
-    hits: SearchHit[];
+    hits: SearchHit[] | null;
     error: string;
+    slow: boolean;
   };
   type RemoteRun = {
     key: string;
@@ -695,7 +696,13 @@ export async function meaningPage(
     controller: AbortController;
   };
   let key = makeKey();
-  let local: LocalState = { source: "pending", hits: [], error: "" };
+  let local: LocalState = {
+    source: "pending",
+    hits: null,
+    error: "",
+    slow: false,
+  };
+  let slowTimer: ReturnType<typeof setTimeout> | undefined;
   let remote: RemoteRun | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let nearbyRequest = 0;
@@ -704,6 +711,7 @@ export async function meaningPage(
     "abort",
     () => {
       clearTimeout(timer);
+      clearTimeout(slowTimer);
       remote?.controller.abort();
     },
     { once: true },
@@ -783,15 +791,17 @@ export async function meaningPage(
       if (remote !== run) return;
       const pinned = { snapshot: first.snapshot, view: first.view };
       const rest = await Promise.all(
-        texts.slice(1).map((term) =>
-          remoteDraftSearch(
-            term,
-            lang,
-            10,
-            { signal: controller.signal },
-            pinned,
+        texts
+          .slice(1)
+          .map((term) =>
+            remoteDraftSearch(
+              term,
+              lang,
+              10,
+              { signal: controller.signal },
+              pinned,
+            ),
           ),
-        ),
       );
       if (remote !== run) return;
       run.hits = rankNearby([first, ...rest].map((answer) => answer.hits));
@@ -810,16 +820,123 @@ export async function meaningPage(
     class: "btn btn-quiet",
     style: "padding:0 6px;font-size:13px",
   };
+  const canOfferServer = (texts: readonly string[]) =>
+    remote === null &&
+    texts.length > 0 &&
+    !tooLong(texts) &&
+    (local.slow ||
+      local.source === "missing" ||
+      local.source === "invalid" ||
+      local.source === "unavailable" ||
+      (local.source === "pending" && Boolean(local.error)));
   const render = () => {
     const [texts, lang] = JSON.parse(key) as [string[], string];
     const modeNodes: Node[] = [];
     const listNodes: Node[] = [];
     const noteNodes: Node[] = [];
-    if (local.source === "local") {
-      modeNodes.push(text("by words, from the downloaded package"));
+    const sourceLabel =
+      local.source === "local"
+        ? "by words, from the downloaded package"
+        : local.source === "invalid"
+          ? "saved package is invalid"
+          : local.source === "missing"
+            ? "no local package"
+            : local.source === "unavailable"
+              ? "local package unavailable"
+              : "by words";
+    if (remote !== null) {
+      if (remote.state === "running") {
+        modeNodes.push(
+          text(`${sourceLabel} · `),
+          actsOn(el("span", { text: "searching this server" }), "searching"),
+        );
+      } else if (remote.state === "done") {
+        modeNodes.push(
+          text(`${sourceLabel} · `),
+          actsOn(el("span", { text: "searched this server" }), "searched"),
+        );
+        if (remote.hits.length) {
+          listNodes.push(
+            ...remote.hits
+              .slice(0, 6)
+              .map((hit, index) => buildHitRow(hit, index, remote!.language)),
+          );
+          noteNodes.push(text(`Results from ${location.host}.`));
+        } else {
+          noteNodes.push(
+            text(
+              `No close definitions found on ${location.host}. A new word is fine.`,
+            ),
+          );
+        }
+      } else {
+        modeNodes.push(
+          text(`${sourceLabel} · `),
+          button(
+            "retry server search",
+            () => {
+              if (!remote || remote.state !== "failed") return;
+              void startRemoteRun(remote.key, remote.texts, remote.language);
+            },
+            allowButtonStyle,
+          ),
+        );
+        noteNodes.push(text(remote.error));
+      }
+    } else if (canOfferServer(texts)) {
+      modeNodes.push(
+        text(`${sourceLabel} · `),
+        button(
+          "allow server search",
+          async () => {
+            const askKey = key;
+            const [askTexts, askLanguage] = JSON.parse(askKey) as [
+              string[],
+              string,
+            ];
+            if (!canOfferServer(askTexts)) return;
+            const ok = await confirmSheet(context, {
+              title: "Search this server?",
+              lines: [
+                `This sends these words to ${location.host}: ${askTexts.join(", ")}.`,
+                `Definition language: ${languageName(askLanguage)}.`,
+                "One request is sent for each word. Nothing else from your draft is sent.",
+              ],
+              confirm: "Search",
+              fallbackFocus: similarHeading,
+            });
+            if (
+              !ok ||
+              !context.live() ||
+              key !== askKey ||
+              !canOfferServer(askTexts)
+            )
+              return;
+            void startRemoteRun(askKey, askTexts, askLanguage);
+          },
+          allowButtonStyle,
+        ),
+      );
+      if (local.slow) {
+        noteNodes.push(
+          text(
+            "The local search is slow. You can wait, or allow a search on this server.",
+          ),
+        );
+      } else if (local.error) {
+        noteNodes.push(text(local.error));
+      } else {
+        noteNodes.push(
+          text("Download a search package in "),
+          actsOn(link("Settings", routes.preferences), "settings"),
+          text(" for local nearby search, or allow a search on this server."),
+        );
+      }
+    } else if (local.source === "local") {
+      modeNodes.push(text(sourceLabel));
       if (local.error) {
         noteNodes.push(text(local.error));
-      } else if (texts.length) {
+      } else if (texts.length && local.hits !== null) {
         if (!local.hits.length) {
           noteNodes.push(
             text(
@@ -840,104 +957,13 @@ export async function meaningPage(
         }
       }
     } else {
-      const label =
-        local.source === "invalid"
-          ? "saved package is invalid"
-          : local.source === "missing"
-            ? "no local package"
-            : local.source === "unavailable"
-              ? "local package unavailable"
-              : "by words";
-      if (!remote && !texts.length) {
-        modeNodes.push(text(label));
-      } else if (!remote && tooLong(texts)) {
-        modeNodes.push(text(label));
+      modeNodes.push(text(sourceLabel));
+      if (texts.length && tooLong(texts)) {
         noteNodes.push(
           text(local.error || new SearchQueryTooLongError().message),
         );
-      } else if (!remote && local.source === "pending" && !local.error) {
-        modeNodes.push(text(label));
-      } else if (!remote) {
-        modeNodes.push(
-          text(`${label} · `),
-          button(
-            "allow server search",
-            async () => {
-              const askKey = key;
-              const [askTexts, askLanguage] = JSON.parse(askKey) as [
-                string[],
-                string,
-              ];
-              if (!askTexts.length || tooLong(askTexts)) return;
-              const ok = await confirmSheet(context, {
-                title: "Search this server?",
-                lines: [
-                  `This sends these words to ${location.host}: ${askTexts.join(", ")}.`,
-                  `Definition language: ${languageName(askLanguage)}.`,
-                  "One request is sent for each word. Nothing else from your draft is sent.",
-                ],
-                confirm: "Search",
-                fallbackFocus: similarHeading,
-              });
-              if (
-                !ok ||
-                !context.live() ||
-                key !== askKey ||
-                local.source === "local" ||
-                remote !== null
-              )
-                return;
-              void startRemoteRun(askKey, askTexts, askLanguage);
-            },
-            allowButtonStyle,
-          ),
-        );
-        if (local.error) {
-          noteNodes.push(text(local.error));
-        } else {
-          noteNodes.push(
-            text("Download a search package in "),
-            actsOn(link("Settings", routes.preferences), "settings"),
-            text(" for local nearby search, or allow a search on this server."),
-          );
-        }
-      } else if (remote.state === "running") {
-        modeNodes.push(
-          text(`${label} · `),
-          actsOn(el("span", { text: "searching this server" }), "searching"),
-        );
-      } else if (remote.state === "done") {
-        modeNodes.push(
-          text(`${label} · `),
-          actsOn(el("span", { text: "searched this server" }), "searched"),
-        );
-        if (remote.hits.length) {
-          listNodes.push(
-            ...remote.hits
-              .slice(0, 6)
-              .map((hit, index) => buildHitRow(hit, index, remote!.language)),
-          );
-          noteNodes.push(text(`Results from ${location.host}.`));
-        } else {
-          noteNodes.push(
-            text(
-              `No close definitions found on ${location.host}. A new word is fine.`,
-            ),
-          );
-        }
-      } else {
-        modeNodes.push(
-          text(`${label} · `),
-          button(
-            "retry server search",
-            () => {
-              if (!remote || remote.state !== "failed") return;
-              void startRemoteRun(remote.key, remote.texts, remote.language);
-            },
-            allowButtonStyle,
-          ),
-        );
-        noteNodes.push(text(remote.error));
+      } else if (local.error) {
+        noteNodes.push(text(local.error));
       }
     }
     if (assistanceVisibility(app, context).enabled)
@@ -947,9 +973,15 @@ export async function meaningPage(
           class: "meta touch-link",
         }),
       );
+    const activeBefore = document.activeElement;
+    const hadPanelFocus =
+      activeBefore instanceof HTMLElement && right.contains(activeBefore);
     redraw(modeLabel, modeNodes);
     redraw(list, listNodes);
     redraw(note, noteNodes);
+    if (hadPanelFocus && !activeBefore.isConnected) {
+      similarHeading.focus();
+    }
   };
   const unsubscribeAssistance = assistanceVisibility(app, context).subscribe(
     render,
@@ -959,19 +991,18 @@ export async function meaningPage(
   });
   const scheduleNearby = () => {
     nearbyRequest++;
+    clearTimeout(slowTimer);
     const [, prevLanguage] = JSON.parse(key) as [string[], string];
     const nextKey = makeKey();
     if (nextKey !== key) {
       remote?.controller.abort();
       remote = null;
       key = nextKey;
-      const keepMissingOrInvalid =
-        prevLanguage === draft.language &&
-        (local.source === "missing" || local.source === "invalid");
       local = {
-        source: keepMissingOrInvalid ? local.source : "pending",
-        hits: [],
+        source: prevLanguage === draft.language ? local.source : "pending",
+        hits: null,
         error: "",
+        slow: false,
       };
       render();
     }
@@ -986,6 +1017,12 @@ export async function meaningPage(
     const startedKey = makeKey(texts, language);
     const current = () =>
       context.live() && request === nearbyRequest && key === startedKey;
+    clearTimeout(slowTimer);
+    slowTimer = setTimeout(() => {
+      if (!current()) return;
+      local.slow = true;
+      render();
+    }, 5000);
     const localFailure = (error: unknown): LocalState["source"] => {
       const invalid = error instanceof PackageValidationError;
       if (invalid && !invalidAnnounced) {
@@ -1004,13 +1041,20 @@ export async function meaningPage(
       });
       if (!current()) return;
       pkg = savedPackage(stored, language);
-      source = pkg ? "pending" : read ? "missing" : "unavailable";
+      source = pkg
+        ? local.source === "local" || local.source === "invalid"
+          ? local.source
+          : "pending"
+        : read
+          ? "missing"
+          : "unavailable";
     } catch (error) {
       if (!current()) return;
       source = localFailure(error);
     }
     if (!terms.length) {
-      local = { source, hits: [], error: "" };
+      clearTimeout(slowTimer);
+      local = { source, hits: [], error: "", slow: false };
       render();
       return;
     }
@@ -1023,13 +1067,25 @@ export async function meaningPage(
           signal: context.signal,
         });
         if (!current()) return;
-        local = { source: "local", hits: found.hits[0], error: "" };
+        clearTimeout(slowTimer);
+        local = {
+          source: "local",
+          hits: found.hits[0],
+          error: "",
+          slow: false,
+        };
         render();
         return;
       } catch (error) {
         if (!current()) return;
+        clearTimeout(slowTimer);
         if (error instanceof PackageValidationError) {
-          local = { source: localFailure(error), hits: [], error: "" };
+          local = {
+            source: localFailure(error),
+            hits: [],
+            error: "",
+            slow: false,
+          };
           render();
           return;
         }
@@ -1037,19 +1093,31 @@ export async function meaningPage(
           error instanceof SearchQueryTooLongError ||
           (error instanceof SearchBudgetError && error.phase === "search")
         ) {
-          local = { source: "local", hits: [], error: describe(error) };
+          local = {
+            source: "local",
+            hits: [],
+            error: describe(error),
+            slow: false,
+          };
           render();
           return;
         }
-        local = { source: "pending", hits: [], error: describe(error) };
+        local = {
+          source: "pending",
+          hits: [],
+          error: describe(error),
+          slow: false,
+        };
         render();
         return;
       }
     }
+    clearTimeout(slowTimer);
     local = {
       source,
       hits: [],
       error: tooLong(texts) ? new SearchQueryTooLongError().message : "",
+      slow: false,
     };
     render();
   };

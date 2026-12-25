@@ -45,10 +45,12 @@ test("nearby draft search discloses the exact query and sends only a POST body",
     limit: 10,
     literal: "1",
   });
-  expect(searches.slice(1).map((call: any) => call.body.q).sort()).toEqual([
-    "committee",
-    "private",
-  ]);
+  expect(
+    searches
+      .slice(1)
+      .map((call: any) => call.body.q)
+      .sort(),
+  ).toEqual(["committee", "private"]);
   for (const call of searches.slice(1) as any[]) {
     expect(call.body.snapshot).toMatch(/^sha256:/);
     expect(call.body.view).toMatch(/^jve1:/);
