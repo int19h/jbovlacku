@@ -10186,10 +10186,10 @@ mod rebuild_tests {
 
     fn measure_restore_view_work<T>(run: impl FnOnce() -> T) -> (T, usize) {
         RESTORE_POLICY_STEPS.with(|steps| steps.set(0));
-        arena::reset_compact_value_comparisons();
+        arena::reset_stored_value_comparisons();
         let value = run();
         let work =
-            RESTORE_POLICY_STEPS.with(std::cell::Cell::get) + arena::compact_value_comparisons();
+            RESTORE_POLICY_STEPS.with(std::cell::Cell::get) + arena::stored_value_comparisons();
         (value, work)
     }
 
