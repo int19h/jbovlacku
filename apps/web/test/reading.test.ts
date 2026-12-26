@@ -447,7 +447,7 @@ test("word pages show tied layers, deprecated and unavailable definitions, and n
     rafsi: [],
     assignments: [],
     layers: [[ids[2], ids[1]], [ids[0]]],
-    status_version: 2,
+    status_version: 3,
     statuses: statusFixtures(ids, (index) =>
       index === 0 ? "deprecated" : index === 3 ? "unavailable" : "active",
     ),
@@ -578,7 +578,7 @@ test("hostile imported attribution and text stay literal, and the source details
     rafsi: [],
     assignments: [],
     layers: [[id]],
-    status_version: 2,
+    status_version: 3,
     statuses: [statusFixture(id)],
     unavailable_scores: [],
     scores: [
@@ -668,7 +668,7 @@ test("mixed-language definitions keep their language attributes, and navigation 
     rafsi: [],
     assignments: [],
     layers: [[id]],
-    status_version: 2,
+    status_version: 3,
     statuses: [statusFixture(id)],
     unavailable_scores: [],
     scores: [
@@ -915,7 +915,7 @@ test("a literal circled character in a search preview stays literal text", async
     word: { language: "jbo", spelling: "brodatest" },
     definitions: [id],
     scores: [],
-    status_version: 2,
+    status_version: 3,
     statuses: [statusFixture(id)],
     layers: [[id]],
     unavailable_scores: [],

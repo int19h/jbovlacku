@@ -37,7 +37,7 @@ test("the trust page keeps the long explanation in a closed disclosure", async (
     page.getByText("Whose judgments order the definitions you see."),
   ).toBeVisible();
   const explanation = page.getByText(
-    /The personal view downloads the snapshot's records/,
+    /The personal view asks this server for the public ranking inputs of each word that you open/,
   );
   await expect(explanation).toBeHidden();
   await page.getByText("How the two views work", { exact: true }).click();
@@ -46,107 +46,6 @@ test("the trust page keeps the long explanation in a closed disclosure", async (
   await expect(
     page.getByText(/A private Ignore stays until you remove it/),
   ).toBeVisible();
-});
-
-test("the trust page panel says when the calculation starts in both views", async ({
-  page,
-}) => {
-  await page.goto("/trust");
-  const panel = page.getByRole("region", { name: "Local calculation" });
-  const idle =
-    "No local calculation yet. It starts when a page needs personal scores, or now with Recompute from records. Pages in the site view show this server's scores and need no local calculation.";
-  await expect(
-    page.getByRole("radio", { name: "Site view only" }),
-  ).toBeChecked();
-  await expect(panel).toContainText(idle);
-  await page
-    .getByRole("radio", { name: "Mine: site view + my choices" })
-    .check();
-  await expect(
-    page.getByRole("link", { name: "Trust: personal view" }),
-  ).toBeVisible();
-  await expect(panel).toContainText(idle);
-});
-
-test("a finished personal calculation is not shown in the warning style", async ({
-  page,
-}) => {
-  await choosePersonal(page);
-  await openWord(page, "cukta");
-  const panel = page.getByRole("region", { name: "Personal view" });
-  await expect(panel).toContainText(
-    /Personal view calculated in this browser from \d+ verified records\./,
-  );
-  await expect(panel).not.toHaveClass(/\bnotice\b/);
-  const colors = await panel.evaluate((node) => {
-    const style = getComputedStyle(node);
-    const probe = document.createElement("div");
-    probe.className = "notice";
-    document.body.append(probe);
-    const notice = getComputedStyle(probe).backgroundColor;
-    probe.remove();
-    return { panel: style.backgroundColor, notice };
-  });
-  expect(colors.panel).not.toBe(colors.notice);
-  // Both styles have the same box, so a change of state does not move the
-  // controls in the panel or below it.
-  const box = () =>
-    panel.evaluate((node) => {
-      const style = getComputedStyle(node);
-      return [
-        style.borderTopWidth,
-        style.borderBottomWidth,
-        style.paddingTop,
-        style.paddingBottom,
-        style.fontSize,
-      ];
-    });
-  const quiet = await box();
-  // A failure keeps the warning style.
-  await page.route("**/api/v1/inventory?*", (route) =>
-    route.fulfill({ status: 500, body: "broken" }),
-  );
-  await panel.getByRole("button", { name: "Recompute from records" }).click();
-  await expect(panel).toContainText("Request failed (500).");
-  await expect(panel).toHaveClass(/\bnotice\b/);
-  expect(await box()).toEqual(quiet);
-});
-
-test("the unavailable note follows a failure, a lost connection, and a cancel", async ({
-  page,
-}) => {
-  await page.route("**/api/v1/inventory?*", (route) =>
-    route.fulfill({ status: 500, body: "broken" }),
-  );
-  await choosePersonal(page);
-  await openWord(page, "cukta");
-  const panel = page.getByRole("region", { name: "Personal view" });
-  const note = page.getByText(/^Personal scores are unavailable:/);
-  await expect(note).toContainText("Request failed (500).");
-  await page.unroute("**/api/v1/inventory?*");
-  await page.route("**/api/v1/inventory?*", (route) => route.abort());
-  await panel.getByRole("button", { name: "Recompute from records" }).click();
-  await expect(note).toContainText("No connection to the server.");
-  await expect(note).not.toContainText("Request failed (500).");
-  // Cancel while the records download.
-  await page.unroute("**/api/v1/inventory?*");
-  await page.route("**/api/v1/records?*", () => new Promise(() => {}));
-  await panel.getByRole("button", { name: "Recompute from records" }).click();
-  await expect(panel).toContainText("Downloading records");
-  await panel.getByRole("button", { name: "Cancel" }).click();
-  await expect(panel).toContainText("cancelled");
-  await expect(note).toContainText("cancelled");
-  await expect(note).not.toContainText("No connection to the server.");
-  // A record download that the server refuses with 503 ends in its reason.
-  await page.unroute("**/api/v1/records?*");
-  await page.route("**/api/v1/records?*", (route) =>
-    route.fulfill({ status: 503, body: "busy" }),
-  );
-  await panel.getByRole("button", { name: "Recompute from records" }).click();
-  await expect(panel).toContainText("Request failed (503).", {
-    timeout: 60000,
-  });
-  await expect(note).toContainText("Request failed (503).");
 });
 
 test("the trust panel names the person as the page heading does", async ({
@@ -185,12 +84,12 @@ test("the reviewer table names the reader as you", async ({ page }) => {
   await choosePrivately(page, "Trust");
   await choosePersonal(page);
   await openWord(page, "cukta");
-  await expect(
-    page.getByRole("region", { name: "Personal view" }),
-  ).toContainText(/Personal view calculated in this browser/);
   const third = page.locator("article.definition", {
     hasText: "Third meaning",
   });
+  await expect(
+    third.getByRole("img", { name: /in your personal view$/ }),
+  ).toBeVisible();
   await third.locator("details.judgment-details summary").click();
   const reviewers = third.getByRole("region", { name: "Reviewers" });
   // Other suites on the shared server can add reviewers, so the row is
@@ -344,7 +243,7 @@ test("an open explanation stays open when a Remove renders the Trust page again"
   await expect(remove).toHaveCount(2);
   await page.getByText("How the two views work", { exact: true }).click();
   const explanation = page.getByText(
-    /The personal view downloads the snapshot's records/,
+    /The personal view asks this server for the public ranking inputs of each word that you open/,
   );
   await expect(explanation).toBeVisible();
   // The first rule stays. Its place must not change when the page renders
@@ -425,69 +324,6 @@ for (const startOpen of [false, true])
     if (!startOpen) await expect(details.locator(".body p")).toHaveCount(4);
   });
 
-test("a calculation that ends after a view switch updates the private rule reasons", async ({
-  page,
-}) => {
-  const f = fixture();
-  await createIdentity(page);
-  await saveForeignRule(page, f.identities.rootB, f.identities.delegate);
-  await page.goto("/trust");
-  const rule = page.locator("main .row", {
-    hasText: /No personal calculation is loaded|does not apply in the loaded/,
-  });
-  await expect(rule).toContainText("No personal calculation is loaded.");
-  const personal = page.getByRole("radio", {
-    name: "Mine: site view + my choices",
-  });
-  await personal.check();
-  const panel = page.getByRole("region", { name: "Local calculation" });
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  await page.route("**/api/v1/records?*", async (route) => {
-    await gate;
-    await route.continue();
-  });
-  await panel.getByRole("button", { name: "Recompute from records" }).click();
-  await expect(panel).toContainText("Downloading records");
-  await page.getByRole("radio", { name: "Site view only" }).check();
-  await expect(
-    page.getByRole("link", { name: "Trust: site view" }),
-  ).toBeVisible();
-  await personal.check();
-  await expect(
-    page.getByRole("link", { name: "Trust: personal view" }),
-  ).toBeVisible();
-  release();
-  await expect(panel).toContainText("Personal view calculated in this browser");
-  await expect(rule).toContainText(
-    "This rule does not apply in the loaded personal calculation.",
-  );
-  await expect(
-    page.getByText(/^Private rule labels use personal calculation snapshot/),
-  ).toHaveCount(1);
-});
-
-test("a view change in another tab keeps Recompute in the panel", async ({
-  page,
-  context,
-}) => {
-  const other = await context.newPage();
-  await page.goto("/trust");
-  await other.goto("/trust");
-  await other
-    .getByRole("radio", { name: "Mine: site view + my choices" })
-    .check();
-  await expect(
-    page.getByRole("link", { name: "Trust: personal view" }),
-  ).toBeVisible();
-  await expect(
-    page
-      .getByRole("region", { name: "Local calculation" })
-      .getByRole("button", { name: "Recompute from records" }),
-  ).toBeVisible();
-  await other.close();
-});
-
 test("an empty code span does not count as a report explanation", async ({
   page,
 }) => {
@@ -532,13 +368,13 @@ test("a private rule from another key is not listed as the reader's choice", asy
   await page.goto(`/identity/${encodeURIComponent(f.identities.delegate)}`);
   const line = choicesLine(page);
   await expect(line).toHaveText(
-    "Private rules saved under another key: Trusted privately for all judgments. They apply only when the personal calculation connects that key to yours. Manage on the Trust page",
+    "Private rules saved under another key: Trusted privately for all judgments. They apply only when the ranking inputs connect that key to yours. Manage on the Trust page",
   );
   await choosePrivately(page, "Ignore");
   await openPerson(page, f.identities.curator);
   await openPerson(page, f.identities.delegate);
   await expect(line).toHaveText(
-    "Your choices: Ignored privately for all judgments. Private rules saved under another key: Trusted privately for all judgments. They apply only when the personal calculation connects that key to yours. Manage on the Trust page",
+    "Your choices: Ignored privately for all judgments. Private rules saved under another key: Trusted privately for all judgments. They apply only when the ranking inputs connect that key to yours. Manage on the Trust page",
   );
 });
 
@@ -569,14 +405,18 @@ async function handoverRule(page: Page) {
   return subject;
 }
 
-test("the person page counts a rule as the reader's own when the loaded calculation confirms its handover", async ({
+test("the person page counts a rule as the reader's own when the ranking inputs confirm its handover", async ({
   page,
 }) => {
   const subject = await handoverRule(page);
   await choosePersonal(page);
-  const panel = page.getByRole("region", { name: "Local calculation" });
-  await panel.getByRole("button", { name: "Recompute from records" }).click();
-  await expect(panel).toContainText("Personal view calculated");
+  await openWord(page, "cukta");
+  await expect(
+    page
+      .locator("article.definition")
+      .first()
+      .getByRole("img", { name: /in your personal view$/ }),
+  ).toBeVisible();
   await openPerson(page, subject);
   await expect(choicesLine(page)).toHaveText(
     "Your choices: Trusted privately for all judgments. Manage on the Trust page",

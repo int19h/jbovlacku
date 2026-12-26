@@ -292,20 +292,29 @@ async function objectBytesWithDeadline(
   }
   return { bytes, retryAt };
 }
+/** Default byte limit for JSON API responses (16 MiB). */
+export const API_BYTE_LIMIT = 16 * 1024 * 1024;
+/** Byte limit for `/ranking-base` responses (16 MiB + 4 KiB). */
+export const RANKING_BASE_BYTE_LIMIT = API_BYTE_LIMIT + 4 * 1024;
+/** Byte limit for `/words/:id?inputs=1` responses (16 MiB + 4 MiB + 4 KiB). */
+export const WORD_INPUTS_BYTE_LIMIT = API_BYTE_LIMIT + 4 * 1024 * 1024 + 4 * 1024;
+
 export async function api<T = unknown>(
   path: string,
   options: RequestOptions = {},
+  limit = API_BYTE_LIMIT,
 ): Promise<T> {
-  return (await apiWithDeadline<T>(path, options)).value;
+  return (await apiWithDeadline<T>(path, options, limit)).value;
 }
 /** Parses a JSON answer. A parse error keeps the response's deadline. */
 async function apiWithDeadline<T>(
   path: string,
   options: RequestOptions,
+  limit = API_BYTE_LIMIT,
 ): Promise<{ value: T; retryAt: number | null }> {
   const { bytes, retryAt } = await objectBytesWithDeadline(
     path,
-    16777216,
+    limit,
     options,
   );
   try {
@@ -916,29 +925,34 @@ export function getWord(
     view?: string;
     fresh?: boolean;
     reviewers?: boolean;
+    inputs?: boolean;
   } = {},
 ) {
   // Read the pin once. The URL, the cache key and the answer check all use
   // these values, even if the caller changes its options later.
   const snapshot = options.snapshot || null;
   const view = options.view ?? preferredView;
-  const query = new URLSearchParams();
-  if (snapshot) query.set("snapshot", snapshot);
-  if (view) query.set("view", view);
-  if (options.reviewers) query.set("reviewers", "1");
   // The request options and the peer are copied too, so the endpoint stays
   // the one that the cache key names after the materialization wait.
   const request = fixedRequest(options);
   const peer = request.peer ?? selfPeer;
+  const withInputs = Boolean(options.inputs && localPeer(peer));
+  const query = new URLSearchParams();
+  if (snapshot) query.set("snapshot", snapshot);
+  if (view) query.set("view", view);
+  if (options.reviewers) query.set("reviewers", "1");
+  if (withInputs) query.set("inputs", "1");
   const key = `${peer.id}|${peer.base}|${id}|${query}`;
   if (request.fresh) wordCache.delete(key);
   let pending = wordCache.get(key);
   if (!pending) {
+    const limit = withInputs ? WORD_INPUTS_BYTE_LIMIT : API_BYTE_LIMIT;
     pending = (async () => {
       if (request.fresh && !snapshot) await waitForMaterialization(request);
       return api<unknown>(
         `/words/${encodeURIComponent(id)}${query.size ? `?${query}` : ""}`,
         request,
+        limit,
       );
     })().then((value) => {
       const word = validateWord(value, id);
@@ -1280,6 +1294,18 @@ function appliedJoin(
 export function forgetWord(id: string) {
   for (const key of [...wordCache.keys()])
     if (key.includes(`|${id}|`)) wordCache.delete(key);
+}
+/** Reads the raw `/ranking-base` bytes for one snapshot and view within 16 MiB + 4 KiB. */
+export function getRankingBaseBytes(
+  options: { snapshot: string; view: string } & RequestOptions,
+): Promise<Uint8Array> {
+  const { snapshot, view, ...request } = options;
+  const query = new URLSearchParams({ snapshot, view });
+  return objectBytes(
+    `/ranking-base?${query}`,
+    RANKING_BASE_BYTE_LIMIT,
+    request,
+  );
 }
 /**
  * Brings the optional row fields of a search preview within the preview

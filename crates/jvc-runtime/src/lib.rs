@@ -615,6 +615,55 @@ pub fn rank_word_state(
     word: &str,
     reviewers_limit: Option<usize>,
 ) -> Result<Value> {
+    rank_word_state_with_groups(evaluation, word, reviewers_limit, &[])
+}
+
+pub(crate) fn def_context_key(word: &str, language: Option<&str>) -> String {
+    match language {
+        Some(l) => format!("{word}\0\x01{l}"),
+        None => format!("{word}\0\x00"),
+    }
+}
+
+pub(crate) fn parse_conversion_groups_value(
+    value: &Value,
+    code: &'static str,
+) -> Result<Vec<jvc_state::ConversionGroup>> {
+    let Some(items) = value.as_array() else {
+        return Err(Error::new(code, "conversion groups must be a JSON array"));
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(obj) = item.as_object() else {
+            return Err(Error::new(code, "conversion group must be a JSON object"));
+        };
+        if obj.len() != 3 {
+            return Err(Error::new(code, "conversion group has invalid fields"));
+        }
+        let (Some(base_word), Some(conversion), Some(context_word)) = (
+            obj.get("base_word").and_then(Value::as_str),
+            obj.get("conversion").and_then(Value::as_str),
+            obj.get("context_word").and_then(Value::as_str),
+        ) else {
+            return Err(Error::new(code, "conversion group fields must be strings"));
+        };
+        out.push(jvc_state::ConversionGroup {
+            base_word: base_word.into(),
+            conversion: conversion.into(),
+            context_word: context_word.into(),
+        });
+    }
+    Ok(out)
+}
+
+/// Ranks one word with optional conversion groups.
+pub fn rank_word_state_with_groups(
+    evaluation: &jvc_state::Evaluation,
+    word: &str,
+    reviewers_limit: Option<usize>,
+    groups: &[jvc_state::ConversionGroup],
+) -> Result<Value> {
+    jvc_state::validate_conversion_groups(groups)?;
     if evaluation
         .policy
         .as_ref()
@@ -627,62 +676,102 @@ pub fn rank_word_state(
             "view calculation profile is unsupported",
         ));
     }
-    let mut targets: BTreeMap<String, (jvc_state::Context, bool, String, bool)> = BTreeMap::new();
-    for publication in evaluation
-        .publications
-        .values()
-        .filter(|p| p.word == word && p.eligible != jvc_state::Eligibility::NotSelected)
-    {
-        if publication.kind == "definition.publish" {
-            if !evaluation
-                .receipts
-                .get(&publication.id)
-                .is_some_and(|receipt| {
-                    receipt.interpretation == jvc_state::Interpretation::Effective
-                })
-            {
+    type ExactTargetEntry = (
+        jvc_state::Context,
+        bool,
+        String,
+        bool,
+        jvc_rank::StartingKind,
+    );
+    let mut targets: BTreeMap<String, ExactTargetEntry> = BTreeMap::new();
+    let mut extra_targets_by_context: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for publication in evaluation.publications.values() {
+        if publication.word == word && publication.eligible != jvc_state::Eligibility::NotSelected {
+            if publication.kind == "definition.publish" {
+                if evaluation
+                    .receipts
+                    .get(&publication.id)
+                    .is_some_and(|receipt| {
+                        receipt.interpretation == jvc_state::Interpretation::Effective
+                    })
+                {
+                    let eligible = publication.eligible == jvc_state::Eligibility::Eligible
+                        && publication.content_available
+                        && matches!(
+                            publication.status,
+                            jvc_state::Status::Active | jvc_state::Status::Deprecated
+                        );
+                    targets.insert(
+                        publication.id.clone(),
+                        (
+                            jvc_state::Context {
+                                kind: "definition".into(),
+                                word: word.into(),
+                                language: publication.language.clone(),
+                            },
+                            eligible,
+                            serde_json::to_value(&publication.status)
+                                .unwrap()
+                                .as_str()
+                                .unwrap()
+                                .into(),
+                            true,
+                            if publication.imported {
+                                jvc_rank::StartingKind::Imported
+                            } else {
+                                jvc_rank::StartingKind::NativeReviewed
+                            },
+                        ),
+                    );
+                }
+            } else if let Some(assignment) = &publication.assignment {
+                let status = assignment_status(
+                    targets.get(assignment).map(|t| t.2.as_str()),
+                    &publication.eligible,
+                );
+                let active = status == "active";
+                targets.insert(
+                    assignment.clone(),
+                    (
+                        jvc_state::Context {
+                            kind: "rafsi".into(),
+                            word: word.into(),
+                            language: None,
+                        },
+                        active,
+                        status.into(),
+                        false,
+                        jvc_rank::StartingKind::NativeReviewed,
+                    ),
+                );
+            }
+        }
+        for group in groups {
+            if group.base_word != publication.word {
                 continue;
             }
-            let eligible = publication.eligible == jvc_state::Eligibility::Eligible
-                && publication.content_available
-                && matches!(
-                    publication.status,
-                    jvc_state::Status::Active | jvc_state::Status::Deprecated
-                );
+            let Some(vc) = evaluation.virtual_candidate(group, publication) else {
+                continue;
+            };
+            extra_targets_by_context
+                .entry(def_context_key(
+                    &vc.context.word,
+                    vc.context.language.as_deref(),
+                ))
+                .or_default()
+                .insert(vc.id.clone());
             targets.insert(
-                publication.id.clone(),
+                vc.id,
                 (
-                    jvc_state::Context {
-                        kind: "definition".into(),
-                        word: word.into(),
-                        language: publication.language.clone(),
-                    },
-                    eligible,
-                    serde_json::to_value(&publication.status)
-                        .unwrap()
-                        .as_str()
-                        .unwrap()
-                        .into(),
+                    vc.context,
+                    vc.status.is_eligible_layer_candidate(),
+                    vc.status.as_str().into(),
                     true,
-                ),
-            );
-        } else if let Some(assignment) = &publication.assignment {
-            let status = assignment_status(
-                targets.get(assignment).map(|t| t.2.as_str()),
-                &publication.eligible,
-            );
-            let active = status == "active";
-            targets.insert(
-                assignment.clone(),
-                (
-                    jvc_state::Context {
-                        kind: "rafsi".into(),
-                        word: word.into(),
-                        language: None,
+                    if vc.frame_reviewed {
+                        jvc_rank::StartingKind::NativeReviewed
+                    } else {
+                        jvc_rank::StartingKind::VirtualUnreviewed
                     },
-                    active,
-                    status.into(),
-                    false,
                 ),
             );
         }
@@ -719,23 +808,45 @@ pub fn rank_word_state(
         })
         .transpose()?;
     let limits = jvc_rank::Limits::default();
+    let empty_extra = BTreeSet::new();
     let mut graphs: BTreeMap<String, jvc_rank::Ranking> = BTreeMap::new();
     let mut unavailable = Vec::new();
+    let mut definition_incomplete = false;
+    type ScoredEntry = (
+        jvc_rank::Candidate,
+        jvc_rank::Score,
+        String,
+        bool,
+        usize,
+        jvc_rank::StartingKind,
+    );
     let mut scores = Vec::new();
-    let mut scored: BTreeMap<String, (jvc_rank::Candidate, jvc_rank::Score, String, bool)> =
-        BTreeMap::new();
+    let mut scored: BTreeMap<String, ScoredEntry> = BTreeMap::new();
     let mut exact = true;
-    for (id, (context, eligible, status, definition)) in &targets {
+    for (id, (context, eligible, status, definition, starting_kind)) in &targets {
         if status == "inactive" {
             continue;
         }
         if !eligible {
             unavailable.push(id.clone());
+            if *definition {
+                definition_incomplete = true;
+            }
             continue;
         }
-        let contextual = jvc_state::evaluate_context(evaluation, context);
+        let extra = if context.kind == "definition" {
+            extra_targets_by_context
+                .get(&def_context_key(&context.word, context.language.as_deref()))
+                .unwrap_or(&empty_extra)
+        } else {
+            &empty_extra
+        };
+        let contextual = jvc_state::evaluate_context_with_targets(evaluation, context, extra);
         if !contextual.available || params.is_none() {
             unavailable.push(id.clone());
+            if *definition {
+                definition_incomplete = true;
+            }
             exact = false;
             continue;
         }
@@ -774,6 +885,9 @@ pub fn rank_word_state(
                 }
                 Err(_) => {
                     unavailable.push(id.clone());
+                    if *definition {
+                        definition_incomplete = true;
+                    }
                     exact = false;
                     continue;
                 }
@@ -803,17 +917,27 @@ pub fn rank_word_state(
         };
         match jvc_rank::score_with_limits(&candidate, &ranking.weights, &limits) {
             Ok(score) => {
-                let reviewers = candidate
-                    .verdicts
-                    .iter()
-                    .filter(|v| **v != jvc_rank::Verdict::Absent)
-                    .count();
+                let deprecated_virtual = candidate.deprecated && id.starts_with("jvv1:");
+                let reviewers = if deprecated_virtual {
+                    0
+                } else {
+                    candidate
+                        .verdicts
+                        .iter()
+                        .filter(|v| **v != jvc_rank::Verdict::Absent)
+                        .count()
+                };
                 let mut entry = json!({"target":id,"support":interval_value(&score.support),"opposition":interval_value(&score.opposition),"net":interval_value(&score.net),"direct_reviewers":reviewers,"status":status});
                 if let Some(limit) = reviewers_limit {
+                    let detail_verdicts: &[jvc_rank::Verdict] = if deprecated_virtual {
+                        &[]
+                    } else {
+                        &candidate.verdicts
+                    };
                     let (details, complete) = reviewer_details(
                         &contextual,
                         ranking,
-                        &candidate.verdicts,
+                        detail_verdicts,
                         limit,
                         evaluation
                             .overlay
@@ -824,10 +948,23 @@ pub fn rank_word_state(
                     entry["reviewers_complete"] = Value::Bool(complete);
                 }
                 scores.push(entry);
-                scored.insert(id.clone(), (candidate, score, graph_key, *definition));
+                scored.insert(
+                    id.clone(),
+                    (
+                        candidate,
+                        score,
+                        graph_key,
+                        *definition,
+                        reviewers,
+                        *starting_kind,
+                    ),
+                );
             }
             Err(_) => {
                 unavailable.push(id.clone());
+                if *definition {
+                    definition_incomplete = true;
+                }
                 exact = false;
             }
         }
@@ -850,8 +987,8 @@ pub fn rank_word_state(
     let mut comparison_terms = 0usize;
     for (position, a) in ids.iter().enumerate() {
         for b in &ids[position + 1..] {
-            let (ca, sa, ga, _) = &scored[a];
-            let (cb, sb, gb, _) = &scored[b];
+            let (ca, sa, ga, _, _, _) = &scored[a];
+            let (cb, sb, gb, _, _, _) = &scored[b];
             if ca.deprecated != cb.deprecated {
                 if ca.deprecated {
                     higher.get_mut(a).unwrap().insert(b.clone());
@@ -910,6 +1047,25 @@ pub fn rank_word_state(
             }
         }
         layers.push(layer);
+    }
+    if !definition_incomplete {
+        let zero = jvc_rank::rational(0, 1);
+        let unjudged: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let (candidate, score, _, _, reviewers, kind) = &scored[id];
+                jvc_rank::UnjudgedCandidate {
+                    id: id.clone(),
+                    unjudged_zero: !candidate.deprecated
+                        && *reviewers == 0
+                        && score.net.lower == zero
+                        && score.net.upper == zero,
+                    kind: *kind,
+                }
+            })
+            .collect();
+        jvc_rank::order_unjudged_layers(&mut layers, &unjudged)
+            .map_err(|e| Error::new("ranking", e.to_string()))?;
     }
     let calculation = if graphs.is_empty() {
         Value::Null
@@ -1067,7 +1223,7 @@ fn required_semantic<'de, D: serde::Deserializer<'de>>(
 // Versioned golden files in tests/fixtures are immutable. A projection change needs a new version.
 // Versions 3 and 4 were used by intermediate commits of PR #35 and never released.
 // Do not reuse them.
-pub const HOST_RECORD_VERSION: u32 = 8;
+pub const HOST_RECORD_VERSION: u32 = 9;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HostRecord {
@@ -1786,6 +1942,27 @@ impl EvaluationSession {
     ) -> std::result::Result<String, JsValue> {
         output(rank_word_state(self.state.evaluation(), word, Some(reviewers)).map_err(fail)?)
     }
+    /// Ranks one word with optional reviewer limit and conversion groups.
+    pub fn rank_groups(
+        &self,
+        word: &str,
+        reviewers: Option<usize>,
+        groups: &[u8],
+    ) -> std::result::Result<String, JsValue> {
+        if groups.len() > 65536 {
+            return Err(fail(Error::new(
+                "resource_unavailable",
+                "conversion groups exceed 65536 bytes",
+            )));
+        }
+        let groups =
+            parse_conversion_groups_value(&parse_json(groups).map_err(fail)?, "conversion")
+                .map_err(fail)?;
+        output(
+            rank_word_state_with_groups(self.state.evaluation(), word, reviewers, &groups)
+                .map_err(fail)?,
+        )
+    }
     /// The word-independent public inputs of a local ranking, as canonical JSON.
     pub fn ranking_base(&self) -> std::result::Result<String, JsValue> {
         let base = serde_json::to_value(self.state.evaluation().ranking_base())
@@ -1795,6 +1972,29 @@ impl EvaluationSession {
     /// The public inputs of a local ranking that belong to one word.
     pub fn ranking_inputs(&self, word: &str) -> std::result::Result<String, JsValue> {
         output(self.state.evaluation().word_inputs(word))
+    }
+    /// The public inputs of a local ranking that belong to one word with
+    /// optional conversion groups.
+    pub fn ranking_inputs_with_groups(
+        &self,
+        word: &str,
+        groups: &[u8],
+    ) -> std::result::Result<String, JsValue> {
+        if groups.len() > 65536 {
+            return Err(fail(Error::new(
+                "resource_unavailable",
+                "conversion groups exceed 65536 bytes",
+            )));
+        }
+        let groups =
+            parse_conversion_groups_value(&parse_json(groups).map_err(fail)?, "conversion")
+                .map_err(fail)?;
+        output(
+            self.state
+                .evaluation()
+                .word_inputs_with_groups(word, &groups)
+                .map_err(fail)?,
+        )
     }
 }
 
@@ -1828,14 +2028,15 @@ impl PersonalRanker {
         overlay: Option<Vec<u8>>,
         reviewers: Option<usize>,
     ) -> std::result::Result<String, JsValue> {
+        let inputs: jvc_state::WordInputs = ranking_wire(inputs)?;
+        let groups = inputs.conversion_groups();
         let evaluation =
-            jvc_state::Evaluation::from_ranking_inputs(&self.base, word, &ranking_wire(inputs)?)
-                .map_err(fail)?;
+            jvc_state::Evaluation::from_ranking_inputs(&self.base, word, &inputs).map_err(fail)?;
         let evaluation = evaluation
             .with_overlay(overlay_value(overlay)?.map(std::rc::Rc::new), |issuer| {
                 evaluation.lifecycle.is_suspended(issuer)
             });
-        output(rank_word_state(&evaluation, word, reviewers).map_err(fail)?)
+        output(rank_word_state_with_groups(&evaluation, word, reviewers, &groups).map_err(fail)?)
     }
 }
 fn ranking_wire<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> std::result::Result<T, JsValue> {
@@ -2056,7 +2257,7 @@ mod state_output_tests {
         let mut saved: Value =
             serde_json::from_slice(&state.checkpoint("oracle").unwrap()).unwrap();
         let mut previous = saved["evaluation"].take();
-        previous["state_export_version"] = json!(2);
+        previous["state_export_version"] = json!(STATE_EXPORT_VERSION);
         for publication in previous["publications"]
             .as_object_mut()
             .unwrap()
@@ -2070,6 +2271,11 @@ mod state_output_tests {
             ] {
                 row.remove(field);
             }
+            let bits = row["conversions"].as_u64().unwrap() as u8;
+            row.insert(
+                "conversions".into(),
+                json!(jvc_core::conversion_names(bits)),
+            );
             row.insert("account_control".into(), Value::Null);
             row.insert("account_authority_applied".into(), json!(false));
         }

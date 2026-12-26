@@ -4,8 +4,8 @@ use graph::{Graph, Node};
 #[path = "incremental_account_checks.rs"]
 mod account_checks;
 
-pub const CHECKPOINT_VERSION: &str = "jvc-evaluation-checkpoint-v13";
-const RESULTS_CHECKPOINT_VERSION: &str = "jvc-evaluation-results-v14";
+pub const CHECKPOINT_VERSION: &str = "jvc-evaluation-checkpoint-v14";
+const RESULTS_CHECKPOINT_VERSION: &str = "jvc-evaluation-results-v15";
 pub const MAX_INCREMENTAL_RECORDS: usize = 64;
 const APPENDS_BEFORE_REBASE: usize = MAX_INCREMENTAL_RECORDS;
 
@@ -484,23 +484,37 @@ impl EvaluatedState {
         &self,
         context: &Context,
     ) -> jvc_core::Result<RankingContextBound> {
+        self.ranking_context_bound_with_targets(context, &BTreeSet::new())
+    }
+    pub fn ranking_context_bound_with_targets(
+        &self,
+        context: &Context,
+        extra_targets: &BTreeSet<String>,
+    ) -> jvc_core::Result<RankingContextBound> {
         let index = self.ranking_index.borrow();
         index
             .as_ref()
             .ok_or_else(|| {
                 jvc_core::Error::new("ranking_preparation", "ranking index is not initialized")
             })?
-            .bound(&self.evaluation, context)
+            .bound_with_targets(&self.evaluation, context, extra_targets)
     }
     pub fn prepare_indexed_approximate_context(
         &self,
         context: &Context,
     ) -> jvc_core::Result<ContextGraph<f64>> {
+        self.prepare_indexed_approximate_context_with_targets(context, &BTreeSet::new())
+    }
+    pub fn prepare_indexed_approximate_context_with_targets(
+        &self,
+        context: &Context,
+        extra_targets: &BTreeSet<String>,
+    ) -> jvc_core::Result<ContextGraph<f64>> {
         let index = self.ranking_index.borrow();
         let index = index.as_ref().ok_or_else(|| {
             jvc_core::Error::new("ranking_preparation", "ranking index is not initialized")
         })?;
-        Ok(index.context(&self.evaluation, context))
+        Ok(index.context_with_targets(&self.evaluation, context, extra_targets))
     }
 
     fn rebuild(&mut self) {
@@ -885,6 +899,9 @@ impl EvaluatedState {
             }
             let known = if target.starts_with("jvr1:") {
                 self.rafsi_assignments.contains(target)
+            } else if target.starts_with("jvv1:") {
+                virtual_judgment_target(node.action.view(), &graph.nodes)
+                    == VirtualJudgmentTarget::ValidWithConversion
             } else {
                 graph.nodes.get(target).is_some_and(|n| {
                     n.semantic && matches!(n.kind.as_str(), "definition.publish" | "rafsi.publish")
@@ -1704,6 +1721,22 @@ fn valid_node_state(node: &Node) -> Result<(), &'static str> {
     if (jvc_core::validate_action(&header).is_ok()) != node.semantic {
         return Err("node_semantic");
     }
+    if node.conversions > 0x0f {
+        return Err("node_conversions_bits");
+    }
+    if (!node.semantic || node.kind != "definition.publish" || node.body_label != "valid")
+        && (node.conversions != 0 || node.frame_reviewed)
+    {
+        return Err("node_conversions_unexpected");
+    }
+    if node.semantic
+        && node.kind == "definition.publish"
+        && node.body_label == "valid"
+        && node.action.view().index("origin").as_str() == Some("native")
+        && !node.frame_reviewed
+    {
+        return Err("node_native_frame_reviewed");
+    }
     if node.body_label == "valid" {
         let Some(body) = &node.body else {
             return Err("node_no_body");
@@ -2155,8 +2188,16 @@ fn check_saved_state(
         {
             let target_view = node.action.view().index("target");
             let target = target_view.as_str().unwrap_or_default();
-            if !target.starts_with("jvr1:")
-                && !nodes.contains_key(target)
+            let missing_direct_target = if node.kind == "judgment.set"
+                && target.starts_with("jvr1:")
+            {
+                false
+            } else if node.kind == "judgment.set" && target.starts_with("jvv1:") {
+                virtual_judgment_target(node.action.view(), nodes) == VirtualJudgmentTarget::Pending
+            } else {
+                !nodes.contains_key(target)
+            };
+            if missing_direct_target
                 && (!receipt.reasons.contains("target_pending")
                     || receipt.interpretation != Interpretation::Pending)
             {
@@ -2631,6 +2672,8 @@ fn check_saved_state(
             || p.assignment.as_deref() != a.index("assignment").as_str()
             || p.imported != (a.index("origin").as_str() == Some("import"))
             || p.content_available != node.body.is_some()
+            || p.conversions != node.conversions
+            || p.frame_reviewed != node.frame_reviewed
         {
             return Err("publication_fields");
         }
@@ -3381,6 +3424,14 @@ fn check_saved_state(
                     assignments.get_or_insert_with(|| assignment_index(&evaluation.publications));
                 (!index.contains_key(target)).then_some("target_pending")
             }
+            "judgment.set" if target.starts_with("jvv1:") => {
+                match virtual_judgment_target(action, nodes) {
+                    VirtualJudgmentTarget::Pending => Some("target_pending"),
+                    VirtualJudgmentTarget::Invalid => Some("invalid_target"),
+                    VirtualJudgmentTarget::ValidWithConversion
+                    | VirtualJudgmentTarget::MissingBody => None,
+                }
+            }
             "judgment.set" | "bridge.set" => match nodes.get(target) {
                 None => Some("target_pending"),
                 Some(n)
@@ -3775,6 +3826,13 @@ fn next_ready_id(added: &BTreeMap<String, Node>) -> Option<String> {
                     .action
                     .view()
                     .index("target")
+                    .as_str()
+                    .is_none_or(|id| !added.contains_key(id))
+                && node
+                    .action
+                    .view()
+                    .index("virtual")
+                    .index("base")
                     .as_str()
                     .is_none_or(|id| !added.contains_key(id))
                 && node
@@ -9150,8 +9208,8 @@ mod rebuild_tests {
 
         let full_json: Value = serde_json::from_slice(&full_bytes).unwrap();
         let result_json: Value = serde_json::from_slice(&result_bytes).unwrap();
-        assert_eq!(full_json["version"], json!("jvc-evaluation-checkpoint-v13"));
-        assert_eq!(result_json["version"], json!("jvc-evaluation-results-v14"));
+        assert_eq!(full_json["version"], json!("jvc-evaluation-checkpoint-v14"));
+        assert_eq!(result_json["version"], json!("jvc-evaluation-results-v15"));
         assert_eq!(full_json["record_count"], json!(1));
         assert_eq!(result_json["record_count"], json!(1));
         assert!(result_json.get("nodes").is_none());
