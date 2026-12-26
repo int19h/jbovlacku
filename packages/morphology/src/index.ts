@@ -14,6 +14,11 @@ export type * from "./types.ts";
 export { BuilderError } from "./errors.ts";
 export { builderPresets } from "./presets.ts";
 export { stripAcuteAccents } from "./accents.ts";
+export {
+  conversionSpelling,
+  type Conversion,
+  type ConversionSpelling,
+} from "./conversions.ts";
 import {
   analyzeWord as analyzeLegacyWord,
   buildLujvo as construct,

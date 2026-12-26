@@ -143,6 +143,34 @@ export const interpretDefinition = <T = Record<string, unknown>>(
 export const omitDefinitionDefaults = (body: unknown): unknown =>
   JSON.parse(wasm.definition_omit_defaults(utf8(JSON.stringify(body))));
 
+export type Conversion = "se" | "te" | "ve" | "xe";
+export interface VirtualDescriptor {
+  base: string;
+  conversion: Conversion;
+  rule: "place-conversion-v1";
+}
+const jsonBytes = (value: unknown): Uint8Array => {
+  const encoded = JSON.stringify(value);
+  return utf8(encoded === undefined ? "" : encoded);
+};
+export const virtualDefinitionId = (descriptor: VirtualDescriptor): string =>
+  JSON.parse(wasm.virtual_definition_identifier(jsonBytes(descriptor)));
+export const applicableConversions = (body: unknown): Conversion[] => {
+  const encoded = JSON.stringify(body);
+  if (encoded === undefined) return [];
+  return JSON.parse(wasm.definition_applicable_conversions(utf8(encoded)));
+};
+export const convertDefinition = <T = Record<string, unknown>>(
+  body: unknown,
+  conversion: Conversion,
+): T =>
+  JSON.parse(
+    wasm.definition_convert(
+      jsonBytes(body),
+      typeof conversion === "string" ? conversion : "",
+    ),
+  );
+
 export function createEvent(
   seed: Uint8Array,
   previous: string[],
