@@ -1405,8 +1405,10 @@ The author can correct a typed reference or convert it to literal text after a p
 New native definitions use fixed `license.expression: "CC0-1.0"` and the official CC0 URL.
 Their interpreted `license.attribution` is an empty string, so new bodies omit that field. The signed header issuer identifies the contributor.
 These license fields remain read-only. Imported author attribution stays in its separate source evidence and parent references.
-The notice reads: “New definitions use CC0 1.0. By publishing, you release your contribution under CC0 1.0.”
-Link “CC0 1.0” to https://creativecommons.org/publicdomain/zero/1.0/. The Publish action expresses agreement, without a separate checkbox.
+New submissions of own text (definitions, revisions, rafsi rationales, profiles, and report explanations) use CC0 1.0.
+Judgments, trust choices, and account links carry no text of their own and show no CC0 notice.
+Before signing any form that publishes own text, the shared notice reads: “By publishing, you release your own text under CC0 1.0.”
+Link “CC0 1.0” to https://creativecommons.org/publicdomain/zero/1.0/. Publishing expresses agreement, without a separate checkbox.
 Imported text retains its source rights statement and provenance. This notice does not claim that legacy authors selected CC0.
 
 The preview uses the word page layout and names the selected signing identity and delivery recipients.
@@ -1491,7 +1493,7 @@ It never claims that every server considers the word deprecated.
 
 Rafsi claims appear in a separate section on the word page.
 “Assign a rafsi” asks for the spelling, rationale, and optional source references.
-It shows current claims for that spelling across words before signing.
+It shows current claims for that spelling across words and the shared CC0 1.0 notice before signing.
 A conflict is permitted and prominently labeled.
 Publishing a rafsi claim also signs a separate author blessing of the pair. Both records persist before dispatch.
 An inactive pair shows whether its claims or its word definitions caused inactivity, with links to the relevant status events.
@@ -1565,7 +1567,7 @@ Pending and failure notices carry the status role. Refresh after a read failure 
 After Refresh, focus the connected heading on success or the error notice on failure.
 
 “Edit public profile” opens name, biography, and HTTPS link fields for the current identity.
-Its preview states that this is a public signed claim with retained history.
+Its preview states that this is a public signed claim with retained history and shows the shared CC0 1.0 notice before signing.
 The full fingerprint appears on the local and public identity pages.
 Elsewhere, each identity name links to its public page, and the link title contains its fingerprint.
 Authority previews provide that fingerprint link so that a display name alone never establishes authority.
@@ -1595,7 +1597,7 @@ A newly signed public trust choice changes a personal calculation only in a snap
 The public preview explains the effect of a shun under the calculation profile of the signed view in use. It does not claim that a public shun removes every influence of that person in every reader's view.
 The UI never labels an ordinary shun as an allegation of malice.
 
-“Report identity abuse” is a separate action. It requires a category, explanation, and explicit public preview.
+“Report identity abuse” is a separate action. It requires a category, explanation, and explicit public preview with the shared CC0 1.0 notice before signing.
 Linguistic disagreement routes to “Oppose” instead. Evidence links never trigger automatic external downloads.
 Reports do not automatically ban identities in the first release. A view publisher can adopt a documented exclusion through a new view.
 

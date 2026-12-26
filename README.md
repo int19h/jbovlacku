@@ -54,7 +54,7 @@ The standalone app listens at [http://127.0.0.1:8789](http://127.0.0.1:8789). A 
 
 ## Rights and release
 
-In the target contribution flow, new native definitions use CC0 1.0. The client shows the [CC0 notice](https://creativecommons.org/publicdomain/zero/1.0/) before publication, and selecting Publish is explicit agreement. There is no separate box to tick. The [format specification](docs/format.md#remaining-body-fields) defines the fixed fields and the convention for imported source rights.
+New submissions of own text (definitions, revisions, rafsi rationales, profiles, and report explanations) use CC0 1.0. The client shows the [CC0 notice](https://creativecommons.org/publicdomain/zero/1.0/) before signing, and publishing is explicit agreement without a separate box to tick. The [format specification](docs/format.md#remaining-body-fields) defines the `license` fields on definition bodies and the convention for imported source rights.
 
 Under that target convention, imported Lensisku dictionary text keeps its public-domain source claim, its original attribution, and its pinned notice evidence. It does not become a historical CC0 submission. Existing signed imports stay unchanged. A contributor who revises imported text releases only their own contribution under CC0, and the revision keeps the source evidence. Imports whose rights are not established stay marked as unknown, and third-party images need their own rights evidence.
 
@@ -64,4 +64,4 @@ A public launch must still state its trust roots, account witnesses, accepted im
 
 Copyright (C) 2026 Pavel Minaev
 
-Jbovlacku software is licensed under the [GNU Affero General Public License, version 3](LICENSE) (`AGPL-3.0-only`). Dictionary content is separate: new native contributions use CC0 1.0, and imported text keeps its source rights and attribution. Third-party components, ported morphology rules, test corpora, and bundled fonts keep their own licenses in the [third-party notices](docs/third-party-notices.md) and [morphology notices](packages/morphology/THIRD-PARTY-NOTICES.md).
+Jbovlacku software is licensed under the [GNU Affero General Public License, version 3](LICENSE) (`AGPL-3.0-only`). Submitted content is separate: new submissions (definitions, revisions, rafsi rationales, profiles, and report explanations) use CC0 1.0, and imported text keeps its source rights and attribution. Third-party components, ported morphology rules, test corpora, and bundled fonts keep their own licenses in the [third-party notices](docs/third-party-notices.md) and [morphology notices](packages/morphology/THIRD-PARTY-NOTICES.md).

@@ -29,7 +29,7 @@ export async function aboutPage(
         "Independent servers exchange the same signed records. A word page shows every definition with its author and its score under the selected trust view. No definition is official by protocol.",
       ),
       p(
-        "New definitions are released under CC0 1.0. Imported text keeps its original rights statement and attribution.",
+        "New submissions (definitions, revisions, rafsi rationales, profiles, and report explanations) are released under CC0 1.0. Imported text keeps its original rights statement and attribution.",
       ),
     ),
   );

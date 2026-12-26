@@ -1,5 +1,6 @@
 import { richHasContent, richHasVisibleText } from "../model/rich-values.ts";
 import { editorLoadError } from "../components/editor-load-error.ts";
+import { cc0Notice } from "../components/cc0-notice.ts";
 /** Public identity: fingerprint, profile when known, trust actions, and this server's evidence. */
 import { announce } from "../data/delivery-summary.ts";
 import {
@@ -808,6 +809,7 @@ async function profileEditor(
         "This is a public signed claim with retained history. Signing replaces your current profile for readers. It does not remove earlier claims. The name never establishes authority. The fingerprint does.",
         "meta",
       ),
+      cc0Notice(),
     );
     const sign = button(
       "Sign and publish the profile",
@@ -938,6 +940,7 @@ async function reportDialog(app: App, subject: string, opener: HTMLElement) {
       p(
         "Signed with your key. It does not ban anyone. It stays in history after a later clear.",
       ),
+      cc0Notice(),
     );
     const sign = button(
       "Sign and publish the report",

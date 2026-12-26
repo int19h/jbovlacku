@@ -1,7 +1,7 @@
 # Dependencies and notices
 
 Jbovlacku software is licensed under the [GNU Affero General Public License, version 3](../LICENSE) (`AGPL-3.0-only`).
-New native definitions use the [CC0 contribution terms](format.md#remaining-body-fields). Imported content retains its separate source rights claim.
+New submissions (definitions, revisions, rafsi rationales, profiles, and report explanations) use the [CC0 contribution terms](format.md#remaining-body-fields). Imported content retains its separate source rights claim.
 Third-party licenses apply to their own components. They do not assign a license to Jbovlacku or imported dictionary content.
 The [third-party notices](third-party-notices.md) retain component versions, declared licenses, copyright notices, and full license texts.
 

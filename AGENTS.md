@@ -41,7 +41,7 @@ The publication restriction covers live dictionary contributions and public depl
 Run prototype tests locally with disposable keys, synthetic account evidence, and mocked inference providers.
 Do not change real Lensisku accounts or use production bindings during local tests.
 Keep the `AGPL-3.0-only` software license separate from dictionary content rights and third-party notices.
-Follow the [contribution rights](docs/format.md#remaining-body-fields) for new definitions and imported source content.
+Follow the [contribution rights](docs/format.md#remaining-body-fields) for new submissions and imported source content.
 Keep third-party notices with redistributed artifacts. Use the [dependency guide](docs/dependencies.md) for notice locations.
 
 ## Access and agent sessions

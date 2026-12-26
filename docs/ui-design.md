@@ -430,8 +430,9 @@ Edit returns to the retained draft.
 The panel names the signing identity and says “Signed with your key, with your endorsement.”
 It does not promise permanent storage. Each new native definition carries the fixed CC0 expression, official URL, and empty `license.attribution` string.
 The signed header issuer identifies the contributor. These fields remain read-only, and imported author attribution stays in separate source evidence.
-The linked notice reads “New definitions use CC0 1.0. By publishing, you release your contribution under CC0 1.0.”
-Publish expresses agreement without a separate checkbox. Imported text retains its source rights claim rather than a fabricated legacy CC0 choice.
+New submissions (definitions, revisions, rafsi rationales, profiles, and report explanations) use CC0 1.0, while judgments, trust choices, and account links carry no own text and show no notice.
+The shared linked notice reads “By publishing, you release your own text under CC0 1.0.”
+Publishing expresses agreement without a separate checkbox. Imported text retains its source rights claim rather than a fabricated legacy CC0 choice.
 
 An untested backup warning appears above Publish. The author can test it or proceed after the required loss warning.
 The panel names each configured recipient and states that failed delivery remains in this browser for retry.
@@ -472,7 +473,7 @@ It blocks the identity and routes through it in the personal view.
 It does not write an issuer-edge shun into `overlay.trust`.
 Public Ignore signs `trust.set` with `value: "shun"`.
 The personal view also applies the current user's effective public shuns as local blocks.
-Abuse reports require category, explanation, and explicit public preview. Linguistic disagreement uses Oppose.
+Abuse reports require category, explanation, and explicit public preview with the shared CC0 1.0 notice. Linguistic disagreement uses Oppose.
 
 Recent lists dated actions with exact targets and an All activity link for this identity.
 The page never substitutes invented dates, reviewer counts, or example identities for retained evidence.

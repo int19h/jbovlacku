@@ -797,9 +797,10 @@ The reference client fills new native definitions with `expression: "CC0-1.0"` a
 Its interpreted `license.attribution` is an empty string, so a new writer omits that field. The signed header's `issuer` identifies the contributor.
 The full editor does not expose another author attribution input.
 These are client defaults, not additional schema validity rules. Imported attribution follows the separate rules below.
-The Publish action is explicit agreement to these terms. The client shows the linked notice before that action, without a separate checkbox.
+New submissions of contributor text (definitions, revisions, rafsi rationales, profiles, and report explanations) use CC0 1.0. Other record kinds carry no `license` field.
+Publishing is explicit agreement to these terms. The client shows the linked notice before signing, without a separate checkbox.
 The [frontend specification](frontend.md#5-add-a-definition) defines the publication flow and notice.
-The software license (`AGPL-3.0-only`) is separate from dictionary content rights.
+The software license (`AGPL-3.0-only`) is separate from submitted and imported content rights.
 
 Imported Lensisku dictionary text uses `expression: "LicenseRef-Lensisku-Public-Domain"`.
 Its `url` is `https://github.com/lojban/lensisku/blob/d5a12821ed1e8c24ede711b63625b0782d2f6ae8/frontend/src/locales/en.json#L362`.
