@@ -938,9 +938,11 @@ test("Publish does not reuse conflicts of a different historical generated form"
     .getByRole("button", { name: "Publish", exact: true });
   await expect(
     page.getByRole("region", { name: "Known conflicts" }),
-  ).toContainText(
-    "New since the recorded run: final-vowel conflict with cukta",
-  );
+  ).toContainText("final-vowel conflict with cukta");
+  // The evidence describes another form, so it cannot show what is new.
+  await expect(
+    page.getByRole("region", { name: "Known conflicts" }),
+  ).not.toContainText("since the recorded run");
   await expect(publish).toBeDisabled();
   await page
     .getByLabel(/I publish cukti although the local package shows/)

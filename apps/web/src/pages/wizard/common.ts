@@ -54,6 +54,10 @@ export function formPath(draft: Draft): string {
 export function stepPath(step: number): string {
   return steps.find((s) => s.number === step)?.path ?? "/new/meaning";
 }
+/** The page that continues a saved draft at its own step. */
+export function draftPath(draft: Draft): string {
+  return draft.step === 3 ? formPath(draft) : stepPath(draft.step);
+}
 /**
  * A draft that an older build of this client saved. It is kept as it is
  * until the author exports, converts, or discards it.

@@ -48,7 +48,6 @@ import { placeholderCount, type Draft } from "../../model/draft.ts";
 import { countNodes, placeMarker } from "../../model/richtext.ts";
 import {
   actionBar,
-  formPath,
   DraftSaver,
   loadDraft,
   startDraft,
@@ -61,6 +60,7 @@ import {
   pendingLegacyDraft,
   DRAFT_KEY,
 } from "./common.ts";
+import { openRequest, requestFailed, wordRequest } from "./request.ts";
 import { assistanceVisibility } from "../../components/assistance.ts";
 import { confirmSheet } from "../../components/confirm-sheet.ts";
 import { actsOn, redraw } from "../../lib/redraw.ts";
@@ -108,18 +108,27 @@ export async function meaningPage(
     );
     return;
   }
-  let draft = await loadDraft(app, { signal: context.signal });
+  const request = wordRequest(app, route.params);
+  let draft: Draft | null;
+  try {
+    draft = await loadDraft(app, {
+      signal: context.signal,
+      throwOnReadError: request !== null,
+    });
+  } catch (error) {
+    if (request) requestFailed(app, context, request, error);
+    return;
+  }
   if (!context.live()) return;
   const legacy = draft ? null : pendingLegacyDraft();
   if (legacy) {
     renderLegacyDraft(app, main, route, legacy);
     return;
   }
-  const params = route.params;
-  const requestedWord = params.get("word")?.normalize("NFC") ?? null;
-  const requestedMeaning = params.get("meaning") ?? null;
-  const requestedLanguage = params.get("lang") ?? null;
-  if (!draft && !requestedWord && !requestedMeaning) {
+  if (request) {
+    draft = await openRequest(app, context, request, draft);
+    if (!draft) return;
+  } else if (!draft) {
     const saved = await app.store.savedDrafts();
     if (!context.live()) return;
     if (saved.length) {
@@ -141,34 +150,11 @@ export async function meaningPage(
       );
       return;
     }
-  }
-  if (!context.live()) return;
-  // A link that names a different word than the saved draft asks before replacing it.
-  const conflict =
-    draft &&
-    requestedWord &&
-    draft.spelling &&
-    draft.spelling !== requestedWord &&
-    (countNodes(draft.text) || draft.meaning.trim());
-  if (
-    !draft ||
-    (!conflict &&
-      requestedWord &&
-      !draft.spelling &&
-      !countNodes(draft.text) &&
-      !draft.meaning.trim())
-  ) {
     try {
       draft = await startDraft(
         app,
-        {
-          spelling: requestedWord ?? "",
-          meaning: requestedMeaning ?? "",
-          language:
-            requestedLanguage ?? app.session.preferences.definitionLanguage,
-          step: 1,
-        },
-        draft ? { revision: draft.revision } : "absent",
+        { language: app.session.preferences.definitionLanguage },
+        "absent",
       );
     } catch (error) {
       if (!(error instanceof DraftConflictError)) throw error;
@@ -177,51 +163,6 @@ export async function meaningPage(
       reloadOnce(main, route);
       return;
     }
-  } else if (conflict) {
-    main.append(
-      el("h1", { class: "page", text: "A draft is already saved" }),
-      p(
-        `This browser holds a draft for "${draft.spelling}". Starting a definition for "${requestedWord}" replaces it. Export the saved draft first if you want to keep it.`,
-        "small",
-      ),
-      el(
-        "div",
-        { class: "actions", style: "margin-top:14px" },
-        link(
-          "Continue the saved draft",
-          draft.step === 3
-            ? formPath(draft)
-            : `/new/${["meaning", "type", "form", "places", "publish"][draft.step - 1]}`,
-          { class: "btn btn-primary" },
-        ),
-        button(
-          `Start "${requestedWord}" instead`,
-          async () => {
-            try {
-              await startDraft(
-                app,
-                {
-                  spelling: requestedWord,
-                  meaning: requestedMeaning ?? "",
-                  language:
-                    requestedLanguage ??
-                    app.session.preferences.definitionLanguage,
-                },
-                { revision: draft!.revision },
-              );
-            } catch (error) {
-              if (!(error instanceof DraftConflictError)) throw error;
-              // The saved draft changed in another tab. Ask again with the current draft.
-              reloadOnce(main, route);
-              return;
-            }
-            navigate("/new/meaning");
-          },
-          { class: "btn" },
-        ),
-      ),
-    );
-    return;
   }
   if (!context.live()) return;
   conflictReloads = 0;
@@ -534,10 +475,7 @@ export async function meaningPage(
         );
     } else if (!packageInvalid)
       typedStatus.append(
-        p(
-          "The word could not be checked. No usable local package is available for this language.",
-          "small",
-        ),
+        p("No usable local package is available for this language.", "small"),
       );
     if (typedConsent !== key) {
       typedStatus.append(
@@ -1184,7 +1122,7 @@ function reloadOnce(main: HTMLElement, route: Route) {
   });
 }
 /** The choice for a draft saved by an older build: export, convert, or discard. */
-function renderLegacyDraft(
+export function renderLegacyDraft(
   app: App,
   main: HTMLElement,
   route: Route,

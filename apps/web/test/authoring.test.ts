@@ -59,7 +59,9 @@ test("a first-time contributor writes a short literal definition and publishes i
     "href",
     "https://creativecommons.org/publicdomain/zero/1.0/",
   );
-  await expect(page.getByText("Your key backup is untested.")).toBeVisible();
+  await expect(
+    page.getByText("Test your key backup. It is untested."),
+  ).toBeVisible();
   await expect(
     page.getByText("Signed with your key, with your endorsement."),
   ).toBeVisible();
@@ -2465,7 +2467,7 @@ test("root conflicts of a gismu are checked again against the current package be
   await expect(page.locator("#app > [role=status]")).toHaveText(
     "The English search package is saved in this browser.",
   );
-  // A reviewed gismu draft whose recorded run acknowledged no conflict, for a form the package now holds.
+  // A reviewed gismu draft whose manual evidence names no conflict, for a form the package now holds.
   await page.evaluate(async (corePath) => {
     const core = await import(corePath);
     const { LocalStore } = await import(String("/src/data/store.ts"));
@@ -2507,19 +2509,17 @@ test("root conflicts of a gismu are checked again against the current package be
   }, corePath);
   await page.goto("/new/publish");
   const conflicts = page.getByRole("region", { name: "Known conflicts" });
-  await expect(conflicts).toContainText(
-    "Root conflicts were checked again against the local package",
-  );
-  await expect(conflicts).toContainText(
-    "New since the recorded run: identical conflict with cukta",
-  );
+  // The draft records a manual choice and no run, so nothing is new since a run.
+  await expect(conflicts).toContainText("Root conflicts in the local package");
+  await expect(conflicts).toContainText("identical conflict with cukta");
+  await expect(conflicts).not.toContainText("recorded run");
   const publish = page
     .locator("aside")
     .getByRole("button", { name: "Publish", exact: true });
   await expect(publish).toBeDisabled();
   await page
     .getByLabel(
-      /although the local package shows a new root conflict with cukta/,
+      /although the local package shows a known root conflict with cukta/,
     )
     .check();
   await expect(publish).toBeEnabled();

@@ -489,6 +489,8 @@ If a later navigation also refuses, it restores the shown URL. A cancelled kind 
 The saver stops only when navigation commits. If a concurrent edit blocks a restore, the URL keeps its `resume` request while the saved row remains available.
 An ordinary step link leaves that request without retrying it. The saved-draft link can retry it and preserves the newer current draft.
 An independent saved index also keeps those links after publication, replacement, discard, and ordinary revisions.
+Links that ask for a word, a translation, a meaning, or a revision never replace a current draft. A different current draft opens a choice, and starting the requested one keeps the current draft in the saved list.
+The new draft and the saved list change in one transaction. A newer edit in another tab, a failed parent load, or a failed save leaves every stored draft unchanged.
 Meaning can restore a saved draft without creating a new current draft first. Earlier orphaned saved rows migrate into the index.
 Existing-word actions also remain available after type acceptance.
 Related retrieval keeps up to three exact-spelling senses in editorial order and scans each lexical query once.

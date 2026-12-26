@@ -249,7 +249,7 @@ The first wizard screen uses two columns with a 40px gap when space permits.
 The left column asks “What does the word mean?” and provides a meaning textarea, language select, and optional Lojban word.
 Below the optional word field, show local morphology detection and the exact-word lookup state.
 An existing word shows “Already exists”, a word link, its definitions, and “Add a definition”.
-An unavailable lookup says that the word could not be checked and offers an in-app consent dialog for the server check. A failed check offers a retry.
+Without a usable local package, the lookup says “No usable local package is available for this language.” and offers an in-app consent dialog for the server check. A failed check offers a retry.
 The right column is “Close in meaning,” with existing words and exact definitions.
 Both columns can start from a 360px basis and stack at narrow widths.
 
@@ -262,6 +262,10 @@ After consent, the panel asks for each word, pins the snapshot and view of the f
 “By meaning” also requires consent before any private text leaves the browser.
 The best match offers “Add a definition” and “Revise this one.” Other matches offer “Use this word.”
 The author can continue despite every match. The bottom action area shows “Saved in this browser” and “New word.”
+
+A link for another word, meaning, or revision opens the page “A draft is already saved” instead of the form.
+One sentence names the saved draft and the requested one. “Continue the saved draft” is the primary action. The other action is “Start this definition”, “Start this translation”, or “Start this revision”.
+A failed start keeps “Continue the saved draft” and offers “Try again”. A change in another tab offers only “Check the draft”.
 
 Underscores remain draft placeholders until the author approves their numbering.
 The original meaning remains separate from later editable definition prose.
@@ -434,7 +438,8 @@ New submissions (definitions, revisions, rafsi rationales, profiles, and report 
 The shared linked notice reads “By publishing, you release your own text under CC0 1.0.”
 Publishing expresses agreement without a separate checkbox. Imported text retains its source rights claim rather than a fabricated legacy CC0 choice.
 
-An untested backup warning appears above Publish. The author can test it or proceed after the required loss warning.
+An untested backup warning appears above Publish. It starts with the link “Test your key backup”. The author can test it or proceed after the required loss warning.
+A root conflict line starts with its rule. Only a recorded run for the current spelling adds “New since the recorded run” or “Acknowledged in the recorded evidence”.
 The panel names each configured recipient and states that failed delivery remains in this browser for retry.
 The definition, author blessing, selected rafsi claims, and pair blessings persist as one intended local group before dispatch.
 Separate receipts describe their outcomes.

@@ -30,7 +30,6 @@ import {
   link,
   checkbox,
   disclosure,
-  describe,
 } from "../../lib/dom.ts";
 import {
   navigate,
@@ -40,9 +39,7 @@ import {
 } from "../../app/router.ts";
 import type { App } from "../../app/context.ts";
 import {
-  draftFromBody,
   draftToBody,
-  revisionChanges,
   hintForChoice,
   kindChoices,
   retiredTagMeaning,
@@ -72,7 +69,6 @@ import {
   type LexicalKind,
   type TypeHint,
 } from "../../model/types.ts";
-import { loadDefinition } from "../../data/api.ts";
 import {
   countNodes,
   placeMarker,
@@ -87,10 +83,12 @@ import {
   removeFormationEvidence,
   DraftSaver,
   loadDraft,
+  pendingLegacyDraft,
   startDraft,
   stepBar,
-  DRAFT_KEY,
 } from "./common.ts";
+import { renderLegacyDraft } from "./meaning.ts";
+import { openRequest, requestFailed, revisionRequest } from "./request.ts";
 import { describeArity } from "../../components/definition.ts";
 
 type RetainedRichField = (
@@ -441,49 +439,28 @@ export async function placesPage(
     );
     return;
   }
-  let draft = await loadDraft(app, { signal: context.signal });
-  if (!context.live()) return;
   const reviseId = route.params.get("revise");
-  if (reviseId && (!draft || draft.parents[0] !== reviseId)) {
-    // Revise copies the publication into a new draft with its exact parent ID.
-    if (
-      draft &&
-      (countNodes(draft.text) || draft.meaning.trim()) &&
-      !confirm(
-        `Revising replaces the saved draft for "${draft.spelling || "a new word"}". Continue?`,
-      )
-    ) {
-      navigate("/new/meaning", { replace: true });
-      return;
-    }
-    try {
-      const record = await loadDefinition(reviseId);
-      if (!context.live()) return;
-      if (!record.body)
-        throw new Error(
-          record.bodyError ??
-            "The parent body is unavailable, so it cannot be revised.",
-        );
-      const origin =
-        record.envelope.header.action.origin === "import" ? "import" : "native";
-      const replaced = draft;
-      draft = draftFromBody(record.body, reviseId, origin, record.rawBody);
-      draft.savedDrafts = await app.store.savedDrafts();
-      draft.revisionNotice = revisionChanges(record.body, origin);
-      await app.store.saveDraft(
-        DRAFT_KEY,
-        draft,
-        replaced ? { revision: replaced.revision } : "absent",
-      );
-    } catch (error) {
-      main.append(
-        el("h1", { class: "page", text: "Revise" }),
-        p(describe(error), "notice"),
-      );
-      return;
-    }
+  const request = reviseId ? revisionRequest(reviseId) : null;
+  let draft: Draft | null;
+  try {
+    draft = await loadDraft(app, {
+      signal: context.signal,
+      throwOnReadError: request !== null,
+    });
+  } catch (error) {
+    if (request) requestFailed(app, context, request, error);
+    return;
   }
   if (!context.live()) return;
+  const legacy = draft ? null : pendingLegacyDraft();
+  if (legacy) {
+    renderLegacyDraft(app, main, route, legacy);
+    return;
+  }
+  if (request) {
+    draft = await openRequest(app, context, request, draft);
+    if (!draft) return;
+  }
   if (!draft) {
     if (full)
       draft = await startDraft(

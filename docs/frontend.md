@@ -822,7 +822,8 @@ Conversion-shaped typed headwords also follow the [place conversion flow](#place
 The conversion offer reads “Use te vecnu” for either `te vecnu` or an unambiguous `tervecnu` analysis.
 The author can inspect the conversion, edit the base places, or write a different meaning through the ordinary lujvo or Other path.
 The offer never asserts semantic equivalence from spelling alone. An unavailable analysis preserves the draft and explains its missing evidence.
-The author can continue with another definition of that word. An unavailable check says that the word could not be checked.
+The author can continue with another definition of that word. Without a usable local package, the page says “No usable local package is available for this language.”
+That note stays true beside a server result. A failed server check says that the word could not be checked on this server.
 An in-app dialog asks before the server check, and a failed server check offers a retry without another dialog.
 A local package only establishes presence or absence in its named language and snapshot.
 
@@ -1416,6 +1417,11 @@ Imported text retains its source rights statement and provenance. This notice do
 The preview uses the word page layout and names the selected signing identity and delivery recipients.
 It says “Signed with your key, with your endorsement.” There is no endorsement checkbox.
 An untested backup warning appears above Publish until the local backup test passes.
+It links “Test your key backup” to Your key and says that the author can publish now and test the backup later.
+
+Known conflicts describe only the checks that ran. The page says that no competing rafsi claim is known only if a local package with claim data shows no conflict.
+Root conflicts count as new since a recorded run only if the draft holds an algorithmic run with candidates for the current spelling.
+A manual choice, an unknown method, or evidence for another spelling shows the same conflicts without such a comparison. Every known root conflict still needs an acknowledgment.
 
 Publish signs the definition and a separate author judgment with `value: "bless"`.
 Each selected rafsi creates a separate claim and a separate blessing of its word and rafsi pair.
@@ -1453,9 +1459,25 @@ Changing the chosen form invalidates morphology and conflict review. It marks fo
 A language change marks translations and language-specific glosses for review. It never relabels their text silently.
 Back navigation, mode changes, reloads, and failed provider calls preserve the draft. The author can export it at any step.
 
+“Add a definition”, “Add a translation”, “Add it”, and “Revise” ask the editor for one word, meaning, or parent. The form then shows exactly that request.
+Without a current draft, the requested draft opens directly. “Add a word” continues the current draft.
+The link also continues a current draft that already is the requested one:
+
+- “Revise” needs the same exact parent ID.
+- A word needs a draft without a parent, with the same spelling and language.
+- A meaning needs a draft without a parent or a spelling, with exactly the same meaning and language.
+
+“Add a translation” always asks for a separate definition, because the link does not know the target language.
+For every other current draft, the page says “A draft is already saved” and offers to continue it or to start the requested one. It never judges whether the saved draft contains work.
+Continuing, or leaving with Back, writes nothing.
+Starting prepares the complete new draft first, with the parent body for a revision. One transaction then saves the current draft, the index, and the new draft.
+The switch names the revision that the page showed. A newer edit from another tab stops it, and the page offers that draft for a check.
+A failed read, parent load, or save changes no stored draft and offers another try.
+After the start, the address no longer contains the request, so a reload cannot repeat it. The new draft shows “Return to the saved draft”.
+
 ## 6. Revisions, retirement, and rafsi
 
-“Revise” copies a publication into a new local draft with its exact parent ID.
+“Revise” copies a publication into a new local draft with its exact parent ID. It follows the [rules for an existing draft](#draft-state-and-invalidation).
 A reviewed revision uses native origin and omits legacy. An imported parent keeps its original legacy evidence unchanged.
 The draft preserves attribution through source references to that imported publication and its source. It does not claim to be the original extraction.
 
