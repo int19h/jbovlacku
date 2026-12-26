@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { before, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { FileCheckpointStore } from "../../../apps/server/src/checkpoint.ts";
 import {
   FileObjectStore,
@@ -350,10 +353,7 @@ async function prepareBaseOfflineLoadedDir() {
   coord.close();
 
   const source = await readFile(
-    new URL(
-      "../../importer/fixtures/lensisku-sample.json",
-      import.meta.url,
-    ),
+    new URL("../../importer/fixtures/lensisku-sample.json", import.meta.url),
   );
   const manifest = JSON.parse(
     await readFile(
@@ -394,6 +394,14 @@ async function openServer(
   gate?: GateController,
 ) {
   const coordinator = new SqliteCoordinator(join(dir, "coordinator.sqlite"));
+  // Background work that repeats without progress never yields to a timer.
+  const loadMetadata = coordinator.loadMetadata.bind(coordinator);
+  let metadataReads = 0;
+  coordinator.loadMetadata = async () => {
+    if (++metadataReads > 20_000)
+      throw new Error("The service repeats a step without progress.");
+    return loadMetadata();
+  };
   const objects = new FileObjectStore(join(dir, "objects"));
   const loaded = await readLoadedView(dir);
   if (loaded) await checkLoadedView(loaded, coordinator, objects);
@@ -489,7 +497,10 @@ async function sendFirstWrite(
   const selText = canonicalize(
     utf8(
       JSON.stringify(
-        [fixtures.seedDef.envelope.id, fixtures.preferredVariant.envelope.id].sort(),
+        [
+          fixtures.seedDef.envelope.id,
+          fixtures.preferredVariant.envelope.id,
+        ].sort(),
       ),
     ),
   );
@@ -739,9 +750,9 @@ test("Sequence 2: cold evaluation without checkpoint after post-load write (all 
           // Offline-loaded IDs are those present before the 5th write, i.e., imported IDs:
           for (const id of allIds) {
             if (!preloadIds.has(id) && st.events[id].position < st.position) {
-              db.prepare("DELETE FROM snapshot_event_versions WHERE event=?").run(
-                id,
-              );
+              db.prepare(
+                "DELETE FROM snapshot_event_versions WHERE event=?",
+              ).run(id);
             }
           }
           const { events: _ev, ...headerWithBodies } = fullRef;
@@ -822,10 +833,7 @@ test("Sequence 3: restart with matching checkpoint after offline reload queues b
   try {
     // First load establishes selectedView and a saved checkpoint for that view.
     const source = await readFile(
-      new URL(
-        "../../importer/fixtures/lensisku-sample.json",
-        import.meta.url,
-      ),
+      new URL("../../importer/fixtures/lensisku-sample.json", import.meta.url),
     );
     const manifest = JSON.parse(
       await readFile(
@@ -940,36 +948,30 @@ test("Sequence 3: restart with matching checkpoint after offline reload queues b
   }
 });
 
-test("Sequence 4: a checkpoint save does not record stale version rows as complete after an offline load that changed only retained records", async () => {
+// The directory that an earlier server leaves after an offline load changed two
+// retained records: every event has an open row, but two rows hold old values. The
+// public copy and the checkpoint copy of the snapshot name the complete inventory.
+async function prepareEarlierServerDir() {
   const base = await prepareBaseOfflineLoadedDir();
-  const dir = await makeTempDir("jvc-seq4-changed-only-");
+  const dir = base.baseDir;
+  const first = await openServer(dir, true);
+  await first.service.flushMaterialization();
+  await sendFirstWrite(first.service, "event", base);
+  const changedIds = [
+    base.lateDef.envelope.id,
+    base.preferredVariant.envelope.id,
+  ];
+  const db = new DatabaseSync(join(dir, "coordinator.sqlite"));
+  const openValue = (id: string) =>
+    String(
+      db
+        .prepare(
+          "SELECT value FROM snapshot_event_versions WHERE event=? AND end_revision IS NULL",
+        )
+        .get(id)!.value,
+    );
   try {
-    await cp(base.baseDir, dir, { recursive: true });
-    const first = await openServer(dir, false);
-    await first.service.flushMaterialization();
-    await sendFirstWrite(first.service, "event", base);
-    const staleValues = new Map<string, string>();
-    const changedIds = [
-      base.lateDef.envelope.id,
-      base.preferredVariant.envelope.id,
-    ];
-    const db = new DatabaseSync(join(dir, "coordinator.sqlite"));
-    try {
-      for (const id of changedIds)
-        staleValues.set(
-          id,
-          String(
-            db
-              .prepare(
-                "SELECT value FROM snapshot_event_versions WHERE event=? AND end_revision IS NULL",
-              )
-              .get(id)!.value,
-          ),
-        );
-    } finally {
-      db.close();
-    }
-    // These two writes change retained records and add none.
+    const staleValues = new Map(changedIds.map((id) => [id, openValue(id)]));
     await sendFirstWrite(first.service, "late_body", base);
     await sendFirstWrite(first.service, "second_signature", base);
     await first.service.flushMaterialization();
@@ -978,90 +980,203 @@ test("Sequence 4: a checkpoint save does not record stale version rows as comple
     await first.service.prepareEvaluationShutdown();
     first.coordinator.close();
 
-    // An earlier server recorded only the records of its own admissions. The header
-    // names the full inventory, every event has a row, and two rows are stale.
-    const stored = new DatabaseSync(join(dir, "coordinator.sqlite"));
-    try {
-      const { event_revision } = stored
-        .prepare(
-          "SELECT event_revision FROM snapshot_cache_revisions WHERE hash=?",
-        )
-        .get(state.snapshot!) as { event_revision: number };
-      for (const [id, value] of staleValues) {
-        stored
-          .prepare(
-            "DELETE FROM snapshot_event_versions WHERE event=? AND end_revision IS NULL",
-          )
-          .run(id);
-        stored
-          .prepare(
-            "UPDATE snapshot_event_versions SET end_revision=NULL WHERE event=? AND value=?",
-          )
-          .run(id, value);
-        assert.equal(
-          stored
-            .prepare(
-              "SELECT value FROM snapshot_event_versions WHERE event=? AND end_revision IS NULL",
-            )
-            .get(id)!.value,
-          value,
-        );
-      }
-      stored
-        .prepare("DELETE FROM cached_snapshot_chunks WHERE hash=?")
-        .run(state.snapshot!);
-      stored
-        .prepare("INSERT INTO cached_snapshot_chunks VALUES(?,0,?)")
-        .run(
-          state.snapshot!,
-          serializeSnapshotCacheValue({
-            cache_schema: 1,
-            event_revision,
-            value: header,
-          }),
-        );
-      stored.exec("DROP TABLE snapshot_version_state");
-    } finally {
-      stored.close();
+    for (const [id, value] of staleValues) {
+      db.prepare(
+        "DELETE FROM snapshot_event_versions WHERE event=? AND end_revision IS NULL",
+      ).run(id);
+      db.prepare(
+        "UPDATE snapshot_event_versions SET end_revision=NULL WHERE event=? AND value=?",
+      ).run(id, value);
+      assert.equal(openValue(id), value);
     }
-
-    // The evaluation finishes and saves a checkpoint before the first write.
-    let { service, coordinator } = await openServer(dir, true);
-    await service.flushMaterialization();
-    const next = await service.fetch(
-      new Request("http://localhost/api/v1/events", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(makeDefEvent(61, "d", "citka")),
-      }),
+    const id = state.snapshot!;
+    const { event_revision } = db
+      .prepare(
+        "SELECT event_revision FROM snapshot_cache_revisions WHERE hash=?",
+      )
+      .get(id) as { event_revision: number };
+    const text = serializeSnapshotCacheValue({
+      cache_schema: 1,
+      event_revision,
+      value: header,
+    });
+    assert.equal(
+      db.prepare("SELECT hash FROM checkpoint_snapshot").get()!.hash,
+      id,
     );
-    assert.equal(next.status, 201);
-    await service.flushMaterialization();
-    await assertStateEqualsFullBuild(
-      dir,
-      service,
-      coordinator,
-      base.preLoadSnapshotId,
-      base.preLoadPlain,
-      "seq4/after-write",
+    db.prepare("DELETE FROM cached_snapshot_chunks WHERE hash=?").run(id);
+    db.prepare("INSERT INTO cached_snapshot_chunks VALUES(?,0,?)").run(
+      id,
+      text,
     );
-    await service.prepareEvaluationShutdown();
-    coordinator.close();
-
-    ({ service, coordinator } = await openServer(dir, true));
-    await service.flushMaterialization();
-    await assertStateEqualsFullBuild(
-      dir,
-      service,
-      coordinator,
-      base.preLoadSnapshotId,
-      base.preLoadPlain,
-      "seq4/after-restart",
-    );
-    await service.prepareEvaluationShutdown();
-    coordinator.close();
+    db.exec("DELETE FROM checkpoint_snapshot_chunks");
+    db.prepare("INSERT INTO checkpoint_snapshot_chunks VALUES(0,?)").run(text);
+    db.exec("DROP TABLE snapshot_version_state");
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    db.close();
+  }
+  return base;
+}
+
+async function restartAndCompare(
+  dir: string,
+  base: Awaited<ReturnType<typeof prepareBaseOfflineLoadedDir>>,
+  label: string,
+  spelling?: string,
+) {
+  const { service, coordinator } = await openServer(dir, true);
+  try {
+    await service.flushMaterialization();
+    // The first request publishes a snapshot when the pointer is absent.
+    assert.equal(
+      (await service.fetch(new Request("http://localhost/api/v1/manifest")))
+        .status,
+      200,
+    );
+    await service.flushMaterialization();
+    if (spelling) {
+      const response = await service.fetch(
+        new Request("http://localhost/api/v1/events", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(makeDefEvent(61, "d", spelling)),
+        }),
+      );
+      assert.equal(response.status, 201);
+      await service.flushMaterialization();
+    }
+    const { snapshot, materialized_snapshot } = await coordinator.load();
+    assert.equal(materialized_snapshot, snapshot, `${label}: published`);
+    assert.ok(
+      await coordinator.getCheckpointSnapshot(snapshot!),
+      `${label}: the checkpoint copy is unreadable`,
+    );
+    await assertStateEqualsFullBuild(
+      dir,
+      service,
+      coordinator,
+      base.preLoadSnapshotId,
+      base.preLoadPlain,
+      label,
+    );
+  } finally {
+    await service.prepareEvaluationShutdown();
+    coordinator.close();
+  }
+}
+
+test("Sequence 4: a directory of an earlier server with stale version rows agrees with a full build at each restart", async () => {
+  const base = await prepareEarlierServerDir();
+  try {
+    await restartAndCompare(base.baseDir, base, "seq4/restart-1");
+    await restartAndCompare(base.baseDir, base, "seq4/restart-2");
+    await restartAndCompare(base.baseDir, base, "seq4/write", "citka");
+    await restartAndCompare(base.baseDir, base, "seq4/restart-3");
+  } finally {
+    await rm(base.baseDir, { recursive: true, force: true });
+  }
+});
+
+test("Sequence 5: a start finishes when the checkpoint, the public snapshot, and the pointers disagree", async () => {
+  const base = await prepareBaseOfflineLoadedDir();
+  try {
+    await restartAndCompare(base.baseDir, base, "seq5/base");
+    const removePublic =
+      "DELETE FROM cached_snapshots; DELETE FROM cached_snapshot_chunks; DELETE FROM snapshot_cache_revisions";
+    const removePrivate =
+      "DELETE FROM checkpoint_snapshot; DELETE FROM checkpoint_snapshot_chunks";
+    const noMark =
+      "UPDATE metadata SET state=json_set(state,'$.materialized_snapshot',NULL,'$.materialized_position',0)";
+    const noPointer =
+      "UPDATE metadata SET state=json_set(state,'$.snapshot',NULL)";
+    for (const [name, edit] of [
+      ["no public copy", removePublic],
+      ["no checkpoint copy", removePrivate],
+      ["no copy", `${removePublic};${removePrivate}`],
+      ["no materialized mark", noMark],
+      ["no public copy and no mark", `${removePublic};${noMark}`],
+      ["no pointer", noPointer],
+      ["no pointer and no mark", `${noPointer};${noMark}`],
+    ]) {
+      const dir = await makeTempDir("jvc-seq5-");
+      try {
+        await cp(base.baseDir, dir, { recursive: true });
+        const db = new DatabaseSync(join(dir, "coordinator.sqlite"));
+        db.exec(edit);
+        db.close();
+        await restartAndCompare(dir, base, `seq5/${name}/restart-1`, "citka");
+        await restartAndCompare(dir, base, `seq5/${name}/restart-2`);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+  } finally {
+    await rm(base.baseDir, { recursive: true, force: true });
+  }
+});
+
+test("Sequence 6: the server listens at each start on a directory of an earlier server, and SIGTERM ends it", async () => {
+  const base = await prepareEarlierServerDir();
+  const root = fileURLToPath(new URL("../../..", import.meta.url));
+  const start = async (signalAt: "request" | "listening" | "launch") => {
+    const child = spawn(
+      process.execPath,
+      ["--import", "tsx", join(root, "apps/server/src/main.ts")],
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          HOST: "127.0.0.1",
+          PORT: "0",
+          JVC_DATA_DIR: base.baseDir,
+        },
+        stdio: ["ignore", "pipe", "inherit"],
+      },
+    );
+    const exited = once(child, "exit");
+    // A server that repeats one step answers neither a request nor SIGTERM.
+    const deadline = setTimeout(() => child.kill("SIGKILL"), 30_000);
+    try {
+      if (signalAt === "launch") {
+        await new Promise((done) => setTimeout(done, 300));
+      } else {
+        let out = "";
+        const port = await new Promise<number>((resolve, reject) => {
+          child.stdout.on("data", (chunk) => {
+            out += String(chunk);
+            const line = out
+              .split("\n")
+              .find((entry) => entry.includes('"listening"'));
+            if (line) resolve(JSON.parse(line).address.port);
+          });
+          void exited.then(() =>
+            reject(new Error("The server never listened.")),
+          );
+        });
+        if (signalAt === "request")
+          assert.equal(
+            (await fetch(`http://127.0.0.1:${port}/api/v1/manifest`)).status,
+            200,
+          );
+      }
+      child.kill("SIGTERM");
+      const [, signal] = await exited;
+      assert.notEqual(signal, "SIGKILL", "SIGTERM did not end the server.");
+    } finally {
+      clearTimeout(deadline);
+      child.kill("SIGKILL");
+      await exited;
+    }
+  };
+  try {
+    for (const signalAt of [
+      "request",
+      "request",
+      "listening",
+      "launch",
+    ] as const)
+      await start(signalAt);
+  } finally {
     await rm(base.baseDir, { recursive: true, force: true });
   }
 });

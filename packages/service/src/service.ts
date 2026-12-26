@@ -1079,7 +1079,7 @@ export class DictionaryService {
         this.pendingMaterialization = undefined;
         try {
           const target = (await this.current()).snapshot;
-          await this.packages(target);
+          await this.materialize(target);
           this.backgroundError = undefined;
           const metadata = await this.metadata();
           if (
@@ -1233,7 +1233,7 @@ export class DictionaryService {
       this.queueMaterialization((await this.current()).snapshot);
     if (this.completed) return this.completed.snapshot;
     const { snapshot } = await this.current();
-    await this.packages(snapshot);
+    await this.materialize(snapshot);
     return snapshot;
   }
   private hashJson(value: unknown) {
@@ -1540,67 +1540,7 @@ export class DictionaryService {
       })
       .then(async (built) => {
         this.rememberCachedPackages(snapshot.snapshot, built);
-        const publish = this.publication.then(async () => {
-          if (this.evaluationStopping) return;
-          const startingMetadata = await this.metadata();
-          if (startingMetadata.snapshot !== snapshot.snapshot) return;
-          let completed = false;
-          for (let attempt = 0; attempt < 20; attempt++) {
-            const metadata = await this.metadata();
-            if (metadata.snapshot !== snapshot.snapshot) break;
-            let published =
-              metadata.materialized_snapshot === snapshot.snapshot;
-            if (!published && this.coordinator.markMaterialized)
-              published = await this.coordinator.markMaterialized(
-                snapshot.snapshot,
-                metadata.position,
-              );
-            else if (!published) {
-              const state = await this.coordinator.load();
-              if (state.snapshot !== snapshot.snapshot) break;
-              const next = {
-                ...state,
-                revision: state.revision + 1,
-                materialized_position: state.position,
-                materialized_snapshot: snapshot.snapshot,
-              };
-              published = await this.coordinator.compareAndSwap(
-                state.revision,
-                next,
-                undefined,
-                [],
-              );
-            }
-            if (published) {
-              this.completed = { snapshot, position: metadata.position };
-              this.snapshotPositions.set(snapshot.snapshot, metadata.position);
-              completed = true;
-              try {
-                this.saveCheckpoint(snapshot, metadata.position, built);
-              } catch (error) {
-                this.options.reportError?.(error);
-              }
-              this.retireSupersededSessions();
-              try {
-                await this.collectParts();
-              } catch (error) {
-                this.options.reportError?.(error);
-              }
-              break;
-            }
-          }
-          if (
-            !completed &&
-            (await this.metadata()).snapshot === snapshot.snapshot
-          )
-            throw new ApiError(
-              503,
-              "busy",
-              "Materialization publication is busy.",
-            );
-        });
-        this.publication = publish.catch(() => {});
-        await publish;
+        await this.publishPackages(snapshot, built);
         return built;
       });
     this.packageCache.set(snapshot.snapshot, pending);
@@ -1625,6 +1565,70 @@ export class DictionaryService {
       },
     );
     return pending;
+  }
+  private async publishPackages(
+    snapshot: Snapshot,
+    built: MaterializedPackages,
+  ): Promise<void> {
+    const publish = this.publication.then(async () => {
+      if (this.evaluationStopping) return;
+      const startingMetadata = await this.metadata();
+      if (startingMetadata.snapshot !== snapshot.snapshot) return;
+      let completed = false;
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const metadata = await this.metadata();
+        if (metadata.snapshot !== snapshot.snapshot) break;
+        let published = metadata.materialized_snapshot === snapshot.snapshot;
+        if (!published && this.coordinator.markMaterialized)
+          published = await this.coordinator.markMaterialized(
+            snapshot.snapshot,
+            metadata.position,
+          );
+        else if (!published) {
+          const state = await this.coordinator.load();
+          if (state.snapshot !== snapshot.snapshot) break;
+          const next = {
+            ...state,
+            revision: state.revision + 1,
+            materialized_position: state.position,
+            materialized_snapshot: snapshot.snapshot,
+          };
+          published = await this.coordinator.compareAndSwap(
+            state.revision,
+            next,
+            undefined,
+            [],
+          );
+        }
+        if (published) {
+          this.completed = { snapshot, position: metadata.position };
+          this.snapshotPositions.set(snapshot.snapshot, metadata.position);
+          completed = true;
+          try {
+            this.saveCheckpoint(snapshot, metadata.position, built);
+          } catch (error) {
+            this.options.reportError?.(error);
+          }
+          this.retireSupersededSessions();
+          try {
+            await this.collectParts();
+          } catch (error) {
+            this.options.reportError?.(error);
+          }
+          break;
+        }
+      }
+      if (!completed && (await this.metadata()).snapshot === snapshot.snapshot)
+        throw new ApiError(503, "busy", "Materialization publication is busy.");
+    });
+    this.publication = publish.catch(() => {});
+    await publish;
+  }
+  /** Packages of a restored checkpoint are cached before their publication. */
+  private async materialize(snapshot: Snapshot): Promise<void> {
+    const built = await this.packages(snapshot);
+    if (this.completed?.snapshot.snapshot !== snapshot.snapshot)
+      await this.publishPackages(snapshot, built);
   }
   private searchDefinitionStatuses(
     evaluation: Evaluation,
