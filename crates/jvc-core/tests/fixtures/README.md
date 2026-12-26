@@ -62,3 +62,11 @@ The script replaces these strings in a header, a body, and a state path:
 | `{"@selection": [CASE, ...]}` | The hash of the sorted identifiers of these records. |
 
 The importer nonces count from 1 in signing order. All records are synthetic.
+
+## Limits that a smaller limit hides
+
+Cases on both sides cover each count limit that a record can reach. These count limits cannot be reached, because a byte limit refuses the record first:
+
+- 10,000 roots or exclusions, and 8,192 import entries, in the 256 KiB body of a view
+- 8,192 defaults of one place in the 256 KiB body of a definition
+- 256 parents of a view in the 16 KiB header
