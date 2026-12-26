@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createEvent, initializeCore, utf8 } from "../../core/src/index.ts";
 import { providerConfig } from "../src/inference.ts";
 import { DictionaryService } from "../src/service.ts";
-import { emptyState, type Snapshot } from "../src/storage.ts";
+import { MemoryCoordinator } from "./fixtures/memory-coordinator.ts";
 
 before(async () =>
   initializeCore(
@@ -15,10 +15,7 @@ before(async () =>
 );
 
 test("private upload cancellation leaves pending dictionary materialization available", async () => {
-  let state = emptyState();
   const objects = new Map<string, Uint8Array>();
-  const snapshots = new Map<string, Snapshot>();
-  const snapshotRevisions = new Map<string, number>();
   let finishPublication!: () => void;
   const publication = new Promise<void>((resolve) => {
     finishPublication = resolve;
@@ -29,6 +26,13 @@ test("private upload cancellation leaves pending dictionary materialization avai
   });
   let canceled = false;
   let providerCalls = 0;
+  const coordinator = new MemoryCoordinator();
+  const baseMark = coordinator.markMaterialized.bind(coordinator);
+  coordinator.markMaterialized = async (snapshot, position) => {
+    beginPublication();
+    await publication;
+    return baseMark(snapshot, position);
+  };
   const service = new DictionaryService(
     {
       get: async (hash) => objects.get(hash) ?? null,
@@ -36,33 +40,7 @@ test("private upload cancellation leaves pending dictionary materialization avai
         objects.set(hash, bytes);
       },
     },
-    {
-      load: async () => state,
-      getSnapshot: async (id) => snapshots.get(id) ?? null,
-      getSnapshotRevision: async (id) => snapshotRevisions.get(id) ?? null,
-      compareAndSwap: async (revision, next, snapshot) => {
-        if (revision !== state.revision) return false;
-        state = next;
-        if (snapshot) {
-          snapshots.set(snapshot.snapshot, snapshot);
-          snapshotRevisions.set(snapshot.snapshot, next.revision);
-        }
-        return true;
-      },
-      markMaterialized: async (snapshot, position) => {
-        beginPublication();
-        await publication;
-        if (state.snapshot !== snapshot || state.position !== position)
-          return false;
-        state = {
-          ...state,
-          revision: state.revision + 1,
-          materialized_snapshot: snapshot,
-          materialized_position: position,
-        };
-        return true;
-      },
-    },
+    coordinator,
     {
       serverId: "assistance-materialization",
       policyUrl: "https://example.invalid/policy",
@@ -128,16 +106,22 @@ test("private upload cancellation leaves pending dictionary materialization avai
     assert.equal(canceled, true);
     assert.equal(body.locked, false);
     assert.equal(providerCalls, 0);
-    assert.equal(state.materialized_position, 0);
+    assert.equal(coordinator.state.materialized_position, 0);
   } finally {
     finishPublication();
     await service.flushMaterialization();
   }
-  assert.equal(state.materialized_position, 1);
-  assert.equal(state.materialized_snapshot, state.snapshot);
+  assert.equal(coordinator.state.materialized_position, 1);
+  assert.equal(
+    coordinator.state.materialized_snapshot,
+    coordinator.state.snapshot,
+  );
   const receipt = await service.fetch(
     new Request(`http://localhost/api/v1/receipts/${event.envelope.id}`),
   );
   assert.equal(receipt.status, 200);
-  assert.equal(((await receipt.json()) as any).snapshot, state.snapshot);
+  assert.equal(
+    ((await receipt.json()) as any).snapshot,
+    coordinator.state.snapshot,
+  );
 });

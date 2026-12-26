@@ -13,20 +13,31 @@ const log = process.env.JVC_TEST_STEP_LOG;
 if (isMainThread && log) {
   const stopStep = Number(process.env.JVC_TEST_STOP_STEP ?? 0);
   let step = 0;
-  const record = (prototype: object, names: string[]) => {
-    const methods = prototype as Record<string, (...args: unknown[]) => any>;
+  const take = (name: string) => {
+    step++;
+    appendFileSync(log, `${step} ${name}\n`);
+    if (step === stopStep) {
+      process.kill(process.pid, "SIGTERM");
+      // The step holds the main thread while the signal arrives.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  };
+  type Methods = Record<string, (...args: unknown[]) => any>;
+  const record = (
+    prototype: object,
+    names: string[],
+    wrap = (name: string, original: Methods[string]): Methods[string] =>
+      function (this: unknown, ...args) {
+        take(name);
+        return original.apply(this, args);
+      },
+  ) => {
+    const methods = prototype as Methods;
     for (const name of names) {
       const original = methods[name];
-      methods[name] = function (...args) {
-        step++;
-        appendFileSync(log, `${step} ${name}\n`);
-        if (step === stopStep) {
-          process.kill(process.pid, "SIGTERM");
-          // The step holds the main thread while the signal arrives.
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-        }
-        return original.apply(this, args);
-      };
+      if (typeof original !== "function")
+        throw new Error(`The step ${name} does not exist.`);
+      methods[name] = wrap(name, original);
     }
   };
   record(SqliteCoordinator.prototype, [
@@ -41,7 +52,23 @@ if (isMainThread && log) {
   record(FileCheckpointStore.prototype, ["load", "save"]);
   record(NodeEvaluationRuntime.prototype, ["create", "restore"]);
   record(DictionaryService.prototype, [
+    "stageSnapshot",
     "queueMaterialization",
     "startSemanticIndexing",
   ]);
+  // Each part of this work is a step.
+  record(
+    DictionaryService.prototype,
+    ["buildKeptState"],
+    (name, original) =>
+      function* (this: unknown, ...args) {
+        const parts = original.apply(this, args);
+        for (;;) {
+          take(name);
+          const part = parts.next();
+          if (part.done) return part.value;
+          yield;
+        }
+      },
+  );
 }

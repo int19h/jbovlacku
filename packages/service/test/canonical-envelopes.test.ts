@@ -148,7 +148,7 @@ for (const checkpoint of [false, true])
       assert.deepEqual(reads, []);
       const state = await coordinator.load();
       const snapshot = await coordinator.getSnapshot(state.snapshot!);
-      const lines = Object.entries(snapshot!.events)
+      const lines = [...snapshot!.events.entries()]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([id, event]) => canonicalStoredEnvelope(id, event) + "\n")
         .join("");

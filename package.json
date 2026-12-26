@@ -10,7 +10,7 @@
   "scripts": {
     "build:core": "bash scripts/build-core.sh",
     "typecheck": "tsc --noEmit && tsc --noEmit -p apps/web/tsconfig.json",
-    "test:service": "tsx --test --test-timeout=180000 packages/service/test/*.test.ts",
+    "test:service": "tsx --import ./packages/service/test/fixtures/enable-admission-invariants.ts --test --test-timeout=180000 packages/service/test/*.test.ts",
     "start": "tsx apps/server/src/main.ts",
     "build:web": "vite build --config apps/web/vite.config.ts && node scripts/copy-notices.mjs web",
     "dev:web": "vite --config apps/web/vite.config.ts",

@@ -17,6 +17,7 @@ import {
 import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   createEvent,
   initializeCore,
@@ -704,7 +705,7 @@ test("a start refuses the same requests as the ready server, with the same answe
   }
 });
 
-test("a stop signal in a recorded step of a start ends the process before the next recorded step", async () => {
+test("a stop signal in a recorded step of a start ends the process before the next recorded step", async (t) => {
   const work = await mkdtemp(join(testRoot, "stop-steps-"));
   const assetsDir = await createAssetsFixture(work);
   const source = join(work, "source");
@@ -812,11 +813,36 @@ test("a stop signal in a recorded step of a start ends the process before the ne
     await cp(source, cold, { recursive: true });
     await rm(join(cold, "evaluation-cache"), { recursive: true });
     await rm(join(cold, "package-parts"), { recursive: true });
-    for (const [directory, last] of [
-      [source, "startSemanticIndexing"],
-      [cold, "queueMaterialization"],
+    // The snapshots of an earlier format count as absent.
+    const earlier = join(work, "earlier");
+    await cp(source, earlier, { recursive: true });
+    const db = new DatabaseSync(join(earlier, "coordinator.sqlite"));
+    for (const table of [
+      "cached_snapshot_chunks",
+      "checkpoint_snapshot_chunks",
+    ])
+      assert.notEqual(
+        db
+          .prepare(
+            `UPDATE ${table} SET value=replace(value,'"cache_schema":2','"cache_schema":1') WHERE value LIKE '%"cache_schema":2%'`,
+          )
+          .run().changes,
+        0,
+      );
+    db.close();
+    // The build for one record with a body has seven parts. A deleted turn
+    // makes the recorded list shorter.
+    for (const [directory, last, parts] of [
+      [source, "startSemanticIndexing", 7],
+      [cold, "queueMaterialization", 0],
+      [earlier, "queueMaterialization", 7],
     ] as const) {
       const all = (await stepsOf(directory)).steps;
+      t.diagnostic(all.join(", "));
+      assert.ok(
+        all.filter((step) => step.endsWith(" buildKeptState")).length >= parts,
+        all.join(", "),
+      );
       const end = all.findIndex((step) => step.endsWith(` ${last}`));
       assert.notEqual(end, -1, all.join(", "));
       const results = await Promise.all(

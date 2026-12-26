@@ -28,6 +28,7 @@ import {
   type CheckpointBinding,
   type ServiceCheckpoint,
 } from "../src/checkpoint.ts";
+import { SnapshotEvents, type Snapshot } from "../src/storage.ts";
 
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
@@ -41,7 +42,7 @@ const binding: CheckpointBinding = {
   core_version: "actual-wasm-digest:core-v1:service-v1",
   limits: { events: 200000, traversal: 1000000, claim_depth: 1024 },
 };
-const wrapper = (id = binding.snapshot) => ({
+const wrapper = (id = binding.snapshot): Snapshot => ({
   snapshot: id,
   logical_inventory: binding.logical_inventory,
   manifest: {
@@ -50,7 +51,7 @@ const wrapper = (id = binding.snapshot) => ({
     bodies: { count: 0, hash: hash(0) },
     import_selections: { count: 0, hash: hash(0) },
   },
-  events: {},
+  events: SnapshotEvents.fromRecord({}),
   bodies: [],
   import_selections: [],
 });

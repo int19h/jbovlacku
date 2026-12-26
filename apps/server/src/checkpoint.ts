@@ -32,7 +32,6 @@ const bindingBytes = checkpointBindingKey;
 
 export interface CheckpointPins {
   checkpointPin(): CheckpointPin | null;
-  prepareSnapshotCache?(snapshot: string): Promise<void>;
   pinCheckpoint(binding: CheckpointBinding, pin: CheckpointPin): boolean;
 }
 
@@ -120,7 +119,6 @@ export class FileCheckpointStore implements CheckpointStore {
     payload: ServiceCheckpoint,
   ): Promise<void> {
     await this.initialize();
-    await this.pins.prepareSnapshotCache?.(binding.snapshot);
     const expected = bindingBytes(binding);
     const encoded = serialize({ cache_schema: 2, binding: expected, payload });
     if (encoded.length > MAX_PAYLOAD_BYTES)

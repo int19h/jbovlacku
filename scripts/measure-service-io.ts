@@ -40,16 +40,28 @@ const sample = (phase: string) =>
     wasm_linear_bytes: runtime.memory.buffer.byteLength,
     ...process.memoryUsage(),
   });
-const coordinator = {
-  load: rows.load.bind(rows),
-  getSnapshot: rows.getSnapshot.bind(rows),
-  async compareAndSwap(revision: number, state: State, snapshot?: Snapshot) {
-    if (snapshot) sample("before_wrapper_cache");
-    const committed = await rows.compareAndSwap(revision, state, snapshot);
-    if (snapshot) sample("after_wrapper_cache");
-    return committed;
+const coordinator = new Proxy(rows, {
+  get(target, prop) {
+    if (prop === "compareAndSwap") {
+      return async (revision: number, state: State, snapshot?: Snapshot) => {
+        if (snapshot) sample("before_wrapper_cache");
+        const committed = await target.compareAndSwap(revision, state, snapshot);
+        if (snapshot) sample("after_wrapper_cache");
+        return committed;
+      };
+    }
+    if (prop === "applyAdmission") {
+      return async (...args: Parameters<typeof target.applyAdmission>) => {
+        sample("before_wrapper_cache");
+        const committed = await target.applyAdmission(...args);
+        sample("after_wrapper_cache");
+        return committed;
+      };
+    }
+    const value = Reflect.get(target, prop, target);
+    return typeof value === "function" ? value.bind(target) : value;
   },
-};
+});
 const counted = {
   async get(hash: string) {
     counts.logical_get++;

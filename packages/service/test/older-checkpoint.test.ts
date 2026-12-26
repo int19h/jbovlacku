@@ -528,11 +528,15 @@ test("older checkpoint recovery rejects incompatible context and damaged or abse
         );
         const chosen = String(overrides.selectedView ?? f.options.selectedView);
         const expected = evaluate({
-          events: Object.values(snapshot!.events).map((event) =>
-            new TextDecoder().decode(f.bytes.get(event.envelope_hash)!),
-          ),
+          events: snapshot!.events
+            .sortedIds()
+            .map((id) =>
+              new TextDecoder().decode(
+                f.bytes.get(snapshot!.events.get(id)!.envelope_hash)!,
+              ),
+            ),
           bodies: Object.fromEntries(
-            Object.entries(snapshot!.events)
+            [...snapshot!.events.entries()]
               .filter(([, event]) => event.body_hash !== null)
               .map(([id, event]) => [
                 id,
@@ -566,7 +570,10 @@ test("late bodies after a private pin use changed-record recovery and preserve t
       previous = (await f.write(n, previous)).envelope.id;
     assert.equal(await f.coordinator.getSnapshot(f.base), null);
     const privateBase = await f.coordinator.getCheckpointSnapshot(f.base);
-    assert.equal(privateBase!.events[f.definition.envelope.id].body_hash, null);
+    assert.equal(
+      privateBase!.events.get(f.definition.envelope.id)!.body_hash,
+      null,
+    );
     const expected = await read(f.service, "/words/" + wordId(word));
     const service = f.restart();
     await service.initialize();
@@ -714,9 +721,9 @@ test("a failed new pin transaction preserves the prior private base and closed e
       );
       assert.deepEqual(f.coordinator.checkpointPin(), f.pin);
       assert.equal(
-        (await f.coordinator.getCheckpointSnapshot(f.base))!.events[
-          f.definition.envelope.id
-        ].body_hash,
+        (await f.coordinator.getCheckpointSnapshot(f.base))!.events.get(
+          f.definition.envelope.id,
+        )!.body_hash,
         null,
       );
       assert.equal(await f.coordinator.getSnapshot(f.base), null);

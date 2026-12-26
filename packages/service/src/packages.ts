@@ -319,7 +319,7 @@ export async function buildPackages(
       for await (const { value: record, result: loaded } of orderedPrefetch(
         prepared.filter((record) => record.kind === kind),
         (record) => {
-          const event = snapshot.events[record.id];
+          const event = snapshot.events.get(record.id)!;
           return readRecordBytes(
             objects,
             event.body_hash ? event.envelope_hash : null,
@@ -327,7 +327,7 @@ export async function buildPackages(
           );
         },
       )) {
-        const event = snapshot.events[record.id];
+        const event = snapshot.events.get(record.id)!;
         const { envelope } = loaded;
         if (loaded.body.status === "rejected") throw loaded.body.reason;
         const bytes = loaded.body.value;
@@ -358,11 +358,11 @@ export async function buildPackages(
       return;
     }
     for await (const { value: id, result: loaded } of orderedPrefetch(
-      Object.keys(snapshot.events)
-        .sort()
-        .filter((id) => snapshot.events[id].header.action.kind === kind),
+      snapshot.events
+        .sortedIds()
+        .filter((id) => snapshot.events.get(id)!.header.action.kind === kind),
       (id) => {
-        const event = snapshot.events[id];
+        const event = snapshot.events.get(id)!;
         return readRecordBytes(
           objects,
           event.body_hash ? event.envelope_hash : null,
@@ -370,7 +370,7 @@ export async function buildPackages(
         );
       },
     )) {
-      const event = snapshot.events[id];
+      const event = snapshot.events.get(id)!;
       const { envelope } = loaded;
       if (loaded.body.status === "rejected") throw loaded.body.reason;
       const bytes = loaded.body.value;

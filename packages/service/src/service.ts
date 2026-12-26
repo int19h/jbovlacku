@@ -30,7 +30,13 @@ import {
   compactRecord,
   type StoredVerifiedRecord,
 } from "./verified-records.ts";
-import { eventLoopTurn } from "./event-loop.ts";
+import {
+  eventLoopTurn,
+  PART_SIZE,
+  runThrough,
+  runWithTurns,
+  type Parts,
+} from "./event-loop.ts";
 import type { EvaluationRuntime, EvaluationSession } from "./evaluation.ts";
 import {
   AssistanceService,
@@ -91,6 +97,8 @@ import {
 } from "../../core/src/index.ts";
 import {
   MemoryPartStore,
+  SnapshotEvents,
+  type SnapshotEvent,
   type ObjectStore,
   type PartStore,
   type Coordinator,
@@ -146,13 +154,208 @@ const json = (
   headers: HeadersInit = {},
 ): Response => jsonResponse(JSON.stringify(value), status, headers);
 const ACCOUNT_CONTROL_RESPONSE_BYTES = 16 * 1024 * 1024;
-const sorted = (values: string[]) => [...values].sort();
+const sorted = (values: readonly string[]) => [...values].sort();
 const compareBytes = (a: number[], b: number[]): number => {
   for (let i = 0; i < Math.min(a.length, b.length); i++) {
     if (a[i] !== b[i]) return a[i] - b[i];
   }
   return a.length - b.length;
 };
+const textEncoder = new TextEncoder();
+const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
+const INV_P1 = textEncoder.encode('{"bodies":');
+const INV_P2 = textEncoder.encode(',"events":');
+const INV_P3 = textEncoder.encode(',"import_selections":');
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const d = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>),
+  );
+  let hex = "sha256:";
+  for (let i = 0; i < 32; i++) hex += HEX[d[i]];
+  return hex;
+}
+function lowerBound(items: readonly string[], target: string): number {
+  let lo = 0, hi = items.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (items[mid] < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+function growBuffer(buf: Uint8Array, needed: number): Uint8Array {
+  if (needed <= buf.byteLength) return buf;
+  const next = new Uint8Array(
+    Math.max(needed, buf.byteLength + Math.max(4096, buf.byteLength >>> 3)),
+  );
+  next.set(buf);
+  return next;
+}
+function growInt32(arr: Int32Array, needed: number): Int32Array {
+  if (needed <= arr.length) return arr;
+  const next = new Int32Array(
+    Math.max(needed, arr.length + Math.max(256, arr.length >>> 3)),
+  );
+  next.set(arr);
+  return next;
+}
+function isSimpleAscii(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    if (c < 0x20 || c > 0x7e || c === 0x22 || c === 0x5c) return false;
+  }
+  return true;
+}
+function jsonEntryString(value: string): string {
+  return isSimpleAscii(value)
+    ? `"${value}",`
+    : canonicalize(utf8(JSON.stringify(value))) + ",";
+}
+function jsonEntryBytes(value: string): Uint8Array {
+  return textEncoder.encode(jsonEntryString(value));
+}
+class KeptByteList {
+  constructor(
+    private isJson: boolean,
+    public ids: string[],
+    private offsets: Int32Array,
+    private lengths: Int32Array,
+    private buf: Uint8Array,
+    private len: number,
+  ) {}
+  static *create(isJson: boolean, sortedIds: readonly string[], encodeText: (id: string) => string): Parts<KeptByteList> {
+    const count = sortedIds.length;
+    if (isJson && !count) {
+      const buf = new Uint8Array(64);
+      buf[0] = 0x5b;
+      buf[1] = 0x5d;
+      return new KeptByteList(true, [], new Int32Array(64), new Int32Array(64), buf, 2);
+    }
+    const cap = count + Math.max(64, count >>> 3);
+    const offsets = new Int32Array(cap);
+    const lengths = new Int32Array(cap);
+    let buf: Uint8Array = new Uint8Array(Math.max(256, count * (isJson ? 80 : 420)));
+    let pos = isJson ? 1 : 0;
+    if (isJson) buf[0] = 0x5b;
+    for (let i = 0; i < count; i++) {
+      if (i % PART_SIZE === 0) yield;
+      const str = encodeText(sortedIds[i]);
+      const maxBytes = str.length * 3;
+      if (pos + maxBytes > buf.byteLength) buf = growBuffer(buf, pos + maxBytes);
+      const { written } = textEncoder.encodeInto(str, buf.subarray(pos));
+      offsets[i] = pos;
+      lengths[i] = written;
+      pos += written;
+    }
+    if (isJson) buf[pos - 1] = 0x5d;
+    return new KeptByteList(isJson, [...sortedIds], offsets, lengths, buf, pos);
+  }
+  bytes(): Uint8Array {
+    return this.buf.subarray(0, this.len);
+  }
+  private open() {
+    if (this.isJson) {
+      if (this.ids.length) this.buf[this.len - 1] = 0x2c;
+      else this.len = 1;
+    }
+  }
+  private close() {
+    if (!this.isJson) return;
+    this.buf[0] = 0x5b;
+    if (!this.ids.length) {
+      this.buf[1] = 0x5d;
+      this.len = 2;
+    } else this.buf[this.len - 1] = 0x5d;
+  }
+  upsert(id: string, entry: Uint8Array): () => void {
+    const idx = lowerBound(this.ids, id);
+    if (idx < this.ids.length && this.ids[idx] === id) {
+      this.open();
+      const old = this.buf.slice(this.offsets[idx], this.offsets[idx] + this.lengths[idx]);
+      this.replaceRaw(idx, entry);
+      this.close();
+      return () => {
+        this.open();
+        this.replaceRaw(idx, old);
+        this.close();
+      };
+    }
+    this.open();
+    this.insertRaw(idx, id, entry);
+    this.close();
+    return () => {
+      this.open();
+      this.deleteRaw(idx);
+      this.close();
+    };
+  }
+  remove(id: string): () => void {
+    const idx = lowerBound(this.ids, id);
+    if (idx >= this.ids.length || this.ids[idx] !== id) return () => {};
+    this.open();
+    const old = this.buf.slice(this.offsets[idx], this.offsets[idx] + this.lengths[idx]);
+    this.deleteRaw(idx);
+    this.close();
+    return () => {
+      this.open();
+      this.insertRaw(idx, id, old);
+      this.close();
+    };
+  }
+  private insertRaw(idx: number, id: string, entry: Uint8Array) {
+    const n = this.ids.length;
+    const pos = idx < n ? this.offsets[idx] : this.len;
+    const L = entry.byteLength;
+    this.buf = growBuffer(this.buf, this.len + L);
+    this.buf.copyWithin(pos + L, pos, this.len);
+    this.buf.set(entry, pos);
+    this.offsets = growInt32(this.offsets, n + 1);
+    this.lengths = growInt32(this.lengths, n + 1);
+    if (idx < n) {
+      this.offsets.copyWithin(idx + 1, idx, n);
+      this.lengths.copyWithin(idx + 1, idx, n);
+    }
+    this.offsets[idx] = pos;
+    this.lengths[idx] = L;
+    this.ids.splice(idx, 0, id);
+    for (let i = idx + 1; i <= n; i++) this.offsets[i] += L;
+    this.len += L;
+  }
+  private replaceRaw(idx: number, entry: Uint8Array) {
+    const n = this.ids.length;
+    const pos = this.offsets[idx], oldLen = this.lengths[idx], delta = entry.byteLength - oldLen;
+    if (delta > 0) this.buf = growBuffer(this.buf, this.len + delta);
+    if (delta !== 0) this.buf.copyWithin(pos + entry.byteLength, pos + oldLen, this.len);
+    this.buf.set(entry, pos);
+    this.lengths[idx] = entry.byteLength;
+    if (delta !== 0) for (let i = idx + 1; i < n; i++) this.offsets[i] += delta;
+    this.len += delta;
+  }
+  private deleteRaw(idx: number) {
+    const n = this.ids.length;
+    const start = this.offsets[idx], drop = this.lengths[idx];
+    this.buf.copyWithin(start, start + drop, this.len);
+    if (idx + 1 < n) {
+      this.offsets.copyWithin(idx, idx + 1, n);
+      this.lengths.copyWithin(idx, idx + 1, n);
+    }
+    this.ids.splice(idx, 1);
+    for (let i = idx; i < n - 1; i++) this.offsets[i] -= drop;
+    this.len -= drop;
+  }
+}
+interface KeptAdmissionState {
+  contentKey: symbol;
+  envelopes: KeptByteList;
+  eventIdsJson: KeptByteList;
+  bodiesJson: KeptByteList;
+  bodiesFrozen: readonly string[];
+  bodyCounts: Map<string, number>;
+  retainedBodySizes: Map<string, number>;
+  missingBodyEvents: Map<string, Set<string>>;
+  snapshotEvents: SnapshotEvents;
+  inventoryScratch: Uint8Array;
+}
 import type { PatternScanner } from "../../search/src/pattern-scan.ts";
 export interface ServiceOptions {
   patternScanner?: PatternScanner;
@@ -177,7 +380,6 @@ export interface ServiceOptions {
   reportError?: (error: unknown) => void;
   reportSemanticStatus?: (message: string) => void;
   allowPrototypeBatch?: boolean;
-  beforeCommit?: (state: State) => Promise<void>;
   /**
    * Lower response bounds, for tests of the cut states. A value above the
    * documented bound is ignored, so the contract never widens.
@@ -519,7 +721,8 @@ export class DictionaryService {
     }
     return result;
   }
-  private canonicalEnvelopes = new Map<string, string>();
+  private keptAdmission?: KeptAdmissionState;
+  private admissionQueue: Promise<void> = Promise.resolve();
   private importSelections = new Map<string, string[]>();
   private sessionSnapshots = new Map<string, Snapshot>();
   private packageBases = new Map<
@@ -718,22 +921,23 @@ export class DictionaryService {
           const publicSnapshot = await this.coordinator.getSnapshot(
             pinned.snapshot,
           );
+          await eventLoopTurn();
           const base =
             publicSnapshot ??
             (await this.coordinator.getCheckpointSnapshot?.(pinned.snapshot));
+          await eventLoopTurn();
           if (
             base &&
             base.snapshot === pinned.snapshot &&
             base.logical_inventory === pinned.logical_inventory
           ) {
-            await eventLoopTurn();
             const current = (await this.current()).snapshot;
             const bodies = new Set(current.bodies);
             const selections = new Set(current.import_selections);
             if (
-              Object.keys(base.events).every(
-                (event) => current.events[event] !== undefined,
-              ) &&
+              base.events
+                .sortedIds()
+                .every((event) => current.events.has(event)) &&
               base.bodies.every((body) => bodies.has(body)) &&
               base.import_selections.every((selection) =>
                 selections.has(selection),
@@ -780,6 +984,7 @@ export class DictionaryService {
                 throw new Error(
                   "The checkpoint packages name another snapshot.",
                 );
+            const snapshotIds = snapshot.events.sortedIds();
             const records: string[] = [];
             const packageRecords: PackageRecord[] = [];
             for await (const {
@@ -789,18 +994,15 @@ export class DictionaryService {
               this.coordinator,
               this.objects,
               snapshot.events,
-              Object.keys(snapshot.events).sort(),
+              snapshotIds,
             )) {
-              this.canonicalEnvelopes.set(
-                snapshot.events[id].envelope_hash,
-                canonicalStoredEnvelope(id, snapshot.events[id]),
-              );
+              const ev = snapshot.events.get(id)!;
               records.push(record.compact);
               const content = compactRecord(record).package;
               if (content)
                 packageRecords.push({
                   ...content,
-                  envelope_hash: snapshot.events[id].envelope_hash,
+                  envelope_hash: ev.envelope_hash,
                   missing: false,
                 });
             }
@@ -889,6 +1091,8 @@ export class DictionaryService {
             recoveredId,
             recoveredId === metadata.snapshot ? metadata.revision : undefined,
           );
+          if (this.options.asyncMaterialization)
+            await this.prepareKeptState();
         }
       }
     }
@@ -897,10 +1101,11 @@ export class DictionaryService {
     } catch (error) {
       this.options.reportError?.(error);
     }
+    const latest = await this.metadata();
     if (
       this.options.asyncMaterialization &&
-      metadata.snapshot &&
-      this.completed?.snapshot.snapshot !== metadata.snapshot
+      latest.snapshot &&
+      this.completed?.snapshot.snapshot !== latest.snapshot
     ) {
       await eventLoopTurn();
       const { snapshot } = await this.current();
@@ -917,7 +1122,7 @@ export class DictionaryService {
         this.pendingMaterialization = undefined;
         try {
           const target = (await this.current()).snapshot;
-          await this.packages(target);
+          await this.materialize(target);
           this.backgroundError = undefined;
           const metadata = await this.metadata();
           if (
@@ -1071,7 +1276,7 @@ export class DictionaryService {
       this.queueMaterialization((await this.current()).snapshot);
     if (this.completed) return this.completed.snapshot;
     const { snapshot } = await this.current();
-    await this.packages(snapshot);
+    await this.materialize(snapshot);
     return snapshot;
   }
   private hashJson(value: unknown) {
@@ -1098,53 +1303,226 @@ export class DictionaryService {
       throw new ApiError(400, "bad_cursor", "Cursor is invalid.");
     return n;
   }
-  private async buildSnapshot(state: State): Promise<Snapshot> {
-    const ids = sorted(Object.keys(state.events));
-    let lines = "";
-    for (const id of ids) {
-      const hash = state.events[id].envelope_hash;
-      const envelope =
-        this.canonicalEnvelopes.get(hash) ??
-        canonicalStoredEnvelope(id, state.events[id]);
-      this.canonicalEnvelopes.set(hash, envelope);
-      lines += envelope + "\n";
+  private withAdmissionLock<T>(op: () => Promise<T>): Promise<T> {
+    const next = this.admissionQueue.then(op, op);
+    this.admissionQueue = next.then(() => {}, () => {});
+    return next;
+  }
+  /** Builds the kept state before the first write needs it. */
+  private async prepareKeptState(): Promise<void> {
+    if (this.keptAdmission) return;
+    await this.withAdmissionLock(async () => {
+      if (!this.keptAdmission) await this.loadKeptState();
+    });
+  }
+  /** Loads the state and its kept state, with turns between the parts. */
+  private async loadKeptState(): Promise<{
+    state: State;
+    kept: KeptAdmissionState;
+  }> {
+    for (;;) {
+      await eventLoopTurn();
+      const state = await this.coordinator.load();
+      const { contentKey } = this.coordinator;
+      await eventLoopTurn();
+      const kept =
+        this.keptAdmission?.contentKey === contentKey
+          ? this.keptAdmission
+          : await runWithTurns(this.buildKeptState(state, contentKey));
+      // The stored state can change during the turns.
+      if (this.coordinator.contentKey !== contentKey) continue;
+      this.keptAdmission = kept;
+      return { state, kept };
     }
-    const bodies = sorted([
-      ...new Set(
-        ids
-          .map((id) => state.events[id].body_hash)
-          .filter((h): h is string => h !== null),
-      ),
-    ]);
-    const selections = sorted(state.selections);
-    const manifest = {
-      version: 1 as const,
-      events: { count: ids.length, hash: contentHash(utf8(lines)) },
-      bodies: { count: bodies.length, hash: this.hashJson(bodies) },
-      import_selections: {
-        count: selections.length,
-        hash: this.hashJson(selections),
-      },
+  }
+  private ensureKeptState(state: State): KeptAdmissionState {
+    if (this.keptAdmission?.contentKey === this.coordinator.contentKey)
+      return this.keptAdmission;
+    this.keptAdmission = runThrough(
+      this.buildKeptState(state, this.coordinator.contentKey),
+    );
+    return this.keptAdmission;
+  }
+  private *buildKeptState(
+    state: State,
+    contentKey: symbol,
+  ): Parts<KeptAdmissionState> {
+    const ids = sorted(Object.keys(state.events));
+    const envelopes = yield* KeptByteList.create(
+      false,
+      ids,
+      (id) => canonicalStoredEnvelope(id, state.events[id]) + "\n",
+    );
+    const bodyCounts = new Map<string, number>();
+    const retainedBodySizes = new Map<string, number>();
+    const missingBodyEvents = new Map<string, Set<string>>();
+    const snapshotEvents = yield* SnapshotEvents.fromStateEvents(state.events, ids);
+    for (let i = 0; i < ids.length; i++) {
+      if (i % PART_SIZE === 0) yield;
+      const id = ids[i];
+      const ev = state.events[id];
+      if (ev.body_hash !== null) {
+        bodyCounts.set(ev.body_hash, (bodyCounts.get(ev.body_hash) ?? 0) + 1);
+        if (ev.header.content) {
+          const k = `${ev.body_hash}|${ev.header.content.bytes}`;
+          retainedBodySizes.set(k, (retainedBodySizes.get(k) ?? 0) + 1);
+        }
+      }
+      if (ev.header.content && ev.body_hash !== ev.header.content.hash) {
+        const k = `${ev.header.content.hash}|${ev.header.content.bytes}`;
+        let set = missingBodyEvents.get(k);
+        if (!set) missingBodyEvents.set(k, (set = new Set()));
+        set.add(id);
+      }
+    }
+    yield;
+    const sortedBodies = Object.freeze(sorted([...bodyCounts.keys()]));
+    const eventIdsJson = yield* KeptByteList.create(true, ids, jsonEntryString);
+    const bodiesJson = yield* KeptByteList.create(true, sortedBodies, jsonEntryString);
+    return {
+      contentKey,
+      envelopes,
+      eventIdsJson,
+      bodiesJson,
+      bodiesFrozen: sortedBodies,
+      bodyCounts,
+      retainedBodySizes,
+      missingBodyEvents,
+      snapshotEvents,
+      inventoryScratch: new Uint8Array(0),
     };
-    const snapshot = this.hashJson(manifest);
-    const value: Snapshot = {
-      snapshot,
-      logical_inventory: this.hashJson({
-        events: ids,
-        bodies,
-        import_selections: selections,
-      }),
-      manifest,
-      events: Object.fromEntries(
-        ids.map((id) => {
-          const { position, ...representation } = state.events[id];
-          return [id, representation];
-        }),
-      ),
-      bodies,
-      import_selections: selections,
+  }
+  private async stageSnapshot(
+    kept: KeptAdmissionState,
+    prevState: State,
+    changedEvents: Record<string, StoredEvent>,
+    nextSelections: string[],
+    changedIds: readonly string[],
+    known?: Map<string, string>,
+  ): Promise<{
+    snapshot: Snapshot;
+    commit: () => void;
+    rollback: () => void;
+  }> {
+    const undo: (() => void)[] = [];
+    const bodyDeltas = new Map<string, number>();
+    let nextSnapshotEvents = kept.snapshotEvents;
+    let bodiesChanged = false;
+    const rollback = () => {
+      for (let i = undo.length - 1; i >= 0; i--) undo[i]();
     };
-    return value;
+    try {
+      if (changedIds.length > 0) {
+        const eventChanges: [string, SnapshotEvent][] = [];
+        for (const id of changedIds) {
+          const prev = prevState.events[id], next = changedEvents[id];
+          const { position: _p, ...rep } = next;
+          eventChanges.push([id, rep]);
+          if (!prev || prev.envelope_hash !== next.envelope_hash) {
+            const line = known?.get(next.envelope_hash) ?? canonicalStoredEnvelope(id, next);
+            undo.push(kept.envelopes.upsert(id, textEncoder.encode(line + "\n")));
+            if (!prev) undo.push(kept.eventIdsJson.upsert(id, jsonEntryBytes(id)));
+          }
+          const pb = prev?.body_hash ?? null, nb = next.body_hash;
+          if (pb !== nb) {
+            if (pb !== null) bodyDeltas.set(pb, (bodyDeltas.get(pb) ?? 0) - 1);
+            if (nb !== null) bodyDeltas.set(nb, (bodyDeltas.get(nb) ?? 0) + 1);
+          }
+        }
+        nextSnapshotEvents = kept.snapshotEvents.withChanges(eventChanges);
+        for (const [bh, delta] of bodyDeltas) {
+          const oldCount = kept.bodyCounts.get(bh) ?? 0, newCount = oldCount + delta;
+          if (oldCount === 0 && newCount > 0) {
+            undo.push(kept.bodiesJson.upsert(bh, jsonEntryBytes(bh)));
+            bodiesChanged = true;
+          } else if (oldCount > 0 && newCount <= 0) {
+            undo.push(kept.bodiesJson.remove(bh));
+            bodiesChanged = true;
+          }
+        }
+      }
+      const selections = Object.freeze(sorted(nextSelections)) as string[];
+      const selBytes = utf8(canonicalize(utf8(JSON.stringify(selections))));
+      const bodiesBytes = kept.bodiesJson.bytes(), eventsBytes = kept.eventIdsJson.bytes();
+      const invLen = INV_P1.byteLength + bodiesBytes.byteLength + INV_P2.byteLength + eventsBytes.byteLength + INV_P3.byteLength + selBytes.byteLength + 1;
+      kept.inventoryScratch = growBuffer(kept.inventoryScratch, invLen);
+      let pos = 0;
+      for (const seg of [INV_P1, bodiesBytes, INV_P2, eventsBytes, INV_P3, selBytes]) {
+        kept.inventoryScratch.set(seg, pos);
+        pos += seg.byteLength;
+      }
+      kept.inventoryScratch[pos] = 0x7d;
+      const invBytes = kept.inventoryScratch.subarray(0, invLen);
+      const envBytes = kept.envelopes.bytes();
+      const [eventsHash, bodiesHash, logical_inventory] = await Promise.all([
+        sha256Hex(envBytes),
+        sha256Hex(bodiesBytes),
+        sha256Hex(invBytes),
+      ]);
+      const manifest = {
+        version: 1 as const,
+        events: { count: kept.envelopes.ids.length, hash: eventsHash },
+        bodies: { count: kept.bodiesJson.ids.length, hash: bodiesHash },
+        import_selections: { count: selections.length, hash: contentHash(selBytes) },
+      };
+      const manifestBytes = utf8(canonicalize(utf8(JSON.stringify(manifest))));
+      const bodies = bodiesChanged ? (Object.freeze([...kept.bodiesJson.ids]) as string[]) : (kept.bodiesFrozen as string[]);
+      const transitions = changedIds.map((id) => ({
+        id,
+        prev: prevState.events[id],
+        next: changedEvents[id],
+      }));
+      return {
+        snapshot: {
+          snapshot: contentHash(manifestBytes),
+          logical_inventory,
+          manifest,
+          events: nextSnapshotEvents,
+          bodies,
+          import_selections: selections,
+        },
+        rollback,
+        commit: () => {
+          for (const [bh, delta] of bodyDeltas) {
+            const c = (kept.bodyCounts.get(bh) ?? 0) + delta;
+            if (c > 0) kept.bodyCounts.set(bh, c);
+            else kept.bodyCounts.delete(bh);
+          }
+          for (const { id, prev, next } of transitions) {
+            const pr = prev?.body_hash && prev.header.content ? `${prev.body_hash}|${prev.header.content.bytes}` : null;
+            const nr = next.body_hash && next.header.content ? `${next.body_hash}|${next.header.content.bytes}` : null;
+            if (pr !== nr) {
+              if (pr) {
+                const c = (kept.retainedBodySizes.get(pr) ?? 0) - 1;
+                if (c > 0) kept.retainedBodySizes.set(pr, c);
+                else kept.retainedBodySizes.delete(pr);
+              }
+              if (nr) kept.retainedBodySizes.set(nr, (kept.retainedBodySizes.get(nr) ?? 0) + 1);
+            }
+            const pw = prev?.header.content && prev.body_hash !== prev.header.content.hash ? `${prev.header.content.hash}|${prev.header.content.bytes}` : null;
+            const nw = next.header.content && next.body_hash !== next.header.content.hash ? `${next.header.content.hash}|${next.header.content.bytes}` : null;
+            if (pw !== nw) {
+              if (pw) {
+                const set = kept.missingBodyEvents.get(pw);
+                set?.delete(id);
+                if (set && !set.size) kept.missingBodyEvents.delete(pw);
+              }
+              if (nw) {
+                let set = kept.missingBodyEvents.get(nw);
+                if (!set) kept.missingBodyEvents.set(nw, (set = new Set()));
+                set.add(id);
+              }
+            }
+          }
+          kept.bodiesFrozen = bodies;
+          kept.snapshotEvents = nextSnapshotEvents;
+          kept.contentKey = this.coordinator.contentKey;
+        },
+      };
+    } catch (error) {
+      rollback();
+      throw error;
+    }
   }
   private packageCache = new Map<string, Promise<MaterializedPackages>>();
   private inFlightPackages = new Set<string>();
@@ -1241,67 +1619,7 @@ export class DictionaryService {
       })
       .then(async (built) => {
         this.rememberCachedPackages(snapshot.snapshot, built);
-        const publish = this.publication.then(async () => {
-          if (this.evaluationStopping) return;
-          const startingMetadata = await this.metadata();
-          if (startingMetadata.snapshot !== snapshot.snapshot) return;
-          let completed = false;
-          for (let attempt = 0; attempt < 20; attempt++) {
-            const metadata = await this.metadata();
-            if (metadata.snapshot !== snapshot.snapshot) break;
-            let published =
-              metadata.materialized_snapshot === snapshot.snapshot;
-            if (!published && this.coordinator.markMaterialized)
-              published = await this.coordinator.markMaterialized(
-                snapshot.snapshot,
-                metadata.position,
-              );
-            else if (!published) {
-              const state = await this.coordinator.load();
-              if (state.snapshot !== snapshot.snapshot) break;
-              const next = {
-                ...state,
-                revision: state.revision + 1,
-                materialized_position: state.position,
-                materialized_snapshot: snapshot.snapshot,
-              };
-              published = await this.coordinator.compareAndSwap(
-                state.revision,
-                next,
-                undefined,
-                [],
-              );
-            }
-            if (published) {
-              this.completed = { snapshot, position: metadata.position };
-              this.snapshotPositions.set(snapshot.snapshot, metadata.position);
-              completed = true;
-              try {
-                this.saveCheckpoint(snapshot, metadata.position, built);
-              } catch (error) {
-                this.options.reportError?.(error);
-              }
-              this.retireSupersededSessions();
-              try {
-                await this.collectParts();
-              } catch (error) {
-                this.options.reportError?.(error);
-              }
-              break;
-            }
-          }
-          if (
-            !completed &&
-            (await this.metadata()).snapshot === snapshot.snapshot
-          )
-            throw new ApiError(
-              503,
-              "busy",
-              "Materialization publication is busy.",
-            );
-        });
-        this.publication = publish.catch(() => {});
-        await publish;
+        await this.publishPackages(snapshot, built);
         return built;
       });
     this.packageCache.set(snapshot.snapshot, pending);
@@ -1326,6 +1644,70 @@ export class DictionaryService {
       },
     );
     return pending;
+  }
+  private async publishPackages(
+    snapshot: Snapshot,
+    built: MaterializedPackages,
+  ): Promise<void> {
+    const publish = this.publication.then(async () => {
+      if (this.evaluationStopping) return;
+      const startingMetadata = await this.metadata();
+      if (startingMetadata.snapshot !== snapshot.snapshot) return;
+      let completed = false;
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const metadata = await this.metadata();
+        if (metadata.snapshot !== snapshot.snapshot) break;
+        let published = metadata.materialized_snapshot === snapshot.snapshot;
+        if (!published && this.coordinator.markMaterialized)
+          published = await this.coordinator.markMaterialized(
+            snapshot.snapshot,
+            metadata.position,
+          );
+        else if (!published) {
+          const state = await this.coordinator.load();
+          if (state.snapshot !== snapshot.snapshot) break;
+          const next = {
+            ...state,
+            revision: state.revision + 1,
+            materialized_position: state.position,
+            materialized_snapshot: snapshot.snapshot,
+          };
+          published = await this.coordinator.compareAndSwap(
+            state.revision,
+            next,
+            undefined,
+            [],
+          );
+        }
+        if (published) {
+          this.completed = { snapshot, position: metadata.position };
+          this.snapshotPositions.set(snapshot.snapshot, metadata.position);
+          completed = true;
+          try {
+            this.saveCheckpoint(snapshot, metadata.position, built);
+          } catch (error) {
+            this.options.reportError?.(error);
+          }
+          this.retireSupersededSessions();
+          try {
+            await this.collectParts();
+          } catch (error) {
+            this.options.reportError?.(error);
+          }
+          break;
+        }
+      }
+      if (!completed && (await this.metadata()).snapshot === snapshot.snapshot)
+        throw new ApiError(503, "busy", "Materialization publication is busy.");
+    });
+    this.publication = publish.catch(() => {});
+    await publish;
+  }
+  /** Packages of a restored checkpoint are cached before their publication. */
+  private async materialize(snapshot: Snapshot): Promise<void> {
+    const built = await this.packages(snapshot);
+    if (this.completed?.snapshot.snapshot !== snapshot.snapshot)
+      await this.publishPackages(snapshot, built);
   }
   private searchDefinitionStatuses(
     evaluation: Evaluation,
@@ -1367,7 +1749,7 @@ export class DictionaryService {
       throw new ApiError(400, "language", "Definition language is invalid.");
     return value;
   }
-  private async current(): Promise<{
+  private async current(alreadyLocked = false): Promise<{
     state: StateMetadata;
     snapshot: Snapshot;
   }> {
@@ -1386,31 +1768,41 @@ export class DictionaryService {
         // Another writer may expire the pointer between these two reads.
         if ((await this.metadata()).revision !== metadata.revision) continue;
       }
-      const state = await this.coordinator.load();
-      const snapshot = await this.buildSnapshot(state);
-      if (state.snapshot && state.snapshot !== snapshot.snapshot)
-        throw new ApiError(
-          503,
-          "storage_unavailable",
-          "Stored inventory does not match the current snapshot pointer.",
-        );
-      const next = {
-        ...state,
-        revision: state.revision + 1,
-        snapshot: snapshot.snapshot,
-        snapshots: sorted([...state.snapshots, snapshot.snapshot]),
+      const publishInitial = async () => {
+        const { state, kept } = await this.loadKeptState();
+        const next = { ...state, revision: state.revision + 1 };
+        const staged = await this.stageSnapshot(kept, state, state.events, state.selections, []);
+        let committed = false;
+        try {
+          await eventLoopTurn();
+          if (state.snapshot && state.snapshot !== staged.snapshot.snapshot)
+            throw new ApiError(
+              503,
+              "storage_unavailable",
+              "Stored inventory does not match the current snapshot pointer.",
+            );
+          next.snapshot = staged.snapshot.snapshot;
+          next.snapshots = sorted([...state.snapshots, staged.snapshot.snapshot]);
+          committed = await this.coordinator.compareAndSwap(
+            state.revision,
+            next,
+            staged.snapshot,
+            state.snapshot === null ? undefined : [],
+          );
+          if (committed) {
+            staged.commit();
+            this.snapshotRevisions.set(staged.snapshot.snapshot, next.revision);
+            return { state: next, snapshot: staged.snapshot };
+          }
+          return null;
+        } finally {
+          if (!committed) staged.rollback();
+        }
       };
-      if (
-        await this.coordinator.compareAndSwap(
-          state.revision,
-          next,
-          snapshot,
-          state.snapshot === null ? undefined : [],
-        )
-      ) {
-        this.snapshotRevisions.set(snapshot.snapshot, next.revision);
-        return { state: next, snapshot };
-      }
+      const published = alreadyLocked
+        ? await publishInitial()
+        : await this.withAdmissionLock(publishInitial);
+      if (published) return published;
     }
     throw new ApiError(503, "busy", "Snapshot publication is busy.");
   }
@@ -1434,7 +1826,7 @@ export class DictionaryService {
       throw new ApiError(400, "identifier", "Identifier is invalid.");
   }
   private async requireView(snapshot: Snapshot, view: string): Promise<void> {
-    const event = snapshot.events[view];
+    const event = snapshot.events.get(view);
     if (!event || event.header.action.kind !== "view.publish")
       throw new ApiError(
         404,
@@ -1537,7 +1929,7 @@ export class DictionaryService {
                 this.coordinator,
                 this.objects,
                 snapshot.events,
-                Object.keys(snapshot.events).sort(),
+                snapshot.events.sortedIds(),
               ))
                 records.push(record.compact);
               const session = await (this.options.evaluationRuntime
@@ -1782,12 +2174,12 @@ export class DictionaryService {
       const hint = this.snapshotDeltas.get(snapshot.snapshot);
       const exactHint = baseSnapshot && hint?.base === baseSnapshot.snapshot;
       if (baseSnapshot && !exactHint)
-        for (const id of Object.keys(baseSnapshot.events))
-          if (!snapshot.events[id]) {
+        for (const id of baseSnapshot.events.sortedIds())
+          if (!snapshot.events.has(id)) {
             await builder.removeRecord(id);
             if (
               ["definition.publish", "rafsi.publish"].includes(
-                String(baseSnapshot.events[id].header.action.kind),
+                String(baseSnapshot.events.get(id)!.header.action.kind),
               )
             ) {
               const records = mutableRecords();
@@ -1798,9 +2190,9 @@ export class DictionaryService {
           }
       const changedIds = exactHint
         ? sorted(hint.changed)
-        : sorted(Object.keys(snapshot.events)).filter((id) => {
-            const previous = baseSnapshot?.events[id];
-            const next = snapshot.events[id];
+        : snapshot.events.sortedIds().filter((id) => {
+            const previous = baseSnapshot?.events.get(id);
+            const next = snapshot.events.get(id)!;
             return (
               !previous ||
               previous.envelope_hash !== next.envelope_hash ||
@@ -1813,16 +2205,12 @@ export class DictionaryService {
         snapshot.events,
         changedIds,
       )) {
-        const event = snapshot.events[id];
-        this.canonicalEnvelopes.set(
-          event.envelope_hash,
-          canonicalStoredEnvelope(id, event),
-        );
+        const event = snapshot.events.get(id)!;
         const record = await builder.addHostVerifiedRecord(retained.compact);
         if (
           record ||
           ["definition.publish", "rafsi.publish"].includes(
-            String(baseSnapshot?.events[id]?.header.action.kind),
+            String(baseSnapshot?.events.get(id)?.header.action.kind),
           )
         ) {
           const records = mutableRecords();
@@ -1859,6 +2247,8 @@ export class DictionaryService {
             snapshot: baseSnapshot.snapshot,
             changed: changedPackages,
           });
+        if (!baseSnapshot && this.options.asyncMaterialization)
+          await this.prepareKeptState();
       } else session.free();
       return state;
     } finally {
@@ -1872,7 +2262,7 @@ export class DictionaryService {
     acceptedPosition?: number,
   ) {
     snapshot ??= (await this.current()).snapshot;
-    const event = snapshot.events[id];
+    const event = snapshot.events.get(id);
     if (!event) throw new ApiError(404, "missing", "Event is unavailable.", id);
     let derived: Evaluation["receipts"][string] | undefined;
     let reasons = ["evaluation_unavailable"];
@@ -1887,7 +2277,7 @@ export class DictionaryService {
         complete?.snapshot.snapshot +
         "|" +
         (this.options.selectedView ?? zeroView);
-      const previous = complete?.snapshot.events[id];
+      const previous = complete?.snapshot.events.get(id);
       if (
         previous?.envelope_hash === event.envelope_hash &&
         previous?.body_hash === event.body_hash
@@ -1985,6 +2375,7 @@ export class DictionaryService {
     const prepared = requests.map(prepareAdmission);
     const projections = new Map<string, StoredVerifiedRecord>();
     const semanticProjections = new Map<string, StoredSemanticRecord>();
+    const preparedEnvelopes = new Map<string, string>();
     for (const p of prepared) {
       const record = projectVerifiedRecord(
         p.id,
@@ -2004,147 +2395,174 @@ export class DictionaryService {
       );
       semanticProjections.set(semanticRecordKey(semantic), semantic);
       await this.objects.put(p.envelope_hash, utf8(p.envelope));
-      this.canonicalEnvelopes.set(p.envelope_hash, p.envelope);
+      preparedEnvelopes.set(p.envelope_hash, p.envelope);
       if (p.body !== null)
         await this.objects.put(p.header.content!.hash, utf8(p.body));
     }
-    for (let attempt = 0; attempt < 20; attempt++) {
-      const state = await this.coordinator.load();
-      const next = {
-        ...state,
-        events: { ...state.events },
-        journal: [...state.journal],
-        selections: [...state.selections],
-        snapshots: [...state.snapshots],
-      };
-      next.revision++;
-      const admissions: string[] = [];
-      let changed = false;
-      const changedIds = new Set<string>();
-      for (const p of prepared) {
-        const old = next.events[p.id];
-        if (
-          old &&
-          canonicalize(utf8(JSON.stringify(old.header))) !==
-            canonicalize(utf8(JSON.stringify(p.header)))
-        )
-          throw new ApiError(
-            409,
-            "collision",
-            "Event ID names different headers.",
-            p.id,
-          );
-        const preferred =
-          !old || compareBytes(p.signature_bytes, old.signature) < 0;
-        const descriptor = p.header.content;
-        const sharedBody =
-          descriptor &&
-          Object.values(next.events).some(
-            (e) =>
-              e.body_hash === descriptor.hash &&
-              e.header.content?.bytes === descriptor.bytes,
+    const outcome = await this.withAdmissionLock(async () => {
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const state = await this.coordinator.load();
+        const kept = this.ensureKeptState(state);
+        const overrides = new Map<string, StoredEvent>();
+        const batchBodies = new Set<string>();
+        const batchWaiters = new Map<string, Set<string>>();
+        const appended: { position: number; id: string }[] = [];
+        let nextPosition = state.position;
+        const admissions: string[] = [];
+        let changed = false;
+        const changedIds = new Set<string>();
+        for (const p of prepared) {
+          const old = overrides.get(p.id) ?? state.events[p.id];
+          if (
+            old &&
+            canonicalize(utf8(JSON.stringify(old.header))) !==
+              canonicalize(utf8(JSON.stringify(p.header)))
           )
-            ? descriptor.hash
-            : null;
-        const bodyHash =
-          p.body !== null
-            ? p.header.content!.hash
-            : (old?.body_hash ?? sharedBody);
-        admissions.push(old ? "duplicate" : "accepted");
-        if (!old || preferred || old.body_hash !== bodyHash) {
-          changed = true;
-          changedIds.add(p.id);
-          if (!old) {
-            next.position++;
-            next.journal.push({ position: next.position, id: p.id });
+            throw new ApiError(
+              409,
+              "collision",
+              "Event ID names different headers.",
+              p.id,
+            );
+          const preferred =
+            !old || compareBytes(p.signature_bytes, old.signature) < 0;
+          const desc = p.header.content;
+          const dKey = desc ? `${desc.hash}|${desc.bytes}` : null;
+          const sharedBody =
+            desc &&
+            dKey &&
+            ((kept.retainedBodySizes.get(dKey) ?? 0) > 0 ||
+              batchBodies.has(dKey))
+              ? desc.hash
+              : null;
+          const bodyHash =
+            p.body !== null
+              ? p.header.content!.hash
+              : (old?.body_hash ?? sharedBody);
+          admissions.push(old ? "duplicate" : "accepted");
+          if (!old || preferred || old.body_hash !== bodyHash) {
+            changed = true;
+            changedIds.add(p.id);
+            if (!old) appended.push({ position: ++nextPosition, id: p.id });
+            overrides.set(p.id, {
+              envelope_hash: preferred ? p.envelope_hash : old.envelope_hash,
+              body_hash: bodyHash,
+              header: p.header,
+              signature: preferred ? p.signature_bytes : old.signature,
+              position: old?.position ?? nextPosition,
+            });
+            if (desc && dKey) {
+              if (bodyHash === desc.hash) {
+                batchBodies.add(dKey);
+                batchWaiters.get(dKey)?.delete(p.id);
+              } else {
+                let w = batchWaiters.get(dKey);
+                if (!w) batchWaiters.set(dKey, (w = new Set()));
+                w.add(p.id);
+              }
+            }
           }
-          next.events[p.id] = {
-            envelope_hash: preferred ? p.envelope_hash : old.envelope_hash,
-            body_hash: bodyHash,
-            header: p.header,
-            signature: preferred ? p.signature_bytes : old.signature,
-            position: old?.position ?? next.position,
+          if (p.body !== null) {
+            const fh = p.header.content!.hash,
+              fk = `${fh}|${p.header.content!.bytes}`;
+            batchBodies.add(fk);
+            for (const id of new Set([
+              ...(kept.missingBodyEvents.get(fk) ?? []),
+              ...(batchWaiters.get(fk) ?? []),
+            ])) {
+              const ret = overrides.get(id) ?? state.events[id];
+              if (
+                ret?.header.content?.hash === fh &&
+                ret.header.content.bytes === p.header.content!.bytes &&
+                ret.body_hash !== fh
+              ) {
+                overrides.set(id, { ...ret, body_hash: fh });
+                changedIds.add(id);
+                changed = true;
+              }
+            }
+            batchWaiters.delete(fk);
+          }
+        }
+        if (!changed) {
+          const snapshot = (await this.current(true)).snapshot;
+          return {
+            snapshot,
+            admissions,
+            positions: prepared.map((p) => state.events[p.id].position),
           };
         }
-        if (p.body !== null)
-          for (const [id, retained] of Object.entries(next.events))
-            if (
-              retained.header.content?.hash === p.header.content!.hash &&
-              retained.header.content.bytes === p.header.content!.bytes &&
-              retained.body_hash !== p.header.content!.hash
-            ) {
-              next.events[id] = {
-                ...retained,
-                body_hash: p.header.content!.hash,
-              };
-              changedIds.add(id);
-              changed = true;
-            }
-      }
-      if (!changed) {
-        const snapshot = (await this.current()).snapshot;
-        return {
-          snapshot: snapshot.snapshot,
-          receipts: await Promise.all(
-            prepared.map((p, i) =>
-              this.receipt(
-                p.id,
-                admissions[i],
-                snapshot,
-                state.events[p.id].position,
-              ),
-            ),
-          ),
-        };
-      }
-      const { verifiedRecords: verified, semanticRecords } =
-        await prepareAdmissionRecords(
-          this.objects,
-          next.events,
-          changedIds,
-          projections,
-          semanticProjections,
+        const changedRecord = Object.fromEntries(overrides);
+        const changedList = [...changedIds];
+        const { verifiedRecords: verified, semanticRecords } =
+          await prepareAdmissionRecords(
+            this.objects,
+            changedRecord,
+            changedIds,
+            projections,
+            semanticProjections,
+          );
+        const staged = await this.stageSnapshot(
+          kept,
+          state,
+          changedRecord,
+          state.selections,
+          changedList,
+          preparedEnvelopes,
         );
-      const snapshot = await this.buildSnapshot(next);
-      this.snapshotPositions.set(snapshot.snapshot, next.position);
-      next.snapshot = snapshot.snapshot;
-      next.snapshots = sorted([...next.snapshots, snapshot.snapshot]);
-      if (this.options.beforeCommit) await this.options.beforeCommit(next);
-      if (
-        await this.coordinator.compareAndSwap(
-          state.revision,
-          next,
-          snapshot,
-          [...changedIds],
-          verified,
-          undefined,
-          semanticRecords,
-        )
-      ) {
-        this.snapshotRevisions.set(snapshot.snapshot, next.revision);
-        if (!this.coordinator.saveVerifiedRecords)
-          await retainVerifiedRecords(this.coordinator, verified);
-        if (!this.coordinator.saveSemanticRecords)
-          await retainSemanticRecords(this.coordinator, semanticRecords);
-        this.rememberDelta(snapshot.snapshot, state.snapshot, [...changedIds]);
-        if (this.options.asyncMaterialization)
-          this.queueMaterialization(snapshot);
-        return {
-          snapshot: snapshot.snapshot,
-          receipts: await Promise.all(
-            prepared.map((p, i) =>
-              this.receipt(
-                p.id,
-                admissions[i],
-                snapshot,
-                next.events[p.id].position,
+        let committed = false;
+        try {
+          const { snapshot } = staged;
+          const nextRevision = state.revision + 1;
+          this.snapshotPositions.set(snapshot.snapshot, nextPosition);
+          const committedState = await this.coordinator.applyAdmission(
+            state.revision,
+            {
+              revision: nextRevision,
+              position: nextPosition,
+              snapshot: snapshot.snapshot,
+              materialized_position: state.materialized_position,
+              materialized_snapshot: state.materialized_snapshot,
+            },
+            changedRecord,
+            appended,
+            snapshot,
+            verified,
+            semanticRecords,
+          );
+          committed = committedState !== null;
+          if (committed && committedState) {
+            staged.commit();
+            this.snapshotRevisions.set(snapshot.snapshot, nextRevision);
+            if (!this.coordinator.saveVerifiedRecords)
+              await retainVerifiedRecords(this.coordinator, verified);
+            if (!this.coordinator.saveSemanticRecords)
+              await retainSemanticRecords(this.coordinator, semanticRecords);
+            this.rememberDelta(snapshot.snapshot, state.snapshot, changedList);
+            if (this.options.asyncMaterialization)
+              this.queueMaterialization(snapshot);
+            return {
+              snapshot,
+              admissions,
+              positions: prepared.map(
+                (p) => (overrides.get(p.id) ?? state.events[p.id]).position,
               ),
-            ),
-          ),
-        };
+            };
+          }
+        } finally {
+          if (!committed) staged.rollback();
+        }
       }
-    }
-    throw new ApiError(503, "busy", "Admission is busy.");
+      throw new ApiError(503, "busy", "Admission is busy.");
+    });
+    return {
+      snapshot: outcome.snapshot.snapshot,
+      receipts: await Promise.all(
+        prepared.map((p, i) =>
+          this.receipt(p.id, outcome.admissions[i], outcome.snapshot, outcome.positions[i]),
+        ),
+      ),
+    };
   }
   /** A configured bound, never above the documented one. */
   private bound(
@@ -2471,42 +2889,36 @@ export class DictionaryService {
       );
       await this.objects.put(selection.hash, utf8(selection.canonical));
       this.importSelections.set(selection.hash, selection.ids);
-      for (let attempt = 0; attempt < 20; attempt++) {
-        const state = await this.coordinator.load();
-        if (state.selections.includes(selection.hash))
-          return json({
-            hash: selection.hash,
-            bytes: selection.bytes,
-            count: selection.count,
-          });
-        const next = { ...state, selections: [...state.selections] };
-        next.revision++;
-        next.selections.push(selection.hash);
-        const snapshot = await this.buildSnapshot(next);
-        next.snapshot = snapshot.snapshot;
-        if (
-          await this.coordinator.compareAndSwap(
-            state.revision,
-            next,
-            snapshot,
-            [],
-          )
-        ) {
-          this.snapshotRevisions.set(snapshot.snapshot, next.revision);
-          this.rememberDelta(snapshot.snapshot, state.snapshot, []);
-          if (this.options.asyncMaterialization)
-            this.queueMaterialization(snapshot);
-          return json(
-            {
-              hash: selection.hash,
-              bytes: selection.bytes,
-              count: selection.count,
-            },
-            201,
-          );
+      return this.withAdmissionLock(async () => {
+        for (let attempt = 0; attempt < 20; attempt++) {
+          const state = await this.coordinator.load();
+          const kept = this.ensureKeptState(state);
+          if (state.selections.includes(selection.hash)) {
+            return json({ hash: selection.hash, bytes: selection.bytes, count: selection.count });
+          }
+          const next = {
+            ...state,
+            revision: state.revision + 1,
+            selections: [...state.selections, selection.hash],
+          };
+          const staged = await this.stageSnapshot(kept, state, {}, next.selections, []);
+          let committed = false;
+          try {
+            next.snapshot = staged.snapshot.snapshot;
+            committed = await this.coordinator.compareAndSwap(state.revision, next, staged.snapshot, []);
+            if (committed) {
+              staged.commit();
+              this.snapshotRevisions.set(staged.snapshot.snapshot, next.revision);
+              this.rememberDelta(staged.snapshot.snapshot, state.snapshot, []);
+              if (this.options.asyncMaterialization) this.queueMaterialization(staged.snapshot);
+              return json({ hash: selection.hash, bytes: selection.bytes, count: selection.count }, 201);
+            }
+          } finally {
+            if (!committed) staged.rollback();
+          }
         }
-      }
-      throw new ApiError(503, "busy", "Selection admission is busy.");
+        throw new ApiError(503, "busy", "Selection admission is busy.");
+      });
     }
     if (request.method === "POST" && path === "/search") {
       if (url.search)
@@ -2669,7 +3081,7 @@ export class DictionaryService {
         throw new ApiError(400, "kind", "Inventory kind is invalid.");
       const ids =
         kind === "events"
-          ? sorted(Object.keys(snapshot.events))
+          ? snapshot.events.sortedIds()
           : kind === "bodies"
             ? snapshot.bodies
             : snapshot.import_selections;
@@ -2711,7 +3123,7 @@ export class DictionaryService {
       const id = this.decodePath(path.slice(8));
       this.identifier(id, "jve1:");
       const snapshot = await this.snapshot(url.searchParams.get("snapshot"));
-      const event = snapshot.events[id];
+      const event = snapshot.events.get(id);
       if (!event)
         throw new ApiError(404, "missing", "Event is unavailable.", id);
       return this.objectResponse(event.envelope_hash);
@@ -2731,7 +3143,7 @@ export class DictionaryService {
       const identity = this.decodePath(path.slice(16));
       this.identifier(identity, "ed25519:");
       const snapshot = await this.snapshot(url.searchParams.get("snapshot"));
-      const own = Object.entries(snapshot.events).filter(
+      const own = [...snapshot.events.entries()].filter(
         ([, e]) => e.header.issuer === identity,
       );
       const parents = new Set(own.flatMap(([, e]) => e.header.previous));
@@ -3094,7 +3506,7 @@ export class DictionaryService {
         url.searchParams.get("view") ?? this.options.selectedView ?? zeroView;
       this.identifier(view, "jve1:");
       await this.requireView(snapshot, view);
-      if (!Object.hasOwn(snapshot.events, base))
+      if (!snapshot.events.has(base))
         throw new ApiError(404, "missing", "Event is unavailable.", base);
       const evaluation = await this.evaluation(snapshot, view);
       if (!evaluation.available)
@@ -3192,9 +3604,9 @@ export class DictionaryService {
       const after = url.searchParams.get("after");
       if (after !== null) this.identifier(after, "jve1:");
       const limit = this.limit(url, RECORD_PAGE_LIMIT);
-      const ids = sorted(Object.keys(snapshot.events)).filter(
-        (id) => after === null || id > after,
-      );
+      const ids = snapshot.events
+        .sortedIds()
+        .filter((id) => after === null || id > after);
       const items: unknown[] = [];
       let bytes = 2;
       const byteLimit = this.bound("recordBytes", RECORD_PAGE_BYTES);
@@ -3204,7 +3616,7 @@ export class DictionaryService {
           truncated = true;
           break;
         }
-        const event = snapshot.events[id];
+        const event = snapshot.events.get(id)!;
         const envelope = await this.objects.get(event.envelope_hash);
         if (!envelope)
           throw new ApiError(
@@ -3270,7 +3682,7 @@ export class DictionaryService {
         await this.requireView(snapshot, view);
       }
       const own = sorted(
-        Object.entries(snapshot.events)
+        [...snapshot.events.entries()]
           .filter(([, e]) => e.header.issuer === identity)
           .map(([id]) => id),
       );
@@ -3296,7 +3708,7 @@ export class DictionaryService {
           identity,
           items: page.map((id) => ({
             id,
-            action: snapshot.events[id].header.action,
+            action: snapshot.events.get(id)!.header.action,
             interpretation: evaluation?.available
               ? (evaluation.receipts[id]?.interpretation ?? "unavailable")
               : "unavailable",
@@ -3341,7 +3753,7 @@ export class DictionaryService {
       let claimBytes = 0;
       const claimLimit = this.bound("profileClaims", PROFILE_CLAIM_LIMIT);
       for (const head of heads.slice(0, claimLimit)) {
-        const event = snapshot.events[head];
+        const event = snapshot.events.get(head);
         const bytes = event?.body_hash
           ? await this.objects.get(event.body_hash)
           : null;
@@ -3385,7 +3797,7 @@ export class DictionaryService {
         other: 0,
       };
       for (const id of own) {
-        const kind = snapshot.events[id].header.action.kind;
+        const kind = snapshot.events.get(id)!.header.action.kind;
         if (kind === "definition.publish") counts.definitions++;
         else if (kind === "rafsi.publish") counts.rafsi++;
         else if (kind === "judgment.set") counts.judgments++;
