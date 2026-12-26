@@ -493,6 +493,9 @@ test("P9 [F]: saving the English package twice in Tab 2 keeps Tab 1 field node, 
   ]);
 
   await useButtons.click();
+  await expect(
+    tab1.getByRole("heading", { name: "Build the lujvo", level: 1 }),
+  ).toBeFocused();
   await expect(notices).toHaveCount(0);
   await expect(useButtons).toHaveCount(0);
   await expect(
@@ -500,9 +503,6 @@ test("P9 [F]: saving the English package twice in Tab 2 keeps Tab 1 field node, 
       hasText: "No usable local package is available for word search here",
     }),
   ).toHaveCount(0);
-  expect(
-    await tab1.evaluate(() => document.activeElement?.tagName ?? "BODY"),
-  ).not.toBe("BODY");
 
   const reopenedInput = tab1.getByLabel("Add a part", { exact: true });
   await reopenedInput.fill("cukta");
@@ -1151,9 +1151,7 @@ test("P18 [F]: chosen manual form in Gismu evidence mode survives page reload wi
     page.getByRole("heading", { name: "Make a gismu", level: 1 }),
   ).toBeVisible();
 
-  const url = new URL(page.url());
-  expect(url.searchParams.get("evidence")).toBe("1");
-  expect(url.searchParams.has("start")).toBe(false);
+  await expect(page).toHaveURL(/\/new\/gismu\?evidence=1$/);
   expect(await readGismuChoice(page)).toEqual({
     spelling: "cukte",
     manual: "broda",
@@ -1204,9 +1202,7 @@ test("P19: re-entering Gismu evidence mode through Type resets manual form and s
     page.getByRole("heading", { name: "Make a gismu", level: 1 }),
   ).toBeVisible();
 
-  const url = new URL(page.url());
-  expect(url.searchParams.get("evidence")).toBe("1");
-  expect(url.searchParams.has("start")).toBe(false);
+  await expect(page).toHaveURL(/\/new\/gismu\?evidence=1$/);
   await expect(
     page.getByLabel("Type a form yourself", { exact: true }),
   ).toHaveValue("cukte");
