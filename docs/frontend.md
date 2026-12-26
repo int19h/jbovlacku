@@ -2941,7 +2941,9 @@ After result disposal, GET returns HTTP 410 with `result_discarded`. The browser
 An oversized spending request returns `billing_request_too_large` without a retry time.
 Temporary spending limits return HTTP 429 with `Retry-After` in whole seconds.
 Settled hourly and daily server limits use `billing_limit`, the used amount of one network uses `billing_network_limit`, the 30-day server limit uses `billing_monthly_limit`, active reservations use `billing_pending`, and two running requests from one network use `billing_network_busy`.
-The browser chooses its text by the code, never by the server wording. It formats `Retry-After` as a local time or date and keeps the manual editor usable.
+If another AI task from this network is running, a second task that passes the other checks must also leave room in the hour for ordinary help with places. If only this check fails, the server returns 429 `billing_network_busy`. A meaning search counts toward the two running requests but does not trigger this extra check.
+The browser chooses its text by the code, never by the server wording. It formats `Retry-After` as a local time or date and keeps the manual editor usable. The time is a suggestion, and another limit can still refuse the next attempt.
+For `billing_pending` the editor says that AI help is busy and to try again by that time or sooner.
 Meaning search keeps its retry button at each refusal. For `embedding_busy`, `billing_network_busy`, and `billing_pending` it says that the search is busy and to try again by that time or sooner.
 
 Successful DELETE returns HTTP 200 with the current job response. A queued job becomes canceled. A running job becomes cancel_requested until execution stops.

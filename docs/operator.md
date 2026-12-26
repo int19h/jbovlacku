@@ -90,9 +90,10 @@ The limits for an hour and for 24 hours do not apply to that run. Set its own ce
 Network limits count what a network already spent, including the settled answers of its running requests, while the server limits also count the full reservation of each running request.
 The hourly server limit is 7 USD so that two large tasks of one author (2.52 USD each) and help with places for another author (1.80 USD) can run at the same time.
 When a network already runs an AI task, its second task starts only if the hourly server limit then still has room for ordinary help with places for another network (about 1.81 USD at the default prices).
-Otherwise the second task waits for the first. One very large request can still make others wait when much of the hour is already used.
+The server refuses the second task if it would leave too little room. Try again when the first task ends, or sooner if other work has finished. The page suggests a retry time. Other limits can still apply.
+A low hourly limit can restrict each network to one AI task at a time, even if help with places is disabled.
+One very large request can still make others wait when much of the hour is already used.
 When a limit is reached, only AI assistance and meaning search stop.
-The page tells the reader or author when AI features will return.
 Word search, dictionary reading, and record writes continue without change, and the editor works by hand.
 
 The server runs up to four AI tasks at the same time (`JVC_AI_CONCURRENCY`), and as many embedding requests beside them.
@@ -113,7 +114,8 @@ If the configured prices are too low, the provider refuses every AI request, so 
 An empty model price, provider name, route, or model name stops startup while AI assistance is enabled.
 
 A running request holds its full worst case. When it ends, only the answers that the server sent still count.
-An answer counts its reported cost, or its own worst case if the provider reports no cost, for example after a cancel or a provider error.
+An answer counts its reported cost, or its own worst case if the cost stays unknown, for example after a cancel or a timeout.
+A provider error with a valid reported cost counts that cost, including zero.
 A request that was running when the server process stopped counts its full worst case.
 The server logs one `ai_budget` event with `"state":"reached"` when a server limit is reached and `"state":"resumed"` when calls resume.
 
