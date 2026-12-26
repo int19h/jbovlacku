@@ -2222,3 +2222,80 @@ test("9.3: the hourly number of tasks of one network names the time and no earli
     field: null,
   });
 });
+
+for (const [name, network, other] of [
+  ["one IPv4 address", () => "198.51.100.1", "203.0.113.9"],
+  [
+    "one IPv6 /48",
+    (index: number) => `2001:db8:1:${(index % 65536).toString(16)}::1`,
+    "2001:db8:2::1",
+  ],
+] as const)
+  test(`9.6.14: 17,000 meaning searches of ${name} in 2 hours leave the ledger free for others and count in full`, async (t) => {
+    let clock = Date.UTC(2026, 11, 23, 9, 30, 0);
+    t.mock.method(Date, "now", () => clock);
+    const cost = 0.000001;
+    const answer = JSON.stringify({
+      model: EMBEDDING_MODEL,
+      data: [
+        {
+          index: 0,
+          embedding: Array.from({ length: 4096 }, (_, i) => (i ? 0 : 1)),
+        },
+      ],
+      usage: { prompt_tokens: 10, total_tokens: 10, cost },
+    });
+    let bill = 0;
+    let saved: Awaited<ReturnType<AssistanceBudgetStore["load"]>> = null;
+    const provider: ProviderConfig = {
+      ...providerConfig(
+        { JVC_AI_ENABLED: "enabled" },
+        async () => "disposable-d2-key",
+      )!,
+      fetch: (async (url) => {
+        if (!String(url).endsWith("/embeddings"))
+          return Response.json(definitionCompletion(0.01));
+        bill += cost;
+        return new Response(answer);
+      }) as typeof fetch,
+    };
+    const app = buildApp(provider, () => clock, {
+      budgetStore: {
+        load: async () => null,
+        save: async (value) => {
+          saved = value;
+        },
+      },
+    });
+    const search = (index: number, from: string) =>
+      app.service.embed([new TextEncoder().encode(`query ${index}`)], {
+        kind: "query",
+        network: from,
+        route: "nebius",
+      });
+    for (let index = 0; index < 17000; index++) {
+      clock += 420;
+      await search(index, network(index));
+    }
+    await search(17000, other);
+    await app.runSettled(definitionRequest(), other);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.ok(
+      saved!.entries.length < 10,
+      `The ledger holds ${saved!.entries.length} rows.`,
+    );
+    const counted = saved!.entries.reduce(
+      (sum, entry) => sum + Math.max(entry.reservedUsd, entry.settledUsd),
+      0,
+    );
+    assert.ok(
+      Math.abs(counted - bill - 0.01) < 1e-9,
+      `counted ${counted}, billed ${bill + 0.01}`,
+    );
+    // The merged rows still count for the network that sent the searches.
+    provider.networkHourlyBudgetUsd = 0.001;
+    await assert.rejects(
+      search(17001, network(0)),
+      (failure: any) => failure.code === "billing_network_limit",
+    );
+  });

@@ -531,7 +531,7 @@ Compatibility probes follow the request route under the unchanged 0.0005 toleran
 DeepInfra remains a separate fresh-profile choice, with measured repeat differences that exceed that tolerance.
 Invalid embedding configuration disables embedding alone and preserves generation.
 Interrupted operations retain unknown-cost charges after restart. Errors after reservation carry their operation IDs.
-Completed operator batches with known costs share hourly ledger rows, while recent diagnostics retain their individual charges.
+Completed operator batches with known costs share hourly ledger rows, and so do the completed meaning searches of each network, while recent diagnostics retain their individual charges.
 Mocked capacity tests cover two 59,129-input index runs, 8,192 assistance history rows, and a subsequent generation job.
 Mocked tests cover provider validation, caller departure, unknown charges, deadlines, and interrupted reservations after restart.
 The host can create fresh application profiles and derive bounded `definition-json-v1` and `literal-query-v1` inputs.

@@ -1046,9 +1046,11 @@ At most 16,384 cost records remain within a day.
 Server admissions that reach this bound return a retry interval.
 Operator admission refuses before overflow with `billing_history_limit`.
 On a later admission, the service combines completed operator batches with known costs into hourly summary rows.
-Queries, generation jobs, errors, and unknown charges keep their individual rows.
+It does the same for the completed meaning searches of each network, so many searches from one network cannot fill the ledger.
+Generation jobs, errors, and unknown charges keep their individual rows.
 A summary ages from its latest charge, so earlier charges can stay counted for up to one extra hour.
-Summaries retain the operator's spending identity and count against server limits. They consume no client network share.
+Operator summaries retain the operator's spending identity and count against server limits. They consume no client network share.
+A search summary counts against the server and its network. For IPv6 it keeps only the /48 identity, which holds the charges of every /64 inside it.
 Recent batch diagnostics keep the individual charge and link to their summary through `summary`.
 An aggregate diagnostic has `aggregated: true`. Restart retains the financial summary without claiming individual batch outcomes.
 Mocked tests run two complete indexes of 59,129 inputs each, retain 8,192 assistance history rows, and admit another generation job.

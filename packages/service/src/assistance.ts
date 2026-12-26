@@ -1698,7 +1698,7 @@ export class AssistanceService {
       }
       if (operator) {
         this.rollExpiredEntries(now);
-        this.compactOperatorCosts();
+        this.compactEmbeddingCosts();
         if (this.budgetEntries.size >= 16384)
           throw new AssistanceError(
             429,
@@ -1882,7 +1882,7 @@ export class AssistanceService {
             chargedUsd: entry?.settledUsd ?? settled?.chargedUsd ?? 0,
             costKnown: entry?.costKnown ?? settled?.costKnown ?? true,
             summary: settled?.summary ?? null,
-            aggregated: /^embedding:(index|probe):summary:/.test(id),
+            aggregated: /^embedding:(query|index|probe):summary:/.test(id),
           };
         })
         .sort(
@@ -2412,7 +2412,7 @@ export class AssistanceService {
   ): Response | null {
     const now = this.now();
     this.rollExpiredEntries(now);
-    this.compactOperatorCosts();
+    this.compactEmbeddingCosts();
     if (!fitsEmptyAllowance(config, estimate))
       return json(
         errorShape(
@@ -2599,34 +2599,32 @@ export class AssistanceService {
       "retry-after": String(seconds),
     });
   }
-  /** Successful operator batches share a conservative charge row for each hour. */
-  private compactOperatorCosts() {
+  /**
+   * Successful index batches share a conservative charge row for each hour, and so do
+   * the meaning searches of one network. Otherwise one network could fill the ledger.
+   */
+  private compactEmbeddingCosts() {
     for (const operation of this.embeddingWork.values()) {
       if (
-        operation.kind === "query" ||
         operation.state !== "completed" ||
         this.embeddingFailedWaits.has(operation.id) ||
         this.embeddingSlots.has(operation.id)
       )
         continue;
       const entry = this.budgetEntries.get(operation.id);
-      if (
-        !entry ||
-        entry.active ||
-        !entry.costKnown ||
-        entry.reservedUsd !== 0 ||
-        entry.networkHashes.length !== 1
-      )
+      if (!entry || entry.active || !entry.costKnown || entry.reservedUsd !== 0)
         continue;
-      const id = `embedding:${operation.kind}:summary:${Math.floor(entry.at / 3600000)}`;
+      // The last hash is the widest unit, such as an IPv6 /48. Its total is never
+      // below the total of the /64 inside it, so it alone keeps the limits.
+      const network = entry.networkHashes.at(-1)!;
+      const id = `embedding:${operation.kind}:summary:${operation.kind === "query" ? `${network}:` : ""}${Math.floor(entry.at / 3600000)}`;
       const previous = this.budgetEntries.get(id);
       if (
         previous &&
         (previous.active ||
           !previous.costKnown ||
           previous.reservedUsd !== 0 ||
-          previous.networkHashes.length !== 1 ||
-          previous.networkHashes[0] !== entry.networkHashes[0])
+          previous.networkHashes[0] !== network)
       )
         continue;
       const total = (previous?.settledUsd ?? 0) + entry.settledUsd;
@@ -2637,6 +2635,7 @@ export class AssistanceService {
         at: Math.max(entry.at, previous?.at ?? 0),
         deadline: Math.max(entry.deadline, previous?.deadline ?? 0),
         settledUsd: total,
+        networkHashes: [network],
       });
       this.budgetEntries.delete(operation.id);
       const diagnostic = this.embeddingSettled.get(operation.id);
