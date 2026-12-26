@@ -4,6 +4,7 @@ import { richHasContent, richValue } from "./rich-values.ts";
  * the formation and compound metadata that a chosen form records.
  */
 import {
+  authorSpelling,
   generateGismu,
   rafsiPairId,
   wordId,
@@ -653,7 +654,7 @@ export function compoundMetadata(
       return {
         word: {
           language: "jbo",
-          spelling: component?.spelling.trim().normalize("NFC") ?? "",
+          spelling: component ? authorSpelling(component.spelling) : "",
         },
         definition: component?.definition ?? null,
         rafsi: part.form,

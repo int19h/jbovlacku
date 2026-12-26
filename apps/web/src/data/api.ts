@@ -9,6 +9,7 @@ import {
   contentHash,
   inspectBody,
   interpretDefinition,
+  isHttpsOrigin,
   utf8,
   verifyEnvelope,
 } from "../../../../packages/core/src/browser.ts";
@@ -726,12 +727,7 @@ function accountKey(value: unknown): value is AccountKey {
     value.account <= 0
   )
     return false;
-  try {
-    const url = new URL(value.origin);
-    return url.protocol === "https:" && url.origin === value.origin;
-  } catch {
-    return false;
-  }
+  return isHttpsOrigin(value.origin);
 }
 const sortedIds = (value: unknown): value is string[] =>
   Array.isArray(value) &&

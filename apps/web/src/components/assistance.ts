@@ -1,6 +1,9 @@
 import { placeSuggestionProblem } from "../../../../packages/core/src/place-assistance.ts";
 import { kindLabel } from "../model/types.ts";
-import { wordId } from "../../../../packages/core/src/browser.ts";
+import {
+  authorSpelling,
+  wordId,
+} from "../../../../packages/core/src/browser.ts";
 import { changeTypedWord } from "../model/typed-headword.ts";
 /** Optional assistance. Provider data is inert, private, and separate from publication. */
 import {
@@ -796,7 +799,7 @@ export function assistanceAction(
           wordId(publication.body.word) !==
             wordId({
               language: "jbo",
-              spelling: existing.word.normalize("NFC"),
+              spelling: authorSpelling(existing.word),
             })
         )
           throw new Error("The existing definition is unavailable.");

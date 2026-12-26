@@ -1840,7 +1840,7 @@ test("place rewrites touch only place nodes and cover type notes, and a frame co
     " with ",
     { code: "code ②" },
     " and ",
-    { url: "https://e.org/②", label: "label ②" },
+    { url: "https://e.org/%E2%91%A1", label: "label ②" },
     " and ② kept",
   ]);
   // P1 as reported: a reference in a frame constraint with only place 1 declared.

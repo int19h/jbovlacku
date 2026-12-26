@@ -2308,11 +2308,11 @@ test("saved shapes reject non-plain attribution dates on warm reuse and enforce 
   });
   await page.goto("/new/lujvo");
   const knownRafsi = page.getByLabel("Other rafsi you know").first();
-  await knownRafsi.fill("a".repeat(129));
+  await knownRafsi.fill("a".repeat(65));
   await knownRafsi.dispatchEvent("change");
   await expect(
     page.getByText(
-      "Each rafsi must fit within the builder limit of 128 bytes.",
+      "Each rafsi must be a valid spelling of at most 64 bytes.",
     ),
   ).toBeVisible();
   await knownRafsi.fill(

@@ -25,6 +25,11 @@ The validator rejects the earlier `fuivla` label without an alias.
 A new version of each private projection forces backfill of stored validation results under the current schema.
 Formation sources accept an omitted or null `word_ipa`. They reject `stem` and `ipa`, including null and empty values.
 
+The shared core owns the [version 1 text and address rules](format.md#3-bytes-identifiers-and-signatures): the Unicode 16.0.0 tables, the frozen control and white space sets, the refusal of unassigned characters in Lojban spellings, and the HTTPS address grammar.
+The web app, the assistance service, and both importers use the core to prepare a spelling and to check an address before they sign. The Unicode tables of the browser or of Node do not decide a signed spelling or an identifier.
+An importer composes a source spelling but never trims it. It reports a row as unresolved if the core refuses its spelling, and it keeps the exact source bytes.
+The [shared format vectors](../crates/jvc-core/tests/fixtures/README.md) compare the native core, the WebAssembly exports, the TypeScript facades, and both importers.
+
 The shared core accepts `entity`, `mass`, and `tuple` as retired tags in signed version 1 bodies.
 Sorting and uniqueness compare signed tag strings. A retired tag can appear beside its current equivalent without an automatic merge.
 `entity` means `referent`. `tuple` means `sequence`.

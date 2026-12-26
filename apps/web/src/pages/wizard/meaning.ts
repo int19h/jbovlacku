@@ -11,7 +11,10 @@ import {
   nearbyTerms,
   rankNearby,
 } from "../../../../../packages/service/src/nearby.ts";
-import { wordId } from "../../../../../packages/core/src/browser.ts";
+import {
+  authorSpelling,
+  wordId,
+} from "../../../../../packages/core/src/browser.ts";
 import {
   changeTypedWord,
   continueWithWord,
@@ -116,7 +119,8 @@ export async function meaningPage(
     return;
   }
   const params = route.params;
-  const requestedWord = params.get("word")?.normalize("NFC") ?? null;
+  const typedWordParam = params.get("word");
+  const requestedWord = typedWordParam && authorSpelling(typedWordParam);
   const requestedMeaning = params.get("meaning") ?? null;
   const requestedLanguage = params.get("lang") ?? null;
   if (!draft && !requestedWord && !requestedMeaning) {

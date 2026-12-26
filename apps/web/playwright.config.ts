@@ -75,6 +75,11 @@ export default defineConfig({
       use: { browserName: "firefox" },
     },
     {
+      name: "firefox-format",
+      testMatch: /format-validity\.test\.ts/,
+      use: { browserName: "firefox" },
+    },
+    {
       name: "firefox-identity",
       testMatch: /ux-polish-identity\.test\.ts/,
       use: { browserName: "firefox" },
