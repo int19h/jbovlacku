@@ -3,7 +3,7 @@
 //! the wire lacks, the two results differ.
 use jvc_core::virtual_definition_id_parts;
 use jvc_runtime::{rank_word_state, rank_word_state_with_groups};
-use jvc_state::{ConversionGroup, Evaluation, RankingBase, WordInputs};
+use jvc_state::{ConversionGroup, Evaluation, RANKING_PASSES, RankingBase, WordInputs};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::rc::Rc;
@@ -1055,6 +1055,49 @@ fn i1_virtual_groups_context_rules_missing_body_and_imported_zero_order_match_fu
                         );
                     }
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_ranking_walks_all_publications_once_and_resolves_each_context_once() {
+    // The walks over all publications and the context resolutions of one call.
+    fn passes<T>(call: impl FnOnce() -> T) -> ((usize, usize), T) {
+        RANKING_PASSES.set((0, 0));
+        let result = call();
+        (RANKING_PASSES.get(), result)
+    }
+    for calculation in EXACT {
+        let (value, group, mut missing_group, _) = extended_virtual_evaluation_json(calculation);
+        missing_group.conversion = "te".into();
+        let full = evaluation(value);
+        let mut cases: Vec<(String, Vec<ConversionGroup>, usize)> = words()
+            .into_iter()
+            // One context for each language, and one for all rafsi.
+            .zip([2, 5, 2, 1, 0, 1])
+            .map(|(word, contexts)| (word, Vec::new(), contexts))
+            .collect();
+        let groups = vec![group.clone(), missing_group];
+        let mut se_group = group.clone();
+        se_group.conversion = "se".into();
+        cases.extend([
+            // Two groups give their virtual definitions to one context.
+            (canonical_converted_word(), vec![group.clone(), se_group], 1),
+            (canonical_converted_word(), groups.clone(), 1),
+            (alias_converted_word(), groups, 2),
+        ]);
+        for (word, groups, contexts) in cases {
+            let (projection, inputs) = passes(|| full.word_inputs_with_groups(&word, &groups));
+            assert_eq!(projection, (1, 0), "{word}");
+            let small =
+                Evaluation::from_ranking_inputs(&full.ranking_base(), &word, &inputs.unwrap())
+                    .unwrap();
+            for evaluation in [&full, &small] {
+                let (count, result) =
+                    passes(|| rank_word_state_with_groups(evaluation, &word, Some(64), &groups));
+                result.unwrap();
+                assert_eq!(count, (1, contexts), "{calculation}, {word}");
             }
         }
     }

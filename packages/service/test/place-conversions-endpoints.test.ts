@@ -18,6 +18,7 @@ import {
   type Conversion,
   type VirtualDescriptor,
 } from "../../core/src/index.ts";
+import { EXCLUDED_HISTORY } from "../src/conversions.ts";
 import { DictionaryService, type ServiceOptions } from "../src/service.ts";
 import type { EvaluationSession } from "../src/evaluation.ts";
 import {
@@ -638,8 +639,12 @@ test("W5: every base state gives its status and reasons on both routes, and a mi
     [te(deprecated)],
   ]);
   assert.deepEqual(
-    word.scores.map((s: any) => s.target).sort(),
-    word.layers.flat().sort(),
+    word.scores.map((s: any) => [s.target, s.status]),
+    [
+      [stored.envelope.id, "active"],
+      [te(withBody), "active"],
+      [te(deprecated), "deprecated"],
+    ].sort(),
   );
 
   // Each state, its reason, and whether the word response lists it.
@@ -656,6 +661,7 @@ test("W5: every base state gives its status and reasons on both routes, and a mi
     [unresolved, "active", "unavailable", "import_selection_unavailable"],
   ] as const) {
     const direct = await virtualRead(service, event.envelope.id, "te");
+    assert.equal(direct.status_version, word.status_version);
     assert.equal(direct.status.base_status.state, state, String(reason));
     assert.equal(direct.status.eligibility, eligibility, String(reason));
     if (reason === null) assert.deepEqual(direct.status.reasons, []);
@@ -719,6 +725,11 @@ test("W5: every base state gives its status and reasons on both routes, and a mi
       fallback.unavailable_scores,
       [stored.envelope.id, ...listed].sort(),
     );
+    // The direct route keeps the state of the target and has no ranking now.
+    const direct = await virtualRead(service, withBody.envelope.id, "te");
+    assert.equal(direct.status.eligibility, "eligible");
+    assert.equal(direct.score, null);
+    assert.equal(direct.calculation, null);
   } finally {
     live.free();
   }
@@ -981,6 +992,92 @@ test("W8: service virtual target list equals evaluator virtual target list acros
       );
     }
   }
+});
+
+test("the service and the core exclude the same history reasons", async () => {
+  const source = await readFile(
+    new URL("../../../crates/jvc-state/src/lib.rs", import.meta.url),
+    "utf8",
+  );
+  const list = /const EXCLUDED_HISTORY: \[&str; \d+\] = \[([^\]]*)\]/.exec(
+    source,
+  );
+  assert.ok(list, "the core has the list");
+  assert.deepEqual(
+    [...list[1]!.matchAll(/"([^"]*)"/g)].map((match) => match[1]).sort(),
+    [...EXCLUDED_HISTORY].sort(),
+  );
+});
+
+test("a word read serializes no receipt to find the virtual targets of a kept and a discarded group", async () => {
+  const seed = (n: number) => new Uint8Array(32).fill(n);
+  const absent = "jve1:" + "e".repeat(64);
+  // Each number of places gives another body, so no body here is known.
+  const withoutBody = (
+    n: number,
+    spelling: string,
+    places: number,
+    previous: string[] = [],
+  ) => ({
+    envelope: define(seed(n), String(n), spelling, places, {}, previous)
+      .envelope,
+    body: null,
+  });
+  const withBody = define(authorSeed, "a1", "Vecnu", 3);
+  const missing = withoutBody(55, "Vecnu", 4);
+  const { service, view } = await createFixture({
+    loadReviewed: false,
+    extra: [
+      withBody,
+      missing,
+      // An unknown predecessor excludes a definition from the history.
+      withoutBody(56, "Vecnu", 5, [absent]),
+      // No definition of this base word has content, so it gives no group.
+      withoutBody(57, "vecnu", 4),
+      withoutBody(58, "vecnu", 5, [absent]),
+    ],
+  });
+  let receipts = 0;
+  const readWord = async () => {
+    // `JSON.stringify` asks each object for `toJSON`, also inside another one.
+    Object.defineProperty(Object.prototype, "toJSON", {
+      configurable: true,
+      value(this: object) {
+        if ("interpretation" in this) receipts++;
+        return this;
+      },
+    });
+    try {
+      return await convertedWord(service, "se Vecnu");
+    } finally {
+      delete (Object.prototype as { toJSON?: unknown }).toJSON;
+    }
+  };
+  const targets = [withBody, missing]
+    .map((event) => virtualDefinitionId(descriptor(event.envelope.id, "se")))
+    .sort();
+  const ids = (word: any) => word.virtuals.map((virtual: any) => virtual.id);
+  const ranked = await readWord();
+  assert.equal(ranked.scores.length, 1);
+  assert.deepEqual(ids(ranked), targets);
+  assert.equal(ranked.unavailable_scores.length, 1);
+
+  const { sessions, retiredSessions } = service as unknown as {
+    sessions: Map<string, EvaluationSession>;
+    retiredSessions: Set<string>;
+  };
+  const sessionKey = `${ranked.snapshot}|${view.envelope.id}`;
+  const live = sessions.get(sessionKey)!;
+  sessions.delete(sessionKey);
+  retiredSessions.add(sessionKey);
+  try {
+    const unranked = await readWord();
+    assert.deepEqual(unranked.scores, []);
+    assert.deepEqual(ids(unranked), targets);
+  } finally {
+    live.free();
+  }
+  assert.equal(receipts, 0);
 });
 
 test("W9: ranking_inputs of an alias word ranks byte-identically in PersonalRanker to the response", async () => {
@@ -1418,7 +1515,7 @@ test("V1 and V2: GET /virtual-definitions covers every error and status row, omi
   assert.deepEqual(restAfter, restBefore);
 });
 
-test("single pass over publications, 16-group bound, CORS Retry-After headers, and snapshot expiry hold on both routes", async () => {
+test("no word read walks all publications, 16-group bound, CORS Retry-After headers, and snapshot expiry hold on both routes", async () => {
   // Build 17 eligible words sharing short rafsi "bri" to verify the 16-group bound.
   const extraEvents: { envelope: any; body: any }[] = [];
   let prev: string[] = [];
@@ -1462,22 +1559,28 @@ test("single pass over publications, 16-group bound, CORS Retry-After headers, a
   });
   service.options.corsOrigins = ["https://reader.example"];
 
-  // Warm package materialization first so the counter measures the word request itself.
-  assert.equal((await service.fetch(request("/manifest"))).status, 200);
-
-  // Instrument evaluation() once to count passes over evaluation.publications.
+  // Count the walks over each publications map from its materialization on.
   let publicationPasses = 0;
+  const counted = new WeakMap<object, object>();
   const origEval = (service as any).evaluation.bind(service);
   (service as any).evaluation = async (...args: unknown[]) => {
     const ev = await origEval(...args);
-    const pubs = new Proxy(ev.publications, {
-      ownKeys(target) {
-        publicationPasses++;
-        return Reflect.ownKeys(target);
-      },
-    });
-    return { ...ev, publications: pubs };
+    if (!counted.has(ev.publications))
+      counted.set(
+        ev.publications,
+        new Proxy(ev.publications, {
+          ownKeys(target) {
+            publicationPasses++;
+            return Reflect.ownKeys(target);
+          },
+        }),
+      );
+    return { ...ev, publications: counted.get(ev.publications) };
   };
+  const later = define(secondAuthorSeed, "aa", "vecnu", 5);
+  assert.equal((await service.fetch(request("/events", later))).status, 201);
+  assert.equal((await service.fetch(request("/manifest"))).status, 200);
+  assert.ok(publicationPasses > 0);
 
   const selbriId = wordId({ language: "jbo", spelling: "selbri" });
   publicationPasses = 0;
@@ -1488,7 +1591,6 @@ test("single pass over publications, 16-group bound, CORS Retry-After headers, a
     ),
   );
   assert.equal(wordRes.status, 200);
-  assert.equal(publicationPasses, 1);
   assert.equal(wordRes.headers.get("cache-control"), "no-store");
   assert.equal(
     wordRes.headers.get("access-control-allow-origin"),
@@ -1527,6 +1629,13 @@ test("single pass over publications, 16-group bound, CORS Retry-After headers, a
     virtualRes.headers.get("access-control-expose-headers") ?? "",
     /Retry-After/,
   );
+
+  // Two ordinary words. The materialization already indexed them.
+  for (const spelling of ["vecnu", "briba"]) {
+    const response = await service.fetch(request(`/words/${lojban(spelling)}`));
+    assert.equal((await read(response)).definitions.length, 1, spelling);
+  }
+  assert.equal(publicationPasses, 0);
 
   const expired = "sha256:" + "0".repeat(64);
   for (const expiredPath of [

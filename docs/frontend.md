@@ -2088,6 +2088,7 @@ Each rule has all its standing values. Rules are sorted by actor, subject, scope
 `imported` states whether the publication has origin `import`. `conversions` lists the permitted conversions of a valid definition body, and `frame_reviewed` states whether its frame is reviewed.
 `missing_body` is true and present only when a retained publication lacks its body.
 `groups` lists the conversion groups of the request, each with the publications of its base word in ID order.
+Every word in `ranking_inputs` is a word ID, never a word object. This includes `base_word` and `context_word` of a group.
 When `context_word` differs from the ranked word, `context_publications` lists the publications of `context_word` in ID order.
 Version 2 omits `groups`, `context_publications`, `conversions`, `imported`, `frame_reviewed`, and `missing_body` when they are empty or false. A reader restores `[]` or `false` for each omitted field.
 `judgments` has an entry for each judged publication or rafsi assignment in `publications` or `context_publications`, and for each judged virtual target of `groups`.
@@ -2257,7 +2258,8 @@ VirtualReference = {id: virtual-ID, descriptor: VirtualDescriptor, base_body: bo
 VirtualStatus = {id: virtual-ID, base: event-ID, eligibility: "eligible" | "inactive" | "unavailable",
                  base_status: PublicationStatus | null, reasons: [code-string]}
 VirtualResponse = {snapshot: ID, view: event-ID, id: virtual-ID, descriptor: VirtualDescriptor,
-                   base_body: body-ID, word: WordObject | null, status: VirtualStatus,
+                   base_body: body-ID, word: WordObject | null,
+                   status_version: 3, status: VirtualStatus,
                    score: Score | null, calculation: Calculation | null}
 Error = {code: string, message: string, event: event-ID | null, field: string | null}
 ```
@@ -2315,7 +2317,9 @@ In a search response, virtual references and candidate fields are required in th
 
 A virtual lookup requires its complete descriptor in the query. The server makes sure that it hashes to the requested ID.
 A malformed or mismatched descriptor returns HTTP 400. A deterministically invalid base or permutation returns HTTP 422 with `invalid_virtual`.
-An unavailable virtual returns a null score and calculation, with its unavailable status and at least one reason. A conflicted base gives the reason `conflicted`, and an unselected import gives `not_selected`. Its word is null only if the snapshot has no body for the base. A resource failure follows the ordinary HTTP 503 rule.
+An unavailable virtual returns a null score and calculation, with its unavailable status and at least one reason. A conflicted base gives the reason `conflicted`, and an unselected import gives `not_selected`. Its word is null only if the snapshot has no body for the base.
+A null score has two meanings in a virtual lookup. With eligibility `unavailable`, the virtual has no score in this snapshot and view. With another eligibility, the server has no evaluation session for the snapshot and view, or the calculation did not complete within its limits. If an `eligible` or `inactive` virtual has a null score, show “No score available” instead of zero and do not retry automatically, because the response cannot distinguish a temporary failure from a calculation that will always exceed its limits for these inputs. The calculation is null too if no part of the ranking completed.
+A view that the server cannot evaluate returns HTTP 503 with code `resource_unavailable`, as for a word read.
 The client authenticates the base through the event and body endpoints before calling the local core or signing a judgment.
 `/events` and `/bodies` remain immutable-object routes. They never return a fabricated virtual envelope or body.
 

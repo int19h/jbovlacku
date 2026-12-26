@@ -65,6 +65,7 @@ import {
   type PackageSplitLimits,
 } from "./packages.ts";
 import { collectWord, lojbanWordId, virtualTarget } from "./conversions.ts";
+import { publicationsByWord } from "./word-publications.ts";
 import {
   canonicalize,
   contentHash,
@@ -1317,12 +1318,15 @@ export class DictionaryService {
   private searchDefinitionStatuses(
     evaluation: Evaluation,
   ): Record<string, "active" | "retired"> {
+    const publications = Object.values(evaluation.publications);
+    // This walk also prepares the word reads.
+    publicationsByWord(evaluation.publications, publications);
     return Object.fromEntries(
-      Object.entries(evaluation.publications).flatMap(([id, publication]) =>
-        publication.kind === "definition.publish" &&
-        publication.eligible === "eligible" &&
+      publications.flatMap(({ id, kind, eligible, status }) =>
+        kind === "definition.publish" &&
+        eligible === "eligible" &&
         evaluation.receipts[id]?.interpretation === "effective"
-          ? [[id, publication.status === "active" ? "active" : "retired"]]
+          ? [[id, status === "active" ? "active" : "retired"]]
           : [],
       ),
     );
@@ -3129,6 +3133,7 @@ export class DictionaryService {
         descriptor,
         base_body: reference.base_body,
         word: reference.word,
+        status_version: STATE_EXPORT_VERSION,
         status,
         score:
           ranking?.scores.find(
