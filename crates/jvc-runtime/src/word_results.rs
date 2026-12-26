@@ -186,7 +186,6 @@ pub(crate) struct WordAttempt {
     memory: Arc<Memory>,
     base_bytes: usize,
     proof_terms: usize,
-    imported: std::collections::BTreeSet<String>,
     operations: u64,
     flushed: u64,
     completed: u64,
@@ -201,7 +200,6 @@ impl WordAttempt {
         slot: &mut Option<PreparedRanking>,
         parameters: &PreparationParameters,
         policy: WordResultPolicy,
-        imported: std::collections::BTreeSet<String>,
     ) -> Result<Self> {
         let prepared = slot.as_ref().unwrap();
         let policy_binding = word_result_policy_binding_native(&policy)?;
@@ -351,7 +349,6 @@ impl WordAttempt {
             }),
             base_bytes,
             proof_terms,
-            imported,
             policy,
             operations: 0,
             flushed: 0,
@@ -662,8 +659,13 @@ impl WordAttempt {
                 continue;
             };
             let (actual, potential, threshold) = decisions[i].as_ref().unwrap();
+            let direct_reviewers = if t.id.starts_with("jvv1:") {
+                s.effective_direct_reviewers()
+            } else {
+                s.direct_reviewers()
+            };
             let mut value = json!({"target":t.id,"status":t.status,"support":interval(s.support),"opposition":interval(s.opposition),"net":interval(s.net),
-                "direct_reviewers":s.direct_reviewers(),"structural_known_zero":s.structural_known_zero(),
+                "direct_reviewers":direct_reviewers,"structural_known_zero":s.structural_known_zero(),
                 "actual_positive_support":match actual.status { d::ActualSupport::Positive=>"positive",d::ActualSupport::NotEstablished=>"not_established",d::ActualSupport::Unavailable=>"unavailable" },"eligible_potential":match potential.status { d::Potential::Nonpositive=>"nonpositive",d::Potential::Possible=>"possible",d::Potential::Unavailable=>"unavailable" },"threshold":match threshold.status { d::Threshold::Accepted=>"accepted",d::Threshold::NotEstablished=>"not_established",d::Threshold::Unavailable=>"unavailable" },"actual_positive_margin":actual.margin.as_ref().map(margin),"eligible_potential_margin":potential.margin.as_ref().map(margin),"threshold_margin":threshold.margin.as_ref().map(margin)});
             if let Some(max) = self.policy.reviewers {
                 let c = t.context.unwrap();
@@ -671,21 +673,23 @@ impl WordAttempt {
                 let graph = p.contexts[self.groups[g]].graph.as_ref().unwrap();
                 let r = self.rankings[g].as_ref().unwrap().ranking();
                 let mut details = Vec::new();
-                for (actor, verdict) in candidates[i]
-                    .verdicts
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, v)| **v != Verdict::Absent)
-                    .take(max)
-                {
-                    let (sources, count) = &incoming[g][actor];
-                    let incoming: Vec<_> =
-                        sources.iter().map(|from| &graph.actors[*from]).collect();
-                    details.push(json!({"identity":graph.actors[actor],"verdict":match verdict { Verdict::Bless=>"bless",Verdict::Curse=>"curse",Verdict::Absent=>"absent" },"weight":interval(r.weights[actor]),"root":graph.q[actor],
-                        "blocked":p.contexts[c].blocked.contains(&actor),"public_shun_block":p.contexts[c].public_shun_blocked.contains(&actor),"private_block":p.contexts[c].private_blocked.contains(&actor),
-                        "incoming":incoming,"incoming_count":count,"incoming_complete":*count<=16}));
+                if !(t.id.starts_with("jvv1:") && candidates[i].deprecated) {
+                    for (actor, verdict) in candidates[i]
+                        .verdicts
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, v)| **v != Verdict::Absent)
+                        .take(max)
+                    {
+                        let (sources, count) = &incoming[g][actor];
+                        let incoming: Vec<_> =
+                            sources.iter().map(|from| &graph.actors[*from]).collect();
+                        details.push(json!({"identity":graph.actors[actor],"verdict":match verdict { Verdict::Bless=>"bless",Verdict::Curse=>"curse",Verdict::Absent=>"absent" },"weight":interval(r.weights[actor]),"root":graph.q[actor],
+                            "blocked":p.contexts[c].blocked.contains(&actor),"public_shun_block":p.contexts[c].public_shun_blocked.contains(&actor),"private_block":p.contexts[c].private_blocked.contains(&actor),
+                            "incoming":incoming,"incoming_count":count,"incoming_complete":*count<=16}));
+                    }
                 }
-                value["reviewers_complete"] = json!(details.len() == s.direct_reviewers());
+                value["reviewers_complete"] = json!(details.len() == direct_reviewers);
                 value["reviewers"] = json!(details);
             }
             output.push(value);
@@ -759,16 +763,16 @@ impl WordAttempt {
             .targets
             .iter()
             .zip(&scores)
-            .filter(|(t, _)| t.definition)
-            .map(|(t, s)| {
+            .enumerate()
+            .filter(|(_, (t, _))| t.definition)
+            .map(|(i, (t, s))| {
                 d::Presentation::from_score(
                     t.id.clone(),
                     s.as_ref(),
-                    if self.imported.contains(&t.id) {
-                        d::StartingKind::Imported
-                    } else {
-                        d::StartingKind::NativeReviewed
-                    },
+                    p.starting_kinds
+                        .get(i)
+                        .copied()
+                        .unwrap_or(d::StartingKind::NativeReviewed),
                 )
             })
             .collect();
@@ -836,28 +840,7 @@ impl EvaluationSession {
             ));
         }
         let parameters = state.descriptor.parameters.as_ref().unwrap();
-        let imported = state
-            .prepared
-            .as_ref()
-            .unwrap()
-            .summary
-            .targets
-            .iter()
-            .filter(|t| {
-                self.state
-                    .evaluation()
-                    .publications
-                    .get(&t.id)
-                    .is_some_and(|p| p.imported)
-            })
-            .map(|t| t.id.clone())
-            .collect();
-        let attempt = WordAttempt::new(
-            &mut state.prepared,
-            parameters,
-            request.policy.clone(),
-            imported,
-        )?;
+        let attempt = WordAttempt::new(&mut state.prepared, parameters, request.policy.clone())?;
         let snapshot = attempt.snapshot();
         *self.word_results.borrow_mut() = Some(attempt);
         Ok(snapshot)
@@ -990,6 +973,7 @@ mod release_tests {
                 }],
                 usage: Default::default(),
             },
+            starting_kinds: Vec::new(),
         };
         let second = crate::ranking_preparation::PreparedContext {
             graph: prepared.contexts[0].graph.clone(),
@@ -1034,7 +1018,6 @@ mod release_tests {
                 &mut Some(prepared),
                 &parameters,
                 WordResultPolicy::default(),
-                BTreeSet::new(),
             )
             .unwrap(),
             weak,
@@ -1104,8 +1087,7 @@ mod release_tests {
             ..Default::default()
         };
         assert!(10 * 16 * 10100 > policy.actor_terms);
-        let word =
-            WordAttempt::new(&mut Some(prepared), &parameters, policy, BTreeSet::new()).unwrap();
+        let word = WordAttempt::new(&mut Some(prepared), &parameters, policy).unwrap();
         assert_eq!(word.phase, "running");
     }
     #[test]

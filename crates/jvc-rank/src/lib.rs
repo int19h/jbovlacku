@@ -817,3 +817,43 @@ pub fn nondominated_layers(
     }
     Ok(layers)
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StartingKind {
+    NativeReviewed,
+    Imported,
+    VirtualUnreviewed,
+}
+
+#[derive(Clone, Debug)]
+pub struct UnjudgedCandidate {
+    pub id: String,
+    pub unjudged_zero: bool,
+    pub kind: StartingKind,
+}
+
+/// Reorder only active, known unjudged zero-score slots inside each layer.
+pub fn order_unjudged_layers(
+    layers: &mut [Vec<String>],
+    candidates: &[UnjudgedCandidate],
+) -> Result<(), RankError> {
+    let mut data = BTreeMap::new();
+    for item in candidates {
+        if data.insert(&item.id, item).is_some() {
+            return Err(RankError::InvalidGraph("duplicate presentation ID".into()));
+        }
+    }
+    for layer in layers {
+        let slots: Vec<_> = layer
+            .iter()
+            .enumerate()
+            .filter_map(|(i, id)| data.get(id).filter(|p| p.unjudged_zero).map(|_| i))
+            .collect();
+        let mut ids: Vec<_> = slots.iter().map(|&i| layer[i].clone()).collect();
+        ids.sort_unstable_by(|a, b| (data[a].kind, a).cmp(&(data[b].kind, b)));
+        for (i, id) in slots.into_iter().zip(ids) {
+            layer[i] = id;
+        }
+    }
+    Ok(())
+}

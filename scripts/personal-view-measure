@@ -389,6 +389,9 @@ async function measureWireSizes(origin, snapshot, view, allWords) {
     extra_word_response_bytes: extraDist,
     pass_4000_bytes: (inputsDist.p99 ?? Infinity) <= 4000,
     pass_4096_bytes: (inputsDist.p99 ?? Infinity) <= 4096,
+    pass_v2_ruling:
+      (inputsDist.p99 ?? Infinity) <= 5120 &&
+      (gzipDist.p99 ?? Infinity) <= 1536,
   };
 }
 

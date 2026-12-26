@@ -34,7 +34,9 @@ The draft model preserves these hints for review.
 Before a new signature, the author must replace retired tags with current standard or custom HTTPS tags, or remove them.
 Explicit alias replacement preserves the note, abstractor, and relation arity. After that action, identical tags and alternatives appear once.
 
-The shared core computes virtual place-conversion identifiers and converted definition content, while no page, endpoint, or judgment uses them yet.
+The shared core computes virtual place-conversion identifiers and converted definition content.
+The evaluator admits and counts judgments on virtual definitions, and word ranking accepts conversion groups.
+No service endpoint exposes virtual definitions yet, and no client can sign a judgment on one yet.
 
 ## Server and storage
 
@@ -637,25 +639,28 @@ The float profile supports admission, row preparation, propagation, decisions, a
 Its [current limits](#f64-profile-limits) describe synchronous calls and owned tasks.
 The pages name the profile of each supported result and its route rule. An unknown profile leaves scores unavailable.
 Site calculation metadata uses the digest of canonical JSON null for its absent overlay. An explicit empty overlay keeps its own digest.
-The server also gives the public ranking inputs of a word and the ranking base of a snapshot and view.
+The server also gives version 2 public ranking inputs of a word and the version 2 ranking base of a snapshot and view.
+Version 2 omits empty arrays and false flags on the wire, and `GET /words/ID` passes no conversion groups yet.
 In the personal view, the browser requests `inputs=1` on score-bearing word reads from the home server and loads `/api/v1/ranking-base` on demand.
 It builds the version 2 overlay in memory from the saved private preferences and the current session identity.
 It adds the current identity with allocation 1 only when its continuity group has no allocation or private root change.
 Zero allocations and removals also prevent that addition. It applies private blocks and public shuns as local blocks.
 
 A dedicated Web Worker loads WebAssembly at its first ranking and runs `PersonalRanker` over the base, the word inputs, and the overlay.
+`PersonalRanker` restores omitted version 2 defaults and refuses version 1 or unknown input versions.
 The page-side ranker keeps the two most recent bases and 64 recent word rankings in memory.
 The worker retains at most two `PersonalRanker` instances and frees an evicted instance.
 The ranker processes one worker job at a time and terminates the worker when an active page render aborts.
 The personal view writes nothing to IndexedDB, `localStorage`, or browser caches, and it sends no request when a private choice or key changes.
-A missing input or base leaves personal scores unavailable with an exact reason and offers the site view without substituting site scores.
+A missing input, a missing base, or an unsupported input version leaves personal scores unavailable with an exact reason and offers the site view without substituting site scores.
 "Recompute from records" in the site view still uses the version 6 record and projection stores until the version 7 database upgrade deletes that path.
 
 Under the phone condition (390 by 844 viewport, 6x CPU restriction on the page thread) over the 89,688-record, 31,667-word English snapshot, prototype first-word ranking took 0.35 to 1.03 seconds.
 Later words and private-choice changes took 9 to 32 milliseconds, with 35 to 56 MiB of renderer PSS growth and zero persistent storage.
-The base size was 330 bytes, and word inputs had a 502-byte median and a 3,764-byte p99 before compression.
-With the 36-actor `run2` synthetic activity capture over the same snapshot, the base was 34,258 bytes and word inputs had a 3,825-byte p99.
+In that version 1 timing run, the base was 330 bytes and core word inputs had a 502-byte median and a 3,764-byte p99.
+With the 36-actor `run2` synthetic activity capture, the base was 34,258 bytes and version 1 word inputs had a 3,825-byte p99.
 First-word ranking there took 0.32 to 0.96 seconds, and later words took 28 to 284 milliseconds.
+In version 2 over the 31,667-word snapshot, the base stays 330 bytes and HTTP `ranking_inputs` has a 751-byte median and a 4,535-byte p99 (1,093-byte p99 gzipped).
 
 <a id="f64-profile-limits"></a>
 

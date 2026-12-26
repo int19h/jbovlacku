@@ -19,6 +19,82 @@ pub fn conversion_place(conversion: &str) -> Option<u64> {
     }
 }
 
+/// Bit flag 1, 2, 4, 8 for "se", "te", "ve", "xe". None for another string.
+pub fn conversion_bit(conversion: &str) -> Option<u8> {
+    match conversion {
+        "se" => Some(1 << 0),
+        "te" => Some(1 << 1),
+        "ve" => Some(1 << 2),
+        "xe" => Some(1 << 3),
+        _ => None,
+    }
+}
+
+const CONVERSION_NAME_LISTS: [&[&str]; 16] = [
+    &[],
+    &["se"],
+    &["te"],
+    &["se", "te"],
+    &["ve"],
+    &["se", "ve"],
+    &["te", "ve"],
+    &["se", "te", "ve"],
+    &["xe"],
+    &["se", "xe"],
+    &["te", "xe"],
+    &["se", "te", "xe"],
+    &["ve", "xe"],
+    &["se", "ve", "xe"],
+    &["te", "ve", "xe"],
+    &["se", "te", "ve", "xe"],
+];
+
+/// Static slice of conversion names present in a four-bit mask, in the order se, te, ve, xe.
+pub fn conversion_names_slice(bits: u8) -> &'static [&'static str] {
+    CONVERSION_NAME_LISTS[(bits & 0x0f) as usize]
+}
+
+/// Conversion names present in a four-bit mask, in the order se, te, ve, xe.
+pub fn conversion_names(bits: u8) -> Vec<&'static str> {
+    conversion_names_slice(bits).to_vec()
+}
+
+/// Fast `jvv1:` ID computation from validated or unvalidated `(base, conversion)` parts.
+pub fn virtual_definition_id_parts(base: &str, conversion: &str) -> Result<String> {
+    let bad = |message: &'static str| Error::new("virtual", message);
+    if !valid_id(base, "jve1:") {
+        return Err(bad("virtual descriptor base must use the jve1 prefix"));
+    }
+    if conversion_place(conversion).is_none() {
+        return Err(bad(
+            "virtual descriptor conversion must be se, te, ve, or xe",
+        ));
+    }
+    let canonical = format!(
+        "{{\"base\":\"{base}\",\"conversion\":\"{conversion}\",\"rule\":\"{PLACE_CONVERSION_RULE}\"}}"
+    );
+    Ok(hash_id(
+        "jvv1:",
+        VIRTUAL_DEFINITION_DOMAIN,
+        canonical.as_bytes(),
+    ))
+}
+
+/// Whether a valid `definition.publish` body carries a reviewed frame claim.
+pub fn frame_reviewed(origin: &str, body: &Value) -> bool {
+    match origin {
+        "native" => true,
+        "import" => {
+            body.get("legacy")
+                .and_then(|legacy| legacy.get("conversion"))
+                .and_then(|conversion| conversion.get("review"))
+                .and_then(Value::as_str)
+                == Some("reviewed")
+        }
+        _ => false,
+    }
+}
+
 /// The `jvv1:` ID. Err when the value is not an exact descriptor.
 pub fn virtual_definition_id(descriptor: &Value) -> Result<String> {
     let bad = |message: &'static str| Error::new("virtual", message);
@@ -127,6 +203,13 @@ pub fn applicable_conversions(body: &Value) -> Vec<&'static str> {
         }
     }
     out
+}
+
+/// Permitted conversions encoded as four bits (`se` = 1, `te` = 2, `ve` = 4, `xe` = 8).
+pub fn applicable_conversion_bits(body: &Value) -> u8 {
+    applicable_conversions(body)
+        .into_iter()
+        .fold(0u8, |acc, name| acc | conversion_bit(name).unwrap_or(0))
 }
 
 /// The converted content. Err when the conversion is not permitted.

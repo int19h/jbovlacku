@@ -48,7 +48,7 @@ const response = () => ({
   rafsi: [],
   assignments: [],
   scores: [],
-  status_version: 2,
+  status_version: 3,
   statuses: [],
   layers: [],
   unavailable_scores: [],

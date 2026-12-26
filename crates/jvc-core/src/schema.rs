@@ -147,6 +147,7 @@ fn reference_count(v: &Value) -> usize {
                     "definition",
                     "evidence",
                     "markers",
+                    "base",
                 ]
                 .contains(&key)
                     && valid_id(s, "jve1:") =>
@@ -174,6 +175,13 @@ pub fn validate_action(h: &Header) -> Result<()> {
         "identity.compromise" => &["kind", "safe"],
         "definition.publish" => &["kind", "word", "language", "parents", "origin"],
         "rafsi.publish" => &["kind", "word", "assignment", "origin"],
+        "judgment.set"
+            if a.get("target")
+                .and_then(Value::as_str)
+                .is_some_and(|target| valid_id(target, "jvv1:")) =>
+        {
+            &["kind", "target", "value", "virtual"]
+        }
         "judgment.set" | "status.set" => &["kind", "target", "value"],
         "trust.set" => &["kind", "subject", "scope", "value"],
         "import.status" => &["kind", "target", "claim", "value"],
@@ -211,10 +219,16 @@ pub fn validate_action(h: &Header) -> Result<()> {
         }
         "judgment.set" => {
             let target = string(&a["target"])?;
-            if !valid_id(target, "jve1:") && !valid_id(target, "jvr1:") {
+            oneof(&a["value"], &["bless", "curse", "clear"])?;
+            if valid_id(target, "jvv1:") {
+                let expected = crate::virtual_definition_id(&a["virtual"])
+                    .map_err(|_| bad("virtual descriptor is invalid"))?;
+                if expected != target {
+                    return Err(bad("virtual descriptor does not match judgment target"));
+                }
+            } else if !valid_id(target, "jve1:") && !valid_id(target, "jvr1:") {
                 return Err(bad("judgment target must be a publication or rafsi pair"));
             }
-            oneof(&a["value"], &["bless", "curse", "clear"])?;
         }
         "trust.set" => {
             identity(&a["subject"])?;
@@ -1265,4 +1279,26 @@ fn source_number(s: &str) -> bool {
         }
     }
     at == b.len()
+}
+
+#[cfg(test)]
+mod reference_count_tests {
+    use super::reference_count;
+    use serde_json::json;
+
+    #[test]
+    fn reference_count_counts_virtual_base() {
+        let base = format!("jve1:{}", "0".repeat(64));
+        let action = json!({
+            "kind": "judgment.set",
+            "target": "jvv1:621af66a8812cbb27dcdeb5bf42f35b6f9ee9aca6a46a9e04775ad70971c2756",
+            "value": "bless",
+            "virtual": {
+                "base": base,
+                "conversion": "te",
+                "rule": "place-conversion-v1"
+            }
+        });
+        assert_eq!(reference_count(&action), 1);
+    }
 }

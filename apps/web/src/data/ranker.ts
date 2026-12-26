@@ -342,8 +342,8 @@ export class Ranker {
       roots,
     );
     const digest = overlayDigest(overlay);
-    // Snapshot, view, and word ID fix the inputs in version 1. A later
-    // parameter that gives distinct inputs for one word must join this key.
+    // Snapshot, view, and word ID fix the inputs until a request parameter
+    // gives distinct conversion groups for one word, which must then join this key.
     const resultKey = JSON.stringify([
       word.snapshot,
       word.view,

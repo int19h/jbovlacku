@@ -23,6 +23,7 @@ fn request(d: &RankingPreparationDescriptor, word: &str) -> RankingPreparationRe
         owner_session: d.owner_session.clone(),
         descriptor_binding: d.binding.clone(),
         word: word.into(),
+        groups: Vec::new(),
     }
 }
 fn prepared(s: &EvaluationSession, word: &str) -> RankingPreparationSummary {

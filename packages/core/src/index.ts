@@ -58,7 +58,7 @@ export const contentHash = (bytes: Uint8Array): string =>
 export const createContentDigest = () => new wasm.ContentDigest();
 export const maxIncrementalRecords = (): number =>
   wasm.max_incremental_records();
-export const PROJECTION_ROW_VERSION = 1;
+export const PROJECTION_ROW_VERSION = 2;
 export const projectionBuildIdentity = (): string => buildMetadata.wasm_sha256;
 export const createProjectionDigest = () => new wasm.ProjectionDigest();
 export interface ProjectedRecord {
@@ -363,10 +363,16 @@ export interface RankingPreparationDescriptor {
   parameters: PreparationParameters | null;
   setup: PreparationUsage;
 }
+export interface ConversionGroup {
+  base_word: string;
+  conversion: Conversion;
+  context_word: string;
+}
 export interface RankingPreparationRequest {
   owner_session: string;
   descriptor_binding: string;
   word: string;
+  groups?: ConversionGroup[];
 }
 export interface RankingPreparationSummary {
   owner_session: string;
@@ -413,7 +419,7 @@ interface RankingRule {
 }
 /** The public inputs of a local ranking that are the same for every word. */
 export interface RankingBase {
-  version: 1;
+  version: 2;
   view: string;
   available: boolean;
   reasons: string[];
@@ -429,19 +435,29 @@ export interface RankingBase {
   suspended: Record<string, string[]>;
   trust: RankingRule[];
 }
+export interface RankingPublication {
+  id: string;
+  kind: string;
+  language: string | null;
+  assignment: string | null;
+  eligible: "eligible" | "inactive" | "unknown" | "not_selected";
+  content_available: boolean;
+  status: PublicationStatus["state"];
+  effective: boolean;
+  imported?: boolean;
+  conversions?: Conversion[];
+  frame_reviewed?: boolean;
+  missing_body?: boolean;
+}
+export interface RankingGroup extends ConversionGroup {
+  publications: RankingPublication[];
+  context_publications?: RankingPublication[];
+}
 /** The public inputs of a local ranking that belong to one word. */
 export interface WordInputs {
-  version: 1;
-  publications: {
-    id: string;
-    kind: string;
-    language: string | null;
-    assignment: string | null;
-    eligible: "eligible" | "inactive" | "unknown" | "not_selected";
-    content_available: boolean;
-    status: PublicationStatus["state"];
-    effective: boolean;
-  }[];
+  version: 2;
+  publications: RankingPublication[];
+  groups?: RankingGroup[];
   judgments: Record<
     string,
     Record<string, "bless" | "curse" | "clear" | "conflicted">
@@ -459,10 +475,10 @@ export interface EvaluationSessionHandle {
   summary(): EvaluationSessionSummary;
   actors(): Record<string, string>;
   withOverlay(overlay?: unknown): EvaluationSessionHandle;
-  rankWord(word: string, reviewers?: number): any;
+  rankWord(word: string, reviewers?: number, groups?: ConversionGroup[]): any;
   /** Canonical JSON of a `RankingBase`. The hash of its bytes is its ID. */
   rankingBase(): string;
-  rankingInputs(word: string): WordInputs;
+  rankingInputs(word: string, groups?: ConversionGroup[]): WordInputs;
   rankingDescriptor(
     policy: RankingPreparationPolicy,
   ): RankingPreparationDescriptor;
@@ -608,15 +624,24 @@ function wrapEvaluationSession(
      * per score, bounded inside the core. Without it the aggregate lookup does
      * no reviewer-detail work and the scores carry no `reviewers` field.
      */
-    rankWord: (word: string, reviewers?: number) =>
+    rankWord: (word: string, reviewers?: number, groups?: ConversionGroup[]) =>
       JSON.parse(
-        reviewers === undefined
-          ? session.rank(word)
-          : session.rank_with_reviewers(word, reviewers),
+        groups !== undefined
+          ? session.rank_groups(word, reviewers, utf8(JSON.stringify(groups)))
+          : reviewers === undefined
+            ? session.rank(word)
+            : session.rank_with_reviewers(word, reviewers),
       ),
     rankingBase: () => session.ranking_base(),
-    rankingInputs: (word) =>
-      JSON.parse(session.ranking_inputs(word)) as WordInputs,
+    rankingInputs: (word, groups) =>
+      JSON.parse(
+        groups !== undefined
+          ? session.ranking_inputs_with_groups(
+              word,
+              utf8(JSON.stringify(groups)),
+            )
+          : session.ranking_inputs(word),
+      ) as WordInputs,
     rankingDescriptor: (policy) =>
       JSON.parse(session.ranking_descriptor(utf8(JSON.stringify(policy)))),
     prepareRanking: (request) =>

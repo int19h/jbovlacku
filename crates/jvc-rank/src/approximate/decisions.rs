@@ -785,7 +785,7 @@ pub fn nondominated_layers(entries: &[LayerCandidate<'_>], limits: &Limits) -> R
                 active.push(*e);
             }
             (Eligibility::Ineligible, _) => {
-                return Err(invalid("candidate is not eligible for ranking layers"))
+                return Err(invalid("candidate is not eligible for ranking layers"));
             }
         }
     }
@@ -958,12 +958,7 @@ fn layers_from_edges(ids: Vec<String>, edges: Vec<Vec<usize>>) -> Result<Layers>
         unavailable: Vec::new(),
     })
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum StartingKind {
-    NativeReviewed,
-    Imported,
-    VirtualUnreviewed,
-}
+pub use crate::StartingKind;
 #[derive(Clone, Debug)]
 pub struct Presentation {
     pub id: String,
@@ -974,11 +969,18 @@ pub struct Presentation {
 }
 impl Presentation {
     pub fn from_score(id: String, score: Option<&Score<'_>>, kind: StartingKind) -> Self {
+        let direct_reviewers = score.map(|s| {
+            if id.starts_with("jvv1:") {
+                s.effective_direct_reviewers
+            } else {
+                s.direct_reviewers
+            }
+        });
         Self {
             id,
-            direct_reviewers: score.map(|s| s.direct_reviewers),
+            direct_reviewers,
             structural_known_zero: score.is_some_and(|s| {
-                !s.deprecated && s.direct_reviewers == 0 && s.structural_known_zero()
+                !s.deprecated && direct_reviewers == Some(0) && s.structural_known_zero()
             }),
             deprecated: score.is_some_and(|s| s.deprecated),
             kind,
@@ -990,31 +992,18 @@ pub fn order_unjudged(layers: &mut Layers, presentation: &[Presentation]) -> Res
     if layers.incomplete {
         return Err(invalid("incomplete layers"));
     }
-    let mut data = std::collections::BTreeMap::new();
-    for item in presentation {
-        if data.insert(&item.id, item).is_some() {
-            return Err(invalid("duplicate presentation ID"));
-        }
-    }
+    let candidates: Vec<_> = presentation
+        .iter()
+        .map(|item| crate::UnjudgedCandidate {
+            id: item.id.clone(),
+            unjudged_zero: !item.deprecated
+                && item.direct_reviewers == Some(0)
+                && item.structural_known_zero,
+            kind: item.kind,
+        })
+        .collect();
     let mut next = layers.layers.clone();
-    for layer in &mut next {
-        let slots: Vec<_> = layer
-            .iter()
-            .enumerate()
-            .filter_map(|(i, id)| {
-                data.get(id)
-                    .filter(|p| {
-                        !p.deprecated && p.direct_reviewers == Some(0) && p.structural_known_zero
-                    })
-                    .map(|_| i)
-            })
-            .collect();
-        let mut ids: Vec<_> = slots.iter().map(|&i| layer[i].clone()).collect();
-        ids.sort_by_key(|id| (data[id].kind, id.clone()));
-        for (i, id) in slots.into_iter().zip(ids) {
-            layer[i] = id;
-        }
-    }
+    crate::order_unjudged_layers(&mut next, &candidates).map_err(PreparationError::Graph)?;
     layers.layers = next;
     Ok(())
 }

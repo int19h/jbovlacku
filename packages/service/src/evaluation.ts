@@ -1,4 +1,5 @@
 import type {
+  ConversionGroup,
   Evaluation,
   EvaluationPackageRecord,
   EvaluationSessionOptions,
@@ -19,9 +20,13 @@ export interface EvaluationRuntime {
 export interface EvaluationSession {
   readonly state: Evaluation;
   isAvailable?(): boolean;
-  rankWord(word: string, reviewers?: number): Result<any>;
+  rankWord(
+    word: string,
+    reviewers?: number,
+    groups?: ConversionGroup[],
+  ): Result<any>;
   rankingBase(): Result<string>;
-  rankingInputs(word: string): Result<WordInputs>;
+  rankingInputs(word: string, groups?: ConversionGroup[]): Result<WordInputs>;
   fork(options: EvaluationSessionOptions): Result<EvaluationBuilder>;
   checkpoint(binding: string, resultsOnly?: boolean): Result<Uint8Array>;
   free(): void;
