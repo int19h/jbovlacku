@@ -452,12 +452,12 @@ export async function placesPage(
     return;
   }
   if (!context.live()) return;
-  const legacy = draft ? null : pendingLegacyDraft();
-  if (legacy) {
-    renderLegacyDraft(app, main, route, legacy);
-    return;
-  }
   if (request) {
+    const legacy = draft ? null : pendingLegacyDraft();
+    if (legacy) {
+      renderLegacyDraft(app, main, route, legacy);
+      return;
+    }
     draft = await openRequest(app, context, request, draft);
     if (!draft) return;
   }

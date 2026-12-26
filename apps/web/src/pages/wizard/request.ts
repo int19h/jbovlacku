@@ -98,12 +98,13 @@ function showFailure(
 ): HTMLButtonElement {
   const conflict = error instanceof DraftConflictError;
   view.status.replaceChildren(
-    p(
-      conflict
+    el("p", {
+      class: "notice",
+      style: "margin-top:14px",
+      text: conflict
         ? "The draft changed in another tab. Check it before starting."
         : `The new draft could not be opened. ${describe(error)}`,
-      "notice",
-    ),
+    }),
   );
   const next = conflict
     ? button("Check the draft", async () => {

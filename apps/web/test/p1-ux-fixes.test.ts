@@ -3,10 +3,14 @@ import {
   acceptFirstSignature,
   corePath,
   createIdentity,
+  finger,
   fixture,
   openWord,
+  press,
 } from "./helpers.ts";
-import { appendRichText, expectRichText } from "./rich-helpers.ts";
+import { appendRichText } from "./rich-helpers.ts";
+
+test.use({ actionTimeout: 15000 });
 
 const NOTES = "I copied these notes before choosing a spelling.";
 const saved = (page: Page) =>
@@ -33,19 +37,26 @@ async function storage(page: Page): Promise<{
 }> {
   return page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
-    const store = new LocalStore();
-    const index = await store.savedDrafts();
-    const keys = (await store.keys("drafts")).filter((key: string) =>
-      key.startsWith("saved:"),
+    // One transaction, so a switch in progress is either complete or absent.
+    const database = (await new LocalStore().database) as IDBDatabase;
+    const tx = database.transaction(["drafts", "outbox"]);
+    const drafts = tx.objectStore("drafts");
+    const keys = drafts.getAllKeys();
+    const rows = drafts.getAll();
+    const signed = tx.objectStore("outbox").count();
+    await new Promise((resolve) => (tx.oncomplete = resolve));
+    const row = (key: string) => rows.result[keys.result.indexOf(key)];
+    const index = row("saved-index")?.entries ?? [];
+    const savedKeys = keys.result.filter((key) =>
+      String(key).startsWith("saved:"),
     );
-    if (keys.length !== index.length) throw new Error("The index differs.");
+    if (savedKeys.length !== index.length)
+      throw new Error("The index differs from the saved rows.");
     return {
-      current: await store.get("drafts", "current"),
-      saved: await Promise.all(
-        index.map((entry: { key: string }) => store.get("drafts", entry.key)),
-      ),
+      current: row("current"),
+      saved: index.map((entry: { key: string }) => row(entry.key)),
       index,
-      signed: (await store.list("outbox")).length,
+      signed: signed.result,
     };
   });
 }
@@ -111,6 +122,7 @@ for (const viewport of [
   ] as const) {
     test(`${name} keeps a draft with only etymology at ${viewport.width} px`, async ({
       page,
+      browserName,
     }) => {
       await page.setViewportSize(viewport);
       page.on("dialog", (dialog) => void dialog.accept());
@@ -120,8 +132,6 @@ for (const viewport of [
         name: "Etymology",
         exact: true,
       });
-      if (!(await etymology.isVisible()))
-        await page.getByText("Etymology", { exact: true }).first().click();
       await appendRichText(etymology, NOTES);
       await expect
         .poll(async () => (await storage(page)).current.etymologyText)
@@ -155,7 +165,11 @@ for (const viewport of [
       // Start opens exactly the request and keeps the notes.
       await open();
       const target = new URL(page.url()).searchParams.get("revise");
-      await button(page, start).click();
+      if (viewport.width === 390 && browserName === "chromium")
+        await (
+          await press(page, button(page, start), finger)
+        )();
+      else await button(page, start).click();
       const check = async () => {
         await expect(returnLink(page)).toBeVisible();
         await expect(page).toHaveURL(
@@ -202,6 +216,7 @@ for (const viewport of [
 test("the form shows the word of the link after a draft without edits", async ({
   page,
 }) => {
+  await page.goto("/");
   await openWord(page, "vlacku");
   await page
     .getByRole("link", { name: "Add a definition", exact: true })
@@ -342,6 +357,48 @@ for (const path of [
     expect(after.saved).toEqual([before.current]);
   });
 
+test("a draft that another tab discarded lets the request open", async ({
+  page,
+}) => {
+  await storeDraft(page, { spelling: "vlacku" });
+  await page.goto("/new/meaning?word=cukta&lang=en");
+  await expect(question(page)).toBeVisible();
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().delete("drafts", "current");
+  });
+  await button(page, "Start this definition").click();
+  await button(page, "Check the draft").click();
+  await expect(wordField(page)).toHaveValue("cukta");
+  expect((await storage(page)).saved).toEqual([]);
+});
+
+test("a draft from an earlier version keeps its choice and the requested revision", async ({
+  page,
+}) => {
+  const parent = fixture().definitions.cukta1;
+  await page.goto("/about");
+  const legacy = { word: "brodu", language: "en", text: "An older sense." };
+  await page.evaluate(async (legacy) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().put("drafts", "current", legacy);
+  }, legacy);
+  await page.goto(revise(parent));
+  await expect(
+    page.getByRole("heading", { name: "An older draft is saved" }),
+  ).toBeVisible();
+  expect((await storage(page)).current).toEqual(legacy);
+  await button(page, "Convert it into a new draft").click();
+  await expect(page.locator("main")).toContainText(
+    "This browser has a draft for ‘brodu’ (en). You can return to it after you start a revision of this definition.",
+  );
+  await button(page, "Start this revision").click();
+  await expect(page.getByLabel("Headword")).toHaveValue("cukta");
+  const state = await storage(page);
+  expect(state.current.parents).toEqual([parent]);
+  expect(state.saved.map((draft) => draft.meaning)).toEqual([legacy.text]);
+});
+
 test("a failed switch writes nothing and can be tried again", async ({
   page,
 }) => {
@@ -447,6 +504,12 @@ test("a request without another draft opens at once and Add a word continues it"
   await page.getByRole("link", { name: "Add a word", exact: true }).click();
   await expect(meaningField(page)).toHaveValue("A disposable sense.");
   expect(await storage(page)).toEqual(before);
+  // A translation is a separate definition of the same word.
+  await page.goto("/new/meaning?word=cukta&translate=1");
+  await expect(page.locator("main")).toContainText(
+    "This browser has a draft for ‘cukta’ (en). You can return to it after you start a translation of ‘cukta’.",
+  );
+  expect(await storage(page)).toEqual(before);
 });
 
 test("the same parent continues its revision with the edits", async ({
@@ -490,8 +553,8 @@ interface PublishCase {
   kind?: string;
   compound?: "rafsi" | "zei";
   method?: "algorithmic" | "non-algorithmic" | "unknown";
-  /** The form that the evidence describes. */
-  evidence?: string;
+  /** The form that the recorded run generated. */
+  generated?: string;
   candidates?: boolean;
   /** A version 1 package carries no rafsi claims. */
   version?: 1 | 2;
@@ -556,7 +619,7 @@ async function openPublish(page: Page, options: PublishCase) {
               aggregation: "e",
             },
           };
-          formation.generated = options.evidence ?? spelling;
+          formation.generated = options.generated ?? spelling;
           if (options.candidates !== false)
             formation.candidates = [
               { form: formation.generated, score: null, rank: 1 },
@@ -576,8 +639,7 @@ async function openPublish(page: Page, options: PublishCase) {
           step: 5,
           compound,
           formation,
-          evidenceForm:
-            compound || formation ? (options.evidence ?? spelling) : null,
+          evidenceForm: compound || formation ? spelling : null,
         }),
       );
       const entry = (word: string, rafsi: string, i: number) => ({
@@ -588,11 +650,11 @@ async function openPublish(page: Page, options: PublishCase) {
         plain_text: "Synthetic entry.",
         classification: { kind: "gismu", selmaho: [] },
         body: null,
-        issuer: "ed25519:" + "1".repeat(64),
-        attribution: null,
         ...(options.version === 1
           ? {}
           : {
+              issuer: "ed25519:" + "1".repeat(64),
+              attribution: null,
               notes: false,
               rafsi: [rafsi],
               rafsi_complete: !options.incomplete,
@@ -652,7 +714,7 @@ for (const [name, options] of [
   ["an unknown method", { method: "unknown" }],
   [
     "a run for an earlier spelling",
-    { method: "algorithmic", evidence: "cukti" },
+    { method: "algorithmic", generated: "cukti" },
   ],
   ["a run without candidates", { method: "algorithmic", candidates: false }],
 ] as [string, PublishCase][])
@@ -735,13 +797,23 @@ test("the signed group of a manual choice keeps its exact evidence", async ({
     parents: [],
     origin: "native",
   });
-  expect(body.word).toEqual({ language: "jbo", spelling: "cukte" });
-  expect(body.etymology.formation).toMatchObject({
-    method: "non-algorithmic",
-    conflicts: [{ word: group.cukta, rule: "final-vowel", snapshot }],
+  expect(body).toEqual({
+    word: { language: "jbo", spelling: "cukte" },
+    language: "en",
+    text: [["A disposable meaning."]],
+    classification: { kind: "gismu" },
+    etymology: {
+      formation: {
+        method: "non-algorithmic",
+        selection_reason: [["Chosen by hand."]],
+        conflicts: [{ word: group.cukta, rule: "final-vowel", snapshot }],
+      },
+    },
+    license: {
+      expression: "CC0-1.0",
+      url: "https://creativecommons.org/publicdomain/zero/1.0/",
+    },
   });
-  // The run on each revision logs the signed fields for a comparison.
-  console.log(`SIGNED ${JSON.stringify(group.items.map((i: any) => i.body))}`);
 });
 
 test("the backup reminder links to the key page and Stop names no missing row", async ({
