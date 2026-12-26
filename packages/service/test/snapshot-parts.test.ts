@@ -530,13 +530,16 @@ test("5.9.5 started Node server creates no indexes.sqlite in its data directory"
         30000,
       );
       const onOut = () => {
+        let listeningPort: number | undefined;
         for (const line of out.split("\n")) {
           if (!line.trim()) continue;
           try {
             const parsed = JSON.parse(line);
-            if (parsed.event === "listening" && parsed.address?.port) {
+            if (parsed.event === "listening")
+              listeningPort = Number(parsed.address.port);
+            if (parsed.event === "ready" && listeningPort) {
               clearTimeout(timer);
-              resolvePort(Number(parsed.address.port));
+              resolvePort(listeningPort);
               return;
             }
           } catch {}

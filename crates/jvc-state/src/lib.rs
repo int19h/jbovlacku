@@ -368,7 +368,31 @@ pub struct VirtualCandidate {
     pub reasons: BTreeSet<String>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// The walks over all publications and the context resolutions so far.
+    #[doc(hidden)]
+    pub static RANKING_PASSES: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// The reasons that keep a publication out of the retained history. The service
+/// has the same list in `packages/service/src/conversions.ts`.
+const EXCLUDED_HISTORY: [&str; 5] = [
+    "own_history_pending",
+    "outside_retained_history",
+    "cutoff_pending",
+    "incomplete_group",
+    "invalid_action",
+];
+
 impl Evaluation {
+    /// One walk over all publications. Ranking a word makes one such walk.
+    pub fn every_publication(&self) -> impl Iterator<Item = &Publication> {
+        #[cfg(any(test, feature = "test-support"))]
+        RANKING_PASSES.with(|passes| passes.set((passes.get().0 + 1, passes.get().1)));
+        self.publications.values()
+    }
+
     /// True when `publication` is causally retained and its body is missing
     /// (as opposed to invalid, unselected, or causally excluded).
     pub fn base_has_missing_body(&self, publication: &Publication) -> bool {
@@ -384,16 +408,10 @@ impl Evaluation {
             }
             Interpretation::Unavailable => {
                 receipt.body == "missing"
-                    && !receipt.reasons.iter().any(|reason| {
-                        matches!(
-                            reason.as_str(),
-                            "own_history_pending"
-                                | "outside_retained_history"
-                                | "cutoff_pending"
-                                | "incomplete_group"
-                                | "invalid_action"
-                        )
-                    })
+                    && !receipt
+                        .reasons
+                        .iter()
+                        .any(|reason| EXCLUDED_HISTORY.contains(&reason.as_str()))
             }
             _ => false,
         }

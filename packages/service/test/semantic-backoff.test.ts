@@ -199,7 +199,7 @@ for (const [code, cost] of [
         assert.equal(summary.unknown_cost_batches, 0);
         assert.equal(summary.reported_cost_usd, cost);
         const snapshot = (await budget.load())!;
-        assert(snapshot.version === 2);
+        assert(snapshot.version === 3);
         const entry = snapshot.entries.find(
           (entry) => entry.id === batch.operation,
         )!;
@@ -247,7 +247,7 @@ for (const kind of ["seconds", "date"] as const) {
         assert.equal(summary.unknown_cost_batches, 1);
         assert.equal(summary.reported_cost_usd, 0.000001);
         const snapshot = (await budget.load())!;
-        assert(snapshot.version === 2);
+        assert(snapshot.version === 3);
         const oldCharge = snapshot.entries.find(
           (entry) => entry.id === old.operation,
         )!;
@@ -882,7 +882,7 @@ globalThis.fetch = async (url, init) => {
       );
       try {
         const snapshot = (await budget.load())!;
-        assert(snapshot.version === 2);
+        assert(snapshot.version === 3);
         assert.equal(snapshot.entries.length, 2);
         const first = snapshot.entries.find(
           (entry) => entry.id === old.operation,
@@ -957,7 +957,7 @@ test(
         const [batch] = await store.batches(id);
         assert.equal(batch.state, "ambiguous");
         const snapshot = (await budget.load())!;
-        assert(snapshot.version === 2);
+        assert(snapshot.version === 3);
         const charge = snapshot.entries.find(
           (entry) => entry.id === batch.operation,
         )!;

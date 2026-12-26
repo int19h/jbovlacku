@@ -211,9 +211,8 @@ It admits the selection and selected view together, then saves that view for Nod
 Repeat loads reuse accepted event positions and objects.
 
 Stop the Node server that uses the target directory before loading it.
-The server and loader hold the same exclusive `.node-data-lock`.
-If a process leaves a stale lock, settle that process before removing its exact lock directory.
-Do not remove a lock for a live server or loader.
+The server and loader hold an exclusive operating-system lock on `.node-data-lock.sqlite`, with holder metadata in `.node-data-lock.owner`.
+When a process stops or crashes, the kernel releases that lock automatically, so no manual cleanup step is needed.
 
 From the repository root, run the loader with your proposal and target paths:
 

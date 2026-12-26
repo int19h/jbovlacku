@@ -171,7 +171,7 @@ test(
       "Successful index batches do not consume one durable row each.",
     );
     const snapshot = durable.snapshot();
-    assert(snapshot.version === 2);
+    assert(snapshot.version === 3);
     assert.equal(
       snapshot.entries.reduce((sum, entry) => sum + entry.settledUsd, 0),
       2 * 59129 * perInput,
@@ -216,7 +216,7 @@ test(
     await waitForAssistance(restored);
     assert.equal(generationCalls, 1);
     const written = await restoredBudget.load();
-    assert(written?.version === 2);
+    assert(written?.version === 3);
     assert.equal(
       written.entries.reduce((sum, entry) => sum + entry.settledUsd, 0),
       2 * 59129 * perInput + 8192 * perInput + 0.001,
@@ -264,7 +264,7 @@ test("operator summaries preserve errors, unknown charges, and conservative expi
       },
     );
   const snapshot = durable.snapshot();
-  assert(snapshot.version === 2);
+  assert(snapshot.version === 3);
   const summary = snapshot.entries.find((entry) =>
     entry.id.includes(":summary:"),
   )!;

@@ -592,7 +592,11 @@ test("SiliconFlow requests for an existing Nebius profile advertise compatible p
       throw new Error("The semantic host test timed out. " + logs);
     };
     try {
-      await until(async () => logs.includes('"event":"listening"'));
+      await until(
+        async () =>
+          logs.includes('"event":"listening"') &&
+          logs.includes('"event":"ready"'),
+      );
       const profiles = async () =>
         (await read(await fetch(baseUrl + "/embedding-profiles"))).profiles[0];
       assert.equal((await profiles()).pending, 1);

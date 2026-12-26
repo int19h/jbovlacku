@@ -246,7 +246,7 @@ Earlier batches and charges remain intact. A spending refusal stops the job.
 The `--max-batches` bound includes every attempt across the retry rounds.
 SIGINT or SIGTERM cancels a backoff wait and stops further attempts.
 Adaptive operator runs save definite 429 batches for automatic retry on a later run.
-They also select unsent local refusals: `billing_operator_limit` (cost ceiling), `billing_history_limit` (history), and `embedding_busy` (local slots).
+They also select unsent local refusals: `billing_operator_limit` (cost ceiling), `billing_monthly_limit` (server 30-day limit), `billing_history_limit` (history), and `embedding_busy` (local slots).
 A later run automatically resumes these saved selections.
 Other unselected earlier failed or ambiguous batches require `retry --batch` or `retry --all`.
 
@@ -375,7 +375,7 @@ The profile must remain compatible. A context with no indexed targets returns em
 
 Set `JVC_SEMANTIC_INDEXING=enabled` to index new definitions and rebuild stale associations while the server runs.
 The server checks the latest completed snapshot every five seconds after each cycle ends.
-It uses its existing directory lock and AssistanceService, including the same execution slots, spending ledger, and limits.
+It uses its existing directory lock and AssistanceService, including the same places for embedding requests, spending ledger, and limits.
 
 The operator must first publish a completed generation for the selected profile and view.
 The server does not adopt unfinished operator jobs, which can contain failed or ambiguous sends.
@@ -435,7 +435,8 @@ The background server retries this work automatically. The operator CLI keeps it
 A known refusal before dispatch creates no provider charge. Busy slots and temporary refusals receive exponential backoff from one second to one minute.
 A probe with an operation ID, or an unknown dispatch outcome, counts as a sent attempt.
 Each sent probe retains its own charge, even when it fails before the indexing batch starts.
-The server waits for saved provider cooldowns and hourly or daily budget windows. It never raises a spending cap.
+The server waits for saved provider cooldowns. After a refusal by a spending limit, it tries again at least once an hour, so a raised limit takes effect within an hour.
+A refused attempt costs nothing. The server never raises a spending cap.
 Provider hints keep the existing one-hour cooldown cap. Budget-window hints retain their full delay, including a daily window.
 
 An unknown send receives at most three automatic retries in one recovery round.

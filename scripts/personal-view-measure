@@ -67,12 +67,6 @@ const outDir = resolve(args.out);
 await mkdir(outDir, { recursive: true });
 const dataDir = await realpath(resolve(args.data));
 
-if (existsSync(join(dataDir, ".node-data-lock"))) {
-  throw new Error(
-    "Refusing to measure a data directory that contains .node-data-lock.",
-  );
-}
-
 const markerPaths = [
   [
     join(dataDir, ".personal-view-disposable-copy"),
