@@ -63,7 +63,6 @@ import {
   wantsRankingInputs,
   type ViewScores,
 } from "../components/localview.ts";
-import { recomputePanel } from "../components/recompute.ts";
 import { describeProfile } from "../model/profiles.ts";
 import { appendReadRetry } from "../components/readretry.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
@@ -523,12 +522,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     "details",
     { class: "disclosure word-source", "data-key": "word-source" },
     el("summary", {}, icon("chevron", "chev"), "Source and scores"),
-    el(
-      "div",
-      { class: "body" },
-      provenance,
-      personal ? null : recomputePanel(app, id, word),
-    ),
+    el("div", { class: "body" }, provenance),
   );
   const visible = new Set(
     active === "all" ? records.keys() : (byLanguage.get(active) ?? []),

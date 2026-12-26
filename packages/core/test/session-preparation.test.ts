@@ -152,6 +152,19 @@ test("the browser exposes authenticated preparation without host restore or inse
       ].sort(),
     );
     assert.equal(session.summary().events, input.events.length);
+    const forked = session.fork({
+      selected_view: input.selected_view,
+      import_selections: {},
+    });
+    try {
+      assert.deepEqual(Object.keys(forked).sort(), [
+        "addRecord",
+        "finish",
+        "free",
+      ]);
+    } finally {
+      forked.free();
+    }
     assert.equal(session.summary().selected_view, input.selected_view);
     const d = session.rankingDescriptor(policy);
     const summary = session.prepareRanking({

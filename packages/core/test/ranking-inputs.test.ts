@@ -3,11 +3,13 @@ import { before, test } from "node:test";
 import { readFile } from "node:fs/promises";
 import {
   canonicalize,
+  contentHash,
   createEvent,
   createPersonalRanker,
   evaluateSession,
   identityFromSeed,
   initializeCore,
+  signHeader,
   utf8,
   virtualDefinitionId,
   wordId,
@@ -345,5 +347,122 @@ test("personal ranker and session rank virtual conversion groups identically", a
   } finally {
     ranker.free();
     session.free();
+  }
+});
+
+test("a valid action with an invalid explanation takes effect in both rankings", async () => {
+  const body = JSON.parse(
+    await readFile(
+      new URL(
+        "../../../crates/jvc-core/tests/fixtures/definition.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  const word = wordId(body.word);
+  const view = createEvent(
+    reader,
+    [],
+    "1".repeat(32),
+    { kind: "view.publish", parents: [] },
+    {
+      name: "Invalid explanations",
+      description: [],
+      roots: [{ identity: identityFromSeed(ann), q: one }],
+      rafsi_threshold: one,
+      H: { numerator: 3, denominator: 1 },
+      alpha: { numerator: 1, denominator: 2 },
+      excluded: [],
+      calculation: "simple-routes-shun-v1",
+      work: 1000,
+      import_sets: [],
+      account_witnesses: [],
+      account_authority: false,
+      notes: [],
+    },
+  );
+  const definition = createEvent(
+    outside,
+    [],
+    "2".repeat(32),
+    {
+      kind: "definition.publish",
+      word,
+      language: body.language,
+      parents: [],
+      origin: "native",
+    },
+    body,
+  );
+  const target = definition.envelope.id;
+  const judge = (value: string) => ({ kind: "judgment.set", target, value });
+  const trust = (value: string) => ({
+    kind: "trust.set",
+    subject: identityFromSeed(bob),
+    scope: everything,
+    value,
+  });
+  const bobBless = createEvent(bob, [], "3".repeat(32), judge("bless"), null);
+  const explanation = canonicalize(
+    utf8(JSON.stringify({ not: "an explanation" })),
+  );
+  const cases = [
+    { name: "clear", first: judge("bless"), second: judge("clear"), net: "0" },
+    { name: "curse", first: judge("bless"), second: judge("curse"), net: "-1" },
+    { name: "shun", first: trust("heed"), second: trust("shun"), net: "0" },
+  ];
+  for (const { name, first, second, net } of cases) {
+    // Bob's judgment has weight only through Ann's trust.
+    const others = name === "shun" ? [bobBless] : [];
+    const before = createEvent(ann, [], "4".repeat(32), first, null);
+    const after = signHeader(ann, {
+      version: 1,
+      issuer: identityFromSeed(ann),
+      previous: [before.envelope.id],
+      nonce: "5".repeat(32),
+      action: second,
+      content: {
+        hash: contentHash(utf8(explanation)),
+        bytes: utf8(explanation).length,
+      },
+    });
+    const scores = (envelopes: { id: string }[]) => {
+      const session = evaluateSession({
+        events: [view, definition, ...others]
+          .map((event) => event.envelope)
+          .concat(envelopes)
+          .map((envelope) => JSON.stringify(envelope)),
+        bodies: {
+          [view.envelope.id]: canonicalize(utf8(JSON.stringify(view.body))),
+          [target]: canonicalize(utf8(JSON.stringify(definition.body))),
+          ...(envelopes.includes(after) ? { [after.id]: explanation } : {}),
+        },
+        selected_view: view.envelope.id,
+        import_selections: {},
+      });
+      const ranker = createPersonalRanker(JSON.parse(session.rankingBase()));
+      try {
+        const site = session.rankWord(word);
+        const personal = ranker.rank(word, session.rankingInputs(word));
+        assert.deepEqual(personal, site, name);
+        assert.deepEqual(site.unavailable_scores, [], name);
+        const receipt = session.state.receipts[after.id];
+        return { net: site.scores[0].net, receipt };
+      } finally {
+        ranker.free();
+        session.free();
+      }
+    };
+    const exact = (numerator: string) => [
+      { numerator, denominator: "1" },
+      { numerator, denominator: "1" },
+    ];
+    const old = scores([before.envelope]);
+    assert.notDeepEqual(old.net, exact("0"), name);
+    const { net: result, receipt } = scores([before.envelope, after]);
+    assert.deepEqual(result, exact(net), name);
+    assert.equal(receipt.interpretation, "effective", name);
+    assert.match(receipt.body, /^invalid:/, name);
   }
 });
