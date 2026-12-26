@@ -102,10 +102,7 @@ export function buildShell(
     viewLink,
     link("Settings", routes.preferences),
     link("About", routes.about),
-    link("Source", "https://github.com/int19h/jbovlacku", {
-      rel: "noopener noreferrer",
-      target: "_blank",
-    }),
+    link("Source", routes.source),
   );
   footer.append(footerInner);
   const recovered = el("section", {

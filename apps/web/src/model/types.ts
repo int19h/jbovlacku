@@ -401,6 +401,7 @@ export interface Capabilities {
   max_request_bytes: number;
   server_id: string;
   policy_url: string;
+  source_url: string;
   cors_origins: string[];
   body_kinds: string[];
   features: {

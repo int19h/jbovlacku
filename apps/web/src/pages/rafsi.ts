@@ -11,6 +11,7 @@ import {
 } from "../../../../packages/core/src/browser.ts";
 import { el, p, text, link, button, field, describe } from "../lib/dom.ts";
 import { nullOnSpellingRefusal } from "../lib/core-error.ts";
+import { cc0Notice } from "../components/cc0-notice.ts";
 import {
   navigate,
   navigationCount,
@@ -654,6 +655,7 @@ export async function claimPage(
           "Publishing signs the claim and a separate blessing of this word and rafsi pair. One judgment applies to the pair across all its publishers. A claim does not reserve the rafsi.",
           "meta",
         ),
+        cc0Notice(),
       );
       const go = button(
         "Sign and publish the claim",
