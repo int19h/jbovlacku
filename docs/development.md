@@ -1150,9 +1150,10 @@ Use `npm run test:web -- --project firefox-editor --project firefox-authoring --
 The native composition case uses Chromium's debugging protocol. Firefox keeps the portable composition cases.
 
 GitHub Actions runs native validation, Chromium, Firefox, and the container tests in independent jobs in [the test workflow](../.github/workflows/test.yml).
-A push to `main` starts one workflow run on `push`.
-A push to a pull request branch starts one workflow run on `pull_request`.
-A branch without an open pull request gets no automatic run, and `workflow_dispatch` starts a manual run when needed.
+A push to `main` starts one workflow run on `push` and tests the combined result after a merge.
+Opening, reopening, or pushing to a mergeable pull request starts one workflow run on `pull_request`.
+A branch without an open pull request and a pull request with a merge conflict get no automatic run.
+Resolve the merge conflict to start `pull_request` checks, or start a manual run with `workflow_dispatch`.
 
 The `rust-native` job runs the Rust format check, the Rust lint, and the full Rust test suite.
 Cargo builds the test binaries with `opt-level = 2` and keeps `debug-assertions` and `overflow-checks` enabled.

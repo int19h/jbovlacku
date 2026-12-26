@@ -524,6 +524,84 @@ test("account rows that the evaluator cannot write fail", async (t) => {
       "selection outside every group",
       { ...base, current_observations: [obs("a"), obs("e")] },
     ],
+    // These cases protect the witness and candidate evidence and can break two rules.
+    [
+      "controlled with a second witness that claims the controller without observations",
+      {
+        ...base,
+        contributions: [first, group(2, [claim], [])],
+        current_observations: [obs("a")],
+      },
+    ],
+    [
+      "controlled with an empty second witness",
+      {
+        ...base,
+        contributions: [first, group(2, [], [])],
+        current_observations: [obs("a")],
+      },
+    ],
+    [
+      "controlled without witnesses",
+      {
+        ...base,
+        contributions: [],
+        current_observations: [],
+      },
+    ],
+    [
+      "controlled with a second witness that claims an unlisted candidate",
+      {
+        ...base,
+        contributions: [first, group(2, [other], [obs("c")])],
+      },
+    ],
+    [
+      "disputed with a third witness that claims an unlisted candidate",
+      {
+        state: "disputed",
+        controller_candidates: [claim, other],
+        contributions: [
+          group(1, [claim], [obs("a")]),
+          group(2, [other], [obs("c")]),
+          group(3, [proof], [obs("e")]),
+        ],
+      },
+    ],
+    [
+      "disputed with an unclaimed second candidate",
+      {
+        state: "disputed",
+        controller_candidates: [claim, other],
+        contributions: [group(1, [claim], [obs("a")]), group(2, [], [])],
+      },
+    ],
+    [
+      "unclaimed without candidates when one witness claims a period",
+      {
+        state: "unclaimed",
+        contributions: [group(1, [claim], [obs("a")]), group(2, [], [])],
+      },
+    ],
+    [
+      "unclaimed with one candidate when a witness also claims a second period",
+      {
+        state: "unclaimed",
+        controller_candidates: [claim],
+        contributions: [
+          group(1, [claim], [obs("a")]),
+          group(2, [claim, other], [obs("c"), obs("e")]),
+        ],
+      },
+    ],
+    [
+      "unclaimed with a candidate that no witness claims",
+      {
+        state: "unclaimed",
+        controller_candidates: [claim],
+        contributions: [group(1, [], [])],
+      },
+    ],
   ];
   for (const [name, row] of cases)
     await t.test(name, () =>
