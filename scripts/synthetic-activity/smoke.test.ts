@@ -589,7 +589,7 @@ test("a bad loaded-view file and a pin for another server are refused", async ()
   // Two servers on one data directory: the second start is refused.
   const s = await startServer(join(root, "data"), 8795);
   try {
-    await assert.rejects(() => startServer(join(root, "data"), 8796), /locked/);
+    await assert.rejects(() => startServer(join(root, "data"), 8796), /in use/);
     // A pin taken on one server refuses a fresh identity on another.
     // The pin is taken after a first event, so its snapshot differs
     // from a fresh empty server.
@@ -1550,7 +1550,7 @@ test("a losing startup keeps the winner marker across a restart", async () => {
       winner = await startServer(data, 9631);
       winnerId = await readLive(9631);
     } catch (error: any) {
-      assert.match(String(error?.message ?? error), /data directory is locked/);
+      assert.match(String(error?.message ?? error), /data directory is in use/);
       await writeFile(pause + ".go", "go");
       winnerId = await readLive(9632);
       const disk = JSON.parse(await readFile(join(data, "disposable.json"), "utf8")).server_id as string;

@@ -2391,6 +2391,13 @@ test("one network cannot occupy every retained slot through fresh sessions", asy
   );
   assert.equal(started.status, 202);
   await poll(instance, ((await started.json()) as any).job, first);
+  const second = await session(instance, "192.0.2.1");
+  const startedSecond = await instance.fetch(
+    privateRequest("/assist", second, draft()),
+    "192.0.2.1",
+  );
+  assert.equal(startedSecond.status, 202);
+  await poll(instance, ((await startedSecond.json()) as any).job, second);
   const same = await session(instance, "192.0.2.1");
   const blocked = await instance.fetch(
     privateRequest("/assist", same, draft()),

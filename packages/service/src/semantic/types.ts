@@ -27,6 +27,7 @@ export class SemanticError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = "SemanticError";

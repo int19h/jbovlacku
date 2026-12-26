@@ -1995,6 +1995,7 @@ An existing event, including an equivalent valid signature variant, returns HTTP
 HTTP 400 reports malformed transport. HTTP 422 reports a rejected envelope or body with a field-specific code.
 HTTP 413 reports size limits. HTTP 429 reports a quota and retry interval.
 HTTP 403 reports local admission refusal. HTTP 503 reports temporary service failure or unavailable computation.
+While the server is still loading its dictionary at startup, every `/api/` route except `GET /api/health/live` returns HTTP 503 with code `starting` and `Retry-After: 5`.
 After an HTTP 503 read failure, a word or search page keeps the reason visible and offers “Retry reading”.
 The retry preserves the route, language, and selected view. It replaces the current history entry and performs no signed write.
 If a retry fails, the page shows its retry number and keeps the current error reason visible.
@@ -2105,6 +2106,7 @@ Each rule has all its standing values. Rules are sorted by actor, subject, scope
 `imported` states whether the publication has origin `import`. `conversions` lists the permitted conversions of a valid definition body, and `frame_reviewed` states whether its frame is reviewed.
 `missing_body` is true and present only when a retained publication lacks its body.
 `groups` lists the conversion groups of the request, each with the publications of its base word in ID order.
+Every word in `ranking_inputs` is a word ID, never a word object. This includes `base_word` and `context_word` of a group.
 When `context_word` differs from the ranked word, `context_publications` lists the publications of `context_word` in ID order.
 Version 2 omits `groups`, `context_publications`, `conversions`, `imported`, `frame_reviewed`, and `missing_body` when they are empty or false. A reader restores `[]` or `false` for each omitted field.
 `judgments` has an entry for each judged publication or rafsi assignment in `publications` or `context_publications`, and for each judged virtual target of `groups`.
@@ -2274,7 +2276,8 @@ VirtualReference = {id: virtual-ID, descriptor: VirtualDescriptor, base_body: bo
 VirtualStatus = {id: virtual-ID, base: event-ID, eligibility: "eligible" | "inactive" | "unavailable",
                  base_status: PublicationStatus | null, reasons: [code-string]}
 VirtualResponse = {snapshot: ID, view: event-ID, id: virtual-ID, descriptor: VirtualDescriptor,
-                   base_body: body-ID, word: WordObject | null, status: VirtualStatus,
+                   base_body: body-ID, word: WordObject | null,
+                   status_version: 3, status: VirtualStatus,
                    score: Score | null, calculation: Calculation | null}
 Error = {code: string, message: string, event: event-ID | null, field: string | null}
 ```
@@ -2332,7 +2335,9 @@ In a search response, virtual references and candidate fields are required in th
 
 A virtual lookup requires its complete descriptor in the query. The server makes sure that it hashes to the requested ID.
 A malformed or mismatched descriptor returns HTTP 400. A deterministically invalid base or permutation returns HTTP 422 with `invalid_virtual`.
-An unavailable virtual returns a null score and calculation, with its unavailable status and at least one reason. A conflicted base gives the reason `conflicted`, and an unselected import gives `not_selected`. Its word is null only if the snapshot has no body for the base. A resource failure follows the ordinary HTTP 503 rule.
+An unavailable virtual returns a null score and calculation, with its unavailable status and at least one reason. A conflicted base gives the reason `conflicted`, and an unselected import gives `not_selected`. Its word is null only if the snapshot has no body for the base.
+A null score has two meanings in a virtual lookup. With eligibility `unavailable`, the virtual has no score in this snapshot and view. With another eligibility, the server has no evaluation session for the snapshot and view, or the calculation did not complete within its limits. If an `eligible` or `inactive` virtual has a null score, show “No score available” instead of zero and do not retry automatically, because the response cannot distinguish a temporary failure from a calculation that will always exceed its limits for these inputs. The calculation is null too if no part of the ranking completed.
+A view that the server cannot evaluate returns HTTP 503 with code `resource_unavailable`, as for a word read.
 The client authenticates the base through the event and body endpoints before calling the local core or signing a judgment.
 `/events` and `/bodies` remain immutable-object routes. They never return a fabricated virtual envelope or body.
 
@@ -2959,8 +2964,12 @@ The server publishes this retention limit in its assistance disclosure. It never
 
 After result disposal, GET returns HTTP 410 with `result_discarded`. The browser explains the disposal and offers another request.
 An oversized spending request returns `billing_request_too_large` without a retry time.
-A temporary spending limit uses `billing_limit` and an actual expiry time when the remaining charges are known.
-Pending provider costs use `billing_pending` without a promised retry time. The browser preserves these distinctions and the server wording.
+Temporary spending limits return HTTP 429 with `Retry-After` in whole seconds.
+Settled hourly and daily server limits use `billing_limit`, the used amount of one network uses `billing_network_limit`, the 30-day server limit uses `billing_monthly_limit`, active reservations use `billing_pending`, and two running requests from one network use `billing_network_busy`.
+If another AI task from this network is running, a second task that passes the other checks must also leave room in the hour for ordinary help with places. If only this check fails, the server returns 429 `billing_network_busy`. A meaning search counts toward the two running requests but does not trigger this extra check.
+The browser chooses its text by the code, never by the server wording. It formats `Retry-After` as a local time or date and keeps the manual editor usable. The time is a suggestion, and another limit can still refuse the next attempt.
+For `billing_pending` the editor says that AI help is busy and to try again by that time or sooner.
+Meaning search keeps its retry button at each refusal. For `embedding_busy`, `billing_network_busy`, and `billing_pending` it says that the search is busy and to try again by that time or sooner.
 
 Successful DELETE returns HTTP 200 with the current job response. A queued job becomes canceled. A running job becomes cancel_requested until execution stops.
 Completed, failed, and canceled jobs retain their state. Cancellation cannot retract an already transmitted provider request or its charges.

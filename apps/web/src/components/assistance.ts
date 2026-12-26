@@ -19,8 +19,10 @@ import {
   getCapabilities,
   selfPeer,
   readBounded,
+  retryDeadline,
   loadDefinition,
 } from "../data/api.ts";
+import { retryDate, retryTime } from "../lib/format.ts";
 import {
   assistanceLog,
   assistanceLogJson,
@@ -1261,6 +1263,11 @@ export function assistanceAction(
       credentials: "same-origin",
       signal,
     });
+    const received = Date.now();
+    const retryAt = retryDeadline(
+      response.headers.get("retry-after"),
+      received,
+    );
     // A complete private attempt log can be larger than an ordinary API result.
     // Job reads include the complete private log. Other responses keep the smaller bound.
     // Each response expires after 30 seconds. Each action expires after 15 minutes.
@@ -1270,11 +1277,26 @@ export function assistanceAction(
         : 16 * 1024 * 1024;
     const bytes = await readBounded(response, limit, signal);
     const value = JSON.parse(new TextDecoder().decode(bytes));
-    if (!response.ok)
-      throw Object.assign(
-        new Error(value.message || `Request failed (${response.status}).`),
-        { code: value.code, log: value.log },
-      );
+    if (!response.ok) {
+      let message: string =
+        value.message || `Request failed (${response.status}).`;
+      if (response.status === 429 && retryAt !== null) {
+        if (value.code === "billing_monthly_limit")
+          message = `AI help is used up for this month on this server until ${retryDate(retryAt)}.`;
+        else if (value.code === "billing_network_busy")
+          message = `Another AI task from your network still runs. Try again after ${retryTime(retryAt)}.`;
+        else if (value.code === "billing_network_limit")
+          message = `AI help is not available for you until ${retryTime(retryAt)}.`;
+        else if (value.code === "billing_pending")
+          message = `AI help is busy for now on this server. Try again by ${retryTime(retryAt)} or sooner.`;
+        else if (value.code === "billing_limit")
+          message = `AI help is used up for now on this server until ${retryTime(retryAt)}.`;
+      }
+      throw Object.assign(new Error(message), {
+        code: value.code,
+        log: value.log,
+      });
+    }
     return { response, value };
   }
   async function start(): Promise<boolean> {

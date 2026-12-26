@@ -755,6 +755,7 @@ fn r2_page_independence_between_canonical_and_alias_word_in_both_paths() {
                     word: canonical_word.clone(),
                     language: Some("en".into()),
                 },
+                ev.publications.values(),
                 &extra,
             );
             assert!(ctx.actors.contains(&key(2)), "{profile}");
