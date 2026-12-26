@@ -41,8 +41,7 @@ No service endpoint exposes virtual definitions yet, and no client can sign a ju
 ## Server and storage
 
 The Node.js server uses local object files and SQLite for admission, receipts, snapshots, search packages, and dictionary API reads.
-The search index retains the current copy, one rollback copy, active staged copies, and copies that retained aliases reference.
-An alias points to unchanged entries without copying them. Index publication removes obsolete copies and aliases in the same transaction as the current pointer.
+Derived search package parts live in `package-parts/`, package manifests are served from memory, and parts outside cached package sets are deleted 60 minutes after their last reference.
 The native `jvc` command reads, writes, validates, and merges dictionary carriers. It also reads exact committed Git trees locally.
 Carrier reads and `jvc` file inputs have no total size quota by default. Optional local quotas can be set with the carrier `*_with_limits` forms. The `jvc --input-limit BYTES` flag applies only to direct FILE arguments, including `--selection FILE` and `--policy FILE` arguments. Carrier DIRECTORY and REPOSITORY reads use `ReadLimits`, not that flag. Per-file and per-record bounds stay in force, and JSONL inputs are read one record at a time.
 The [carrier guide](../crates/jvc-carrier/README.md) describes canonical files, import selections, retention policies, and read limits.
@@ -120,7 +119,7 @@ A settled meaning update includes those lexical counts before its meaning count.
 Each expansion preserves keyboard focus. Search cards keep votes beside attribution and omit reviewer disclosures.
 Word pages fold snapshot and view IDs into Source and scores. In the site view the disclosure also holds the local score comparison. Reading language lists show names and omit the test tag unless it is active.
 Downloaded search packages permit local search without a request for each query. Version 2 packages carry authors, notes, and rafsi for result rows.
-A package has no per-language totals: any part, entry, or byte count downloads, and each part keeps its 4 MiB and 2,000-entry bound. An optional package download quota (`packageQuota`: parts, entries, bytes) can cap one download. It is off by default.
+A package has no per-language totals: any part, entry, or byte count downloads, and each part keeps its 4 MiB and 2,000-entry bound. Package manifests carry `Cache-Control: no-store`, and each part remains available for at least 60 minutes after the server last served a manifest that names it. An optional package download quota (`packageQuota`: parts, entries, bytes) can cap one download. It is off by default.
 
 Local and server search share TypeScript morphology and match ranking. Compound cmavo match exact component sequences, contiguous runs, and ordered subsequences.
 For example, `i seri'a bo`, `ise ri'abo`, and `iseri'abo` find the same compound. `i bo` also finds `iseri'abo`.
@@ -138,8 +137,11 @@ One work budget (200,000,000 work units) and one deadline (300,000 milliseconds)
 Saved-package validation and search run in a static module worker. Search pages, nearby lookup, and lujvo part lookup share two prepared packages by distinct in-memory identity.
 Local search transfers references for 20 results per group initially. Show all fetches only the remaining results through the 1,000-word browser limit. Displays cap what they render: part lookup shows at most 1,000 entries of one hit and names how many more the hit carries, the rafsi page shows at most 1,000 matching pairs, and the typed-word check shows the first 100 definitions with a Show all action that renders the rest in batches of 50. Actions use the whole set: lujvo Add records every definition and claim of the hit in one synchronous step, and the typed-word Show all renders every remaining definition.
 Nearby lookup ignores late results after meaning or language edits and recovers when the current language package returns.
-If no local package is usable, or if local search cannot start or cannot prepare the package, consent lets nearby lookup use the server. Overlong queries and search-phase budget limits stay local.
-The panel reports a server search while that request is in progress.
+When no local package is usable, or local search cannot start, cannot prepare the package, or runs for five seconds without an answer, an in-app consent dialog lets nearby lookup use the server.
+That consent names up to six query words, the host, and the definition language.
+The server search sends one request for each word and pins the snapshot and view of the first answer.
+The panel reports a server search while requests run, keeps results across edits that leave the words unchanged, and offers a retry after a failure.
+Overlong queries and search-phase budget limits stay local.
 
 The server prepares lexical indexes during package materialization, before completed snapshots become readable.
 Within one page session, `LocalStore.get` checks durable revision markers and retains at most two language snapshots in memory.

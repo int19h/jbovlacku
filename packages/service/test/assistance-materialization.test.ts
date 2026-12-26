@@ -49,17 +49,24 @@ test("private upload cancellation leaves pending dictionary materialization avai
         }
         return true;
       },
+      markMaterialized: async (snapshot, position) => {
+        beginPublication();
+        await publication;
+        if (state.snapshot !== snapshot || state.position !== position)
+          return false;
+        state = {
+          ...state,
+          revision: state.revision + 1,
+          materialized_snapshot: snapshot,
+          materialized_position: position,
+        };
+        return true;
+      },
     },
     {
       serverId: "assistance-materialization",
       policyUrl: "https://example.invalid/policy",
       asyncMaterialization: true,
-      index: {
-        replace: async () => {
-          beginPublication();
-          await publication;
-        },
-      },
       assistance: {
         provider: {
           ...providerConfig(

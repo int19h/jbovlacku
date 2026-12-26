@@ -249,15 +249,17 @@ The first wizard screen uses two columns with a 40px gap when space permits.
 The left column asks “What does the word mean?” and provides a meaning textarea, language select, and optional Lojban word.
 Below the optional word field, show local morphology detection and the exact-word lookup state.
 An existing word shows “Already exists”, a word link, its definitions, and “Add a definition”.
-An unavailable lookup says that the word could not be checked and offers the consent-based remote check.
+An unavailable lookup says that the word could not be checked and offers an in-app consent dialog for the server check. A failed check offers a retry.
 The right column is “Close in meaning,” with existing words and exact definitions.
 Both columns can start from a 360px basis and stack at narrow widths.
 
 “By words” uses a local package initially and does not inherit ordinary remote-search upload settings.
-If that package is missing, offer a download or continued manual editing.
-Changing the meaning or language discards pending nearby results and errors. Each lookup reads the current language package, so a later download restores local suggestions.
+If that package is missing, the note links to Settings for download and offers a server search. When a local check takes more than five seconds, the panel also offers a server search while the check continues.
+Changing the query words or language discards nearby results and errors. Each lookup reads the current language package, so a later download restores local suggestions.
 
-An explicit remote lexical request and “By meaning” require consent before any private text leaves the browser.
+An explicit remote lexical request opens an in-app dialog that names the server, the language, and up to six query words.
+After consent, the panel asks for each word, pins the snapshot and view of the first answer, and offers a retry on failure.
+“By meaning” also requires consent before any private text leaves the browser.
 The best match offers “Add a definition” and “Revise this one.” Other matches offer “Use this word.”
 The author can continue despite every match. The bottom action area shows “Saved in this browser” and “New word.”
 

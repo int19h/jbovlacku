@@ -7,8 +7,9 @@ import {
 import { searchPackage } from "../../data/package-search.ts";
 import { kindLabel } from "../../model/types.ts";
 import {
-  nearbyQuery as meaningQueries,
+  nearbyTermText,
   nearbyTerms,
+  rankNearby,
 } from "../../../../../packages/service/src/nearby.ts";
 import { wordId } from "../../../../../packages/core/src/browser.ts";
 import {
@@ -61,6 +62,8 @@ import {
   DRAFT_KEY,
 } from "./common.ts";
 import { assistanceVisibility } from "../../components/assistance.ts";
+import { confirmSheet } from "../../components/confirm-sheet.ts";
+import { actsOn, redraw } from "../../lib/redraw.ts";
 import type {
   DefinitionBody,
   PackageEntry,
@@ -338,6 +341,7 @@ export async function meaningPage(
     role: "region",
     "aria-label": "Typed word",
     "aria-live": "polite",
+    tabindex: "-1",
   });
   left.append(typedStatus);
   let typedConsent: string | null = null;
@@ -349,6 +353,11 @@ export async function meaningPage(
     const key = typedKey();
     const language = draft.language;
     if (typedConsent !== key) typedConsent = null;
+    if (
+      typedStatus.contains(document.activeElement) &&
+      document.activeElement !== typedStatus
+    )
+      typedStatus.focus();
     typedStatus.replaceChildren();
     const spelling = typedWord(draft.spelling);
     if (!spelling) return;
@@ -535,11 +544,22 @@ export async function meaningPage(
         button(
           "Check this word on the server",
           async () => {
+            if (key !== typedKey()) return;
+            const ok = await confirmSheet(context, {
+              title: "Check this word on this server?",
+              lines: [
+                `This asks ${location.host} for the word ${JSON.stringify(spelling)}.`,
+                "The request sends this word. It does not send your meaning text or the definition language.",
+                `The page then loads up to 100 definitions of the word from the server and shows those in ${languageName(language)}.`,
+              ],
+              confirm: "Check",
+              fallbackFocus: typedStatus,
+            });
             if (
+              !ok ||
+              !context.live() ||
               key !== typedKey() ||
-              !confirm(
-                `Check ${location.host} for ${JSON.stringify(spelling)} in definition language ${JSON.stringify(draft.language)}? The request sends this word and language.`,
-              )
+              typedConsent === key
             )
               return;
             typedConsent = key;
@@ -615,6 +635,13 @@ export async function meaningPage(
             `The word could not be checked on this server: ${describe(error)}`,
             "small",
           ),
+          button(
+            "Check the server again",
+            () => {
+              void checkTypedWord();
+            },
+            { class: "btn btn-quiet" },
+          ),
         );
     }
   };
@@ -628,16 +655,15 @@ export async function meaningPage(
     style:
       "display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px",
   });
-  const modeLabel = el("span", { class: "meta" });
-  head.append(
-    el("h2", {
-      id: "similar-h",
-      class: "section",
-      style: "margin:0",
-      text: "Close in meaning",
-    }),
-    modeLabel,
-  );
+  const modeLabel = actsOn(el("span", { class: "meta" }), "nearby-mode");
+  const similarHeading = el("h2", {
+    id: "similar-h",
+    class: "section",
+    style: "margin:0",
+    tabindex: "-1",
+    text: "Close in meaning",
+  });
+  head.append(similarHeading, modeLabel);
   right.append(
     head,
     p(
@@ -646,159 +672,57 @@ export async function meaningPage(
     ),
   );
   const list = el("ol", { class: "similar" });
-  const note = el("p", { class: "meta" });
-  right.append(list, note);
-  let nearbySource:
-    | "pending"
-    | "local"
-    | "missing"
-    | "invalid"
-    | "unavailable" = "pending";
-  // Consent covers one exact query and its definition language.
-  let remoteConsent: string | null = null;
-  let serverSearching = false;
-  const nearbyQuery = () => meaningQueries(meaning.input.value).join(" ");
-  const remoteQuery = () => nearbyQuery().split(" ")[0];
-  const nearbyTooLong = (
-    terms = nearbyTerms(meaning.input.value),
-    query = remoteQuery(),
-  ) =>
-    terms.some((term) => term.length > SEARCH_QUERY_LENGTH_LIMIT) ||
-    query.length > SEARCH_QUERY_LENGTH_LIMIT;
-  const consentKey = () => JSON.stringify([remoteQuery(), draft.language]);
-  const renderMode = () => {
-    modeLabel.replaceChildren();
-    if (nearbySource === "local")
-      modeLabel.append(text("by words, from the downloaded package"));
-    else {
-      const label =
-        nearbySource === "invalid"
-          ? "saved package is invalid"
-          : nearbySource === "missing"
-            ? "no local package"
-            : nearbySource === "unavailable"
-              ? "local package unavailable"
-              : "by words";
-      if (nearbyTooLong()) {
-        modeLabel.append(text(label));
-      } else {
-        modeLabel.append(text(label + " · "));
-        if (serverSearching) modeLabel.append(text("searching this server"));
-        else if (remoteConsent === consentKey())
-          modeLabel.append(text("server search allowed"));
-        else
-          modeLabel.append(
-            button(
-              "allow server search",
-              async () => {
-                if (remoteConsent !== consentKey()) {
-                  const query = remoteQuery();
-                  if (!query || nearbyTooLong()) return;
-                  if (
-                    !confirm(
-                      `Search ${location.host} for ${JSON.stringify(query)} in definition language ${JSON.stringify(draft.language)}? The request sends this query and language.`,
-                    )
-                  )
-                    return;
-                  remoteConsent = consentKey();
-                  renderMode();
-                  clearTimeout(timer);
-                  await nearby();
-                }
-              },
-              {
-                class: "btn btn-quiet",
-                style: "padding:0 6px;font-size:13px",
-              },
-            ),
-          );
-      }
-    }
-    if (assistanceVisibility(app, context).enabled)
-      modeLabel.append(
-        text(" · "),
-        link("by meaning: not configured", routes.preferences, {
-          class: "meta touch-link",
-        }),
-      );
-  };
-  const unsubscribeAssistance = assistanceVisibility(app, context).subscribe(
-    renderMode,
-  );
-  context.signal.addEventListener("abort", unsubscribeAssistance, {
-    once: true,
+  const note = actsOn(el("p", { class: "meta" }), "nearby-note");
+  const nearbyLive = el("p", {
+    class: "sr",
+    role: "status",
+    "aria-live": "polite",
+    "aria-atomic": "true",
   });
+  right.append(list, note, nearbyLive);
+  const currentTexts = () =>
+    nearbyTerms(meaning.input.value).map(nearbyTermText);
+  const makeKey = (texts = currentTexts(), lang = draft.language) =>
+    JSON.stringify([texts, lang]);
+  const tooLong = (texts: readonly string[]) =>
+    texts.some((term) => term.length > SEARCH_QUERY_LENGTH_LIMIT);
+  type LocalState = {
+    source: "pending" | "local" | "missing" | "invalid" | "unavailable";
+    hits: SearchHit[] | null;
+    error: string;
+    slow: boolean;
+  };
+  type RemoteRun = {
+    key: string;
+    texts: string[];
+    language: string;
+    state: "running" | "done" | "failed";
+    hits: SearchHit[];
+    error: string;
+    controller: AbortController;
+  };
+  let key = makeKey();
+  let local: LocalState = {
+    source: "pending",
+    hits: null,
+    error: "",
+    slow: false,
+  };
+  let slowTimer: ReturnType<typeof setTimeout> | undefined;
+  let remote: RemoteRun | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let nearbyRequest = 0;
   let invalidAnnounced = false;
-  const scheduleNearby = () => {
-    nearbyRequest++;
-    if (remoteConsent !== consentKey()) remoteConsent = null;
-    nearbySource = "pending";
-    serverSearching = false;
-    list.replaceChildren();
-    note.textContent = "";
-    renderMode();
-    clearTimeout(timer);
-    timer = setTimeout(() => void nearby(), 400);
-  };
-  const renderHits = (hits: SearchHit[], source: "local" | "remote") => {
-    list.replaceChildren();
-    if (!hits.length) {
-      note.textContent = meaning.input.value.trim()
-        ? source === "local"
-          ? "No close definitions found in the local package. A new word is fine."
-          : `No close definitions found on ${location.host}. A new word is fine.`
-        : "";
-      return;
-    }
-    note.textContent =
-      source === "local"
-        ? "Similarity is a suggestion, not proof that the meaning already exists."
-        : `Results from ${location.host}.`;
-    hits.slice(0, 6).forEach((hit, index) => {
-      const item = el("li", { class: "similar-item" });
-      item.append(
-        link(
-          hit.word.spelling,
-          routes.word(hit.word.spelling, draft.language),
-          { class: "hw", lang: "jbo" },
-        ),
-        text(kindLabel(hit.preview?.word_kind ?? ""), "meta"),
-      );
-      const preview = el("span", { style: "flex-basis:100%" });
-      for (const part of (hit.preview?.plain_text ?? "").split(CIRCLED)) {
-        if (!part) continue;
-        const code = circledPlace(part);
-        if (code !== null) preview.append(placeMarker(code, null));
-        else preview.append(el("bdi", { text: part }));
-      }
-      item.append(preview);
-      const actions = el("span", {
-        style:
-          "flex-basis:100%;display:flex;gap:8px;margin-top:6px;flex-wrap:wrap",
-      });
-      if (index === 0) {
-        actions.append(
-          button("Add a definition", () => useWord(hit.word.spelling), {
-            class: "btn",
-          }),
-          link(
-            "Revise this one",
-            `/new/editor?revise=${encodeURIComponent(hit.preview?.event ?? hit.definitions[0])}`,
-            { class: "btn btn-quiet" },
-          ),
-        );
-      } else
-        actions.append(
-          button("Use this word", () => useWord(hit.word.spelling), {
-            class: "btn btn-quiet",
-          }),
-        );
-      item.append(actions);
-      list.append(item);
-    });
-  };
+  context.signal.addEventListener(
+    "abort",
+    () => {
+      clearTimeout(timer);
+      clearTimeout(slowTimer);
+      remote?.controller.abort();
+      remote = null;
+    },
+    { once: true },
+  );
   const useWord = (spelling: string) => {
     changeTypedWord(draft, spelling);
     word.input.value = spelling;
@@ -808,104 +732,395 @@ export async function meaningPage(
       `Adding a definition to ${spelling}. Continue with the word type.`,
     );
   };
+  const buildHitRow = (hit: SearchHit, index: number, lang: string) => {
+    const item = actsOn(el("li", { class: "similar-item" }), hit.word_id);
+    item.append(
+      link(hit.word.spelling, routes.word(hit.word.spelling, lang), {
+        class: "hw",
+        lang: "jbo",
+      }),
+      text(kindLabel(hit.preview?.word_kind ?? ""), "meta"),
+    );
+    const preview = el("span", { style: "flex-basis:100%" });
+    for (const part of (hit.preview?.plain_text ?? "").split(CIRCLED)) {
+      if (!part) continue;
+      const code = circledPlace(part);
+      if (code !== null) preview.append(placeMarker(code, null));
+      else preview.append(el("bdi", { text: part }));
+    }
+    item.append(preview);
+    const actions = el("span", {
+      style:
+        "flex-basis:100%;display:flex;gap:8px;margin-top:6px;flex-wrap:wrap",
+    });
+    if (index === 0) {
+      actions.append(
+        button("Add a definition", () => useWord(hit.word.spelling), {
+          class: "btn",
+        }),
+        link(
+          "Revise this one",
+          `/new/editor?revise=${encodeURIComponent(hit.preview?.event ?? hit.definitions[0])}`,
+          { class: "btn btn-quiet" },
+        ),
+      );
+    } else
+      actions.append(
+        button("Use this word", () => useWord(hit.word.spelling), {
+          class: "btn btn-quiet",
+        }),
+      );
+    item.append(actions);
+    return item;
+  };
+  const startRemoteRun = async (
+    runKey: string,
+    texts: string[],
+    lang: string,
+  ) => {
+    remote?.controller.abort();
+    const controller = new AbortController();
+    const run: RemoteRun = {
+      key: runKey,
+      texts,
+      language: lang,
+      state: "running",
+      hits: [],
+      error: "",
+      controller,
+    };
+    remote = run;
+    nearbyLive.textContent = "";
+    render();
+    try {
+      const first = await remoteDraftSearch(texts[0], lang, 10, {
+        signal: controller.signal,
+      });
+      if (remote !== run || !context.live()) return;
+      const pinned = { snapshot: first.snapshot, view: first.view };
+      const rest = await Promise.all(
+        texts
+          .slice(1)
+          .map((term) =>
+            remoteDraftSearch(
+              term,
+              lang,
+              10,
+              { signal: controller.signal },
+              pinned,
+            ),
+          ),
+      );
+      if (remote !== run || !context.live()) return;
+      run.hits = rankNearby([first, ...rest].map((answer) => answer.hits));
+      run.state = "done";
+      render();
+      const shown = run.hits.slice(0, 6);
+      nearbyLive.textContent = shown.length
+        ? `${plural(shown.length, "close definition")} found. Results from ${location.host}: ${shown.map((hit) => hit.word.spelling).join(", ")}.`
+        : `No close definitions found on ${location.host}. A new word is fine.`;
+    } catch (error) {
+      controller.abort();
+      if (remote !== run || !context.live()) return;
+      run.state = "failed";
+      run.hits = [];
+      run.error = describe(error);
+      render();
+      const trimmed = run.error.trimEnd();
+      nearbyLive.textContent = `${trimmed}${/[.!?]$/.test(trimmed) ? "" : "."} You can retry server search.`;
+    }
+  };
+  const allowButtonStyle = {
+    class: "btn btn-quiet",
+    style: "padding:0 6px;font-size:13px",
+  };
+  const canOfferServer = (texts: readonly string[]) =>
+    remote === null &&
+    texts.length > 0 &&
+    !tooLong(texts) &&
+    (local.slow ||
+      local.source === "missing" ||
+      local.source === "invalid" ||
+      local.source === "unavailable" ||
+      (local.source === "pending" && Boolean(local.error)));
+  const render = () => {
+    const [texts, lang] = JSON.parse(key) as [string[], string];
+    const modeNodes: Node[] = [];
+    const listNodes: Node[] = [];
+    const noteNodes: Node[] = [];
+    const sourceLabel =
+      local.source === "local"
+        ? "by words, from the downloaded package"
+        : local.source === "invalid"
+          ? "saved package is invalid"
+          : local.source === "missing"
+            ? "no local package"
+            : local.source === "unavailable"
+              ? "local package unavailable"
+              : "by words";
+    if (remote !== null) {
+      if (remote.state === "running") {
+        modeNodes.push(
+          text(`${sourceLabel} · `),
+          actsOn(el("span", { text: "searching this server" }), "searching"),
+        );
+      } else if (remote.state === "done") {
+        modeNodes.push(
+          text(`${sourceLabel} · `),
+          actsOn(el("span", { text: "searched this server" }), "searched"),
+        );
+        if (remote.hits.length) {
+          listNodes.push(
+            ...remote.hits
+              .slice(0, 6)
+              .map((hit, index) => buildHitRow(hit, index, remote!.language)),
+          );
+          noteNodes.push(text(`Results from ${location.host}.`));
+        } else {
+          noteNodes.push(
+            text(
+              `No close definitions found on ${location.host}. A new word is fine.`,
+            ),
+          );
+        }
+      } else {
+        modeNodes.push(
+          text(`${sourceLabel} · `),
+          button(
+            "retry server search",
+            () => {
+              if (!remote || remote.state !== "failed") return;
+              void startRemoteRun(remote.key, remote.texts, remote.language);
+            },
+            allowButtonStyle,
+          ),
+        );
+        noteNodes.push(text(remote.error));
+      }
+    } else if (canOfferServer(texts)) {
+      modeNodes.push(
+        text(`${sourceLabel} · `),
+        button(
+          "allow server search",
+          async () => {
+            const askKey = key;
+            const [askTexts, askLanguage] = JSON.parse(askKey) as [
+              string[],
+              string,
+            ];
+            if (!canOfferServer(askTexts)) return;
+            const ok = await confirmSheet(context, {
+              title: "Search this server?",
+              lines: [
+                `This sends these words to ${location.host}: ${askTexts.join(", ")}.`,
+                `Definition language: ${languageName(askLanguage)}.`,
+                "One request is sent for each word. Nothing else from your draft is sent.",
+              ],
+              confirm: "Search",
+              fallbackFocus: similarHeading,
+            });
+            if (
+              !ok ||
+              !context.live() ||
+              key !== askKey ||
+              !canOfferServer(askTexts)
+            )
+              return;
+            void startRemoteRun(askKey, askTexts, askLanguage);
+          },
+          allowButtonStyle,
+        ),
+      );
+      if (local.slow) {
+        noteNodes.push(
+          text(
+            "The local search is slow. You can wait, or allow a search on this server.",
+          ),
+        );
+      } else if (local.error) {
+        noteNodes.push(text(local.error));
+      } else {
+        noteNodes.push(
+          text("Download a search package in "),
+          actsOn(link("Settings", routes.preferences), "settings"),
+          text(" for local nearby search, or allow a search on this server."),
+        );
+      }
+    } else if (local.source === "local") {
+      modeNodes.push(text(sourceLabel));
+      if (local.error) {
+        noteNodes.push(text(local.error));
+      } else if (texts.length && local.hits !== null) {
+        if (!local.hits.length) {
+          noteNodes.push(
+            text(
+              "No close definitions found in the local package. A new word is fine.",
+            ),
+          );
+        } else {
+          noteNodes.push(
+            text(
+              "Similarity is a suggestion, not proof that the meaning already exists.",
+            ),
+          );
+          listNodes.push(
+            ...local.hits
+              .slice(0, 6)
+              .map((hit, index) => buildHitRow(hit, index, lang)),
+          );
+        }
+      }
+    } else {
+      modeNodes.push(text(sourceLabel));
+      if (texts.length && tooLong(texts)) {
+        noteNodes.push(
+          text(local.error || new SearchQueryTooLongError().message),
+        );
+      } else if (local.error) {
+        noteNodes.push(text(local.error));
+      }
+    }
+    if (assistanceVisibility(app, context).enabled)
+      modeNodes.push(
+        text(" · "),
+        link("by meaning: not configured", routes.preferences, {
+          class: "meta touch-link",
+        }),
+      );
+    const activeBefore = document.activeElement;
+    const hadPanelFocus =
+      activeBefore instanceof HTMLElement && right.contains(activeBefore);
+    redraw(modeLabel, modeNodes);
+    redraw(list, listNodes);
+    redraw(note, noteNodes);
+    if (hadPanelFocus && !activeBefore.isConnected) {
+      similarHeading.focus();
+    }
+  };
+  const unsubscribeAssistance = assistanceVisibility(app, context).subscribe(
+    render,
+  );
+  context.signal.addEventListener("abort", unsubscribeAssistance, {
+    once: true,
+  });
+  const scheduleNearby = () => {
+    nearbyRequest++;
+    clearTimeout(slowTimer);
+    const [, prevLanguage] = JSON.parse(key) as [string[], string];
+    const nextKey = makeKey();
+    if (nextKey !== key) {
+      remote?.controller.abort();
+      remote = null;
+      key = nextKey;
+      local = {
+        source: prevLanguage === draft.language ? local.source : "pending",
+        hits: null,
+        error: "",
+        slow: false,
+      };
+      nearbyLive.textContent = "";
+      render();
+    }
+    clearTimeout(timer);
+    timer = setTimeout(() => void nearby(), 400);
+  };
   const nearby = async () => {
     const request = ++nearbyRequest;
-    const value = meaning.input.value;
     const language = draft.language;
-    const terms = nearbyTerms(value);
+    const terms = nearbyTerms(meaning.input.value);
+    const texts = terms.map(nearbyTermText);
+    const startedKey = makeKey(texts, language);
     const current = () =>
-      context.live() &&
-      request === nearbyRequest &&
-      value === meaning.input.value &&
-      language === draft.language;
-    const localFailure = (error: unknown) => {
+      context.live() && request === nearbyRequest && key === startedKey;
+    clearTimeout(slowTimer);
+    slowTimer = setTimeout(() => {
+      if (!current()) return;
+      const wasOffering = canOfferServer(texts);
+      local.slow = true;
+      render();
+      if (!wasOffering && canOfferServer(texts)) {
+        nearbyLive.textContent =
+          "The local search is slow. You can wait, or allow a search on this server.";
+      }
+    }, 5000);
+    const localFailure = (error: unknown): LocalState["source"] => {
       const invalid = error instanceof PackageValidationError;
       if (invalid && !invalidAnnounced) {
         invalidAnnounced = true;
         app.announce(error.message);
       }
-      nearbySource = invalid ? "invalid" : "unavailable";
+      return invalid ? "invalid" : "unavailable";
     };
+    let pkg: CachedPackage | null = null;
+    let source: LocalState["source"] = "pending";
+    let read = true;
     try {
-      let pkg: CachedPackage | null = null;
-      let read = true;
+      const stored = await app.store.get("packages", language).catch(() => {
+        read = false;
+        return undefined;
+      });
+      if (!current()) return;
+      pkg = savedPackage(stored, language);
+      source = pkg
+        ? local.source === "local" || local.source === "invalid"
+          ? local.source
+          : "pending"
+        : read
+          ? "missing"
+          : "unavailable";
+    } catch (error) {
+      if (!current()) return;
+      source = localFailure(error);
+    }
+    const finishLocal = (
+      nextSource: LocalState["source"],
+      hits: SearchHit[] = [],
+      error = "",
+    ) => {
+      clearTimeout(slowTimer);
+      if (remote === null) nearbyLive.textContent = "";
+      local = { source: nextSource, hits, error, slow: false };
+      render();
+    };
+    if (!terms.length) {
+      finishLocal(source);
+      return;
+    }
+    if (pkg) {
       try {
-        const stored = await app.store.get("packages", language).catch(() => {
-          read = false;
-          return undefined;
+        const found = await searchPackage(pkg, language, terms, {
+          patterns: false,
+          nearby: true,
+          limit: 6,
+          signal: context.signal,
         });
         if (!current()) return;
-        pkg = savedPackage(stored, language);
-        nearbySource = pkg ? "pending" : read ? "missing" : "unavailable";
+        finishLocal("local", found.hits[0]);
+        return;
       } catch (error) {
-        localFailure(error);
-      }
-      // With no query, defer the verdict for a saved package.
-      renderMode();
-      if (!terms.length) {
-        list.replaceChildren();
-        note.textContent = "";
-        return;
-      }
-      if (pkg) {
-        try {
-          const found = await searchPackage(pkg, language, terms, {
-            patterns: false,
-            nearby: true,
-            limit: 6,
-            signal: context.signal,
-          });
-          if (current()) {
-            nearbySource = "local";
-            renderMode();
-            renderHits(found.hits[0], "local");
-          }
+        if (!current()) return;
+        if (error instanceof PackageValidationError) {
+          finishLocal(localFailure(error));
           return;
-        } catch (error) {
-          if (!current()) return;
-          if (error instanceof PackageValidationError) {
-            localFailure(error);
-            renderMode();
-          } else if (
-            error instanceof SearchQueryTooLongError ||
-            (error instanceof SearchBudgetError && error.phase === "search")
-          ) {
-            nearbySource = "local";
-            renderMode();
-            throw error;
-          } else if (remoteConsent !== consentKey()) {
-            // Keep non-validation local failures local until explicit consent.
-            throw error;
-          }
         }
-      }
-      const query = remoteQuery();
-      if (nearbyTooLong(terms, query)) {
-        renderMode();
-        throw new SearchQueryTooLongError();
-      }
-      if (remoteConsent !== consentKey()) {
-        note.textContent =
-          "Download a search package in Settings for local nearby search, or allow a search on this server.";
+        if (
+          error instanceof SearchQueryTooLongError ||
+          (error instanceof SearchBudgetError && error.phase === "search")
+        ) {
+          finishLocal("local", [], describe(error));
+          return;
+        }
+        finishLocal("pending", [], describe(error));
         return;
-      }
-      note.textContent = "";
-      const pending = remoteDraftSearch(query, language, 10, {
-        signal: context.signal,
-      });
-      serverSearching = true;
-      renderMode();
-      const result = await pending;
-      if (current()) renderHits(result.hits, "remote");
-    } catch (error) {
-      if (current()) note.textContent = describe(error);
-    } finally {
-      if (current() && serverSearching) {
-        serverSearching = false;
-        renderMode();
       }
     }
+    finishLocal(
+      source,
+      [],
+      tooLong(texts) ? new SearchQueryTooLongError().message : "",
+    );
   };
+  render();
   void nearby();
   void checkTypedWord();
   columns.append(left, right);
