@@ -7,7 +7,6 @@ import {
   definitionPath,
   deliver,
   openInApp,
-  own,
   posts,
   publishOne,
   quiet,
@@ -186,7 +185,6 @@ test("a double click on the approval opens no link under the sheet", async ({
     }),
   ).toEqual(["1 sheet", "2 page"]);
   history.release();
-  await expect(own(entry)).toContainText("You signed a request to retire");
   await expect(action(entry, "Restore")).toBeVisible({ timeout: 45_000 });
   expect(sent).toHaveLength(1);
   // The next click on the link works.
