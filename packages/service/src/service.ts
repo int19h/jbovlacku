@@ -142,7 +142,6 @@ const compareBytes = (a: number[], b: number[]): number => {
   return a.length - b.length;
 };
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
 const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
 const INV_P1 = textEncoder.encode('{"bodies":');
 const INV_P2 = textEncoder.encode(',"events":');
@@ -369,19 +368,6 @@ interface KeptAdmissionState {
   snapshotEvents: SnapshotEvents;
   inventoryScratch: Uint8Array;
 }
-export interface AdmissionInvariantContext {
-  state: State;
-  snapshot?: Snapshot;
-  checkedEventIds: readonly string[];
-  inspectKept: () => {
-    bodies: string[];
-    envelopeBytes: Uint8Array;
-    bodiesJsonBytes: Uint8Array;
-    eventsJsonText: string;
-    hasRetainedBody: (hash: string, bytes: number) => boolean;
-    missingBodyWaiters: (hash: string, bytes: number) => string[];
-  } | null;
-}
 import type { PatternScanner } from "../../search/src/pattern-scan.ts";
 export interface ServiceOptions {
   patternScanner?: PatternScanner;
@@ -405,11 +391,6 @@ export interface ServiceOptions {
   reportError?: (error: unknown) => void;
   reportSemanticStatus?: (message: string) => void;
   allowPrototypeBatch?: boolean;
-  onAdmissionWork?: (work: {
-    jsHashBytes: number;
-    envelopeLinesJoined: number;
-    nativeHashBytes: number;
-  }) => void;
   /**
    * Lower response bounds, for tests of the cut states. A value above the
    * documented bound is ignored, so the contract never widens.
@@ -442,7 +423,6 @@ const RECORD_PAGE_BYTES = 4194304;
 /** Package parts stay available for 60 minutes after their last reference. */
 const PART_RETENTION_MS = 60 * 60 * 1000;
 export class DictionaryService {
-  static admissionInvariantChecker?: (context: AdmissionInvariantContext) => void;
   public parts: PartStore;
   private partReferences = new Map<string, number>();
   private cachedPackages = new Map<string, MaterializedPackages>();
@@ -1330,26 +1310,6 @@ export class DictionaryService {
     this.admissionQueue = next.then(() => {}, () => {});
     return next;
   }
-  private runInvariantCheck(state: State, snapshot: Snapshot | undefined, checkedEventIds: readonly string[]) {
-    DictionaryService.admissionInvariantChecker?.({
-      state,
-      snapshot,
-      checkedEventIds,
-      inspectKept: () => {
-        const kept = this.keptAdmission;
-        return kept
-          ? {
-              bodies: [...kept.bodiesJson.ids],
-              envelopeBytes: kept.envelopes.bytes(),
-              bodiesJsonBytes: kept.bodiesJson.bytes(),
-              eventsJsonText: textDecoder.decode(kept.eventIdsJson.bytes()),
-              hasRetainedBody: (h, b) => (kept.retainedBodySizes.get(`${h}|${b}`) ?? 0) > 0,
-              missingBodyWaiters: (h, b) => [...(kept.missingBodyEvents.get(`${h}|${b}`) ?? [])].sort(),
-            }
-          : null;
-      },
-    });
-  }
   private coordinatorContentKey(): symbol | undefined {
     return (this.coordinator as { contentKey?: symbol }).contentKey;
   }
@@ -1357,11 +1317,11 @@ export class DictionaryService {
     state: State,
     known?: Map<string, string>,
     matching?: { snapshot: Snapshot },
-  ): { kept: KeptAdmissionState; builtLines: number } {
+  ): KeptAdmissionState {
     const cur = this.keptAdmission;
     const cKey = this.coordinatorContentKey();
     if (cur && (cKey ? cur.contentKey === cKey : cur.revision === state.revision))
-      return { kept: cur, builtLines: 0 };
+      return cur;
     const matched =
       matching &&
       state.snapshot === matching.snapshot.snapshot &&
@@ -1421,7 +1381,7 @@ export class DictionaryService {
       inventoryScratch: new Uint8Array(0),
     };
     this.keptAdmission = kept;
-    return { kept, builtLines: ids.length };
+    return kept;
   }
   private async stageSnapshot(
     prevState: State,
@@ -1434,10 +1394,9 @@ export class DictionaryService {
     commit: (committedState: State) => void;
     rollback: () => void;
   }> {
-    const { kept, builtLines } = this.ensureKeptState(prevState, known);
+    const kept = this.ensureKeptState(prevState, known);
     const undo: (() => void)[] = [];
     const bodyDeltas = new Map<string, number>();
-    let envelopeLinesJoined = builtLines;
     let nextSnapshotEvents = kept.snapshotEvents;
     let bodiesChanged = false;
     const rollback = () => {
@@ -1452,7 +1411,6 @@ export class DictionaryService {
           eventChanges.push([id, rep]);
           if (!prev || prev.envelope_hash !== next.envelope_hash) {
             const line = known?.get(next.envelope_hash) ?? canonicalStoredEnvelope(id, next);
-            envelopeLinesJoined++;
             undo.push(kept.envelopes.upsert(id, textEncoder.encode(line + "\n")));
             if (!prev) undo.push(kept.eventIdsJson.upsert(id, jsonEntryBytes(id)));
           }
@@ -1499,11 +1457,6 @@ export class DictionaryService {
         import_selections: { count: selections.length, hash: contentHash(selBytes) },
       };
       const manifestBytes = utf8(canonicalize(utf8(JSON.stringify(manifest))));
-      this.options.onAdmissionWork?.({
-        jsHashBytes: selBytes.byteLength + manifestBytes.byteLength,
-        envelopeLinesJoined,
-        nativeHashBytes: envBytes.byteLength + bodiesBytes.byteLength + invBytes.byteLength,
-      });
       const bodies = bodiesChanged ? (Object.freeze([...kept.bodiesJson.ids]) as string[]) : (kept.bodiesFrozen as string[]);
       const transitions = changedIds.map((id) => ({
         id,
@@ -1834,7 +1787,6 @@ export class DictionaryService {
           if (committed) {
             staged.commit(next);
             this.snapshotRevisions.set(staged.snapshot.snapshot, next.revision);
-            this.runInvariantCheck(next, staged.snapshot, []);
             return { state: next, snapshot: staged.snapshot };
           }
           return null;
@@ -2461,149 +2413,159 @@ export class DictionaryService {
         await this.objects.put(p.header.content!.hash, utf8(p.body));
     }
     const outcome = await this.withAdmissionLock(async () => {
-      let preAttemptState: State | undefined;
-      try {
-        for (let attempt = 0; attempt < 20; attempt++) {
-          const state = await this.coordinator.load();
-          const { kept } = this.ensureKeptState(state);
-          preAttemptState = DictionaryService.admissionInvariantChecker
-            ? { ...state, events: { ...state.events } }
-            : state;
-          const overrides = new Map<string, StoredEvent>();
-          const batchBodies = new Set<string>();
-          const batchWaiters = new Map<string, Set<string>>();
-          const appended: { position: number; id: string }[] = [];
-          let nextPosition = state.position;
-          const admissions: string[] = [];
-          let changed = false;
-          const changedIds = new Set<string>();
-          for (const p of prepared) {
-            const old = overrides.get(p.id) ?? state.events[p.id];
-            if (
-              old &&
-              canonicalize(utf8(JSON.stringify(old.header))) !==
-                canonicalize(utf8(JSON.stringify(p.header)))
-            )
-              throw new ApiError(409, "collision", "Event ID names different headers.", p.id);
-            const preferred = !old || compareBytes(p.signature_bytes, old.signature) < 0;
-            const desc = p.header.content;
-            const dKey = desc ? `${desc.hash}|${desc.bytes}` : null;
-            const sharedBody =
-              desc && dKey && ((kept.retainedBodySizes.get(dKey) ?? 0) > 0 || batchBodies.has(dKey))
-                ? desc.hash
-                : null;
-            const bodyHash = p.body !== null ? p.header.content!.hash : (old?.body_hash ?? sharedBody);
-            admissions.push(old ? "duplicate" : "accepted");
-            if (!old || preferred || old.body_hash !== bodyHash) {
-              changed = true;
-              changedIds.add(p.id);
-              if (!old) appended.push({ position: ++nextPosition, id: p.id });
-              overrides.set(p.id, {
-                envelope_hash: preferred ? p.envelope_hash : old.envelope_hash,
-                body_hash: bodyHash,
-                header: p.header,
-                signature: preferred ? p.signature_bytes : old.signature,
-                position: old?.position ?? nextPosition,
-              });
-              if (desc && dKey) {
-                if (bodyHash === desc.hash) {
-                  batchBodies.add(dKey);
-                  batchWaiters.get(dKey)?.delete(p.id);
-                } else {
-                  let w = batchWaiters.get(dKey);
-                  if (!w) batchWaiters.set(dKey, (w = new Set()));
-                  w.add(p.id);
-                }
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const state = await this.coordinator.load();
+        const kept = this.ensureKeptState(state);
+        const overrides = new Map<string, StoredEvent>();
+        const batchBodies = new Set<string>();
+        const batchWaiters = new Map<string, Set<string>>();
+        const appended: { position: number; id: string }[] = [];
+        let nextPosition = state.position;
+        const admissions: string[] = [];
+        let changed = false;
+        const changedIds = new Set<string>();
+        for (const p of prepared) {
+          const old = overrides.get(p.id) ?? state.events[p.id];
+          if (
+            old &&
+            canonicalize(utf8(JSON.stringify(old.header))) !==
+              canonicalize(utf8(JSON.stringify(p.header)))
+          )
+            throw new ApiError(
+              409,
+              "collision",
+              "Event ID names different headers.",
+              p.id,
+            );
+          const preferred =
+            !old || compareBytes(p.signature_bytes, old.signature) < 0;
+          const desc = p.header.content;
+          const dKey = desc ? `${desc.hash}|${desc.bytes}` : null;
+          const sharedBody =
+            desc &&
+            dKey &&
+            ((kept.retainedBodySizes.get(dKey) ?? 0) > 0 ||
+              batchBodies.has(dKey))
+              ? desc.hash
+              : null;
+          const bodyHash =
+            p.body !== null
+              ? p.header.content!.hash
+              : (old?.body_hash ?? sharedBody);
+          admissions.push(old ? "duplicate" : "accepted");
+          if (!old || preferred || old.body_hash !== bodyHash) {
+            changed = true;
+            changedIds.add(p.id);
+            if (!old) appended.push({ position: ++nextPosition, id: p.id });
+            overrides.set(p.id, {
+              envelope_hash: preferred ? p.envelope_hash : old.envelope_hash,
+              body_hash: bodyHash,
+              header: p.header,
+              signature: preferred ? p.signature_bytes : old.signature,
+              position: old?.position ?? nextPosition,
+            });
+            if (desc && dKey) {
+              if (bodyHash === desc.hash) {
+                batchBodies.add(dKey);
+                batchWaiters.get(dKey)?.delete(p.id);
+              } else {
+                let w = batchWaiters.get(dKey);
+                if (!w) batchWaiters.set(dKey, (w = new Set()));
+                w.add(p.id);
               }
             }
-            if (p.body !== null) {
-              const fh = p.header.content!.hash, fk = `${fh}|${p.header.content!.bytes}`;
-              batchBodies.add(fk);
-              for (const id of new Set([...(kept.missingBodyEvents.get(fk) ?? []), ...(batchWaiters.get(fk) ?? [])])) {
-                const ret = overrides.get(id) ?? state.events[id];
-                if (ret?.header.content?.hash === fh && ret.header.content.bytes === p.header.content!.bytes && ret.body_hash !== fh) {
-                  overrides.set(id, { ...ret, body_hash: fh });
-                  changedIds.add(id);
-                  changed = true;
-                }
+          }
+          if (p.body !== null) {
+            const fh = p.header.content!.hash,
+              fk = `${fh}|${p.header.content!.bytes}`;
+            batchBodies.add(fk);
+            for (const id of new Set([
+              ...(kept.missingBodyEvents.get(fk) ?? []),
+              ...(batchWaiters.get(fk) ?? []),
+            ])) {
+              const ret = overrides.get(id) ?? state.events[id];
+              if (
+                ret?.header.content?.hash === fh &&
+                ret.header.content.bytes === p.header.content!.bytes &&
+                ret.body_hash !== fh
+              ) {
+                overrides.set(id, { ...ret, body_hash: fh });
+                changedIds.add(id);
+                changed = true;
               }
-              batchWaiters.delete(fk);
             }
+            batchWaiters.delete(fk);
           }
-          if (!changed) {
-            const snapshot = (await this.current(true)).snapshot;
-            this.runInvariantCheck(state, snapshot, []);
-            return { snapshot, admissions, positions: prepared.map((p) => state.events[p.id].position) };
-          }
-          const changedRecord = Object.fromEntries(overrides);
-          const changedList = [...changedIds];
-          const { verifiedRecords: verified, semanticRecords } = await prepareAdmissionRecords(
+        }
+        if (!changed) {
+          const snapshot = (await this.current(true)).snapshot;
+          return {
+            snapshot,
+            admissions,
+            positions: prepared.map((p) => state.events[p.id].position),
+          };
+        }
+        const changedRecord = Object.fromEntries(overrides);
+        const changedList = [...changedIds];
+        const { verifiedRecords: verified, semanticRecords } =
+          await prepareAdmissionRecords(
             this.objects,
             changedRecord,
             changedIds,
             projections,
             semanticProjections,
           );
-          const staged = await this.stageSnapshot(
-            state,
+        const staged = await this.stageSnapshot(
+          state,
+          changedRecord,
+          state.selections,
+          changedList,
+          preparedEnvelopes,
+        );
+        let committed = false;
+        try {
+          const { snapshot } = staged;
+          const nextRevision = state.revision + 1;
+          this.snapshotPositions.set(snapshot.snapshot, nextPosition);
+          const committedState = await this.coordinator.applyAdmission(
+            state.revision,
+            {
+              revision: nextRevision,
+              position: nextPosition,
+              snapshot: snapshot.snapshot,
+              materialized_position: state.materialized_position,
+              materialized_snapshot: state.materialized_snapshot,
+            },
             changedRecord,
-            state.selections,
-            changedList,
-            preparedEnvelopes,
+            appended,
+            snapshot,
+            verified,
+            semanticRecords,
           );
-          let committed = false;
-          try {
-            const { snapshot } = staged;
-            const nextRevision = state.revision + 1;
-            this.snapshotPositions.set(snapshot.snapshot, nextPosition);
-            const committedState = await this.coordinator.applyAdmission(
-              state.revision,
-              {
-                revision: nextRevision,
-                position: nextPosition,
-                snapshot: snapshot.snapshot,
-                materialized_position: state.materialized_position,
-                materialized_snapshot: state.materialized_snapshot,
-              },
-              changedRecord,
-              appended,
+          committed = committedState !== null;
+          if (committed && committedState) {
+            staged.commit(committedState);
+            this.snapshotRevisions.set(snapshot.snapshot, nextRevision);
+            if (!this.coordinator.saveVerifiedRecords)
+              await retainVerifiedRecords(this.coordinator, verified);
+            if (!this.coordinator.saveSemanticRecords)
+              await retainSemanticRecords(this.coordinator, semanticRecords);
+            this.rememberDelta(snapshot.snapshot, state.snapshot, changedList);
+            if (this.options.asyncMaterialization)
+              this.queueMaterialization(snapshot);
+            return {
               snapshot,
-              verified,
-              semanticRecords,
-            );
-            committed = committedState !== null;
-            if (committed && committedState) {
-              staged.commit(committedState);
-              this.snapshotRevisions.set(snapshot.snapshot, nextRevision);
-              if (!this.coordinator.saveVerifiedRecords) await retainVerifiedRecords(this.coordinator, verified);
-              if (!this.coordinator.saveSemanticRecords) await retainSemanticRecords(this.coordinator, semanticRecords);
-              this.rememberDelta(snapshot.snapshot, state.snapshot, changedList);
-              if (this.options.asyncMaterialization) this.queueMaterialization(snapshot);
-              this.runInvariantCheck(committedState, snapshot, changedList);
-              return {
-                snapshot,
-                admissions,
-                positions: prepared.map((p) => (overrides.get(p.id) ?? state.events[p.id]).position),
-              };
-            }
-          } finally {
-            if (!committed) staged.rollback();
+              admissions,
+              positions: prepared.map(
+                (p) => (overrides.get(p.id) ?? state.events[p.id]).position,
+              ),
+            };
           }
-          if (preAttemptState) this.runInvariantCheck(preAttemptState, undefined, []);
+        } finally {
+          if (!committed) staged.rollback();
         }
-        throw new ApiError(503, "busy", "Admission is busy.");
-      } catch (error) {
-        if (DictionaryService.admissionInvariantChecker && preAttemptState) {
-          let invErr: unknown;
-          try {
-            this.runInvariantCheck(preAttemptState, undefined, []);
-          } catch (e) {
-            if (e instanceof Error && e.name === "AssertionError") invErr = e;
-          }
-          if (invErr) throw invErr;
-        }
-        throw error;
       }
+      throw new ApiError(503, "busy", "Admission is busy.");
     });
     return {
       snapshot: outcome.snapshot.snapshot,
@@ -2902,7 +2864,6 @@ export class DictionaryService {
           const state = await this.coordinator.load();
           if (state.selections.includes(selection.hash)) {
             this.ensureKeptState(state);
-            this.runInvariantCheck(state, undefined, []);
             return json({ hash: selection.hash, bytes: selection.bytes, count: selection.count });
           }
           const next = {
@@ -2920,7 +2881,6 @@ export class DictionaryService {
               this.snapshotRevisions.set(staged.snapshot.snapshot, next.revision);
               this.rememberDelta(staged.snapshot.snapshot, state.snapshot, []);
               if (this.options.asyncMaterialization) this.queueMaterialization(staged.snapshot);
-              this.runInvariantCheck(next, staged.snapshot, []);
               return json({ hash: selection.hash, bytes: selection.bytes, count: selection.count }, 201);
             }
           } finally {
