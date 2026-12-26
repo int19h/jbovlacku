@@ -504,13 +504,15 @@ export class SqlRowsCoordinator {
       ) as StateMetadata;
       if (
         metadata.snapshot !== id ||
-        (this.versionsComplete(metadata.revision) &&
-          this.sql.exec(
-            "SELECT hash FROM snapshot_cache_revisions WHERE hash=?",
-            id,
-          ).length)
+        this.sql.exec(
+          "SELECT hash FROM snapshot_cache_revisions WHERE hash=?",
+          id,
+        ).length
       )
         return;
+      // Only a stored snapshot that holds its own events reaches this point. Version
+      // rows without a completeness record wait for the next publication, which
+      // reconciles them with the event rows.
       const snapshot = this.readSnapshot(id);
       if (snapshot)
         this.writeNormalizedSnapshot(snapshot, metadata.revision, undefined, false);

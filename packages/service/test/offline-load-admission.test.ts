@@ -939,3 +939,129 @@ test("Sequence 3: restart with matching checkpoint after offline reload queues b
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("Sequence 4: a checkpoint save does not record stale version rows as complete after an offline load that changed only retained records", async () => {
+  const base = await prepareBaseOfflineLoadedDir();
+  const dir = await makeTempDir("jvc-seq4-changed-only-");
+  try {
+    await cp(base.baseDir, dir, { recursive: true });
+    const first = await openServer(dir, false);
+    await first.service.flushMaterialization();
+    await sendFirstWrite(first.service, "event", base);
+    const staleValues = new Map<string, string>();
+    const changedIds = [
+      base.lateDef.envelope.id,
+      base.preferredVariant.envelope.id,
+    ];
+    const db = new DatabaseSync(join(dir, "coordinator.sqlite"));
+    try {
+      for (const id of changedIds)
+        staleValues.set(
+          id,
+          String(
+            db
+              .prepare(
+                "SELECT value FROM snapshot_event_versions WHERE event=? AND end_revision IS NULL",
+              )
+              .get(id)!.value,
+          ),
+        );
+    } finally {
+      db.close();
+    }
+    // These two writes change retained records and add none.
+    await sendFirstWrite(first.service, "late_body", base);
+    await sendFirstWrite(first.service, "second_signature", base);
+    await first.service.flushMaterialization();
+    const state = await first.coordinator.load();
+    const { events: _events, ...header } = buildReferenceSnapshot(state);
+    await first.service.prepareEvaluationShutdown();
+    first.coordinator.close();
+
+    // An earlier server recorded only the records of its own admissions. The header
+    // names the full inventory, every event has a row, and two rows are stale.
+    const stored = new DatabaseSync(join(dir, "coordinator.sqlite"));
+    try {
+      const { event_revision } = stored
+        .prepare(
+          "SELECT event_revision FROM snapshot_cache_revisions WHERE hash=?",
+        )
+        .get(state.snapshot!) as { event_revision: number };
+      for (const [id, value] of staleValues) {
+        stored
+          .prepare(
+            "DELETE FROM snapshot_event_versions WHERE event=? AND end_revision IS NULL",
+          )
+          .run(id);
+        stored
+          .prepare(
+            "UPDATE snapshot_event_versions SET end_revision=NULL WHERE event=? AND value=?",
+          )
+          .run(id, value);
+        assert.equal(
+          stored
+            .prepare(
+              "SELECT value FROM snapshot_event_versions WHERE event=? AND end_revision IS NULL",
+            )
+            .get(id)!.value,
+          value,
+        );
+      }
+      stored
+        .prepare("DELETE FROM cached_snapshot_chunks WHERE hash=?")
+        .run(state.snapshot!);
+      stored
+        .prepare("INSERT INTO cached_snapshot_chunks VALUES(?,0,?)")
+        .run(
+          state.snapshot!,
+          serializeSnapshotCacheValue({
+            cache_schema: 1,
+            event_revision,
+            value: header,
+          }),
+        );
+      stored.exec("DROP TABLE snapshot_version_state");
+    } finally {
+      stored.close();
+    }
+
+    // The evaluation finishes and saves a checkpoint before the first write.
+    let { service, coordinator } = await openServer(dir, true);
+    await service.flushMaterialization();
+    const next = await service.fetch(
+      new Request("http://localhost/api/v1/events", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(makeDefEvent(61, "d", "citka")),
+      }),
+    );
+    assert.equal(next.status, 201);
+    await service.flushMaterialization();
+    await assertStateEqualsFullBuild(
+      dir,
+      service,
+      coordinator,
+      base.preLoadSnapshotId,
+      base.preLoadPlain,
+      "seq4/after-write",
+    );
+    await service.prepareEvaluationShutdown();
+    coordinator.close();
+
+    ({ service, coordinator } = await openServer(dir, true));
+    await service.flushMaterialization();
+    await assertStateEqualsFullBuild(
+      dir,
+      service,
+      coordinator,
+      base.preLoadSnapshotId,
+      base.preLoadPlain,
+      "seq4/after-restart",
+    );
+    await service.prepareEvaluationShutdown();
+    coordinator.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(base.baseDir, { recursive: true, force: true });
+  }
+});
