@@ -1370,6 +1370,15 @@ export class DictionaryService {
       throw error;
     }
   }
+  private async buildSnapshot(state: State): Promise<Snapshot> {
+    const previous = this.keptAdmission;
+    try {
+      this.keptAdmission = undefined;
+      return (await this.stageSnapshot(state, state, [])).snapshot;
+    } finally {
+      this.keptAdmission = previous;
+    }
+  }
   private packageCache = new Map<string, Promise<MaterializedPackages>>();
   private inFlightPackages = new Set<string>();
   private failedPackageEvaluations = new Set<string>();
