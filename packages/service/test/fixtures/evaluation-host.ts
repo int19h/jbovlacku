@@ -137,7 +137,8 @@ if (workerData.inline) {
   (service as any).computeEvaluation = async (...args: any[]) => {
     const result = await compute(...args);
     Atomics.store(gate, 0, 1);
-    Atomics.wait(gate, 1, 0, 10000);
+    Atomics.wait(gate, 1, 0, 60000);
+    Atomics.store(gate, 2, 2);
     return result;
   };
 }

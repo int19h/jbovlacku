@@ -13,6 +13,23 @@ thread_local! {
     static VALIDATED_STRING_BYTES: Cell<usize> = const { Cell::new(0) };
     static PACKED_VALUE_NODES: Cell<usize> = const { Cell::new(0) };
     static SERIALIZED_VALUE_BYTES: Cell<usize> = const { Cell::new(0) };
+    #[cfg(test)]
+    static STORED_VALUE_COMPARISONS: Cell<usize> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
+fn record_stored_value_comparison() {
+    STORED_VALUE_COMPARISONS.with(|comparisons| comparisons.set(comparisons.get() + 1));
+}
+
+#[cfg(test)]
+pub(crate) fn stored_value_comparisons() -> usize {
+    STORED_VALUE_COMPARISONS.with(Cell::get)
+}
+
+#[cfg(test)]
+pub(crate) fn reset_stored_value_comparisons() {
+    STORED_VALUE_COMPARISONS.with(|comparisons| comparisons.set(0));
 }
 
 /// How many serde value nodes have been packed into arenas.
@@ -475,6 +492,8 @@ impl fmt::Display for CompactValue {
 impl PartialEq for CompactValue {
     fn eq(&self, other: &Self) -> bool {
         if Rc::ptr_eq(&self.arena, &other.arena) && self.root == other.root {
+            #[cfg(test)]
+            record_stored_value_comparison();
             return true;
         }
         self.view() == other.view()
@@ -826,8 +845,8 @@ impl fmt::Display for ValueView<'_> {
     }
 }
 
-impl PartialEq for ValueView<'_> {
-    fn eq(&self, other: &Self) -> bool {
+impl ValueView<'_> {
+    fn eq_nodes(&self, other: &Self) -> bool {
         match (self.node(), other.node()) {
             (ValueNode::Null, ValueNode::Null) => true,
             (ValueNode::Bool(a), ValueNode::Bool(b)) => a == b,
@@ -839,7 +858,7 @@ impl PartialEq for ValueView<'_> {
                 .as_array()
                 .unwrap()
                 .zip(other.as_array().unwrap())
-                .all(|(a, b)| a == b),
+                .all(|(a, b)| a.eq_nodes(&b)),
             (ValueNode::Object { len: a, .. }, ValueNode::Object { len: b, .. }) if a == b => {
                 let pairs = |value: &Self| {
                     let ValueNode::Object { start, len } = *value.node() else {
@@ -856,10 +875,18 @@ impl PartialEq for ValueView<'_> {
                 pairs(self)
                     .into_iter()
                     .zip(pairs(other))
-                    .all(|((ak, av), (bk, bv))| ak == bk && av == bv)
+                    .all(|((ak, av), (bk, bv))| ak == bk && av.eq_nodes(&bv))
             }
             _ => false,
         }
+    }
+}
+
+impl PartialEq for ValueView<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        #[cfg(test)]
+        record_stored_value_comparison();
+        self.eq_nodes(other)
     }
 }
 

@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { initializeCore, coreCheckpointVersion } from "../../packages/core/src/index.ts";
 import { DictionaryService } from "../../packages/service/src/service.ts";
-import { FileObjectStore, SqliteCoordinator, SqliteIndexStore } from "../../apps/server/src/storage.ts";
+import { FileObjectStore, FilePartStore, SqliteCoordinator } from "../../apps/server/src/storage.ts";
 import { NodeEvaluationRuntime } from "../../apps/server/src/evaluation.ts";
 import { FileCheckpointStore } from "../../apps/server/src/checkpoint.ts";
 import { readLoadedView, checkLoadedView, stateTraversalLimit } from "../../packages/importer/src/load-config.ts";
@@ -68,7 +68,6 @@ export async function startServer(directory: string, port: number, selectedView?
   let markerValid = false;
   let serverId: string | undefined;
   let coordinator: SqliteCoordinator | undefined;
-  let index: SqliteIndexStore | undefined;
   let evaluationRuntime: NodeEvaluationRuntime | undefined;
   try {
     if (options.marker !== false) {
@@ -111,13 +110,13 @@ export async function startServer(directory: string, port: number, selectedView?
     // Empty test folders keep the light synchronous wiring.
     const rich = loadedView !== undefined;
     evaluationRuntime = rich ? new NodeEvaluationRuntime(coreBytes) : undefined;
-    index = rich ? new SqliteIndexStore(join(directory, "indexes.sqlite"), true) : undefined;
     const traversal = rich ? stateTraversalLimit(loadedView?.state_traversal_limit) : undefined;
     const service = new DictionaryService(objects, coordinator, {
       serverId: "synthetic-test", policyUrl: "https://example.invalid/policy",
+      parts: new FilePartStore(join(directory, "package-parts")),
       selectedView: selectedView ?? options.selectedView ?? loadedView?.view,
       ...(rich ? {
-        index, evaluationRuntime, asyncMaterialization: true,
+        evaluationRuntime, asyncMaterialization: true,
         checkpoints: new FileCheckpointStore(join(directory, "evaluation-cache"), coordinator),
         coreVersion: `${createHash("sha256").update(coreBytes).digest("hex")}:${coreCheckpointVersion()}:service-checkpoint-v1`,
         stateLimits: traversal === undefined ? undefined : { traversal, claim_depth: 1024 },
@@ -209,7 +208,6 @@ export async function startServer(directory: string, port: number, selectedView?
       }
       await step(() => evaluationRuntime?.close());
       await step(() => coordinator?.close());
-      await step(() => index?.close());
       await step(() => release());
       if (firstError) throw firstError;
     };
@@ -217,7 +215,6 @@ export async function startServer(directory: string, port: number, selectedView?
   } catch (error) {
     try { await evaluationRuntime?.close(); } catch {}
     try { coordinator?.close(); } catch {}
-    try { index?.close(); } catch {}
     await release().catch(() => {});
     throw error;
   }

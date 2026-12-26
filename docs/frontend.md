@@ -2098,6 +2098,7 @@ Float results cannot enter the exact algorithm field below.
 AssistanceProfile contains exactly id, label, provider, model, operations, and disclosure.
 
 Its ID is an opaque configuration name. Operations lists the supported assist operations from section 16. Other values are display strings.
+In `Capabilities`, `features.semantic_search` and `embedding_profiles` state that meaning search is configured on this server with an active published generation for the server view and a compatible query provider. `GET /embedding-profiles` reports exact indexing coverage and `query_available`.
 Public capability metadata never contains provider credentials or private endpoint URLs.
 The following objects define required response fields. Optional values use null rather than omitted fields, except the fields marked with `?`, which appear only when the request asks for them or when the server supports them.
 
@@ -2397,6 +2398,8 @@ Requests omit `version` or select `version=3`. Other versions are unavailable fo
 Each part contains `hash`, `bytes`, and `count`. Its hash identifies a canonical JSON array of candidate rows.
 Each part holds at most 2,000 rows and 4 MiB uncompressed. Split larger data into additional parts.
 The manifest hash covers its canonical bytes. Compression remains outside the hashes.
+`GET /packages/LANGUAGE` sends `Cache-Control: no-store` because a manifest states which parts are available now, so the browser must not reuse a stored manifest.
+A part stays available for at least 60 minutes after the server last sent a manifest that names it. After that, the part request can return 404. The client then starts again from the manifest.
 These derived parts use their dedicated endpoint, rather than the 256 KiB event-body limit.
 There is no per-language total for parts, rows, or bytes: a valid package of any size downloads, and only the per-artifact bounds above reject a download.
 An optional client download quota can cap one download. It is off by default.
@@ -2632,7 +2635,7 @@ When no assistance capability is available, the app looks the same. The checkbox
 
 The server offers assistance when capabilities expose a generation operation or a query-available embedding profile.
 A generation operation requires `features.assistance` and an `assistance_profiles` entry that lists the operation.
-Meaning search requires `features.semantic_search` and a `query_available` embedding profile. A partial setup keeps the checkbox and exposes only available actions.
+`features.semantic_search` states that meaning search is set up on this server. Offering meaning search requires `features.semantic_search` together with a `query_available` embedding profile from `GET /embedding-profiles`. A partial setup keeps the checkbox and exposes only available actions.
 If neither capability is available, the checkbox gives way to “Not available on this server.”
 
 While assistance is off or meaning search is unavailable, the search page keeps its Lojban and definition groups.
