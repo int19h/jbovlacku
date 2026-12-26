@@ -138,7 +138,7 @@ test("provider configuration uses separate published prices and server spending 
   const defaults = config() as any;
   assert.equal(defaults.inputPrice, 0.1);
   assert.equal(defaults.outputPrice, 0.2);
-  assert.equal(defaults.hourlyBudgetUsd, 5);
+  assert.equal(defaults.hourlyBudgetUsd, 7);
   assert.equal(defaults.dailyBudgetUsd, 10);
   assert.equal(defaults.monthlyBudgetUsd, 100);
   assert.equal(defaults.maxCostUsd, undefined);

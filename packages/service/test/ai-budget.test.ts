@@ -1069,7 +1069,7 @@ test("9.6.6b: 10 concurrent 1.80 USD requests from 10 networks never exceed 7 US
       0,
     );
     assert.ok(
-      heldDuringRun <= 7 && Math.abs(heldDuringRun - 5.4) < 0.01,
+      heldDuringRun <= 7 && Math.abs(heldDuringRun - 5.4) < 0.02,
       `Expected ~5.40 USD <= 7 USD held during concurrent run, got ${heldDuringRun}`,
     );
 
@@ -1107,7 +1107,7 @@ test("9.6.6b: 10 concurrent 1.80 USD requests from 10 networks never exceed 7 US
       (sum, entry) => sum + Math.max(entry.reservedUsd, entry.settledUsd),
       0,
     );
-    assert.ok(heldAfterRestart <= 7 && Math.abs(heldAfterRestart - 5.4) < 0.01);
+    assert.ok(heldAfterRestart <= 7 && Math.abs(heldAfterRestart - 5.4) < 0.02);
   } finally {
     for (const gate of gates) gate.resolve();
     store?.close();

@@ -274,7 +274,7 @@ test("generated frames reserve full response descriptions in later task requests
 
 test("network spending configuration uses fixed defaults and validates overrides", () => {
   const defaults = config() as any;
-  assert.equal(defaults.hourlyBudgetUsd, 5);
+  assert.equal(defaults.hourlyBudgetUsd, 7);
   assert.equal(defaults.dailyBudgetUsd, 10);
   assert.equal(defaults.monthlyBudgetUsd, 100);
   assert.equal(defaults.networkHourlyBudgetUsd, 1);
