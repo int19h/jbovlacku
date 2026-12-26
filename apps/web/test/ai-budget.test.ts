@@ -369,13 +369,21 @@ test("9.6.5: meaning search at a reached budget limit shows word results and the
       });
     });
     for (const [code, seconds, text] of [
-      ["embedding_busy", "90", /Meaning search is busy\. Try again soon\./],
+      [
+        "embedding_busy",
+        "90",
+        /Meaning search is busy\. Try again by .+ or sooner\./,
+      ],
       [
         "billing_network_busy",
         "90",
-        /Meaning search is busy\. Try again soon\./,
+        /Meaning search is busy\. Try again by .+ or sooner\./,
       ],
-      ["billing_pending", "90", /Meaning search is busy\. Try again soon\./],
+      [
+        "billing_pending",
+        "90",
+        /Meaning search is busy\. Try again by .+ or sooner\./,
+      ],
       ["billing_limit", "3000", /Meaning search is not available until /],
       ["embedding_rate_limited", "5", /Meaning search is not available until /],
     ] as const) {

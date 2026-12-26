@@ -2940,7 +2940,7 @@ An oversized spending request returns `billing_request_too_large` without a retr
 Temporary spending limits return HTTP 429 with `Retry-After` in whole seconds.
 Settled hourly and daily server limits use `billing_limit`, the used amount of one network uses `billing_network_limit`, the 30-day server limit uses `billing_monthly_limit`, active reservations use `billing_pending`, and two running requests from one network use `billing_network_busy`.
 The browser chooses its text by the code, never by the server wording. It formats `Retry-After` as a local time or date and keeps the manual editor usable.
-Meaning search keeps its retry button at each refusal. For `embedding_busy`, `billing_network_busy`, and `billing_pending` it says that the search is busy, because their time is the latest possible one.
+Meaning search keeps its retry button at each refusal. For `embedding_busy`, `billing_network_busy`, and `billing_pending` it says that the search is busy and to try again by that time or sooner.
 
 Successful DELETE returns HTTP 200 with the current job response. A queued job becomes canceled. A running job becomes cancel_requested until execution stops.
 Completed, failed, and canceled jobs retain their state. Cancellation cannot retract an already transmitted provider request or its charges.

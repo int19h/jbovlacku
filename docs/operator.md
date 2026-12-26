@@ -72,8 +72,8 @@ The table below lists every file and subdirectory in `JVC_DATA_DIR` and what los
 
 ## What AI help can cost
 
-When `JVC_AI_ENABLED=enabled` is set, the server enforces five spending limits and one concurrency limit across all paid provider calls.
-Paid calls include editor AI assistance, query embeddings for meaning search, background index embeddings, and operator index runs.
+When `JVC_AI_ENABLED=enabled` is set, the server enforces five spending limits and one concurrency limit across all its paid provider calls.
+Paid calls of the server include editor AI assistance, query embeddings for meaning search, and background index embeddings.
 
 | Scope | Window | Default | Configuration variable |
 | --- | --- | --- | --- |
@@ -84,15 +84,19 @@ Paid calls include editor AI assistance, query embeddings for meaning search, ba
 | One client network | Any hour | 1 USD | `JVC_AI_NETWORK_HOURLY_BUDGET_USD` |
 | One client network | Running at the same time | 2 requests | Constant in the service |
 
+An index run that you start with `semantic-cli.ts` while the server is stopped counts in the same ledger and stops at the 30-day limit.
+The limits for an hour and for 24 hours do not apply to that run. Set its own ceiling with `--max-cost-usd`.
+
 Network limits count what a network already spent, including the settled answers of its running requests, while the server limits also count the full reservation of each running request.
 The hourly server limit is 7 USD so that two large tasks of one author (2.52 USD each) and help with places for another author (1.80 USD) can run at the same time.
-Two requests at the byte limits do not fit together, so the second one waits until the first ends, for at most two minutes.
+When a network already runs an AI task, its second task starts only if the hourly server limit then still has room for ordinary help with places for another network (about 1.81 USD at the default prices).
+Otherwise the second task waits for the first. One very large request can still make others wait when much of the hour is already used.
 When a limit is reached, only AI assistance and meaning search stop.
 The page tells the reader or author when AI features will return.
 Word search, dictionary reading, and record writes continue without change, and the editor works by hand.
 
 The server runs up to four AI tasks at the same time (`JVC_AI_CONCURRENCY`), and as many embedding requests beside them.
-Keep the default of four on a public server. With one or two places, one author with two running tasks makes all others wait for up to two minutes.
+Keep the default of four on a public server. With one or two places, one author with two running tasks makes all others wait.
 
 Set a separate spending limit for the API key in the provider console, under its API key or billing limit page.
 The server calculates costs from its configured prices, and the provider limit still stops spending if those prices do not match.
@@ -106,6 +110,7 @@ When the largest byte-limit reservation exceeds the smallest server limit, start
 
 Each call tells the provider to refuse a price above the configured one.
 If the configured prices are too low, the provider refuses every AI request, so check them first when all requests fail.
+An empty model price, provider name, route, or model name stops startup while AI assistance is enabled.
 
 A running request holds its full worst case. When it ends, only the answers that the server sent still count.
 An answer counts its reported cost, or its own worst case if the provider reports no cost, for example after a cancel or a provider error.
@@ -114,7 +119,9 @@ The server logs one `ai_budget` event with `"state":"reached"` when a server lim
 
 The server saves all charges in `assistance-spending.sqlite` inside `JVC_DATA_DIR`.
 The ledger keeps entries from the last 24 hours and one daily sum for each closed UTC day in the 30-day window.
-The 30-day count survives a restart or crash, so include `assistance-spending.sqlite` when you back up the data directory.
+The 30-day count survives a restart or crash.
+Before you copy `assistance-spending.sqlite` by hand, stop the server. While it runs, the last charges can be only in the separate file `assistance-spending.sqlite-wal`, and a copy without them counts too little.
+Keep the copy private. After you restore an older copy, compare it with the provider's bill before you enable AI assistance again.
 
 ## Source code and policy links
 

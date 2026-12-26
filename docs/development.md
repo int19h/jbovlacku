@@ -786,6 +786,7 @@ That page lists 0.10 USD for input and 0.20 USD for output on the Meta route.
 If the model or route changes, update both prices before enabling assistance.
 Each call tells the provider to refuse a price above these configured prices, because the spending count is right only up to them.
 If the real price is higher than the configured price, the provider refuses every request until you update the price.
+An empty model price, provider name, route, or model name stops startup while AI assistance is enabled. An explicit price of zero is accepted.
 `JVC_AI_MAX_PRICE` lowers that ceiling further when it is below a configured price. It does not set the reservation prices.
 An optional `JVC_AI_MAX_COST_USD` sets an additional admission ceiling for one complete job. It has no default.
 
@@ -883,6 +884,7 @@ The server defaults are 7 USD over the past hour, 10 USD over the past 24 hours,
 Network allowances use fixed defaults of 1 USD per hour and 2 USD per 24 hours.
 Network limits count what a network already spent, including the settled answers of its running requests, while the server limits also count the full reservation of each running request.
 At most two requests from one network can run at the same time. A third concurrent request returns HTTP 429 with `billing_network_busy`.
+A second AI task of one network gets the same answer when the server's hour would not keep room for ordinary help with places of another network.
 IPv6 requests count against both their /64 and /48 allowances. One IPv4 address has one allowance.
 The durable ledger stores keyed SHA-256 hashes of these units. It stores no client address or prefix.
 A private random key remains stable across restarts. Legacy records with no network identity count against every network until their windows end.
@@ -918,7 +920,7 @@ Each reported turn cost replaces that turn's estimate when the job settles.
 If a sent answer reports no cost, it counts its worst case: twice the price of its sent bytes and its full output allowance.
 The log leaves unknown provider usage unknown. A canceled answer, a timeout, a provider error, and a transport failure count the same worst case.
 While a job runs, admission counts the larger of its complete reservation and accumulated charges.
-When a job ends for any reason, its reservation ends. An answer that the server never asked for counts nothing.
+Every sent answer has one settlement. When a job ends for any reason, its reservation ends. An answer that the server never asked for counts nothing.
 A job that was open when the process stopped counts its complete reservation.
 The last paid answer sets the spending window for all charges in that job.
 Every turn sends `usage: { include: true }`, including correction turns.

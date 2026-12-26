@@ -428,9 +428,9 @@ export async function meaningSearchGroup(
           error.retryAt !== null
         ) {
           const time = retryTime(error.retryAt);
-          // These codes name the latest possible time. A place is often free much earlier.
+          // A place is often free much earlier than the time of these codes.
           const line = busyCodes.has(error.code ?? "")
-            ? `Meaning search is busy. Try again soon. It is available again by ${time} at the latest.`
+            ? `Meaning search is busy. Try again by ${time} or sooner.`
             : `Meaning search is not available until ${time}.`;
           setStatus("", line);
           recovery.append(p(line, "notice"));
