@@ -2476,12 +2476,32 @@ test("admission extends session through the advertised job lifetime", async (t) 
   assert.equal(((await result.json()) as any).state, "completed");
 });
 
-test("a lifetime-bound timeout leaves a failed log before expiry", async () => {
+test("a lifetime-bound timeout leaves a failed log before expiry", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () =>
+        controller.abort(
+          new DOMException(
+            "The operation was aborted due to timeout",
+            "TimeoutError",
+          ),
+        ),
+      ms,
+    );
+    timer.unref?.();
+    return controller.signal;
+  });
+  let started = false;
   const instance = service({
     ttlMs: 2200,
     provider: makeConfig({
       timeoutMs: 10000,
-      fetch: (() => new Promise(() => {})) as typeof fetch,
+      fetch: ((_url, init) => {
+        started = true;
+        return rejectOnAbort(init?.signal);
+      }) as typeof fetch,
     }),
   });
   const headers = await session(instance);
@@ -2489,7 +2509,12 @@ test("a lifetime-bound timeout leaves a failed log before expiry", async () => {
     privateRequest("/assist", headers, draft()),
   );
   const accepted = (await response.json()) as any;
-  await new Promise((resolve) => setTimeout(resolve, 1750));
+  for (let i = 0; i < 100 && !started; i++)
+    await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(started, true);
+  t.mock.timers.tick(1750);
+  for (let i = 0; i < 10; i++)
+    await new Promise((resolve) => setImmediate(resolve));
   const failure = await instance.fetch(
     privateRequest(`/jobs/${accepted.job}`, headers),
   );
@@ -2499,6 +2524,11 @@ test("a lifetime-bound timeout leaves a failed log before expiry", async () => {
   assert.equal(value.error.code, "provider_timeout");
   assert.ok(value.error.log);
   assert.ok(value.error.log.duration_ms < 2200);
+  t.mock.timers.tick(500);
+  const expired = await instance.fetch(
+    privateRequest(`/jobs/${accepted.job}`, headers),
+  );
+  assert.equal(expired.status, 410);
 });
 
 test("mappings keep studied spelling names and preserve the unique selected definition on repeats", async () => {
