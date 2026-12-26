@@ -366,6 +366,45 @@ pub fn word_id_spellings(spellings: &str) -> std::result::Result<String, JsValue
     word_id_spellings_joined(spellings).map_err(fail)
 }
 
+// Writers use these exports to prepare and check text before they sign it. The binding
+// replaces lone surrogates, so a caller refuses such a string before the call.
+#[wasm_bindgen]
+pub fn author_spelling(text: &str) -> std::result::Result<String, JsValue> {
+    jvc_core::author_spelling(text).map_err(fail)
+}
+#[wasm_bindgen]
+pub fn compose_spelling(text: &str) -> std::result::Result<String, JsValue> {
+    jvc_core::compose_spelling(text).map_err(fail)
+}
+#[wasm_bindgen]
+pub fn author_text(text: &str) -> String {
+    jvc_core::author_text(text)
+}
+#[wasm_bindgen]
+pub fn plain_spelling(spelling: &str) -> String {
+    jvc_core::strip_acute_accents(spelling)
+}
+#[wasm_bindgen]
+pub fn rafsi_pair_identifier(word: &str, rafsi: &str) -> std::result::Result<String, JsValue> {
+    jvc_core::rafsi_pair_id(word, rafsi).map_err(fail)
+}
+#[wasm_bindgen]
+pub fn valid_claim_rafsi(rafsi: &str) -> bool {
+    jvc_core::validate_claim_rafsi(rafsi).is_ok()
+}
+#[wasm_bindgen]
+pub fn is_https_address(text: &str) -> bool {
+    jvc_core::is_https_address(text)
+}
+#[wasm_bindgen]
+pub fn is_https_origin(text: &str) -> bool {
+    jvc_core::is_https_origin(text)
+}
+#[wasm_bindgen]
+pub fn is_language_tag(text: &str) -> bool {
+    jvc_core::is_language_tag(text)
+}
+
 #[wasm_bindgen]
 pub fn prepare_signing(bytes: &[u8]) -> std::result::Result<Vec<u8>, JsValue> {
     let value = parse_json(bytes).map_err(fail)?;
@@ -1106,7 +1145,7 @@ fn required_semantic<'de, D: serde::Deserializer<'de>>(
 // Versioned golden files in tests/fixtures are immutable. A projection change needs a new version.
 // Versions 3 and 4 were used by intermediate commits of PR #35 and never released.
 // Do not reuse them.
-pub const HOST_RECORD_VERSION: u32 = 9;
+pub const HOST_RECORD_VERSION: u32 = 10;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HostRecord {
@@ -1184,7 +1223,7 @@ fn decode_host_record(bytes: &[u8]) -> Result<HostRecord> {
     Ok(record)
 }
 
-pub const SEMANTIC_PROJECTION_VERSION: u32 = 5;
+pub const SEMANTIC_PROJECTION_VERSION: u32 = 6;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HostSemanticRecord {

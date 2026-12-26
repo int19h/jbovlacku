@@ -39,9 +39,13 @@ Numbers are integers within the JavaScript safe integer range. Exact decimal qua
 Transport accepts mathematically integral decimal and exponent forms, such as `1.0` and `1e0`. Canonicalization writes these values as integer tokens.
 Receivers must reject genuine fractions before binary64 rounding can turn them into integers. Stored JSON remains strictly canonical.
 
-Unknown fields are errors for version 1, except explicitly open legacy source objects and derived-profile parameters.
-Missing required fields and additional union variants are errors. Each optional field has the absence rule stated for its object.
-Section 7 defines omitted fields within definition bodies. It does not change the required fields of headers, actions, or other body types.
+Reject an unknown envelope or header field, record version, key type or signature algorithm. An invalid envelope cannot be a predecessor. Each object requires all fields except those it declares optional.
+A valid header with an unknown action, extra action field or unknown action variant keeps its causal position. Its action is inert.
+An unknown body field or variant invalidates that body. A valid register header keeps its effect under section 4.
+An unknown view calculation leaves scores unavailable. Never fall back to a parent. An unknown conversion rule gives no judgment target.
+Only declared open maps accept arbitrary keys. These include source originals, attribution date labels and derived-profile parameters. Their value and size rules still apply. A reader never discards a field to make a record valid.
+Every new optional field must define absence. A new reader must preserve the meaning of every earlier omission.
+Invalid v1 bytes stay invalid in v1. Giving them effect, rejecting valid bytes or changing their meaning requires a new format version. Missing evidence, local refusal and unfinished work do not make bytes invalid.
 
 Identifiers have these forms:
 
@@ -56,6 +60,29 @@ Identifiers have these forms:
 | View | The event ID of a `view.publish` event. |
 
 The `\n` notation above means one LF byte. Hash inputs contain no trailing LF unless specified.
+
+Version 1 uses Unicode 16.0.0 for normalization, combining classes, controls (Cc) and white space (White_Space).
+Before normalization, reject any unassigned scalar (Cn) in a Lojban word object’s `spelling` or in a rafsi assignment’s `rafsi`.
+Private-use scalars keep their Unicode 16 properties. Preserve other text as supplied unless a field requires normalization.
+Writers use these tables when preparing text for signing or deriving an ID. A writer may compose a spelling to NFC before signing. A reader checks the signed spelling without changing it. Use the same tables for the plain spelling, references, conversions, accent placement and word boundaries in the `zei` rule.
+Where an array requires sorted strings, compare their unsigned UTF-8 bytes in lexicographic order. Compare sort tuples field by field. Preserve numeric ordering, prescribed canonical-byte ordering and the order of all other arrays. RFC 8785 governs object keys.
+
+Signed HTTPS addresses use this ASCII subset of [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986#appendix-A). Match the whole string. Quoted literals are case sensitive. `*` means zero or more, `?` means optional and `|` separates choices.
+
+```text
+address = "https://" host (":" port)? ("/" unit*)* ("?" tail)? ("#" tail)?
+tail    = (unit | "/" | "?")*
+unit    = letter | digit | one of "-._~!$&'()*+,;=:@" | "%" hex hex
+host    = label ("." label)* | IPv4 | "[" IPv6 "]"
+```
+
+Letters are A–Z and a–z, digits are 0–9, and hex adds A–F and a–f to digits. A label is nonempty and starts and ends with a letter or digit. Only letters, digits and hyphens may occur within it.
+An all-digit final label requires IPv4. Reject a final label consisting of `0x` or `0X` followed by zero or more hex digits.
+IPv4 has four decimal octets (0–255) separated by dots. A port is decimal 1–65535. Neither permits leading zeros on a multi-digit number.
+IPv6 has eight groups of one to four hex digits separated by colons. A single `::` may replace one or more consecutive zero groups, including at either end.
+A canonical origin ends after the host or port. Use lowercase, omit port 443 and write each IPv6 group with the fewest digits. Replace the longest run of two or more zero groups with `::`. Break ties to the left.
+Never rewrite a signed string. No credentials are allowed. Apply the same rule to a legacy or import-set source beginning with `https:` in any ASCII case.
+
 A word object contains exactly `language: "jbo"` and `spelling`.
 A rafsi pair object contains exactly `word`, as its word ID, and `rafsi`, as its NFC spelling.
 Stored spellings use NFC. Preserve case, apostrophes, periods, and internal spaces.
@@ -65,10 +92,6 @@ For a word ID, normalize the spelling to NFD, remove U+0301 COMBINING ACUTE ACCE
 Hash a canonical word-object copy with that plain spelling. This removes both precomposed acute forms and combining acute marks.
 Keep every other diacritic. An acute mark must directly follow a Lojban vowel or consonant, with no intervening punctuation or mark.
 These rules keep earlier unaccented word IDs unchanged. Case and the other spelling distinctions above still affect identity.
-Former accented word IDs and the signed records that use them are not preserved.
-A signed action that names a former accented ID fails the current body and action match.
-Accented nonname headwords outside the `zei` exception and misplaced acute marks now fail validation, including in formerly admitted records.
-This is an accepted prelaunch break within format version 1. No live signed records require preservation. No migration is required.
 
 Each definition keeps its accented display spelling in its existing `word.spelling` field.
 Different definitions of one word can supply different display stress. A reader shows the spelling from the definition that it displays.
@@ -149,6 +172,13 @@ Limits are part of this version:
 | Definition parents | 16 |
 | Rich text nodes | 8,192 per body |
 | Place declarations | 256 per definition |
+
+Count each occurrence in a field typed as an event ID in the action and its body, even repeated IDs.
+The limit of 256 includes a virtual base and an account claim’s prior period. Only header `previous` has a separate budget. Do not count opaque source values, date labels or arbitrary strings.
+Each paragraph list and each paragraph can contain at most 8,192 entries. All rich text in a body shares the limit of 8,192 inline nodes.
+Each gloss list, example list and list of place defaults permits at most 8,192 entries.
+A view permits 10,000 exclusions, 64 witness keys and 8,192 import entries.
+View parents, each exclusion’s evidence and observation markers each permit at most 256 IDs within the shared budget. The byte limits also apply.
 
 These limits protect parsers. A server can impose stricter admission limits, but it must identify them as local policy.
 Large legacy rows require retained source files and an explicit incomplete-import notice. An importer never truncates them silently.
@@ -443,8 +473,6 @@ Other lexical kinds reject accented headwords. Classification remains an author 
 
 ### Absent fields and compatibility
 
-The prelaunch acute-accent break in section 3 is an explicit exception to the compatibility policy below.
-
 A field default is the meaning of an absent field. It does not add content to a signed record.
 Readers accept both an omitted optional field and its explicit default value.
 New writers omit optional fields whose interpreted values equal their defaults, unless another requirement needs explicit evidence.
@@ -463,12 +491,7 @@ The rules never invent place declarations, source evidence, license consent, or 
 An absent frame remains unspecified. A present fixed frame with count zero still means zero places.
 Each revision supplies a complete definition. An omitted field never inherits its parent's value.
 
-Every future optional field must define its absence meaning when introduced.
-That meaning must preserve the interpretation of records that predate the field.
-A later specification cannot silently change an existing default or make an old optional field mandatory.
-A change that cannot preserve those meanings needs an explicit format version with rules for earlier records.
-This policy lets newer readers handle older records. Unknown fields and unknown union variants still follow section 3.
-The absence policy does not make older readers understand new fields or permit them to discard unknown signed content.
+Section 3 governs later changes to fields, defaults and validity.
 
 The following defaults apply only within definition content. They do not apply inside `legacy` or other imported source evidence.
 All fields absent from these tables remain required when their containing object exists.
@@ -1792,7 +1815,7 @@ All semantic coverage uses the [coverage object](#semantic-coverage) below, incl
 One admission procedure governs both signed and virtual targets before indexing or returning a semantic hit.
 
 The semantic extraction version identifies the core projection used to build the embedded input.
-It is a positive integer, currently `5`, exposed by `SEMANTIC_PROJECTION_VERSION` in the shared core.
+It is a positive integer, currently `6`, exposed by `SEMANTIC_PROJECTION_VERSION` in the shared core.
 It applies to native, imported, and virtual targets. It is separate from the Lensisku import string in `legacy.extraction`.
 For a virtual, it versions the semantic input projection of computed content. The conversion rule remains `place-conversion-v1`.
 
@@ -1891,6 +1914,7 @@ Every source number becomes `{"$source_number":"<original numeric token>"}` duri
 An original source object containing the reserved key `$source_number` becomes `{"$source_object":[[key,value],...]}` instead.
 The same escape applies to `$source_object`. Escaped object pairs preserve original key order and recursively encoded values.
 This tagged representation preserves fractional and large numbers without violating the protocol's integer restriction.
+An escaped source object must contain distinct decoded keys at every level. Reject a duplicate even if the two values agree.
 
 It is an import encoding, not an assertion that the source supplied those tagged objects.
 Attribution contains exactly author, editor, author_account, and dates. Author and editor are nullable strings. Dates maps source labels to original date strings.

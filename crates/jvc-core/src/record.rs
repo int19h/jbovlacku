@@ -1,4 +1,7 @@
-use crate::{Error, Result, canonical_value, parse_json, parse_stored_json, schema, signature};
+use crate::{
+    Error, Result, canonical_value, is_assigned, is_control, is_white_space, parse_json,
+    parse_stored_json, require_assigned, schema, signature, trim_white_space,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -243,7 +246,7 @@ fn is_nfc_starter(c: char) -> bool {
 /// already NFC, satisfies the acute rule, and strips to a valid NFC identity
 /// spelling without growing in UTF-8 byte length.
 pub fn qualifies_safe_bmp_spelling_char(c: char) -> bool {
-    if !is_nfc_starter(c) || c.is_control() || c.is_whitespace() {
+    if !is_nfc_starter(c) || !is_assigned(c) || is_control(c) || is_white_space(c) {
         return false;
     }
     let mut buf = [0u8; 4];
@@ -264,8 +267,8 @@ pub fn qualifies_safe_bmp_spelling_char(c: char) -> bool {
     };
     stripped.next().is_none()
         && is_nfc_starter(t)
-        && !t.is_control()
-        && !t.is_whitespace()
+        && !is_control(t)
+        && !is_white_space(t)
         && t.len_utf8() <= c.len_utf8()
 }
 /// Inclusive BMP code-point ranges that qualify for the fast spelling test,
@@ -336,16 +339,29 @@ pub fn rafsi_pair_id(word: &str, rafsi: &str) -> Result<String> {
         &canonical_value(&serde_json::json!({"word":word,"rafsi":rafsi}))?,
     ))
 }
+/// The strict check of a signed word or rafsi spelling. It never changes the text.
 pub fn validate_spelling(s: &str, max: usize) -> Result<()> {
+    require_assigned(s)?;
     if s.is_empty()
         || s.len() > max
-        || s.trim() != s
-        || s.chars().any(char::is_control)
+        || trim_white_space(s) != s
+        || s.chars().any(is_control)
         || !is_nfc(s)
     {
         return Err(Error::new(
             "spelling",
             "spelling must be nonempty NFC text without controls or edge whitespace",
+        ));
+    }
+    Ok(())
+}
+/// Check the rafsi of a claim. A pair identifier alone also permits an accent.
+pub fn validate_claim_rafsi(rafsi: &str) -> Result<()> {
+    validate_spelling(rafsi, 64)?;
+    if strip_acute_accents(rafsi) != rafsi {
+        return Err(Error::new(
+            "schema",
+            "Rafsi claims require plain body.word.spelling and body.rafsi without acute accents.",
         ));
     }
     Ok(())
