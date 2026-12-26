@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { corePath } from "./helpers.ts";
-import type { LocalStore as BrowserStore } from "../src/data/store.ts";
+import type { LocalStore } from "../src/data/store.ts";
+type BrowserStore = LocalStore & Record<string, any>;
 
 test("the browser worker loads stored rows and rebuilds stale or damaged projections", async ({
   page,

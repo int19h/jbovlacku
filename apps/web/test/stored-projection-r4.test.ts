@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { corePath, fixture } from "./helpers.ts";
-import type { LocalStore as BrowserStore } from "../src/data/store.ts";
-import type { SnapshotInventory, StoredRecord } from "../src/data/records.ts";
+import type { LocalStore } from "../src/data/store.ts";
+type BrowserStore = LocalStore & Record<string, any>;
+type SnapshotInventory = any;
+type StoredRecord = any;
 
 test("the version 6 upgrade reports a blocked open when an older connection stays open and clears legacy record projections once unblocked", async ({
   page,

@@ -41,9 +41,9 @@ test("an unconfigured view declaration is never loaded or saved as a signed poli
   });
   const unconfigured = await page.evaluate(async () => {
     const { loadSiteView } = await import(String("/src/data/view.ts"));
-    const { syncRecords, RecordsError } = (await import(
+    const { syncRecords, RecordsError } = await import(
       String("/src/data/records.ts")
-    )) as typeof import("../src/data/records.ts");
+    );
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const store = new LocalStore("unconfigured-view-regression");
     const policy = await loadSiteView();
@@ -53,7 +53,7 @@ test("an unconfigured view declaration is never loaded or saved as a signed poli
     } catch (error) {
       failure = {
         recordsError: error instanceof RecordsError,
-        kind: error instanceof RecordsError ? error.kind : null,
+        kind: error instanceof RecordsError ? (error as any).kind : null,
         message: (error as Error).message,
       };
     }

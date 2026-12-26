@@ -24,9 +24,9 @@ test("a selected-view lookup for another snapshot stops the record sync", async 
     await route.fulfill({ response, json: { ...word, snapshot: other } });
   });
   const result = await page.evaluate(async () => {
-    const { syncRecords, RecordsError } = (await import(
+    const { syncRecords, RecordsError } = await import(
       String("/src/data/records.ts")
-    )) as typeof import("../src/data/records.ts");
+    );
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const store = new LocalStore("selected-view-snapshot-pin");
     try {

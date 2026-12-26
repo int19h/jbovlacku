@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { corePath, fixture } from "./helpers.ts";
-import type { LocalStore as BrowserStore } from "../src/data/store.ts";
+import type { LocalStore } from "../src/data/store.ts";
+type BrowserStore = LocalStore & Record<string, any>;
 
 const nextSnapshot = (letter: string) => "sha256:" + letter.repeat(64);
 

@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { corePath } from "./helpers.ts";
-import type { LocalStore as BrowserStore } from "../src/data/store.ts";
-import type { SnapshotInventory } from "../src/data/records.ts";
+import type { LocalStore } from "../src/data/store.ts";
+type BrowserStore = LocalStore & Record<string, any>;
+type SnapshotInventory = any;
 
 test("a damaged added row recovers before the calculation changes", async ({
   page,
