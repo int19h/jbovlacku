@@ -262,8 +262,8 @@ async function initializeService(
       publicOrigin,
       corsOrigins,
     });
-    // A stop signal that arrived in a long step ends the process here, before
-    // the start goes on or finishes.
+    // Each turn lets the event loop handle a stop signal that arrived in a
+    // long step.
     await eventLoopTurn();
     await service.initialize();
     await eventLoopTurn();

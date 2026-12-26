@@ -57,15 +57,19 @@ When the dictionary is loaded, the server writes `ready` with the duration in `s
 Until the server is ready, readers get the browser application, and the API answers HTTP 503 with code `starting` and `Retry-After: 5`.
 `GET /api/health/ready` returns HTTP 200 when the server is ready.
 
+A ready server accepts requests. If it cannot use a saved evaluation, word pages and search can still time out.
+Wait for the evaluation to finish and reload the page. A timeout tells you nothing about whether a word has definitions.
+
 Set `/api/health/live` as the health check path of the host. It answers HTTP 200 from the moment when the server listens.
 Do not use `/api/health/ready` for that check. It answers HTTP 503 until the dictionary is loaded, which can take minutes on a large dictionary. A host that restarts an instance after a minute of failed checks then restarts a loading server forever.
-On a large dictionary, one step of the start can hold the server for 20 to 30 seconds. Single health checks can time out while such a step runs.
+On a large dictionary, one step of the start can hold the server for about 30 seconds. Single health checks can time out while such a step runs.
 
-A ready server stops in about 10 seconds or less after `SIGTERM`.
-A server that is still starting stops when the running step ends, and it begins no other step.
-If the host kills the process earlier, no accepted record is lost, and the next start needs no manual step.
+While the server starts, it stops when the event loop handles the signal. One step took 32 seconds on a large dictionary.
+The host can kill the process first. When the server is ready, it allows ten seconds for ordinary work to finish.
+A write or a checkpoint save can keep it open longer. Wait for exit before you start another writer.
+After a kill, no accepted record is lost. Restart with the same directory. The operating system releases the lock.
 
-On Render, a service with a disk has one instance, and each deploy stops it before the new one starts. So each deploy and each restart makes the dictionary unavailable for the duration of one start.
+On Render, a service with a disk has one instance, and each deploy stops it before the new one starts. So each deploy and each restart makes the dictionary unavailable at least for the duration of one start.
 Render kills the process 30 seconds after `SIGTERM`, and this delay cannot be changed for a service with a disk. A kill after that delay is safe.
 
 ## The data directory

@@ -704,7 +704,7 @@ test("a start refuses the same requests as the ready server, with the same answe
   }
 });
 
-test("a stop signal in any step of a start ends the process before the next step", async () => {
+test("a stop signal in a recorded step of a start ends the process before the next recorded step", async () => {
   const work = await mkdtemp(join(testRoot, "stop-steps-"));
   const assetsDir = await createAssetsFixture(work);
   const source = join(work, "source");

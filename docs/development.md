@@ -256,7 +256,7 @@ An expired private base also supports calculation only and remains unavailable t
 
 The server listens before it opens its stores, and answers `starting` until the start ends.
 A stop signal during the start ends the process with status 0 at the next turn of the event loop. It does not wait for the initialization.
-The start gives the event loop a turn between its long steps, so that no step begins after the signal.
+The start gives the event loop a turn between its long steps. Work can still begin between the arrival of the signal and that turn.
 
 Shutdown stops admission and closes idle connections immediately.
 Active responses close their connection after their bytes finish. Idle keep-alive sockets do not delay checkpoint work.
