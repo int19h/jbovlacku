@@ -5,12 +5,9 @@
  * result.
  */
 import { el, p, text, button, link } from "../lib/dom.ts";
-import { plural } from "../lib/format.ts";
 import type { App } from "../app/context.ts";
 import { navigate, type RenderContext } from "../app/router.ts";
-import type { PersonalStatus } from "../data/personal.ts";
 import { RankerError } from "../data/ranker.ts";
-import { onDisconnect } from "../lib/lifetime.ts";
 import type { Calculation, ScoreRecord, WordResponse } from "../model/types.ts";
 
 export const PERSONAL_NOT_READY_REASON = "Personal scores are not ready yet.";
@@ -212,93 +209,6 @@ export function personalScoresNote(
   };
 }
 
-export function statusText(
-  status: PersonalStatus,
-  includeSnapshot = true,
-): string {
-  switch (status.state) {
-    case "idle":
-      return "No local calculation yet.";
-    case "downloading": {
-      const pr = status.progress;
-      if (pr.phase === "inventory")
-        return "Downloading the snapshot inventory…";
-      if (pr.phase === "records")
-        return `Downloading records: ${pr.loaded} of ${pr.total} verified…`;
-      if (pr.phase === "bodies")
-        return `Fetching bodies that became available: ${pr.loaded} of ${pr.total}…`;
-      if (pr.phase === "selections")
-        return `Downloading import selections: ${pr.loaded} of ${pr.total}…`;
-      return "Download complete.";
-    }
-    case "evaluating":
-      return `Calculating the site view from ${plural(status.events, "verified record")}…`;
-    case "ready":
-      return `Site view calculated in this browser from ${plural(status.events, "verified record")}${includeSnapshot ? ` of snapshot ${status.snapshot.slice(7, 19)}…` : "."}${status.available ? "" : ` The evaluation reports: ${status.reasons.join("; ")}.`}`;
-    case "failed":
-      return status.message;
-  }
-}
-/**
- * A live status region for the site-view record comparison, with Cancel and
- * Recompute from records.
- */
-export function calculationPanel(
-  app: App,
-  options: {
-    mode: "site";
-    label: string;
-    includeSnapshot?: boolean;
-  },
-): HTMLElement {
-  // Amber marks only a failure or scores that are unavailable. Progress and
-  // a finished calculation use the quiet surface. Both have the same box, so
-  // a change of state does not move the controls.
-  const region = el("div", {
-    class: "calc-panel sunk",
-    role: "region",
-    "aria-label": options.label,
-    style: "margin-top:12px",
-  });
-  const line = el("p", {
-    class: "small",
-    "aria-live": "polite",
-    style: "margin:0",
-  });
-  const actions = el("div", {
-    style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:8px",
-  });
-  const cancel = button("Cancel", () => app.personal.cancel(), {
-    class: "btn btn-quiet",
-  });
-  const retry = button(
-    "Recompute from records",
-    () => {
-      void app.personal.ensure({ mode: "site", refresh: true });
-    },
-    { class: "btn btn-quiet" },
-  );
-  actions.append(cancel, retry);
-  region.append(line, actions);
-  const update = (status: PersonalStatus) => {
-    line.textContent = statusText(status, options.includeSnapshot);
-    const busy =
-      status.state === "downloading" || status.state === "evaluating";
-    cancel.hidden = !busy;
-    retry.disabled = busy;
-    const warning =
-      status.state === "failed" ||
-      (status.state === "ready" && !status.available);
-    region.classList.toggle("notice", warning);
-    region.classList.toggle("sunk", !warning);
-    region.classList.toggle(
-      "error",
-      status.state === "failed" && status.kind !== "cancelled",
-    );
-  };
-  onDisconnect(region, app.personal.subscribe(update));
-  return region;
-}
 /** A short line that states where the shown scores come from. */
 export function provenanceLine(
   view: ViewScores,
