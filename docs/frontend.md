@@ -1476,7 +1476,7 @@ Without a current draft, the requested draft opens directly. “Add a word” co
 The link also continues a current draft that already is the requested one:
 
 - “Revise” needs the same exact parent ID.
-- A word needs a draft without a parent, with the same spelling and language.
+- A word needs a draft without a parent, with the same language and the same spelling. The shared core prepares both spellings before the comparison.
 - A meaning needs a draft without a parent or a spelling, with exactly the same meaning and language.
 
 “Add a translation” always asks for a separate definition, because the link does not know the target language.
