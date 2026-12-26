@@ -59,7 +59,8 @@ test("two identities act, capture, restore and reuse-check", async () => {
     const pairId = inv2.items.find((i: any) => i.envelope.header.action.kind === "rafsi.publish").envelope.header.action.assignment;
     assert.match(await cmd(["--server", url1, "--state", b, "define", "--word", "smoketwo", "--text", "second smoke word", "--gloss", "smoke2"]), /accepted/);
     assert.match(await cmd(["--server", url1, "--state", b, "judge", "--target", defId, "--value", "bless", "--explain", "good"]), /accepted/);
-    const virtualRefusal = await cmdFail(["--server", url1, "--state", b, "judge", "--base", defId, "--conversion", "te", "--value", "bless"]);
+    assert.match(await cmd(["--server", url1, "--state", b, "judge", "--base", defId, "--conversion", "te", "--value", "bless"]), /accepted/);
+    const virtualRefusal = await cmdFail(["--server", url1, "--state", b, "judge", "--base", defId, "--conversion", "bogus", "--value", "bless"]);
     assert.match(virtualRefusal, /refused: Draft does not satisfy version 1 action and body rules\./);
     assert.match(await cmd(["--server", url1, "--state", b, "judge", "--target", pairId, "--value", "curse"]), /accepted/);
     assert.match(await cmd(["--server", url1, "--state", b, "judge", "--target", defId, "--value", "clear"]), /accepted/);
