@@ -3664,10 +3664,8 @@ for (const typed of ["brodu", "brödun", "bródun"])
       },
     );
     records.push(view);
-    let state = emptyState();
-    const snapshots = new Map<string, any>();
-    const snapshotRevisions = new Map<string, number>();
     const objects = new Map<string, Uint8Array>();
+    const memCoordinator = new MemoryCoordinator();
     let providerInput: any;
     const instance = new DictionaryService(
       {
@@ -3676,20 +3674,7 @@ for (const typed of ["brodu", "brödun", "bródun"])
           objects.set(hash, bytes);
         },
       },
-      {
-        load: async () => state,
-        getSnapshot: async (id) => snapshots.get(id) ?? null,
-        getSnapshotRevision: async (id) => snapshotRevisions.get(id) ?? null,
-        compareAndSwap: async (revision, next, snapshot) => {
-          if (state.revision !== revision) return false;
-          state = next;
-          if (snapshot) {
-            snapshots.set(snapshot.snapshot, snapshot);
-            snapshotRevisions.set(snapshot.snapshot, next.revision);
-          }
-          return true;
-        },
-      },
+      memCoordinator,
       {
         serverId: "type-search",
         policyUrl: "https://example.test/policy",

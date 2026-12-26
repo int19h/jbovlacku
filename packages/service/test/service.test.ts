@@ -217,12 +217,18 @@ test("late body completes one event and preserves earlier snapshot", async () =>
 test("snapshot interruption keeps prior pointer and retry recovers orphan objects", async () => {
   const { service, objects, coordinator, options } = await instance();
   const before: any = await (await service.fetch(request("/manifest"))).json();
-  const failing = new DictionaryService(objects, coordinator, {
-    ...options,
-    beforeCommit: async () => {
-      throw new Error("Synthetic crash before transaction.");
+  const failingCoordinator = new Proxy(coordinator, {
+    get(target, prop) {
+      if (prop === "applyAdmission") {
+        return async () => {
+          throw new Error("Synthetic crash before transaction.");
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
     },
   });
+  const failing = new DictionaryService(objects, failingCoordinator, options);
   const entry = event();
   assert.equal((await failing.fetch(request("/events", entry))).status, 503);
   const after: any = await (await service.fetch(request("/manifest"))).json();
@@ -605,15 +611,31 @@ test("unpublished reversed-order batch snapshot stays hidden and retry is determ
     body: null,
   };
   let failedSnapshot: string | null = null;
-  const service = new DictionaryService(objects, coordinator, {
-    ...options,
-    beforeCommit: async (state) => {
-      if (failedSnapshot === null) {
-        failedSnapshot = state.snapshot;
-        throw new Error("injected before publication");
-      }
-    },
-  });
+  const origApply = coordinator.applyAdmission.bind(coordinator);
+  coordinator.applyAdmission = async (
+    revision,
+    metadata,
+    changedEvents,
+    appendedJournal,
+    snapshot,
+    verifiedRecords,
+    semanticRecords,
+  ) => {
+    if (failedSnapshot === null) {
+      failedSnapshot = metadata.snapshot;
+      throw new Error("injected before publication");
+    }
+    return origApply(
+      revision,
+      metadata,
+      changedEvents,
+      appendedJournal,
+      snapshot,
+      verifiedRecords,
+      semanticRecords,
+    );
+  };
+  const service = new DictionaryService(objects, coordinator, options);
   await assert.rejects(
     service.admitMany(
       [first, second].map((value) => utf8(JSON.stringify(value))),
@@ -1298,6 +1320,7 @@ test("current snapshot reads retry if its wrapper expires after the pointer read
     load: coordinator.load.bind(coordinator),
     getSnapshotRevision: coordinator.getSnapshotRevision.bind(coordinator),
     compareAndSwap: coordinator.compareAndSwap.bind(coordinator),
+    applyAdmission: coordinator.applyAdmission.bind(coordinator),
     async getSnapshot(id: string) {
       if (!changed) {
         changed = true;

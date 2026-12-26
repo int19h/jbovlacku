@@ -750,6 +750,9 @@ test("private source paging uses evaluator eligibility and exact record bindings
     async compareAndSwap() {
       throw new Error("This source fixture supports retained reads only.");
     },
+    async applyAdmission() {
+      throw new Error("This source fixture supports retained reads only.");
+    },
     async getSnapshot(id) {
       return retained && id === snapshot.snapshot ? snapshot : null;
     },

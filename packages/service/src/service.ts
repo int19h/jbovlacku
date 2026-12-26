@@ -405,7 +405,6 @@ export interface ServiceOptions {
   reportError?: (error: unknown) => void;
   reportSemanticStatus?: (message: string) => void;
   allowPrototypeBatch?: boolean;
-  beforeCommit?: (state: State) => Promise<void>;
   onAdmissionWork?: (work: {
     jsHashBytes: number;
     envelopeLinesJoined: number;
@@ -2557,47 +2556,22 @@ export class DictionaryService {
             const { snapshot } = staged;
             const nextRevision = state.revision + 1;
             this.snapshotPositions.set(snapshot.snapshot, nextPosition);
-            let committedState: State | null = null;
-            if (!this.options.beforeCommit && this.coordinator.applyAdmission) {
-              committedState = await this.coordinator.applyAdmission(
-                state.revision,
-                {
-                  revision: nextRevision,
-                  position: nextPosition,
-                  snapshot: snapshot.snapshot,
-                  materialized_position: state.materialized_position,
-                  materialized_snapshot: state.materialized_snapshot,
-                },
-                changedRecord,
-                appended,
-                snapshot,
-                verified,
-                semanticRecords,
-              );
-              committed = committedState !== null;
-            } else {
-              const next: State = {
-                ...state,
+            const committedState = await this.coordinator.applyAdmission(
+              state.revision,
+              {
                 revision: nextRevision,
                 position: nextPosition,
                 snapshot: snapshot.snapshot,
-                events: { ...state.events, ...changedRecord },
-                journal: appended.length ? [...state.journal, ...appended] : [...state.journal],
-                selections: [...state.selections],
-                snapshots: sorted([...state.snapshots, snapshot.snapshot]),
-              };
-              if (this.options.beforeCommit) await this.options.beforeCommit(next);
-              committed = await this.coordinator.compareAndSwap(
-                state.revision,
-                next,
-                snapshot,
-                changedList,
-                verified,
-                undefined,
-                semanticRecords,
-              );
-              if (committed) committedState = next;
-            }
+                materialized_position: state.materialized_position,
+                materialized_snapshot: state.materialized_snapshot,
+              },
+              changedRecord,
+              appended,
+              snapshot,
+              verified,
+              semanticRecords,
+            );
+            committed = committedState !== null;
             if (committed && committedState) {
               staged.commit(committedState);
               this.snapshotRevisions.set(snapshot.snapshot, nextRevision);

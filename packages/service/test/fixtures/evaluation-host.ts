@@ -9,7 +9,7 @@ import {
   wordId,
 } from "../../../core/src/index.ts";
 import { DictionaryService } from "../../src/service.ts";
-import { emptyState, type State, type Snapshot } from "../../src/storage.ts";
+import { MemoryCoordinator } from "./memory-coordinator.ts";
 
 const gate = new Int32Array(workerData.gate);
 const wasm = await readFile(
@@ -28,30 +28,8 @@ if (!workerData.inline) {
       }),
   });
 }
-let state = emptyState();
-const snapshots = new Map<string, Snapshot>();
-const snapshotRevisions = new Map<string, number>();
 const bytes = new Map<string, Uint8Array>();
-const coordinator = {
-  async load() {
-    return state;
-  },
-  async getSnapshot(id: string) {
-    return snapshots.get(id) ?? null;
-  },
-  async getSnapshotRevision(id: string) {
-    return snapshots.has(id) ? snapshotRevisions.get(id)! : null;
-  },
-  async compareAndSwap(revision: number, next: State, snapshot?: Snapshot) {
-    if (state.revision !== revision) return false;
-    state = next;
-    if (snapshot) {
-      snapshots.set(snapshot.snapshot, snapshot);
-      snapshotRevisions.set(snapshot.snapshot, next.revision);
-    }
-    return true;
-  },
-};
+const coordinator = new MemoryCoordinator();
 const seed = new Uint8Array(32).fill(78);
 const word = { language: "jbo" as const, spelling: "klama" };
 const definition = createEvent(
@@ -131,7 +109,7 @@ await service.admitMany(
   [definition, view].map((record) => utf8(JSON.stringify(record))),
 );
 await service.flushMaterialization();
-const old = state.snapshot;
+const old = coordinator.state.snapshot;
 if (workerData.inline) {
   const compute = (service as any).computeEvaluation.bind(service);
   (service as any).computeEvaluation = async (...args: any[]) => {
@@ -176,7 +154,7 @@ parentPort!.on("message", async (message) => {
     await service.flushMaterialization();
     parentPort!.postMessage({
       type: "published",
-      snapshot: state.snapshot,
+      snapshot: coordinator.state.snapshot,
       receipt: await (
         await service.fetch(
           new Request("http://localhost/api/v1/receipts/" + record.envelope.id),

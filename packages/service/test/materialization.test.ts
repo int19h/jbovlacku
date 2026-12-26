@@ -2244,6 +2244,7 @@ test("fallback publication rechecks the snapshot after loading full state", asyn
     getSnapshot: coordinator.getSnapshot.bind(coordinator),
     getSnapshotRevision: coordinator.getSnapshotRevision.bind(coordinator),
     compareAndSwap: coordinator.compareAndSwap.bind(coordinator),
+    applyAdmission: coordinator.applyAdmission.bind(coordinator),
   };
   const separate: any = new DictionaryService(objects, fallback, {
     ...options,

@@ -461,6 +461,8 @@ test("corrupt persisted selection bytes and unavailable selected bodies fail bef
             getSnapshot: (id) => retained.coordinator.getSnapshot(id),
             getSnapshotRevision: (id) =>
               retained.coordinator.getSnapshotRevision(id),
+            applyAdmission: (...args) =>
+              retained.coordinator.applyAdmission(...args),
             compareAndSwap: async (revision, state, snapshot) => {
               commits++;
               return retained.coordinator.compareAndSwap(
@@ -893,6 +895,7 @@ test("a concurrent coordinator change refuses the load before pointer publicatio
           getSnapshot: (id) => state.coordinator.getSnapshot(id),
           getSnapshotRevision: (id) =>
             state.coordinator.getSnapshotRevision(id),
+          applyAdmission: async () => null,
           compareAndSwap: async () => false,
         },
         state.objects,

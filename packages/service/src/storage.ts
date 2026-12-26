@@ -106,7 +106,7 @@ export interface Coordinator {
     verifiedStage?: string,
     semanticRecords?: StoredSemanticRecord[],
   ): Promise<boolean>;
-  applyAdmission?(
+  applyAdmission(
     revision: number,
     metadata: StateMetadata,
     changedEvents: Record<string, StoredEvent>,
