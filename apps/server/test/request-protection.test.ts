@@ -1420,7 +1420,7 @@ test("R3-F3 aborted uploads and disconnected clients never call reportError whil
     failNextGet = true;
     const realFailure = await service.fetch(
       new Request(
-        `http://localhost/api/v1/package-parts/sha256:${"a".repeat(64)}`,
+        `http://localhost/api/v1/bodies/${view.envelope.header.content!.hash}`,
       ),
     );
     assert.equal(realFailure.status, 503);
