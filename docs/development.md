@@ -542,9 +542,11 @@ The reservation is address space. The operating system supplies real memory only
 If the host refuses the reservation, or if a dictionary needs more, the memory grows on demand as before. Results do not change.
 The browser makes no reservation.
 
-To see whether the number became too small, start a server with a saved checkpoint under `node --trace-gc`.
+To see whether the number became too small, start a server under `node --trace-gc` with a checkpoint that the same build saved.
 Each line names its isolate, which is one JavaScript heap. The evaluation thread has its own isolate.
-Hundreds of `Mark-Compact` lines from that isolate during the restore show that the memory grew past the reservation.
+Frequent `Mark-Compact` lines from that isolate during the restore are a reason to look, not a proof. A refused reservation shows the same picture.
+Confirm that `reserve_memory` returned true. Then compare `memory.buffer.byteLength` before and after the restore in that thread.
+If it grew, the number is too small.
 
 ## Browser development
 
