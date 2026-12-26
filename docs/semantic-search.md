@@ -435,7 +435,8 @@ The background server retries this work automatically. The operator CLI keeps it
 A known refusal before dispatch creates no provider charge. Busy slots and temporary refusals receive exponential backoff from one second to one minute.
 A probe with an operation ID, or an unknown dispatch outcome, counts as a sent attempt.
 Each sent probe retains its own charge, even when it fails before the indexing batch starts.
-The server waits for saved provider cooldowns and hourly or daily budget windows. It never raises a spending cap.
+The server waits for saved provider cooldowns. After a refusal by a spending limit, it tries again at least once an hour, so a raised limit takes effect within an hour.
+A refused attempt costs nothing. The server never raises a spending cap.
 Provider hints keep the existing one-hour cooldown cap. Budget-window hints retain their full delay, including a daily window.
 
 An unknown send receives at most three automatic retries in one recovery round.
