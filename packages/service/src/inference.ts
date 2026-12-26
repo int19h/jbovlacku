@@ -55,9 +55,14 @@ export class AssistanceError extends Error {
     super(message);
   }
 }
-function clientAddress(
-  address: string,
-): { address: string; groups?: number[] } | undefined {
+interface ParsedIpAddress {
+  address: string;
+  groups?: number[];
+  family: 4 | 6;
+  value: bigint;
+}
+
+function clientAddress(address: string): ParsedIpAddress | undefined {
   if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(address)) {
     const parts = address.split(".").map(Number);
     if (
@@ -65,8 +70,10 @@ function clientAddress(
         (part, index) =>
           part <= 255 && String(part) === address.split(".")[index],
       )
-    )
-      return { address: parts.join(".") };
+    ) {
+      const value = parts.reduce((acc, part) => (acc << 8n) | BigInt(part), 0n);
+      return { address: parts.join("."), family: 4, value };
+    }
     return;
   }
   if (!address.includes(":") || !/^[A-Fa-f0-9:.]+$/.test(address)) return;
@@ -85,23 +92,90 @@ function clientAddress(
         : first
     ).map((group) => parseInt(group, 16));
     if (groups.length !== 8) return;
-    if (groups.slice(0, 5).every((group) => group === 0) && groups[5] === 65535)
+    if (
+      groups.slice(0, 5).every((group) => group === 0) &&
+      groups[5] === 65535
+    ) {
+      const ipv4Parts = [
+        groups[6] >> 8,
+        groups[6] & 255,
+        groups[7] >> 8,
+        groups[7] & 255,
+      ];
       return {
-        address: [
-          groups[6] >> 8,
-          groups[6] & 255,
-          groups[7] >> 8,
-          groups[7] & 255,
-        ].join("."),
+        address: ipv4Parts.join("."),
+        family: 4,
+        value: ipv4Parts.reduce((acc, part) => (acc << 8n) | BigInt(part), 0n),
       };
+    }
     return {
       address: groups.map((group) => group.toString(16)).join(":"),
       groups,
+      family: 6,
+      value: groups.reduce((acc, group) => (acc << 16n) | BigInt(group), 0n),
     };
   } catch {
     return;
   }
 }
+
+export interface TrustedProxyRange {
+  family: 4 | 6;
+  network: bigint;
+  mask: bigint;
+}
+
+export function parseTrustedProxyRange(
+  entry: string,
+): TrustedProxyRange | undefined {
+  const slash = entry.indexOf("/");
+  if (slash === -1) {
+    const parsed = clientAddress(entry);
+    if (!parsed) return;
+    const bits = parsed.family === 4 ? 32n : 128n;
+    const mask = (1n << bits) - 1n;
+    return {
+      family: parsed.family,
+      network: parsed.value & mask,
+      mask,
+    };
+  }
+  if (entry.indexOf("/", slash + 1) !== -1) return;
+  const addressPart = entry.slice(0, slash);
+  const prefixPart = entry.slice(slash + 1);
+  if (!/^(?:0|[1-9]\d*)$/.test(prefixPart)) return;
+  const parsed = clientAddress(addressPart);
+  if (!parsed) return;
+  // Reject ambiguous CIDR prefixes on IPv4-mapped IPv6 literals.
+  if (addressPart.includes(":") && parsed.family === 4) return;
+  const maxBits = parsed.family === 4 ? 32 : 128;
+  const prefix = Number(prefixPart);
+  if (!Number.isInteger(prefix) || prefix < 0 || prefix > maxBits) return;
+  const mask =
+    prefix === 0
+      ? 0n
+      : ((1n << BigInt(prefix)) - 1n) << BigInt(maxBits - prefix);
+  return {
+    family: parsed.family,
+    network: parsed.value & mask,
+    mask,
+  };
+}
+
+function matchesTrustedRange(
+  address: ParsedIpAddress,
+  range: TrustedProxyRange,
+): boolean {
+  return (
+    address.family === range.family &&
+    (address.value & range.mask) === range.network
+  );
+}
+
+export function canonicalPeerAddress(remote: string): string {
+  return clientAddress(remote)?.address ?? remote;
+}
+
 /** Network limits group IPv6 clients by /64. Invalid addresses grant no identity. */
 export function normalizeClientNetwork(address: string): string {
   const parsed = clientAddress(address);
@@ -112,7 +186,12 @@ export function normalizeClientNetwork(address: string): string {
         .join(":")}::/64`
     : (parsed?.address ?? "");
 }
-/** A configured proxy must replace a single IP header and be an exact trusted peer. */
+
+/**
+ * When trusted proxies are configured and the peer is in a trusted range,
+ * scan the forwarded list from the right, skip trusted proxy addresses, and
+ * resolve the first non-trusted entry without parsing entries to its left.
+ */
 export function nodeClientNetwork(
   remote: string,
   forwarded: string | null,
@@ -121,11 +200,23 @@ export function nodeClientNetwork(
   const peer = clientAddress(remote);
   if (!peer) return "";
   if (!trusted.length) return normalizeClientNetwork(remote);
-  if (
-    !trusted.some((address) => clientAddress(address)?.address === peer.address)
-  )
-    return "";
-  return forwarded ? normalizeClientNetwork(forwarded) : "";
+  const ranges: TrustedProxyRange[] = [];
+  for (const entry of trusted) {
+    const parsed = parseTrustedProxyRange(entry);
+    if (!parsed) return "";
+    ranges.push(parsed);
+  }
+  if (!ranges.some((range) => matchesTrustedRange(peer, range))) return "";
+  if (!forwarded || !forwarded.trim()) return "";
+  const items = forwarded.split(",");
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index].trim();
+    const candidate = clientAddress(item);
+    if (!candidate) return "";
+    if (!ranges.some((range) => matchesTrustedRange(candidate, range)))
+      return normalizeClientNetwork(item);
+  }
+  return "";
 }
 export const DEFAULT_SOURCE_URL = "https://github.com/int19h/jbovlacku";
 export function isPublicHttpsUrl(value: unknown): value is string {
@@ -881,6 +972,11 @@ const costSum = (old: number | null, value: number | null) =>
   old === null || value === null || !Number.isFinite(old + value)
     ? null
     : old + value;
+export function isAbortError(signal: AbortSignal, error: unknown): boolean {
+  return (
+    signal.aborted && signal.reason !== undefined && error === signal.reason
+  );
+}
 export function abortable<T>(
   promise: Promise<T>,
   signal: AbortSignal,

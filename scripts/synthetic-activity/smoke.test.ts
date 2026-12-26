@@ -320,6 +320,7 @@ test("a paused recoverer does not steal a lock won during its wait", async () =>
   const root = await rootOf();
   const s = await startServer(join(root, "data"), 8795);
   const sleeper = spawn("sleep", ["300"]);
+  let w2: ReturnType<typeof spawn> | undefined;
   try {
     const url = "http://127.0.0.1:8795";
     const a = join(root, "a");
@@ -330,9 +331,9 @@ test("a paused recoverer does not steal a lock won during its wait", async () =>
     // Writer two judges the lock stale, then pauses on the test hook.
     const pauseFile = join(root, "pause");
     await writeFile(pauseFile, "pause");
-    const w2 = spawn(tsx, [cli, "--server", url, "--state", a, "define", "--word", "pausedword", "--text", "paused writer"], { env: { ...process.env, SYNTHETIC_ACTIVITY_TEST_PAUSE: pauseFile } });
-    let w2Out = ""; w2.stdout.on("data", (d) => (w2Out += d)); w2.stderr.on("data", (d) => (w2Out += d));
-    const w2Done = new Promise<number>((r) => w2.on("exit", (code) => r(code ?? -1)));
+    w2 = spawn(tsx, [cli, "--server", url, "--state", a, "define", "--word", "pausedword", "--text", "paused writer"], { env: { ...process.env, SYNTHETIC_ACTIVITY_TEST_PAUSE: pauseFile } });
+    let w2Out = ""; w2.stdout!.on("data", (d) => (w2Out += d)); w2.stderr!.on("data", (d) => (w2Out += d));
+    const w2Done = new Promise<number>((r) => w2!.on("exit", (code) => r(code ?? -1)));
     let w2AtLock = false;
     for (let i = 0; i < 3000 && !w2AtLock; i++) {
       if (w2.exitCode !== null) break;
@@ -342,8 +343,9 @@ test("a paused recoverer does not steal a lock won during its wait", async () =>
     assert.ok(w2AtLock, `paused writer never reached lock recovery: ${w2Out}`);
     await new Promise((r) => setTimeout(r, 50));
     // Hold writer one's post until writer two wakes and observes writer one's lock.
+    let reachedWinnerPost = false;
     let markWinnerPost!: () => void;
-    const atWinnerPost = new Promise<void>((r) => { markWinnerPost = r; });
+    const atWinnerPost = new Promise<void>((r) => { markWinnerPost = () => { reachedWinnerPost = true; r(); }; });
     let releaseWinnerPost!: () => void;
     const allowWinnerPost = new Promise<void>((r) => { releaseWinnerPost = r; });
     const proxy = createServer(async (req, res) => {
@@ -355,12 +357,22 @@ test("a paused recoverer does not steal a lock won during its wait", async () =>
     });
     await listenLocal(proxy, 8796);
     let w1Out = "", w1Code = -1, w2Code = -1;
+    let w1: ReturnType<typeof spawn> | undefined;
     try {
-      const w1 = spawn(tsx, [cli, "--server", "http://127.0.0.1:8796", "--state", a, "define", "--word", "winnerword", "--text", "winning writer"]);
-      w1.stdout.on("data", (d) => (w1Out += d)); w1.stderr.on("data", (d) => (w1Out += d));
-      const w1Done = new Promise<number>((r) => w1.on("exit", (code) => r(code ?? -1)));
+      w1 = spawn(tsx, [cli, "--server", "http://127.0.0.1:8796", "--state", a, "define", "--word", "winnerword", "--text", "winning writer"]);
+      w1.stdout!.on("data", (d) => (w1Out += d)); w1.stderr!.on("data", (d) => (w1Out += d));
+      const w1Done = new Promise<number>((resolve, reject) => {
+        w1!.once("error", reject);
+        w1!.once("close", (code) => resolve(code ?? -1));
+      });
       try {
-        await atWinnerPost;
+        await Promise.race([
+          atWinnerPost,
+          w1Done.then((code) => {
+            if (!reachedWinnerPost)
+              throw new Error(`winning writer ended (code ${code}) before reaching POST /api/v1/events: ${w1Out}`);
+          }),
+        ]);
         const owner = JSON.parse(await readFile(join(a, "lock"), "utf8"));
         assert.notEqual(owner.token, "stale-token", "writer one never owned the lock");
         await rm(pauseFile, { force: true });
@@ -369,7 +381,7 @@ test("a paused recoverer does not steal a lock won during its wait", async () =>
         releaseWinnerPost();
       }
       w1Code = await w1Done;
-    } finally { await new Promise<void>((r) => proxy.close(() => r())); }
+    } finally { w1?.kill(); await new Promise<void>((r) => proxy.close(() => r())); }
     assert.equal(w1Code, 0, w1Out);
     assert.match(w1Out, /accepted/);
     // Writer two woke while writer one held the lock, so it refused without stealing.
@@ -386,7 +398,7 @@ test("a paused recoverer does not steal a lock won during its wait", async () =>
     }
     const heads = await (await fetch(`${url}/api/v1/identity-heads/${encodeURIComponent(identity)}?limit=200`)).json() as any;
     assert.equal(heads.heads.length, 1);
-  } finally { sleeper.kill(); await s.close(); await rm(root, { recursive: true, force: true }); }
+  } finally { sleeper.kill(); w2?.kill(); await s.close(); await rm(root, { recursive: true, force: true }); }
 });
 
 test("a writer killed at each lock step leaves a lock the next writer recovers", async () => {
@@ -803,8 +815,9 @@ test("a kit writer that starts during capture is refused, and the capture holds 
     await cmd(["--server", url, "--state", a, "define", "--word", "capone", "--text", "capture point one"]);
     await cmd(["--server", url, "--state", a, "define", "--word", "captwo", "--text", "capture point two"]);
     // Hold capture's first inventory answer until the writer attempts its lock.
+    let reachedInventory = false;
     let markAtInventory!: () => void;
-    const atInventory = new Promise<void>((r) => { markAtInventory = r; });
+    const atInventory = new Promise<void>((r) => { markAtInventory = () => { reachedInventory = true; r(); }; });
     let releaseCapture!: () => void;
     const writerChecked = new Promise<void>((r) => { releaseCapture = r; });
     let pausedOnce = false;
@@ -824,18 +837,23 @@ test("a kit writer that starts during capture is refused, and the capture holds 
     await listenLocal(proxy, 8796);
     try {
       const cap = join(root, "capture");
-      const captureRun = run(tsx, [cli, "--server", "http://127.0.0.1:8796", "capture", "--state", a, "--out", cap], { timeout: 180000 })
-        .then((r) => r.stdout + r.stderr).catch((e: any) => (e.stdout ?? "") + (e.stderr ?? ""));
+      const captureRun = cmdResult(["--server", "http://127.0.0.1:8796", "capture", "--state", a, "--out", cap]);
       let writerOut = "";
       try {
-        await atInventory;
+        await Promise.race([
+          atInventory,
+          captureRun.then(({ code, out }) => {
+            if (!reachedInventory)
+              throw new Error(`capture ended (code ${code}) before reaching /api/v1/inventory: ${out}`);
+          }),
+        ]);
         assert.ok(existsSync(join(a, "lock")), "capture never took the write lock");
         writerOut = await cmdFail(["--server", url, "--state", a, "define", "--word", "capthree", "--text", "during capture"]);
       } finally {
         releaseCapture();
       }
       assert.match(writerOut, /refused: another write is in progress for this state folder/);
-      const captureOut = await captureRun;
+      const { out: captureOut } = await captureRun;
       const m = captureOut.match(/captured (\d+) events snapshot=(\S+)/);
       assert.ok(m, captureOut);
       // The capture holds every synthetic event of snapshot S, and only those.

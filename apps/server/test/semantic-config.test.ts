@@ -91,6 +91,7 @@ async function startHost(
         setup(builder) {
           builder.onResolve({ filter: /./ }, (args) => {
             if (
+              args.path.endsWith("/host.ts") ||
               args.path.endsWith("/inference.ts") ||
               args.path.endsWith("/semantic/profile.ts")
             )
