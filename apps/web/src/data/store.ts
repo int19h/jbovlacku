@@ -3,15 +3,10 @@
  * delivery groups, and own-history caches, and migrates version 1 outbox rows.
  * Version 5 adds authenticated projection rows and their metadata.
  * Version 6 discards records from before body tracking for a fresh sync.
+ * Version 7 removes the record, inventory, projection, and selection stores
+ * and the projection keys in meta.
  */
-import {
-  createProjectionDigest,
-  maxIncrementalRecords,
-  projectionBuildIdentity,
-  PROJECTION_ROW_VERSION,
-  utf8,
-  verifyEnvelope,
-} from "../../../../packages/core/src/browser.ts";
+import { utf8, verifyEnvelope } from "../../../../packages/core/src/browser.ts";
 import {
   ownGraph,
   requiresLifecycleDelivery,
@@ -21,19 +16,8 @@ import {
   DISCARDED_PREDECESSOR,
 } from "./outbox-graph.ts";
 import { markStructuredPackage } from "./saved-package.ts";
-import {
-  PROJECTION_LATEST_KEY,
-  PROJECTION_PRODUCER_KEY,
-  projectionRowBytes,
-  projectionSnapshotKey,
-  updateProjectionHash,
-  xorProjectionHashes,
-  type ProjectionAdvanceFrom,
-  type ProjectionBytes,
-} from "./projection-meta.ts";
 import type { Envelope, Transport } from "../model/types.ts";
 import type { Draft } from "../model/draft.ts";
-import type { SnapshotInventory, StoredRecord } from "./records.ts";
 
 /** Only authenticated, well-formed lifecycle actions can disable ordinary signing. */
 function lifecycleMarkers(identity: string, envelopes: Envelope[]) {
@@ -302,11 +286,7 @@ const stores = [
   "packageRevisions",
   "prefs",
   "ownhistory",
-  "inventory",
-  "records",
-  "projections",
   "meta",
-  "selections",
 ];
 export interface SavedDraftIndex {
   kind: "saved-drafts";
@@ -323,66 +303,11 @@ const packageRevision = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
-/** Binary searches require the strict order that inventoryIds establishes during sync. */
-export function isStrictlyIncreasing(values: readonly string[]): boolean {
-  return values.every(
-    (value, index) =>
-      typeof value === "string" && (index === 0 || values[index - 1] < value),
-  );
-}
-export function findSortedId(
-  values: readonly string[],
-  target: string,
-): number {
-  let low = 0;
-  let high = values.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if (values[middle] < target) low = middle + 1;
-    else high = middle;
-  }
-  return values[low] === target ? low : -1;
-}
-export function hasSortedId(
-  values: readonly string[],
-  target: string,
-): boolean {
-  return findSortedId(values, target) >= 0;
-}
-function selectAddedInventoryIds(
-  events: readonly string[],
-  previousEvents: readonly string[],
-): string[] | null {
-  if (previousEvents.length > events.length) return null;
-  const added: string[] = [];
-  let previous = 0;
-  for (const id of events) {
-    if (previousEvents[previous] === id) {
-      previous++;
-    } else if (
-      previous < previousEvents.length &&
-      previousEvents[previous] < id
-    ) {
-      return null;
-    } else {
-      added.push(id);
-    }
-  }
-  return previous === previousEvents.length ? added : null;
-}
 function idbRequest<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.transaction?.error ?? request.error);
   });
-}
-interface ProjectionSnapshotMeta {
-  version: number;
-  build: string;
-  events_digest: string;
-  rows_hash: string | null;
-  count: number;
-  advance_from?: ProjectionAdvanceFrom;
 }
 export class LocalStore {
   /** The open database. Lifecycle transactions span several stores. */
@@ -424,14 +349,28 @@ export class LocalStore {
   }
   constructor(readonly name = "jbovlacku-browser-v1") {
     this.database = new Promise((resolve, reject) => {
-      const request = indexedDB.open(name, 6);
+      const request = indexedDB.open(name, 7);
       request.onupgradeneeded = (event) => {
         const db = request.result;
         for (const store of stores)
           if (!db.objectStoreNames.contains(store)) db.createObjectStore(store);
-        if (event.oldVersion > 0 && event.oldVersion < 6)
-          for (const store of ["records", "projections", "inventory", "meta"])
-            request.transaction!.objectStore(store).clear();
+        if (event.oldVersion > 0 && event.oldVersion < 7) {
+          for (const store of [
+            "inventory",
+            "records",
+            "projections",
+            "selections",
+          ])
+            if (db.objectStoreNames.contains(store))
+              db.deleteObjectStore(store);
+          const meta = request.transaction!.objectStore("meta");
+          const metaKeys = meta.getAllKeys();
+          metaKeys.onsuccess = () => {
+            for (const key of metaKeys.result)
+              if (typeof key === "string" && key.startsWith("projection:"))
+                meta.delete(key);
+          };
+        }
         if (event.oldVersion < 2 && event.oldVersion > 0) {
           const outbox = request.transaction!.objectStore("outbox");
           const cursor = outbox.openCursor();
@@ -584,76 +523,6 @@ export class LocalStore {
       request.onerror = () => reject(request.error);
     });
   }
-  async readRecords(ids: string[]): Promise<(StoredRecord | undefined)[]> {
-    if (!ids.length) return [];
-    const db = await this.database;
-    const transaction = db.transaction("records", "readonly");
-    const store = transaction.objectStore("records");
-    if (ids.length === 1) {
-      return [
-        await idbRequest(
-          store.get(ids[0]) as IDBRequest<StoredRecord | undefined>,
-        ),
-      ];
-    }
-    let minId = ids[0];
-    let maxId = ids[0];
-    for (const id of ids) {
-      if (id < minId) minId = id;
-      if (id > maxId) maxId = id;
-    }
-    const existingKeys = await idbRequest(
-      store.getAllKeys(IDBKeyRange.bound(minId, maxId)),
-    );
-    if (!existingKeys.length) return ids.map(() => undefined);
-    const existingSet = new Set(existingKeys.map(String));
-    return Promise.all(
-      ids.map((id) =>
-        existingSet.has(id)
-          ? idbRequest(store.get(id) as IDBRequest<StoredRecord | undefined>)
-          : Promise.resolve(undefined),
-      ),
-    );
-  }
-  async readProjectionAdvance(
-    ids: string[],
-    snapshot: string,
-  ): Promise<{
-    producer: string | undefined;
-    digest: string | undefined;
-    advanceFrom?: ProjectionAdvanceFrom;
-    rows: Map<string, Uint8Array>;
-  }> {
-    const db = await this.database;
-    const transaction = db.transaction(["projections", "meta"], "readonly");
-    const meta = transaction.objectStore("meta");
-    const [producer, snapshotMeta] = await Promise.all([
-      idbRequest(
-        meta.get(PROJECTION_PRODUCER_KEY) as IDBRequest<string | undefined>,
-      ),
-      idbRequest(
-        meta.get(projectionSnapshotKey(snapshot)) as IDBRequest<
-          ProjectionSnapshotMeta | undefined
-        >,
-      ),
-    ]);
-    const rows = new Map<string, Uint8Array>();
-    for (const id of ids) {
-      const row = (await idbRequest(
-        transaction.objectStore("projections").get(id),
-      )) as ProjectionBytes | undefined;
-      if (row) rows.set(id, projectionRowBytes(row));
-    }
-    return {
-      producer,
-      digest:
-        typeof snapshotMeta?.rows_hash === "string"
-          ? snapshotMeta.rows_hash
-          : undefined,
-      advanceFrom: snapshotMeta?.advance_from,
-      rows,
-    };
-  }
   /**
    * Saves a value. For a package, `expectedRevision` (a revision read before
    * the value was produced, or null for no committed revision) makes the
@@ -728,135 +597,6 @@ export class LocalStore {
       revision: revision as string | undefined,
       present: key !== undefined,
     };
-  }
-  async putProjectedRecord(
-    record: { id: string; body?: string | null },
-    row: Uint8Array,
-    latest?: SnapshotInventory | null,
-  ): Promise<void> {
-    await this.putProjectedRecords([{ record, row }], latest);
-  }
-  async putProjectedRecords(
-    projected: {
-      record: { id: string; body?: string | null };
-      row: Uint8Array;
-    }[],
-    latest?: SnapshotInventory | null,
-  ): Promise<void> {
-    if (!projected.length) return;
-    const db = await this.database;
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(
-        ["records", "projections", "inventory", "meta"],
-        "readwrite",
-      );
-      let failure: unknown;
-      const execute = async () => {
-        const meta = tx.objectStore("meta");
-        const latestSnapshot = await idbRequest(
-          meta.get(PROJECTION_LATEST_KEY) as IDBRequest<string | undefined>,
-        );
-        const current =
-          latest === undefined || latestSnapshot !== latest?.snapshot
-            ? await idbRequest(
-                tx.objectStore("inventory").get("latest") as IDBRequest<
-                  SnapshotInventory | undefined
-                >,
-              )
-            : latest;
-        const snapshot = current
-          ? ((await idbRequest(
-              meta.get(projectionSnapshotKey(current.snapshot)),
-            )) as ProjectionSnapshotMeta | undefined)
-          : undefined;
-        let rowsHash = snapshot?.rows_hash;
-        let minId = projected[0].record.id;
-        let maxId = minId;
-        for (const { record } of projected) {
-          if (record.id < minId) minId = record.id;
-          if (record.id > maxId) maxId = record.id;
-        }
-        const range = IDBKeyRange.bound(minId, maxId);
-        const currentHasEvents = Boolean(
-          current && Array.isArray(current.events),
-        );
-        const needOldRows = Boolean(
-          currentHasEvents && typeof rowsHash === "string",
-        );
-        const [existingRecordKeys, existingRowKeys] = await Promise.all([
-          idbRequest(tx.objectStore("records").getAllKeys(range)),
-          needOldRows
-            ? idbRequest(tx.objectStore("projections").getAllKeys(range))
-            : Promise.resolve([] as IDBValidKey[]),
-        ]);
-        const recordKeySet = new Set(existingRecordKeys.map(String));
-        const rowKeySet = new Set(existingRowKeys.map(String));
-        const previous = await Promise.all(
-          projected.map(({ record }) => {
-            const oldRecord = recordKeySet.has(record.id)
-              ? idbRequest(
-                  tx.objectStore("records").get(record.id) as IDBRequest<{
-                    body?: string | null;
-                  }>,
-                )
-              : Promise.resolve(undefined);
-            const oldRow =
-              needOldRows &&
-              rowKeySet.has(record.id) &&
-              hasSortedId(current!.events, record.id)
-                ? idbRequest(
-                    tx
-                      .objectStore("projections")
-                      .get(record.id) as IDBRequest<ProjectionBytes>,
-                  )
-                : Promise.resolve(undefined);
-            return Promise.all([oldRecord, oldRow]);
-          }),
-        );
-        let wrote = false;
-        for (const [index, { record, row }] of projected.entries()) {
-          const [oldRecord, oldRow] = previous[index];
-          if (oldRecord?.body && !record.body) continue;
-          if (
-            currentHasEvents &&
-            typeof rowsHash === "string" &&
-            hasSortedId(current!.events, record.id)
-          )
-            rowsHash = updateProjectionHash(rowsHash, record.id, oldRow, row);
-          tx.objectStore("records").put(record, record.id);
-          tx.objectStore("projections").put(row, record.id);
-          wrote = true;
-        }
-        if (!wrote) return;
-        if (snapshot && typeof rowsHash === "string")
-          meta.put(
-            { ...snapshot, rows_hash: rowsHash },
-            projectionSnapshotKey(current!.snapshot),
-          );
-        const producer = await idbRequest(
-          meta.get(PROJECTION_PRODUCER_KEY) as IDBRequest<string | undefined>,
-        );
-        const next =
-          producer === undefined || producer === projectionBuildIdentity()
-            ? projectionBuildIdentity()
-            : "mixed";
-        meta.put(next, PROJECTION_PRODUCER_KEY);
-      };
-      void execute().catch((error) => {
-        failure = tx.error ?? error;
-        try {
-          tx.abort();
-        } catch {}
-      });
-      tx.oncomplete = () => resolve();
-      tx.onabort = () =>
-        reject(
-          tx.error ??
-            failure ??
-            new Error("Local storage did not save this record."),
-        );
-      tx.onerror = () => {};
-    });
   }
   /**
    * Reads one outbox record and writes the mutated copy in one transaction, so
@@ -1292,60 +1032,11 @@ export class LocalStore {
     const db = await this.database;
     const revision = store === "packages" ? packageRevision() : undefined;
     return new Promise((resolve, reject) => {
-      const names =
-        store === "packages"
-          ? [store, "packageRevisions"]
-          : store === "records"
-            ? [store, "projections", "inventory", "meta"]
-            : store;
-      const tx = db.transaction(names, "readwrite");
-      let failure: unknown;
-      if (store === "records") {
-        const execute = async () => {
-          const latest = await idbRequest(
-            tx.objectStore("inventory").get("latest") as IDBRequest<
-              SnapshotInventory | undefined
-            >,
-          );
-          const oldRow = (await idbRequest(
-            tx.objectStore("projections").get(id),
-          )) as ProjectionBytes | undefined;
-          if (
-            latest &&
-            Array.isArray(latest.events) &&
-            hasSortedId(latest.events, id)
-          ) {
-            const snapshot = (await idbRequest(
-              tx
-                .objectStore("meta")
-                .get(projectionSnapshotKey(latest.snapshot)),
-            )) as ProjectionSnapshotMeta | undefined;
-            if (snapshot && typeof snapshot.rows_hash === "string")
-              tx.objectStore("meta").put(
-                {
-                  ...snapshot,
-                  rows_hash: updateProjectionHash(
-                    snapshot.rows_hash,
-                    id,
-                    oldRow,
-                    undefined,
-                  ),
-                },
-                projectionSnapshotKey(latest.snapshot),
-              );
-          }
-          tx.objectStore("records").delete(id);
-          tx.objectStore("projections").delete(id);
-        };
-        void execute().catch((error) => {
-          failure = tx.error ?? error;
-          try {
-            tx.abort();
-          } catch {}
-        });
-      } else {
-        tx.objectStore(store).delete(id);
-      }
+      const tx = db.transaction(
+        store === "packages" ? [store, "packageRevisions"] : store,
+        "readwrite",
+      );
+      tx.objectStore(store).delete(id);
       if (store === "packages")
         tx.objectStore("packageRevisions").put(revision, id);
       tx.oncomplete = () => {
@@ -1357,314 +1048,7 @@ export class LocalStore {
       };
       tx.onabort = () =>
         reject(
-          tx.error ??
-            failure ??
-            new Error("Local storage did not delete this record."),
-        );
-      tx.onerror = () => {};
-    });
-  }
-  /** Commits a complete inventory, producer metadata, and its incremental row digest. */
-  async commitInventory(
-    inventory: SnapshotInventory,
-    expectedLatest?: string | null,
-  ): Promise<void> {
-    const events = inventory.events;
-    if (!isStrictlyIncreasing(events))
-      throw new Error("The inventory is not in order.");
-    const db = await this.database;
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(
-        ["records", "projections", "selections", "inventory", "meta"],
-        "readwrite",
-      );
-      let failure: unknown;
-      const execute = async () => {
-        const inventories = tx.objectStore("inventory");
-        const previous = await idbRequest(
-          inventories.get("latest") as IDBRequest<
-            SnapshotInventory | undefined
-          >,
-        );
-        const previousSnapshot =
-          previous && typeof previous.snapshot === "string"
-            ? previous.snapshot
-            : null;
-        if (
-          expectedLatest !== undefined &&
-          previousSnapshot !== expectedLatest
-        ) {
-          const error = new Error(
-            previousSnapshot === null
-              ? "Another tab cleared the cached inventory while syncing. Retry with the latest snapshot."
-              : "Another tab committed a newer snapshot while syncing. Retry with the latest snapshot.",
-          ) as Error & { retryable?: boolean; code?: string };
-          error.retryable = true;
-          error.code = "SUPERSEDED_SNAPSHOT";
-          throw error;
-        }
-        const validPrevious =
-          previous &&
-          typeof previous.snapshot === "string" &&
-          Array.isArray(previous.events) &&
-          isStrictlyIncreasing(previous.events)
-            ? previous
-            : undefined;
-        const meta = tx.objectStore("meta");
-        const previousMeta = validPrevious
-          ? ((await idbRequest(
-              meta.get(projectionSnapshotKey(validPrevious.snapshot)),
-            )) as ProjectionSnapshotMeta | undefined)
-          : undefined;
-        let hash =
-          validPrevious &&
-          validPrevious.snapshot !== inventory.snapshot &&
-          previousMeta?.count === validPrevious.events.length &&
-          previousMeta?.events_digest === validPrevious.events_digest &&
-          typeof previousMeta?.rows_hash === "string"
-            ? previousMeta.rows_hash
-            : null;
-        let rowCount = events.length;
-        if (
-          hash !== null &&
-          validPrevious &&
-          validPrevious.snapshot !== inventory.snapshot
-        ) {
-          const delta = createProjectionDigest();
-          let deltaFinished = false;
-          let missingDeltaRow = false;
-          try {
-            const oldEvents = validPrevious.events;
-            let oldIndex = 0;
-            let newIndex = 0;
-            while (oldIndex < oldEvents.length || newIndex < events.length) {
-              const oldId = oldEvents[oldIndex] as string | undefined;
-              const newId = events[newIndex] as string | undefined;
-              const id =
-                newId === undefined || (oldId !== undefined && oldId < newId)
-                  ? oldId
-                  : newId;
-              const inOld = oldId === id;
-              const inNew = newId === id;
-              if (inOld !== inNew) {
-                const row = (await idbRequest(
-                  tx.objectStore("projections").get(id!),
-                )) as ProjectionBytes | undefined;
-                if (row) delta.update(id!, projectionRowBytes(row));
-                else {
-                  missingDeltaRow = true;
-                  break;
-                }
-              }
-              if (inOld) oldIndex++;
-              if (inNew) newIndex++;
-            }
-            if (missingDeltaRow) {
-              hash = null;
-            } else {
-              deltaFinished = true;
-              hash = xorProjectionHashes(hash, delta.finish());
-            }
-          } finally {
-            if (!deltaFinished) delta.free();
-          }
-        }
-        const scanProjectionRows = async (): Promise<{
-          hash: string;
-          count: number;
-        }> => {
-          const digest = createProjectionDigest();
-          let digestFinished = false;
-          let count = 0;
-          try {
-            let after: string | undefined;
-            for (;;) {
-              const range =
-                after === undefined
-                  ? undefined
-                  : IDBKeyRange.lowerBound(after, true);
-              const [keys, rows] = await Promise.all([
-                idbRequest(
-                  tx.objectStore("projections").getAllKeys(range, 256),
-                ),
-                idbRequest(tx.objectStore("projections").getAll(range, 256)),
-              ]);
-              for (const [index, key] of keys.entries()) {
-                const id = String(key);
-                if (
-                  hasSortedId(events, id) &&
-                  typeof rows[index] !== "undefined"
-                ) {
-                  count++;
-                  digest.update(
-                    id,
-                    projectionRowBytes(rows[index] as ProjectionBytes),
-                  );
-                }
-              }
-              if (keys.length < 256) break;
-              after = String(keys[keys.length - 1]);
-            }
-            digestFinished = true;
-            return { hash: digest.finish(), count };
-          } finally {
-            if (!digestFinished) digest.free();
-          }
-        };
-        if (hash === null) {
-          const scanned = await scanProjectionRows();
-          hash = scanned.hash;
-          rowCount = scanned.count;
-        }
-        let advanceFrom: ProjectionAdvanceFrom | undefined;
-        if (
-          validPrevious &&
-          validPrevious.snapshot === inventory.snapshot &&
-          previousMeta?.advance_from &&
-          validPrevious.logical_inventory === inventory.logical_inventory &&
-          validPrevious.events_digest === inventory.events_digest
-        ) {
-          advanceFrom = previousMeta.advance_from;
-        } else if (
-          validPrevious &&
-          validPrevious.snapshot !== inventory.snapshot &&
-          typeof validPrevious.logical_inventory === "string" &&
-          typeof validPrevious.events_digest === "string" &&
-          Array.isArray(validPrevious.bodies) &&
-          isStrictlyIncreasing(validPrevious.bodies) &&
-          Array.isArray(validPrevious.unretained_bodies) &&
-          isStrictlyIncreasing(validPrevious.unretained_bodies) &&
-          Array.isArray(validPrevious.selections) &&
-          Array.isArray(inventory.bodies) &&
-          isStrictlyIncreasing(inventory.bodies) &&
-          !validPrevious.bodies.some(
-            (bodyHash) => !hasSortedId(inventory.bodies, bodyHash),
-          )
-        ) {
-          const added = selectAddedInventoryIds(events, validPrevious.events);
-          if (
-            added &&
-            added.length > 0 &&
-            added.length <= maxIncrementalRecords()
-          ) {
-            const newBodies = inventory.bodies.filter(
-              (bodyHash) => !hasSortedId(validPrevious.bodies, bodyHash),
-            );
-            if (
-              !newBodies.some((bodyHash) =>
-                hasSortedId(validPrevious.unretained_bodies!, bodyHash),
-              )
-            ) {
-              advanceFrom = {
-                snapshot: validPrevious.snapshot,
-                logical_inventory: validPrevious.logical_inventory,
-                events_digest: validPrevious.events_digest,
-                count: validPrevious.events.length,
-                selections: validPrevious.selections,
-                added,
-                new_bodies: newBodies,
-              };
-            }
-          }
-        }
-        const producer = await idbRequest(
-          meta.get(PROJECTION_PRODUCER_KEY) as IDBRequest<string | undefined>,
-        );
-        inventories.put(inventory, "latest");
-        const selectionStore = tx.objectStore("selections");
-        const [inventoryKeys, metaKeys, selectionKeys] = await Promise.all([
-          idbRequest(inventories.getAllKeys()),
-          idbRequest(meta.getAllKeys()),
-          idbRequest(selectionStore.getAllKeys()),
-        ]);
-        const retainedMeta = new Set<string>([
-          PROJECTION_PRODUCER_KEY,
-          PROJECTION_LATEST_KEY,
-          projectionSnapshotKey(inventory.snapshot),
-        ]);
-        const retainedSelections = new Set<string>(inventory.selections);
-        for (const key of inventoryKeys)
-          if (String(key) !== "latest") inventories.delete(key);
-        for (const key of metaKeys) {
-          const name = String(key);
-          if (name.startsWith("projection:") && !retainedMeta.has(name))
-            meta.delete(key);
-        }
-        const presentSelections = new Set<string>();
-        for (const key of selectionKeys) {
-          const hashKey = String(key);
-          if (retainedSelections.has(hashKey)) presentSelections.add(hashKey);
-          else selectionStore.delete(key);
-        }
-        for (const hashKey of inventory.selections) {
-          if (!presentSelections.has(hashKey))
-            throw new Error(
-              "An import selection in the inventory is no longer cached. Download the records again.",
-            );
-        }
-        const prune = async (
-          store: IDBObjectStore,
-          verifyComplete: boolean,
-        ): Promise<number> => {
-          let after: string | undefined;
-          let retainedCount = 0;
-          for (;;) {
-            const range =
-              after === undefined
-                ? undefined
-                : IDBKeyRange.lowerBound(after, true);
-            const keys = await idbRequest(store.getAllKeys(range, 256));
-            for (const key of keys) {
-              const id = String(key);
-              if (hasSortedId(events, id)) retainedCount++;
-              else store.delete(key);
-            }
-            if (keys.length < 256) break;
-            after = String(keys[keys.length - 1]);
-          }
-          if (verifyComplete && retainedCount < events.length)
-            throw new Error(
-              "A record in the inventory is no longer cached. Download the records again.",
-            );
-          return retainedCount;
-        };
-        await prune(tx.objectStore("records"), true);
-        const retainedProjections = await prune(
-          tx.objectStore("projections"),
-          false,
-        );
-        if (retainedProjections !== rowCount) {
-          const scanned = await scanProjectionRows();
-          hash = scanned.hash;
-          rowCount = scanned.count;
-        }
-        meta.put(
-          {
-            version: PROJECTION_ROW_VERSION,
-            build: producer ?? "unknown",
-            events_digest: inventory.events_digest,
-            rows_hash: hash,
-            count: rowCount,
-            ...(advanceFrom && rowCount === events.length
-              ? { advance_from: advanceFrom }
-              : {}),
-          },
-          projectionSnapshotKey(inventory.snapshot),
-        );
-        meta.put(inventory.snapshot, PROJECTION_LATEST_KEY);
-      };
-      void execute().catch((error) => {
-        failure = tx.error ?? error;
-        try {
-          tx.abort();
-        } catch {}
-      });
-      tx.oncomplete = () => resolve();
-      tx.onabort = () =>
-        reject(
-          tx.error ??
-            failure ??
-            new Error("Local storage did not commit this inventory."),
+          tx.error ?? new Error("Local storage did not delete this record."),
         );
       tx.onerror = () => {};
     });

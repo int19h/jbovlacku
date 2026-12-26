@@ -654,7 +654,7 @@ The worker retains at most two `PersonalRanker` instances and frees an evicted i
 The ranker processes one worker job at a time and terminates the worker when an active page render aborts.
 The personal view writes nothing to IndexedDB, `localStorage`, or browser caches, and it sends no request when a private choice or key changes.
 A missing input, a missing base, or an unsupported input version leaves personal scores unavailable with an exact reason and offers the site view without substituting site scores.
-"Recompute from records" in the site view still uses the version 6 record and projection stores until the version 7 database upgrade deletes that path.
+Opening the app upgrades the browser IndexedDB database from version 6 to version 7. The upgrade deletes the inventory, records, projections, and selections stores and the projection keys in meta. Keys, drafts, the outbox, private choices, preferences, own-history caches, and saved search packages stay intact.
 
 Under the phone condition (390 by 844 viewport, 6x CPU restriction on the page thread) over the 89,688-record, 31,667-word English snapshot, prototype first-word ranking took 0.35 to 1.03 seconds.
 Later words and private-choice changes took 9 to 32 milliseconds, with 35 to 56 MiB of renderer PSS growth and zero persistent storage.
@@ -721,7 +721,7 @@ Place circles keep equal dimensions of 1.45em beside word links. Numeric badges 
 The audit measures linked and unlinked place markers in body text and 21px definition prose.
 
 Browser tests measure controls at 1280 and 360 CSS pixels, including new controls without a target class.
-They cover populated builders, key states, delivery records, expanded place fields, compound words, rafsi claims, record comparisons, public profiles, and key handovers.
+They cover populated builders, key states, delivery records, expanded place fields, compound words, rafsi claims, public profiles, and key handovers.
 They measure retired-key reporting, trust without a key, delivered outbox links, and the untested-backup action on Publish.
 They check sentences in the first-signature dialog, identity continuity, and Publish root, component, and competing claim notices.
 
@@ -805,7 +805,6 @@ The browser tests wait for the shared core before they prepare signed fixtures.
 Controlled tests keep delivery acceptance, word-view readiness, and AI control readiness separate.
 Saved-draft return tests wait for the restore transaction and retain the original prose through reload.
 Revision comparison tests wait for the rendered word page and initialized core, including delayed startup.
-The calculator race tests use their own browser database.
 The development guide lists local tests. Their scope does not establish full specification conformance or public deployment readiness.
 
 ## Target features without an implementation

@@ -314,9 +314,7 @@ test("P13 [F]: Tab to Add as entered and mouse click on Add both add the part an
   }
   await expect(addEntered).toBeFocused();
   await page.keyboard.press("Enter");
-  expect(
-    await addInput.evaluate((el) => document.activeElement === el),
-  ).toBe(true);
+  await expect(addInput).toBeFocused();
 
   await expect(components.locator("li.part")).toHaveCount(1);
   await expect(components.locator("li.part").first()).toContainText("cuk");
@@ -330,9 +328,7 @@ test("P13 [F]: Tab to Add as entered and mouse click on Add both add the part an
   });
   await expect(addDunda).toBeVisible();
   await addDunda.click();
-  expect(
-    await addInput.evaluate((el) => document.activeElement === el),
-  ).toBe(true);
+  await expect(addInput).toBeFocused();
 
   await expect(components.locator("li.part")).toHaveCount(2);
   await expect(addInput).toBeFocused();
@@ -460,6 +456,15 @@ test("P9 [F]: saving the English package twice in Tab 2 keeps Tab 1 field node, 
     "The English package is refreshed.",
   );
   await tab2.close();
+  const notices = tab1.locator("main p.notice", {
+    hasText: PACKAGE_NOTICE_TEXT,
+  });
+  const useButtons = tab1.getByRole("button", {
+    name: "Use the current packages",
+    exact: true,
+  });
+  await expect(notices).toHaveCount(1, { timeout: 3000 });
+  await expect(useButtons).toHaveCount(1);
   await tab1.waitForTimeout(450);
 
   await expect(addInput).toHaveValue("cuk", { timeout: 1500 });
@@ -474,16 +479,6 @@ test("P9 [F]: saving the English package twice in Tab 2 keeps Tab 1 field node, 
     return String(d.revision);
   });
   expect(revisionAfterSignal).toBe(revisionBefore);
-
-  const notices = tab1.locator("main p.notice", {
-    hasText: PACKAGE_NOTICE_TEXT,
-  });
-  const useButtons = tab1.getByRole("button", {
-    name: "Use the current packages",
-    exact: true,
-  });
-  await expect(notices).toHaveCount(1, { timeout: 3000 });
-  await expect(useButtons).toHaveCount(1);
 
   const announcements = await tab1.evaluate(
     () => (globalThis as any).__p9StatusAnnouncements as string[],
@@ -1260,14 +1255,14 @@ test("P20 [F]: uncommitted values in all four change-only fields survive a packa
   await otherRafsi.focus();
   await tab1.keyboard.type("san, sa'e");
   await triggerPackageChange();
-  await tab1.waitForTimeout(500);
-  await expect(otherRafsi).toHaveValue("san, sa'e", { timeout: 1500 });
-  await expect(otherRafsi).toBeFocused();
   const btn1 = tab1.getByRole("button", {
     name: "Use the current packages",
     exact: true,
   });
   await expect(btn1).toBeVisible({ timeout: 3000 });
+  await tab1.waitForTimeout(450);
+  await expect(otherRafsi).toHaveValue("san, sa'e", { timeout: 1500 });
+  await expect(otherRafsi).toBeFocused();
   await btn1.evaluate((el: HTMLElement) => el.click());
   await expect(btn1).toHaveCount(0);
   await expect(
@@ -1296,14 +1291,14 @@ test("P20 [F]: uncommitted values in all four change-only fields survive a packa
   await otherSource.focus();
   await tab1.keyboard.type("cukta");
   await triggerPackageChange();
-  await tab1.waitForTimeout(500);
-  await expect(otherSource).toHaveValue("cukta", { timeout: 1500 });
-  await expect(otherSource).toBeFocused();
   const btn2 = tab1.getByRole("button", {
     name: "Use the current packages",
     exact: true,
   });
   await expect(btn2).toBeVisible({ timeout: 3000 });
+  await tab1.waitForTimeout(450);
+  await expect(otherSource).toHaveValue("cukta", { timeout: 1500 });
+  await expect(otherSource).toBeFocused();
   await btn2.evaluate((el: HTMLElement) => el.click());
   await expect(btn2).toHaveCount(0);
   await expect(
@@ -1349,14 +1344,14 @@ test("P20 [F]: uncommitted values in all four change-only fields survive a packa
   await langTag.focus();
   await tab1.keyboard.type("fr");
   await triggerPackageChange();
-  await tab1.waitForTimeout(500);
-  await expect(langTag).toHaveValue("fr", { timeout: 1500 });
-  await expect(langTag).toBeFocused();
   const btn3 = tab1.getByRole("button", {
     name: "Use the current packages",
     exact: true,
   });
   await expect(btn3).toBeVisible({ timeout: 3000 });
+  await tab1.waitForTimeout(450);
+  await expect(langTag).toHaveValue("fr", { timeout: 1500 });
+  await expect(langTag).toBeFocused();
   await btn3.evaluate((el: HTMLElement) => el.click());
   await expect(btn3).toHaveCount(0);
   await expect(
@@ -1404,14 +1399,14 @@ test("P20 [F]: uncommitted values in all four change-only fields survive a packa
   await weightNum.focus();
   await tab1.keyboard.type("27");
   await triggerPackageChange();
-  await tab1.waitForTimeout(500);
-  await expect(weightNum).toHaveValue("27", { timeout: 1500 });
-  await expect(weightNum).toBeFocused();
   const btn4 = tab1.getByRole("button", {
     name: "Use the current packages",
     exact: true,
   });
   await expect(btn4).toBeVisible({ timeout: 3000 });
+  await tab1.waitForTimeout(450);
+  await expect(weightNum).toHaveValue("27", { timeout: 1500 });
+  await expect(weightNum).toBeFocused();
   await btn4.evaluate((el: HTMLElement) => el.click());
   await expect(btn4).toHaveCount(0);
   await expect(
