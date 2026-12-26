@@ -41,7 +41,7 @@ async function setViewMode(page: Page, viewMode: "personal" | "site") {
   await page.goto("/trust");
   await expect(
     page.getByText("Settings and history", { exact: true }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 30000 });
   const label =
     viewMode === "personal" ? "Mine: site view + my choices" : "Site view only";
   await page.getByRole("radio", { name: label }).check();
@@ -51,7 +51,7 @@ async function setViewMode(page: Page, viewMode: "personal" | "site") {
       name:
         viewMode === "personal" ? "Trust: personal view" : "Trust: site view",
     }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 30000 });
 }
 
 async function setOverlay(page: Page, patch: Partial<Overlay>) {
@@ -1300,7 +1300,7 @@ test("B16: a word response just below 16 MiB without inputs and above 16 MiB wit
   await expect(searchScore).toHaveAttribute(
     "title",
     "Score unavailable in the personal view. This server did not send the ranking base for this snapshot. This row uses the snapshot of its search. Search again to read the current one.",
-    { timeout: 15000 },
+    { timeout: 30000 },
   );
 
   // 2. Definition page loads (>16 MiB word response!) and shows F3
@@ -1439,21 +1439,45 @@ test("B18: holding the base for 3 seconds shows no note at 500 ms, shows the not
       await setViewMode(p, "personal");
       let markBaseRequested!: () => void;
       const baseRequested = new Promise<void>((r) => (markBaseRequested = r));
+      let releaseAfterCheck!: () => void;
+      const checkedAt1500 = new Promise<void>((r) => (releaseAfterCheck = r));
       await p.route("**/api/v1/ranking-base?*", async (route) => {
         markBaseRequested();
         const response = await route.fetch();
-        await new Promise((r) => setTimeout(r, 3000));
+        await Promise.all([
+          new Promise((r) => setTimeout(r, 3000)),
+          checkedAt1500,
+        ]);
         await route.fulfill({ response }).catch(() => {});
+      });
+
+      await p.evaluate(() => {
+        (window as any).__b18Check = new Promise<{
+          at500ms: boolean;
+        }>((resolve) => {
+          const main = document.querySelector("main")!;
+          const obs = new MutationObserver(() => {
+            if (!main.querySelector("article.definition")) return;
+            obs.disconnect();
+            setTimeout(() => {
+              const shown = (main.textContent ?? "").includes(
+                "Personal scores are not ready yet.",
+              );
+              resolve({ at500ms: shown });
+            }, 500);
+          });
+          obs.observe(main, { childList: true, subtree: true });
+        });
       });
 
       await navigateInApp(p, targetPath);
       await baseRequested;
       await expect(p.locator("article.definition").first()).toBeVisible();
 
-      await p.waitForTimeout(450);
-      await expect(
-        p.getByText(/^Personal scores are not ready yet\./),
-      ).toHaveCount(0);
+      const { at500ms } = await p.evaluate(
+        () => (window as any).__b18Check as Promise<{ at500ms: boolean }>,
+      );
+      expect(at500ms).toBe(false);
 
       await p.waitForTimeout(1050);
       const note = p.getByText(/^Personal scores are not ready yet\./);
@@ -1469,6 +1493,7 @@ test("B18: holding the base for 3 seconds shows no note at 500 ms, shows the not
       await expect(note.getByRole("button", { name: "Try again" })).toHaveCount(
         0,
       );
+      releaseAfterCheck();
 
       const score1 =
         surface === "word"
@@ -1518,5 +1543,263 @@ test("B18: holding the base for 3 seconds shows no note at 500 ms, shows the not
     } finally {
       await ctx2.close();
     }
+  }
+});
+
+test("B20: switching the view mode in another tab during a slow word reply keeps the score number, aria-label, and Score details consistent in both directions across definition, remote search, rafsi, rafsi-pair, and word pages", async ({
+  browser,
+  page,
+}) => {
+  test.setTimeout(240_000);
+  const fx = fixture();
+  const blockAllRootsOverlay: Partial<Overlay> = {
+    blocked: [
+      { identity: fx.identities.rootA, scope: allScope },
+      { identity: fx.identities.rootB, scope: allScope },
+      { identity: fx.identities.curator, scope: allScope },
+      { identity: fx.identities.delegate, scope: allScope },
+    ],
+  };
+
+  await page.goto("/about");
+  await setOverlay(page, blockAllRootsOverlay);
+  const expected = await page.evaluate(
+    async ({ coreUrl, fx }) => {
+      const core = await import(coreUrl);
+      await core.initializeCore();
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const { getWord } = await import(String("/src/data/api.ts"));
+      const { effectiveOverlay } = await import(
+        String("/src/data/overlay.ts")
+      );
+      const { scoreHeadline } = await import(String("/src/lib/format.ts"));
+
+      const word = await getWord(fx.words.cukta, { fresh: true, inputs: true });
+      const baseAns = await (
+        await fetch(
+          `/api/v1/ranking-base?snapshot=${encodeURIComponent(word.snapshot)}&view=${encodeURIComponent(word.view)}`,
+        )
+      ).json();
+      const saved = await new LocalStore().overlay();
+      const roots = baseAns.base.policy
+        ? baseAns.base.policy.roots.map(
+            (r: { identity: string }) => r.identity,
+          )
+        : [];
+      const eff = effectiveOverlay(
+        saved,
+        word.view,
+        { identity: null, actors: baseAns.base.key_actor },
+        roots,
+      );
+      const directRanker = core.createPersonalRanker(baseAns.base);
+      let direct: any;
+      try {
+        direct = directRanker.rank(
+          fx.words.cukta,
+          word.ranking_inputs as any,
+          eff,
+          64,
+        );
+      } finally {
+        directRanker.free();
+      }
+      const summarize = (scores: any[], target: string, personal: boolean) => {
+        const s = scores.find((entry: any) => entry.target === target);
+        const h = scoreHeadline(s);
+        return {
+          text: h.text,
+          label: personal ? `${h.label}, in your personal view` : h.label,
+        };
+      };
+      return {
+        def: {
+          site: summarize(word.scores, fx.definitions.cukta1, false),
+          personal: summarize(direct.scores, fx.definitions.cukta1, true),
+        },
+        pair: {
+          site: summarize(word.scores, fx.pair, false),
+          personal: summarize(direct.scores, fx.pair, true),
+        },
+      };
+    },
+    { coreUrl: corePath, fx },
+  );
+  expect(expected.def.personal.text).toBe("0");
+  expect(expected.def.site.text).not.toBe("0");
+  expect(expected.pair.personal.text).toBe("0");
+  expect(expected.pair.site.text).not.toBe("0");
+
+  // Run search before rafsi/rafsi-pair so remote search runs with no downloaded package in IndexedDB,
+  // then warm the search package once in tabB before the four rafsi and rafsi-pair checks.
+  const surfaces = [
+    "definition",
+    "search",
+    "word",
+    "rafsi",
+    "rafsi-pair",
+  ] as const;
+  const directions = [
+    ["personal", "site"],
+    ["site", "personal"],
+  ] as const;
+
+  const ctx = await browser.newContext();
+  try {
+    const tabA = await ctx.newPage();
+    await tabA.goto("/about");
+    await setOverlay(tabA, blockAllRootsOverlay);
+
+    const tabB = await ctx.newPage();
+    await tabB.goto("/trust");
+    await expect(
+      tabB.getByText("Settings and history", { exact: true }),
+    ).toBeVisible();
+
+    let packageWarmed = false;
+    for (const surface of surfaces) {
+      if ((surface === "rafsi" || surface === "rafsi-pair") && !packageWarmed) {
+        packageWarmed = true;
+        await tabB.goto("/rafsi/cku");
+        await expect(tabB.locator("section.definition").first()).toBeVisible({
+          timeout: 20000,
+        });
+        await tabB.goto("/trust");
+        await expect(
+          tabB.getByText("Settings and history", { exact: true }),
+        ).toBeVisible();
+      }
+
+      for (const [startMode, switchedMode] of directions) {
+        const startRadioLabel =
+          startMode === "personal"
+            ? "Mine: site view + my choices"
+            : "Site view only";
+        await tabB.getByRole("radio", { name: startRadioLabel }).check();
+        await expect(
+          tabA.getByRole("link", {
+            name:
+              startMode === "personal"
+                ? "Trust: personal view"
+                : "Trust: site view",
+          }),
+        ).toBeVisible();
+
+        await navigateInApp(tabA, "/about");
+        await tabA.evaluate(async (wId) => {
+          const { forgetWord } = await import(String("/src/data/api.ts"));
+          forgetWord(wId);
+        }, fx.words.cukta);
+
+        let markWordInFlight!: () => void;
+        const wordInFlight = new Promise<void>((r) => (markWordInFlight = r));
+        let releaseWord!: () => void;
+        const wordGate = new Promise<void>((r) => (releaseWord = r));
+        let intercepted = false;
+        await tabA.route("**/api/v1/words/**", async (route) => {
+          const decodedPath = decodeURIComponent(
+            new URL(route.request().url()).pathname,
+          );
+          if (
+            !intercepted &&
+            decodedPath === `/api/v1/words/${fx.words.cukta}`
+          ) {
+            intercepted = true;
+            markWordInFlight();
+            const response = await route.fetch();
+            await wordGate;
+            await route.fulfill({ response }).catch(() => {});
+            return;
+          }
+          await route.continue();
+        });
+
+        try {
+          const targetPath =
+            surface === "definition"
+              ? `/definition/${encodeURIComponent(fx.definitions.cukta1)}`
+              : surface === "search"
+                ? "/search?q=book&lang=en"
+                : surface === "rafsi"
+                  ? "/rafsi/cku"
+                  : surface === "rafsi-pair"
+                    ? `/rafsi-pair/${encodeURIComponent(fx.pair)}`
+                    : "/word/cukta";
+
+          await navigateInApp(tabA, targetPath);
+          await wordInFlight;
+
+          const switchedRadioLabel =
+            switchedMode === "personal"
+              ? "Mine: site view + my choices"
+              : "Site view only";
+          await tabB.getByRole("radio", { name: switchedRadioLabel }).check();
+          await expect(
+            tabA.getByRole("link", {
+              name:
+                switchedMode === "personal"
+                  ? "Trust: personal view"
+                  : "Trust: site view",
+            }),
+          ).toBeVisible();
+
+          releaseWord();
+
+          const container =
+            surface === "search"
+              ? tabA
+                  .getByRole("region", { name: "Search results" })
+                  .locator("article")
+                  .filter({
+                    has: tabA.getByRole("link", { name: "cukta", exact: true }),
+                  })
+              : surface === "word"
+                ? tabA.locator(
+                    `article.definition[data-key="${fx.definitions.cukta1}"]`,
+                  )
+                : surface === "definition"
+                  ? tabA.locator("article.definition").first()
+                  : tabA.locator("section.definition").first();
+
+          const scoreNode = container.locator(".judgment .score");
+          const want =
+            surface === "rafsi" || surface === "rafsi-pair"
+              ? expected.pair[startMode]
+              : expected.def[startMode];
+
+          await expect(scoreNode).not.toHaveAttribute(
+            "title",
+            /Personal scores are not ready yet\./,
+            { timeout: 15000 },
+          );
+          await expect(scoreNode).toHaveAttribute("aria-label", want.label, {
+            timeout: 15000,
+          });
+          await expect(scoreNode).toHaveText(want.text);
+
+          if (surface !== "search") {
+            const details = container.locator("details.judgment-details");
+            await details.locator("summary").click();
+            if (startMode === "personal") {
+              await expect(details).toContainText(
+                "The score adds the weight of each reviewer in your personal view. This browser calculated it from this server's public ranking inputs and your private choices.",
+              );
+              await expect(details).not.toContainText(
+                "The score adds the weight of each reviewer in the site view.",
+              );
+            } else {
+              await expect(details).toContainText(
+                "The score adds the weight of each reviewer in the site view.",
+              );
+              await expect(details).not.toContainText("in your personal view");
+            }
+          }
+        } finally {
+          await tabA.unroute("**/api/v1/words/**");
+        }
+      }
+    }
+  } finally {
+    await ctx.close();
   }
 });

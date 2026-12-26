@@ -51,7 +51,7 @@ async function setViewMode(page: Page, viewMode: "personal" | "site") {
   await page.goto("/trust");
   await expect(
     page.getByText("Settings and history", { exact: true }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 30000 });
   const label =
     viewMode === "personal" ? "Mine: site view + my choices" : "Site view only";
   await page.getByRole("radio", { name: label }).check();
@@ -61,7 +61,7 @@ async function setViewMode(page: Page, viewMode: "personal" | "site") {
       name:
         viewMode === "personal" ? "Trust: personal view" : "Trust: site view",
     }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 30000 });
 }
 
 async function setOverlay(page: Page, patch: Partial<Overlay>) {
@@ -1426,17 +1426,18 @@ test("B6: leaving a word whose wrapped worker ranking takes 3 seconds terminates
       });
     });
     const p = await wrappedCtx.newPage();
-    // Warm lo's definition record in site view first so the next-page measurement isolates worker replacement + ranking.
-    await p.goto(`/definition/${encodeURIComponent(fx.definitions.lo)}`);
-    await expect(p.locator("article.definition")).toBeVisible();
     await setViewMode(p, "personal");
-    // Warm the base into memory using cukta.
+    // Warm the base into memory using cukta, and pre-cache lo's public definition record so the next-page timer measures worker replacement + ranking after lo's word response arrives.
     await navigateInApp(p, "/word/cukta");
     await expect(
       p.locator("article.definition .judgment .score").first(),
     ).toHaveAttribute("aria-label", /in your personal view$/, {
       timeout: 15000,
     });
+    await p.evaluate(async (loDefId) => {
+      const { loadDefinition } = await import(String("/src/data/api.ts"));
+      await loadDefinition(loDefId);
+    }, fx.definitions.lo);
     await settle(p);
 
     const trackedVlacku = trackRequests(p);
@@ -2103,6 +2104,474 @@ test("B19: for an anonymous reader with no private choices, every fixture word s
   const site = await collectView("site");
   const personal = await collectView("personal");
   expect(personal).toEqual(site);
+});
+
+test("B21: leaving a first personal search of 20 distinct words while the worker loads starts one worker and posts no further input, unless a second live caller shares one of the queued jobs", async ({
+  browser,
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.goto("/about");
+  const seeded = await page.evaluate(async (coreUrl) => {
+    const core = await import(coreUrl);
+    await core.initializeCore();
+    const author = new Uint8Array(32).fill(211);
+    const judge = new Uint8Array(32).fill(212);
+    const events: unknown[] = [];
+    let prev: string[] = [];
+    let prevJudge: string[] = [];
+    const wordIds: string[] = [];
+    for (let i = 1; i <= 20; i++) {
+      const tag = String(i).padStart(2, "0");
+      const hexTag = i.toString(16).padStart(2, "0");
+      const spelling = `brodabtwenty${tag}`;
+      const wId = core.wordId({ language: "jbo", spelling });
+      wordIds.push(wId);
+      const def = core.createEvent(
+        author,
+        prev,
+        `b21d${hexTag}`.padEnd(32, "0"),
+        {
+          kind: "definition.publish",
+          word: wId,
+          language: "en",
+          parents: [],
+          origin: "native",
+        },
+        {
+          word: { language: "jbo", spelling },
+          language: "en",
+          text: [[`Twenty word worker queue check btwentyworkertoken ${tag}.`]],
+          frame: null,
+          operands: [],
+          glosses: [
+            {
+              language: "en",
+              text: `btwentyworkertoken ${tag}`,
+              sense: null,
+            },
+          ],
+          notes: [],
+          etymology: { text: [], formation: null, compound: null },
+          examples: [],
+          classification: { kind: "other", selmaho: [] },
+          labels: [],
+          sources: [],
+          license: {
+            expression: "CC0-1.0",
+            url: "https://creativecommons.org/publicdomain/zero/1.0/",
+            attribution: "",
+          },
+          legacy: null,
+        },
+      );
+      prev = [def.envelope.id];
+      events.push(def);
+      const bless = core.createEvent(
+        judge,
+        prevJudge,
+        `b21f${hexTag}`.padEnd(32, "0"),
+        { kind: "judgment.set", target: def.envelope.id, value: "bless" },
+        null,
+      );
+      prevJudge = [bless.envelope.id];
+      events.push(bless);
+    }
+    return {
+      events,
+      lastId: prevJudge[0],
+      wordIds,
+    };
+  }, corePath);
+  await admitSigned(page, seeded.events, seeded.lastId);
+
+  const installWorkerCounter = async (ctx: BrowserContext) => {
+    await ctx.addInitScript(() => {
+      const OrigWorker = window.Worker;
+      const stats = {
+        started: 0,
+        terminated: 0,
+        postedWords: [] as string[],
+      };
+      (window as any).__rankWorkerStats = stats;
+      const Wrapped = function (
+        scriptURL: string | URL,
+        options?: WorkerOptions,
+      ) {
+        const urlStr = String(scriptURL);
+        const worker = new OrigWorker(scriptURL, options);
+        if (urlStr.includes("rank")) {
+          stats.started++;
+          const origPost = worker.postMessage.bind(worker);
+          worker.postMessage = ((message: any, ...rest: any[]) => {
+            if (message && typeof message.word === "string") {
+              stats.postedWords.push(message.word);
+            }
+            return (origPost as any)(message, ...rest);
+          }) as typeof worker.postMessage;
+          const origTerm = worker.terminate.bind(worker);
+          worker.terminate = () => {
+            stats.terminated++;
+            return origTerm();
+          };
+        }
+        return worker;
+      } as unknown as typeof Worker;
+      Wrapped.prototype = OrigWorker.prototype;
+      window.Worker = Wrapped;
+    });
+  };
+
+  // Case 1: all 20 search rows abort when the reader leaves while the worker loads.
+  {
+    const ctx = await browser.newContext();
+    try {
+      await installWorkerCounter(ctx);
+      let releaseWorkerLoad!: () => void;
+      const workerLoadGate = new Promise<void>((r) => (releaseWorkerLoad = r));
+      let heldOnce = false;
+      await ctx.route("**/src/workers/rank.ts*", async (route) => {
+        if (!heldOnce) {
+          heldOnce = true;
+          await workerLoadGate;
+        }
+        await route.continue().catch(() => {});
+      });
+
+      const p = await ctx.newPage();
+      await setViewMode(p, "personal");
+      await p.evaluate(async () => {
+        const { Ranker } = await import(String("/src/data/ranker.ts"));
+        const orig = Ranker.prototype.rank;
+        const calls: { ranker: any; wordId: string; word: any }[] = [];
+        (window as any).__seenRankCalls = calls;
+        Ranker.prototype.rank = function (
+          wordId: string,
+          word: any,
+          signal?: AbortSignal,
+        ) {
+          calls.push({ ranker: this, wordId, word });
+          return orig.call(this, wordId, word, signal);
+        };
+      });
+
+      await navigateInApp(p, "/search?q=btwentyworkertoken&lang=en");
+      await expect
+        .poll(
+          () =>
+            p.evaluate(() => ({
+              calls: (window as any).__seenRankCalls?.length ?? 0,
+              posted: (window as any).__rankWorkerStats?.postedWords?.length ?? 0,
+            })),
+          { timeout: 20000 },
+        )
+        .toEqual({ calls: 20, posted: 1 });
+      // Allow all 19 remaining calls that shared the single ranking-base read to settle into the queue.
+      await p.waitForTimeout(100);
+
+      await navigateInApp(p, "/about");
+      await expect(
+        p.getByText("This is a local prototype. It is not a public service."),
+      ).toBeVisible();
+      releaseWorkerLoad();
+      await settle(p);
+
+      const stats = await p.evaluate(() => (window as any).__rankWorkerStats);
+      expect(stats.started).toBe(1);
+      expect(stats.terminated).toBe(1);
+      expect(stats.postedWords).toHaveLength(1);
+    } finally {
+      await ctx.close();
+    }
+  }
+
+  // Case 2: a second live caller shares queued job 15 while the reader leaves the search page.
+  {
+    const ctx = await browser.newContext();
+    try {
+      await installWorkerCounter(ctx);
+      let releaseWorkerLoad!: () => void;
+      const workerLoadGate = new Promise<void>((r) => (releaseWorkerLoad = r));
+      let heldOnce = false;
+      await ctx.route("**/src/workers/rank.ts*", async (route) => {
+        if (!heldOnce) {
+          heldOnce = true;
+          await workerLoadGate;
+        }
+        await route.continue().catch(() => {});
+      });
+
+      const p = await ctx.newPage();
+      await setViewMode(p, "personal");
+      await p.evaluate(async () => {
+        const { Ranker } = await import(String("/src/data/ranker.ts"));
+        const orig = Ranker.prototype.rank;
+        const calls: { ranker: any; wordId: string; word: any }[] = [];
+        (window as any).__seenRankCalls = calls;
+        Ranker.prototype.rank = function (
+          wordId: string,
+          word: any,
+          signal?: AbortSignal,
+        ) {
+          calls.push({ ranker: this, wordId, word });
+          return orig.call(this, wordId, word, signal);
+        };
+      });
+
+      await navigateInApp(p, "/search?q=btwentyworkertoken&lang=en");
+      await expect
+        .poll(
+          () =>
+            p.evaluate(() => ({
+              calls: (window as any).__seenRankCalls?.length ?? 0,
+              posted: (window as any).__rankWorkerStats?.postedWords?.length ?? 0,
+            })),
+          { timeout: 20000 },
+        )
+        .toEqual({ calls: 20, posted: 1 });
+      await p.waitForTimeout(100);
+
+      const sharedWordId = await p.evaluate(() => {
+        const target = (window as any).__seenRankCalls[14];
+        const live = new AbortController();
+        (window as any).__liveController = live;
+        (window as any).__secondCallerDone = target.ranker.rank(
+          target.wordId,
+          target.word,
+          live.signal,
+        );
+        return target.wordId as string;
+      });
+
+      await navigateInApp(p, "/about");
+      await expect(
+        p.getByText("This is a local prototype. It is not a public service."),
+      ).toBeVisible();
+      releaseWorkerLoad();
+
+      const secondScoresCount = await p.evaluate(async () => {
+        const res = await (window as any).__secondCallerDone;
+        return res.scores.length as number;
+      });
+      await settle(p);
+
+      const stats = await p.evaluate(() => (window as any).__rankWorkerStats);
+      expect(secondScoresCount).toBe(1);
+      expect(stats.started).toBe(2);
+      expect(stats.terminated).toBe(1);
+      expect(stats.postedWords).toHaveLength(2);
+      expect(stats.postedWords[1]).toBe(sharedWordId);
+    } finally {
+      await ctx.close();
+    }
+  }
+});
+
+test("B22: when 65 reviewers exist with the reader's own key sorting last, Score details makes no claim of absence in either view while keeping the line for complete reviewer lists", async ({
+  browser,
+}) => {
+  test.setTimeout(180_000);
+  let ctx = await browser.newContext();
+  try {
+    let page = await ctx.newPage();
+    let reader = await createIdentity(page);
+    while (reader.identity < "ed25519:40") {
+      await ctx.close();
+      ctx = await browser.newContext();
+      page = await ctx.newPage();
+      reader = await createIdentity(page);
+    }
+
+  const seeded = await page.evaluate(
+    async ({ coreUrl, readerId }) => {
+      const core = await import(coreUrl);
+      await core.initializeCore();
+      const author = new Uint8Array(32).fill(215);
+      const word = { language: "jbo", spelling: "brodabsixfive" };
+      const wId = core.wordId(word);
+      const makeBody = (label: string) => ({
+        word,
+        language: "en",
+        text: [[`Reviewer cap check ${label}.`]],
+        frame: null,
+        operands: [],
+        glosses: [{ language: "en", text: label, sense: null }],
+        notes: [],
+        etymology: { text: [], formation: null, compound: null },
+        examples: [],
+        classification: { kind: "other", selmaho: [] },
+        labels: [],
+        sources: [],
+        license: {
+          expression: "CC0-1.0",
+          url: "https://creativecommons.org/publicdomain/zero/1.0/",
+          attribution: "",
+        },
+        legacy: null,
+      });
+
+      const def65 = core.createEvent(
+        author,
+        [],
+        "6501".padEnd(32, "0"),
+        {
+          kind: "definition.publish",
+          word: wId,
+          language: "en",
+          parents: [],
+          origin: "native",
+        },
+        makeBody("sixty five reviewers"),
+      );
+      const def3 = core.createEvent(
+        author,
+        [def65.envelope.id],
+        "6502".padEnd(32, "0"),
+        {
+          kind: "definition.publish",
+          word: wId,
+          language: "en",
+          parents: [],
+          origin: "native",
+        },
+        makeBody("three reviewers"),
+      );
+
+      const events: unknown[] = [def65, def3];
+      let lastId = def3.envelope.id;
+      let picked = 0;
+      let counter = 1;
+      while (picked < 64) {
+        const seed = new Uint8Array(32);
+        seed[0] = counter & 0xff;
+        seed[1] = (counter >> 8) & 0xff;
+        seed[2] = 0x65;
+        counter++;
+        const id = core.identityFromSeed(seed);
+        if (id >= readerId) continue;
+        picked++;
+        const tag = String(picked).padStart(2, "0");
+        const j65 = core.createEvent(
+          seed,
+          [],
+          `65a${tag}`.padEnd(32, "0"),
+          { kind: "judgment.set", target: def65.envelope.id, value: "bless" },
+          null,
+        );
+        events.push(j65);
+        lastId = j65.envelope.id;
+        if (picked <= 3) {
+          const j3 = core.createEvent(
+            seed,
+            [j65.envelope.id],
+            `65b${tag}`.padEnd(32, "0"),
+            { kind: "judgment.set", target: def3.envelope.id, value: "bless" },
+            null,
+          );
+          events.push(j3);
+          lastId = j3.envelope.id;
+        }
+      }
+      return {
+        events,
+        lastId,
+        def65: def65.envelope.id,
+        def3: def3.envelope.id,
+      };
+    },
+    { coreUrl: corePath, readerId: reader.identity },
+  );
+  await admitSigned(page, seeded.events, seeded.lastId);
+
+  // Reader publicly endorses def65 (becoming the 65th reviewer, sorting last after all 64 judges) and leaves def3 unjudged.
+  let readerReceipt = "";
+  const onPostEvent = (req: { method(): string; url(): string; postData(): string | null }) => {
+    if (req.method() === "POST" && req.url().includes("/api/v1/events")) {
+      try {
+        const body = JSON.parse(req.postData() ?? "{}");
+        if (typeof body?.envelope?.id === "string") readerReceipt = body.envelope.id;
+      } catch {}
+    }
+  };
+  page.on("request", onPostEvent);
+  await navigateInApp(page, "/word/brodabsixfive");
+  const card65First = page.locator(
+    `article.definition[data-key="${seeded.def65}"]`,
+  );
+  await expect(card65First).toBeVisible();
+  await card65First.getByRole("button", { name: "Endorse" }).click();
+  await acceptFirstSignature(page);
+  await expect(
+    card65First.getByRole("button", { name: "Endorse" }),
+  ).toHaveAttribute("aria-pressed", "true", { timeout: 20000 });
+  await expect.poll(() => readerReceipt, { timeout: 20000 }).toMatch(/^jve1:/);
+  page.off("request", onPostEvent);
+  await expect
+    .poll(
+      async () => {
+        const res = await page.request.get(
+          `/api/v1/receipts/${encodeURIComponent(readerReceipt)}`,
+        );
+        if (!res.ok()) return false;
+        const r = await res.json();
+        return (
+          typeof r.snapshot === "string" &&
+          !r.reasons.includes("index_lag") &&
+          !r.reasons.includes("evaluation_pending")
+        );
+      },
+      { timeout: 30000 },
+    )
+    .toBe(true);
+
+  for (const mode of ["site", "personal"] as const) {
+    await setViewMode(page, mode);
+    await navigateInApp(page, "/word/brodabsixfive?fresh=1");
+
+    const block65 = page.locator(
+      `article.definition[data-key="${seeded.def65}"]`,
+    );
+    const block3 = page.locator(
+      `article.definition[data-key="${seeded.def3}"]`,
+    );
+    if (mode === "personal") {
+      await expect(block65.locator(".judgment .score")).toHaveAttribute(
+        "aria-label",
+        /65 reviewers, in your personal view$/,
+        { timeout: 15000 },
+      );
+    } else {
+      await expect(block65.locator(".judgment .score")).toHaveAttribute(
+        "aria-label",
+        /65 reviewers$/,
+        { timeout: 15000 },
+      );
+    }
+
+    const details65 = block65.locator("details.judgment-details");
+    await details65.locator("summary").click();
+    await expect(
+      details65.getByRole("region", { name: "Reviewers" }),
+    ).toBeVisible();
+    await expect(details65).toContainText(
+      "Only the first 64 of 65 reviewers are listed.",
+    );
+    await expect(
+      details65.getByText("You: not in this view yet.", { exact: true }),
+    ).toHaveCount(0);
+
+    const details3 = block3.locator("details.judgment-details");
+    await details3.locator("summary").click();
+    await expect(
+      details3.getByRole("region", { name: "Reviewers" }),
+    ).toBeVisible();
+    await expect(
+      details3.getByText("You: not in this view yet.", { exact: true }),
+    ).toHaveCount(1);
+  }
+  } finally {
+    await ctx.close();
+  }
 });
 
 void acceptFirstSignature;

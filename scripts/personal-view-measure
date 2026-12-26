@@ -598,21 +598,75 @@ async function runProductUiTrial(options) {
       }
 
       const lastWord = laterWords[laterWords.length - 1];
-      await delay(300);
-      await page.evaluate(() => {
-        const a = document.createElement("a");
-        a.href = "/about";
-        a.style.display = "none";
-        document.body.append(a);
-        a.click();
-        a.remove();
-      });
-      await page
-        .getByText("This is a local prototype. It is not a public service.")
-        .waitFor({ timeout: 15000 });
-      await delay(300);
+      const blockedIdentity = "ed25519:" + "ab".repeat(32);
+      const reopenLastWord = async () => {
+        await delay(300);
+        await page.evaluate(() => {
+          const a = document.createElement("a");
+          a.href = "/about";
+          a.style.display = "none";
+          document.body.append(a);
+          a.click();
+          a.remove();
+        });
+        await page
+          .getByText("This is a local prototype. It is not a public service.")
+          .waitFor({ timeout: 15000 });
+        await delay(300);
+      };
 
-      await page.evaluate(async () => {
+      // Re-open the same word first without changing any private choice.
+      await reopenLastWord();
+      const m3UnchangedRequests = [];
+      const onM3UnchangedReq = (req) => {
+        const u = new URL(req.url());
+        if (u.pathname.startsWith("/api/v1/")) {
+          m3UnchangedRequests.push(
+            `${req.method()} ${decodeURIComponent(u.pathname + u.search)}`,
+          );
+        }
+      };
+      page.on("request", onM3UnchangedReq);
+      const m3UnchangedMs = await page.evaluate(
+        async (targetPath) => {
+          return new Promise((resolvePromise) => {
+            const t0 = performance.now();
+            const obs = new MutationObserver(() => {
+              const score = document.querySelector(
+                "article.definition .judgment .score",
+              );
+              if (
+                score
+                  ?.getAttribute("aria-label")
+                  ?.endsWith("in your personal view")
+              ) {
+                const elapsed = performance.now() - t0;
+                obs.disconnect();
+                resolvePromise(elapsed);
+              }
+            });
+            obs.observe(document, {
+              subtree: true,
+              childList: true,
+              attributes: true,
+              attributeFilter: ["aria-label"],
+            });
+            const a = document.createElement("a");
+            a.href = targetPath;
+            a.style.display = "none";
+            document.body.append(a);
+            a.click();
+            a.remove();
+          });
+        },
+        `/word/${encodeURIComponent(lastWord.spelling)}`,
+      );
+      await delay(350);
+      page.off("request", onM3UnchangedReq);
+
+      // Re-open the same word in the same way after changing a private choice.
+      await reopenLastWord();
+      await page.evaluate(async (blockedId) => {
         const modUrl = "/__measure/page-thread-ranker.js";
         const { LocalStore, emptyOverlay } = await import(modUrl);
         const store = new LocalStore();
@@ -620,12 +674,12 @@ async function runProductUiTrial(options) {
           ...emptyOverlay(),
           blocked: [
             {
-              identity: "ed25519:" + "ab".repeat(32),
+              identity: blockedId,
               scope: { kind: "*", word: "*", language: "*" },
             },
           ],
         });
-      });
+      }, blockedIdentity);
 
       const m3Requests = [];
       const onM3Req = (req) => {
@@ -714,7 +768,10 @@ async function runProductUiTrial(options) {
         m2_worker_max_ms: m2Dist.max,
         m2_worker_words: laterTimings,
         m3_worker_rerank_ms: m3Ms,
+        m3_unchanged_ms: m3UnchangedMs,
         m3_requests: m3Requests,
+        m3_unchanged_requests: m3UnchangedRequests,
+        blockedIdentity,
         firstWordRequests,
         peakRendererPss,
         peakTotalPss,
@@ -738,6 +795,66 @@ async function runProductUiTrial(options) {
     activeBrowser = browser;
     try {
       const context = await browser.newContext({ viewport });
+      await context.addInitScript(() => {
+        window.__mSiteWatch = null;
+        const origFetch = window.fetch.bind(window);
+        window.fetch = async (...fetchArgs) => {
+          const url = String(
+            fetchArgs[0] instanceof Request ? fetchArgs[0].url : fetchArgs[0],
+          );
+          const res = await origFetch(...fetchArgs);
+          if (
+            window.__mSiteWatch &&
+            window.__mSiteWatch.wordArrivedAt === 0 &&
+            url.includes(
+              `/api/v1/words/${encodeURIComponent(window.__mSiteWatch.wordId)}`,
+            )
+          ) {
+            const clone = res.clone();
+            await clone.arrayBuffer().catch(() => {});
+            window.__mSiteWatch.wordArrivedAt = performance.now();
+            window.__mSiteWatch.check?.();
+          }
+          return res;
+        };
+        window.__installSiteScoreObserver = (wordId, spelling) => {
+          if (window.__mSiteWatch?.obs) window.__mSiteWatch.obs.disconnect();
+          const state = {
+            wordId,
+            spelling,
+            wordArrivedAt: 0,
+            scoredAt: 0,
+            obs: null,
+            check: null,
+          };
+          const check = () => {
+            if (state.wordArrivedAt === 0 || state.scoredAt > 0) return;
+            const h1 = document.querySelector(".word-head h1");
+            if (h1?.textContent !== spelling) return;
+            const score = document.querySelector(
+              "article.definition .judgment .score",
+            );
+            const label = score?.getAttribute("aria-label") ?? "";
+            if (
+              label.startsWith("Score ") &&
+              !label.endsWith("in your personal view")
+            ) {
+              state.scoredAt = performance.now();
+              state.obs?.disconnect();
+            }
+          };
+          state.check = check;
+          window.__mSiteWatch = state;
+          const obs = new MutationObserver(check);
+          state.obs = obs;
+          obs.observe(document, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            attributeFilter: ["aria-label"],
+          });
+        };
+      });
       const page = await context.newPage();
       const pageCDP = await context.newCDPSession(page);
       if (cpuRate > 1) {
@@ -764,9 +881,16 @@ async function runProductUiTrial(options) {
       await delay(1000);
       page.off("request", onSiteReq);
 
+      const siteLaterTimings = [];
       let peakRendererPss = 0;
       let peakTotalPss = 0;
       for (const w of laterWords) {
+        await page.evaluate(
+          ({ wId, spelling }) => {
+            window.__installSiteScoreObserver(wId, spelling);
+          },
+          { wId: w.wordId, spelling: w.spelling },
+        );
         await page.evaluate(
           (targetPath) => {
             const a = document.createElement("a");
@@ -781,19 +905,31 @@ async function runProductUiTrial(options) {
         await page.waitForFunction(
           (expectedTitlePrefix) =>
             document.title.startsWith(expectedTitlePrefix) &&
-            document.querySelector(
-              'article.definition .judgment .score[aria-label^="Score "]',
-            ) !== null,
+            window.__mSiteWatch &&
+            window.__mSiteWatch.scoredAt > 0,
           `${w.spelling} ·`,
           { timeout: 60000 },
         );
+        const siteWatch = await page.evaluate(() => ({
+          wordArrivedAt: window.__mSiteWatch.wordArrivedAt,
+          scoredAt: window.__mSiteWatch.scoredAt,
+        }));
+        siteLaterTimings.push({
+          spelling: w.spelling,
+          wordId: w.wordId,
+          ms: siteWatch.scoredAt - siteWatch.wordArrivedAt,
+        });
         const pss = await readBrowserPss(browser);
         peakRendererPss = Math.max(peakRendererPss, pss.rendererPssBytes);
         peakTotalPss = Math.max(peakTotalPss, pss.totalBrowserPssBytes);
       }
 
+      const siteM2Dist = distribution(siteLaterTimings.map((r) => r.ms));
       siteResult = {
         siteFirstWordRequests,
+        siteM2MedianMs: siteM2Dist.p50,
+        siteM2MaxMs: siteM2Dist.max,
+        siteM2Words: siteLaterTimings,
         peakRendererPss,
         peakTotalPss,
       };
@@ -820,6 +956,20 @@ async function runProductUiTrial(options) {
 
   const pssDeltaBytes =
     personalResult.peakRendererPss - siteResult.peakRendererPss;
+  const sameM3AsUnchanged =
+    JSON.stringify([...personalResult.m3_unchanged_requests].sort()) ===
+    JSON.stringify([...personalResult.m3_requests].sort());
+  const m3ContainsBlockedKey =
+    personalResult.m3_unchanged_requests.some((r) =>
+      r.includes(personalResult.blockedIdentity),
+    ) ||
+    personalResult.m3_requests.some((r) =>
+      r.includes(personalResult.blockedIdentity),
+    );
+  const m3RankingRequests = personalResult.m3_requests.filter(
+    (r) =>
+      r.includes("/api/v1/words/") || r.includes("/api/v1/ranking-base"),
+  );
 
   return {
     trial: trialIndex,
@@ -835,11 +985,23 @@ async function runProductUiTrial(options) {
       median_ms: personalResult.m2_worker_median_ms,
       max_ms: personalResult.m2_worker_max_ms,
       words: personalResult.m2_worker_words,
+      site_median_ms: siteResult.siteM2MedianMs,
+      site_max_ms: siteResult.siteM2MaxMs,
+      site_words: siteResult.siteM2Words,
+      personal_minus_site_median_ms:
+        (personalResult.m2_worker_median_ms ?? 0) -
+        (siteResult.siteM2MedianMs ?? 0),
       pass: (personalResult.m2_worker_median_ms ?? Infinity) <= 100,
     },
     m3: {
       ms: personalResult.m3_worker_rerank_ms,
+      unchanged_choice_ms: personalResult.m3_unchanged_ms,
       requests: personalResult.m3_requests.length,
+      request_addresses: personalResult.m3_requests,
+      unchanged_choice_request_addresses: personalResult.m3_unchanged_requests,
+      ranking_requests: m3RankingRequests.length,
+      same_as_unchanged_choice: sameM3AsUnchanged,
+      contains_blocked_key: m3ContainsBlockedKey,
       pass:
         personalResult.m3_worker_rerank_ms <= 100 &&
         personalResult.m3_requests.length === 0,
@@ -1287,8 +1449,16 @@ try {
           m1_ms: Number(res.m1.without_base_ms.toFixed(2)),
           m2_median_ms: Number((res.m2.median_ms ?? 0).toFixed(2)),
           m2_max_ms: Number((res.m2.max_ms ?? 0).toFixed(2)),
+          m2_site_median_ms: Number((res.m2.site_median_ms ?? 0).toFixed(2)),
+          m2_site_max_ms: Number((res.m2.site_max_ms ?? 0).toFixed(2)),
+          m2_personal_minus_site_median_ms: Number(
+            (res.m2.personal_minus_site_median_ms ?? 0).toFixed(2),
+          ),
           m3_ms: Number(res.m3.ms.toFixed(2)),
+          m3_unchanged_ms: Number(res.m3.unchanged_choice_ms.toFixed(2)),
           m3_reqs: res.m3.requests,
+          m3_same_as_unchanged: res.m3.same_as_unchanged_choice,
+          m3_contains_blocked_key: res.m3.contains_blocked_key,
           m4_pass: res.m4.pass,
           m5_pass: res.m5.pass,
           m6_personal_mib: Number(

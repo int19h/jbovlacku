@@ -243,8 +243,14 @@ function classifyBaseFailure(error: unknown): RankerError {
 }
 
 interface Waiter<T> {
+  readonly signal?: AbortSignal;
   resolve: (value: T) => void;
   reject: (error: unknown) => void;
+}
+
+function hasLiveWaiter<T>(waiters: ReadonlySet<Waiter<T>>): boolean {
+  for (const waiter of waiters) if (!waiter.signal?.aborted) return true;
+  return false;
 }
 
 interface InFlightBase {
@@ -417,7 +423,7 @@ export class Ranker {
     }
     const flightKey = JSON.stringify([baseId, snapshot, view]);
     let flight = this.inFlightBases.get(flightKey);
-    if (!flight) {
+    if (!flight || flight.controller.signal.aborted) {
       const controller = new AbortController();
       const created: InFlightBase = {
         controller,
@@ -434,6 +440,7 @@ export class Ranker {
         return;
       }
       const waiter: Waiter<RankingBaseData> = {
+        signal,
         resolve: (value) => {
           signal?.removeEventListener("abort", onAbort);
           resolve(value);
@@ -445,7 +452,7 @@ export class Ranker {
       };
       const onAbort = () => {
         if (!currentFlight.waiters.delete(waiter)) return;
-        if (currentFlight.waiters.size === 0) {
+        if (!hasLiveWaiter(currentFlight.waiters)) {
           if (this.inFlightBases.get(flightKey) === currentFlight)
             this.inFlightBases.delete(flightKey);
           currentFlight.controller.abort(abortReason(signal!));
@@ -506,7 +513,7 @@ export class Ranker {
     if (signal?.aborted) return Promise.reject(abortReason(signal));
     let job = this.inFlightRankings.get(spec.key);
     let created = false;
-    if (!job) {
+    if (!job || job.state === "done" || !hasLiveWaiter(job.waiters)) {
       job = {
         ...spec,
         waiters: new Set(),
@@ -520,6 +527,7 @@ export class Ranker {
     const targetJob = job;
     const promise = new Promise<PersonalRanking>((resolve, reject) => {
       const waiter: Waiter<PersonalRanking> = {
+        signal,
         resolve: (value) => {
           signal?.removeEventListener("abort", onAbort);
           resolve(value);
@@ -531,7 +539,7 @@ export class Ranker {
       };
       const onAbort = () => {
         if (!targetJob.waiters.delete(waiter)) return;
-        if (targetJob.waiters.size === 0) this.cancelJob(targetJob);
+        if (!hasLiveWaiter(targetJob.waiters)) this.cancelJob(targetJob);
         reject(abortReason(signal!));
       };
       targetJob.waiters.add(waiter);
@@ -600,7 +608,7 @@ export class Ranker {
     if (this.running) return;
     while (this.queue.length > 0 && !this.running) {
       const job = this.queue.shift()!;
-      if (job.state !== "queued" || job.waiters.size === 0) {
+      if (job.state !== "queued" || !hasLiveWaiter(job.waiters)) {
         if (this.inFlightRankings.get(job.key) === job)
           this.inFlightRankings.delete(job.key);
         job.state = "done";

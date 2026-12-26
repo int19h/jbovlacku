@@ -138,6 +138,7 @@ test("browser core and personal scores keep an effective definition in the first
         } as any,
         wordId,
         { snapshot, view: view.envelope.id } as any,
+        { personal: true },
       );
       return {
         visible: visible.envelope.id,

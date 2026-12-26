@@ -660,7 +660,7 @@ export function scoreDetails(
                 : r.identity === you,
             ),
           );
-          if (you && !readerListed)
+          if (you && detailed.reviewers_complete && !readerListed)
             slot.append(p("You: not in this view yet.", "meta"));
           slot.append(
             p(

@@ -222,6 +222,7 @@ async function pairCard(
   context: RenderContext,
   w: { spelling: string; language: string },
   rafsi: string,
+  personal: boolean,
 ): Promise<HTMLElement> {
   const id = deriveWordId({ language: "jbo", spelling: w.spelling });
   const pair = rafsiPairId(id, rafsi);
@@ -241,7 +242,6 @@ async function pairCard(
     ),
   );
   try {
-    const personal = wantsRankingInputs(app);
     const word = await getWord(id, {
       signal: context.signal,
       inputs: personal,
@@ -285,7 +285,10 @@ async function pairCard(
         byline,
         true,
       );
-      void viewScores(app, id, word, { signal: context.signal }).then(
+      void viewScores(app, id, word, {
+        personal: true,
+        signal: context.signal,
+      }).then(
         (view) => {
           if (!context.live()) return;
           const score = view.scores.find((s) => s.target === pair) ?? null;
@@ -302,7 +305,7 @@ async function pairCard(
         },
       );
     } else {
-      const view = await viewScores(app, id, word);
+      const view = await viewScores(app, id, word, { personal: false });
       if (!context.live()) return card;
       const score = view.scores.find((s) => s.target === pair) ?? null;
       scoreSlot(
@@ -367,6 +370,7 @@ export async function rafsiPage(
 ) {
   const { main } = context;
   main.className = "surface-word";
+  const personal = wantsRankingInputs(app);
   // The cap is decided on the raw spelling before anything normalizes it:
   // normalization can shrink the input (padded patterns) or expand it.
   const raw = route.segments[1] ?? "";
@@ -467,7 +471,7 @@ export async function rafsiPage(
     while (shown < Math.min(limit, words.length)) {
       if (!context.live()) return;
       const word = words[shown];
-      const card = await pairCard(app, context, word, word.rafsi);
+      const card = await pairCard(app, context, word, word.rafsi, personal);
       if (!context.live()) return;
       cards.append(card);
       shown++;
@@ -790,6 +794,7 @@ export async function rafsiPairPage(
 ) {
   const { main } = context;
   main.className = "surface-word";
+  const personal = wantsRankingInputs(app);
   const pair = (route.segments[1] ?? "").trim();
   if (!/^jvr1:[0-9a-f]{64}$/.test(pair)) {
     if (coreReady && !(await coreReady)) return;
@@ -842,7 +847,7 @@ export async function rafsiPairPage(
       }),
     ),
   );
-  const card = await pairCard(app, context, found, found.rafsi);
+  const card = await pairCard(app, context, found, found.rafsi, personal);
   if (context.live())
     main.append(card, el("p", { class: "fingerprint", text: pair }));
 }

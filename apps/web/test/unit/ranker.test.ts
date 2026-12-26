@@ -1466,3 +1466,145 @@ test("U12: the worker keeps two base rankers and frees the third, and a core err
     evalSession.free();
   }
 });
+
+test("U13: aborting a shared signal across 20 queued words starts no second worker and posts no further inputs unless another live caller shares a job", async () => {
+  const wordAt = (index: number) =>
+    `jvw1:${index.toString(16).padStart(2, "0")}${"0".repeat(62)}`;
+
+  // Case 1: all 20 distinct queued words share one AbortController.
+  {
+    const hold1 = gate();
+    let resolveFirstStarted!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      resolveFirstStarted = resolve;
+    });
+    const workers: FakeWorker[] = [];
+    const postedWords: string[] = [];
+
+    const ranker = new Ranker(
+      { overlay: async () => emptyOverlay() },
+      { identity: key("1") },
+      async ({ snapshot, view }) => ({
+        id: hash("a"),
+        snapshot,
+        view,
+        base: makeBase(view),
+      }),
+      () => {
+        const w = new FakeWorker(async (request) => {
+          postedWords.push(request.word);
+          if (request.word === wordAt(1)) {
+            resolveFirstStarted();
+            await hold1.wait;
+          }
+          return {
+            type: "ranked",
+            id: request.id,
+            result: coreResult(overlayDigest(request.overlay)),
+          };
+        });
+        workers.push(w);
+        return w;
+      },
+    );
+
+    const shared = new AbortController();
+    const calls = Array.from({ length: 20 }, (_, i) =>
+      ranker.rank(wordAt(i + 1), makeWordResponse(hash("a")), shared.signal),
+    );
+
+    await firstStarted;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(workers.length, 1);
+    assert.deepEqual(postedWords, [wordAt(1)]);
+
+    shared.abort();
+    for (const call of calls) {
+      await assert.rejects(
+        call,
+        (error: unknown) =>
+          !(error instanceof RankerError) &&
+          (error as { name?: string })?.name === "AbortError",
+      );
+    }
+    hold1.release();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.equal(workers.length, 1);
+    assert.equal(workers[0].terminated, 1);
+    assert.deepEqual(postedWords, [wordAt(1)]);
+  }
+
+  // Case 2: a second live caller shares word 15 while the shared controller aborts all 20 calls.
+  {
+    const hold1 = gate();
+    let resolveFirstStarted!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      resolveFirstStarted = resolve;
+    });
+    const workers: FakeWorker[] = [];
+    const postedWords: string[] = [];
+
+    const ranker = new Ranker(
+      { overlay: async () => emptyOverlay() },
+      { identity: key("1") },
+      async ({ snapshot, view }) => ({
+        id: hash("a"),
+        snapshot,
+        view,
+        base: makeBase(view),
+      }),
+      () => {
+        const w = new FakeWorker(async (request) => {
+          postedWords.push(request.word);
+          if (request.word === wordAt(1)) {
+            resolveFirstStarted();
+            await hold1.wait;
+          }
+          return {
+            type: "ranked",
+            id: request.id,
+            result: coreResult(overlayDigest(request.overlay)),
+          };
+        });
+        workers.push(w);
+        return w;
+      },
+    );
+
+    const sharedA = new AbortController();
+    const liveB = new AbortController();
+    const callsA = Array.from({ length: 20 }, (_, i) =>
+      ranker.rank(wordAt(i + 1), makeWordResponse(hash("a")), sharedA.signal),
+    );
+    const liveCall15 = ranker.rank(
+      wordAt(15),
+      makeWordResponse(hash("a")),
+      liveB.signal,
+    );
+
+    await firstStarted;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(workers.length, 1);
+    assert.deepEqual(postedWords, [wordAt(1)]);
+
+    sharedA.abort();
+    for (const call of callsA) {
+      await assert.rejects(
+        call,
+        (error: unknown) =>
+          !(error instanceof RankerError) &&
+          (error as { name?: string })?.name === "AbortError",
+      );
+    }
+
+    const res15 = await liveCall15;
+    hold1.release();
+    assert.equal(res15.scores.length, 1);
+    assert.equal(workers.length, 2);
+    assert.equal(workers[0].terminated, 1);
+    assert.equal(workers[1].terminated, 0);
+    assert.deepEqual(postedWords, [wordAt(1), wordAt(15)]);
+    assert.notEqual(workers[1].messages[0].base, undefined);
+  }
+});

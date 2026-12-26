@@ -104,12 +104,13 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     ? p("This server stored your records. Its word view is updating.", "notice")
     : null;
   if (pendingNotice) main.append(pendingNotice);
+  const personal = wantsRankingInputs(app);
   let word: WordResponse;
   try {
     word = await getWord(id, {
       signal: context.signal,
       fresh: route.params.has("fresh"),
-      inputs: wantsRankingInputs(app),
+      inputs: personal,
     });
   } catch (error) {
     if (!context.live()) return;
@@ -271,8 +272,10 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       );
     return;
   }
-  const personal = wantsRankingInputs(app);
-  const viewPromise = viewScores(app, id, word, { signal: context.signal });
+  const viewPromise = viewScores(app, id, word, {
+    personal,
+    signal: context.signal,
+  });
   // Load every definition record. Group by language.
   const records = new Map<string, LoadedRecord<DefinitionBody>>();
   const failures = new Map<string, string>();
@@ -628,7 +631,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       try {
         await getWord(id, {
           fresh: true,
-          inputs: wantsRankingInputs(app),
+          inputs: personal,
         });
       } catch {}
     })();

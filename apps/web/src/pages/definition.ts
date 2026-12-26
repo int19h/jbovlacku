@@ -50,6 +50,7 @@ export async function definitionPage(
 ) {
   const { main } = context;
   main.className = "surface-word";
+  const personal = wantsRankingInputs(app);
   const id = route.segments[1] ?? "";
   context.title("Definition");
   if (!eventId(id)) {
@@ -124,7 +125,6 @@ export async function definitionPage(
     "meta",
   );
   main.append(head, lead);
-  const personal = wantsRankingInputs(app);
   let word: WordResponse | null = null;
   let wordError: unknown = null;
   const wordKey = definition.envelope.header.action.word as string;
@@ -139,7 +139,10 @@ export async function definitionPage(
   if (!context.live()) return;
   const viewPromise =
     personal && word
-      ? viewScores(app, wordKey, word, { signal: context.signal })
+      ? viewScores(app, wordKey, word, {
+          personal: true,
+          signal: context.signal,
+        })
       : null;
   const siblings: LoadedRecord<DefinitionBody>[] = [];
   if (word)

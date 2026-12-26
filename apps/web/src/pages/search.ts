@@ -164,6 +164,7 @@ export async function searchPage(
   app: App,
 ) {
   const { main } = context;
+  const personal = wantsRankingInputs(app);
   const query = route.params.get("q") ?? "";
   const language =
     route.params.get("lang") ??
@@ -510,6 +511,7 @@ export async function searchPage(
           language,
           cached ? null : { snapshot, view: view! },
           context,
+          personal,
         ),
       );
     }
@@ -904,7 +906,8 @@ export async function searchPage(
       cached || !snapshot || !view ? null : { snapshot, view },
       app,
       context,
-      (hit, source) => hitRow(app, hit, query, language, source, context),
+      (hit, source) =>
+        hitRow(app, hit, query, language, source, context, personal),
       {
         busy: () => expanding,
         changed: announceMeaning,
@@ -936,6 +939,7 @@ function hitRow(
   language: string,
   remote: { snapshot: string; view: string } | null,
   context: RenderContext,
+  personal: boolean,
 ): HTMLElement {
   const row = el("article", { class: "hit" });
   const line1 = el("div", { class: "line1" });
@@ -1058,7 +1062,6 @@ function hitRow(
   // Scores and attribution need the word response and the definition envelope.
   if (remote) {
     void (async () => {
-      const personal = wantsRankingInputs(app);
       let word: WordResponse | null = null;
       try {
         word = await getWord(hit.word_id, {
@@ -1082,6 +1085,7 @@ function hitRow(
         });
         controlSlot.replaceChildren(control);
         void viewScores(app, hit.word_id, word, {
+          personal: true,
           signal: context.signal,
           pinned: true,
         }).then((view) => {
@@ -1101,7 +1105,9 @@ function hitRow(
           });
         });
       } else {
-        const view = await viewScores(app, hit.word_id, word);
+        const view = await viewScores(app, hit.word_id, word, {
+          personal: false,
+        });
         if (!context.live()) return;
         const score = view.scores.find((s) => s.target === previewId) ?? null;
         const unavailable =

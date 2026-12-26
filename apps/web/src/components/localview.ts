@@ -36,14 +36,14 @@ export interface ViewScores {
   unavailable_scores: string[];
 }
 
-/** Scores for a word under the selected view mode. Never substitutes site scores in the personal view. */
+/** Scores for a word under one chosen view decision. Never substitutes site scores in the personal view. */
 export async function viewScores(
   app: App,
   wordId: string,
   word: WordResponse,
-  options?: { signal?: AbortSignal; pinned?: boolean },
+  options: { personal: boolean; signal?: AbortSignal; pinned?: boolean },
 ): Promise<ViewScores> {
-  if (!wantsRankingInputs(app))
+  if (!options.personal)
     return {
       personal: false,
       reason: null,
@@ -55,7 +55,7 @@ export async function viewScores(
       unavailable_scores: word.unavailable_scores,
     };
   try {
-    const ranking = await app.ranker.rank(wordId, word, options?.signal);
+    const ranking = await app.ranker.rank(wordId, word, options.signal);
     return {
       personal: true,
       reason:
@@ -72,7 +72,7 @@ export async function viewScores(
   } catch (error) {
     let reason = error instanceof Error ? error.message : String(error);
     if (
-      options?.pinned &&
+      options.pinned &&
       error instanceof RankerError &&
       (error.code === "F1" || error.code === "F3")
     )
