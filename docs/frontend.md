@@ -118,7 +118,8 @@ Races between tabs, workers, or concurrent requests over the same storage are or
 If a check fails on a derived or downloaded item, the program discards that item and gets it again.
 The browser downloads the item again. The server rebuilds the item from its original records.
 If a check fails on an item that exists only in that storage, the program keeps the item and reports the failure.
-Examples of such items are keys, drafts, private trust choices, and records that wait for delivery in the browser, and original records and receipts on the server.
+In the browser, examples are keys, drafts, private trust choices, and records that wait for delivery.
+On the server, examples are original records and receipts.
 Damage to the server's original records needs a restore from a trusted backup.
 
 A deliberate edit of browser storage can give wrong results only to the person who made it.
@@ -411,7 +412,7 @@ An unusable source leaves the draft available for manual editing.
 
 One static module worker validates and searches saved packages outside the main thread.
 Download hashing and entry checks retain their existing download path.
-It retains two prepared packages by distinct in-memory identity. Within one page session, repeated queries on a retained snapshot reuse its prepared index directly with no new full IndexedDB read and no structural comparison while that snapshot remains in the two-entry caches. A distinct fresh clone with the same durable revision shares that preparation only after content equality against the trusted snapshot succeeds within the request budget, checking row order, exact container prototypes, own array keys, holes, and worker fields. Comparison walks both copies per reference with no pair memo, charges only the cold path's per-row units (zero units for an empty package), and caps each row's walk at the cold path's per-row bound, so comparison and fallback stay within twice the cold path's work for the same input, including zero rows. Equal content with a different internal sharing pattern still counts as equal within that cap, and a hand-edited package with shared parts costs the same per-reference work as the cold path, so a small configured work limit can refuse it. An unequal copy, or a comparison that exceeds the per-row cap, declines reuse and takes the cold path to validate and prepare the package under a new in-memory identity. Only an exhausted request budget ends the request with a preparation-limit error.
+It retains two prepared packages by distinct in-memory identity. Within one page session, repeated queries on a retained snapshot reuse its prepared index directly with no new full IndexedDB read and no structural comparison while that snapshot remains in the two-entry caches. A distinct fresh clone with the same durable revision shares that preparation only after content equality against the trusted snapshot succeeds within the request budget, checking row order, exact container prototypes, own array keys, holes, and worker fields. Comparison walks both copies per reference with no pair memo. It charges only the cold path's per-row units, or zero units for an empty package. It caps each row's walk at 40 steps plus six times that row's cold-path units. Comparison and fallback stay within twice the cold path's work for the same input, including zero rows. Equal content with a different internal sharing pattern still counts as equal within that cap, and a hand-edited package with shared parts costs the same per-reference work as the cold path, so a small configured work limit can refuse it. An unequal copy, or a comparison that exceeds the per-row cap, declines reuse and takes the cold path to validate and prepare the package under a new in-memory identity. Only an exhausted request budget ends the request with a preparation-limit error.
 Page reload closes that worker and clears the session package cache. The first search after reload reads, transfers, validates, and prepares the saved package again, catching out-of-band storage edits made while an earlier page stayed open that fail validation.
 
 Nearby lookup in the meaning step and part lookup in the lujvo builder use the same worker and prepared index.
@@ -933,7 +934,8 @@ Unknown analysis shows its diagnostics and permits an experimental type.
 With a typed gismu or fu'ivla, type confirmation opens Places.
 A typed gismu shows nonblocking identical, final-vowel, and similar-consonant warnings beside confirmation, with links to every known conflicting word.
 Publish repeats that conflict review. Missing inventory coverage remains visible.
-An optional link opens the gismu builder for source-language evidence without replacing an equivalent typed spelling.
+An optional link opens the gismu builder at `/new/gismu?evidence=1&start=1` for source-language evidence without replacing an equivalent typed spelling.
+The `start=1` parameter sets the manual form and selection from the typed headword once and leaves the URL, so a reload keeps a later choice.
 Scoring uses the normalized form. The headword and its evidence binding keep the exact typed bytes.
 A different normalized candidate requires replacement confirmation.
 A typed lujvo opens the component builder. Cmavo, compound cmavo, letterals, cmevla, and other kinds open Form with the spelling filled in.
@@ -969,6 +971,8 @@ Fixed typed layout requires an exact construction under the selected evidence pr
 If a historical profile cannot construct that spelling, ordinary profile controls remain available.
 
 The fallback shows the current word's analyzed parts. Missing sources permit another analysis after a local package becomes available.
+Type, the lujvo builder, and the gismu generator read the saved search packages when they open.
+When another tab saves or removes a search package, the step never opens again by itself and instead shows a notice with the button “Use the current packages”.
 Repeated unresolved analysis preserves an ordinary profile that the author already chose.
 
 A spelling accepted from the ordinary builder keeps editable component rows when the builder reopens.

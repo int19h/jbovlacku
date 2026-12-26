@@ -515,10 +515,13 @@ test("scores that arrive later keep focus, scroll position and the status line",
       .context()
       .grantPermissions(["clipboard-read", "clipboard-write"]);
   await personalMode(page);
+  let releaseBase = () => {};
+  const baseHeld = new Promise<void>((resolve) => {
+    releaseBase = resolve;
+  });
   await page.route("**/api/v1/ranking-base?*", async (route) => {
-    const response = await route.fetch();
-    await new Promise((resolve) => setTimeout(resolve, 2500));
-    await route.fulfill({ response }).catch(() => {});
+    await baseHeld;
+    await route.continue();
   });
   await page.goto("/word/cukta");
   const articles = page.locator("article.definition");
@@ -538,7 +541,9 @@ test("scores that arrive later keep focus, scroll position and the status line",
   // A real announcement from the reader's own action.
   await page.getByRole("button", { name: "Copy cukta" }).click();
   const status = page.getByRole("status");
-  await expect(status).not.toHaveText("");
+  await expect(status).toHaveText(
+    /^(?:Copied cukta\.|The browser did not allow copying\.)$/,
+  );
   const announced = await status.textContent();
   const last = articles.last();
   await last.scrollIntoViewIfNeeded();
@@ -556,6 +561,7 @@ test("scores that arrive later keep focus, scroll position and the status line",
   });
   expect(before.scrollY).toBeGreaterThan(300);
   expect(before.key).not.toBeNull();
+  releaseBase();
   await expect(
     articles.first().getByRole("img", { name: /in your personal view$/ }),
   ).toBeVisible({ timeout: 40000 });

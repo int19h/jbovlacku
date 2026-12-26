@@ -2,6 +2,8 @@ name: Prototype tests
 
 on:
   push:
+    branches:
+      - main
   pull_request:
   workflow_dispatch:
 
@@ -15,9 +17,12 @@ concurrency:
 jobs:
   rust-native:
     runs-on: ubuntu-24.04
-    # In 21 recent attempts this part took 16 to 53 minutes, with a median of 25.
-    # The Rust test step alone took 14 to 50 minutes.
-    timeout-minutes: 75
+    # On 2026-12-25 and 2026-12-26, unoptimized runs 51857393010 to
+    # 51870924865 took 37 to 64 minutes, and run 51867986497 timed out at
+    # 75 minutes while run 51867980883 on the same revision took 42 minutes.
+    # Cargo builds tests at opt-level 2 with debug assertions and overflow
+    # checks enabled, and optimized run 51889794394 took 8.5 minutes.
+    timeout-minutes: 30
     env:
       CARGO_BUILD_JOBS: "2"
       CARGO_TARGET_DIR: /build/jbovlacku/target
@@ -65,9 +70,9 @@ jobs:
   wasm-and-browser-parity:
     needs: rust-native
     runs-on: ubuntu-24.04
-    # Since the browser install stopped using apt, this part took 5 to 7
-    # minutes in 4 runs, with a median of 6.
-    timeout-minutes: 30
+    # On 2026-12-25 and 2026-12-26, 13 passed runs from 51857393010 to
+    # 51867980883 took 5 to 8 minutes.
+    timeout-minutes: 20
     env:
       CARGO_BUILD_JOBS: "2"
       CARGO_TARGET_DIR: /build/jbovlacku/target
@@ -133,9 +138,9 @@ jobs:
 
   typescript-and-applications:
     runs-on: ubuntu-24.04
-    # In 20 recent attempts this part took 9 to 22 minutes with the browser
-    # install, which no longer runs in this job.
-    timeout-minutes: 35
+    # On 2026-12-25 and 2026-12-26, 14 passed runs from 51857393010 to
+    # 51870924865 took 14 to 20 minutes.
+    timeout-minutes: 40
     env:
       CARGO_BUILD_JOBS: "2"
       CARGO_TARGET_DIR: /build/jbovlacku/target
@@ -184,9 +189,15 @@ jobs:
 
   chromium-browser:
     runs-on: ubuntu-24.04
-    # Chromium took about 38 minutes in 4 runs since the browser install
-    # stopped using apt.
-    timeout-minutes: 75
+    # On 2026-12-25, 14 passed unsharded runs from 51857393010 to 51866870295
+    # took 55 to 74 minutes, and run 51866917840 timed out at 75 minutes.
+    # Setup takes about 4 minutes, and four shards keep each part at about
+    # 12 to 26 minutes across faster and slower runners.
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       CARGO_BUILD_JOBS: "2"
       CARGO_TARGET_DIR: /build/jbovlacku/target
@@ -221,13 +232,28 @@ jobs:
       - name: Build browser application
         run: npm run build:web
       - name: Test browser behavior
-        run: npm run test:web -- --project chromium
+        run: npm run test:web -- --project=chromium --shard=${{ matrix.shard }}/4
+      - name: Upload failed browser test results
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: chromium-browser-results-${{ matrix.shard }}
+          path: |
+            /build/jbovlacku/tests/browser-run-*/results/*/trace.zip
+            /build/jbovlacku/tests/browser-run-*/results/*/error-context.md
+          if-no-files-found: ignore
+          retention-days: 7
 
   firefox-editing-and-authoring:
     runs-on: ubuntu-24.04
-    # Firefox took 22 to 30 minutes in 9 passed runs in December 2026. The
-    # same tests need 24 minutes on one runner and 30 minutes on another.
-    timeout-minutes: 45
+    # On 2026-12-25 and 2026-12-26, 13 passed unsharded runs from 51857393010
+    # to 51866870295 took 28 to 42 minutes. Setup takes about 4 minutes, and
+    # two shards keep each part at about 13 to 26 minutes across runners.
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     env:
       CARGO_BUILD_JOBS: "2"
       CARGO_TARGET_DIR: /build/jbovlacku/target
@@ -262,11 +288,23 @@ jobs:
       - name: Build browser application
         run: npm run build:web
       - name: Test Firefox editing and authoring
-        run: npm run test:web -- --project firefox-editor --project firefox-authoring --project firefox-wizard --project firefox-offline --project firefox-ux --project firefox-ux-word --project firefox-ux-polish --project firefox-ux-polish-settings --project firefox-ux-trust --project firefox-identity --project firefox-publish
+        run: npm run test:web -- --project firefox-editor --project firefox-authoring --project firefox-wizard --project firefox-offline --project firefox-ux --project firefox-ux-word --project firefox-ux-polish --project firefox-ux-polish-settings --project firefox-ux-trust --project firefox-identity --project firefox-publish --shard=${{ matrix.shard }}/2
+      - name: Upload failed browser test results
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: firefox-editing-and-authoring-results-${{ matrix.shard }}
+          path: |
+            /build/jbovlacku/tests/browser-run-*/results/*/trace.zip
+            /build/jbovlacku/tests/browser-run-*/results/*/error-context.md
+          if-no-files-found: ignore
+          retention-days: 7
 
   standalone-image:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # On 2026-12-25 and 2026-12-26, 14 passed runs from 51857393010 to
+    # 51870924865 took 3 to 4 minutes.
+    timeout-minutes: 15
     env:
       JVC_CONTAINER_ENGINE: docker
       JVC_CONTAINER_IMAGE: jbovlacku:ci

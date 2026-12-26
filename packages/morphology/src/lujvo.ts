@@ -614,9 +614,19 @@ export function analyzeWord(profile: Profile, spelling: string): WordAnalysis {
   analysis.normalized = normalized;
   return applyAcuteRules(analysis);
 }
+/**
+ * Builds lujvo candidates under the default conflict-detail budget, raising
+ * the work allowance by the linear scan of `request.inventory.claims`.
+ */
 export function buildLujvo(request: LujvoRequest): LujvoResult {
-  return buildLujvoWithDetailBudget(request, new DetailBudget());
+  const budget = new DetailBudget();
+  budget.allowWork((request.inventory?.claims ?? []).length);
+  return buildLujvoWithDetailBudget(request, budget);
 }
+/**
+ * Builds lujvo candidates under an explicit `DetailBudget`, which is used as
+ * given without adding the default inventory-scan allowance.
+ */
 export function buildLujvoWithDetailBudget(
   request: LujvoRequest,
   detailBudget: DetailBudget,
@@ -635,7 +645,6 @@ export function buildLujvoWithDetailBudget(
   }
   if (request.components.length < 2 || request.components.length > 64)
     invalid("A lujvo needs 2 through 64 components.");
-  requireLimit("inventory claims", (inventory.claims ?? []).length, 20_000);
   if (profile === "extended-v4" && joins.includes(ZEI_JOIN))
     return buildZeiLujvo(request);
   for (const component of request.components) {
