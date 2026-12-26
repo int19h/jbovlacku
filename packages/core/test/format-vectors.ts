@@ -102,8 +102,7 @@ export interface Entry {
   status?(spelling: string): "valid" | "invalid" | "check";
   plain(spelling: string): string;
   authorSpelling(text: string): string | null;
-  /** Only importers compose a source. The browser facade does not export this. */
-  composeSpelling?(text: string): string | null;
+  composeSpelling(text: string): string | null;
   authorText(text: string): string;
   pairId(word: string, rafsi: string): string;
   validClaim(rafsi: string): boolean;
@@ -225,8 +224,7 @@ const run: {
   prepare(entry, { text, expect }) {
     // A facade returns refused text unchanged, and the strict check then names it.
     assert.equal(entry.authorSpelling(text) ?? text, expect.spelling ?? text);
-    if (entry.composeSpelling)
-      assert.equal(entry.composeSpelling(text), expect.source);
+    assert.equal(entry.composeSpelling(text), expect.source);
     assert.equal(entry.authorText(text), expect.name);
   },
   rafsi(entry, { word, rafsi, expect, derived }) {

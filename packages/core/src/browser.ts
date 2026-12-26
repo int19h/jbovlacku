@@ -28,6 +28,7 @@ export {
   wordIdSpellings,
   authorSpelling,
   authorText,
+  composeSpelling,
   stripAcuteAccents,
   rafsiPairId,
   validClaimRafsi,

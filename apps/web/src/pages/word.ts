@@ -3,7 +3,10 @@ import { kindLabel } from "../model/types.ts";
  * The word page: headword, composition, rafsi line, language tabs, and one
  * block per definition in layer order under the selected view.
  */
-import { wordId } from "../../../../packages/core/src/browser.ts";
+import {
+  composeSpelling,
+  wordId,
+} from "../../../../packages/core/src/browser.ts";
 import {
   el,
   link,
@@ -72,15 +75,17 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   main.className = "surface-word";
   const key: string = route.segments[1] ?? "";
   const isId: boolean = /^jvw1:[0-9a-f]{64}$/.test(key);
-  const spellingHint = isId ? null : key.normalize("NFC");
-  let id: string;
-  if (isId) id = key;
-  else {
-    // Only the core's spelling refusal names no word. Any other failure
-    // from the core is rethrown and reported as itself.
-    const resolved = nullOnSpellingRefusal(() =>
-      wordId({ language: "jbo", spelling: spellingHint! }),
-    );
+  let id: string = key;
+  let spellingHint: string | null = null;
+  if (!isId) {
+    // The core composes the spelling, so its ID does not depend on the Unicode
+    // tables of the browser. The page does not trim the spelling. Only the
+    // core's spelling refusal names no word. Any other failure from the core is
+    // rethrown and reported as itself.
+    const resolved = nullOnSpellingRefusal(() => {
+      const spelling = composeSpelling(key);
+      return { spelling, id: wordId({ language: "jbo", spelling }) };
+    });
     if (resolved === null) {
       main.className = "";
       context.title("Page unavailable");
@@ -93,7 +98,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       );
       return;
     }
-    id = resolved;
+    ({ id, spelling: spellingHint } = resolved);
   }
   const requestedLanguage =
     route.params.get("lang") ?? app.session.preferences.definitionLanguage;

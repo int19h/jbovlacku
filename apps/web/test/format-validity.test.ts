@@ -46,6 +46,30 @@ async function picture(page: Page, name: string) {
     });
 }
 
+test("the core composes the word in an address, and the browser never does", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    String.prototype.normalize = () => {
+      throw new Error("The browser normalized a string.");
+    };
+  });
+  // Unicode 16.0.0 composes this pair. Earlier browser tables do not.
+  const request = page.waitForRequest((sent) =>
+    new URL(sent.url()).pathname.includes("/words/jvw1"),
+  );
+  await page.goto(`/word/${encodeURIComponent("\u{105d2}\u0307")}`);
+  expect(decodeURIComponent(new URL((await request).url()).pathname)).toMatch(
+    /\/words\/jvw1:9ecffc77e7c92b4944b4e92b8987b9c1f026e6adb3843814b9dd64a377169779$/,
+  );
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("\u{105c9}");
+  // The page does not trim an address, so this one names no word.
+  await page.goto(`/word/${encodeURIComponent(" bangu")}`);
+  await expect(page.locator("main")).toContainText(
+    "This link does not name a word.",
+  );
+});
+
 for (const { name, viewport, vowel } of SCREENS)
   test.describe(`on a ${name} screen`, () => {
     test.use({ viewport });

@@ -50,51 +50,44 @@ const raw: Entry = {
   evaluate: (input) => JSON.parse(wasm.evaluate_records(json(input))),
   writers: [],
 };
-const typescript = (
-  module: typeof browser & { composeSpelling?: (text: string) => string },
-): Entry => {
-  const { composeSpelling } = module;
-  return {
-    canonicalize: module.canonicalize,
-    wordId: module.wordId,
-    wordIds: module.wordIdSpellings,
-    validWordIds: module.validWordIdSpellings,
-    status: module.wordSpellingStatus,
-    plain: module.stripAcuteAccents,
-    authorSpelling: module.authorSpelling,
-    ...(composeSpelling
-      ? { composeSpelling: (text) => refusal(() => composeSpelling(text)) }
-      : {}),
-    authorText: module.authorText,
-    pairId: module.rafsiPairId,
-    validClaim: module.validClaimRafsi,
-    isHttpsAddress: module.isHttpsAddress,
-    isHttpsOrigin: module.isHttpsOrigin,
-    isLanguageTag: module.isLanguageTag,
-    verify: module.verifyEnvelope,
-    prepare: module.prepareAdmission,
-    inspect: module.inspectBody,
-    evaluate: (input) => module.evaluate(input as never),
-    writers: [
-      (_, { seed, previous, nonce, action, body }) =>
-        module.createEvent(seed, previous, nonce, action, body),
-      (_, input: WriterInput) => {
-        const { issuer, previous, nonce, action, body } = input;
-        const prepared = module.prepareSigning(
-          issuer,
-          previous,
-          nonce,
-          action,
-          body,
-        );
-        return module.finishSigning(
-          prepared,
-          sshSign(input.seed, prepared.signing_bytes),
-        );
-      },
-    ],
-  };
-};
+const typescript = (module: typeof browser): Entry => ({
+  canonicalize: module.canonicalize,
+  wordId: module.wordId,
+  wordIds: module.wordIdSpellings,
+  validWordIds: module.validWordIdSpellings,
+  status: module.wordSpellingStatus,
+  plain: module.stripAcuteAccents,
+  authorSpelling: module.authorSpelling,
+  composeSpelling: (text) => refusal(() => module.composeSpelling(text)),
+  authorText: module.authorText,
+  pairId: module.rafsiPairId,
+  validClaim: module.validClaimRafsi,
+  isHttpsAddress: module.isHttpsAddress,
+  isHttpsOrigin: module.isHttpsOrigin,
+  isLanguageTag: module.isLanguageTag,
+  verify: module.verifyEnvelope,
+  prepare: module.prepareAdmission,
+  inspect: module.inspectBody,
+  evaluate: (input) => module.evaluate(input as never),
+  writers: [
+    (_, { seed, previous, nonce, action, body }) =>
+      module.createEvent(seed, previous, nonce, action, body),
+    (_, input: WriterInput) => {
+      const { issuer, previous, nonce, action, body } = input;
+      const prepared = module.prepareSigning(
+        issuer,
+        previous,
+        nonce,
+        action,
+        body,
+      );
+      return module.finishSigning(
+        prepared,
+        sshSign(input.seed, prepared.signing_bytes),
+      );
+    },
+  ],
+});
 
 test("the built WebAssembly gives every shared format result", () =>
   runFormatVectors(raw));

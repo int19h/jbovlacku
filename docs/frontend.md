@@ -206,6 +206,7 @@ The app provides these addressable routes:
 | `/preferences`              | Settings, in groups: Languages, Assistance, Search, Appearance, Servers, and Your data.                                                    |
 
 Every route preserves browser back and forward behavior. Query changes use replace-state while typing, then a stable navigation state when selected.
+A word address can also contain an encoded spelling instead of the word ID. The shared core composes that spelling to NFC and does not trim it. The host's own Unicode tables take no part.
 Links to a publication always retain its exact event ID. A default word link does not pretend to pin a particular revision.
 
 ## 4. Search and reading
