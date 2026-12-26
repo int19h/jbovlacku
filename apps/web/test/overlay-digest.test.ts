@@ -18,7 +18,7 @@ test("site calculation and browser session metadata use the same null overlay di
   const result = await page.evaluate(async (corePath) => {
     const core = await import(corePath);
     await core.initializeCore();
-    const { nullOverlayDigest } = await import(String("/src/data/personal.ts"));
+    const { nullOverlayDigest } = await import(String("/src/data/overlay.ts"));
     const seed = new Uint8Array(32).fill(21);
     const identity = core.identityFromSeed(seed);
     const word = { language: "jbo", spelling: "banli" };
@@ -122,8 +122,11 @@ test("a site calculation in the browser worker agrees with its saved session met
       const core = await import(corePath);
       await core.initializeCore();
       const { LocalStore } = await import(String("/src/data/store.ts"));
-      const { PersonalCalculator, nullOverlayDigest } = await import(
+      const { PersonalCalculator } = await import(
         String("/src/data/personal.ts")
+      );
+      const { nullOverlayDigest } = await import(
+        String("/src/data/overlay.ts")
       );
       const calculator = new PersonalCalculator(
         new LocalStore(`site-digest-${crypto.randomUUID()}`),

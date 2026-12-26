@@ -36,6 +36,7 @@ import {
   guardDraftNavigation,
 } from "./pages/wizard/common.ts";
 import { PersonalCalculator } from "./data/personal.ts";
+import { Ranker } from "./data/ranker.ts";
 import { classifyReceipt } from "./data/delivery.ts";
 import { watchReaderFocus } from "./app/focus.ts";
 import { editorLoadError } from "./components/editor-load-error.ts";
@@ -136,18 +137,12 @@ async function start() {
   const personal = new PersonalCalculator(store, async () => ({
     identity: session.identity ?? null,
   }));
-  store.onOverlayChange = () => personal.invalidate();
-  let calculationIdentity = session.identity;
-  session.subscribe(() => {
-    if (session.identity !== calculationIdentity) {
-      calculationIdentity = session.identity;
-      personal.invalidate();
-    }
-  });
+  const ranker = new Ranker(store, session);
   let preferenceMessage: string | undefined;
   const app: App = {
     store,
     personal,
+    ranker,
     session,
     delivery,
     signer,

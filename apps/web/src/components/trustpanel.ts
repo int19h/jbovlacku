@@ -32,7 +32,7 @@ export function describeScope(scope: TrustScope): string {
 }
 /** Said after a public trust signature: an older snapshot never includes it. */
 export const PENDING_NOTE =
-  " Your personal view includes it after delivery, when you recompute for the snapshot that holds it.";
+  " Your personal view includes it after delivery, in each snapshot that holds it.";
 /** The status after a public trust signature, by the first delivery outcome. */
 export function publicTrustOutcome(result: ActionResult): string {
   return (
@@ -51,7 +51,7 @@ export function publicClearOutcome(result: ActionResult): string {
       "Signed a clear. The earlier public choice stays in history.",
       "Signed a clear and saved here. Delivery is not finished. See Not delivered. The earlier public choice stays in history.",
     ) +
-    " Your personal view follows the clear after delivery, when you recompute for the snapshot that holds it. A private Ignore stays until you remove it."
+    " Your personal view follows the clear after delivery, in each snapshot that holds it. A private Ignore stays until you remove it."
   );
 }
 /**

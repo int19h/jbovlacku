@@ -1,0 +1,1561 @@
+#!/usr/bin/env node
+/**
+ * Measures personal-view local ranking performance, request parity, storage,
+ * renderer PSS, and wire sizes (M1 through M7) against a disposable copy of a
+ * server data directory.
+ *
+ * Usage:
+ *   node --import tsx scripts/personal-view-measure --data COPY_DIR --out OUT_DIR
+ */
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream, existsSync } from "node:fs";
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { createServer, request as httpRequest } from "node:http";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
+import { build } from "esbuild";
+import { chromium } from "playwright";
+import { initializeCore, wordId } from "../packages/core/src/index.ts";
+import { distribution } from "./browser-eval-baseline/metrics.mjs";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+function parseArgs(argv) {
+  const parsed = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith("--")) continue;
+    const eq = arg.indexOf("=");
+    if (eq >= 0) {
+      parsed[arg.slice(2, eq)] = arg.slice(eq + 1);
+    } else if (i + 1 < argv.length && !argv[i + 1].startsWith("--")) {
+      parsed[arg.slice(2)] = argv[++i];
+    } else {
+      parsed[arg.slice(2)] = true;
+    }
+  }
+  return parsed;
+}
+
+const args = parseArgs(process.argv.slice(2));
+if (typeof args.data !== "string" || typeof args.out !== "string") {
+  throw new Error(
+    "Usage: node --import tsx scripts/personal-view-measure --data COPY_DIR --out OUT_DIR [--port 8962] [--api-port 8961] [--trials 5]",
+  );
+}
+
+const outDir = resolve(args.out);
+await mkdir(outDir, { recursive: true });
+const dataDir = await realpath(resolve(args.data));
+
+if (existsSync(join(dataDir, ".node-data-lock"))) {
+  throw new Error(
+    "Refusing to measure a data directory that contains .node-data-lock.",
+  );
+}
+
+const markerPaths = [
+  [
+    join(dataDir, ".personal-view-disposable-copy"),
+    "disposable-personal-view-copy",
+  ],
+  [
+    join(dataDir, ".browser-eval-disposable-copy"),
+    "disposable-browser-evaluation-copy",
+  ],
+];
+let markerValid = false;
+for (const [markerPath, expected] of markerPaths) {
+  if (existsSync(markerPath)) {
+    const content = (await readFile(markerPath, "utf8")).trim();
+    if (content === expected) markerValid = true;
+  }
+}
+if (!markerValid) {
+  throw new Error(
+    "Create .personal-view-disposable-copy (disposable-personal-view-copy) inside the disposable data copy before running measurements.",
+  );
+}
+
+const apiPort = Number(
+  args["api-port"] ?? process.env.JVC_TEST_API_PORT ?? 8961,
+);
+const port = Number(args.port ?? process.env.JVC_WEB_PORT ?? 8962);
+const trials = Number(args.trials ?? 5);
+const requestedConditions = String(args.conditions ?? "cpu1,cpu6")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+if (
+  !Number.isInteger(apiPort) ||
+  !Number.isInteger(port) ||
+  apiPort < 1024 ||
+  port < 1024 ||
+  apiPort > 65535 ||
+  port > 65535 ||
+  apiPort === port
+) {
+  throw new Error("Choose two distinct ports between 1024 and 65535.");
+}
+if (!Number.isInteger(trials) || trials < 1 || trials > 20) {
+  throw new Error("--trials must be an integer from 1 to 20.");
+}
+
+const wasmPath = join(root, "packages/core/generated/jvc_runtime_bg.wasm");
+const serverEntry = join(root, "apps/server/dist/main.js");
+const webDist = join(root, "apps/web/dist");
+for (const requiredPath of [
+  wasmPath,
+  serverEntry,
+  join(webDist, "index.html"),
+]) {
+  if (!existsSync(requiredPath)) {
+    throw new Error(
+      `Missing built artifact ${requiredPath}. Run npm run build first.`,
+    );
+  }
+}
+
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+const sha256Hex = (bytes) => createHash("sha256").update(bytes).digest("hex");
+await initializeCore(await readFile(wasmPath));
+
+async function assertPortFree(targetPort) {
+  const probe = createServer();
+  await new Promise((resolvePromise, reject) => {
+    probe.once("error", reject);
+    probe.listen(targetPort, "127.0.0.1", () => resolvePromise());
+  });
+  await new Promise((resolvePromise) => probe.close(() => resolvePromise()));
+}
+
+async function stopProcess(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  child.kill("SIGTERM");
+  const deadline = Date.now() + 15000;
+  while (
+    child.exitCode === null &&
+    child.signalCode === null &&
+    Date.now() < deadline
+  ) {
+    await delay(100);
+  }
+  if (child.exitCode === null && child.signalCode === null) {
+    child.kill("SIGKILL");
+  }
+}
+
+let serverProcess = null;
+let proxyServer = null;
+let activeBrowser = null;
+
+async function cleanupAll() {
+  await activeBrowser?.close().catch(() => {});
+  activeBrowser = null;
+  if (proxyServer) {
+    const s = proxyServer;
+    proxyServer = null;
+    await new Promise((r) => s.close(() => r()));
+  }
+  await stopProcess(serverProcess);
+  serverProcess = null;
+}
+
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(sig, () => {
+    void cleanupAll().finally(() => {
+      process.exit(sig === "SIGINT" ? 130 : sig === "SIGTERM" ? 143 : 129);
+    });
+  });
+}
+
+async function discoverWords(origin, snapshot) {
+  const pkgRes = await fetch(
+    `${origin}/api/v1/packages/en?snapshot=${encodeURIComponent(snapshot)}`,
+  );
+  if (!pkgRes.ok) {
+    throw new Error(
+      `Failed to fetch English package manifest: HTTP ${pkgRes.status}`,
+    );
+  }
+  const pkg = await pkgRes.json();
+  const byWord = new Map();
+  for (const part of pkg.parts) {
+    const partRes = await fetch(
+      `${origin}/api/v1/package-parts/${encodeURIComponent(part.hash)}`,
+    );
+    if (!partRes.ok) {
+      throw new Error(
+        `Failed to fetch package part ${part.hash}: HTTP ${partRes.status}`,
+      );
+    }
+    const partJson = await partRes.json();
+    const entries = Array.isArray(partJson) ? partJson : partJson?.entries;
+    if (!Array.isArray(entries)) {
+      throw new Error(
+        `Unexpected package part payload for ${part.hash}: expected array.`,
+      );
+    }
+    for (const entry of entries) {
+      if (entry.word?.language !== "jbo") continue;
+      const status =
+        typeof entry.search_status === "string"
+          ? entry.search_status
+          : entry.search_status?.status;
+      if (status === "retired") continue;
+      const wId =
+        typeof entry.word_id === "string"
+          ? entry.word_id
+          : wordId({ language: "jbo", spelling: entry.word.spelling });
+      const existing = byWord.get(wId);
+      if (existing) {
+        existing.defCount++;
+      } else {
+        byWord.set(wId, {
+          wordId: wId,
+          spelling: entry.word.spelling,
+          defCount: 1,
+        });
+      }
+    }
+  }
+  return [...byWord.values()].sort((a, b) => a.wordId.localeCompare(b.wordId));
+}
+
+function chooseTrialWords(allWords) {
+  if (allWords.length < 21) {
+    throw new Error(
+      `Need at least 21 words in dictionary, found ${allWords.length}.`,
+    );
+  }
+  const bySpelling = new Map();
+  for (const w of allWords) {
+    if (!bySpelling.has(w.spelling)) bySpelling.set(w.spelling, w);
+  }
+  const used = new Set();
+  const picked = [];
+  const preferred = [
+    "cukta",
+    "klama",
+    "prami",
+    "dunda",
+    "gerku",
+    "zdani",
+    "prenu",
+    "tavla",
+    "citka",
+    "pinxe",
+    "vecnu",
+    "zarci",
+    "pilno",
+    "jimpe",
+    "djuno",
+    "gleki",
+    "badri",
+    "xamgu",
+    "xlali",
+    "cmene",
+    "valsi",
+  ];
+  for (const spelling of preferred) {
+    const found = bySpelling.get(spelling);
+    if (found && !used.has(found.wordId)) {
+      picked.push(found);
+      used.add(found.wordId);
+    }
+  }
+  if (picked.length < 21) {
+    const byDefs = [...allWords].sort(
+      (a, b) => b.defCount - a.defCount || a.wordId.localeCompare(b.wordId),
+    );
+    for (const w of byDefs) {
+      if (picked.length >= 21) break;
+      if (!used.has(w.wordId)) {
+        picked.push(w);
+        used.add(w.wordId);
+      }
+    }
+  }
+  return {
+    firstWord: picked[0],
+    laterWords: picked.slice(1, 21),
+  };
+}
+
+async function readBrowserPss(browser) {
+  const cdp = await browser.newBrowserCDPSession();
+  try {
+    const info = await cdp.send("SystemInfo.getProcessInfo");
+    let rendererPssBytes = 0;
+    let totalBrowserPssBytes = 0;
+    for (const proc of info.processInfo) {
+      try {
+        const smaps = await readFile(`/proc/${proc.id}/smaps_rollup`, "utf8");
+        const kb = Number(smaps.match(/^Pss:\s+(\d+)/m)?.[1] ?? 0);
+        const bytes = kb * 1024;
+        totalBrowserPssBytes += bytes;
+        if (proc.type === "renderer") rendererPssBytes += bytes;
+      } catch {}
+    }
+    return { rendererPssBytes, totalBrowserPssBytes };
+  } finally {
+    await cdp.detach().catch(() => {});
+  }
+}
+
+async function measureWireSizes(origin, snapshot, view, allWords) {
+  const baseRes = await fetch(
+    `${origin}/api/v1/ranking-base?snapshot=${encodeURIComponent(snapshot)}&view=${encodeURIComponent(view)}`,
+  );
+  if (!baseRes.ok) {
+    throw new Error(`GET /ranking-base failed: HTTP ${baseRes.status}`);
+  }
+  const baseRawText = await baseRes.text();
+  const baseJson = JSON.parse(baseRawText);
+  const baseObjectJson = JSON.stringify(baseJson.base);
+  const baseStats = {
+    id: baseJson.id,
+    base_json_bytes: Buffer.byteLength(baseObjectJson),
+    base_gzip_bytes: gzipSync(baseObjectJson).byteLength,
+    response_json_bytes: Buffer.byteLength(baseRawText),
+    response_gzip_bytes: gzipSync(baseRawText).byteLength,
+  };
+
+  const sampleTarget = Math.min(allWords.length, 2500);
+  const sampled = [];
+  for (let i = 0; i < sampleTarget; i++) {
+    const idx = Math.floor((i * allWords.length) / sampleTarget);
+    sampled.push(allWords[idx]);
+  }
+
+  const inputsBytes = [];
+  const inputsGzipBytes = [];
+  const extraResponseBytes = [];
+  let cursor = 0;
+  const concurrency = 12;
+  await Promise.all(
+    Array.from({ length: concurrency }, async () => {
+      for (;;) {
+        const idx = cursor++;
+        if (idx >= sampled.length) return;
+        const w = sampled[idx];
+        const withRes = await fetch(
+          `${origin}/api/v1/words/${encodeURIComponent(w.wordId)}?snapshot=${encodeURIComponent(snapshot)}&view=${encodeURIComponent(view)}&inputs=1`,
+        );
+        if (!withRes.ok) {
+          throw new Error(
+            `GET /words/${w.wordId}?inputs=1 failed: HTTP ${withRes.status}`,
+          );
+        }
+        const withText = await withRes.text();
+        const parsed = JSON.parse(withText);
+        if (!parsed.ranking_inputs) {
+          throw new Error(
+            `Word ${w.spelling} (${w.wordId}) returned null ranking_inputs.`,
+          );
+        }
+        const rawInputs = JSON.stringify(parsed.ranking_inputs);
+        inputsBytes.push(Buffer.byteLength(rawInputs));
+        inputsGzipBytes.push(gzipSync(rawInputs).byteLength);
+
+        const withoutRes = await fetch(
+          `${origin}/api/v1/words/${encodeURIComponent(w.wordId)}?snapshot=${encodeURIComponent(snapshot)}&view=${encodeURIComponent(view)}`,
+        );
+        if (!withoutRes.ok) {
+          throw new Error(
+            `GET /words/${w.wordId} failed: HTTP ${withoutRes.status}`,
+          );
+        }
+        const withoutText = await withoutRes.text();
+        extraResponseBytes.push(
+          Buffer.byteLength(withText) - Buffer.byteLength(withoutText),
+        );
+      }
+    }),
+  );
+
+  const inputsDist = distribution(inputsBytes);
+  const gzipDist = distribution(inputsGzipBytes);
+  const extraDist = distribution(extraResponseBytes);
+  return {
+    words_sampled: sampled.length,
+    total_dictionary_words: allWords.length,
+    base: baseStats,
+    ranking_inputs_bytes: inputsDist,
+    ranking_inputs_gzip_bytes: gzipDist,
+    extra_word_response_bytes: extraDist,
+    pass_4000_bytes: (inputsDist.p99 ?? Infinity) <= 4000,
+    pass_4096_bytes: (inputsDist.p99 ?? Infinity) <= 4096,
+  };
+}
+
+function normalizeWordRequestForComparison(reqLine) {
+  const space = reqLine.indexOf(" ");
+  const method = reqLine.slice(0, space);
+  const rawUrl = reqLine.slice(space + 1);
+  const parsed = new URL(rawUrl, "http://127.0.0.1");
+  if (parsed.pathname.startsWith("/api/v1/words/")) {
+    parsed.searchParams.delete("inputs");
+  }
+  const qs = parsed.searchParams.toString();
+  return `${method} ${decodeURIComponent(parsed.pathname)}${qs ? `?${qs}` : ""}`;
+}
+
+async function runProductUiTrial(options) {
+  const {
+    origin,
+    conditionName,
+    viewport,
+    cpuRate,
+    trialIndex,
+    firstWord,
+    laterWords,
+  } = options;
+  const launchArgs = [
+    "--enable-precise-memory-info",
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
+  ];
+
+  let personalResult;
+  {
+    const browser = await chromium.launch({
+      headless: true,
+      args: launchArgs,
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
+    });
+    activeBrowser = browser;
+    try {
+      const context = await browser.newContext({ viewport });
+      await context.addInitScript(() => {
+        window.__mWatch = null;
+        const origFetch = window.fetch.bind(window);
+        window.fetch = async (...fetchArgs) => {
+          const url = String(
+            fetchArgs[0] instanceof Request ? fetchArgs[0].url : fetchArgs[0],
+          );
+          const tStart = performance.now();
+          const res = await origFetch(...fetchArgs);
+          if (window.__mWatch && url.includes("/api/v1/ranking-base")) {
+            const clone = res.clone();
+            await clone.arrayBuffer().catch(() => {});
+            window.__mWatch.baseFetchMs += performance.now() - tStart;
+          }
+          if (
+            window.__mWatch &&
+            window.__mWatch.wordArrivedAt === 0 &&
+            url.includes(
+              `/api/v1/words/${encodeURIComponent(window.__mWatch.wordId)}`,
+            )
+          ) {
+            const clone = res.clone();
+            await clone.arrayBuffer().catch(() => {});
+            window.__mWatch.wordArrivedAt = performance.now();
+          }
+          return res;
+        };
+        window.__installScoreObserver = (wordId) => {
+          if (window.__mWatch?.obs) window.__mWatch.obs.disconnect();
+          const state = {
+            wordId,
+            wordArrivedAt: 0,
+            baseFetchMs: 0,
+            scoredAt: 0,
+            obs: null,
+          };
+          window.__mWatch = state;
+          const check = () => {
+            if (state.wordArrivedAt === 0 || state.scoredAt > 0) return;
+            const score = document.querySelector(
+              "article.definition .judgment .score",
+            );
+            if (
+              score
+                ?.getAttribute("aria-label")
+                ?.endsWith("in your personal view")
+            ) {
+              state.scoredAt = performance.now();
+              state.obs.disconnect();
+            }
+          };
+          const obs = new MutationObserver(check);
+          state.obs = obs;
+          obs.observe(document, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            attributeFilter: ["aria-label"],
+          });
+        };
+      });
+
+      const page = await context.newPage();
+      const pageCDP = await context.newCDPSession(page);
+      if (cpuRate > 1) {
+        await pageCDP.send("Emulation.setCPUThrottlingRate", { rate: cpuRate });
+      }
+
+      await page.goto(`${origin}/trust`);
+      await page.getByText("Settings and history", { exact: true }).waitFor({
+        timeout: 30000,
+      });
+      await page
+        .getByRole("radio", { name: "Mine: site view + my choices" })
+        .check();
+      await page
+        .getByRole("link", { name: "Trust: personal view" })
+        .waitFor({ timeout: 15000 });
+      await delay(300);
+
+      const baselineStorage = await page.evaluate(async () => {
+        const localKeys = Object.keys(localStorage).sort();
+        const cacheNames = (await caches.keys()).sort();
+        const modUrl = "/__measure/page-thread-ranker.js";
+        const { LocalStore } = await import(modUrl);
+        const store = new LocalStore();
+        const db = await store.database;
+        const storeNames = [...db.objectStoreNames].sort();
+        return { localKeys, cacheNames, storeNames };
+      });
+
+      await context.addInitScript((firstWordId) => {
+        window.__installScoreObserver?.(firstWordId);
+      }, firstWord.wordId);
+
+      const firstWordRequests = [];
+      const onFirstReq = (req) => {
+        const u = new URL(req.url());
+        if (u.pathname.startsWith("/api/v1/")) {
+          firstWordRequests.push(
+            `${req.method()} ${decodeURIComponent(u.pathname + u.search)}`,
+          );
+        }
+      };
+      page.on("request", onFirstReq);
+      await page.goto(
+        `${origin}/word/${encodeURIComponent(firstWord.spelling)}`,
+      );
+      await page.waitForFunction(
+        () => window.__mWatch && window.__mWatch.scoredAt > 0,
+        undefined,
+        { timeout: 60000 },
+      );
+      await delay(1000);
+      page.off("request", onFirstReq);
+
+      const m1Timing = await page.evaluate(() => ({
+        wordArrivedAt: window.__mWatch.wordArrivedAt,
+        baseFetchMs: window.__mWatch.baseFetchMs,
+        scoredAt: window.__mWatch.scoredAt,
+      }));
+      const m1WithBaseMs = m1Timing.scoredAt - m1Timing.wordArrivedAt;
+      const m1WithoutBaseMs = Math.max(0, m1WithBaseMs - m1Timing.baseFetchMs);
+
+      const laterTimings = [];
+      let peakRendererPss = 0;
+      let peakTotalPss = 0;
+
+      for (const w of laterWords) {
+        await page.evaluate((wId) => {
+          window.__installScoreObserver(wId);
+        }, w.wordId);
+        await page.evaluate(
+          (targetPath) => {
+            const a = document.createElement("a");
+            a.href = targetPath;
+            a.style.display = "none";
+            document.body.append(a);
+            a.click();
+            a.remove();
+          },
+          `/word/${encodeURIComponent(w.spelling)}`,
+        );
+        await page.waitForFunction(
+          (expectedTitlePrefix) =>
+            document.title.startsWith(expectedTitlePrefix) &&
+            window.__mWatch &&
+            window.__mWatch.scoredAt > 0,
+          `${w.spelling} ·`,
+          { timeout: 60000 },
+        );
+        const watch = await page.evaluate(() => ({
+          wordArrivedAt: window.__mWatch.wordArrivedAt,
+          scoredAt: window.__mWatch.scoredAt,
+        }));
+        laterTimings.push({
+          spelling: w.spelling,
+          wordId: w.wordId,
+          ms: watch.scoredAt - watch.wordArrivedAt,
+        });
+        const pss = await readBrowserPss(browser);
+        peakRendererPss = Math.max(peakRendererPss, pss.rendererPssBytes);
+        peakTotalPss = Math.max(peakTotalPss, pss.totalBrowserPssBytes);
+      }
+
+      const lastWord = laterWords[laterWords.length - 1];
+      const blockedIdentity = "ed25519:" + "ab".repeat(32);
+      const reopenLastWord = async () => {
+        await delay(300);
+        await page.evaluate(() => {
+          const a = document.createElement("a");
+          a.href = "/about";
+          a.style.display = "none";
+          document.body.append(a);
+          a.click();
+          a.remove();
+        });
+        await page
+          .getByText("This is a local prototype. It is not a public service.")
+          .waitFor({ timeout: 15000 });
+        await delay(300);
+      };
+
+      // Re-open the same word first without changing any private choice.
+      await reopenLastWord();
+      const m3UnchangedRequests = [];
+      const onM3UnchangedReq = (req) => {
+        const u = new URL(req.url());
+        if (u.pathname.startsWith("/api/v1/")) {
+          m3UnchangedRequests.push(
+            `${req.method()} ${decodeURIComponent(u.pathname + u.search)}`,
+          );
+        }
+      };
+      page.on("request", onM3UnchangedReq);
+      const m3UnchangedMs = await page.evaluate(
+        async (targetPath) => {
+          return new Promise((resolvePromise) => {
+            const t0 = performance.now();
+            const obs = new MutationObserver(() => {
+              const score = document.querySelector(
+                "article.definition .judgment .score",
+              );
+              if (
+                score
+                  ?.getAttribute("aria-label")
+                  ?.endsWith("in your personal view")
+              ) {
+                const elapsed = performance.now() - t0;
+                obs.disconnect();
+                resolvePromise(elapsed);
+              }
+            });
+            obs.observe(document, {
+              subtree: true,
+              childList: true,
+              attributes: true,
+              attributeFilter: ["aria-label"],
+            });
+            const a = document.createElement("a");
+            a.href = targetPath;
+            a.style.display = "none";
+            document.body.append(a);
+            a.click();
+            a.remove();
+          });
+        },
+        `/word/${encodeURIComponent(lastWord.spelling)}`,
+      );
+      await delay(350);
+      page.off("request", onM3UnchangedReq);
+
+      // Re-open the same word in the same way after changing a private choice.
+      await reopenLastWord();
+      await page.evaluate(async (blockedId) => {
+        const modUrl = "/__measure/page-thread-ranker.js";
+        const { LocalStore, emptyOverlay } = await import(modUrl);
+        const store = new LocalStore();
+        await store.setOverlay({
+          ...emptyOverlay(),
+          blocked: [
+            {
+              identity: blockedId,
+              scope: { kind: "*", word: "*", language: "*" },
+            },
+          ],
+        });
+      }, blockedIdentity);
+
+      const m3Requests = [];
+      const onM3Req = (req) => {
+        const u = new URL(req.url());
+        if (u.pathname.startsWith("/api/v1/")) {
+          m3Requests.push(
+            `${req.method()} ${decodeURIComponent(u.pathname + u.search)}`,
+          );
+        }
+      };
+      page.on("request", onM3Req);
+      const m3Ms = await page.evaluate(
+        async (targetPath) => {
+          return new Promise((resolvePromise) => {
+            const t0 = performance.now();
+            const obs = new MutationObserver(() => {
+              const score = document.querySelector(
+                "article.definition .judgment .score",
+              );
+              if (
+                score
+                  ?.getAttribute("aria-label")
+                  ?.endsWith("in your personal view")
+              ) {
+                const elapsed = performance.now() - t0;
+                obs.disconnect();
+                resolvePromise(elapsed);
+              }
+            });
+            obs.observe(document, {
+              subtree: true,
+              childList: true,
+              attributes: true,
+              attributeFilter: ["aria-label"],
+            });
+            const a = document.createElement("a");
+            a.href = targetPath;
+            a.style.display = "none";
+            document.body.append(a);
+            a.click();
+            a.remove();
+          });
+        },
+        `/word/${encodeURIComponent(lastWord.spelling)}`,
+      );
+      await delay(350);
+      page.off("request", onM3Req);
+
+      const afterStorage = await page.evaluate(async (baseline) => {
+        const localKeys = Object.keys(localStorage).sort();
+        const cacheNames = (await caches.keys()).sort();
+        const modUrl = "/__measure/page-thread-ranker.js";
+        const { LocalStore } = await import(modUrl);
+        const store = new LocalStore();
+        const db = await store.database;
+        const storeNames = [...db.objectStoreNames].sort();
+        const counts = {
+          inventory: (await store.keys("inventory")).length,
+          records: (await store.keys("records")).length,
+          projections: (await store.keys("projections")).length,
+          selections: (await store.keys("selections")).length,
+        };
+        const newLocalStorageKeys = localKeys.filter(
+          (k) => !baseline.localKeys.includes(k),
+        );
+        const newCaches = cacheNames.filter(
+          (c) => !baseline.cacheNames.includes(c),
+        );
+        const newStores = storeNames.filter(
+          (s) => !baseline.storeNames.includes(s),
+        );
+        return {
+          counts,
+          newStores,
+          newLocalStorageKeys,
+          newCaches,
+        };
+      }, baselineStorage);
+
+      const m2Dist = distribution(laterTimings.map((r) => r.ms));
+      personalResult = {
+        m1_worker_without_base_ms: m1WithoutBaseMs,
+        m1_worker_with_base_ms: m1WithBaseMs,
+        m1_base_fetch_ms: m1Timing.baseFetchMs,
+        m2_worker_median_ms: m2Dist.p50,
+        m2_worker_max_ms: m2Dist.max,
+        m2_worker_words: laterTimings,
+        m3_worker_rerank_ms: m3Ms,
+        m3_unchanged_ms: m3UnchangedMs,
+        m3_requests: m3Requests,
+        m3_unchanged_requests: m3UnchangedRequests,
+        blockedIdentity,
+        firstWordRequests,
+        peakRendererPss,
+        peakTotalPss,
+        m5_storage: afterStorage,
+      };
+    } finally {
+      await browser.close().catch(() => {});
+      activeBrowser = null;
+    }
+  }
+
+  let siteResult;
+  {
+    const browser = await chromium.launch({
+      headless: true,
+      args: launchArgs,
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
+    });
+    activeBrowser = browser;
+    try {
+      const context = await browser.newContext({ viewport });
+      await context.addInitScript(() => {
+        window.__mSiteWatch = null;
+        const origFetch = window.fetch.bind(window);
+        window.fetch = async (...fetchArgs) => {
+          const url = String(
+            fetchArgs[0] instanceof Request ? fetchArgs[0].url : fetchArgs[0],
+          );
+          const res = await origFetch(...fetchArgs);
+          if (
+            window.__mSiteWatch &&
+            window.__mSiteWatch.wordArrivedAt === 0 &&
+            url.includes(
+              `/api/v1/words/${encodeURIComponent(window.__mSiteWatch.wordId)}`,
+            )
+          ) {
+            const clone = res.clone();
+            await clone.arrayBuffer().catch(() => {});
+            window.__mSiteWatch.wordArrivedAt = performance.now();
+            window.__mSiteWatch.check?.();
+          }
+          return res;
+        };
+        window.__installSiteScoreObserver = (wordId, spelling) => {
+          if (window.__mSiteWatch?.obs) window.__mSiteWatch.obs.disconnect();
+          const state = {
+            wordId,
+            spelling,
+            wordArrivedAt: 0,
+            scoredAt: 0,
+            obs: null,
+            check: null,
+          };
+          const check = () => {
+            if (state.wordArrivedAt === 0 || state.scoredAt > 0) return;
+            const h1 = document.querySelector(".word-head h1");
+            if (h1?.textContent !== spelling) return;
+            const score = document.querySelector(
+              "article.definition .judgment .score",
+            );
+            const label = score?.getAttribute("aria-label") ?? "";
+            if (
+              label.startsWith("Score ") &&
+              !label.endsWith("in your personal view")
+            ) {
+              state.scoredAt = performance.now();
+              state.obs?.disconnect();
+            }
+          };
+          state.check = check;
+          window.__mSiteWatch = state;
+          const obs = new MutationObserver(check);
+          state.obs = obs;
+          obs.observe(document, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            attributeFilter: ["aria-label"],
+          });
+        };
+      });
+      const page = await context.newPage();
+      const pageCDP = await context.newCDPSession(page);
+      if (cpuRate > 1) {
+        await pageCDP.send("Emulation.setCPUThrottlingRate", { rate: cpuRate });
+      }
+
+      const siteFirstWordRequests = [];
+      const onSiteReq = (req) => {
+        const u = new URL(req.url());
+        if (u.pathname.startsWith("/api/v1/")) {
+          siteFirstWordRequests.push(
+            `${req.method()} ${decodeURIComponent(u.pathname + u.search)}`,
+          );
+        }
+      };
+      page.on("request", onSiteReq);
+      await page.goto(
+        `${origin}/word/${encodeURIComponent(firstWord.spelling)}`,
+      );
+      await page
+        .locator('article.definition .judgment .score[aria-label^="Score "]')
+        .first()
+        .waitFor({ timeout: 60000 });
+      await delay(1000);
+      page.off("request", onSiteReq);
+
+      const siteLaterTimings = [];
+      let peakRendererPss = 0;
+      let peakTotalPss = 0;
+      for (const w of laterWords) {
+        await page.evaluate(
+          ({ wId, spelling }) => {
+            window.__installSiteScoreObserver(wId, spelling);
+          },
+          { wId: w.wordId, spelling: w.spelling },
+        );
+        await page.evaluate(
+          (targetPath) => {
+            const a = document.createElement("a");
+            a.href = targetPath;
+            a.style.display = "none";
+            document.body.append(a);
+            a.click();
+            a.remove();
+          },
+          `/word/${encodeURIComponent(w.spelling)}`,
+        );
+        await page.waitForFunction(
+          (expectedTitlePrefix) =>
+            document.title.startsWith(expectedTitlePrefix) &&
+            window.__mSiteWatch &&
+            window.__mSiteWatch.scoredAt > 0,
+          `${w.spelling} ·`,
+          { timeout: 60000 },
+        );
+        const siteWatch = await page.evaluate(() => ({
+          wordArrivedAt: window.__mSiteWatch.wordArrivedAt,
+          scoredAt: window.__mSiteWatch.scoredAt,
+        }));
+        siteLaterTimings.push({
+          spelling: w.spelling,
+          wordId: w.wordId,
+          ms: siteWatch.scoredAt - siteWatch.wordArrivedAt,
+        });
+        const pss = await readBrowserPss(browser);
+        peakRendererPss = Math.max(peakRendererPss, pss.rendererPssBytes);
+        peakTotalPss = Math.max(peakTotalPss, pss.totalBrowserPssBytes);
+      }
+
+      const siteM2Dist = distribution(siteLaterTimings.map((r) => r.ms));
+      siteResult = {
+        siteFirstWordRequests,
+        siteM2MedianMs: siteM2Dist.p50,
+        siteM2MaxMs: siteM2Dist.max,
+        siteM2Words: siteLaterTimings,
+        peakRendererPss,
+        peakTotalPss,
+      };
+    } finally {
+      await browser.close().catch(() => {});
+      activeBrowser = null;
+    }
+  }
+
+  const baseReqs = personalResult.firstWordRequests.filter((r) =>
+    r.startsWith("GET /api/v1/ranking-base"),
+  );
+  const personalNonBaseNormalized = personalResult.firstWordRequests
+    .filter((r) => !r.startsWith("GET /api/v1/ranking-base"))
+    .map(normalizeWordRequestForComparison)
+    .sort();
+  const siteNormalized = siteResult.siteFirstWordRequests
+    .map(normalizeWordRequestForComparison)
+    .sort();
+  const m4Equal =
+    baseReqs.length <= 1 &&
+    JSON.stringify(personalNonBaseNormalized) ===
+      JSON.stringify(siteNormalized);
+
+  const pssDeltaBytes =
+    personalResult.peakRendererPss - siteResult.peakRendererPss;
+  const sameM3AsUnchanged =
+    JSON.stringify([...personalResult.m3_unchanged_requests].sort()) ===
+    JSON.stringify([...personalResult.m3_requests].sort());
+  const m3ContainsBlockedKey =
+    personalResult.m3_unchanged_requests.some((r) =>
+      r.includes(personalResult.blockedIdentity),
+    ) ||
+    personalResult.m3_requests.some((r) =>
+      r.includes(personalResult.blockedIdentity),
+    );
+  const m3RankingRequests = personalResult.m3_requests.filter(
+    (r) =>
+      r.includes("/api/v1/words/") || r.includes("/api/v1/ranking-base"),
+  );
+
+  return {
+    trial: trialIndex,
+    condition: conditionName,
+    path: "product-worker-ui",
+    m1: {
+      without_base_ms: personalResult.m1_worker_without_base_ms,
+      with_base_ms: personalResult.m1_worker_with_base_ms,
+      base_fetch_ms: personalResult.m1_base_fetch_ms,
+      pass: personalResult.m1_worker_without_base_ms <= 2000,
+    },
+    m2: {
+      median_ms: personalResult.m2_worker_median_ms,
+      max_ms: personalResult.m2_worker_max_ms,
+      words: personalResult.m2_worker_words,
+      site_median_ms: siteResult.siteM2MedianMs,
+      site_max_ms: siteResult.siteM2MaxMs,
+      site_words: siteResult.siteM2Words,
+      personal_minus_site_median_ms:
+        (personalResult.m2_worker_median_ms ?? 0) -
+        (siteResult.siteM2MedianMs ?? 0),
+      pass: (personalResult.m2_worker_median_ms ?? Infinity) <= 100,
+    },
+    m3: {
+      ms: personalResult.m3_worker_rerank_ms,
+      unchanged_choice_ms: personalResult.m3_unchanged_ms,
+      requests: personalResult.m3_requests.length,
+      request_addresses: personalResult.m3_requests,
+      unchanged_choice_request_addresses: personalResult.m3_unchanged_requests,
+      ranking_requests: m3RankingRequests.length,
+      same_as_unchanged_choice: sameM3AsUnchanged,
+      contains_blocked_key: m3ContainsBlockedKey,
+      pass:
+        personalResult.m3_worker_rerank_ms <= 100 &&
+        personalResult.m3_requests.length === 0,
+    },
+    m4: {
+      personal_requests: personalResult.firstWordRequests,
+      site_requests: siteResult.siteFirstWordRequests,
+      ranking_base_requests: baseReqs.length,
+      pass: m4Equal,
+    },
+    m5: {
+      ...personalResult.m5_storage,
+      pass:
+        personalResult.m5_storage.counts.inventory === 0 &&
+        personalResult.m5_storage.counts.records === 0 &&
+        personalResult.m5_storage.counts.projections === 0 &&
+        personalResult.m5_storage.counts.selections === 0 &&
+        personalResult.m5_storage.newStores.length === 0 &&
+        personalResult.m5_storage.newLocalStorageKeys.length === 0 &&
+        personalResult.m5_storage.newCaches.length === 0,
+    },
+    m6: {
+      personal_renderer_pss_peak_bytes: personalResult.peakRendererPss,
+      site_renderer_pss_peak_bytes: siteResult.peakRendererPss,
+      renderer_pss_delta_bytes: pssDeltaBytes,
+      personal_total_browser_pss_peak_bytes: personalResult.peakTotalPss,
+      site_total_browser_pss_peak_bytes: siteResult.peakTotalPss,
+      pass_delta_96_mib: pssDeltaBytes <= 96 * 1024 * 1024,
+      pass_peak_1_gib: personalResult.peakRendererPss <= 1024 * 1024 * 1024,
+      pass:
+        pssDeltaBytes <= 96 * 1024 * 1024 &&
+        personalResult.peakRendererPss <= 1024 * 1024 * 1024,
+    },
+  };
+}
+
+async function runPageThreadCpu6Trial(options) {
+  const { origin, trialIndex, snapshot, view, firstWord, laterWords } = options;
+  const browser = await chromium.launch({
+    headless: true,
+    args: [
+      "--enable-precise-memory-info",
+      "--disable-background-timer-throttling",
+      "--disable-renderer-backgrounding",
+    ],
+    handleSIGINT: false,
+    handleSIGTERM: false,
+    handleSIGHUP: false,
+  });
+  activeBrowser = browser;
+  try {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+    });
+    const page = await context.newPage();
+    const pageCDP = await context.newCDPSession(page);
+
+    await page.goto(`${origin}/__measure/index.html`);
+    await page.waitForFunction(() => Boolean(window.__pageRanker));
+
+    const all21 = [firstWord, ...laterWords];
+    await page.evaluate(
+      async ({ snapshot, view, words }) => {
+        const wasmRes = await fetch("/__measure/jvc_runtime_bg.wasm");
+        const wasmBytes = new Uint8Array(await wasmRes.arrayBuffer());
+        const baseRes = await fetch(
+          `/api/v1/ranking-base?snapshot=${encodeURIComponent(snapshot)}&view=${encodeURIComponent(view)}`,
+        );
+        const baseRawText = await baseRes.text();
+        const wordPayloads = [];
+        for (const w of words) {
+          const wRes = await fetch(
+            `/api/v1/words/${encodeURIComponent(w.wordId)}?snapshot=${encodeURIComponent(snapshot)}&view=${encodeURIComponent(view)}&inputs=1`,
+          );
+          const wJson = await wRes.json();
+          wordPayloads.push({
+            wordId: w.wordId,
+            spelling: w.spelling,
+            view: wJson.view,
+            ranking_inputs: wJson.ranking_inputs,
+          });
+        }
+        window.__cpu6Inputs = { wasmBytes, baseRawText, wordPayloads };
+      },
+      { snapshot, view, words: all21 },
+    );
+
+    await pageCDP.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+
+    const m3Requests = [];
+    const onReq = (req) => {
+      const u = new URL(req.url());
+      if (u.pathname.startsWith("/api/v1/")) {
+        m3Requests.push(
+          `${req.method()} ${decodeURIComponent(u.pathname + u.search)}`,
+        );
+      }
+    };
+    page.on("request", onReq);
+
+    const pageMetrics = await page.evaluate(async () => {
+      const {
+        initializeCore,
+        createPersonalRanker,
+        effectiveOverlay,
+        overlayDigest,
+        LocalStore,
+        emptyOverlay,
+      } = window.__pageRanker;
+      const { wasmBytes, baseRawText, wordPayloads } = window.__cpu6Inputs;
+      const store = new LocalStore(`cpu6-measure-${crypto.randomUUID()}`);
+
+      const t0 = performance.now();
+      await initializeCore(wasmBytes);
+      const tWasm = performance.now();
+      const parsedBase = JSON.parse(baseRawText);
+      const roots = parsedBase.base.policy
+        ? parsedBase.base.policy.roots.map((r) => r.identity)
+        : [];
+      const ranker = createPersonalRanker(parsedBase.base);
+      const tBase = performance.now();
+
+      try {
+        const first = wordPayloads[0];
+        const saved0 = await store.overlay();
+        const eff0 = effectiveOverlay(
+          saved0,
+          first.view,
+          { identity: null, actors: parsedBase.base.key_actor },
+          roots,
+        );
+        overlayDigest(eff0);
+        const res0 = ranker.rank(first.wordId, first.ranking_inputs, eff0, 64);
+        if (!res0?.calculation) {
+          throw new Error(
+            `First word ${first.spelling} returned null calculation.`,
+          );
+        }
+        const tFirst = performance.now();
+
+        const laterResults = [];
+        for (let i = 1; i < wordPayloads.length; i++) {
+          const item = wordPayloads[i];
+          const s = performance.now();
+          const saved = await store.overlay();
+          const eff = effectiveOverlay(
+            saved,
+            item.view,
+            { identity: null, actors: parsedBase.base.key_actor },
+            roots,
+          );
+          overlayDigest(eff);
+          const res = ranker.rank(item.wordId, item.ranking_inputs, eff, 64);
+          if (!res?.calculation) {
+            throw new Error(`Word ${item.spelling} returned null calculation.`);
+          }
+          laterResults.push({
+            spelling: item.spelling,
+            wordId: item.wordId,
+            ms: performance.now() - s,
+          });
+        }
+
+        await store.setOverlay({
+          ...emptyOverlay(),
+          blocked: [
+            {
+              identity: "ed25519:" + "cd".repeat(32),
+              scope: { kind: "*", word: "*", language: "*" },
+            },
+          ],
+        });
+
+        const last = wordPayloads[wordPayloads.length - 1];
+        const tM3Start = performance.now();
+        const savedChanged = await store.overlay();
+        const effChanged = effectiveOverlay(
+          savedChanged,
+          last.view,
+          { identity: null, actors: parsedBase.base.key_actor },
+          roots,
+        );
+        overlayDigest(effChanged);
+        const resM3 = ranker.rank(
+          last.wordId,
+          last.ranking_inputs,
+          effChanged,
+          64,
+        );
+        if (!resM3?.calculation) {
+          throw new Error(
+            `Re-ranked word ${last.spelling} returned null calculation.`,
+          );
+        }
+        const m3Ms = performance.now() - tM3Start;
+
+        return {
+          wasm_start_ms: tWasm - t0,
+          base_prepare_ms: tBase - tWasm,
+          first_rank_only_ms: tFirst - tBase,
+          m1_total_ms: tFirst - t0,
+          laterResults,
+          m3Ms,
+        };
+      } finally {
+        ranker.free();
+      }
+    });
+
+    await delay(50);
+    page.off("request", onReq);
+
+    const m2Dist = distribution(pageMetrics.laterResults.map((r) => r.ms));
+    return {
+      trial: trialIndex,
+      condition: "cpu6",
+      path: "page-thread-core-cpu6",
+      m1: {
+        without_base_ms: pageMetrics.m1_total_ms,
+        wasm_start_ms: pageMetrics.wasm_start_ms,
+        base_prepare_ms: pageMetrics.base_prepare_ms,
+        first_rank_only_ms: pageMetrics.first_rank_only_ms,
+        pass: pageMetrics.m1_total_ms <= 2000,
+      },
+      m2: {
+        median_ms: m2Dist.p50,
+        max_ms: m2Dist.max,
+        words: pageMetrics.laterResults,
+        pass: (m2Dist.p50 ?? Infinity) <= 100,
+      },
+      m3: {
+        ms: pageMetrics.m3Ms,
+        requests: m3Requests.length,
+        pass: pageMetrics.m3Ms <= 100 && m3Requests.length === 0,
+      },
+    };
+  } finally {
+    await browser.close().catch(() => {});
+    activeBrowser = null;
+  }
+}
+
+try {
+  await assertPortFree(apiPort);
+  await assertPortFree(port);
+
+  const assetsDir = join(outDir, "assets");
+  await mkdir(assetsDir, { recursive: true });
+  const helperEntry = join(assetsDir, "page-thread-entry.ts");
+  await writeFile(
+    helperEntry,
+    [
+      `import { initializeCore, createPersonalRanker } from ${JSON.stringify(join(root, "packages/core/src/browser.ts"))};`,
+      `import { effectiveOverlay, overlayDigest } from ${JSON.stringify(join(root, "apps/web/src/data/overlay.ts"))};`,
+      `import { LocalStore, emptyOverlay } from ${JSON.stringify(join(root, "apps/web/src/data/store.ts"))};`,
+      `export { initializeCore, createPersonalRanker, effectiveOverlay, overlayDigest, LocalStore, emptyOverlay };`,
+      `window.__pageRanker = { initializeCore, createPersonalRanker, effectiveOverlay, overlayDigest, LocalStore, emptyOverlay };`,
+    ].join("\n"),
+  );
+  await build({
+    entryPoints: [helperEntry],
+    bundle: true,
+    format: "esm",
+    platform: "browser",
+    outfile: join(assetsDir, "page-thread-ranker.js"),
+    logLevel: "error",
+  });
+
+  const serverLogStream = createWriteStream(join(outDir, "server.log"), {
+    flags: "a",
+  });
+  serverProcess = spawn(
+    process.execPath,
+    ["--max-old-space-size=8192", serverEntry],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        JVC_DATA_DIR: dataDir,
+        JVC_ASSETS_DIR: webDist,
+        HOST: "127.0.0.1",
+        PORT: String(apiPort),
+        JVC_PUBLIC_ORIGIN: `http://127.0.0.1:${port}`,
+        JVC_AI_ENABLED: "disabled",
+        JVC_SEMANTIC_INDEXING: "disabled",
+        JVC_SEMANTIC_PROFILE: "",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  serverProcess.stdout?.pipe(serverLogStream);
+  serverProcess.stderr?.pipe(serverLogStream);
+
+  proxyServer = createServer(async (req, res) => {
+    const reqUrl = req.url ?? "/";
+    if (reqUrl === "/__measure/index.html") {
+      res.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+      });
+      res.end(
+        '<!doctype html><meta charset="utf-8"><title>Personal view measurement</title><script type="module" src="/__measure/page-thread-ranker.js"></script>',
+      );
+      return;
+    }
+    if (reqUrl === "/__measure/page-thread-ranker.js") {
+      const file = join(assetsDir, "page-thread-ranker.js");
+      res.writeHead(200, {
+        "content-type": "text/javascript; charset=utf-8",
+        "content-length": (await stat(file)).size,
+        "cache-control": "no-store",
+      });
+      createReadStream(file).pipe(res);
+      return;
+    }
+    if (reqUrl === "/__measure/jvc_runtime_bg.wasm") {
+      res.writeHead(200, {
+        "content-type": "application/wasm",
+        "content-length": (await stat(wasmPath)).size,
+        "cache-control": "no-store",
+      });
+      createReadStream(wasmPath).pipe(res);
+      return;
+    }
+    const upstream = httpRequest(
+      {
+        hostname: "127.0.0.1",
+        port: apiPort,
+        path: reqUrl,
+        method: req.method,
+        headers: { ...req.headers, host: `127.0.0.1:${apiPort}` },
+      },
+      (upRes) => {
+        res.writeHead(upRes.statusCode ?? 502, upRes.headers);
+        upRes.pipe(res);
+      },
+    );
+    upstream.on("error", (err) => {
+      res.writeHead(503, { "content-type": "text/plain" });
+      res.end(String(err));
+    });
+    req.pipe(upstream);
+  });
+  await new Promise((r) => proxyServer.listen(port, "127.0.0.1", r));
+
+  const origin = `http://127.0.0.1:${port}`;
+  let manifestJson = null;
+  for (let i = 0; i < 600; i++) {
+    if (
+      !serverProcess ||
+      serverProcess.exitCode !== null ||
+      serverProcess.signalCode !== null
+    ) {
+      throw new Error("Disposable server exited before becoming ready.");
+    }
+    try {
+      const readyRes = await fetch(
+        `http://127.0.0.1:${apiPort}/api/health/ready`,
+      );
+      if (readyRes.ok) {
+        const mRes = await fetch(`${origin}/api/v1/manifest`);
+        if (mRes.ok) {
+          const m = await mRes.json();
+          if (typeof m.snapshot === "string" && typeof m.view === "string") {
+            manifestJson = { snapshot: m.snapshot, view: m.view };
+            break;
+          }
+        }
+      }
+    } catch {}
+    await delay(1000);
+  }
+  if (!manifestJson) {
+    throw new Error(
+      "Disposable server did not become ready within 10 minutes.",
+    );
+  }
+
+  const head = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+  }).trim();
+  const wasmSha256 = sha256Hex(await readFile(wasmPath));
+
+  console.log(
+    JSON.stringify({
+      phase: "ready",
+      head,
+      snapshot: manifestJson.snapshot,
+      view: manifestJson.view,
+      wasm_sha256: wasmSha256,
+    }),
+  );
+
+  const allWords = await discoverWords(origin, manifestJson.snapshot);
+  const { firstWord, laterWords } = chooseTrialWords(allWords);
+  console.log(
+    JSON.stringify({
+      phase: "words-selected",
+      total_words: allWords.length,
+      first_word: firstWord.spelling,
+      later_words: laterWords.map((w) => w.spelling),
+    }),
+  );
+
+  const m7 = await measureWireSizes(
+    origin,
+    manifestJson.snapshot,
+    manifestJson.view,
+    allWords,
+  );
+  console.log(
+    JSON.stringify({
+      phase: "m7-wire-sizes",
+      words_sampled: m7.words_sampled,
+      base_bytes: m7.base.base_json_bytes,
+      inputs_p50_bytes: m7.ranking_inputs_bytes.p50,
+      inputs_p99_bytes: m7.ranking_inputs_bytes.p99,
+      inputs_max_bytes: m7.ranking_inputs_bytes.max,
+    }),
+  );
+
+  const cpu1ProductTrials = [];
+  const cpu6PageThreadTrials = [];
+  const cpu6ProductUiTrials = [];
+
+  if (requestedConditions.includes("cpu1")) {
+    for (let t = 1; t <= trials; t++) {
+      const res = await runProductUiTrial({
+        origin,
+        conditionName: "cpu1",
+        viewport: { width: 1280, height: 800 },
+        cpuRate: 1,
+        trialIndex: t,
+        firstWord,
+        laterWords,
+      });
+      cpu1ProductTrials.push(res);
+      console.log(
+        JSON.stringify({
+          phase: "trial-done",
+          condition: "cpu1",
+          path: res.path,
+          trial: t,
+          m1_ms: Number(res.m1.without_base_ms.toFixed(2)),
+          m2_median_ms: Number((res.m2.median_ms ?? 0).toFixed(2)),
+          m2_max_ms: Number((res.m2.max_ms ?? 0).toFixed(2)),
+          m2_site_median_ms: Number((res.m2.site_median_ms ?? 0).toFixed(2)),
+          m2_site_max_ms: Number((res.m2.site_max_ms ?? 0).toFixed(2)),
+          m2_personal_minus_site_median_ms: Number(
+            (res.m2.personal_minus_site_median_ms ?? 0).toFixed(2),
+          ),
+          m3_ms: Number(res.m3.ms.toFixed(2)),
+          m3_unchanged_ms: Number(res.m3.unchanged_choice_ms.toFixed(2)),
+          m3_reqs: res.m3.requests,
+          m3_same_as_unchanged: res.m3.same_as_unchanged_choice,
+          m3_contains_blocked_key: res.m3.contains_blocked_key,
+          m4_pass: res.m4.pass,
+          m5_pass: res.m5.pass,
+          m6_personal_mib: Number(
+            (res.m6.personal_renderer_pss_peak_bytes / (1024 * 1024)).toFixed(
+              2,
+            ),
+          ),
+          m6_delta_mib: Number(
+            (res.m6.renderer_pss_delta_bytes / (1024 * 1024)).toFixed(2),
+          ),
+        }),
+      );
+    }
+  }
+
+  if (requestedConditions.includes("cpu6")) {
+    for (let t = 1; t <= trials; t++) {
+      const pageRes = await runPageThreadCpu6Trial({
+        origin,
+        trialIndex: t,
+        snapshot: manifestJson.snapshot,
+        view: manifestJson.view,
+        firstWord,
+        laterWords,
+      });
+      cpu6PageThreadTrials.push(pageRes);
+      console.log(
+        JSON.stringify({
+          phase: "trial-done",
+          condition: "cpu6",
+          path: pageRes.path,
+          trial: t,
+          m1_ms: Number(pageRes.m1.without_base_ms.toFixed(2)),
+          wasm_ms: Number(pageRes.m1.wasm_start_ms.toFixed(2)),
+          base_ms: Number(pageRes.m1.base_prepare_ms.toFixed(2)),
+          first_rank_ms: Number(pageRes.m1.first_rank_only_ms.toFixed(2)),
+          m2_median_ms: Number((pageRes.m2.median_ms ?? 0).toFixed(2)),
+          m2_max_ms: Number((pageRes.m2.max_ms ?? 0).toFixed(2)),
+          m3_ms: Number(pageRes.m3.ms.toFixed(2)),
+          m3_reqs: pageRes.m3.requests,
+        }),
+      );
+
+      const uiRes = await runProductUiTrial({
+        origin,
+        conditionName: "cpu6",
+        viewport: { width: 390, height: 844 },
+        cpuRate: 6,
+        trialIndex: t,
+        firstWord,
+        laterWords,
+      });
+      cpu6ProductUiTrials.push(uiRes);
+      console.log(
+        JSON.stringify({
+          phase: "trial-done",
+          condition: "cpu6",
+          path: uiRes.path,
+          trial: t,
+          m4_pass: uiRes.m4.pass,
+          m5_pass: uiRes.m5.pass,
+          m6_personal_mib: Number(
+            (uiRes.m6.personal_renderer_pss_peak_bytes / (1024 * 1024)).toFixed(
+              2,
+            ),
+          ),
+          m6_site_mib: Number(
+            (uiRes.m6.site_renderer_pss_peak_bytes / (1024 * 1024)).toFixed(2),
+          ),
+          m6_delta_mib: Number(
+            (uiRes.m6.renderer_pss_delta_bytes / (1024 * 1024)).toFixed(2),
+          ),
+        }),
+      );
+    }
+  }
+
+  const report = {
+    timestamp: new Date().toISOString(),
+    head,
+    wasm_sha256: wasmSha256,
+    snapshot: manifestJson.snapshot,
+    view: manifestJson.view,
+    trials_per_condition: trials,
+    words: {
+      first: firstWord,
+      later: laterWords,
+    },
+    m7,
+    cpu1_product_worker_trials: cpu1ProductTrials,
+    cpu6_page_thread_trials: cpu6PageThreadTrials,
+    cpu6_product_ui_trials: cpu6ProductUiTrials,
+  };
+
+  const reportPath = join(outDir, "personal-view-measurements.json");
+  await writeFile(reportPath, JSON.stringify(report, null, 2));
+  console.log(JSON.stringify({ phase: "complete", report: reportPath }));
+} finally {
+  await cleanupAll();
+}
