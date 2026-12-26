@@ -35,7 +35,6 @@ import {
   commitDraftNavigation,
   guardDraftNavigation,
 } from "./pages/wizard/common.ts";
-import { PersonalCalculator } from "./data/personal.ts";
 import { Ranker } from "./data/ranker.ts";
 import { classifyReceipt } from "./data/delivery.ts";
 import { watchReaderFocus } from "./app/focus.ts";
@@ -132,16 +131,10 @@ async function start() {
   const shell = buildShell(root, session, delivery);
   const own = new OwnState(store, session, () => offlineSigning.value);
   const signer = new Signer(session, delivery, () => offlineSigning.value, own);
-  // The core resolves the current identity's effective public shuns from the
-  // calculation's own snapshot. The context names that identity only.
-  const personal = new PersonalCalculator(store, async () => ({
-    identity: session.identity ?? null,
-  }));
   const ranker = new Ranker(store, session);
   let preferenceMessage: string | undefined;
   const app: App = {
     store,
-    personal,
     ranker,
     session,
     delivery,

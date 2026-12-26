@@ -64,8 +64,8 @@ Keep that variable set for later Cargo commands that reuse the build output.
 
 Use established cryptographic libraries. Do not implement curve arithmetic in application code.
 Keep dependency notices with redistributed files. The [dependency guide](dependencies.md) describes the required notices.
-The project software license remains a prelaunch choice.
-New native definitions use the [CC0 contribution terms](format.md#remaining-body-fields). Imports retain their source rights and attribution.
+Jbovlacku software is licensed under `AGPL-3.0-only`. Third-party components and bundled fonts keep their own notices.
+Text published through the web app (definitions, revisions, rafsi rationales, profiles, and report explanations) uses the [CC0 contribution terms](format.md#remaining-body-fields). Records from other clients can have other terms. Imported content keeps the terms of its source. Its rights or author can be unknown.
 
 ## Morphology tools
 
@@ -120,28 +120,35 @@ Build the WebAssembly bindings before either command.
 
 The Node adapter accepts these environment variables:
 
-| Variable                          | Purpose                                                                                                       |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `JVC_DATA_DIR`                    | Persistent objects and SQLite databases. The default is `data/node` relative to the checkout.                 |
-| `HOST`                            | Listen address. The source default is `127.0.0.1`.                                                            |
-| `PORT`                            | Listen port. The default is `8789`.                                                                           |
-| `JVC_ASSETS_DIR`                  | Browser assets. The source default is `apps/web/dist`.                                                        |
-| `JVC_SERVER_ID`                   | Service identifier. The source default is `local-node`.                                                       |
-| `JVC_VIEW`                        | Explicit selected view event ID. A fresh service has no dictionary view.                                      |
-| `JVC_STATE_TRAVERSAL_LIMIT`       | Explicit state work budget from 1 through 1,000,000,000. It overrides the saved import limit.                 |
-| `JVC_PUBLIC_ORIGIN`               | Explicit public origin permitted to submit browser writes through a reverse proxy.                            |
-| `JVC_SEMANTIC_INDEXING`           | Set `enabled` to index pending definitions in the running Node server under its shared budgets.               |
-| `JVC_SEMANTIC_STORE_ASSOCIATIONS` | Maximum semantic associations. The default is 300,000. A value must be a positive safe integer.               |
-| `JVC_SEMANTIC_STORE_VECTORS`      | Maximum semantic vectors. The default is 100,000. A value must be a positive safe integer.                    |
-| `JVC_SEMANTIC_STORE_BYTES`        | Maximum bytes for semantic inputs and vectors. The default is 2 GiB. A value must be a positive safe integer. |
-| `JVC_SNAPSHOT_LIMIT`              | Retained snapshot count. The default is 16. Allowed values are 1 through 64.                                  |
-| `JVC_CORS_ORIGINS`                | Comma-separated additional permitted origins.                                                                 |
-| `JVC_POLICY_URL`                  | Operator policy URL. The prototype placeholder is not a published policy.                                     |
-| `JVC_PROTOTYPE_BATCH`             | Set `enabled` only for authorized local batch fixtures. The default disables batch admission.                 |
+| Variable                          | Purpose                                                                                                                           |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `JVC_DATA_DIR`                    | Persistent objects and SQLite databases. The default is `data/node` relative to the checkout.                                     |
+| `HOST`                            | Listen address. The source default is `127.0.0.1`.                                                                                |
+| `PORT`                            | Listen port. The default is `8789`.                                                                                               |
+| `JVC_ASSETS_DIR`                  | Browser assets. The source default is `apps/web/dist`.                                                                            |
+| `JVC_SERVER_ID`                   | Service identifier. The source default is `local-node`.                                                                           |
+| `JVC_VIEW`                        | Explicit selected view event ID. A fresh service has no dictionary view.                                                          |
+| `JVC_STATE_TRAVERSAL_LIMIT`       | Explicit state work budget from 1 through 1,000,000,000. It overrides the saved import limit.                                     |
+| `JVC_PUBLIC_ORIGIN`               | Canonical `http:` or `https:` public origin (`https://dict.example`) with no path or final slash. An empty value counts as unset. |
+| `JVC_ALLOWED_HOSTS`               | Comma-separated extra host names or IP addresses (with IPv6 in brackets) accepted in `Host`.                                      |
+| `JVC_TRUSTED_PROXY_ADDRESSES`     | Comma-separated proxy IP addresses or CIDR ranges (`10.0.0.0/8`, `fd00::/8`) trusted for client IP headers.                       |
+| `JVC_CLIENT_IP_HEADER`            | Header carrying a single client IP or comma-separated IP list from a trusted proxy. The default is `x-real-ip`.                   |
+| `JVC_PROXY_DIAGNOSTIC`            | Set `enabled` during proxy setup to log `peer`, forwarding headers, and `client_network` for the first 5 non-health requests.     |
+| `JVC_SEMANTIC_INDEXING`           | Set `enabled` to index pending definitions in the running Node server under its shared budgets.                                   |
+| `JVC_SEMANTIC_STORE_ASSOCIATIONS` | Maximum semantic associations. The default is 300,000. A value must be a positive safe integer.                                   |
+| `JVC_SEMANTIC_STORE_VECTORS`      | Maximum semantic vectors. The default is 100,000. A value must be a positive safe integer.                                        |
+| `JVC_SEMANTIC_STORE_BYTES`        | Maximum bytes for semantic inputs and vectors. The default is 2 GiB. A value must be a positive safe integer.                     |
+| `JVC_SNAPSHOT_LIMIT`              | Retained snapshot count. The default is 16. Allowed values are 1 through 64.                                                      |
+| `JVC_CORS_ORIGINS`                | Comma-separated additional permitted browser origins in exact `http:` or `https:` origin form.                                    |
+| `JVC_POLICY_URL`                  | Operator policy URL. The prototype placeholder is not a published policy.                                                         |
+| `JVC_SOURCE_URL`                  | Source code URL for the running software. The default is `https://github.com/int19h/jbovlacku`.                                   |
+| `JVC_PROTOTYPE_BATCH`             | Set `enabled` only for authorized local batch fixtures. The default disables batch admission.                                     |
 
-A browser write is allowed when its `Origin` equals the request URL's origin.
-Set `JVC_PUBLIC_ORIGIN` when an HTTPS reverse proxy gives the browser a different public origin.
-Other browser origins need explicit `JVC_CORS_ORIGINS` entries.
+Use the [operator guide](operator.md) for public server setup and proxy configuration.
+The adapter always answers for `localhost`, `127.0.0.1`, and `[::1]`, plus the host name of `JVC_PUBLIC_ORIGIN` and any `JVC_ALLOWED_HOSTS` entries.
+`GET /api/health/live` and `GET /api/health/ready` answer for any valid `Host` header. Other unaccepted host names return HTTP 421.
+When `Host` matches the host and port of `JVC_PUBLIC_ORIGIN`, the request URL uses `JVC_PUBLIC_ORIGIN`. Otherwise it uses `http://` plus `Host`.
+A public API request without `Origin` is allowed. With `Origin`, it must match the request URL origin, `JVC_PUBLIC_ORIGIN`, or an entry in `JVC_CORS_ORIGINS`.
 The adapter does not infer the public origin from forwarded headers.
 Browser assets allow local scripts and WebAssembly. They block inline scripts, JavaScript string evaluation, and framing.
 
@@ -247,6 +254,10 @@ Startup does not publish that base's index or mark it as completed.
 Without a current completed state, interpreted reads wait for catch-up. Recovery never moves the served snapshot or its materialized cursor backward.
 An expired private base also supports calculation only and remains unavailable through public snapshot routes.
 
+The server listens before it opens its stores, and answers `starting` until the start ends.
+A stop signal during the start ends the process with status 0 at the next turn of the event loop. It does not wait for the initialization.
+The start gives the event loop a turn between its long steps. Work can still begin between the arrival of the signal and that turn.
+
 Shutdown stops admission and closes idle connections immediately.
 Active responses close their connection after their bytes finish. Idle keep-alive sockets do not delay checkpoint work.
 
@@ -316,8 +327,8 @@ It records the selected view and explicit traversal budget in `loaded-view.json`
 Node startup reads that file. `JVC_VIEW` and `JVC_STATE_TRAVERSAL_LIMIT` provide explicit overrides.
 A repeat load reuses accepted event positions. It does not create new signatures.
 
-The loader and Node server hold an exclusive `.node-data-lock` in the target directory.
-If a process leaves that lock, settle the process before removing its exact lock directory.
+The loader, Node server, and semantic operator commands hold an exclusive operating-system lock on `.node-data-lock.sqlite` in the target directory.
+The kernel releases that lock automatically when the holding process exits, and a copied data directory is never locked.
 Keep the proposal journal and external source archive available for retries and source inspection.
 The SQL archive records the digest and path of the external dump instead of copying it into the proposal.
 Rights remain unknown in this extraction. Local loading grants no publication authority.
@@ -358,8 +369,8 @@ Old compact records remain available for historical snapshots. Original envelope
 
 Every server evaluation uses these stored compact records. This includes cold starts, view changes, core upgrades, and checkpoint fallback.
 These paths do not repeat signature checks, body hashing, or full body parsing.
-The core uses a separate host-only port to accept the trusted host projections. The browser authenticates original records at sync or during a projection rebuild, then uses its own browser projection rows.
-Browser source imports the public `browser.ts` facade. It exposes original-record verification and the browser's own projection-row construction, retained-body selection, and digest support. It exposes no private host-record insertion, extraction, or checkpoint restore ports.
+The core uses a separate host-only port to accept the trusted host projections.
+Browser source imports the public `browser.ts` facade. It exposes original-record reading and local word ranking from public ranking inputs. It exposes no private host-record insertion, extraction, or checkpoint restore ports.
 A source-policy test rejects host ports and direct runtime imports under `apps/web/src`.
 The shared raw Wasm artifact still contains host exports. The facade and source policy define the browser application boundary.
 
@@ -621,7 +632,7 @@ Ordinary server and non-adaptive runs keep the 120-second total wait bound.
 The one-hour cap bounds the saved refusal, not the wait inside one command.
 After the deadline expires, fresh work and saved retry selections can proceed.
 Adaptive operator runs save definite 429 batches for automatic retry on a later run.
-They also select unsent local refusals: `billing_operator_limit` (cost ceiling), `billing_history_limit` (history), and `embedding_busy` (local slots).
+They also select unsent local refusals: `billing_operator_limit` (cost ceiling), `billing_monthly_limit` (server 30-day limit), `billing_history_limit` (history), and `embedding_busy` (local slots).
 A later run automatically resumes these saved selections.
 Other unselected earlier failed or ambiguous batches require `retry --batch` or `retry --all`.
 
@@ -730,17 +741,18 @@ The Node server accepts these variables:
 | `JVC_AI_DECISION_REPORTS`          | Set `enabled` to request a written decision report before the tool call. The default is disabled.                                                                    |
 | `JVC_AI_MAX_TOKENS`                | Optional output limit per provider turn. An explicit value replaces automatic task, effort, and report limits. The permitted range is 128 through 20,480.            |
 | `JVC_AI_TIMEOUT_MS`                | Time limit for the complete job. The default is 120,000 milliseconds. The permitted range is 10 through 540,000. Job expiry leaves a reading window after this time. |
-| `JVC_AI_CONCURRENCY`               | Maximum active jobs. The default is two. Node permits one through four.                                                                                              |
+| `JVC_AI_CONCURRENCY`               | Maximum AI tasks that run at the same time. Embedding requests have the same number of places of their own. The default is four. Node permits one through four.      |
 | `JVC_AI_INPUT_PRICE`               | Model input price in USD per million tokens. The default is 0.10.                                                                                                    |
 | `JVC_AI_OUTPUT_PRICE`              | Model output price in USD per million tokens. The default is 0.20.                                                                                                   |
 | `JVC_AI_EMBEDDING_MODEL`           | Embedding model. The adapter permits only `qwen/qwen3-embedding-8b`, which is the default.                                                                           |
 | `JVC_AI_EMBEDDING_PROVIDER_ROUTE`  | Validity check only. If set, accepts `nebius`, `siliconflow/fp8`, or `deepinfra/us`. An invalid value disables embedding. It does not select a request route.        |
 | `JVC_AI_EMBEDDING_INPUT_PRICE`     | Embedding input price in USD per million tokens. Defaults are 0.01 for Nebius/DeepInfra and 0.04 for SiliconFlow. An explicit value overrides those defaults.        |
-| `JVC_AI_HOURLY_BUDGET_USD`         | Server spending limit for the past hour. The default is 32 USD.                                                                                                      |
-| `JVC_AI_DAILY_BUDGET_USD`          | Server spending limit for the past day. The default is 160 USD.                                                                                                      |
-| `JVC_AI_NETWORK_HOURLY_BUDGET_USD` | Hourly allowance for each network. The default is one quarter of the configured server hourly limit.                                                                 |
-| `JVC_AI_NETWORK_DAILY_BUDGET_USD`  | Daily allowance for each network. The default is one quarter of the configured server daily limit.                                                                   |
-| `JVC_AI_MAX_PRICE`                 | Maximum input and output price in USD per million tokens. The default is 10. The permitted range is 0.001 through 100.                                               |
+| `JVC_AI_HOURLY_BUDGET_USD`         | Server spending limit for the past hour. The default is 7 USD.                                                                                                       |
+| `JVC_AI_DAILY_BUDGET_USD`          | Server spending limit for the past 24 hours. The default is 10 USD.                                                                                                  |
+| `JVC_AI_MONTHLY_BUDGET_USD`        | Server spending limit for the past 30 days. The default is 100 USD.                                                                                                  |
+| `JVC_AI_NETWORK_HOURLY_BUDGET_USD` | Hourly allowance for each network. The default is 1 USD.                                                                                                             |
+| `JVC_AI_NETWORK_DAILY_BUDGET_USD`  | Daily allowance for each network. The default is 2 USD.                                                                                                              |
+| `JVC_AI_MAX_PRICE`                 | Highest price ceiling of a call in USD per million tokens. Lower configured prices apply instead. The default is 10. The range is 0.001 through 100.                 |
 
 Operations are `type`, `lujvo`, `gismu-sources`, `cmavo-class`, `definition`, and `places-glosses`.
 The `default` profile covers the enabled operations. The `components` profile proposes lujvo components.
@@ -764,11 +776,11 @@ Selma'o suggestions contain at most 16 classes. Larger existing structures remai
 Start the Node source service with the variables above and `npm run start`.
 Node permits assistance on direct loopback by default and ignores forwarding headers.
 Without proxy trust, a non-loopback listener or an HTTPS public origin disables assistance. Manual routes remain available.
-Behind an HTTPS proxy, set `JVC_PUBLIC_ORIGIN` to the app origin and `JVC_TRUSTED_PROXY_ADDRESSES` to its exact socket peer IP addresses.
-Separate several trusted addresses with commas. Spaces around entries are allowed. Do not put a network range in that list.
-Set `JVC_CLIENT_IP_HEADER` to one header that the proxy replaces with the real client IP. Its default is `X-Real-IP`.
-The proxy must replace the header with one IP address rather than append client input or a forwarding chain.
-Restrict the Node listener to that proxy. Requests from other peers or without a valid single IP cannot start private jobs.
+Behind an HTTPS proxy, set `JVC_PUBLIC_ORIGIN` to the app origin and `JVC_TRUSTED_PROXY_ADDRESSES` to the proxy peer IP addresses or CIDR ranges.
+Separate several trusted addresses or CIDR ranges with commas. Spaces around entries are allowed.
+Set `JVC_CLIENT_IP_HEADER` to the header that carries the client IP address or comma-separated proxy list. Its default is `X-Real-IP`.
+When the peer is trusted, the server scans that list from the right, skips trusted proxy addresses, and uses the first entry outside the trusted ranges without parsing entries to its left.
+Restrict the Node listener to that proxy. Requests from untrusted peers or without a usable client IP cannot start private jobs.
 The address used for a quota is the IPv4 address or the IPv6 /64 prefix. IPv4-mapped IPv6 addresses use the IPv4 bucket.
 Spending and retained-job limits also count each IPv6 /48. Prefix changes within one /48 do not create more spending shares or retained slots.
 
@@ -776,7 +788,10 @@ The operator sets input and output prices separately in USD per million tokens.
 The defaults come from [OpenRouter's Muse Spark 1.3 Contributor page](https://openrouter.ai/meta/muse-spark-1.3-contributor), read on October 22, 2026.
 That page lists 0.10 USD for input and 0.20 USD for output on the Meta route.
 If the model or route changes, update both prices before enabling assistance.
-`JVC_AI_MAX_PRICE` remains the provider routing ceiling. It does not set the reservation prices.
+Each call tells the provider to refuse a price above these configured prices, because the spending count is right only up to them.
+If the real price is higher than the configured price, the provider refuses every request until you update the price.
+An empty model price, provider name, route, or model name stops startup while AI assistance is enabled. An explicit price of zero is accepted.
+`JVC_AI_MAX_PRICE` lowers that ceiling further when it is below a configured price. It does not set the reservation prices.
 An optional `JVC_AI_MAX_COST_USD` sets an additional admission ceiling for one complete job. It has no default.
 
 A reservation is a cost estimate held before job admission.
@@ -868,10 +883,13 @@ The independent raw response limit still stops unexpected larger responses. A di
 
 The operation determines which tasks remain. An absent initial frame includes the places task and up to sixteen generated places.
 An existing frame uses its actual place keys. The reservation includes mappings only when selected definitions supply component places.
-Before admission, every server and network allowance must cover existing charges plus the new reservation.
-The server defaults are 32 USD over the past hour and 160 USD over the past day.
-Each network receives one quarter of each configured server limit by default: 8 USD per hour and 40 USD per day.
-At least four separate network shares are needed to fill a server spending window.
+Before admission, every server allowance must cover existing charges and active reservations plus the new reservation.
+The server defaults are 7 USD over the past hour, 10 USD over the past 24 hours, and 100 USD over the past 30 days.
+Network allowances use fixed defaults of 1 USD per hour and 2 USD per 24 hours.
+Network limits count what a network already spent, including the settled answers of its running requests, while the server limits also count the full reservation of each running request.
+At most two requests from one network can run at the same time. A third concurrent request returns HTTP 429 with `billing_network_busy`.
+If another AI task from this network is running, a second task that passes the other checks must also leave room in the hour for ordinary help with places.
+If only this check fails, the server returns 429 `billing_network_busy`. A meaning search counts toward the two running requests but does not trigger this extra check.
 IPv6 requests count against both their /64 and /48 allowances. One IPv4 address has one allowance.
 The durable ledger stores keyed SHA-256 hashes of these units. It stores no client address or prefix.
 A private random key remains stable across restarts. Legacy records with no network identity count against every network until their windows end.
@@ -886,28 +904,30 @@ ceiling = 4 × 6 × ((2,097,152 + 626,688) × 0.10 + 20,480 × 0.20) / 1,000,000
         = 7.5866112 USD
 ```
 
-The 8 USD hourly network share exceeds that ceiling by 0.4133888 USD. Its 40 USD daily share also covers every operation.
-
-Every enabled operation fits within the default network share at each effort, with reports enabled or disabled.
+Actual requests at the 262,144-byte body limit and 131,072-byte context limit reserve at most 4.31 USD at the default prices.
+Every enabled operation fits within the 7 USD server hourly default at each effort, with reports enabled or disabled.
 This includes a generated frame with glosses, hints, and mappings, and an explicit maximum override of 20,480.
 The exact reservation depends on the actual prompts, input, and tool schemas. Model prices remain separate from spending allowances.
-Smaller operator allowances can exclude operations from the advertised capabilities.
+Capability filtering uses the server allowances and `JVC_AI_MAX_COST_USD` only. Smaller server allowances can omit operations and log `ai_operations_omitted` at startup.
+If the largest byte-limit reservation exceeds the smallest server allowance, startup logs `ai_limit_small`.
 
-A request above any empty allowance or the optional per-job ceiling returns `billing_request_too_large` without `Retry-After`.
-Its message explains that waiting cannot help. Reduce the request or raise the named operator allowance.
-A temporary spending refusal returns HTTP 429. For settled charges, `billing_limit` includes the computed `Retry-After` seconds.
-The calculation projects each blocking record's expiry and chooses the earliest time that clears every exhausted allowance.
-An active job can still report a missing or larger cost. Such a refusal uses `billing_pending` without a promised retry time.
-The response explains that active work holds the allowance and that its final charge remains unknown.
-When no pending cost can alter the release, the service uses the actual reservation release or charge expiry.
-An active charge uses the job deadline as the latest possible answer time before its hourly or daily window starts.
+A request above any server allowance or `JVC_AI_MAX_COST_USD` returns `billing_request_too_large` without `Retry-After`.
+Its message explains that waiting cannot help. Make the request smaller or raise the server allowance.
+A temporary spending refusal returns HTTP 429 with `Retry-After` in whole seconds.
+The 30-day server limit returns `billing_monthly_limit`, and `Retry-After` waits until the oldest counted UTC day leaves the window.
+For settled hourly or daily charges of the server, `billing_limit` uses the earliest expiry that clears every exhausted window.
+When only the allowance of the caller's network is used up, the code is `billing_network_limit`. An hourly number of jobs that is used up has the same code.
+When active work holds a server allowance, `billing_pending` sets `Retry-After` from the active deadline or the projected window expiry.
+The server logs one `ai_budget` event when a server limit is first reached in its window, and one when paid calls resume.
 The service never reduces `max_tokens` to spend a remainder. Accepted jobs finish even if reported costs exceed their reservations.
 
 Each reported turn cost replaces that turn's estimate when the job settles.
-If a paid turn reports no cost, its charge remains twice the sum of its input estimate and full output allowance.
-The log leaves unknown provider usage unknown. A transport failure also retains that turn's estimated charge.
+If a sent answer reports no cost, it counts its worst case: twice the price of its sent bytes and its full output allowance.
+The log leaves unknown provider usage unknown. A provider error with a valid reported cost counts that cost, including zero.
+If a cancellation, timeout, provider error or transport failure leaves the cost unknown, the turn counts its worst case.
 While a job runs, admission counts the larger of its complete reservation and accumulated charges.
-When every answer reports a cost, completion releases the unused reservation. Otherwise the complete reservation remains within the spending window.
+Every sent answer has one settlement. When a job ends for any reason, its reservation ends. An answer that the server never asked for counts nothing.
+A job that was open when the process stopped counts its complete reservation.
 The last paid answer sets the spending window for all charges in that job.
 Every turn sends `usage: { include: true }`, including correction turns.
 [OpenRouter's usage guide](https://openrouter.ai/docs/cookbook/administration/usage-accounting) says that this field is deprecated because usage is automatic.
@@ -919,12 +939,15 @@ Reservations reach durable storage before any provider request.
 A restart keeps interrupted jobs' outstanding reservations until their spending windows expire.
 Recovery starts those windows at the later of the restart time and the stored job deadline.
 A legacy record without a deadline uses the restart time. The lost job cannot report its final cost.
-The ledger contains cost records, network hashes, and its private hash key. It contains no draft text or provider credential.
+The ledger keeps individual entries from the last 24 hours, daily sums for the last 30 closed UTC days, network hashes, and its private hash key.
+It contains no draft text or provider credential.
 An unreadable or unwritable ledger blocks new assistance jobs.
 The same ledger also controls host embedding calls through `AssistanceService.embed`.
 An embedding query uses the caller's network limits. Server index and probe batches use the server limits.
 Query callers must supply a valid IP address, a normalized IPv6 /64, or the trusted local host marker `local`.
-These server operations share hourly and daily limits and execution slots with generation.
+These server operations share the hourly, daily, and 30-day limits with generation.
+Embedding requests do not use the places of generation tasks, so a running task never keeps a meaning search out.
+One network runs at most two requests, and the background index sends one batch at a time. With the default of four places, neither can fill the places of all others.
 The existing Node key file also serves embedding requests.
 An invalid or empty `JVC_AI_EMBEDDING_*` value disables embedding alone.
 The host emits a fixed warning that names the invalid field. Generation profiles and remembered browser consent stay unchanged.
@@ -973,6 +996,7 @@ It uses the existing key file, provider route, prices, and durable spending ledg
 Operator request timeouts equal `JVC_AI_TIMEOUT_MS * ceil(inputs / 8)`, capped at 540,000 milliseconds.
 The count uses the actual request inputs. Server request timeouts keep their configured value.
 It bypasses `JVC_AI_CONCURRENCY`, server and network hourly/daily ceilings, and `JVC_AI_MAX_COST_USD` for its index batches.
+It still enforces the server 30-day ceiling `JVC_AI_MONTHLY_BUDGET_USD` and pauses with `billing_monthly_limit` when that limit is reached.
 These settings still apply to ordinary server requests and background work.
 No HTTP field selects the operator policy.
 
@@ -1037,9 +1061,11 @@ At most 16,384 cost records remain within a day.
 Server admissions that reach this bound return a retry interval.
 Operator admission refuses before overflow with `billing_history_limit`.
 On a later admission, the service combines completed operator batches with known costs into hourly summary rows.
-Queries, generation jobs, errors, and unknown charges keep their individual rows.
+It does the same for the completed meaning searches of each network, so many searches from one network cannot fill the ledger.
+Generation jobs, errors, and unknown charges keep their individual rows.
 A summary ages from its latest charge, so earlier charges can stay counted for up to one extra hour.
-Summaries retain the operator's spending identity and count against server limits. They consume no client network share.
+Operator summaries retain the operator's spending identity and count against server limits. They consume no client network share.
+A search summary counts against the server and its network. For IPv6 it keeps only the /48 identity, which holds the charges of every /64 inside it.
 Recent batch diagnostics keep the individual charge and link to their summary through `summary`.
 An aggregate diagnostic has `aggregated: true`. Restart retains the financial summary without claiming individual batch outcomes.
 Mocked tests run two complete indexes of 59,129 inputs each, retain 8,192 assistance history rows, and admit another generation job.
@@ -1073,8 +1099,8 @@ A full reservation returns HTTP 429. Saving or dismissing a result releases its 
 The browser sends the token in `X-CSRF-Token` for `POST /api/v1/assist` and `DELETE /api/v1/jobs/ID`.
 Private requests use the configured `JVC_PUBLIC_ORIGIN`, or the request origin by default.
 Extra origins permitted for public dictionary reads cannot use private jobs.
-Each session can start 12 jobs per hour. Each client network bucket can start 48 jobs per hour.
-One bucket holds at most eight sessions and one retained job. A failed job with no provider turn releases its retained slot.
+Each session can start 128 jobs per hour. Each client network bucket can start 256 jobs per hour.
+One bucket holds at most eight sessions and two retained jobs. A failed job with no provider turn releases its retained slot.
 A new visitor can replace the oldest idle session within a full bucket.
 A parsed request protects its session during context loading and admission. Running jobs and readable retained results also protect their sessions.
 The service limits body reads to ten seconds. A body that exceeds that time returns HTTP 408 with `request_timeout`.
@@ -1084,6 +1110,8 @@ At most 128 sessions exist at once. A new visitor can replace the oldest idle se
 `GET /session` refreshes a session for one hour. Job admission also extends it through the job's expiry.
 Refreshing a session does not reset its hourly job quota.
 Quota failures include a retry interval based on the exhausted limit.
+When the places of the server are full, the refusal uses `billing_pending` and says until when AI help is busy.
+The code `quota` tells the author to save or dismiss earlier results. A session gets it only when its own finished results hold a place.
 A retained slot can last through the job deadline plus its reading window, capped by job expiry.
 Capacity retry times include that window. Completion cannot extend the window beyond that bound.
 
@@ -1378,7 +1406,7 @@ It does not authorize production deployment, live dictionary contributions, exte
 Expressly authorized private GitHub issues and pull requests remain development work.
 Do not merge or deploy through an inferred review approval.
 Real provider requests and authenticated cross-posting require their own authorized test scope.
-Before launch, select the software license, trust roots, witnesses, imports, and operator policies.
+Before launch, select the trust roots, witnesses, imports, and operator policies.
 Implement and test the chosen CC0 contribution flow and the separate imported source-rights convention before public contributions.
 Retain the distinction between signed attribution and permission to distribute source content.
 

@@ -107,6 +107,7 @@ export class SemanticSearch {
     readonly options: SemanticOptions,
     private inference: Pick<AssistanceService, "embed">,
     private providerAvailable: boolean,
+    private now: () => number = () => Date.now(),
   ) {}
 
   private async compatible(profile: string) {
@@ -260,7 +261,7 @@ export class SemanticSearch {
     if (!route) throw unavailable();
     await this.compatible(generation.profile);
     const key = `${generation.profile}:${route}`;
-    if (Date.now() - (this.checked.get(key) ?? 0) < 3600000) return;
+    if (this.now() - (this.checked.get(key) ?? 0) < 3600000) return;
     let work = this.probeWork.get(key);
     if (!work) {
       work = (async () => {
@@ -272,7 +273,7 @@ export class SemanticSearch {
           route,
           await this.options.store.references(generation.id),
         );
-        this.checked.set(key, Date.now());
+        this.checked.set(key, this.now());
       })()
         .catch(async (failure) => {
           if (
@@ -321,11 +322,13 @@ export class SemanticSearch {
           generation.profile,
           route,
         );
-        if (retry !== null && retry > Date.now())
+        const now = this.now();
+        if (retry !== null && retry > now)
           throw new SemanticError(
             429,
             "embedding_rate_limited",
             "The embedding provider is cooling down. Try again later.",
+            retry - now,
           );
         await this.probe(generation, profile, route);
         await this.compatible(generation.profile);
@@ -356,13 +359,15 @@ export class SemanticSearch {
                 generation.profile,
                 failure.code,
               );
-            if (failure.code === "embedding_rate_limited")
+            if (failure.code === "embedding_rate_limited") {
+              const now = this.now();
               await this.options.store.defer(
                 generation.profile,
-                Date.now() + Math.max(1000, failure.retryAfterMs ?? 1000),
-                Date.now(),
+                now + Math.max(1000, failure.retryAfterMs ?? 1000),
+                now,
                 route,
               );
+            }
           }
           throw failure;
         })

@@ -167,6 +167,22 @@ export function clockTime(date: Date): string {
     minute: "2-digit",
   });
 }
+/** Local date text, such as "Jan 15, 2027", for multi-day Retry-After deadlines. */
+export function retryDate(atMs: number, now = new Date()): string {
+  return dayMonth(new Date(atMs), now);
+}
+/** Local clock or date text for a Retry-After deadline. */
+export function retryTime(atMs: number, now = new Date()): string {
+  const date = new Date(atMs);
+  if (atMs - now.getTime() >= 2 * 86400000) return dayMonth(date, now);
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  return sameDay
+    ? clockTime(date)
+    : `${dayMonth(date, now)} at ${clockTime(date)}`;
+}
 /** Relative duration text for retry schedules, such as "in 2 minutes". */
 export function inDuration(milliseconds: number): string {
   if (milliseconds <= 1000) return "now";

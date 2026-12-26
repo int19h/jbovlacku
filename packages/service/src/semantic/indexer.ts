@@ -232,7 +232,9 @@ export class SemanticIndexer {
             if (await waitForCooldown(probeAttempt + 1, 0)) continue;
           } else if (
             !(failure instanceof AssistanceError) ||
-            failure.code !== "billing_operator_limit"
+            !["billing_operator_limit", "billing_monthly_limit"].includes(
+              failure.code,
+            )
           )
             throw failure;
           await this.store.pause(
@@ -421,6 +423,7 @@ export class SemanticIndexer {
                 operation === null &&
                 [
                   "billing_operator_limit",
+                  "billing_monthly_limit",
                   "billing_history_limit",
                   "embedding_busy",
                 ].includes(code)

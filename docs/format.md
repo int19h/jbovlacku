@@ -797,9 +797,11 @@ The reference client fills new native definitions with `expression: "CC0-1.0"` a
 Its interpreted `license.attribution` is an empty string, so a new writer omits that field. The signed header's `issuer` identifies the contributor.
 The full editor does not expose another author attribution input.
 These are client defaults, not additional schema validity rules. Imported attribution follows the separate rules below.
-The Publish action is explicit agreement to these terms. The client shows the linked notice before that action, without a separate checkbox.
+In the reference client, new submissions of contributor text (definitions, revisions, rafsi rationales, profiles, and report explanations) use CC0 1.0.
+In the reference client, publishing is explicit agreement to these terms, and the form shows the linked notice before signing without a separate checkbox.
+A record without a `license` field does not state its rights.
 The [frontend specification](frontend.md#5-add-a-definition) defines the publication flow and notice.
-The software license remains a separate prelaunch decision.
+The software license (`AGPL-3.0-only`) is separate from submitted and imported content rights.
 
 Imported Lensisku dictionary text uses `expression: "LicenseRef-Lensisku-Public-Domain"`.
 Its `url` is `https://github.com/lojban/lensisku/blob/d5a12821ed1e8c24ede711b63625b0782d2f6ae8/frontend/src/locales/en.json#L362`.
@@ -965,7 +967,7 @@ The descriptor can be hashed before resolution, but an unsupported conversion ne
 #### Identity, eligibility, and authorship
 
 Spelling recognition uses the morphology profile and retained rafsi evidence described in the [frontend specification](frontend.md#place-conversions).
-It places one leading conversion of one recognized brivla. Automatic recognition excludes conversion chains, arbitrary phrases, and `zei` chains.
+It places one leading conversion of one recognized brivla. A single cmavo with a predicate frame is a base like a brivla. Automatic recognition excludes conversion chains, arbitrary phrases, and a `zei` compound that contains the conversion.
 This recognition governs aliases and page placement. It does not change the descriptor hash or the shared core's numeric frame transformation.
 The core computes from the authenticated predicate frame without invoking an external parser or guessing a rafsi assignment.
 An experimental base with an explicit predicate frame can therefore use its exact descriptor even when automatic spelling recognition is unavailable.

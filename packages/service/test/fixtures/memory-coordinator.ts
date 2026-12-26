@@ -15,6 +15,12 @@ export class MemoryCoordinator implements Coordinator {
   async load() {
     return this.state;
   }
+  async getEvent(id: string) {
+    return this.state.events[id] ?? null;
+  }
+  async hasSelection(hash: string) {
+    return this.state.selections.includes(hash);
+  }
   async loadMetadata() {
     const {
       revision,

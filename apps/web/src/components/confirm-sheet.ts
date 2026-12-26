@@ -56,16 +56,6 @@ export function confirmSheet(
         cancel,
       ),
     );
-    dialog.addEventListener(
-      "keydown",
-      (event) => {
-        if (event.repeat && event.key === "Enter") {
-          event.preventDefault();
-          event.stopPropagation();
-        }
-      },
-      true,
-    );
     let settled = false;
     const finish = (accepted: boolean, aborted: boolean) => {
       if (settled) return;

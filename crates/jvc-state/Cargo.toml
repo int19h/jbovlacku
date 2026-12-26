@@ -3,6 +3,7 @@ name = "jvc-state"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish = false
 
 [dependencies]
@@ -13,7 +14,6 @@ num-bigint = { version = "=0.4.6", features = ["serde"] }
 num-rational = { version = "=0.4.2", features = ["serde"] }
 num-traits = "=0.2.19"
 jvc-rank = { path = "../jvc-rank" }
-hex = "=0.4.3"
 
 [features]
 # Test-only helpers for other crates' tests. Never enabled in a build.

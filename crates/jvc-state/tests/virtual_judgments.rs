@@ -5,7 +5,7 @@ use jvc_core::{
 };
 use jvc_state::{
     Eligibility, EvaluatedState, EvaluationInput, EvaluationOptions, HostVerifiedRecord,
-    Interpretation, Judgment, Limits, PreparedEvaluationInput, ProjectionRow, Status, evaluate,
+    Interpretation, Judgment, Limits, PreparedEvaluationInput, Status, evaluate,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -957,7 +957,7 @@ fn e7_missing_body_snapshot_and_projection_retention_leave_base_unavailable() {
         8,
         vec![],
         json!({"kind": "definition.publish", "word": word, "language": "en", "parents": [], "origin": "native"}),
-        Some(base_bytes.clone()),
+        Some(base_bytes),
         true,
     );
     let d_te = descriptor(base_ev.id(), "te");
@@ -980,12 +980,14 @@ fn e7_missing_body_snapshot_and_projection_retention_leave_base_unavailable() {
     assert!(snap1.publications[base_ev.id()].content_available);
     assert_eq!(snap1.judgments[&t_te][&key(1)], Judgment::Bless);
 
-    // Snapshot 2: body withheld via ProjectionRow::apply_body_retention(false) -> matches missing body evaluation.
-    let mut row_base = ProjectionRow::extract(&base_ev, Some(&base_bytes));
-    row_base.apply_body_retention(false);
-    let decoded_base = ProjectionRow::decode(&row_base.encode().unwrap()).unwrap();
-    let row_view = ProjectionRow::extract(&b.events[0], Some(&b.bodies[&view]));
-    let row_j = ProjectionRow::extract(&j_ev, None);
+    // Snapshot 2: body missing in stored host records -> matches missing body evaluation.
+    let host_record = |event: &VerifiedEnvelope, bytes: Option<&[u8]>| {
+        let availability: BodyAvailability = inspect_host_stored_body(event.header(), bytes);
+        HostVerifiedRecord::extract_with(event.id(), event.header(), availability, |_| ()).0
+    };
+    let row_view = host_record(&b.events[0], Some(b.bodies[&view].as_slice()));
+    let row_base = host_record(&base_ev, None);
+    let row_j = host_record(&j_ev, None);
 
     let opts = EvaluationOptions {
         selected_view: view.clone(),
@@ -994,9 +996,9 @@ fn e7_missing_body_snapshot_and_projection_retention_leave_base_unavailable() {
         limits: Limits::default(),
     };
     let mut prepared_rows = PreparedEvaluationInput::new(opts);
-    prepared_rows.add_projection_row(row_view);
-    prepared_rows.add_projection_row(decoded_base);
-    prepared_rows.add_projection_row(row_j);
+    prepared_rows.add_host_verified_record(row_view);
+    prepared_rows.add_host_verified_record(row_base);
+    prepared_rows.add_host_verified_record(row_j);
     let snap2_rows = prepared_rows.evaluate();
 
     let mut missing_input = b.input(&view);

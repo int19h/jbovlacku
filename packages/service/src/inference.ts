@@ -55,9 +55,14 @@ export class AssistanceError extends Error {
     super(message);
   }
 }
-function clientAddress(
-  address: string,
-): { address: string; groups?: number[] } | undefined {
+interface ParsedIpAddress {
+  address: string;
+  groups?: number[];
+  family: 4 | 6;
+  value: bigint;
+}
+
+function clientAddress(address: string): ParsedIpAddress | undefined {
   if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(address)) {
     const parts = address.split(".").map(Number);
     if (
@@ -65,8 +70,10 @@ function clientAddress(
         (part, index) =>
           part <= 255 && String(part) === address.split(".")[index],
       )
-    )
-      return { address: parts.join(".") };
+    ) {
+      const value = parts.reduce((acc, part) => (acc << 8n) | BigInt(part), 0n);
+      return { address: parts.join("."), family: 4, value };
+    }
     return;
   }
   if (!address.includes(":") || !/^[A-Fa-f0-9:.]+$/.test(address)) return;
@@ -85,23 +92,90 @@ function clientAddress(
         : first
     ).map((group) => parseInt(group, 16));
     if (groups.length !== 8) return;
-    if (groups.slice(0, 5).every((group) => group === 0) && groups[5] === 65535)
+    if (
+      groups.slice(0, 5).every((group) => group === 0) &&
+      groups[5] === 65535
+    ) {
+      const ipv4Parts = [
+        groups[6] >> 8,
+        groups[6] & 255,
+        groups[7] >> 8,
+        groups[7] & 255,
+      ];
       return {
-        address: [
-          groups[6] >> 8,
-          groups[6] & 255,
-          groups[7] >> 8,
-          groups[7] & 255,
-        ].join("."),
+        address: ipv4Parts.join("."),
+        family: 4,
+        value: ipv4Parts.reduce((acc, part) => (acc << 8n) | BigInt(part), 0n),
       };
+    }
     return {
       address: groups.map((group) => group.toString(16)).join(":"),
       groups,
+      family: 6,
+      value: groups.reduce((acc, group) => (acc << 16n) | BigInt(group), 0n),
     };
   } catch {
     return;
   }
 }
+
+export interface TrustedProxyRange {
+  family: 4 | 6;
+  network: bigint;
+  mask: bigint;
+}
+
+export function parseTrustedProxyRange(
+  entry: string,
+): TrustedProxyRange | undefined {
+  const slash = entry.indexOf("/");
+  if (slash === -1) {
+    const parsed = clientAddress(entry);
+    if (!parsed) return;
+    const bits = parsed.family === 4 ? 32n : 128n;
+    const mask = (1n << bits) - 1n;
+    return {
+      family: parsed.family,
+      network: parsed.value & mask,
+      mask,
+    };
+  }
+  if (entry.indexOf("/", slash + 1) !== -1) return;
+  const addressPart = entry.slice(0, slash);
+  const prefixPart = entry.slice(slash + 1);
+  if (!/^(?:0|[1-9]\d*)$/.test(prefixPart)) return;
+  const parsed = clientAddress(addressPart);
+  if (!parsed) return;
+  // Reject ambiguous CIDR prefixes on IPv4-mapped IPv6 literals.
+  if (addressPart.includes(":") && parsed.family === 4) return;
+  const maxBits = parsed.family === 4 ? 32 : 128;
+  const prefix = Number(prefixPart);
+  if (!Number.isInteger(prefix) || prefix < 0 || prefix > maxBits) return;
+  const mask =
+    prefix === 0
+      ? 0n
+      : ((1n << BigInt(prefix)) - 1n) << BigInt(maxBits - prefix);
+  return {
+    family: parsed.family,
+    network: parsed.value & mask,
+    mask,
+  };
+}
+
+function matchesTrustedRange(
+  address: ParsedIpAddress,
+  range: TrustedProxyRange,
+): boolean {
+  return (
+    address.family === range.family &&
+    (address.value & range.mask) === range.network
+  );
+}
+
+export function canonicalPeerAddress(remote: string): string {
+  return clientAddress(remote)?.address ?? remote;
+}
+
 /** Network limits group IPv6 clients by /64. Invalid addresses grant no identity. */
 export function normalizeClientNetwork(address: string): string {
   const parsed = clientAddress(address);
@@ -112,7 +186,12 @@ export function normalizeClientNetwork(address: string): string {
         .join(":")}::/64`
     : (parsed?.address ?? "");
 }
-/** A configured proxy must replace a single IP header and be an exact trusted peer. */
+
+/**
+ * When trusted proxies are configured and the peer is in a trusted range,
+ * scan the forwarded list from the right, skip trusted proxy addresses, and
+ * resolve the first non-trusted entry without parsing entries to its left.
+ */
 export function nodeClientNetwork(
   remote: string,
   forwarded: string | null,
@@ -121,11 +200,43 @@ export function nodeClientNetwork(
   const peer = clientAddress(remote);
   if (!peer) return "";
   if (!trusted.length) return normalizeClientNetwork(remote);
+  const ranges: TrustedProxyRange[] = [];
+  for (const entry of trusted) {
+    const parsed = parseTrustedProxyRange(entry);
+    if (!parsed) return "";
+    ranges.push(parsed);
+  }
+  if (!ranges.some((range) => matchesTrustedRange(peer, range))) return "";
+  if (!forwarded || !forwarded.trim()) return "";
+  const items = forwarded.split(",");
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index].trim();
+    const candidate = clientAddress(item);
+    if (!candidate) return "";
+    if (!ranges.some((range) => matchesTrustedRange(candidate, range)))
+      return normalizeClientNetwork(item);
+  }
+  return "";
+}
+export const DEFAULT_SOURCE_URL = "https://github.com/int19h/jbovlacku";
+export function isPublicHttpsUrl(value: unknown): value is string {
   if (
-    !trusted.some((address) => clientAddress(address)?.address === peer.address)
+    typeof value !== "string" ||
+    !value.startsWith("https://") ||
+    /\s/.test(value)
   )
-    return "";
-  return forwarded ? normalizeClientNetwork(forwarded) : "";
+    return false;
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === "https:" &&
+      Boolean(url.hostname) &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
 }
 export function nodeAssistanceIdentityAvailable(
   host: string,
@@ -164,6 +275,7 @@ export interface ProviderConfig {
   embeddingDisabledReason?: string;
   hourlyBudgetUsd: number;
   dailyBudgetUsd: number;
+  monthlyBudgetUsd: number;
   networkHourlyBudgetUsd: number;
   networkDailyBudgetUsd: number;
   onCost?: (reportedUsd: number | null, estimatedUsd: number) => Promise<void>;
@@ -277,6 +389,7 @@ type ProviderEnv = Partial<
     | "JVC_AI_EMBEDDING_INPUT_PRICE"
     | "JVC_AI_HOURLY_BUDGET_USD"
     | "JVC_AI_DAILY_BUDGET_USD"
+    | "JVC_AI_MONTHLY_BUDGET_USD"
     | "JVC_AI_NETWORK_HOURLY_BUDGET_USD"
     | "JVC_AI_NETWORK_DAILY_BUDGET_USD"
     | "JVC_AI_OPERATIONS",
@@ -304,6 +417,8 @@ export function providerConfig(
     throw new Error(
       "AI provider URL must use HTTPS or loopback HTTP without credentials or query fields.",
     );
+  // An empty setting is a mistake. Number("") would make it a price of zero.
+  const blank = (name: keyof ProviderEnv) => env[name]?.trim() === "";
   const number = (
     name: keyof ProviderEnv,
     fallback: number,
@@ -311,10 +426,16 @@ export function providerConfig(
     max: number,
   ) => {
     const value = Number(env[name] ?? fallback);
-    if (!Number.isFinite(value) || value < min || value > max)
+    if (blank(name) || !Number.isFinite(value) || value < min || value > max)
       throw new Error(`Invalid ${name}.`);
     return value;
   };
+  for (const name of [
+    "JVC_AI_PROVIDER_NAME",
+    "JVC_AI_PROVIDER_ROUTE",
+    "JVC_AI_MODEL",
+  ] as const)
+    if (blank(name)) throw new Error(`Invalid ${name}.`);
   const configured = (env.JVC_AI_OPERATIONS ?? operations.join(","))
     .split(",")
     .filter(Boolean);
@@ -361,15 +482,21 @@ export function providerConfig(
     };
   const hourlyBudgetUsd = number(
     "JVC_AI_HOURLY_BUDGET_USD",
-    32,
+    7,
     0.000001,
     10000,
   );
   const dailyBudgetUsd = number(
     "JVC_AI_DAILY_BUDGET_USD",
-    160,
+    10,
     0.000001,
     100000,
+  );
+  const monthlyBudgetUsd = number(
+    "JVC_AI_MONTHLY_BUDGET_USD",
+    100,
+    0.000001,
+    1000000,
   );
   return {
     baseUrl: baseUrl.replace(/\/$/, ""),
@@ -381,7 +508,7 @@ export function providerConfig(
     decisionReports: env.JVC_AI_DECISION_REPORTS === "enabled",
     maxTokens,
     timeoutMs: Math.floor(number("JVC_AI_TIMEOUT_MS", 120000, 10, 540000)),
-    concurrency: Math.floor(number("JVC_AI_CONCURRENCY", 2, 1, 4)),
+    concurrency: Math.floor(number("JVC_AI_CONCURRENCY", 4, 1, 4)),
     maxCostUsd:
       env.JVC_AI_MAX_COST_USD === undefined
         ? undefined
@@ -393,15 +520,16 @@ export function providerConfig(
     embeddingDisabledReason,
     hourlyBudgetUsd,
     dailyBudgetUsd,
+    monthlyBudgetUsd,
     networkHourlyBudgetUsd: number(
       "JVC_AI_NETWORK_HOURLY_BUDGET_USD",
-      hourlyBudgetUsd / 4,
+      1,
       0.00000025,
       10000,
     ),
     networkDailyBudgetUsd: number(
       "JVC_AI_NETWORK_DAILY_BUDGET_USD",
-      dailyBudgetUsd / 4,
+      2,
       0.00000025,
       100000,
     ),
@@ -861,6 +989,11 @@ const costSum = (old: number | null, value: number | null) =>
   old === null || value === null || !Number.isFinite(old + value)
     ? null
     : old + value;
+export function isAbortError(signal: AbortSignal, error: unknown): boolean {
+  return (
+    signal.aborted && signal.reason !== undefined && error === signal.reason
+  );
+}
 export function abortable<T>(
   promise: Promise<T>,
   signal: AbortSignal,
@@ -1004,7 +1137,11 @@ function inferenceBody(
     provider: {
       only: [config.route],
       allow_fallbacks: false,
-      max_price: { prompt: config.maxPrice, completion: config.maxPrice },
+      // The count is right only up to these prices, so the provider must refuse more.
+      max_price: {
+        prompt: Math.min(config.inputPrice, config.maxPrice),
+        completion: Math.min(config.outputPrice, config.maxPrice),
+      },
     },
     tools: [tool],
     tool_choice: "auto",
@@ -1154,80 +1291,78 @@ export class InferenceRunner {
       };
       let raw: string;
       let response: Response;
-      let costRecorded = false;
-      const recordCost = async (cost: number | null) => {
-        if (costRecorded) return;
-        costRecorded = true;
-        await this.config.onCost?.(cost, turnEstimate);
-      };
-      try {
-        response = await abortable(
-          (this.config.fetch ?? fetch)(
-            `${this.config.baseUrl}/chat/completions`,
-            {
-              method: "POST",
-              redirect: "manual",
-              headers: {
-                "content-type": "application/json",
-                authorization: `Bearer ${key}`,
-              },
-              body: compactJson(body),
-              signal: this.signal,
-            },
-          ),
-          this.signal,
-        );
-        raw = await boundedResponse(response, this.signal);
-      } catch (error) {
-        unknown(
-          this.signal.aborted
-            ? "The provider request stopped before usage was reported."
-            : "The provider request failed.",
-        );
-        await recordCost(null);
-        this.signal.throwIfAborted();
-        if (error instanceof AssistanceError) throw error;
-        entry.check.problems = ["The provider request failed."];
-        throw new AssistanceError(
-          502,
-          "provider_error",
-          "The provider request failed.",
-        );
-      }
       let value: JsonObject;
+      let visible: JsonObject;
+      let usage: JsonObject | null;
+      let cost: number | null = null;
       try {
-        value = JSON.parse(raw) as JsonObject;
-      } catch {
-        entry.response = publicResponse(raw, key);
-        unknown("The provider returned invalid JSON.");
-        await recordCost(null);
-        throw new AssistanceError(
-          502,
-          "provider_error",
-          "The provider returned invalid JSON.",
-        );
+        try {
+          response = await abortable(
+            (this.config.fetch ?? fetch)(
+              `${this.config.baseUrl}/chat/completions`,
+              {
+                method: "POST",
+                redirect: "manual",
+                headers: {
+                  "content-type": "application/json",
+                  authorization: `Bearer ${key}`,
+                },
+                body: compactJson(body),
+                signal: this.signal,
+              },
+            ),
+            this.signal,
+          );
+          raw = await boundedResponse(response, this.signal);
+        } catch (error) {
+          unknown(
+            this.signal.aborted
+              ? "The provider request stopped before usage was reported."
+              : "The provider request failed.",
+          );
+          this.signal.throwIfAborted();
+          if (error instanceof AssistanceError) throw error;
+          entry.check.problems = ["The provider request failed."];
+          throw new AssistanceError(
+            502,
+            "provider_error",
+            "The provider request failed.",
+          );
+        }
+        try {
+          value = JSON.parse(raw) as JsonObject;
+        } catch {
+          entry.response = publicResponse(raw, key);
+          unknown("The provider returned invalid JSON.");
+          throw new AssistanceError(
+            502,
+            "provider_error",
+            "The provider returned invalid JSON.",
+          );
+        }
+        visible = publicResponse(value, key) as JsonObject;
+        compactField(entry, "response", visible);
+        if (!isObject(value)) {
+          unknown("The provider response must contain a JSON object.");
+          throw new AssistanceError(
+            502,
+            "provider_error",
+            "The provider response must contain a JSON object.",
+          );
+        }
+        usage = isObject(value.usage) ? value.usage : null;
+        compactField(entry, "usage", publicResponse(usage, key));
+        cost =
+          typeof usage?.cost === "number" &&
+          Number.isFinite(usage.cost) &&
+          usage.cost >= 0
+            ? usage.cost
+            : null;
+        entry.cost_usd = cost;
+      } finally {
+        // Every sent answer is settled here, once, also when the code above fails.
+        await this.config.onCost?.(cost, turnEstimate);
       }
-      const visible = publicResponse(value, key) as JsonObject;
-      compactField(entry, "response", visible);
-      if (!isObject(value)) {
-        unknown("The provider response must contain a JSON object.");
-        await recordCost(null);
-        throw new AssistanceError(
-          502,
-          "provider_error",
-          "The provider response must contain a JSON object.",
-        );
-      }
-      const usage = isObject(value.usage) ? value.usage : null;
-      compactField(entry, "usage", publicResponse(usage, key));
-      const cost =
-        typeof usage?.cost === "number" &&
-        Number.isFinite(usage.cost) &&
-        usage.cost >= 0
-          ? usage.cost
-          : null;
-      entry.cost_usd = cost;
-      await recordCost(cost);
       this.log.input_tokens = sum(
         this.log.answers === 1 ? 0 : this.log.input_tokens,
         count(usage?.prompt_tokens),

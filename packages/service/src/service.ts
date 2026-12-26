@@ -1,3 +1,8 @@
+import {
+  DEFAULT_SOURCE_URL,
+  isAbortError,
+  isPublicHttpsUrl,
+} from "./inference.ts";
 import { BackgroundSemanticIndexer } from "./semantic/background.ts";
 import { languageTag } from "./language.ts";
 import { prepareAdmissionRecords } from "./admission-records.ts";
@@ -25,6 +30,7 @@ import {
   compactRecord,
   type StoredVerifiedRecord,
 } from "./verified-records.ts";
+import { eventLoopTurn } from "./event-loop.ts";
 import type { EvaluationRuntime, EvaluationSession } from "./evaluation.ts";
 import {
   AssistanceService,
@@ -59,6 +65,8 @@ import {
   type PackageRecord,
   type PackageSplitLimits,
 } from "./packages.ts";
+import { collectWord, lojbanWordId, virtualTarget } from "./conversions.ts";
+import { publicationsByWord } from "./word-publications.ts";
 import {
   canonicalize,
   contentHash,
@@ -70,10 +78,14 @@ import {
   inspectHostStoredBody,
   interpretDefinition,
   stripAcuteAccents,
+  virtualDefinitionId,
+  wordId,
   STATE_EXPORT_VERSION,
   type AccountControlResponse,
+  type ConversionGroup,
   type Evaluation,
   type EvaluationRequest,
+  type VirtualDescriptor,
 } from "../../core/src/index.ts";
 import {
   MemoryPartStore,
@@ -344,6 +356,7 @@ export interface ServiceOptions {
   selectedView?: string;
   stateLimits?: EvaluationRequest["limits"];
   policyUrl: string;
+  sourceUrl?: string;
   publicOrigin?: string;
   corsOrigins?: string[];
   parts?: PartStore;
@@ -391,6 +404,7 @@ const RECORD_PAGE_BYTES = 4194304;
 const PART_RETENTION_MS = 60 * 60 * 1000;
 export class DictionaryService {
   public parts: PartStore;
+  private sourceUrl: string;
   private partReferences = new Map<string, number>();
   private cachedPackages = new Map<string, MaterializedPackages>();
   private now: () => number;
@@ -480,6 +494,15 @@ export class DictionaryService {
     public coordinator: Coordinator,
     public options: ServiceOptions,
   ) {
+    if (!isPublicHttpsUrl(options.policyUrl))
+      throw new Error(
+        "policyUrl must be an absolute HTTPS URL without credentials.",
+      );
+    this.sourceUrl = options.sourceUrl ?? DEFAULT_SOURCE_URL;
+    if (!isPublicHttpsUrl(this.sourceUrl))
+      throw new Error(
+        "sourceUrl must be an absolute HTTPS URL without credentials.",
+      );
     this.now = options.now ?? (() => Date.now());
     const rawParts = options.parts ?? new MemoryPartStore();
     this.parts = {
@@ -498,7 +521,7 @@ export class DictionaryService {
         : {}),
     };
     this.assistance = new AssistanceService(
-      options.assistance ?? {},
+      { now: this.now, ...options.assistance },
       options.serverId,
       async (events) => {
         const state = await coordinator.load();
@@ -553,6 +576,7 @@ export class DictionaryService {
         Boolean(options.assistance?.provider?.embedding) &&
           options.assistance?.provider?.baseUrl ===
             "https://openrouter.ai/api/v1",
+        this.now,
       );
   }
   /** Replace lexical retrieval here when an available semantic route is disclosed. */
@@ -849,12 +873,14 @@ export class DictionaryService {
         this.partReferences.delete(hash);
     }
   }
+  /** The turns between the long steps let a stop signal end the start. */
   private async initializeCheckpoint() {
     const startupAt = this.now();
     for (const hash of await this.parts.list()) this.touchPart(hash, startupAt);
     const metadata = await this.metadata();
     const id = metadata.materialized_snapshot ?? metadata.snapshot;
     if (id && this.options.checkpoints && this.options.coreVersion) {
+      await eventLoopTurn();
       const currentBase = await this.coordinator.getSnapshot(id);
       let candidate = currentBase
         ? {
@@ -882,6 +908,7 @@ export class DictionaryService {
               limits: this.options.stateLimits ?? null,
             })
         ) {
+          await eventLoopTurn();
           const publicSnapshot = await this.coordinator.getSnapshot(
             pinned.snapshot,
           );
@@ -893,6 +920,7 @@ export class DictionaryService {
             base.snapshot === pinned.snapshot &&
             base.logical_inventory === pinned.logical_inventory
           ) {
+            await eventLoopTurn();
             const current = (await this.current()).snapshot;
             const bodies = new Set(current.bodies);
             const selections = new Set(current.import_selections);
@@ -925,6 +953,7 @@ export class DictionaryService {
             }
           | undefined;
         try {
+          await eventLoopTurn();
           const payload = await this.options.checkpoints.load(binding);
           if (payload) {
             if (
@@ -1052,8 +1081,8 @@ export class DictionaryService {
             recoveredId,
             recoveredId === metadata.snapshot ? metadata.revision : undefined,
           );
-          if (this.options.asyncMaterialization && !this.keptAdmission)
-            this.ensureKeptState(await this.coordinator.load());
+          if (this.options.asyncMaterialization)
+            await this.prepareKeptState();
         }
       }
     }
@@ -1067,8 +1096,12 @@ export class DictionaryService {
       this.options.asyncMaterialization &&
       latest.snapshot &&
       this.completed?.snapshot.snapshot !== latest.snapshot
-    )
-      this.queueMaterialization((await this.current()).snapshot);
+    ) {
+      await eventLoopTurn();
+      const { snapshot } = await this.current();
+      await eventLoopTurn();
+      this.queueMaterialization(snapshot);
+    }
   }
   private queueMaterialization(snapshot: Snapshot) {
     if (this.evaluationStopping) return;
@@ -1264,6 +1297,17 @@ export class DictionaryService {
     const next = this.admissionQueue.then(op, op);
     this.admissionQueue = next.then(() => {}, () => {});
     return next;
+  }
+  /** Builds the kept state before the first write needs it. */
+  private async prepareKeptState(): Promise<void> {
+    if (this.keptAdmission) return;
+    await this.withAdmissionLock(async () => {
+      if (this.keptAdmission) return;
+      await eventLoopTurn();
+      const state = await this.coordinator.load();
+      await eventLoopTurn();
+      this.ensureKeptState(state);
+    });
   }
   private ensureKeptState(state: State): KeptAdmissionState {
     if (this.keptAdmission?.contentKey === this.coordinator.contentKey)
@@ -1633,12 +1677,15 @@ export class DictionaryService {
   private searchDefinitionStatuses(
     evaluation: Evaluation,
   ): Record<string, "active" | "retired"> {
+    const publications = Object.values(evaluation.publications);
+    // This walk also prepares the word reads.
+    publicationsByWord(evaluation.publications, publications);
     return Object.fromEntries(
-      Object.entries(evaluation.publications).flatMap(([id, publication]) =>
-        publication.kind === "definition.publish" &&
-        publication.eligible === "eligible" &&
+      publications.flatMap(({ id, kind, eligible, status }) =>
+        kind === "definition.publish" &&
+        eligible === "eligible" &&
         evaluation.receipts[id]?.interpretation === "effective"
-          ? [[id, publication.status === "active" ? "active" : "retired"]]
+          ? [[id, status === "active" ? "active" : "retired"]]
           : [],
       ),
     );
@@ -1688,6 +1735,7 @@ export class DictionaryService {
       }
       const publishInitial = async () => {
         const state = await this.coordinator.load();
+        await eventLoopTurn();
         const next = { ...state, revision: state.revision + 1 };
         const staged = await this.stageSnapshot(state, state.events, state.selections, []);
         let committed = false;
@@ -1930,8 +1978,9 @@ export class DictionaryService {
     session: EvaluationSession,
     snapshot: Snapshot,
     word: string,
+    groups?: ConversionGroup[],
   ) {
-    const { version, ...inputs } = await session.rankingInputs(word);
+    const { version, ...inputs } = await session.rankingInputs(word, groups);
     const value = {
       version,
       base: (await this.rankingBase(session)).id,
@@ -2163,15 +2212,8 @@ export class DictionaryService {
             snapshot: baseSnapshot.snapshot,
             changed: changedPackages,
           });
-        if (
-          !baseSnapshot &&
-          this.options.asyncMaterialization &&
-          !this.keptAdmission
-        )
-          await this.withAdmissionLock(async () => {
-            if (!this.keptAdmission)
-              this.ensureKeptState(await this.coordinator.load());
-          });
+        if (!baseSnapshot && this.options.asyncMaterialization)
+          await this.prepareKeptState();
       } else session.free();
       return state;
     } finally {
@@ -2530,24 +2572,42 @@ export class DictionaryService {
     if (!reader)
       throw new ApiError(400, "transport", "Request body is missing.");
     const abort = () => {
-      void reader.cancel(signal?.reason).catch(() => {});
+      void reader
+        .cancel(signal?.aborted ? signal.reason : request.signal.reason)
+        .catch(() => {});
     };
+    request.signal.addEventListener("abort", abort, { once: true });
     signal?.addEventListener("abort", abort, { once: true });
     const chunks: Uint8Array[] = [];
     let length = 0;
     try {
-      if (signal?.aborted) abort();
-      signal?.throwIfAborted();
+      if (signal?.aborted) {
+        abort();
+        throw signal.reason;
+      }
+      if (request.signal.aborted) {
+        abort();
+        throw request.signal.reason;
+      }
       for (;;) {
-        const { done, value } = await reader.read();
-        signal?.throwIfAborted();
+        let done: boolean;
+        let value: Uint8Array | undefined;
+        try {
+          ({ done, value } = await reader.read());
+        } catch (error) {
+          if (signal?.aborted) throw signal.reason;
+          if (request.signal.aborted) throw request.signal.reason;
+          throw error;
+        }
+        if (signal?.aborted) throw signal.reason;
+        if (request.signal.aborted) throw request.signal.reason;
         if (done) break;
-        length += value.length;
+        length += value!.length;
         if (length > max) {
           void reader.cancel().catch(() => {});
           throw new ApiError(413, "size", "Request exceeds the byte limit.");
         }
-        chunks.push(value);
+        chunks.push(value!);
       }
       const result = new Uint8Array(length);
       let offset = 0;
@@ -2557,6 +2617,7 @@ export class DictionaryService {
       }
       return result;
     } finally {
+      request.signal.removeEventListener("abort", abort);
       signal?.removeEventListener("abort", abort);
       reader.releaseLock();
     }
@@ -2591,7 +2652,27 @@ export class DictionaryService {
           error.status,
           error instanceof PatternError && error.code === "search_busy"
             ? { "Retry-After": "1" }
-            : {},
+            : (error instanceof AssistanceError ||
+                  error instanceof SemanticError) &&
+                typeof error.retryAfterMs === "number" &&
+                Number.isFinite(error.retryAfterMs) &&
+                error.retryAfterMs > 0
+              ? {
+                  "Retry-After": String(
+                    Math.max(1, Math.ceil(error.retryAfterMs / 1000)),
+                  ),
+                }
+              : {},
+        );
+      else if (isAbortError(request.signal, error))
+        response = json(
+          {
+            code: "request_canceled",
+            message: "The request was canceled.",
+            event: null,
+            field: null,
+          },
+          499,
         );
       else {
         let detail: { code?: string; message?: string } = {};
@@ -2629,6 +2710,13 @@ export class DictionaryService {
     }
     return response;
   }
+  private decodePath(value: string): string {
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      throw new ApiError(400, "path", "Request path encoding is invalid.");
+    }
+  }
   private async route(request: Request, network: string): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/api/health/live")
@@ -2662,7 +2750,12 @@ export class DictionaryService {
         16 * 1024 * 1024,
         "application/x-ndjson",
       );
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      let text: string;
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        throw new ApiError(400, "transport", "Batch must contain valid UTF-8.");
+      }
       const lines = text.endsWith("\n")
         ? text.slice(0, -1).split("\n")
         : text.split("\n");
@@ -2694,7 +2787,8 @@ export class DictionaryService {
           ),
         );
       } catch (error) {
-        if (error instanceof ApiError) throw error;
+        if (error instanceof ApiError || isAbortError(request.signal, error))
+          throw error;
         throw new ApiError(
           400,
           "transport",
@@ -2737,29 +2831,19 @@ export class DictionaryService {
           "semantic_unavailable",
           "Meaning search is unavailable on this server.",
         );
-      try {
-        return json(
-          await this.semantic.search(
-            context,
-            {
-              query: fields.query,
-              language,
-              profile: fields.profile,
-              limit: Number(fields.limit),
-            },
-            network,
-            request.signal,
-          ),
-        );
-      } catch (error) {
-        if (request.signal.aborted)
-          throw new ApiError(
-            499,
-            "semantic_canceled",
-            "The search was canceled.",
-          );
-        throw error;
-      }
+      return json(
+        await this.semantic.search(
+          context,
+          {
+            query: fields.query,
+            language,
+            profile: fields.profile,
+            limit: Number(fields.limit),
+          },
+          network,
+          request.signal,
+        ),
+      );
     }
     if (request.method === "POST" && path === "/events")
       return this.admit(await this.requestBytes(request));
@@ -2815,7 +2899,8 @@ export class DictionaryService {
           ),
         );
       } catch (error) {
-        if (error instanceof ApiError) throw error;
+        if (error instanceof ApiError || isAbortError(request.signal, error))
+          throw error;
         throw new ApiError(
           400,
           "transport",
@@ -2897,6 +2982,7 @@ export class DictionaryService {
         max_request_bytes: 1048576,
         server_id: this.options.serverId,
         policy_url: this.options.policyUrl,
+        source_url: this.sourceUrl,
         cors_origins: this.options.corsOrigins ?? [],
         body_kinds: [
           "definition.publish",
@@ -2993,12 +3079,12 @@ export class DictionaryService {
       });
     }
     if (path.startsWith("/receipts/")) {
-      const id = decodeURIComponent(path.slice(10));
+      const id = this.decodePath(path.slice(10));
       this.identifier(id, "jve1:");
       return json(await this.receipt(id));
     }
     if (path.startsWith("/events/")) {
-      const id = decodeURIComponent(path.slice(8));
+      const id = this.decodePath(path.slice(8));
       this.identifier(id, "jve1:");
       const snapshot = await this.snapshot(url.searchParams.get("snapshot"));
       const event = snapshot.events.get(id);
@@ -3008,7 +3094,7 @@ export class DictionaryService {
     }
     for (const prefix of ["/bodies/", "/import-selections/"])
       if (path.startsWith(prefix)) {
-        const hash = decodeURIComponent(path.slice(prefix.length));
+        const hash = this.decodePath(path.slice(prefix.length));
         this.identifier(hash, "sha256:");
         const snapshot = await this.snapshot(url.searchParams.get("snapshot"));
         const inventory =
@@ -3018,7 +3104,7 @@ export class DictionaryService {
         return this.objectResponse(hash);
       }
     if (path.startsWith("/identity-heads/")) {
-      const identity = decodeURIComponent(path.slice(16));
+      const identity = this.decodePath(path.slice(16));
       this.identifier(identity, "ed25519:");
       const snapshot = await this.snapshot(url.searchParams.get("snapshot"));
       const own = [...snapshot.events.entries()].filter(
@@ -3040,7 +3126,7 @@ export class DictionaryService {
       });
     }
     if (path.startsWith("/packages/")) {
-      const language = this.language(decodeURIComponent(path.slice(10)));
+      const language = this.language(this.decodePath(path.slice(10)));
       const snapshot = await this.interpretedSnapshot(
         url.searchParams.get("snapshot"),
       );
@@ -3065,7 +3151,7 @@ export class DictionaryService {
       });
     }
     if (path.startsWith("/package-parts/")) {
-      const hash = decodeURIComponent(path.slice(15));
+      const hash = this.decodePath(path.slice(15));
       this.identifier(hash, "sha256:");
       const bytes = await this.parts.get(hash);
       if (!bytes)
@@ -3195,8 +3281,15 @@ export class DictionaryService {
       });
     }
     if (path.startsWith("/words/")) {
-      const id = decodeURIComponent(path.slice(7));
+      const id = this.decodePath(path.slice(7));
       this.identifier(id, "jvw1:");
+      const spelling = url.searchParams.get("spelling");
+      if (spelling !== null && lojbanWordId(spelling) !== id)
+        throw new ApiError(
+          400,
+          "spelling",
+          "Spelling does not match the requested word identifier.",
+        );
       const snapshot = await this.interpretedSnapshot(
         url.searchParams.get("snapshot"),
       );
@@ -3211,13 +3304,16 @@ export class DictionaryService {
           "resource_unavailable",
           "Selected view cannot be evaluated.",
         );
-      const publications = Object.values(evaluation.publications).filter(
-        (p) =>
-          p.word === id &&
-          p.eligible !== "not_selected" &&
-          (p.kind !== "definition.publish" ||
-            evaluation.receipts[p.id]?.interpretation === "effective"),
+      const packages = await this.packages(snapshot);
+      const { publications, groups, virtuals } = collectWord(
+        id,
+        spelling,
+        snapshot,
+        evaluation,
+        packages,
       );
+      // An empty list takes the path of a word without conversions.
+      const conversionGroups = groups.length ? groups : undefined;
       const definitions = publications
         .filter((p) => p.kind === "definition.publish")
         .map((p) => p.id)
@@ -3226,10 +3322,12 @@ export class DictionaryService {
         .filter((p) => p.kind === "rafsi.publish")
         .map((p) => p.id)
         .sort();
-      const entries = (await this.packages(snapshot)).entries;
+      const entries = packages.entries;
       const word =
         entries.find((entry) => definitions.includes(entry.event))?.word ??
-        null;
+        (spelling !== null && !definitions.length
+          ? { language: "jbo", spelling }
+          : null);
       const assignments = [
         ...new Set(
           publications.flatMap((p) => (p.assignment ? [p.assignment] : [])),
@@ -3250,12 +3348,16 @@ export class DictionaryService {
                 : "unknown",
           };
         });
+      const candidates = [
+        ...definitions,
+        ...virtuals.map((virtual) => virtual.reference.id),
+      ];
       let ranking: any = {
         calculation: null,
         scores: [],
         layers: [],
         unavailable_scores: [
-          ...definitions,
+          ...candidates,
           ...assignments
             .filter((a) => a.status !== "inactive")
             .map((a) => a.id),
@@ -3289,14 +3391,21 @@ export class DictionaryService {
               withReviewers
                 ? this.bound("reviewers", REVIEWER_LIMIT)
                 : undefined,
+              conversionGroups,
             );
           } catch {}
           if (inputsFlag === "1")
-            rankingInputs = await this.rankingInputs(session, snapshot, id);
+            rankingInputs = await this.rankingInputs(
+              session,
+              snapshot,
+              id,
+              conversionGroups,
+            );
         }).catch(() => {});
       const scores = ranking.scores as Record<string, unknown>[];
+      const layerTargets = new Set(candidates);
       const visibleTargets = new Set([
-        ...definitions,
+        ...candidates,
         ...assignments.map((assignment) => assignment.id),
       ]);
       return json({
@@ -3313,6 +3422,12 @@ export class DictionaryService {
         word,
         definitions,
         rafsi,
+        ...(spelling !== null
+          ? {
+              virtuals: virtuals.map((virtual) => virtual.reference),
+              virtual_statuses: virtuals.map((virtual) => virtual.status),
+            }
+          : {}),
         assignments,
         scores: scores.filter((score) =>
           visibleTargets.has(String(score.target)),
@@ -3322,12 +3437,103 @@ export class DictionaryService {
           (event) => evaluation.publication_statuses[event],
         ),
         layers: (ranking.layers as string[][])
-          .map((layer) => layer.filter((event) => definitions.includes(event)))
+          .map((layer) => layer.filter((target) => layerTargets.has(target)))
           .filter((layer) => layer.length > 0),
         unavailable_scores: (ranking.unavailable_scores as string[]).filter(
           (target) => visibleTargets.has(target),
         ),
         ...(inputsFlag === "1" ? { ranking_inputs: rankingInputs } : {}),
+      });
+    }
+    if (path.startsWith("/virtual-definitions/")) {
+      const id = this.decodePath(path.slice(21));
+      const descriptor = {
+        base: url.searchParams.get("base"),
+        conversion: url.searchParams.get("conversion"),
+        rule: url.searchParams.get("rule"),
+      } as VirtualDescriptor;
+      let described: string | null = null;
+      try {
+        described = virtualDefinitionId(descriptor);
+      } catch {}
+      if (described !== id)
+        throw new ApiError(
+          400,
+          "virtual",
+          "The descriptor does not match the requested virtual definition.",
+        );
+      const { base, conversion } = descriptor;
+      const snapshot = await this.interpretedSnapshot(
+        url.searchParams.get("snapshot"),
+      );
+      const view =
+        url.searchParams.get("view") ?? this.options.selectedView ?? zeroView;
+      this.identifier(view, "jve1:");
+      await this.requireView(snapshot, view);
+      if (!snapshot.events.has(base))
+        throw new ApiError(404, "missing", "Event is unavailable.", base);
+      const evaluation = await this.evaluation(snapshot, view);
+      if (!evaluation.available)
+        throw new ApiError(
+          503,
+          "resource_unavailable",
+          "Selected view cannot be evaluated.",
+        );
+      const publication = evaluation.publications[base];
+      if (
+        publication?.kind !== "definition.publish" ||
+        evaluation.receipts[base]?.body.startsWith("invalid") ||
+        (publication.content_available &&
+          !publication.conversions.includes(conversion))
+      )
+        throw new ApiError(
+          422,
+          "invalid_virtual",
+          "The base has no virtual definition with this conversion.",
+          base,
+        );
+      const { entries } = await this.packages(snapshot);
+      const { reference, status } = virtualTarget(
+        snapshot,
+        evaluation,
+        publication,
+        conversion,
+        entries.find((entry) => entry.event === base)?.word ?? null,
+      );
+      let ranking: any = null;
+      const key = snapshot.snapshot + "|" + view;
+      const session = this.sessions.get(key);
+      if (session && reference.word && status.eligibility !== "unavailable") {
+        const word = wordId(reference.word);
+        const group = {
+          base_word: publication.word,
+          conversion,
+          context_word: word,
+        };
+        await this.useSession(key, async () => {
+          ranking = await session.rankWord(word, undefined, [group]);
+        }).catch(() => {});
+      }
+      return json({
+        snapshot: snapshot.snapshot,
+        view,
+        id,
+        descriptor,
+        base_body: reference.base_body,
+        word: reference.word,
+        status_version: STATE_EXPORT_VERSION,
+        status,
+        score:
+          ranking?.scores.find(
+            (score: { target: string }) => score.target === id,
+          ) ?? null,
+        calculation: ranking?.calculation
+          ? {
+              ...ranking.calculation,
+              inventory: snapshot.snapshot,
+              logical_inventory: snapshot.logical_inventory,
+            }
+          : null,
       });
     }
     if (path === "/ranking-base") {
@@ -3417,7 +3623,7 @@ export class DictionaryService {
       });
     }
     if (path.startsWith("/identities/")) {
-      const rest = decodeURIComponent(path.slice(12));
+      const rest = this.decodePath(path.slice(12));
       const parts = rest.split("/");
       const [identity, section] = parts;
       this.identifier(identity, "ed25519:");

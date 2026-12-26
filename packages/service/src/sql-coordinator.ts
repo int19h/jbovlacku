@@ -238,6 +238,15 @@ export class SqlRowsCoordinator {
       String(this.sql.exec("SELECT state FROM metadata WHERE id=1")[0].state),
     ) as StateMetadata;
   }
+  async getEvent(id: string): Promise<StoredEvent | null> {
+    const row = this.sql.exec("SELECT value FROM events WHERE id=?", id)[0];
+    return row ? (JSON.parse(String(row.value)) as StoredEvent) : null;
+  }
+  async hasSelection(hash: string): Promise<boolean> {
+    return (
+      this.sql.exec("SELECT hash FROM selections WHERE hash=?", hash).length > 0
+    );
+  }
   private writeChangedEvents(
     previous: State | undefined,
     events: Record<string, StoredEvent>,

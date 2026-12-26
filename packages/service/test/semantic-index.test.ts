@@ -874,9 +874,9 @@ test("a lost sent response retains the shared charge and a distinct explicit ret
       await indexer.run(job.id);
       const old = (await store.batches(job.id))[0];
       const snapshot = (await budget.load())!;
-      assert.equal(snapshot.version, 2);
-      if (snapshot.version !== 2)
-        throw new Error("The budget schema differs from version 2.");
+      assert.equal(snapshot.version, 3);
+      if (snapshot.version !== 3)
+        throw new Error("The budget schema differs from version 3.");
       const firstCharge = snapshot.entries.find(
         (entry) => entry.id === old.operation,
       )!;
@@ -956,13 +956,13 @@ test("CLI teardown keeps stores and the directory lock until an abort-ignoring t
     assert.equal(closed, false);
     await assert.rejects(
       lockDataDirectory(directory, "another-host"),
-      /directory is locked/,
+      /data directory is in use by semantic-index-test/,
     );
     assert.equal((await vectors.coverage(job.id)).indexed, 0);
     const snapshot = (await budget.load())!;
-    assert.equal(snapshot.version, 2);
-    if (snapshot.version !== 2)
-      throw new Error("The budget schema differs from version 2.");
+    assert.equal(snapshot.version, 3);
+    if (snapshot.version !== 3)
+      throw new Error("The budget schema differs from version 3.");
     const charge = snapshot.entries[0];
     assert.equal(charge.costKnown, false);
     assert(charge.reservedUsd > 0);

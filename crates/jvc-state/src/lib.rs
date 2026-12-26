@@ -9,7 +9,6 @@ pub use export::{ExportPublications, STATE_EXPORT_VERSION, StateExport};
 mod graph;
 mod incremental;
 mod policy;
-mod projection;
 mod ranking_inputs;
 pub use ancestors::{ANCESTRY_CAP_BASE, ANCESTRY_CAP_PER_RECORD, ancestry_cap};
 pub use api::{
@@ -26,7 +25,6 @@ pub use incremental::{
     CHECKPOINT_VERSION, EvaluatedState, JudgmentChanges, MAX_INCREMENTAL_RECORDS,
     RankingContextBound, UpdateStatistics,
 };
-pub use projection::{PROJECTION_ROW_VERSION, ProjectionRow};
 pub use ranking_inputs::{RankingBase, RankingGroup, RankingPublication, WordInputs};
 
 use jvc_core::{BodyAvailability, VerifiedEnvelope, inspect_body, validate_action};
@@ -181,23 +179,6 @@ impl PreparedEvaluationInput {
             return;
         }
         self.add_projection_node(record.node);
-    }
-    /// The browser authenticates this row at sync or during a complete rebuild.
-    pub fn add_projection_row(&mut self, row: ProjectionRow) {
-        if self.nodes.contains_key(row.id()) {
-            return;
-        }
-        self.add_projection_node(row.node);
-    }
-    pub fn clear_import_selections(&mut self) {
-        self.import_selections = Default::default();
-        self.validated_selections = Default::default();
-    }
-    pub fn insert_import_selection(&mut self, hash: String, ids: Vec<String>) {
-        std::rc::Rc::make_mut(&mut self.validated_selections)
-            .get_mut()
-            .remove(&hash);
-        std::rc::Rc::make_mut(&mut self.import_selections).insert(hash, ids);
     }
     pub fn inherit_import_selections(&mut self, base: &EvaluatedState) {
         self.import_selections = base.shared_import_selections().clone();
@@ -387,7 +368,31 @@ pub struct VirtualCandidate {
     pub reasons: BTreeSet<String>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// The walks over all publications and the context resolutions so far.
+    #[doc(hidden)]
+    pub static RANKING_PASSES: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// The reasons that keep a publication out of the retained history. The service
+/// has the same list in `packages/service/src/conversions.ts`.
+const EXCLUDED_HISTORY: [&str; 5] = [
+    "own_history_pending",
+    "outside_retained_history",
+    "cutoff_pending",
+    "incomplete_group",
+    "invalid_action",
+];
+
 impl Evaluation {
+    /// One walk over all publications. Ranking a word makes one such walk.
+    pub fn every_publication(&self) -> impl Iterator<Item = &Publication> {
+        #[cfg(any(test, feature = "test-support"))]
+        RANKING_PASSES.with(|passes| passes.set((passes.get().0 + 1, passes.get().1)));
+        self.publications.values()
+    }
+
     /// True when `publication` is causally retained and its body is missing
     /// (as opposed to invalid, unselected, or causally excluded).
     pub fn base_has_missing_body(&self, publication: &Publication) -> bool {
@@ -403,16 +408,10 @@ impl Evaluation {
             }
             Interpretation::Unavailable => {
                 receipt.body == "missing"
-                    && !receipt.reasons.iter().any(|reason| {
-                        matches!(
-                            reason.as_str(),
-                            "own_history_pending"
-                                | "outside_retained_history"
-                                | "cutoff_pending"
-                                | "incomplete_group"
-                                | "invalid_action"
-                        )
-                    })
+                    && !receipt
+                        .reasons
+                        .iter()
+                        .any(|reason| EXCLUDED_HISTORY.contains(&reason.as_str()))
             }
             _ => false,
         }

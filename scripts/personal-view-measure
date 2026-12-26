@@ -18,7 +18,24 @@ import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { chromium } from "playwright";
 import { initializeCore, wordId } from "../packages/core/src/index.ts";
-import { distribution } from "./browser-eval-baseline/metrics.mjs";
+
+function distribution(values) {
+  const sorted = values.filter(Number.isFinite).toSorted((a, b) => a - b);
+  const q = (p) =>
+    sorted.length ? sorted[Math.ceil(p * sorted.length) - 1] : null;
+  return {
+    n: sorted.length,
+    min: sorted[0] ?? null,
+    p50: q(0.5),
+    p90: q(0.9),
+    p95: q(0.95),
+    p99: q(0.99),
+    max: sorted.at(-1) ?? null,
+    mean: sorted.length
+      ? sorted.reduce((a, b) => a + b, 0) / sorted.length
+      : null,
+  };
+}
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -49,12 +66,6 @@ if (typeof args.data !== "string" || typeof args.out !== "string") {
 const outDir = resolve(args.out);
 await mkdir(outDir, { recursive: true });
 const dataDir = await realpath(resolve(args.data));
-
-if (existsSync(join(dataDir, ".node-data-lock"))) {
-  throw new Error(
-    "Refusing to measure a data directory that contains .node-data-lock.",
-  );
-}
 
 const markerPaths = [
   [
@@ -739,11 +750,15 @@ async function runProductUiTrial(options) {
         const store = new LocalStore();
         const db = await store.database;
         const storeNames = [...db.objectStoreNames].sort();
+        const countIfPresent = async (name) =>
+          db.objectStoreNames.contains(name)
+            ? (await store.keys(name)).length
+            : 0;
         const counts = {
-          inventory: (await store.keys("inventory")).length,
-          records: (await store.keys("records")).length,
-          projections: (await store.keys("projections")).length,
-          selections: (await store.keys("selections")).length,
+          inventory: await countIfPresent("inventory"),
+          records: await countIfPresent("records"),
+          projections: await countIfPresent("projections"),
+          selections: await countIfPresent("selections"),
         };
         const newLocalStorageKeys = localKeys.filter(
           (k) => !baseline.localKeys.includes(k),

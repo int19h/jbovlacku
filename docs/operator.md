@@ -4,19 +4,172 @@ Use this guide to run a public Node server for the dictionary.
 For local builds, tests, and development flags, use the [development guide](development.md).
 No setting in this guide requires a specific hosting provider.
 
+## Public server configuration
+
+Set these environment variables when you run the server on the public internet behind a reverse proxy.
+The server validates origin, host, and proxy values at startup and exits on invalid values.
+When you want the default of an optional variable, leave it unset.
+An empty value has the same effect as an unset variable only for `JVC_PUBLIC_ORIGIN`, `JVC_ALLOWED_HOSTS`, `JVC_CORS_ORIGINS`, `JVC_TRUSTED_PROXY_ADDRESSES`, and `JVC_PROXY_DIAGNOSTIC`.
+An empty `JVC_CLIENT_IP_HEADER` stops the start.
+
+| Variable                          | Value for a public server                                                                          | Reason                                                                                                       |
+| --------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `HOST`                            | The listen address that the host requires (`0.0.0.0` on Render). The default is `127.0.0.1`        | The default serves the local machine only                                                                    |
+| `PORT`                            | The port that the host assigns. The default is `8789`                                              | Matches the upstream port of the host proxy                                                                  |
+| `JVC_PUBLIC_ORIGIN`               | The origin that readers open, such as `https://dict.example`, with no path and no final slash      | The server answers only for this host name and for loopback names. Browser writes must come from this origin |
+| `JVC_ALLOWED_HOSTS`               | Empty                                                                                              | Use this list only when a private network or upstream proxy reaches the server under extra host names        |
+| `JVC_CORS_ORIGINS`                | Empty, or comma-separated web origins that can read from and deliver signed records to this server | A listed origin has the same public access as a command-line client. It cannot use private AI assistance     |
+| `JVC_TRUSTED_PROXY_ADDRESSES`     | Comma-separated IP addresses or CIDR ranges from which the host proxy connects                     | Without proxy trust, the server cannot tell one client network from another                                  |
+| `JVC_CLIENT_IP_HEADER`            | The header that the proxy sets for the client IP address. The default is `x-real-ip`               | See the proxy setup steps below                                                                              |
+| `JVC_PROXY_DIAGNOSTIC`            | Unset. Set `enabled` only during proxy setup                                                       | Its log lines record client IP addresses                                                                     |
+| `JVC_DATA_DIR`                    | A directory on the persistent disk                                                                 | Holds accepted records, SQLite databases, and caches                                                         |
+| `JVC_SERVER_ID`, `JVC_POLICY_URL` | The server name used in cursors, and the URL of the operator policy                                | Shown to readers on the About page                                                                           |
+
+## Proxy and TLS
+
+Place a reverse proxy in front of the server so the proxy ends TLS and forwards HTTP requests to the Node process.
+Configure the proxy to forward the reader `Host` header.
+
+Hosting providers use different proxy address ranges and client IP headers.
+Follow these steps once on a new host to find the right `JVC_TRUSTED_PROXY_ADDRESSES` and `JVC_CLIENT_IP_HEADER` values.
+Turn off the diagnostic setting after you finish.
+
+1. Set `JVC_PROXY_DIAGNOSTIC=enabled` and deploy the server.
+2. From an outside machine, send one request with forged headers to an API route. Do not use a health path, because the diagnostic leaves health requests out:
+
+```sh
+curl -H 'X-Forwarded-For: 192.0.2.1' -H 'X-Real-IP: 192.0.2.1' https://dict.example/api/v1/capabilities
+```
+
+3. Read the `proxy_diagnostic` lines in the server log. The server logs at most five non-health lines per process start.
+4. In each `proxy_diagnostic` line, `peer` is the IP address that connected directly to the server, which is the proxy. Put that `peer` address or its CIDR range into `JVC_TRUSTED_PROXY_ADDRESSES`.
+5. Choose a header for `JVC_CLIENT_IP_HEADER` that holds your real IP address. Make sure that the forged `192.0.2.1` does not appear to the right of your address. Prefer a header that the proxy overwrites with one address. With a list header, add every proxy between the client and the server to `JVC_TRUSTED_PROXY_ADDRESSES`.
+6. Deploy with both variables set. Make sure that `client_network` in the log matches your own network. Remove `JVC_PROXY_DIAGNOSTIC` and deploy again.
+
+## Start and check the server
+
+Build and run the server either from the [container package](development.md#container-package) or from the [standalone app](development.md#standalone-app) bundle (`npm run build` and `npm run start:built`).
+To load an existing dictionary proposal before the first start, follow [initial Lensisku data](development.md#initial-lensisku-data).
+
+The server opens its port before it loads the dictionary, and then writes the `listening` line to its log.
+The `listening` line shows the accepted host names in `hosts`.
+When the dictionary is loaded, the server writes `ready` with the duration in `startup_ms`. If the start fails, it writes `startup_failed` with the error message and exits with status 1.
+Until the server is ready, readers get the browser application, and the API answers HTTP 503 with code `starting` and `Retry-After: 5`.
+`GET /api/health/ready` returns HTTP 200 when the server is ready.
+
+A ready server accepts requests. If it cannot use a saved evaluation, word pages and search can still time out.
+Wait for the evaluation to finish and reload the page. A timeout tells you nothing about whether a word has definitions.
+
+Set `/api/health/live` as the health check path of the host. It answers HTTP 200 from the moment when the server listens.
+Do not use `/api/health/ready` for that check. It answers HTTP 503 until the dictionary is loaded, which can take minutes on a large dictionary. A host that restarts an instance after a minute of failed checks then restarts a loading server forever.
+On a large dictionary, one step of the start can hold the server for about 30 seconds. Single health checks can time out while such a step runs.
+Single checks can also time out after `ready`, while the first evaluation or a write runs.
+
+While the server starts, it stops when the event loop handles the signal. One step took 32 seconds on a large dictionary.
+The host can kill the process first. When the server is ready, it allows ten seconds for ordinary work to finish.
+A write or a checkpoint save can keep it open longer. Wait for exit before you start another writer.
+After a kill, no accepted record is lost. Restart with the same directory. The operating system releases the lock.
+
+On Render, a service with a disk has one instance, and each deploy stops it before the new one starts. So each deploy and each restart makes the dictionary unavailable at least for the duration of one start.
+Render kills the process 30 seconds after `SIGTERM`, and this delay cannot be changed for a service with a disk. A kill after that delay is safe.
+
 ## The data directory
 
-Keep the `JVC_DATA_DIR` directory on a persistent local disk.
+Mount a persistent local disk and point `JVC_DATA_DIR` to a directory on that disk, so that its content survives restarts and deploys.
+Do not use a network share.
+One process at a time uses the directory. The operating system releases the lock when that process ends for any reason, so a stopped or crashed server never blocks the next start. A copy of the directory is not locked.
 The table below lists every file and subdirectory in `JVC_DATA_DIR` and what losing it causes.
 
-| Path                         | Content                                                                           | Result of loss                       |
-| ---------------------------- | --------------------------------------------------------------------------------- | ------------------------------------ |
-| `coordinator.sqlite`         | Accepted records, their order, receipts, and snapshots                            | Loss of the dictionary               |
-| `objects/`                   | Signed envelopes, bodies, and import selections                                   | Loss of the dictionary               |
-| `loaded-view.json`           | The selected view and the work budget that the loader recorded                    | Must be configured again by hand     |
-| `assistance-spending.sqlite` | Spending records for AI assistance and embeddings                                 | The spending windows start again     |
-| `semantic-vectors.sqlite`    | The meaning-search vector index                                                   | Paid provider work to build it again |
-| `package-parts/`             | Derived search package parts. The server deletes unreferenced old parts           | Built again at the next start        |
-| `evaluation-cache/`          | Derived evaluated checkpoint state                                                | A longer next start                  |
-| `.node-data-lock`            | The active data lock. Never delete, copy over, or replace it while a process runs | Nothing                              |
-| `indexes.sqlite`             | Unused legacy search database. Delete it when the server is stopped               | Nothing                              |
+| Path                         | Content                                                                                 | Result of loss                        |
+| ---------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------- |
+| `coordinator.sqlite`         | Accepted records, their order, receipts, and snapshots                                  | Loss of the dictionary                |
+| `objects/`                   | Signed envelopes, bodies, and import selections                                         | Loss of the dictionary                |
+| `loaded-view.json`           | The selected view and the work budget that the loader recorded                          | Must be configured again by hand      |
+| `assistance-spending.sqlite` | Spending records for AI assistance and embeddings                                       | The spending windows start again      |
+| `semantic-vectors.sqlite`    | The meaning-search vector index                                                         | Paid provider work to build it again  |
+| `package-parts/`             | Derived search package parts. The server deletes unreferenced old parts                 | Built again at the next start         |
+| `evaluation-cache/`          | Derived evaluated checkpoint state                                                      | Calculated again after the next start |
+| `.node-data-lock.sqlite`     | The lock on this directory. Never delete, copy over, or replace it while a process runs | Nothing                               |
+| `.node-data-lock.owner`      | The role and process ID of the last process that took the lock, for the error message   | Nothing                               |
+| `indexes.sqlite`             | Unused legacy search database. Delete it when the server is stopped                     | Nothing                               |
+
+## What AI help can cost
+
+When `JVC_AI_ENABLED=enabled` is set, the server enforces five spending limits and one concurrency limit across all its paid provider calls.
+Paid calls of the server include editor AI assistance, query embeddings for meaning search, and background index embeddings.
+
+| Scope | Window | Default | Configuration variable |
+| --- | --- | --- | --- |
+| Whole server | Any 30 days | 100 USD | `JVC_AI_MONTHLY_BUDGET_USD` |
+| Whole server | Any 24 hours | 10 USD | `JVC_AI_DAILY_BUDGET_USD` |
+| Whole server | Any hour | 7 USD | `JVC_AI_HOURLY_BUDGET_USD` |
+| One client network | Any 24 hours | 2 USD | `JVC_AI_NETWORK_DAILY_BUDGET_USD` |
+| One client network | Any hour | 1 USD | `JVC_AI_NETWORK_HOURLY_BUDGET_USD` |
+| One client network | Running at the same time | 2 requests | Constant in the service |
+
+An index run that you start with `semantic-cli.ts` while the server is stopped counts in the same ledger and stops at the 30-day limit.
+The limits for an hour and for 24 hours do not apply to that run. Set its own ceiling with `--max-cost-usd`.
+
+Network limits count what a network already spent, including the settled answers of its running requests, while the server limits also count the full reservation of each running request.
+The hourly server limit is 7 USD so that two large tasks of one author (2.52 USD each) and help with places for another author (1.80 USD) can run at the same time.
+When a network already runs an AI task, its second task starts only if the hourly server limit then still has room for ordinary help with places for another network (about 1.81 USD at the default prices).
+The server refuses the second task if it would leave too little room. Try again when the first task ends, or sooner if other work has finished. The page suggests a retry time. Other limits can still apply.
+A low hourly limit can restrict each network to one AI task at a time, even if help with places is disabled.
+One very large request can still make others wait when much of the hour is already used.
+When a limit is reached, only AI assistance and meaning search stop.
+Word search, dictionary reading, and record writes continue without change, and the editor works by hand.
+
+The server runs up to four AI tasks at the same time (`JVC_AI_CONCURRENCY`), and as many embedding requests beside them.
+Keep the default of four on a public server. With one or two places, one author with two running tasks makes all others wait.
+
+Set a separate spending limit for the API key in the provider console, under its API key or billing limit page.
+The server calculates costs from its configured prices, and the provider limit still stops spending if those prices do not match.
+
+Model and embedding prices are configuration variables (`JVC_AI_INPUT_PRICE`, `JVC_AI_OUTPUT_PRICE`, and `JVC_AI_EMBEDDING_INPUT_PRICE`).
+If you change the model or route, update its prices before you enable AI assistance.
+At the default prices, the largest request at the byte limits reserves 4.31 USD, below the 7 USD hourly server limit.
+If you raise the prices, raise `JVC_AI_HOURLY_BUDGET_USD` in proportion, or large requests fail as too large.
+From about 2.3 times the default prices, the largest request also passes the 10 USD limit for 24 hours, so raise `JVC_AI_DAILY_BUDGET_USD` too.
+When the largest byte-limit reservation exceeds the smallest server limit, startup logs `ai_limit_small`.
+
+Each call tells the provider to refuse a price above the configured one.
+If the configured prices are too low, the provider refuses every AI request, so check them first when all requests fail.
+An empty model price, provider name, route, or model name stops startup while AI assistance is enabled.
+
+A running request holds its full worst case. When it ends, only the answers that the server sent still count.
+An answer counts its reported cost, or its own worst case if the cost stays unknown, for example after a cancel or a timeout.
+A provider error with a valid reported cost counts that cost, including zero.
+A request that was running when the server process stopped counts its full worst case.
+The server logs one `ai_budget` event with `"state":"reached"` when a server limit is reached and `"state":"resumed"` when calls resume.
+
+The server saves all charges in `assistance-spending.sqlite` inside `JVC_DATA_DIR`.
+The ledger keeps entries from the last 24 hours and one daily sum for each closed UTC day in the 30-day window.
+The 30-day count survives a restart or crash.
+Before you copy `assistance-spending.sqlite` by hand, stop the server. While it runs, the last charges can be only in the separate file `assistance-spending.sqlite-wal`, and a copy without them counts too little.
+Keep the copy private. After you restore an older copy, compare it with the provider's bill before you enable AI assistance again.
+
+## Source code and policy links
+
+Jbovlacku software uses the GNU Affero General Public License, version 3 (`AGPL-3.0-only`).
+Section 13 applies when you modify the software and run the service for users over a network.
+You must give those users access to the Corresponding Source of the version that runs.
+
+By default, `JVC_SOURCE_URL` is `https://github.com/int19h/jbovlacku`.
+The server returns this address in `GET /api/v1/capabilities` as `source_url`.
+The About page links to it under Source and notices, and the page footer links to that section.
+If you run a modified version of Jbovlacku, set `JVC_SOURCE_URL` to the Corresponding Source for the running version.
+The server build does not embed a Git commit hash automatically.
+If you run an unmodified build from a specific commit or tag, you can set `JVC_SOURCE_URL` to that address.
+
+Set `JVC_POLICY_URL` to the page that states your server admission policy.
+Both `JVC_POLICY_URL` and `JVC_SOURCE_URL` require an absolute `https://` address without whitespace or embedded credentials, or startup fails.
+
+## Problems
+
+If a server, loader, or operator command ends with `The data directory is in use by ROLE (process PID)`, stop the process that the message names first.
+A `.node-data-lock` directory comes from an older server version. The server ignores it, and you can delete it.
+
+If every request returns HTTP 421, the proxy does not forward the reader `Host` header, and its own upstream name for the server is not a loopback name.
+Configure the proxy to forward the `Host` header, or add that upstream name to `JVC_ALLOWED_HOSTS`.
+
+If the log shows `{"event":"client_address_missing"}` after the proxy setup, the proxy configuration no longer matches what the host proxy sends.

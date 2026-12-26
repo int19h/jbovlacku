@@ -26,10 +26,13 @@ export function stateTraversalLimit(value: string | number | undefined) {
   return number;
 }
 
+export type LoadedViewCoordinator = Coordinator &
+  Required<Pick<Coordinator, "getEvent" | "hasSelection">>;
+
 /** Check retained signed evidence rather than a snapshot that later writes replace. */
 export async function checkLoadedView(
   value: LoadedView,
-  coordinator: Coordinator,
+  coordinator: LoadedViewCoordinator,
   objects: ObjectStore,
 ) {
   if (
@@ -47,9 +50,8 @@ export async function checkLoadedView(
   )
     throw new Error("The loaded view configuration is invalid.");
   stateTraversalLimit(value.state_traversal_limit);
-  const state = await coordinator.load();
-  const event = state.events[value.view];
-  if (!event?.body_hash || !state.selections.includes(value.selection))
+  const event = await coordinator.getEvent(value.view);
+  if (!event?.body_hash || !(await coordinator.hasSelection(value.selection)))
     throw new Error(
       "The loaded view or its selection is not retained. Rerun the loader.",
     );
@@ -60,6 +62,15 @@ export async function checkLoadedView(
   if (!body)
     throw new Error("The loaded view bytes are unavailable. Rerun the loader.");
   const viewBody = JSON.parse(new TextDecoder().decode(body));
+  let allSelectionsRetained = true;
+  if (Array.isArray(viewBody.import_sets)) {
+    for (const set of viewBody.import_sets as { selection: string }[]) {
+      if (!(await coordinator.hasSelection(set.selection))) {
+        allSelectionsRetained = false;
+        break;
+      }
+    }
+  }
   if (
     retained.id !== value.view ||
     event.header.action.kind !== "view.publish" ||
@@ -68,9 +79,7 @@ export async function checkLoadedView(
     !viewBody.import_sets.some(
       (set: { selection: string }) => set.selection === value.selection,
     ) ||
-    viewBody.import_sets.some(
-      (set: { selection: string }) => !state.selections.includes(set.selection),
-    )
+    !allSelectionsRetained
   )
     throw new Error(
       "The loaded view does not select the retained import selection.",

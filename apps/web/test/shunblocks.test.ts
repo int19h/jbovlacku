@@ -73,47 +73,46 @@ async function unlockIfAsked(page: Page) {
   }
 }
 
-test("every personal calculation sends a version 2 overlay with the session identity as issuer, the saved preferences stay version 1, and another identity or no identity gives another digest", async ({
+test("every personal ranking sends a version 2 overlay with the session identity as issuer, the saved preferences stay version 1, and another identity or no identity gives another digest", async ({
   page,
 }) => {
   await createIdentity(page);
   const f = await fixture();
   const outcome = await page.evaluate(
-    async ({ other }) => {
+    async ({ other, wordId }) => {
       const { LocalStore } = await import(String("/src/data/store.ts"));
-      const { PersonalCalculator } = await import(
-        String("/src/data/personal.ts")
-      );
+      const { getWord } = await import(String("/src/data/api.ts"));
+      const { Ranker } = await import(String("/src/data/ranker.ts"));
       const { overlayDigest } = await import(String("/src/data/overlay.ts"));
       const store = new LocalStore();
       const identity = (await store.get("keys", "selected")).identity;
-      // Every worker load is recorded, whatever the core answers.
-      const loads: any[] = [];
+      const word = await getWord(wordId, { inputs: true, fresh: true });
+      // Every worker rank message is recorded, whatever the core answers.
+      const ranks: any[] = [];
       const RealWorker = window.Worker;
       class RecordingWorker extends RealWorker {
         postMessage(message: any, ...rest: any[]) {
-          if (["load", "overlay"].includes(message.type))
-            loads.push(structuredClone(message));
+          if (message?.type === "rank") ranks.push(structuredClone(message));
           return super.postMessage(message, ...(rest as []));
         }
       }
       window.Worker = RecordingWorker as any;
       try {
         const context = { identity: identity as string | null };
-        const calc = new PersonalCalculator(store, async () => ({
-          ...context,
-        }));
-        await calc.ensure({ mode: "personal" });
-        const mine = loads.at(-1).overlay;
+        const ranker = new Ranker(store, {
+          get identity() {
+            return context.identity;
+          },
+        });
+        await ranker.rank(wordId, word);
+        const mine = ranks.at(-1).overlay;
         // The same browser as another identity, and as nobody.
         context.identity = other;
-        calc.invalidate();
-        await calc.ensure({ mode: "personal" });
-        const theirs = loads.at(-1).overlay;
+        await ranker.rank(wordId, word);
+        const theirs = ranks.at(-1).overlay;
         context.identity = null;
-        calc.invalidate();
-        await calc.ensure({ mode: "personal" });
-        const nobody = loads.at(-1).overlay;
+        await ranker.rank(wordId, word);
+        const nobody = ranks.at(-1).overlay;
         const saved = await store.overlay();
         return {
           identity,
@@ -122,15 +121,12 @@ test("every personal calculation sends a version 2 overlay with the session iden
           nobodyIssuer: nobody.public_shun_issuer,
           digests: [mine, theirs, nobody].map((o) => overlayDigest(o)),
           saved,
-          siteLoads: loads.filter(
-            (l) => l.type === "overlay" && l.overlay === null,
-          ).length,
         };
       } finally {
         window.Worker = RealWorker;
       }
     },
-    { other: f.identities.curator2 },
+    { other: f.identities.curator2, wordId: f.words.cukta },
   );
   expect(outcome.mine.version).toBe(2);
   expect(outcome.mine.public_shun_issuer).toBe(outcome.identity);

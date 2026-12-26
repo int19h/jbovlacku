@@ -193,8 +193,9 @@ test("a full response with reasoning and tool arguments stays inside the admissi
   assert.equal(result.result.log.answers, 3);
   assert.equal(result.result.log.cost_usd, null);
   assert.equal(latest.entries[0].active, false);
-  assert.equal(latest.entries[0].reservedUsd, reservation);
-  assert.equal(Math.max(latest.entries[0].reservedUsd, settled), reservation);
+  // Three sent answers count their worst case, and the rest of the reservation is free.
+  assert.equal(latest.entries[0].reservedUsd, 0);
+  assert.ok(settled > 0);
   assert.ok(
     settled <= reservation,
     `${settled} exceeds admission reservation ${reservation}`,
@@ -271,23 +272,27 @@ test("generated frames reserve full response descriptions in later task requests
   assert.equal(result.log.answers, 3);
 });
 
-test("network spending configuration defaults to one quarter of each server limit and validates overrides", () => {
+test("network spending configuration uses fixed defaults and validates overrides", () => {
   const defaults = config() as any;
-  assert.equal(defaults.hourlyBudgetUsd, 32);
-  assert.equal(defaults.dailyBudgetUsd, 160);
-  assert.equal(defaults.networkHourlyBudgetUsd, 8);
-  assert.equal(defaults.networkDailyBudgetUsd, 40);
+  assert.equal(defaults.hourlyBudgetUsd, 7);
+  assert.equal(defaults.dailyBudgetUsd, 10);
+  assert.equal(defaults.monthlyBudgetUsd, 100);
+  assert.equal(defaults.networkHourlyBudgetUsd, 1);
+  assert.equal(defaults.networkDailyBudgetUsd, 2);
   const custom = providerConfig(
     {
       JVC_AI_ENABLED: "enabled",
       JVC_AI_HOURLY_BUDGET_USD: "8",
       JVC_AI_DAILY_BUDGET_USD: "30",
+      JVC_AI_MONTHLY_BUDGET_USD: "250",
     },
     async () => "disposable",
   ) as any;
-  assert.equal(custom.networkHourlyBudgetUsd, 2);
-  assert.equal(custom.networkDailyBudgetUsd, 7.5);
+  assert.equal(custom.monthlyBudgetUsd, 250);
+  assert.equal(custom.networkHourlyBudgetUsd, 1);
+  assert.equal(custom.networkDailyBudgetUsd, 2);
   for (const name of [
+    "JVC_AI_MONTHLY_BUDGET_USD",
     "JVC_AI_NETWORK_HOURLY_BUDGET_USD",
     "JVC_AI_NETWORK_DAILY_BUDGET_USD",
   ]) {
@@ -298,9 +303,11 @@ test("network spending configuration defaults to one quarter of each server limi
           async () => "disposable",
         ) as any
       )[
-        name.includes("HOURLY")
-          ? "networkHourlyBudgetUsd"
-          : "networkDailyBudgetUsd"
+        name.includes("MONTHLY")
+          ? "monthlyBudgetUsd"
+          : name.includes("HOURLY")
+            ? "networkHourlyBudgetUsd"
+            : "networkDailyBudgetUsd"
       ],
       0.25,
     );
@@ -753,3 +760,38 @@ for (const unique of [true, false])
       actualCost,
     );
   });
+
+test("blank prices and blank provider names stop the enabled configuration, and an explicit price of zero stays", () => {
+  const configure = (env: Record<string, string>) =>
+    providerConfig({ JVC_AI_ENABLED: "enabled", ...env }, async () => "")!;
+  for (const name of [
+    "JVC_AI_INPUT_PRICE",
+    "JVC_AI_OUTPUT_PRICE",
+    "JVC_AI_PROVIDER_NAME",
+    "JVC_AI_PROVIDER_ROUTE",
+    "JVC_AI_MODEL",
+  ])
+    for (const blank of ["", "  "]) {
+      assert.throws(
+        () => configure({ [name]: blank }),
+        { message: `Invalid ${name}.` },
+        `${name}=${JSON.stringify(blank)}`,
+      );
+      // The setting has no effect while AI help is off.
+      assert.equal(
+        providerConfig({ [name]: blank }, async () => ""),
+        undefined,
+      );
+    }
+  assert.equal(configure({}).inputPrice, 0.1);
+  assert.equal(configure({}).outputPrice, 0.2);
+  assert.equal(configure({ JVC_AI_INPUT_PRICE: "0" }).inputPrice, 0);
+  assert.equal(configure({ JVC_AI_OUTPUT_PRICE: "0" }).outputPrice, 0);
+  assert.equal(configure({ JVC_AI_INPUT_PRICE: "0.3" }).inputPrice, 0.3);
+  // Both keep their documented meaning.
+  assert.deepEqual(configure({ JVC_AI_OPERATIONS: "" }).operations, []);
+  assert.equal(
+    configure({ JVC_AI_EMBEDDING_INPUT_PRICE: "" }).embeddingDisabledReason,
+    "Embedding inference is disabled because JVC_AI_EMBEDDING_INPUT_PRICE is invalid.",
+  );
+});

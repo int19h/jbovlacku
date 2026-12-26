@@ -1793,3 +1793,53 @@ test("signed float views admit without enabling ranking jobs", async () => {
   assert.equal((await service.fetch(request("/ranking-jobs"))).status, 404);
   assert.equal((await service.fetch(request("/ranking-jobs", {}))).status, 405);
 });
+
+test("capabilities report default and configured source_url and reject invalid policy or source URLs", async () => {
+  const { objects, coordinator, service } = await instance();
+  const defaults = await (await service.fetch(request("/capabilities"))).json();
+  assert.equal(defaults.policy_url, "https://example.invalid/policy");
+  assert.equal(defaults.source_url, "https://github.com/int19h/jbovlacku");
+
+  const custom = new DictionaryService(objects, coordinator, {
+    serverId: "custom-node",
+    policyUrl: "https://policy.example.org/rules",
+    sourceUrl: "https://git.example.org/jbovlacku/tree/v0.1.0",
+  });
+  const configured = await (
+    await custom.fetch(request("/capabilities"))
+  ).json();
+  assert.equal(configured.policy_url, "https://policy.example.org/rules");
+  assert.equal(
+    configured.source_url,
+    "https://git.example.org/jbovlacku/tree/v0.1.0",
+  );
+
+  for (const invalid of [
+    "",
+    "http://git.example.org/jbovlacku",
+    "javascript:alert(1)",
+    "https:git.example.org/jbovlacku",
+    "/local/path",
+    "https://token@git.example.org/jbovlacku",
+    " https://git.example.org/jbovlacku",
+    "https://git.example.org/jbovlacku ",
+  ]) {
+    assert.throws(
+      () =>
+        new DictionaryService(objects, coordinator, {
+          serverId: "bad-source",
+          policyUrl: "https://example.invalid/policy",
+          sourceUrl: invalid,
+        }),
+      /sourceUrl must be an absolute HTTPS URL without credentials/,
+    );
+    assert.throws(
+      () =>
+        new DictionaryService(objects, coordinator, {
+          serverId: "bad-policy",
+          policyUrl: invalid,
+        }),
+      /policyUrl must be an absolute HTTPS URL without credentials/,
+    );
+  }
+});

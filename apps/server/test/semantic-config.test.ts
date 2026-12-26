@@ -40,10 +40,16 @@ async function startHost(
     env: Record<string, string>;
     profile: typeof profile;
     semantic?: SemanticOptions;
+    policyUrl?: string;
+    sourceUrl?: string;
     vectorLimits: VectorLimits | undefined;
     listening: boolean;
+    locked: boolean;
     released: boolean;
     vectorsClosed: boolean;
+    exitCode: number;
+    logs: string[];
+    errors: string[];
     lookups: string[];
   } = {
     env: {
@@ -54,8 +60,12 @@ async function startHost(
     profile,
     vectorLimits: undefined,
     listening: false,
+    locked: false,
     released: false,
     vectorsClosed: false,
+    exitCode: 0,
+    logs: [],
+    errors: [],
     lookups: [],
   };
   const key = `__semanticHostConfig${sequence++}`;
@@ -79,6 +89,7 @@ async function startHost(
     write: false,
     define: {
       process: `globalThis.${key}.process`,
+      console: `globalThis.${key}.console`,
       "import.meta.url": JSON.stringify(
         new URL("../src/main.ts", import.meta.url).href,
       ),
@@ -88,8 +99,11 @@ async function startHost(
         name: "mock-host-boundaries",
         setup(builder) {
           builder.onResolve({ filter: /./ }, (args) => {
+            if (args.path === "./lifecycle.ts") return undefined;
             if (
+              args.path.endsWith("/host.ts") ||
               args.path.endsWith("/inference.ts") ||
+              args.path.endsWith("/event-loop.ts") ||
               args.path.endsWith("/semantic/profile.ts")
             )
               return {
@@ -104,7 +118,18 @@ async function startHost(
           builder.onLoad({ filter: /./, namespace: "mock" }, () => ({
             contents: `
 const state = globalThis[${JSON.stringify(key)}];
-state.process = { env: state.env, once() {} };
+state.process = {
+  env: state.env,
+  get exitCode() { return state.exitCode; },
+  set exitCode(v) { state.exitCode = v; },
+  once() {},
+  off() {},
+};
+state.console = {
+  log(line) { state.logs.push(String(line)); },
+  warn(line) { state.errors.push(String(line)); },
+  error(line) { state.errors.push(String(line)); },
+};
 export const BROWSER_HEADERS = {};
 export const initializeCore = async () => {};
 export const coreCheckpointVersion = () => "mock";
@@ -113,7 +138,10 @@ export const stat = async () => {};
 export const trustedProxyAddresses = () => [];
 export const nodeAssistance = () => ({});
 export const durableDirectory = async () => {};
-export const lockDataDirectory = async () => async () => { state.released = true; };
+export const lockDataDirectory = async () => {
+  state.locked = true;
+  return async () => { state.released = true; };
+};
 export const readLoadedView = async () => undefined;
 export const checkLoadedView = async () => {};
 export const stateTraversalLimit = () => undefined;
@@ -142,12 +170,30 @@ export class SqliteVectorStore extends Resource {
   close() { state.vectorsClosed = true; }
 }
 export class DictionaryService {
-  constructor(objects, coordinator, options) { state.semantic = options.semantic; }
+  constructor(objects, coordinator, options) {
+    state.semantic = options.semantic;
+    state.policyUrl = options.policyUrl;
+    state.sourceUrl = options.sourceUrl;
+  }
   async initialize() {}
 }
 export const createServer = () => ({
+  listening: false,
+  address: () => ({ address: "127.0.0.1", family: "IPv4", port: 8789 }),
   once() {},
-  listen() { state.listening = true; },
+  off() {},
+  closeIdleConnections() {},
+  closeAllConnections() {},
+  listen(_port, _host, cb) {
+    this.listening = true;
+    state.listening = true;
+    cb?.();
+  },
+  close(cb) {
+    this.listening = false;
+    state.listening = false;
+    cb?.();
+  },
 });`,
             loader: "js",
           }));
@@ -187,15 +233,21 @@ for (const stored of ["nebius", "siliconflow/fp8", "deepinfra/us"] as const) {
             ? null
             : requested;
       if (expected === null) {
-        assert.match(
-          String(result.error),
-          /JVC_SEMANTIC_ROUTE is incompatible with JVC_SEMANTIC_PROFILE/,
-        );
+        assert.equal(result.error, undefined);
+        assert.equal(result.exitCode, 1);
+        assert.equal(result.errors.length, 1);
+        assert.deepEqual(JSON.parse(result.errors[0]), {
+          event: "startup_failed",
+          message:
+            "JVC_SEMANTIC_ROUTE is incompatible with JVC_SEMANTIC_PROFILE.",
+        });
         assert.equal(result.listening, false);
         assert.equal(result.vectorsClosed, true);
+        assert.equal(result.locked, true);
         assert.equal(result.released, true);
       } else {
         assert.equal(result.error, undefined);
+        assert.equal(result.exitCode, 0);
         assert.equal(result.listening, true);
         assert.equal(result.semantic?.route, requested);
         assert.equal(result.semantic?.profile, profileId(result.profile));
@@ -220,7 +272,8 @@ for (const route of ["unknown", "", "Nebius", "nebius "]) {
       /JVC_SEMANTIC_ROUTE must be nebius, siliconflow\/fp8, or deepinfra\/us/,
     );
     assert.equal(result.listening, false);
-    assert.equal(result.released, true);
+    assert.equal(result.locked, false);
+    assert.equal(result.released, false);
     assert.deepEqual(result.lookups, []);
   });
 }
@@ -232,7 +285,8 @@ test("Node host requires a profile for an explicit route", async () => {
     /JVC_SEMANTIC_ROUTE requires JVC_SEMANTIC_PROFILE/,
   );
   assert.equal(result.listening, false);
-  assert.equal(result.released, true);
+  assert.equal(result.locked, false);
+  assert.equal(result.released, false);
 });
 
 test("Node host keeps semantic search disabled without a profile or route", async () => {
@@ -275,6 +329,55 @@ for (const name of [
         () => semanticVectorLimits({ [name]: value }),
         new RegExp(`${name} must be a positive safe integer`),
       );
+    });
+  }
+}
+
+test("Node host uses default source and policy URLs when omitted", async () => {
+  const result = await startHost("nebius", undefined, false);
+  assert.equal(result.error, undefined);
+  assert.equal(result.listening, true);
+  assert.equal(
+    result.policyUrl,
+    "https://example.invalid/jbovlacku-prototype-policy",
+  );
+  assert.equal(result.sourceUrl, "https://github.com/int19h/jbovlacku");
+});
+
+test("Node host passes configured JVC_SOURCE_URL and JVC_POLICY_URL to DictionaryService", async () => {
+  const result = await startHost("nebius", undefined, false, {
+    JVC_POLICY_URL: "https://policy.example.org/rules",
+    JVC_SOURCE_URL: "https://git.example.org/jbovlacku/tree/v0.1.0",
+  });
+  assert.equal(result.error, undefined);
+  assert.equal(result.listening, true);
+  assert.equal(result.policyUrl, "https://policy.example.org/rules");
+  assert.equal(
+    result.sourceUrl,
+    "https://git.example.org/jbovlacku/tree/v0.1.0",
+  );
+});
+
+for (const name of ["JVC_SOURCE_URL", "JVC_POLICY_URL"] as const) {
+  for (const invalid of [
+    "",
+    "http://git.example.org/jbovlacku",
+    "javascript:alert(1)",
+    "https:git.example.org/jbovlacku",
+    "/relative/path",
+    "https://token@git.example.org/jbovlacku",
+    " https://git.example.org/jbovlacku",
+  ]) {
+    test(`Node host rejects ${name}=${JSON.stringify(invalid)}`, async () => {
+      const result = await startHost("nebius", undefined, false, {
+        [name]: invalid,
+      });
+      assert.match(
+        String(result.error),
+        new RegExp(`${name} must be an absolute HTTPS URL without credentials`),
+      );
+      assert.equal(result.listening, false);
+      assert.equal(result.released, false);
     });
   }
 }

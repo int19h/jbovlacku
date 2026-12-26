@@ -134,77 +134,6 @@ fn prepare(bytes: &[u8]) -> Result<Value> {
 pub fn content_hash(bytes: &[u8]) -> String {
     jvc_core::hash_id("sha256:", b"", bytes)
 }
-fn try_canonical_selection(bytes: &[u8]) -> Option<Result<usize>> {
-    if bytes == b"[]" {
-        return Some(Ok(0));
-    }
-    if bytes.len() < 2 || bytes[0] != b'[' || bytes[bytes.len() - 1] != b']' {
-        return None;
-    }
-    let inner = &bytes[1..bytes.len() - 1];
-    if inner.len() % 72 != 71 {
-        return None;
-    }
-    let count = (inner.len() + 1) / 72;
-    let mut prev: Option<&str> = None;
-    for i in 0..count {
-        if i > 0 && inner[i * 72 - 1] != b',' {
-            return None;
-        }
-        let item = &inner[i * 72..i * 72 + 71];
-        if item[0] != b'"' || item[70] != b'"' {
-            return None;
-        }
-        let Ok(id) = std::str::from_utf8(&item[1..70]) else {
-            return None;
-        };
-        if !jvc_core::valid_id(id, "jve1:") || prev.is_some_and(|p| p >= id) {
-            return None;
-        }
-        prev = Some(id);
-    }
-    Some(Ok(count))
-}
-fn stream_canonical_selection(bytes: &[u8]) -> std::result::Result<String, ()> {
-    struct SelectionVisitor;
-    impl<'de> serde::de::Visitor<'de> for SelectionVisitor {
-        type Value = String;
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("an identifier array")
-        }
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(
-            self,
-            mut seq: A,
-        ) -> std::result::Result<String, A::Error> {
-            let mut canonical = String::new();
-            canonical.push('[');
-            let mut prev: Option<String> = None;
-            let mut count = 0usize;
-            while let Some(id) = seq.next_element::<String>()? {
-                count += 1;
-                if !jvc_core::valid_id(&id, "jve1:")
-                    || prev.as_deref().is_some_and(|p| p >= id.as_str())
-                {
-                    return Err(serde::de::Error::custom("invalid identifier"));
-                }
-                if count > 1 {
-                    canonical.push(',');
-                }
-                canonical.push('"');
-                canonical.push_str(&id);
-                canonical.push('"');
-                prev = Some(id);
-            }
-            canonical.push(']');
-            Ok(canonical)
-        }
-    }
-    use serde::Deserializer as _;
-    let mut d = serde_json::Deserializer::from_slice(bytes);
-    let canonical = d.deserialize_seq(SelectionVisitor).map_err(|_| ())?;
-    d.end().map_err(|_| ())?;
-    Ok(canonical)
-}
 fn validate_selection_ids(bytes: &[u8]) -> Result<Vec<String>> {
     if bytes.len() > 16 * 1024 * 1024 {
         return Err(Error::new(
@@ -235,50 +164,6 @@ fn format_canonical_ids(ids: &[String]) -> String {
     }
     canonical.push(']');
     canonical
-}
-#[wasm_bindgen]
-pub struct PreparedSelection {
-    hash: String,
-    canonical: Option<String>,
-}
-#[wasm_bindgen]
-impl PreparedSelection {
-    pub fn hash(&self) -> String {
-        self.hash.clone()
-    }
-    pub fn canonical(&self) -> Option<String> {
-        self.canonical.clone()
-    }
-}
-#[wasm_bindgen]
-pub fn prepare_selection_canonical(
-    bytes: &[u8],
-) -> std::result::Result<PreparedSelection, JsValue> {
-    if bytes.len() > 16 * 1024 * 1024 {
-        return Err(fail(Error::new(
-            "selection_size",
-            "import selection exceeds 16 MiB",
-        )));
-    }
-    if let Some(result) = try_canonical_selection(bytes) {
-        result.map_err(fail)?;
-        return Ok(PreparedSelection {
-            hash: content_hash(bytes),
-            canonical: None,
-        });
-    }
-    if let Ok(canonical) = stream_canonical_selection(bytes) {
-        return Ok(PreparedSelection {
-            hash: content_hash(canonical.as_bytes()),
-            canonical: Some(canonical),
-        });
-    }
-    let ids = validate_selection_ids(bytes).map_err(fail)?;
-    let canonical = format_canonical_ids(&ids);
-    Ok(PreparedSelection {
-        hash: content_hash(canonical.as_bytes()),
-        canonical: Some(canonical),
-    })
 }
 #[wasm_bindgen]
 pub fn prepare_selection(bytes: &[u8]) -> std::result::Result<String, JsValue> {
@@ -656,12 +541,33 @@ pub(crate) fn parse_conversion_groups_value(
     Ok(out)
 }
 
+/// The most bytes of failed graph descriptions that one word keeps.
+const MAX_FAILED_GRAPH_BYTES: usize = 4 << 20;
+
 /// Ranks one word with optional conversion groups.
 pub fn rank_word_state_with_groups(
     evaluation: &jvc_state::Evaluation,
     word: &str,
     reviewers_limit: Option<usize>,
     groups: &[jvc_state::ConversionGroup],
+) -> Result<Value> {
+    rank_word_with_limits(
+        evaluation,
+        word,
+        reviewers_limit,
+        groups,
+        &jvc_rank::Limits::default(),
+        MAX_FAILED_GRAPH_BYTES,
+    )
+}
+
+fn rank_word_with_limits(
+    evaluation: &jvc_state::Evaluation,
+    word: &str,
+    reviewers_limit: Option<usize>,
+    groups: &[jvc_state::ConversionGroup],
+    limits: &jvc_rank::Limits,
+    max_failed_graph_bytes: usize,
 ) -> Result<Value> {
     jvc_state::validate_conversion_groups(groups)?;
     if evaluation
@@ -684,8 +590,17 @@ pub fn rank_word_state_with_groups(
         jvc_rank::StartingKind,
     );
     let mut targets: BTreeMap<String, ExactTargetEntry> = BTreeMap::new();
-    let mut extra_targets_by_context: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for publication in evaluation.publications.values() {
+    let mut extra_targets_by_context: BTreeMap<jvc_state::Context, BTreeSet<String>> =
+        BTreeMap::new();
+    // Every publication of a context word, in any state, can add people to a context.
+    let mut members = Vec::new();
+    let context_words: BTreeSet<&str> = std::iter::once(word)
+        .chain(groups.iter().map(|group| group.context_word.as_str()))
+        .collect();
+    for publication in evaluation.every_publication() {
+        if context_words.contains(publication.word.as_str()) {
+            members.push(publication);
+        }
         if publication.word == word && publication.eligible != jvc_state::Eligibility::NotSelected {
             if publication.kind == "definition.publish" {
                 if evaluation
@@ -754,10 +669,7 @@ pub fn rank_word_state_with_groups(
                 continue;
             };
             extra_targets_by_context
-                .entry(def_context_key(
-                    &vc.context.word,
-                    vc.context.language.as_deref(),
-                ))
+                .entry(vc.context.clone())
                 .or_default()
                 .insert(vc.id.clone());
             targets.insert(
@@ -807,9 +719,10 @@ pub fn rank_word_state_with_groups(
             })
         })
         .transpose()?;
-    let limits = jvc_rank::Limits::default();
     let empty_extra = BTreeSet::new();
     let mut graphs: BTreeMap<String, jvc_rank::Ranking> = BTreeMap::new();
+    let mut failed_graphs: BTreeSet<String> = BTreeSet::new();
+    let mut failed_graph_bytes = 0usize;
     let mut unavailable = Vec::new();
     let mut definition_incomplete = false;
     type ScoredEntry = (
@@ -820,9 +733,10 @@ pub fn rank_word_state_with_groups(
         usize,
         jvc_rank::StartingKind,
     );
-    let mut scores = Vec::new();
+    let mut scores = BTreeMap::new();
     let mut scored: BTreeMap<String, ScoredEntry> = BTreeMap::new();
     let mut exact = true;
+    let mut targets_by_context: BTreeMap<&jvc_state::Context, Vec<_>> = BTreeMap::new();
     for (id, (context, eligible, status, definition, starting_kind)) in &targets {
         if status == "inactive" {
             continue;
@@ -834,54 +748,141 @@ pub fn rank_word_state_with_groups(
             }
             continue;
         }
-        let extra = if context.kind == "definition" {
+        targets_by_context.entry(context).or_default().push((
+            id,
+            status,
+            definition,
+            starting_kind,
+        ));
+    }
+    // All targets of one context have the same people and the same graph.
+    for (context, context_targets) in targets_by_context {
+        let contextual = jvc_state::evaluate_context_with_targets(
+            evaluation,
+            context,
+            members.iter().copied(),
             extra_targets_by_context
-                .get(&def_context_key(&context.word, context.language.as_deref()))
-                .unwrap_or(&empty_extra)
-        } else {
-            &empty_extra
-        };
-        let contextual = jvc_state::evaluate_context_with_targets(evaluation, context, extra);
-        if !contextual.available || params.is_none() {
-            unavailable.push(id.clone());
-            if *definition {
-                definition_incomplete = true;
+                .get(context)
+                .unwrap_or(&empty_extra),
+        );
+        let mut graph_key = String::new();
+        if contextual.available && params.is_some() {
+            // Reuse weights only when the profile and the complete resolved graph match.
+            let mut graph_description = json!({"calculation":contextual.calculation,"actors":contextual.actors,"roots":contextual.roots,"rows":contextual.rows});
+            if profile == Some(jvc_rank::Profile::ShunV1) {
+                graph_description["refusals"] = json!(contextual.refusals);
             }
+            graph_key = serde_json::to_string(&graph_description).unwrap();
+            if !graphs.contains_key(&graph_key) && !failed_graphs.contains(&graph_key) {
+                #[cfg(test)]
+                word_graph_tests::GRAPH_ATTEMPTS.with(|attempts| attempts.set(attempts.get() + 1));
+                let graph = jvc_rank::Graph::with_refusals(
+                    profile.unwrap(),
+                    contextual.actors.clone(),
+                    contextual.roots.clone(),
+                    contextual
+                        .rows
+                        .iter()
+                        .map(|row| {
+                            row.iter()
+                                .map(|e| jvc_rank::Edge {
+                                    to: e.to,
+                                    share: e.share.clone(),
+                                })
+                                .collect()
+                        })
+                        .collect(),
+                    contextual.refusals.clone(),
+                    limits,
+                );
+                match graph
+                    .and_then(|g| jvc_rank::rank(&g, params.as_ref().unwrap(), limits.clone()))
+                {
+                    Ok(ranking) => {
+                        exact &= ranking.exact;
+                        graphs.insert(graph_key.clone(), ranking);
+                    }
+                    // The same graph fails again, so the word remembers it.
+                    Err(_) if graph_key.len() <= max_failed_graph_bytes - failed_graph_bytes => {
+                        failed_graph_bytes += graph_key.len();
+                        failed_graphs.insert(graph_key.clone());
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+        let Some(ranking) = graphs.get(&graph_key) else {
+            unavailable.extend(context_targets.iter().map(|(id, ..)| (*id).clone()));
+            definition_incomplete |= context.kind == "definition";
             exact = false;
             continue;
-        }
-        // Reuse weights only when the profile and the complete resolved graph match.
-        let mut graph_description = json!({"calculation":contextual.calculation,"actors":contextual.actors,"roots":contextual.roots,"rows":contextual.rows});
-        if profile == Some(jvc_rank::Profile::ShunV1) {
-            graph_description["refusals"] = json!(contextual.refusals);
-        }
-        let graph_key = serde_json::to_string(&graph_description).unwrap();
-        if !graphs.contains_key(&graph_key) {
-            let graph = jvc_rank::Graph::with_refusals(
-                profile.unwrap(),
-                contextual.actors.clone(),
-                contextual.roots.clone(),
-                contextual
-                    .rows
-                    .iter()
-                    .map(|row| {
-                        row.iter()
-                            .map(|e| jvc_rank::Edge {
-                                to: e.to,
-                                share: e.share.clone(),
-                            })
-                            .collect()
-                    })
-                    .collect(),
-                contextual.refusals.clone(),
-                &limits,
-            );
-            let ranking =
-                graph.and_then(|g| jvc_rank::rank(&g, params.as_ref().unwrap(), limits.clone()));
-            match ranking {
-                Ok(ranking) => {
-                    exact &= ranking.exact;
-                    graphs.insert(graph_key.clone(), ranking);
+        };
+        for (id, status, definition, starting_kind) in context_targets {
+            let verdicts = contextual
+                .actors
+                .iter()
+                .map(|actor| {
+                    match contextual
+                        .judgments
+                        .get(id)
+                        .and_then(|judgments| judgments.get(actor))
+                    {
+                        Some(jvc_state::Judgment::Bless) => jvc_rank::Verdict::Bless,
+                        Some(jvc_state::Judgment::Curse) => jvc_rank::Verdict::Curse,
+                        _ => jvc_rank::Verdict::Absent,
+                    }
+                })
+                .collect::<Vec<_>>();
+            let candidate = jvc_rank::Candidate {
+                id: id.clone(),
+                verdicts,
+                eligibility: jvc_rank::Eligibility::Eligible,
+                deprecated: status == "deprecated",
+            };
+            match jvc_rank::score_with_limits(&candidate, &ranking.weights, limits) {
+                Ok(score) => {
+                    let deprecated_virtual = candidate.deprecated && id.starts_with("jvv1:");
+                    let reviewers = if deprecated_virtual {
+                        0
+                    } else {
+                        candidate
+                            .verdicts
+                            .iter()
+                            .filter(|v| **v != jvc_rank::Verdict::Absent)
+                            .count()
+                    };
+                    let mut entry = json!({"target":id,"support":interval_value(&score.support),"opposition":interval_value(&score.opposition),"net":interval_value(&score.net),"direct_reviewers":reviewers,"status":status});
+                    if let Some(limit) = reviewers_limit {
+                        let detail_verdicts: &[jvc_rank::Verdict] = if deprecated_virtual {
+                            &[]
+                        } else {
+                            &candidate.verdicts
+                        };
+                        let (details, complete) = reviewer_details(
+                            &contextual,
+                            ranking,
+                            detail_verdicts,
+                            limit,
+                            evaluation
+                                .overlay
+                                .as_ref()
+                                .is_some_and(|overlay| overlay["version"] == 2),
+                        );
+                        entry["reviewers"] = Value::Array(details);
+                        entry["reviewers_complete"] = Value::Bool(complete);
+                    }
+                    scores.insert(id.clone(), entry);
+                    scored.insert(
+                        id.clone(),
+                        (
+                            candidate,
+                            score,
+                            graph_key.clone(),
+                            *definition,
+                            reviewers,
+                            *starting_kind,
+                        ),
+                    );
                 }
                 Err(_) => {
                     unavailable.push(id.clone());
@@ -889,86 +890,11 @@ pub fn rank_word_state_with_groups(
                         definition_incomplete = true;
                     }
                     exact = false;
-                    continue;
                 }
-            }
-        }
-        let ranking = &graphs[&graph_key];
-        let verdicts = contextual
-            .actors
-            .iter()
-            .map(|actor| {
-                match contextual
-                    .judgments
-                    .get(id)
-                    .and_then(|judgments| judgments.get(actor))
-                {
-                    Some(jvc_state::Judgment::Bless) => jvc_rank::Verdict::Bless,
-                    Some(jvc_state::Judgment::Curse) => jvc_rank::Verdict::Curse,
-                    _ => jvc_rank::Verdict::Absent,
-                }
-            })
-            .collect::<Vec<_>>();
-        let candidate = jvc_rank::Candidate {
-            id: id.clone(),
-            verdicts,
-            eligibility: jvc_rank::Eligibility::Eligible,
-            deprecated: status == "deprecated",
-        };
-        match jvc_rank::score_with_limits(&candidate, &ranking.weights, &limits) {
-            Ok(score) => {
-                let deprecated_virtual = candidate.deprecated && id.starts_with("jvv1:");
-                let reviewers = if deprecated_virtual {
-                    0
-                } else {
-                    candidate
-                        .verdicts
-                        .iter()
-                        .filter(|v| **v != jvc_rank::Verdict::Absent)
-                        .count()
-                };
-                let mut entry = json!({"target":id,"support":interval_value(&score.support),"opposition":interval_value(&score.opposition),"net":interval_value(&score.net),"direct_reviewers":reviewers,"status":status});
-                if let Some(limit) = reviewers_limit {
-                    let detail_verdicts: &[jvc_rank::Verdict] = if deprecated_virtual {
-                        &[]
-                    } else {
-                        &candidate.verdicts
-                    };
-                    let (details, complete) = reviewer_details(
-                        &contextual,
-                        ranking,
-                        detail_verdicts,
-                        limit,
-                        evaluation
-                            .overlay
-                            .as_ref()
-                            .is_some_and(|overlay| overlay["version"] == 2),
-                    );
-                    entry["reviewers"] = Value::Array(details);
-                    entry["reviewers_complete"] = Value::Bool(complete);
-                }
-                scores.push(entry);
-                scored.insert(
-                    id.clone(),
-                    (
-                        candidate,
-                        score,
-                        graph_key,
-                        *definition,
-                        reviewers,
-                        *starting_kind,
-                    ),
-                );
-            }
-            Err(_) => {
-                unavailable.push(id.clone());
-                if *definition {
-                    definition_incomplete = true;
-                }
-                exact = false;
             }
         }
     }
+    unavailable.sort_unstable();
     let ids = scored
         .iter()
         .filter(|(_, value)| value.3)
@@ -1011,7 +937,7 @@ pub fn rank_word_state_with_groups(
                 }
             }
             let difference = if ga == gb {
-                jvc_rank::difference_with_limits(ca, cb, &graphs[ga].weights, &limits)
+                jvc_rank::difference_with_limits(ca, cb, &graphs[ga].weights, limits)
                     .map_err(|e| Error::new("resource_unavailable", e.to_string()))?
             } else {
                 jvc_rank::separate_difference(sa, sb)
@@ -1075,7 +1001,7 @@ pub fn rank_word_state_with_groups(
         json!({"algorithm":profile.unwrap().name(),"budget":params.as_ref().unwrap().work,"completed":graphs.values().map(|r|r.completed_work).sum::<u64>(),"exact":exact,"overlay":jvc_core::hash_id("sha256:",b"",&canonical_value(overlay)?),"incomplete_identities":evaluation.lifecycle.suspended.keys().collect::<Vec<_>>(),"suspensions":suspensions})
     };
     Ok(
-        json!({"calculation":calculation,"scores":scores,"layers":layers,"unavailable_scores":unavailable}),
+        json!({"calculation":calculation,"scores":scores.into_values().collect::<Vec<_>>(),"layers":layers,"unavailable_scores":unavailable}),
     )
 }
 #[wasm_bindgen]
@@ -1100,9 +1026,7 @@ pub struct EvaluationSessionBuilder {
     base: Option<jvc_state::EvaluatedState>,
     removed: Vec<String>,
     base_identity: Option<String>,
-    retained_bodies: Option<Vec<[u8; 32]>>,
     has_import_selections: bool,
-    inherited_import_selections: bool,
 }
 #[wasm_bindgen]
 pub fn evaluation_checkpoint_version() -> String {
@@ -1407,148 +1331,6 @@ fn decode_host_semantic_record(bytes: &[u8]) -> Result<HostSemanticRecord> {
     Ok(record)
 }
 
-#[wasm_bindgen]
-pub struct ProjectedRecord {
-    envelope: String,
-    body_status: String,
-    row: Vec<u8>,
-}
-
-#[wasm_bindgen]
-impl ProjectedRecord {
-    pub fn envelope(&self) -> String {
-        self.envelope.clone()
-    }
-    pub fn body_status(&self) -> String {
-        self.body_status.clone()
-    }
-    pub fn row(&self) -> Vec<u8> {
-        self.row.clone()
-    }
-}
-
-#[wasm_bindgen]
-#[derive(Default)]
-pub struct RecordProjector {
-    verifier: jvc_core::EnvelopeVerifier,
-}
-
-#[wasm_bindgen]
-impl RecordProjector {
-    #[wasm_bindgen(constructor)]
-    pub fn new() -> Self {
-        Self::default()
-    }
-    pub fn project(
-        &mut self,
-        envelope: &[u8],
-        body: Option<Vec<u8>>,
-    ) -> std::result::Result<ProjectedRecord, JsValue> {
-        project_with_verifier(&mut self.verifier, envelope, body)
-    }
-}
-
-fn project_with_verifier(
-    verifier: &mut jvc_core::EnvelopeVerifier,
-    envelope: &[u8],
-    body: Option<Vec<u8>>,
-) -> std::result::Result<ProjectedRecord, JsValue> {
-    let event = verifier.verify(envelope).map_err(fail)?;
-    let availability = jvc_core::inspect_body(&event, body.as_deref());
-    let body_status = match &availability {
-        jvc_core::BodyAvailability::Absent => "none",
-        jvc_core::BodyAvailability::Missing => "missing",
-        jvc_core::BodyAvailability::Valid { .. } => "present",
-        jvc_core::BodyAvailability::Invalid { .. } => "invalid",
-    }
-    .into();
-    let row = jvc_state::ProjectionRow::from_availability(&event, availability)
-        .encode()
-        .map_err(fail)?;
-    Ok(ProjectedRecord {
-        envelope: String::from_utf8(event.canonical_envelope().map_err(fail)?).unwrap(),
-        body_status,
-        row,
-    })
-}
-
-#[wasm_bindgen]
-pub fn project_record(
-    envelope: &[u8],
-    body: Option<Vec<u8>>,
-) -> std::result::Result<ProjectedRecord, JsValue> {
-    project_with_verifier(&mut jvc_core::EnvelopeVerifier::default(), envelope, body)
-}
-
-#[wasm_bindgen]
-pub fn max_incremental_records() -> usize {
-    jvc_state::MAX_INCREMENTAL_RECORDS
-}
-
-/// Streaming SHA-256 digest prefixed with "sha256:".
-#[wasm_bindgen]
-pub struct ContentDigest {
-    hash: sha2::Sha256,
-}
-
-#[wasm_bindgen]
-impl ContentDigest {
-    #[wasm_bindgen(constructor)]
-    pub fn new() -> Self {
-        use sha2::Digest;
-        Self {
-            hash: sha2::Sha256::new(),
-        }
-    }
-    pub fn update(&mut self, bytes: &[u8]) {
-        use sha2::Digest;
-        self.hash.update(bytes);
-    }
-    pub fn finish(self) -> String {
-        use sha2::Digest;
-        format!("sha256:{}", hex::encode(self.hash.finalize()))
-    }
-}
-
-impl Default for ContentDigest {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// XOR of SHA-256(record ID, little-endian u64 row length, row bytes) per row.
-#[wasm_bindgen]
-pub struct ProjectionDigest {
-    digest: [u8; 32],
-}
-
-#[wasm_bindgen]
-impl ProjectionDigest {
-    #[wasm_bindgen(constructor)]
-    pub fn new() -> Self {
-        Self { digest: [0; 32] }
-    }
-    pub fn update(&mut self, id: &str, row: &[u8]) {
-        use sha2::Digest;
-        let mut hash = sha2::Sha256::new();
-        hash.update(id.as_bytes());
-        hash.update((row.len() as u64).to_le_bytes());
-        hash.update(row);
-        for (target, contribution) in self.digest.iter_mut().zip(hash.finalize()) {
-            *target ^= contribution;
-        }
-    }
-    pub fn finish(self) -> String {
-        format!("sha256:{}", hex::encode(self.digest))
-    }
-}
-
-impl Default for ProjectionDigest {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 fn add_original_record(
     builder: &mut EvaluationSessionBuilder,
     envelope: &[u8],
@@ -1602,43 +1384,8 @@ impl EvaluationSessionBuilder {
             base: None,
             removed: Vec::new(),
             base_identity: None,
-            retained_bodies: None,
             has_import_selections,
-            inherited_import_selections: false,
         })
-    }
-    pub fn clear_import_selections(&mut self) {
-        self.prepared.clear_import_selections();
-        self.has_import_selections = true;
-        self.inherited_import_selections = false;
-    }
-    pub fn set_import_selection(
-        &mut self,
-        hash: &str,
-        canonical: &str,
-    ) -> std::result::Result<(), JsValue> {
-        let bytes = canonical.as_bytes();
-        let ids = if let Some(Ok(count)) = try_canonical_selection(bytes) {
-            let mut ids = Vec::with_capacity(count);
-            if count > 0 {
-                let inner = &bytes[1..bytes.len() - 1];
-                for i in 0..count {
-                    let item = &inner[i * 72..i * 72 + 71];
-                    ids.push(std::str::from_utf8(&item[1..70]).unwrap().to_owned());
-                }
-            }
-            ids
-        } else {
-            serde_json::from_value(parse_json(bytes).map_err(fail)?)
-                .map_err(|e| fail(Error::new("evaluation", e.to_string())))?
-        };
-        if self.inherited_import_selections {
-            self.prepared.clear_import_selections();
-            self.inherited_import_selections = false;
-        }
-        self.has_import_selections = true;
-        self.prepared.insert_import_selection(hash.to_owned(), ids);
-        Ok(())
     }
     pub fn add_record(
         &mut self,
@@ -1660,65 +1407,6 @@ impl EvaluationSessionBuilder {
             expected_id.as_deref(),
         )
     }
-    pub fn set_retained_bodies(&mut self, hashes: &[u8]) -> std::result::Result<(), JsValue> {
-        if hashes.len() % 32 != 0
-            || hashes
-                .chunks_exact(32)
-                .zip(hashes.chunks_exact(32).skip(1))
-                .any(|(left, right)| left >= right)
-        {
-            return Err(JsValue::from_str(
-                "Retained body hashes are not packed, sorted, and unique.",
-            ));
-        }
-        self.retained_bodies = Some(
-            hashes
-                .chunks_exact(32)
-                .map(|chunk| chunk.try_into().unwrap())
-                .collect(),
-        );
-        Ok(())
-    }
-    pub fn add_projection_row(
-        &mut self,
-        bytes: &[u8],
-        expected_id: Option<String>,
-        body_retained: Option<bool>,
-    ) -> std::result::Result<(), JsValue> {
-        let mut row = jvc_state::ProjectionRow::decode(bytes).map_err(fail)?;
-        let retained = body_retained.unwrap_or_else(|| {
-            self.retained_bodies.as_ref().is_none_or(|hashes| {
-                row.body_hash().is_none_or(|hash| {
-                    let Ok(hash) = hex::decode(&hash["sha256:".len()..]) else {
-                        return false;
-                    };
-                    let Ok(hash) = <[u8; 32]>::try_from(hash) else {
-                        return false;
-                    };
-                    hashes.binary_search(&hash).is_ok()
-                })
-            })
-        });
-        if (body_retained.is_some() || self.retained_bodies.is_some())
-            && retained
-            && row.body_is_missing()
-        {
-            return Err(JsValue::from_str(
-                "A projection body is retained by the snapshot but missing.",
-            ));
-        }
-        row.apply_body_retention(retained);
-        if expected_id
-            .as_deref()
-            .is_some_and(|expected| expected != row.id())
-        {
-            return Err(JsValue::from_str(
-                "Projection row event ID does not match its key.",
-            ));
-        }
-        self.prepared.add_projection_row(row);
-        Ok(())
-    }
     /// The host must obtain this record from its private admission store.
     pub fn add_host_verified_record(
         &mut self,
@@ -1735,12 +1423,9 @@ impl EvaluationSessionBuilder {
             base,
             removed,
             base_identity,
-            retained_bodies,
             has_import_selections: _,
-            inherited_import_selections: _,
         } = self;
         drop(verifier);
-        drop(retained_bodies);
         EvaluationSession {
             identity: session_identity(),
             preparation: Default::default(),
@@ -1776,7 +1461,6 @@ impl EvaluationSession {
         let mut builder = EvaluationSessionBuilder::new(options)?;
         if !builder.has_import_selections {
             builder.prepared.inherit_import_selections(&self.state);
-            builder.inherited_import_selections = true;
         }
         builder.base = Some(self.state.clone());
         builder.base_identity = Some(self.identity.clone());
@@ -2052,6 +1736,9 @@ fn assignment_status(current: Option<&str>, eligibility: &jvc_state::Eligibility
         "inactive"
     }
 }
+#[cfg(test)]
+mod word_graph_tests;
+
 #[cfg(test)]
 mod admission_tests {
     use super::*;

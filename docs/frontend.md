@@ -98,7 +98,6 @@ A multi-page scan of another peer keeps the snapshot that its first page found.
 
 Local ranking for the personal view exists to keep private trust choices on the device. It is not a check of the home server.
 The home server supplies the public ranking inputs. The browser checks their shape and binding.
-The optional site-view comparison, “Recompute from records,” helps a reader inspect scores. A malicious home server can defeat it.
 
 A server has no home server, and it trusts no other server's evaluated state.
 It admits records from a peer through record admission and recomputes every digest.
@@ -183,7 +182,7 @@ The delivery marker counts distinct waiting and stopped records listed on Not de
 Waiting records include offline failure, refusal, and unknown delivery. Stopped records stay in the list and count.
 Ordinary transient sends and accepted index lag remain excluded.
 One record with unfinished delivery at several peers counts once. Its per-peer outcomes remain separately visible.
-The footer links to the active trust view, Settings, About, and Source. Settings opens `/preferences`.
+The footer links to the active trust view, Settings, About, and Source. Settings opens `/preferences`, and Source opens `/about#source`.
 The search page starts with results for the current query, without an introduction.
 There is no general activity feed, chat, discussion control, or icon-only navigation.
 Short explanations appear where the user takes the relevant action. Critical state, conflicts, and errors remain visible.
@@ -583,7 +582,7 @@ Reading language lists show names instead of raw tags, including Lojban, Klingon
 Language tabs show counts. Each block includes a permanent revision link, reviewer disclosure, place strip, and “Revise” action.
 A proposed revision includes a notice and “Compare.” A place strip without descriptions offers “Add descriptions.”
 After the definitions, offer “Add a definition,” “Add a translation,” and related word links.
-A closed Source and scores disclosure follows the word content. It contains snapshot and view IDs. In the site view it also contains the optional “Check the scores locally”, whose “Recompute from records” action compares a local site-view calculation with the server scores. The personal view has no such comparison, because its scores already come from the local ranking.
+A closed Source and scores disclosure follows the word content. It contains snapshot and view IDs.
 Personal score-availability warnings remain visible without opaque identifiers. Detailed identifiers remain in the disclosure.
 Source disclosures retain original text, Lensisku attribution, numeric account evidence when known, and the importer signer.
 No “official” badge appears. Organizations use ordinary identities and endorsements.
@@ -653,7 +652,8 @@ The page makes sure that a pinned base matches the spelling and language. It nev
 Without a base pin, it shows every eligible computable alternative for that base word in the selected language.
 A `form=tervecnu` parameter keeps the requested spelling after the same morphological analysis establishes it.
 That alias page reads `GET /words/WORD_ID` for the alias word ID and includes stored `tervecnu` definitions and its matching virtuals.
-For an alias without a stored headword, the client supplies `spelling=tervecnu` so that the server can recover the spelling from the request.
+The client supplies `spelling` on every word page read. Without `spelling`, the response contains no virtuals.
+If the snapshot has no stored definition of the word, the `word` of the response is the requested spelling.
 The server requires its NFC word object to hash to `WORD_ID`. A mismatch returns HTTP 400.
 
 The word response owns the combined `layers`, `scores`, `virtuals`, and `virtual_statuses`. Clients never concatenate independently ranked layer lists.
@@ -680,6 +680,7 @@ A compound base requires the remaining component sequence as a whole.
 Recognition tests two candidates in order: the normalized tail after the first rafsi and its join, and the remaining parts rebuilt by profile bonding.
 A candidate counts only when the profile parses it back as a non-`zei` lujvo with the exact remaining part texts.
 Current automatic recognition excludes conversion chains and arbitrary phrases.
+A single cmavo with a predicate frame is a base like a brivla.
 A phrase whose base is a `zei` compound counts as one base word.
 Recognition excludes a `zei` compound that contains the conversion.
 The snapshot supplies the rafsi evidence. Missing evidence and parser limits produce an unavailable analysis, not a guessed base.
@@ -1408,8 +1409,10 @@ The author can correct a typed reference or convert it to literal text after a p
 New native definitions use fixed `license.expression: "CC0-1.0"` and the official CC0 URL.
 Their interpreted `license.attribution` is an empty string, so new bodies omit that field. The signed header issuer identifies the contributor.
 These license fields remain read-only. Imported author attribution stays in its separate source evidence and parent references.
-The notice reads: “New definitions use CC0 1.0. By publishing, you release your contribution under CC0 1.0.”
-Link “CC0 1.0” to https://creativecommons.org/publicdomain/zero/1.0/. The Publish action expresses agreement, without a separate checkbox.
+New submissions of own text (definitions, revisions, rafsi rationales, profiles, and report explanations) use CC0 1.0.
+Judgments, trust choices, and account links carry no text of their own and show no CC0 notice.
+Before signing any form that publishes own text, the shared notice reads: “By publishing, you release your own text under CC0 1.0.”
+Link “CC0 1.0” to https://creativecommons.org/publicdomain/zero/1.0/. Publishing expresses agreement, without a separate checkbox.
 Imported text retains its source rights statement and provenance. This notice does not claim that legacy authors selected CC0.
 
 The preview uses the word page layout and names the selected signing identity and delivery recipients.
@@ -1494,7 +1497,7 @@ It never claims that every server considers the word deprecated.
 
 Rafsi claims appear in a separate section on the word page.
 “Assign a rafsi” asks for the spelling, rationale, and optional source references.
-It shows current claims for that spelling across words before signing.
+It shows current claims for that spelling across words and the shared CC0 1.0 notice before signing.
 A conflict is permitted and prominently labeled.
 Publishing a rafsi claim also signs a separate author blessing of the pair. Both records persist before dispatch.
 An inactive pair shows whether its claims or its word definitions caused inactivity, with links to the relevant status events.
@@ -1568,7 +1571,7 @@ Pending and failure notices carry the status role. Refresh after a read failure 
 After Refresh, focus the connected heading on success or the error notice on failure.
 
 “Edit public profile” opens name, biography, and HTTPS link fields for the current identity.
-Its preview states that this is a public signed claim with retained history.
+Its preview states that this is a public signed claim with retained history and shows the shared CC0 1.0 notice before signing.
 The full fingerprint appears on the local and public identity pages.
 Elsewhere, each identity name links to its public page, and the link title contains its fingerprint.
 Authority previews provide that fingerprint link so that a display name alone never establishes authority.
@@ -1598,7 +1601,7 @@ A newly signed public trust choice changes a personal ranking only in a snapshot
 The public preview explains the effect of a shun under the calculation profile of the signed view in use. It does not claim that a public shun removes every influence of that person in every reader's view.
 The UI never labels an ordinary shun as an allegation of malice.
 
-“Report identity abuse” is a separate action. It requires a category, explanation, and explicit public preview.
+“Report identity abuse” is a separate action. It requires a category, explanation, and explicit public preview with the shared CC0 1.0 notice before signing.
 Linguistic disagreement routes to “Oppose” instead. Evidence links never trigger automatic external downloads.
 Reports do not automatically ban identities in the first release. A view publisher can adopt a documented exclusion through a new view.
 
@@ -1895,7 +1898,7 @@ Public reads need no account. Public event admission follows published quotas an
 
 | Method and path                                                   | Contract                                                                                                                                                                                                             |
 | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /capabilities`                                               | Format version, size limits, accepted body types, optional service capabilities, CORS policy, peer identity, and admission-policy link.                                                                              |
+| `GET /capabilities`                                               | Format version, size limits, accepted body types, optional service capabilities, CORS policy, peer identity, policy link, and source-code link.                                                                        |
 | `GET /manifest`                                                   | Current snapshot, declared view, inventory manifest, cursors, and package availability. Raw discovery remains available when evaluation fails.                                                                       |
 | `GET /inventory?kind=K&snapshot=S&after=ID&limit=N`               | Sorted event, body, or import-selection IDs from one immutable snapshot, with next cursor.                                                                                                                           |
 | `GET /events/ID?snapshot=S`                                       | Exact envelope representation from the named snapshot, or explicit missing/withheld result.                                                                                                                          |
@@ -1911,9 +1914,9 @@ Public reads need no account. Public event admission follows published quotas an
 | `GET /packages/LANGUAGE?snapshot=S&version=N`                     | Version 3 search package manifest and content hashes, including stored and virtual candidate rows.                                                                                                                   |
 | `POST /search`                                                    | Remote draft search. The JSON body carries the GET search fields and returns the same `SearchResponse`.                                                                                                              |
 | `GET /search?q=Q&language=L&view=V&snapshot=S&retired=1`          | Active publications and active virtual rows are ordinary hits. Retired virtuals follow `retired=1`. Each virtual preview carries the status derived from its base. Signed previews retain publication status. Other `retired` values return HTTP 400. |
-| `GET /words/WORD_ID?view=V&snapshot=S&reviewers=1&inputs=1&spelling=FORM` | Stored and virtual candidate IDs with combined layers, rafsi claims, and attributed scores. Optional `spelling` resolves an unstored alias and must match `WORD_ID`. `reviewers=1` adds bounded details. Other `reviewers` values return HTTP 400. `inputs=1` adds `ranking_inputs`, the public inputs of a local ranking. Other `inputs` values return HTTP 400. |
+| `GET /words/WORD_ID?view=V&snapshot=S&reviewers=1&inputs=1&spelling=FORM` | Stored and virtual candidate IDs with combined layers, rafsi claims, and attributed scores. Optional `spelling` resolves virtual candidates for the word and must match `WORD_ID`. Without `spelling`, the response has no virtuals. `reviewers=1` adds bounded details. Other `reviewers` values return HTTP 400. `inputs=1` adds `ranking_inputs`, the public inputs of a local ranking. Other `inputs` values return HTTP 400. |
 | `GET /ranking-base?snapshot=S&view=V` | The word-independent public inputs of a local ranking for one snapshot and view, with their ID. |
-| `GET /virtual-definitions/ID?base=E&conversion=C&rule=R&view=V&snapshot=S` | Resolve and compute an exact virtual target, its base status, and independent score. No stored event or body is returned for the virtual. |
+| `GET /virtual-definitions/ID?base=E&conversion=C&rule=R&view=V&snapshot=S` | Resolve an exact virtual target, its base status, and independent score. No converted content, stored event, or body is returned for the virtual. |
 | `GET /identities/KEY?view=V&snapshot=S`                           | Effective profile claims, continuity state, and activity counts for one signing key.                                                                                                                                 |
 | `GET /identities/KEY/activity?view=V&snapshot=S&after=ID&limit=N` | Events signed by that key in event-ID order, with their interpretation and local receipt position.                                                                                                                   |
 | `GET /records?snapshot=S&after=ID&limit=N`                        | Snapshot records: envelope, body, and body status, bounded by count and bytes.                                                                                                                                      |
@@ -1975,6 +1978,7 @@ An existing event, including an equivalent valid signature variant, returns HTTP
 HTTP 400 reports malformed transport. HTTP 422 reports a rejected envelope or body with a field-specific code.
 HTTP 413 reports size limits. HTTP 429 reports a quota and retry interval.
 HTTP 403 reports local admission refusal. HTTP 503 reports temporary service failure or unavailable computation.
+While the server is still loading its dictionary at startup, every `/api/` route except `GET /api/health/live` returns HTTP 503 with code `starting` and `Retry-After: 5`.
 After an HTTP 503 read failure, a word or search page keeps the reason visible and offers “Retry reading”.
 The retry preserves the route, language, and selected view. It replaces the current history entry and performs no signed write.
 If a retry fails, the page shows its retry number and keeps the current error reason visible.
@@ -1989,9 +1993,7 @@ A deprecated target does not make a judgment upload fail. The receipt describes 
 Dependencies can arrive later. The server revisits pending events without changing their IDs.
 
 Materialized word and search responses name their snapshot and view. Immutable-object reads carry no ranking context. Scores also name the local-overlay digest, calculation profile, work count, and exact or bounded status.
-An API score is the home server's calculation. The UI calls the optional comparison action “Recompute from records,” not “Prove correctness.”
-Local recomputation needs all relevant trust and lifecycle events for the chosen inventory, not just a definition and its blessings.
-The app identifies incomplete input instead of treating unrequested events as absent.
+An API score is the home server's calculation.
 
 Known history gaps suspend affected identities under the format rules. Exact arithmetic over that reduced graph does not mean complete historical knowledge.
 
@@ -2087,6 +2089,7 @@ Each rule has all its standing values. Rules are sorted by actor, subject, scope
 `imported` states whether the publication has origin `import`. `conversions` lists the permitted conversions of a valid definition body, and `frame_reviewed` states whether its frame is reviewed.
 `missing_body` is true and present only when a retained publication lacks its body.
 `groups` lists the conversion groups of the request, each with the publications of its base word in ID order.
+Every word in `ranking_inputs` is a word ID, never a word object. This includes `base_word` and `context_word` of a group.
 When `context_word` differs from the ranked word, `context_publications` lists the publications of `context_word` in ID order.
 Version 2 omits `groups`, `context_publications`, `conversions`, `imported`, `frame_reviewed`, and `missing_body` when they are empty or false. A reader restores `[]` or `false` for each omitted field.
 `judgments` has an entry for each judged publication or rafsi assignment in `publications` or `context_publications`, and for each judged virtual target of `groups`.
@@ -2144,6 +2147,7 @@ Transport requests have a 1 MiB uncompressed limit, except import-selection uplo
 Capabilities = {
   versions: [1], max_envelope_bytes: integer, max_body_bytes: integer,
   max_request_bytes: integer, server_id: string, policy_url: HTTPS-string,
+  source_url: HTTPS-string,
   cors_origins: [origin-string], body_kinds: [action-kind-string],
   features: {semantic_search: boolean, assistance: boolean, account_observation: boolean,
              lensisku_bridge: boolean, derived_exchange: boolean},
@@ -2174,7 +2178,7 @@ Receipt = {
 Calculation = {
   incomplete_identities: [identity-string],
   suspensions: [{identity: identity-string, cause: event-ID, reason: code-string}],
-  algorithm: "simple-routes-bounds-v1", budget: integer, completed: integer,
+  algorithm: "simple-routes-bounds-v1" | "simple-routes-shun-v1", budget: integer, completed: integer,
   exact: boolean, overlay: ID, inventory: ID, logical_inventory: ID
 }
 Score = {
@@ -2224,9 +2228,9 @@ PublicationStatus = {
   controller: identity-string | null, claim: event-ID | null
 }
 WordResponse = {
-  status_version: 2, snapshot: ID, view: event-ID, calculation: Calculation | null,
-  word: WordObject | null, definitions: [candidate-ID], rafsi: [event-ID],
-  virtuals: [VirtualReference], virtual_statuses: [VirtualStatus],
+  status_version: 3, snapshot: ID, view: event-ID, calculation: Calculation | null,
+  word: WordObject | null, definitions: [event-ID], rafsi: [event-ID],
+  virtuals?: [VirtualReference], virtual_statuses?: [VirtualStatus],
   assignments: [{id: rafsi-pair-ID, claims: [event-ID], status: pair-status}],
   scores: [Score], statuses: [PublicationStatus], layers: [[candidate-ID]],
   unavailable_scores: [candidate-ID | rafsi-pair-ID],
@@ -2251,12 +2255,12 @@ SearchPreview = {
 }
 VirtualDescriptor = {base: event-ID, conversion: "se" | "te" | "ve" | "xe", rule: "place-conversion-v1"}
 VirtualReference = {id: virtual-ID, descriptor: VirtualDescriptor, base_body: body-ID,
-                    word: WordObject, base_word: WordObject}
+                    word: WordObject | null, base_word: WordObject | null}
 VirtualStatus = {id: virtual-ID, base: event-ID, eligibility: "eligible" | "inactive" | "unavailable",
                  base_status: PublicationStatus | null, reasons: [code-string]}
 VirtualResponse = {snapshot: ID, view: event-ID, id: virtual-ID, descriptor: VirtualDescriptor,
-                   base_body: body-ID | null, word: WordObject | null,
-                   content: VirtualProjection | null, status: VirtualStatus,
+                   base_body: body-ID, word: WordObject | null,
+                   status_version: 3, status: VirtualStatus,
                    score: Score | null, calculation: Calculation | null}
 Error = {code: string, message: string, event: event-ID | null, field: string | null}
 ```
@@ -2299,7 +2303,7 @@ A client authenticates each envelope and body through the shared core as it stor
 
 A candidate ID is a signed definition event ID or a `jvv1:` virtual ID. Word layers contain those candidate IDs only.
 Every returned virtual target has one `VirtualReference` in the same response. References sort by virtual ID without duplicates.
-`VirtualProjection` is the exact seven-field content object in the format's [conversion rule](format.md#conversion-rule).
+In `VirtualReference`, `word` and `base_word` are both null only if the snapshot has no body for the base. In a search response they are never null, because a search hit comes from a body.
 Virtual statuses refer to their real base status. They never fabricate a publication-status event for the virtual.
 `statuses` contains signed publications only. `virtual_statuses` contains one entry for each returned virtual target.
 The search response's `virtuals` array describes every virtual ID in its hits. A display alias does not replace its canonical score word.
@@ -2309,11 +2313,14 @@ The table's unavailable score status returns no numerical `Score`. Direct lookup
 For import-derived virtuals, ordinary word responses include selected bases only, even without an exact base-event pin.
 Virtuals of unselected imports appear in none of `definitions`, `virtuals`, `virtual_statuses`, `layers`, `scores`, or `unavailable_scores`.
 An explicit descriptor lookup still reports an unselected base as unavailable under the base-state table.
-Virtual references and candidate fields are required in this prelaunch API revision. Existing prototype data must be rebuilt where those fields are absent.
+A word response has `virtuals` and `virtual_statuses` exactly when the request has `spelling`. They are empty for a word without conversions.
+In a search response, virtual references and candidate fields are required in this prelaunch API revision. Existing prototype data must be rebuilt where those fields are absent.
 
 A virtual lookup requires its complete descriptor in the query. The server makes sure that it hashes to the requested ID.
 A malformed or mismatched descriptor returns HTTP 400. A deterministically invalid base or permutation returns HTTP 422 with `invalid_virtual`.
-Unavailable base content returns null content and score, with its unavailable status and reason. A resource failure follows the ordinary HTTP 503 rule.
+An unavailable virtual returns a null score and calculation, with its unavailable status and at least one reason. A conflicted base gives the reason `conflicted`, and an unselected import gives `not_selected`. Its word is null only if the snapshot has no body for the base.
+A null score has two meanings in a virtual lookup. With eligibility `unavailable`, the virtual has no score in this snapshot and view. With another eligibility, the server has no evaluation session for the snapshot and view, or the calculation did not complete within its limits. If an `eligible` or `inactive` virtual has a null score, show “No score available” instead of zero and do not retry automatically, because the response cannot distinguish a temporary failure from a calculation that will always exceed its limits for these inputs. The calculation is null too if no part of the ranking completed.
+A view that the server cannot evaluate returns HTTP 503 with code `resource_unavailable`, as for a word read.
 The client authenticates the base through the event and body endpoints before calling the local core or signing a judgment.
 `/events` and `/bodies` remain immutable-object routes. They never return a fabricated virtual envelope or body.
 
@@ -2937,8 +2944,12 @@ The server publishes this retention limit in its assistance disclosure. It never
 
 After result disposal, GET returns HTTP 410 with `result_discarded`. The browser explains the disposal and offers another request.
 An oversized spending request returns `billing_request_too_large` without a retry time.
-A temporary spending limit uses `billing_limit` and an actual expiry time when the remaining charges are known.
-Pending provider costs use `billing_pending` without a promised retry time. The browser preserves these distinctions and the server wording.
+Temporary spending limits return HTTP 429 with `Retry-After` in whole seconds.
+Settled hourly and daily server limits use `billing_limit`, the used amount of one network uses `billing_network_limit`, the 30-day server limit uses `billing_monthly_limit`, active reservations use `billing_pending`, and two running requests from one network use `billing_network_busy`.
+If another AI task from this network is running, a second task that passes the other checks must also leave room in the hour for ordinary help with places. If only this check fails, the server returns 429 `billing_network_busy`. A meaning search counts toward the two running requests but does not trigger this extra check.
+The browser chooses its text by the code, never by the server wording. It formats `Retry-After` as a local time or date and keeps the manual editor usable. The time is a suggestion, and another limit can still refuse the next attempt.
+For `billing_pending` the editor says that AI help is busy and to try again by that time or sooner.
+Meaning search keeps its retry button at each refusal. For `embedding_busy`, `billing_network_busy`, and `billing_pending` it says that the search is busy and to try again by that time or sooner.
 
 Successful DELETE returns HTTP 200 with the current job response. A queued job becomes canceled. A running job becomes cancel_requested until execution stops.
 Completed, failed, and canceled jobs retain their state. Cancellation cannot retract an already transmitted provider request or its charges.

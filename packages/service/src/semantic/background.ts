@@ -384,9 +384,8 @@ export class BackgroundSemanticIndexer {
       (await store.retryAfter(job.profile, route)) ?? 0,
       Number.isFinite(hint) && hint > 0
         ? now +
-            (reason.startsWith("billing_")
-              ? hint
-              : Math.min(hint, MAX_PROFILE_COOLDOWN_MS))
+            // The operator can raise a spending limit at any time, and a refused attempt is free.
+            Math.min(hint, MAX_PROFILE_COOLDOWN_MS)
         : 0,
     );
     const priorAttempts =

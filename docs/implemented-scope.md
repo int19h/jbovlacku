@@ -36,9 +36,14 @@ Explicit alias replacement preserves the note, abstractor, and relation arity. A
 
 The shared core computes virtual place-conversion identifiers and converted definition content.
 The evaluator admits and counts judgments on virtual definitions, and word ranking accepts conversion groups.
-No service endpoint exposes virtual definitions yet, and no client can sign a judgment on one yet.
+`GET /words/ID?spelling=FORM` serves converted virtual candidates with combined ranking, and `GET /virtual-definitions/ID` resolves exact virtual descriptors.
+Word requests without `spelling` omit virtuals, and no browser page displays virtual definitions or signs a judgment on one yet.
 
 ## Server and storage
+
+The Node server listens before it loads the dictionary. Until it is ready, the API answers HTTP 503 with code `starting`, and readers get the browser application.
+A lock of the operating system lets one process at a time use a data directory. It ends with its process, so a crash never blocks the next start.
+The [operator guide](operator.md) describes health checks, restarts, and the files of the data directory.
 
 The Node.js server uses local object files and SQLite for admission, receipts, snapshots, search packages, and dictionary API reads.
 Derived search package parts live in `package-parts/`, package manifests are served from memory, and parts outside cached package sets are deleted 60 minutes after their last reference.
@@ -144,6 +149,8 @@ The panel reports a server search while requests run, keeps results across edits
 Overlong queries and search-phase budget limits stay local.
 
 The server prepares lexical indexes during package materialization, before completed snapshots become readable.
+For the selected view it also indexes the publications by word, so a word read does not walk the publications of other words in the service.
+The core ranks a word with one walk over all publications, and it calculates each different trust graph of the word once. It repeats a failed graph only when the descriptions of the failed graphs of that word pass 4 MiB.
 Within one page session, `LocalStore.get` checks durable revision markers and retains at most two language snapshots in memory.
 App writes and deletions write a new revision marker, so this tab's writes, another tab's app writes, and eviction by a third language cause the next read to read fresh from storage even when the snapshot ID is unchanged.
 Page reload clears the session cache, so the next package read after reload reads fresh from storage, and every row passes the checks before a page uses the package. This catches raw storage edits that kept the revision marker and fail the checks that apply to that page.
@@ -373,6 +380,7 @@ A draft saved by the earlier prototype opens a choice to export it, convert it i
 
 The lujvo builder says whether a candidate spelling is taken in the local package and on the server.
 The rafsi page lists known assignments across words from version 2 packages, and the claim page signs a claim with its pair blessing.
+New submissions of own text in the wizard, rafsi claim preview, profile preview, and abuse-report preview show the shared linked CC0 1.0 notice before signing without a checkbox. Judgments, trust choices, and account links show no CC0 notice.
 The lujvo builder offers short rafsi, gismu stems, whole gismu, whole-word parts under the extended profile, locks, CLL scores, recovered parts, and every competing rafsi claim from the local package.
 Pressing Enter in “Add a part” activates an exact match or a single visible row or as-entered form, ignores repeated events from a held key, and announces when several words match.
 When another tab saves or removes a search package, the Type, Lujvo, and Gismu wizard steps never open again by themselves. Each step keeps its current state and shows one notice with the button “Use the current packages”.
@@ -522,7 +530,7 @@ The private attempt log offers Markdown and JSON export. Signed publications omi
 The Node server offers operator-controlled assistance, off by default, with server-held keys and bounded private jobs.
 It reserves costs before admission and enforces server and network spending limits that survive a restart.
 IPv6 limits also count /48 prefixes. The Node server stores spending ledgers in SQLite.
-The host service also admits bounded embedding batches through the same spending ledger and execution slots.
+The host service also admits bounded embedding batches through the same spending ledger, with places of their own beside the AI tasks.
 Caller cancellation during embedding admission prevents dispatch and removes any unsent reservation.
 Its provider adapter pins `qwen/qwen3-embedding-8b` to an explicitly selected compatible route through OpenRouter, with fallback and redirects disabled.
 Fresh profiles default to Nebius. A declared Nebius/SiliconFlow compatibility set preserves existing Nebius profile IDs and vectors.
@@ -531,7 +539,7 @@ Compatibility probes follow the request route under the unchanged 0.0005 toleran
 DeepInfra remains a separate fresh-profile choice, with measured repeat differences that exceed that tolerance.
 Invalid embedding configuration disables embedding alone and preserves generation.
 Interrupted operations retain unknown-cost charges after restart. Errors after reservation carry their operation IDs.
-Completed operator batches with known costs share hourly ledger rows, while recent diagnostics retain their individual charges.
+Completed operator batches with known costs share hourly ledger rows, and so do the completed meaning searches of each network, while recent diagnostics retain their individual charges.
 Mocked capacity tests cover two 59,129-input index runs, 8,192 assistance history rows, and a subsequent generation job.
 Mocked tests cover provider validation, caller departure, unknown charges, deadlines, and interrupted reservations after restart.
 The host can create fresh application profiles and derive bounded `definition-json-v1` and `literal-query-v1` inputs.
@@ -640,7 +648,7 @@ Its [current limits](#f64-profile-limits) describe synchronous calls and owned t
 The pages name the profile of each supported result and its route rule. An unknown profile leaves scores unavailable.
 Site calculation metadata uses the digest of canonical JSON null for its absent overlay. An explicit empty overlay keeps its own digest.
 The server also gives version 2 public ranking inputs of a word and the version 2 ranking base of a snapshot and view.
-Version 2 omits empty arrays and false flags on the wire, and `GET /words/ID` passes no conversion groups yet.
+Version 2 omits empty arrays and false flags on the wire, and `GET /words/ID?spelling=FORM` includes conversion groups when the word has converted candidates.
 In the personal view, the browser requests `inputs=1` on score-bearing word reads from the home server and loads `/api/v1/ranking-base` on demand.
 It builds the version 2 overlay in memory from the saved private preferences and the current session identity.
 It adds the current identity with allocation 1 only when its continuity group has no allocation or private root change.
@@ -653,7 +661,7 @@ The worker retains at most two `PersonalRanker` instances and frees an evicted i
 The ranker processes one worker job at a time and terminates the worker when an active page render aborts.
 The personal view writes nothing to IndexedDB, `localStorage`, or browser caches, and it sends no request when a private choice or key changes.
 A missing input, a missing base, or an unsupported input version leaves personal scores unavailable with an exact reason and offers the site view without substituting site scores.
-"Recompute from records" in the site view still uses the version 6 record and projection stores until the version 7 database upgrade deletes that path.
+Opening the app upgrades the browser IndexedDB database from version 6 to version 7. The upgrade deletes the inventory, records, projections, and selections stores and the projection keys in meta. Keys, drafts, the outbox, private choices, preferences, own-history caches, and saved search packages stay intact.
 
 Under the phone condition (390 by 844 viewport, 6x CPU restriction on the page thread) over the 89,688-record, 31,667-word English snapshot, prototype first-word ranking took 0.35 to 1.03 seconds.
 Later words and private-choice changes took 9 to 32 milliseconds, with 35 to 56 MiB of renderer PSS growth and zero persistent storage.
@@ -720,7 +728,7 @@ Place circles keep equal dimensions of 1.45em beside word links. Numeric badges 
 The audit measures linked and unlinked place markers in body text and 21px definition prose.
 
 Browser tests measure controls at 1280 and 360 CSS pixels, including new controls without a target class.
-They cover populated builders, key states, delivery records, expanded place fields, compound words, rafsi claims, record comparisons, public profiles, and key handovers.
+They cover populated builders, key states, delivery records, expanded place fields, compound words, rafsi claims, public profiles, and key handovers.
 They measure retired-key reporting, trust without a key, delivered outbox links, and the untested-backup action on Publish.
 They check sentences in the first-signature dialog, identity continuity, and Publish root, component, and competing claim notices.
 
@@ -804,7 +812,6 @@ The browser tests wait for the shared core before they prepare signed fixtures.
 Controlled tests keep delivery acceptance, word-view readiness, and AI control readiness separate.
 Saved-draft return tests wait for the restore transaction and retain the original prose through reload.
 Revision comparison tests wait for the rendered word page and initialized core, including delayed startup.
-The calculator race tests use their own browser database.
 The development guide lists local tests. Their scope does not establish full specification conformance or public deployment readiness.
 
 ## Target features without an implementation
