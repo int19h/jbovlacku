@@ -242,29 +242,12 @@ for (const dialog of ["Link a word", "Web link", "Insert code", "Edit link"]) {
       .getByRole("toolbar")
       .getByRole("button", { name, exact: true });
     await invoker.click();
-    await page
-      .getByRole("dialog", { name: dialog, exact: true })
-      .press("Escape");
+    const modal = page.getByRole("dialog", { name: dialog, exact: true });
+    await modal.press("Escape");
+    await expect(modal).toHaveCount(0);
+    await expect(invoker).toBeFocused();
     await settle(page);
     await evidence(page, field, info, "N1-after-dialog-close", { dialog });
-    expect(
-      await field.evaluate((field) => {
-        const active = document.activeElement;
-        return (
-          active === field ||
-          Boolean(
-            active &&
-            field
-              .closest(".rich-field")!
-              .querySelector(".rich-toolbar")!
-              .contains(active),
-          )
-        );
-      }),
-    ).toBe(true);
-    expect(
-      await page.evaluate(() => document.activeElement === document.body),
-    ).toBe(false);
   });
 }
 
@@ -345,9 +328,15 @@ test("forward Tab reaches the secondary toolbar after its editor", async ({
   const field = await mount(page, [["text"]]);
   await trace(field);
   await page.getByRole("button", { name: "Before field", exact: true }).focus();
+  const targets = [
+    field,
+    page.getByRole("button", { name: "Insert place 1", exact: true }),
+    page.getByRole("button", { name: "After field", exact: true }),
+  ];
   const sequence = [];
-  for (let i = 0; i < 3; i++) {
+  for (const target of targets) {
     await page.keyboard.press("Tab");
+    await expect(target).toBeFocused();
     sequence.push(await snapshot(field));
   }
   await evidence(page, field, info, "N2-forward-tab", { sequence });
@@ -1239,10 +1228,15 @@ test("L1 More places stays inside a 360 by 360 viewport", async ({
             : null,
       };
     });
+  const place4 = grid.getByRole("button", { name: "Place 4", exact: true });
+  const place50 = grid.getByRole("button", { name: "Place 50", exact: true });
+  await expect(place4).toBeFocused();
   const opened = await geometry();
   await page.keyboard.press("End");
+  await expect(place50).toBeFocused();
   const last = await geometry();
   await page.keyboard.press("Home");
+  await expect(place4).toBeFocused();
   const first = await geometry();
   await evidence(page, field, info, "N8-L1-short-viewport", {
     opened,
@@ -1292,9 +1286,9 @@ test("every short-viewport grid row is reachable and Tab dismisses it", async ({
   await evidence(page, field, info, "N8-all-grid-rows", { rows });
   await expect(grid).toBeHidden();
   await expect(more).toHaveAttribute("aria-expanded", "false");
-  expect(
-    await page.evaluate(() => document.activeElement === document.body),
-  ).toBe(false);
+  await expect(
+    page.getByRole("button", { name: "After field", exact: true }),
+  ).toBeFocused();
 });
 
 test("grid cells retain native activation buttons", async ({
