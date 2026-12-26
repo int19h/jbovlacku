@@ -25,6 +25,7 @@ interface SnapshotRow {
   value: Omit<Snapshot, "events" | "bodies"> & { bodies?: string[] };
 }
 export class SqlRowsCoordinator {
+  public contentKey = Symbol();
   private loaded?: State;
   private snapshotCache = new Map<string, Snapshot>();
   constructor(
@@ -303,6 +304,7 @@ export class SqlRowsCoordinator {
           .map((row) => String(row.hash)),
       };
       this.loaded = state;
+      this.contentKey = Symbol();
       return state;
     });
   }
@@ -582,6 +584,7 @@ export class SqlRowsCoordinator {
       return true;
     });
     if (committed) {
+      this.contentKey = Symbol();
       this.loaded = {
         ...state,
         snapshots: this.sql
@@ -592,6 +595,73 @@ export class SqlRowsCoordinator {
       if (snapshot) this.rememberSnapshot(snapshot);
     }
     return committed;
+  }
+  async applyAdmission(
+    revision: number,
+    metadata: StateMetadata,
+    changedEvents: Record<string, StoredEvent>,
+    appendedJournal: readonly { position: number; id: string }[],
+    snapshot: Snapshot,
+    verifiedRecords: StoredVerifiedRecord[],
+    semanticRecords: StoredSemanticRecord[],
+  ): Promise<State | null> {
+    const changedIds = Object.keys(changedEvents);
+    const expiredIds: string[] = [];
+    const committed = this.sql.transaction(() => {
+      if (this.currentRevision() !== revision) return false;
+      if (snapshot.snapshot !== metadata.snapshot)
+        throw new Error("Snapshot pointer does not match cached bytes.");
+      this.cacheSnapshot(snapshot, metadata.revision, changedIds);
+      expiredIds.push(...this.expireSnapshots(metadata.materialized_snapshot));
+      const previous =
+        this.loaded?.revision === revision ? this.loaded : undefined;
+      for (const id of changedIds) {
+        const event = changedEvents[id];
+        if (previous?.events[id] === event) continue;
+        const value = JSON.stringify(event);
+        const old = previous?.events[id]
+          ? JSON.stringify(previous.events[id])
+          : this.sql.exec("SELECT value FROM events WHERE id=?", id)[0]?.value;
+        if (old !== value)
+          this.sql.exec(
+            "INSERT INTO events VALUES(?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
+            id,
+            value,
+          );
+      }
+      for (const receipt of appendedJournal)
+        this.sql.exec(
+          "INSERT OR IGNORE INTO receipts VALUES(?,?)",
+          receipt.position,
+          receipt.id,
+        );
+      this.sql.exec(
+        "UPDATE metadata SET revision=?,state=? WHERE id=1",
+        metadata.revision,
+        JSON.stringify(metadata),
+      );
+      this.writeVerifiedRecords(verifiedRecords);
+      this.writeSemanticRecords(semanticRecords);
+      return true;
+    });
+    if (!committed) return null;
+    this.contentKey = Symbol();
+    for (const id of expiredIds) this.snapshotCache.delete(id);
+    this.rememberSnapshot(snapshot);
+    if (this.loaded && this.loaded.revision === revision) {
+      for (const id of changedIds) this.loaded.events[id] = changedEvents[id];
+      if (appendedJournal.length) this.loaded.journal.push(...appendedJournal);
+      this.loaded = {
+        ...this.loaded,
+        ...metadata,
+        snapshots: this.sql
+          .exec("SELECT hash FROM cached_snapshots ORDER BY revision,hash")
+          .map((row) => String(row.hash)),
+      };
+      return this.loaded;
+    }
+    this.loaded = undefined;
+    return this.load();
   }
   async markMaterialized(snapshot: string, position: number): Promise<boolean> {
     let updated: StateMetadata | undefined;

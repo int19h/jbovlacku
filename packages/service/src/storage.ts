@@ -80,6 +80,15 @@ export interface Coordinator {
     verifiedStage?: string,
     semanticRecords?: StoredSemanticRecord[],
   ): Promise<boolean>;
+  applyAdmission?(
+    revision: number,
+    metadata: StateMetadata,
+    changedEvents: Record<string, StoredEvent>,
+    appendedJournal: readonly { position: number; id: string }[],
+    snapshot: Snapshot,
+    verifiedRecords: StoredVerifiedRecord[],
+    semanticRecords: StoredSemanticRecord[],
+  ): Promise<State | null>;
 }
 export interface Snapshot {
   snapshot: string;

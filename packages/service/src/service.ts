@@ -168,43 +168,56 @@ function growBuffer(buf: Uint8Array, needed: number): Uint8Array {
   next.set(buf);
   return next;
 }
-function jsonEntryBytes(value: string): Uint8Array {
+function growInt32(arr: Int32Array, needed: number): Int32Array {
+  if (needed <= arr.length) return arr;
+  const next = new Int32Array(
+    Math.max(needed, arr.length + Math.max(256, arr.length >>> 3)),
+  );
+  next.set(arr);
+  return next;
+}
+function jsonEntryString(value: string): string {
   for (let i = 0; i < value.length; i++) {
     const c = value.charCodeAt(i);
     if (c < 0x20 || c > 0x7e || c === 0x22 || c === 0x5c)
-      return textEncoder.encode(canonicalize(utf8(JSON.stringify(value))) + ",");
+      return canonicalize(utf8(JSON.stringify(value))) + ",";
   }
-  return textEncoder.encode(`"${value}",`);
+  return `"${value}",`;
+}
+function jsonEntryBytes(value: string): Uint8Array {
+  return textEncoder.encode(jsonEntryString(value));
 }
 class KeptByteList {
   constructor(
     private isJson: boolean,
     public ids: string[],
-    private offsets: number[],
-    private lengths: number[],
+    private offsets: Int32Array,
+    private lengths: Int32Array,
     private buf: Uint8Array,
     private len: number,
   ) {}
-  static create(isJson: boolean, sortedIds: string[], encode: (id: string) => Uint8Array): KeptByteList {
-    if (isJson && !sortedIds.length) {
+  static create(isJson: boolean, sortedIds: string[], encodeText: (id: string) => string): KeptByteList {
+    const count = sortedIds.length;
+    if (isJson && !count) {
       const buf = new Uint8Array(64);
       buf[0] = 0x5b;
       buf[1] = 0x5d;
-      return new KeptByteList(true, [], [], [], buf, 2);
+      return new KeptByteList(true, [], new Int32Array(64), new Int32Array(64), buf, 2);
     }
-    const chunks = sortedIds.map(encode);
-    let total = isJson ? 1 : 0;
-    for (const c of chunks) total += c.byteLength;
-    const buf = new Uint8Array(total + Math.max(256, total >>> 3));
-    const offsets = new Array<number>(chunks.length);
-    const lengths = new Array<number>(chunks.length);
+    const cap = count + Math.max(64, count >>> 3);
+    const offsets = new Int32Array(cap);
+    const lengths = new Int32Array(cap);
+    let buf: Uint8Array = new Uint8Array(Math.max(256, count * (isJson ? 80 : 420)));
     let pos = isJson ? 1 : 0;
     if (isJson) buf[0] = 0x5b;
-    for (let i = 0; i < chunks.length; i++) {
+    for (let i = 0; i < count; i++) {
+      const str = encodeText(sortedIds[i]);
+      const maxBytes = str.length * 3;
+      if (pos + maxBytes > buf.byteLength) buf = growBuffer(buf, pos + maxBytes);
+      const { written } = textEncoder.encodeInto(str, buf.subarray(pos));
       offsets[i] = pos;
-      lengths[i] = chunks[i].byteLength;
-      buf.set(chunks[i], pos);
-      pos += chunks[i].byteLength;
+      lengths[i] = written;
+      pos += written;
     }
     if (isJson) buf[pos - 1] = 0x5d;
     return new KeptByteList(isJson, [...sortedIds], offsets, lengths, buf, pos);
@@ -262,40 +275,50 @@ class KeptByteList {
     };
   }
   private insertRaw(idx: number, id: string, entry: Uint8Array) {
-    const pos = idx < this.ids.length ? this.offsets[idx] : this.len;
+    const n = this.ids.length;
+    const pos = idx < n ? this.offsets[idx] : this.len;
     const L = entry.byteLength;
     this.buf = growBuffer(this.buf, this.len + L);
     this.buf.copyWithin(pos + L, pos, this.len);
     this.buf.set(entry, pos);
+    this.offsets = growInt32(this.offsets, n + 1);
+    this.lengths = growInt32(this.lengths, n + 1);
+    if (idx < n) {
+      this.offsets.copyWithin(idx + 1, idx, n);
+      this.lengths.copyWithin(idx + 1, idx, n);
+    }
+    this.offsets[idx] = pos;
+    this.lengths[idx] = L;
     this.ids.splice(idx, 0, id);
-    this.offsets.splice(idx, 0, pos);
-    this.lengths.splice(idx, 0, L);
-    for (let i = idx + 1; i < this.offsets.length; i++) this.offsets[i] += L;
+    for (let i = idx + 1; i <= n; i++) this.offsets[i] += L;
     this.len += L;
   }
   private replaceRaw(idx: number, entry: Uint8Array) {
+    const n = this.ids.length;
     const pos = this.offsets[idx], oldLen = this.lengths[idx], delta = entry.byteLength - oldLen;
     if (delta > 0) this.buf = growBuffer(this.buf, this.len + delta);
     if (delta !== 0) this.buf.copyWithin(pos + entry.byteLength, pos + oldLen, this.len);
     this.buf.set(entry, pos);
     this.lengths[idx] = entry.byteLength;
-    if (delta !== 0) for (let i = idx + 1; i < this.offsets.length; i++) this.offsets[i] += delta;
+    if (delta !== 0) for (let i = idx + 1; i < n; i++) this.offsets[i] += delta;
     this.len += delta;
   }
   private deleteRaw(idx: number) {
+    const n = this.ids.length;
     const start = this.offsets[idx], drop = this.lengths[idx];
     this.buf.copyWithin(start, start + drop, this.len);
+    if (idx + 1 < n) {
+      this.offsets.copyWithin(idx, idx + 1, n);
+      this.lengths.copyWithin(idx, idx + 1, n);
+    }
     this.ids.splice(idx, 1);
-    this.offsets.splice(idx, 1);
-    this.lengths.splice(idx, 1);
-    for (let i = idx; i < this.offsets.length; i++) this.offsets[i] -= drop;
+    for (let i = idx; i < n - 1; i++) this.offsets[i] -= drop;
     this.len -= drop;
   }
 }
 interface KeptAdmissionState {
   revision: number;
-  eventsRef: Record<string, StoredEvent>;
-  selectionsRef: string[];
+  contentKey?: symbol;
   envelopes: KeptByteList;
   eventIdsJson: KeptByteList;
   bodiesJson: KeptByteList;
@@ -1172,22 +1195,22 @@ export class DictionaryService {
       },
     });
   }
+  private coordinatorContentKey(): symbol | undefined {
+    return (this.coordinator as { contentKey?: symbol }).contentKey;
+  }
   private ensureKeptState(
     state: State,
     known?: Map<string, string>,
     frozenEvents?: Record<string, Omit<StoredEvent, "position">>,
   ): { kept: KeptAdmissionState; builtLines: number } {
     const cur = this.keptAdmission;
-    if (
-      cur &&
-      ((cur.eventsRef === state.events && cur.selectionsRef === state.selections) ||
-        cur.revision === state.revision)
-    )
+    const cKey = this.coordinatorContentKey();
+    if (cur && (cKey ? cur.contentKey === cKey : cur.revision === state.revision))
       return { kept: cur, builtLines: 0 };
     const ids = sorted(Object.keys(state.events));
     const envelopes = KeptByteList.create(false, ids, (id) => {
       const ev = state.events[id];
-      return textEncoder.encode((known?.get(ev.envelope_hash) ?? canonicalStoredEnvelope(id, ev)) + "\n");
+      return (known?.get(ev.envelope_hash) ?? canonicalStoredEnvelope(id, ev)) + "\n";
     });
     const bodyCounts = new Map<string, number>();
     const retainedBodySizes = new Map<string, number>();
@@ -1219,12 +1242,11 @@ export class DictionaryService {
       }
     }
     const sortedBodies = sorted([...bodyCounts.keys()]);
-    const eventIdsJson = KeptByteList.create(true, ids, jsonEntryBytes);
-    const bodiesJson = KeptByteList.create(true, sortedBodies, jsonEntryBytes);
+    const eventIdsJson = KeptByteList.create(true, ids, jsonEntryString);
+    const bodiesJson = KeptByteList.create(true, sortedBodies, jsonEntryString);
     const kept: KeptAdmissionState = {
       revision: state.revision,
-      eventsRef: state.events,
-      selectionsRef: state.selections,
+      contentKey: cKey,
       envelopes,
       eventIdsJson,
       bodiesJson,
@@ -1240,10 +1262,15 @@ export class DictionaryService {
   }
   private async stageSnapshot(
     prevState: State,
-    nextState: State,
+    changedEvents: Record<string, StoredEvent>,
+    nextSelections: string[],
     changedIds: readonly string[],
     known?: Map<string, string>,
-  ): Promise<{ snapshot: Snapshot; commit: () => void; rollback: () => void }> {
+  ): Promise<{
+    snapshot: Snapshot;
+    commit: (committedState: State) => void;
+    rollback: () => void;
+  }> {
     const { kept, builtLines } = this.ensureKeptState(prevState, known);
     const undo: (() => void)[] = [];
     const bodyDeltas = new Map<string, number>();
@@ -1257,7 +1284,7 @@ export class DictionaryService {
       if (changedIds.length > 0) {
         nextSnapshotEvents = { ...kept.snapshotEvents };
         for (const id of changedIds) {
-          const prev = prevState.events[id], next = nextState.events[id];
+          const prev = prevState.events[id], next = changedEvents[id];
           const { position: _p, ...rep } = next;
           nextSnapshotEvents[id] = freezeValue(rep);
           if (!prev || prev.envelope_hash !== next.envelope_hash) {
@@ -1284,7 +1311,7 @@ export class DictionaryService {
           }
         }
       }
-      const selections = Object.freeze(sorted(nextState.selections)) as string[];
+      const selections = Object.freeze(sorted(nextSelections)) as string[];
       const selBytes = utf8(canonicalize(utf8(JSON.stringify(selections))));
       const bodiesBytes = kept.bodiesJson.bytes(), eventsBytes = kept.eventIdsJson.bytes();
       const invLen = INV_P1.byteLength + bodiesBytes.byteLength + INV_P2.byteLength + eventsBytes.byteLength + INV_P3.byteLength + selBytes.byteLength + 1;
@@ -1315,6 +1342,11 @@ export class DictionaryService {
         nativeHashBytes: envBytes.byteLength + bodiesBytes.byteLength + invBytes.byteLength,
       });
       const bodies = bodiesChanged ? (Object.freeze([...kept.bodiesJson.ids]) as string[]) : (kept.bodiesFrozen as string[]);
+      const transitions = changedIds.map((id) => ({
+        id,
+        prev: prevState.events[id],
+        next: changedEvents[id],
+      }));
       return {
         snapshot: {
           snapshot: contentHash(manifestBytes),
@@ -1325,14 +1357,13 @@ export class DictionaryService {
           import_selections: selections,
         },
         rollback,
-        commit: () => {
+        commit: (committedState: State) => {
           for (const [bh, delta] of bodyDeltas) {
             const c = (kept.bodyCounts.get(bh) ?? 0) + delta;
             if (c > 0) kept.bodyCounts.set(bh, c);
             else kept.bodyCounts.delete(bh);
           }
-          for (const id of changedIds) {
-            const prev = prevState.events[id], next = nextState.events[id];
+          for (const { id, prev, next } of transitions) {
             const pr = prev?.body_hash && prev.header.content ? `${prev.body_hash}|${prev.header.content.bytes}` : null;
             const nr = next.body_hash && next.header.content ? `${next.body_hash}|${next.header.content.bytes}` : null;
             if (pr !== nr) {
@@ -1360,9 +1391,8 @@ export class DictionaryService {
           }
           kept.bodiesFrozen = bodies;
           kept.snapshotEvents = nextSnapshotEvents;
-          kept.revision = nextState.revision;
-          kept.eventsRef = nextState.events;
-          kept.selectionsRef = nextState.selections;
+          kept.revision = committedState.revision;
+          kept.contentKey = this.coordinatorContentKey();
         },
       };
     } catch (error) {
@@ -1374,7 +1404,7 @@ export class DictionaryService {
     const previous = this.keptAdmission;
     try {
       this.keptAdmission = undefined;
-      return (await this.stageSnapshot(state, state, [])).snapshot;
+      return (await this.stageSnapshot(state, state.events, state.selections, [])).snapshot;
     } finally {
       this.keptAdmission = previous;
     }
@@ -1671,7 +1701,7 @@ export class DictionaryService {
       const publishInitial = async () => {
         const state = await this.coordinator.load();
         const next = { ...state, revision: state.revision + 1 };
-        const staged = await this.stageSnapshot(state, next, []);
+        const staged = await this.stageSnapshot(state, state.events, state.selections, []);
         let committed = false;
         try {
           if (state.snapshot && state.snapshot !== staged.snapshot.snapshot)
@@ -1689,7 +1719,7 @@ export class DictionaryService {
             state.snapshot === null ? undefined : [],
           );
           if (committed) {
-            staged.commit();
+            staged.commit(next);
             this.snapshotRevisions.set(staged.snapshot.snapshot, next.revision);
             this.runInvariantCheck(next, staged.snapshot, []);
             return { state: next, snapshot: staged.snapshot };
@@ -2321,7 +2351,9 @@ export class DictionaryService {
         for (let attempt = 0; attempt < 20; attempt++) {
           const state = await this.coordinator.load();
           const { kept } = this.ensureKeptState(state);
-          preAttemptState = state;
+          preAttemptState = DictionaryService.admissionInvariantChecker
+            ? { ...state, events: { ...state.events } }
+            : state;
           const overrides = new Map<string, StoredEvent>();
           const batchBodies = new Set<string>();
           const batchWaiters = new Map<string, Set<string>>();
@@ -2388,56 +2420,86 @@ export class DictionaryService {
             this.runInvariantCheck(state, snapshot, []);
             return { snapshot, admissions, positions: prepared.map((p) => state.events[p.id].position) };
           }
-          const nextEvents = { ...state.events };
-          for (const [id, ev] of overrides) nextEvents[id] = ev;
-          const next: State = {
-            ...state,
-            revision: state.revision + 1,
-            position: nextPosition,
-            events: nextEvents,
-            journal: appended.length ? [...state.journal, ...appended] : [...state.journal],
-            selections: [...state.selections],
-            snapshots: [...state.snapshots],
-          };
+          const changedRecord = Object.fromEntries(overrides);
           const changedList = [...changedIds];
           const { verifiedRecords: verified, semanticRecords } = await prepareAdmissionRecords(
             this.objects,
-            next.events,
+            changedRecord,
             changedIds,
             projections,
             semanticProjections,
           );
-          const staged = await this.stageSnapshot(state, next, changedList, preparedEnvelopes);
+          const staged = await this.stageSnapshot(
+            state,
+            changedRecord,
+            state.selections,
+            changedList,
+            preparedEnvelopes,
+          );
           let committed = false;
           try {
             const { snapshot } = staged;
-            this.snapshotPositions.set(snapshot.snapshot, next.position);
-            next.snapshot = snapshot.snapshot;
-            next.snapshots = sorted([...next.snapshots, snapshot.snapshot]);
-            if (this.options.beforeCommit) await this.options.beforeCommit(next);
-            committed = await this.coordinator.compareAndSwap(
-              state.revision,
-              next,
-              snapshot,
-              changedList,
-              verified,
-              undefined,
-              semanticRecords,
-            );
-            if (committed) {
-              staged.commit();
-              this.snapshotRevisions.set(snapshot.snapshot, next.revision);
+            const nextRevision = state.revision + 1;
+            this.snapshotPositions.set(snapshot.snapshot, nextPosition);
+            let committedState: State | null = null;
+            if (!this.options.beforeCommit && this.coordinator.applyAdmission) {
+              committedState = await this.coordinator.applyAdmission(
+                state.revision,
+                {
+                  revision: nextRevision,
+                  position: nextPosition,
+                  snapshot: snapshot.snapshot,
+                  materialized_position: state.materialized_position,
+                  materialized_snapshot: state.materialized_snapshot,
+                },
+                changedRecord,
+                appended,
+                snapshot,
+                verified,
+                semanticRecords,
+              );
+              committed = committedState !== null;
+            } else {
+              const next: State = {
+                ...state,
+                revision: nextRevision,
+                position: nextPosition,
+                snapshot: snapshot.snapshot,
+                events: { ...state.events, ...changedRecord },
+                journal: appended.length ? [...state.journal, ...appended] : [...state.journal],
+                selections: [...state.selections],
+                snapshots: sorted([...state.snapshots, snapshot.snapshot]),
+              };
+              if (this.options.beforeCommit) await this.options.beforeCommit(next);
+              committed = await this.coordinator.compareAndSwap(
+                state.revision,
+                next,
+                snapshot,
+                changedList,
+                verified,
+                undefined,
+                semanticRecords,
+              );
+              if (committed) committedState = next;
+            }
+            if (committed && committedState) {
+              staged.commit(committedState);
+              this.snapshotRevisions.set(snapshot.snapshot, nextRevision);
               if (!this.coordinator.saveVerifiedRecords) await retainVerifiedRecords(this.coordinator, verified);
               if (!this.coordinator.saveSemanticRecords) await retainSemanticRecords(this.coordinator, semanticRecords);
               this.rememberDelta(snapshot.snapshot, state.snapshot, changedList);
               if (this.options.asyncMaterialization) this.queueMaterialization(snapshot);
-              this.runInvariantCheck(next, snapshot, changedList);
-              return { snapshot, admissions, positions: prepared.map((p) => next.events[p.id].position) };
+              this.runInvariantCheck(committedState, snapshot, changedList);
+              return {
+                snapshot,
+                admissions,
+                positions: prepared.map((p) => (overrides.get(p.id) ?? state.events[p.id]).position),
+              };
             }
           } finally {
             if (!committed) staged.rollback();
           }
-          this.runInvariantCheck(state, undefined, []);
+          if (preAttemptState) this.runInvariantCheck(preAttemptState, undefined, []);
         }
         throw new ApiError(503, "busy", "Admission is busy.");
       } catch (error) {
@@ -2758,13 +2820,13 @@ export class DictionaryService {
             revision: state.revision + 1,
             selections: [...state.selections, selection.hash],
           };
-          const staged = await this.stageSnapshot(state, next, []);
+          const staged = await this.stageSnapshot(state, {}, next.selections, []);
           let committed = false;
           try {
             next.snapshot = staged.snapshot.snapshot;
             committed = await this.coordinator.compareAndSwap(state.revision, next, staged.snapshot, []);
             if (committed) {
-              staged.commit();
+              staged.commit(next);
               this.snapshotRevisions.set(staged.snapshot.snapshot, next.revision);
               this.rememberDelta(staged.snapshot.snapshot, state.snapshot, []);
               if (this.options.asyncMaterialization) this.queueMaterialization(staged.snapshot);

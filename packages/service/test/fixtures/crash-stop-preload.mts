@@ -42,6 +42,40 @@ if (isMainThread && stopPoint && targetId) {
       inTargetCommit = false;
     }
   };
+  const origApply = SqlRowsCoordinator.prototype.applyAdmission;
+  SqlRowsCoordinator.prototype.applyAdmission = async function (
+    revision,
+    metadata,
+    changedEvents,
+    appendedJournal,
+    snapshot,
+    verifiedRecords,
+    semanticRecords,
+  ) {
+    const matches = Object.hasOwn(changedEvents, targetId);
+    if (matches && stopPoint === "after_object_files") {
+      process.kill(process.pid, "SIGKILL");
+    }
+    inTargetCommit = matches && stopPoint === "during_commit";
+    try {
+      const committed = await origApply.call(
+        this,
+        revision,
+        metadata,
+        changedEvents,
+        appendedJournal,
+        snapshot,
+        verifiedRecords,
+        semanticRecords,
+      );
+      if (committed && matches && stopPoint === "after_commit_before_201") {
+        process.kill(process.pid, "SIGKILL");
+      }
+      return committed;
+    } finally {
+      inTargetCommit = false;
+    }
+  };
 
   if (stopPoint === "during_commit") {
     const origExec = DatabaseSync.prototype.exec;
