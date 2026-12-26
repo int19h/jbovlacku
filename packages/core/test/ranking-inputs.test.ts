@@ -306,10 +306,12 @@ test("personal ranker and session rank virtual conversion groups identically", a
     },
   ];
   try {
+    const plainInputs = session.rankingInputs(aliasWord);
+    assert.equal("groups" in plainInputs, false);
     const inputs = session.rankingInputs(aliasWord, groups);
     assert.equal(inputs.version, 2);
-    assert.equal(inputs.groups.length, 1);
-    assert.deepEqual(inputs.groups[0].publications[0].conversions, [
+    assert.equal(inputs.groups?.length, 1);
+    assert.deepEqual(inputs.groups?.[0].publications[0].conversions, [
       "se",
       "te",
     ]);

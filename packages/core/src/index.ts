@@ -444,9 +444,9 @@ export interface RankingPublication {
   content_available: boolean;
   status: PublicationStatus["state"];
   effective: boolean;
-  imported: boolean;
-  conversions: Conversion[];
-  frame_reviewed: boolean;
+  imported?: boolean;
+  conversions?: Conversion[];
+  frame_reviewed?: boolean;
   missing_body?: boolean;
 }
 export interface RankingGroup extends ConversionGroup {
@@ -457,7 +457,7 @@ export interface RankingGroup extends ConversionGroup {
 export interface WordInputs {
   version: 2;
   publications: RankingPublication[];
-  groups: RankingGroup[];
+  groups?: RankingGroup[];
   judgments: Record<
     string,
     Record<string, "bless" | "curse" | "clear" | "conflicted">

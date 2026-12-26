@@ -2047,7 +2047,7 @@ RankingBase = {
 WordInputs = {
   version: 2, base: base-ID, logical_inventory: ID,
   publications: [RankingPublication],
-  groups: [{
+  groups?: [{
     base_word: word-ID, conversion: "se" | "te" | "ve" | "xe", context_word: word-ID,
     publications: [RankingPublication], context_publications?: [RankingPublication]
   }],
@@ -2058,7 +2058,7 @@ RankingPublication = {
   id: event-ID, kind: "definition.publish" | "rafsi.publish",
   language: string | null, assignment: rafsi-pair-ID | null,
   eligible: string, content_available: boolean, status: string, effective: boolean,
-  imported: boolean, conversions: ["se" | "te" | "ve" | "xe"], frame_reviewed: boolean,
+  imported?: boolean, conversions?: ["se" | "te" | "ve" | "xe"], frame_reviewed?: boolean,
   missing_body?: boolean
 }
 RankingRule = {
@@ -2080,6 +2080,7 @@ Each rule has all its standing values. Rules are sorted by actor, subject, scope
 `missing_body` is true and present only when a retained publication lacks its body.
 `groups` lists the conversion groups of the request, each with the publications of its base word.
 When `context_word` differs from the ranked word, `context_publications` lists the publications of `context_word`.
+Version 2 omits `groups`, `conversions`, `imported`, `frame_reviewed`, and `missing_body` when they are empty or false. A reader restores `[]` or `false` for each omitted field.
 `judgments` has an entry for each listed publication, rafsi assignment, or group virtual target that has judgments.
 
 A base ID is `sha256:` plus the SHA-256 of the canonical JSON bytes of `base`. The ID changes only when a field of the base changes. A judgment, or a trust rule that names a word, changes none of these fields by itself.

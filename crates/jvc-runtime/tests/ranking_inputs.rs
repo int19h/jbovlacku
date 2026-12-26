@@ -635,9 +635,8 @@ fn ranking_inputs_have_the_documented_wire_form() {
             "publications": [{
                 "id": quiet, "kind": "definition.publish", "language": "en", "assignment": null,
                 "eligible": "eligible", "content_available": true, "status": "active",
-                "effective": true, "imported": false, "conversions": [], "frame_reviewed": false,
+                "effective": true,
             }],
-            "groups": [],
             "judgments": {quiet: {key(ROOT_TWO): "bless"}},
             "trust": [rule(BOB, scope("*", &quiet_word(), "*"))],
         })

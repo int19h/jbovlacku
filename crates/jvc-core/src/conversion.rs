@@ -30,13 +30,33 @@ pub fn conversion_bit(conversion: &str) -> Option<u8> {
     }
 }
 
+const CONVERSION_NAME_LISTS: [&[&str]; 16] = [
+    &[],
+    &["se"],
+    &["te"],
+    &["se", "te"],
+    &["ve"],
+    &["se", "ve"],
+    &["te", "ve"],
+    &["se", "te", "ve"],
+    &["xe"],
+    &["se", "xe"],
+    &["te", "xe"],
+    &["se", "te", "xe"],
+    &["ve", "xe"],
+    &["se", "ve", "xe"],
+    &["te", "ve", "xe"],
+    &["se", "te", "ve", "xe"],
+];
+
+/// Static slice of conversion names present in a four-bit mask, in the order se, te, ve, xe.
+pub fn conversion_names_slice(bits: u8) -> &'static [&'static str] {
+    CONVERSION_NAME_LISTS[(bits & 0x0f) as usize]
+}
+
 /// Conversion names present in a four-bit mask, in the order se, te, ve, xe.
 pub fn conversion_names(bits: u8) -> Vec<&'static str> {
-    CONVERSIONS
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, (name, _))| ((bits & (1 << index)) != 0).then_some(name))
-        .collect()
+    conversion_names_slice(bits).to_vec()
 }
 
 /// Fast `jvv1:` ID computation from validated or unvalidated `(base, conversion)` parts.

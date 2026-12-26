@@ -100,6 +100,7 @@ pub struct WordInputs {
     /// them, but the people of a ranking context come from all of them.
     pub publications: Vec<RankingPublication>,
     /// The conversion groups of the request, in request order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<RankingGroup>,
     /// By publication ID, rafsi assignment ID, or virtual ID, and then by person.
     pub judgments: BTreeMap<String, BTreeMap<String, Judgment>>,
@@ -132,8 +133,11 @@ pub struct RankingPublication {
     pub status: Status,
     /// The receipt interpretation of the publication is `effective`.
     pub effective: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub imported: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conversions: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub frame_reviewed: bool,
     /// True only when a causally retained publication lacks its body.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
