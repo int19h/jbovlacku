@@ -2,6 +2,7 @@ import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import type { Receipt } from "../../src/model/types.ts";
+import { rejectOnAbort } from "../../../../packages/service/test/fixtures/abort-fetch.ts";
 
 (globalThis as { location?: unknown }).location = {
   origin: "http://peer.test",
@@ -213,16 +214,9 @@ test("page cancellation stops a stalled variant read", async (t) => {
     "fetch",
     async (_url: string, options: RequestInit) => {
       started();
-      return new Promise((_resolve, reject) =>
-        options.signal!.addEventListener(
-          "abort",
-          () => {
-            stopped = true;
-            reject(options.signal!.reason);
-          },
-          { once: true },
-        ),
-      );
+      return rejectOnAbort(options.signal, () => {
+        stopped = true;
+      });
     },
   );
   const work = restore({ signal: page.signal });
@@ -269,14 +263,7 @@ test("variant checks and receipt polling use one materialization deadline", asyn
       }
       if (++receiptReads === 1) return Response.json(receipt);
       pollingStarted();
-      return new Promise((_resolve, reject) => {
-        options.signal!.addEventListener(
-          "abort",
-          () => reject(options.signal!.reason),
-          { once: true },
-        );
-        if (options.signal!.aborted) reject(options.signal!.reason);
-      });
+      return rejectOnAbort(options.signal);
     },
   );
   try {

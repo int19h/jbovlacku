@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import {
+  abortFetchPath,
   corePath,
   createIdentity,
   establishOwnHistory,
@@ -942,8 +943,9 @@ test("object and package waits expire and oversized streams are cancelled", asyn
   page,
 }) => {
   await page.goto("/");
-  const result = await page.evaluate(async (corePath) => {
+  const result = await page.evaluate(async ([corePath, abortFetchPath]) => {
     const core = await import(corePath);
+    const { rejectOnAbort } = await import(abortFetchPath);
     await core.initializeCore();
     const { api, getEnvelope } = await import(String("/src/data/api.ts"));
     const { downloadPackage } = await import(String("/src/data/search.ts"));
@@ -1014,13 +1016,7 @@ test("object and package waits expire and oversized streams are cancelled", asyn
                 },
               }),
             );
-          return new Promise((_, reject) =>
-            options!.signal!.addEventListener(
-              "abort",
-              () => reject(options!.signal!.reason),
-              { once: true },
-            ),
-          );
+          return rejectOnAbort(options?.signal);
         };
         try {
           if (stage === "generic custom signal")
@@ -1064,7 +1060,7 @@ test("object and package waits expire and oversized streams are cancelled", asyn
       window.fetch = oldFetch;
       AbortSignal.timeout = oldTimeout;
     }
-  }, corePath);
+  }, [corePath, abortFetchPath]);
   // Timeouts surface as transport errors with kind "timeout", so delivery treats them as unknown outcomes.
   expect(result.outcomes.slice(0, 5)).toEqual(Array(5).fill("Error:timeout"));
   expect(result.outcomes.slice(5)).toEqual(
