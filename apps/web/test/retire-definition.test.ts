@@ -335,9 +335,24 @@ test("A4: a card without sure facts gives no action", async ({ page }) => {
   await expect(page.locator(".definition-status")).toHaveCount(0);
   await openInApp(page, definitionPath(claim));
   await quiet(page);
-  await expect(
-    page.getByRole("button", { name: /^(Retire|Restore)$/ }),
-  ).toHaveCount(0);
+  const anywhere = page.getByRole("button", { name: /^(Retire|Restore)$/ });
+  await expect(anywhere).toHaveCount(0);
+
+  // The server has this envelope without its body.
+  const { envelope } = author.define("xalka", "A body that stays away.");
+  await deliver(page, { envelope, body: null });
+  await openInApp(page, definitionPath(envelope.id));
+  await expect(page.locator("main")).toContainText(/body/i);
+  await quiet(page);
+  await expect(anywhere).toHaveCount(0);
+
+  await openInApp(page, `/new/editor?revise=${encodeURIComponent(id)}`);
+  await expect(page.getByLabel("Headword")).toHaveValue("xalka");
+  await openInApp(page, "/new/publish");
+  await expect(page.locator("article.definition").first()).toBeVisible();
+  await quiet(page);
+  await expect(anywhere).toHaveCount(0);
+  await expect(page.locator(".definition-status")).toHaveCount(0);
 });
 
 for (const verb of ["Retire", "Restore"] as const)
