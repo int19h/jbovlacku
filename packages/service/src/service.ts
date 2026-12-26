@@ -64,6 +64,7 @@ import {
   type PackageRecord,
   type PackageSplitLimits,
 } from "./packages.ts";
+import { collectWord, lojbanWordId, virtualTarget } from "./conversions.ts";
 import {
   canonicalize,
   contentHash,
@@ -75,10 +76,14 @@ import {
   inspectHostStoredBody,
   interpretDefinition,
   stripAcuteAccents,
+  virtualDefinitionId,
+  wordId,
   STATE_EXPORT_VERSION,
   type AccountControlResponse,
+  type ConversionGroup,
   type Evaluation,
   type EvaluationRequest,
+  type VirtualDescriptor,
 } from "../../core/src/index.ts";
 import {
   MemoryPartStore,
@@ -1599,8 +1604,9 @@ export class DictionaryService {
     session: EvaluationSession,
     snapshot: Snapshot,
     word: string,
+    groups?: ConversionGroup[],
   ) {
-    const { version, ...inputs } = await session.rankingInputs(word);
+    const { version, ...inputs } = await session.rankingInputs(word, groups);
     const value = {
       version,
       base: (await this.rankingBase(session)).id,
@@ -2874,6 +2880,13 @@ export class DictionaryService {
     if (path.startsWith("/words/")) {
       const id = this.decodePath(path.slice(7));
       this.identifier(id, "jvw1:");
+      const spelling = url.searchParams.get("spelling");
+      if (spelling !== null && lojbanWordId(spelling) !== id)
+        throw new ApiError(
+          400,
+          "spelling",
+          "Spelling does not match the requested word identifier.",
+        );
       const snapshot = await this.interpretedSnapshot(
         url.searchParams.get("snapshot"),
       );
@@ -2888,13 +2901,16 @@ export class DictionaryService {
           "resource_unavailable",
           "Selected view cannot be evaluated.",
         );
-      const publications = Object.values(evaluation.publications).filter(
-        (p) =>
-          p.word === id &&
-          p.eligible !== "not_selected" &&
-          (p.kind !== "definition.publish" ||
-            evaluation.receipts[p.id]?.interpretation === "effective"),
+      const packages = await this.packages(snapshot);
+      const { publications, groups, virtuals } = collectWord(
+        id,
+        spelling,
+        snapshot,
+        evaluation,
+        packages,
       );
+      // An empty list takes the path of a word without conversions.
+      const conversionGroups = groups.length ? groups : undefined;
       const definitions = publications
         .filter((p) => p.kind === "definition.publish")
         .map((p) => p.id)
@@ -2903,10 +2919,12 @@ export class DictionaryService {
         .filter((p) => p.kind === "rafsi.publish")
         .map((p) => p.id)
         .sort();
-      const entries = (await this.packages(snapshot)).entries;
+      const entries = packages.entries;
       const word =
         entries.find((entry) => definitions.includes(entry.event))?.word ??
-        null;
+        (spelling !== null && !definitions.length
+          ? { language: "jbo", spelling }
+          : null);
       const assignments = [
         ...new Set(
           publications.flatMap((p) => (p.assignment ? [p.assignment] : [])),
@@ -2927,12 +2945,16 @@ export class DictionaryService {
                 : "unknown",
           };
         });
+      const candidates = [
+        ...definitions,
+        ...virtuals.map((virtual) => virtual.reference.id),
+      ];
       let ranking: any = {
         calculation: null,
         scores: [],
         layers: [],
         unavailable_scores: [
-          ...definitions,
+          ...candidates,
           ...assignments
             .filter((a) => a.status !== "inactive")
             .map((a) => a.id),
@@ -2966,14 +2988,21 @@ export class DictionaryService {
               withReviewers
                 ? this.bound("reviewers", REVIEWER_LIMIT)
                 : undefined,
+              conversionGroups,
             );
           } catch {}
           if (inputsFlag === "1")
-            rankingInputs = await this.rankingInputs(session, snapshot, id);
+            rankingInputs = await this.rankingInputs(
+              session,
+              snapshot,
+              id,
+              conversionGroups,
+            );
         }).catch(() => {});
       const scores = ranking.scores as Record<string, unknown>[];
+      const layerTargets = new Set(candidates);
       const visibleTargets = new Set([
-        ...definitions,
+        ...candidates,
         ...assignments.map((assignment) => assignment.id),
       ]);
       return json({
@@ -2990,6 +3019,12 @@ export class DictionaryService {
         word,
         definitions,
         rafsi,
+        ...(spelling !== null
+          ? {
+              virtuals: virtuals.map((virtual) => virtual.reference),
+              virtual_statuses: virtuals.map((virtual) => virtual.status),
+            }
+          : {}),
         assignments,
         scores: scores.filter((score) =>
           visibleTargets.has(String(score.target)),
@@ -2999,12 +3034,102 @@ export class DictionaryService {
           (event) => evaluation.publication_statuses[event],
         ),
         layers: (ranking.layers as string[][])
-          .map((layer) => layer.filter((event) => definitions.includes(event)))
+          .map((layer) => layer.filter((target) => layerTargets.has(target)))
           .filter((layer) => layer.length > 0),
         unavailable_scores: (ranking.unavailable_scores as string[]).filter(
           (target) => visibleTargets.has(target),
         ),
         ...(inputsFlag === "1" ? { ranking_inputs: rankingInputs } : {}),
+      });
+    }
+    if (path.startsWith("/virtual-definitions/")) {
+      const id = this.decodePath(path.slice(21));
+      const descriptor = {
+        base: url.searchParams.get("base"),
+        conversion: url.searchParams.get("conversion"),
+        rule: url.searchParams.get("rule"),
+      } as VirtualDescriptor;
+      let described: string | null = null;
+      try {
+        described = virtualDefinitionId(descriptor);
+      } catch {}
+      if (described !== id)
+        throw new ApiError(
+          400,
+          "virtual",
+          "The descriptor does not match the requested virtual definition.",
+        );
+      const { base, conversion } = descriptor;
+      const snapshot = await this.interpretedSnapshot(
+        url.searchParams.get("snapshot"),
+      );
+      const view =
+        url.searchParams.get("view") ?? this.options.selectedView ?? zeroView;
+      this.identifier(view, "jve1:");
+      await this.requireView(snapshot, view);
+      if (!Object.hasOwn(snapshot.events, base))
+        throw new ApiError(404, "missing", "Event is unavailable.", base);
+      const evaluation = await this.evaluation(snapshot, view);
+      if (!evaluation.available)
+        throw new ApiError(
+          503,
+          "resource_unavailable",
+          "Selected view cannot be evaluated.",
+        );
+      const publication = evaluation.publications[base];
+      if (
+        publication?.kind !== "definition.publish" ||
+        evaluation.receipts[base]?.body.startsWith("invalid") ||
+        (publication.content_available &&
+          !publication.conversions.includes(conversion))
+      )
+        throw new ApiError(
+          422,
+          "invalid_virtual",
+          "The base has no virtual definition with this conversion.",
+          base,
+        );
+      const { entries } = await this.packages(snapshot);
+      const { reference, status } = virtualTarget(
+        snapshot,
+        evaluation,
+        publication,
+        conversion,
+        entries.find((entry) => entry.event === base)?.word ?? null,
+      );
+      let ranking: any = null;
+      const key = snapshot.snapshot + "|" + view;
+      const session = this.sessions.get(key);
+      if (session && reference.word && status.eligibility !== "unavailable") {
+        const word = wordId(reference.word);
+        const group = {
+          base_word: publication.word,
+          conversion,
+          context_word: word,
+        };
+        await this.useSession(key, async () => {
+          ranking = await session.rankWord(word, undefined, [group]);
+        }).catch(() => {});
+      }
+      return json({
+        snapshot: snapshot.snapshot,
+        view,
+        id,
+        descriptor,
+        base_body: reference.base_body,
+        word: reference.word,
+        status,
+        score:
+          ranking?.scores.find(
+            (score: { target: string }) => score.target === id,
+          ) ?? null,
+        calculation: ranking?.calculation
+          ? {
+              ...ranking.calculation,
+              inventory: snapshot.snapshot,
+              logical_inventory: snapshot.logical_inventory,
+            }
+          : null,
       });
     }
     if (path === "/ranking-base") {

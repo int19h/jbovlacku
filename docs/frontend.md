@@ -652,7 +652,8 @@ The page makes sure that a pinned base matches the spelling and language. It nev
 Without a base pin, it shows every eligible computable alternative for that base word in the selected language.
 A `form=tervecnu` parameter keeps the requested spelling after the same morphological analysis establishes it.
 That alias page reads `GET /words/WORD_ID` for the alias word ID and includes stored `tervecnu` definitions and its matching virtuals.
-For an alias without a stored headword, the client supplies `spelling=tervecnu` so that the server can recover the spelling from the request.
+The client supplies `spelling` on every word page read. Without `spelling`, the response contains no virtuals.
+If the snapshot has no stored definition of the word, the `word` of the response is the requested spelling.
 The server requires its NFC word object to hash to `WORD_ID`. A mismatch returns HTTP 400.
 
 The word response owns the combined `layers`, `scores`, `virtuals`, and `virtual_statuses`. Clients never concatenate independently ranked layer lists.
@@ -679,6 +680,7 @@ A compound base requires the remaining component sequence as a whole.
 Recognition tests two candidates in order: the normalized tail after the first rafsi and its join, and the remaining parts rebuilt by profile bonding.
 A candidate counts only when the profile parses it back as a non-`zei` lujvo with the exact remaining part texts.
 Current automatic recognition excludes conversion chains and arbitrary phrases.
+A single cmavo with a predicate frame is a base like a brivla.
 A phrase whose base is a `zei` compound counts as one base word.
 Recognition excludes a `zei` compound that contains the conversion.
 The snapshot supplies the rafsi evidence. Missing evidence and parser limits produce an unavailable analysis, not a guessed base.
@@ -1934,9 +1936,9 @@ Public reads need no account. Public event admission follows published quotas an
 | `GET /packages/LANGUAGE?snapshot=S&version=N`                     | Version 3 search package manifest and content hashes, including stored and virtual candidate rows.                                                                                                                   |
 | `POST /search`                                                    | Remote draft search. The JSON body carries the GET search fields and returns the same `SearchResponse`.                                                                                                              |
 | `GET /search?q=Q&language=L&view=V&snapshot=S&retired=1`          | Active publications and active virtual rows are ordinary hits. Retired virtuals follow `retired=1`. Each virtual preview carries the status derived from its base. Signed previews retain publication status. Other `retired` values return HTTP 400. |
-| `GET /words/WORD_ID?view=V&snapshot=S&reviewers=1&inputs=1&spelling=FORM` | Stored and virtual candidate IDs with combined layers, rafsi claims, and attributed scores. Optional `spelling` resolves an unstored alias and must match `WORD_ID`. `reviewers=1` adds bounded details. Other `reviewers` values return HTTP 400. `inputs=1` adds `ranking_inputs`, the public inputs of a local ranking. Other `inputs` values return HTTP 400. |
+| `GET /words/WORD_ID?view=V&snapshot=S&reviewers=1&inputs=1&spelling=FORM` | Stored and virtual candidate IDs with combined layers, rafsi claims, and attributed scores. Optional `spelling` resolves virtual candidates for the word and must match `WORD_ID`. Without `spelling`, the response has no virtuals. `reviewers=1` adds bounded details. Other `reviewers` values return HTTP 400. `inputs=1` adds `ranking_inputs`, the public inputs of a local ranking. Other `inputs` values return HTTP 400. |
 | `GET /ranking-base?snapshot=S&view=V` | The word-independent public inputs of a local ranking for one snapshot and view, with their ID. |
-| `GET /virtual-definitions/ID?base=E&conversion=C&rule=R&view=V&snapshot=S` | Resolve and compute an exact virtual target, its base status, and independent score. No stored event or body is returned for the virtual. |
+| `GET /virtual-definitions/ID?base=E&conversion=C&rule=R&view=V&snapshot=S` | Resolve an exact virtual target, its base status, and independent score. No converted content, stored event, or body is returned for the virtual. |
 | `GET /identities/KEY?view=V&snapshot=S`                           | Effective profile claims, continuity state, and activity counts for one signing key.                                                                                                                                 |
 | `GET /identities/KEY/activity?view=V&snapshot=S&after=ID&limit=N` | Events signed by that key in event-ID order, with their interpretation and local receipt position.                                                                                                                   |
 | `GET /records?snapshot=S&after=ID&limit=N`                        | Snapshot records: envelope, body, and body status, bounded by count and bytes.                                                                                                                                      |
@@ -2196,7 +2198,7 @@ Receipt = {
 Calculation = {
   incomplete_identities: [identity-string],
   suspensions: [{identity: identity-string, cause: event-ID, reason: code-string}],
-  algorithm: "simple-routes-bounds-v1", budget: integer, completed: integer,
+  algorithm: "simple-routes-bounds-v1" | "simple-routes-shun-v1", budget: integer, completed: integer,
   exact: boolean, overlay: ID, inventory: ID, logical_inventory: ID
 }
 Score = {
@@ -2246,9 +2248,9 @@ PublicationStatus = {
   controller: identity-string | null, claim: event-ID | null
 }
 WordResponse = {
-  status_version: 2, snapshot: ID, view: event-ID, calculation: Calculation | null,
-  word: WordObject | null, definitions: [candidate-ID], rafsi: [event-ID],
-  virtuals: [VirtualReference], virtual_statuses: [VirtualStatus],
+  status_version: 3, snapshot: ID, view: event-ID, calculation: Calculation | null,
+  word: WordObject | null, definitions: [event-ID], rafsi: [event-ID],
+  virtuals?: [VirtualReference], virtual_statuses?: [VirtualStatus],
   assignments: [{id: rafsi-pair-ID, claims: [event-ID], status: pair-status}],
   scores: [Score], statuses: [PublicationStatus], layers: [[candidate-ID]],
   unavailable_scores: [candidate-ID | rafsi-pair-ID],
@@ -2273,12 +2275,11 @@ SearchPreview = {
 }
 VirtualDescriptor = {base: event-ID, conversion: "se" | "te" | "ve" | "xe", rule: "place-conversion-v1"}
 VirtualReference = {id: virtual-ID, descriptor: VirtualDescriptor, base_body: body-ID,
-                    word: WordObject, base_word: WordObject}
+                    word: WordObject | null, base_word: WordObject | null}
 VirtualStatus = {id: virtual-ID, base: event-ID, eligibility: "eligible" | "inactive" | "unavailable",
                  base_status: PublicationStatus | null, reasons: [code-string]}
 VirtualResponse = {snapshot: ID, view: event-ID, id: virtual-ID, descriptor: VirtualDescriptor,
-                   base_body: body-ID | null, word: WordObject | null,
-                   content: VirtualProjection | null, status: VirtualStatus,
+                   base_body: body-ID, word: WordObject | null, status: VirtualStatus,
                    score: Score | null, calculation: Calculation | null}
 Error = {code: string, message: string, event: event-ID | null, field: string | null}
 ```
@@ -2321,7 +2322,7 @@ A client authenticates each envelope and body through the shared core as it stor
 
 A candidate ID is a signed definition event ID or a `jvv1:` virtual ID. Word layers contain those candidate IDs only.
 Every returned virtual target has one `VirtualReference` in the same response. References sort by virtual ID without duplicates.
-`VirtualProjection` is the exact seven-field content object in the format's [conversion rule](format.md#conversion-rule).
+In `VirtualReference`, `word` and `base_word` are both null only if the snapshot has no body for the base. In a search response they are never null, because a search hit comes from a body.
 Virtual statuses refer to their real base status. They never fabricate a publication-status event for the virtual.
 `statuses` contains signed publications only. `virtual_statuses` contains one entry for each returned virtual target.
 The search response's `virtuals` array describes every virtual ID in its hits. A display alias does not replace its canonical score word.
@@ -2331,11 +2332,12 @@ The table's unavailable score status returns no numerical `Score`. Direct lookup
 For import-derived virtuals, ordinary word responses include selected bases only, even without an exact base-event pin.
 Virtuals of unselected imports appear in none of `definitions`, `virtuals`, `virtual_statuses`, `layers`, `scores`, or `unavailable_scores`.
 An explicit descriptor lookup still reports an unselected base as unavailable under the base-state table.
-Virtual references and candidate fields are required in this prelaunch API revision. Existing prototype data must be rebuilt where those fields are absent.
+A word response has `virtuals` and `virtual_statuses` exactly when the request has `spelling`. They are empty for a word without conversions.
+In a search response, virtual references and candidate fields are required in this prelaunch API revision. Existing prototype data must be rebuilt where those fields are absent.
 
 A virtual lookup requires its complete descriptor in the query. The server makes sure that it hashes to the requested ID.
 A malformed or mismatched descriptor returns HTTP 400. A deterministically invalid base or permutation returns HTTP 422 with `invalid_virtual`.
-Unavailable base content returns null content and score, with its unavailable status and reason. A resource failure follows the ordinary HTTP 503 rule.
+An unavailable virtual returns a null score and calculation, with its unavailable status and at least one reason. A conflicted base gives the reason `conflicted`, and an unselected import gives `not_selected`. Its word is null only if the snapshot has no body for the base. A resource failure follows the ordinary HTTP 503 rule.
 The client authenticates the base through the event and body endpoints before calling the local core or signing a judgment.
 `/events` and `/bodies` remain immutable-object routes. They never return a fabricated virtual envelope or body.
 
