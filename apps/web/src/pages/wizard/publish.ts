@@ -113,7 +113,7 @@ export async function publishPage(
   try {
     draft = await loadDraft(app, { signal: context.signal });
   } catch (error) {
-    if (_route.params.has("resume")) throw error;
+    if (new URLSearchParams(location.search).has("resume")) throw error;
     readFailure();
     return;
   }
