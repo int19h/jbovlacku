@@ -21,7 +21,7 @@ jobs:
     # 51870924865 took 37 to 64 minutes, and run 51867986497 timed out at
     # 75 minutes while run 51867980883 on the same revision took 42 minutes.
     # Cargo builds tests at opt-level 2 with debug assertions and overflow
-    # checks enabled, which keeps the job well under 30 minutes across runners.
+    # checks enabled, and optimized run 51889794394 took 8.5 minutes.
     timeout-minutes: 30
     env:
       CARGO_BUILD_JOBS: "2"

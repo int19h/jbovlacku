@@ -589,7 +589,7 @@ for (const spelling of ["bangu", "Bangu", "ban,gu", ".Bangu."])
       value.typedSpelling = spelling;
       await store.put("drafts", "current", value);
     }, spelling);
-    await page.goto("/new/gismu?evidence=1");
+    await page.goto("/new/gismu?evidence=1&start=1");
     const primary = page.getByRole("button", {
       name: "Use bangu",
       exact: true,
@@ -745,7 +745,7 @@ test("a different normalized gismu candidate still asks in evidence mode", async
   page,
 }) => {
   await seedBuilder(page, "gismu");
-  await page.goto("/new/gismu?evidence=1");
+  await page.goto("/new/gismu?evidence=1&start=1");
   await page.getByRole("button", { name: "Choose cukta", exact: true }).click();
   const primary = page.getByRole("button", { name: "Use cukta", exact: true });
   await expect(primary).toBeEnabled();
@@ -994,7 +994,7 @@ test("repeated gismu evidence visits retain typed identity and later replacement
 }) => {
   await seedBuilder(page, "gismu");
   for (let visit = 0; visit < 2; visit++) {
-    await page.goto("/new/gismu?evidence=1");
+    await page.goto("/new/gismu?evidence=1&start=1");
     await expect(
       page.getByRole("button", { name: "Use bangu", exact: true }),
     ).toBeEnabled();
@@ -1022,7 +1022,7 @@ test("gismu replacement reviews retained annotations and manual Form Use rebinds
   page,
 }) => {
   await seedBuilder(page, "gismu");
-  await page.goto("/new/gismu?evidence=1");
+  await page.goto("/new/gismu?evidence=1&start=1");
   await page.getByRole("button", { name: "Use bangu", exact: true }).click();
   await expect(page).toHaveURL(/\/new\/places$/);
   await page.goto("/new/gismu");

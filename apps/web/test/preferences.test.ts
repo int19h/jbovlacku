@@ -745,8 +745,25 @@ for (const action of ["select", "reset", "fallback"] as const) {
   test(`a late Trust ${action} save keeps the destination page and global view`, async ({
     page,
   }) => {
-    await page.goto("/trust");
-    await expect(page.getByLabel("Signed view event ID")).toBeVisible();
+    if (action === "fallback") {
+      await page.goto("/trust");
+      await page
+        .getByRole("radio", { name: "Mine: site view + my choices" })
+        .check();
+      await expect(
+        page.getByRole("link", { name: "Trust: personal view", exact: true }),
+      ).toBeVisible();
+      await page.route("**/api/v1/ranking-base?*", (route) =>
+        route.fulfill({ status: 503, body: "unavailable" }),
+      );
+      await page.goto("/word/cukta");
+      await expect(
+        page.getByRole("button", { name: "Use the site view", exact: true }),
+      ).toBeVisible();
+    } else {
+      await page.goto("/trust");
+      await expect(page.getByLabel("Signed view event ID")).toBeVisible();
+    }
     if (action === "reset") {
       await page.getByLabel("Signed view event ID").fill(fixture().view);
       await page

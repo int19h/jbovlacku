@@ -391,6 +391,37 @@ export class LocalStore {
     string,
     { revision: string; value: unknown }
   >();
+  private packageChannel: BroadcastChannel | null = null;
+  private readonly packageListeners = new Set<() => void>();
+  private notifyPackagesChanged(): void {
+    if (typeof BroadcastChannel === "undefined") return;
+    if (this.packageChannel) {
+      this.packageChannel.postMessage(this.name);
+      return;
+    }
+    const channel = new BroadcastChannel("jbovlacku-packages");
+    channel.postMessage(this.name);
+    channel.close();
+  }
+  /** Subscribes to package writes and removals committed by other tabs. */
+  onPackagesChanged(listener: () => void): () => void {
+    if (typeof BroadcastChannel === "undefined") return () => {};
+    this.packageListeners.add(listener);
+    if (!this.packageChannel) {
+      this.packageChannel = new BroadcastChannel("jbovlacku-packages");
+      this.packageChannel.addEventListener("message", (event) => {
+        if (event.data !== this.name) return;
+        for (const callback of [...this.packageListeners]) callback();
+      });
+    }
+    return () => {
+      this.packageListeners.delete(listener);
+      if (!this.packageListeners.size && this.packageChannel) {
+        this.packageChannel.close();
+        this.packageChannel = null;
+      }
+    };
+  }
   constructor(readonly name = "jbovlacku-browser-v1") {
     this.database = new Promise((resolve, reject) => {
       const request = indexedDB.open(name, 6);
@@ -658,7 +689,10 @@ export class LocalStore {
         };
       } else save();
       tx.oncomplete = () => {
-        if (store === "packages" && saved) this.packageCache.delete(id);
+        if (store === "packages" && saved) {
+          this.packageCache.delete(id);
+          this.notifyPackagesChanged();
+        }
         resolve(saved);
       };
       tx.onabort = () =>
@@ -1315,7 +1349,10 @@ export class LocalStore {
       if (store === "packages")
         tx.objectStore("packageRevisions").put(revision, id);
       tx.oncomplete = () => {
-        if (store === "packages") this.packageCache.delete(id);
+        if (store === "packages") {
+          this.packageCache.delete(id);
+          this.notifyPackagesChanged();
+        }
         resolve();
       };
       tx.onabort = () =>

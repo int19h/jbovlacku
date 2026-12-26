@@ -24,6 +24,7 @@ import {
   DraftSaver,
   formPath,
   loadDraft,
+  packageChangeNotice,
   stepBar,
 } from "./common.ts";
 
@@ -88,7 +89,7 @@ export function nextActionLabel(kind: LexicalKind | null): string {
   }
 }
 export async function typePage(
-  _route: Route,
+  route: Route,
   context: RenderContext,
   app: App,
 ) {
@@ -136,7 +137,8 @@ export async function typePage(
       : spelling && draft.kind === "lujvo"
         ? "Link the lujvo parts"
         : nextActionLabel(draft.kind);
-  main.append(stepBar(draft, 2));
+  const notice = packageChangeNotice(app, context, saver);
+  main.append(stepBar(draft, 2), notice);
   const columns = el("div", { class: "two-col" });
   const section = el("section", { "aria-labelledby": "h1", class: "main-col" });
   section.append(
@@ -231,7 +233,7 @@ export async function typePage(
       }
     }
     rootWarnings.append(
-      link("Add source-language evidence", "/new/gismu?evidence=1", {
+      link("Add source-language evidence", "/new/gismu?evidence=1&start=1", {
         class: "touch-link",
       }),
     );
