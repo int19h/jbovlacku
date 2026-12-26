@@ -3,7 +3,7 @@
   "contract": "docs/format.md",
   "language_rule": "well-formed RFC 5646 section 2.1 syntax, lowercase ASCII, at most 63 bytes; no IANA registry membership test",
   "sha256": {
-    "docs/format.md": "sha256:8f5de8575130c74613caf5248fa780da142e3799b01b2fd13aa1331f9cd5e5b4",
+    "docs/format.md": "sha256:c8c78363df93ce23005e30155b36b47a586f2c2cf2fd4c889df82bb4ceaf63a4",
     "tests/fixtures/provenance.json": "sha256:0e02ac2b806d9ec487906372333047fb28c07bdec62f8052f995bbecfc16e7d8",
     "tests/fixtures/corpus.json": "sha256:c3979f04424b20488fe4c46905bc2c45715a59d2224009dae508c325599396a5",
     "tests/fixtures/definition.json": "sha256:db22b039c31d791c65189d872eb809ed1929fc4e9e0aaebe960ea9d856808e68",
