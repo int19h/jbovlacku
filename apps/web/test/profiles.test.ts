@@ -420,7 +420,7 @@ test("an unknown profile or a resource failure leaves scores unavailable without
   );
   await details.locator("summary").click();
   await expect(details).toContainText(
-    "Ranking for this word is unavailable in this snapshot.",
+    "Ranking for this word is unavailable in this view.",
   );
   await page.unroute("**/api/v1/words/**");
   // The local cache keys by view: a ranking for one view never answers for another.

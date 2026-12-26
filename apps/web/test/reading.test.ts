@@ -478,7 +478,7 @@ test("word pages show tied layers, deprecated and unavailable definitions, and n
   // The deprecated definition says so, and the unavailable one assumes no number.
   await expect(
     page.getByRole("img", {
-      name: "Deprecated definition. Judgments are inactive.",
+      name: "Retired definition. Its judgments do not count toward its score.",
     }),
   ).toBeVisible();
   await expect(

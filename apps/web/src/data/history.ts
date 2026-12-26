@@ -507,6 +507,37 @@ export function deriveRegisters(
     judgments,
   };
 }
+/**
+ * The keys of the reader: the signing key, then each earlier key that proved
+ * transfer links reach, in order.
+ */
+export const keyChain = (history: OwnHistory): string[] => [
+  history.identity,
+  ...[...(history.inherited?.values() ?? [])].map(
+    (transfer) => history.events.get(transfer)!.header.issuer,
+  ),
+];
+export type StatusValue = "active" | "deprecated";
+export interface StatusChoice {
+  id: string;
+  value: StatusValue;
+}
+/**
+ * The reader's own status choices for one definition, sorted by ID. No later
+ * own choice follows one of them.
+ */
+export function statusChoices(
+  history: OwnHistory,
+  target: string,
+): StatusChoice[] {
+  const records = groupRecords(history, "status.set", (action) =>
+    String(action.target),
+  ).get(target);
+  return registerHeads(history, records ?? []).map(({ id, header }) => ({
+    id,
+    value: header.action.value as StatusValue,
+  }));
+}
 export interface TrustHead {
   id: string;
   /** The key that the reader signed. */

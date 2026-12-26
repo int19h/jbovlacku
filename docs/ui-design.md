@@ -239,7 +239,12 @@ The current user's weight follows the calculation and personal overlay. It never
 The place strip uses the sunk surface and lists each place number and its short gloss.
 Missing descriptions offer “Add descriptions.” A revision notice names its proposer and provides “Compare.”
 Source and History remain named disclosures. Source exposes original Lensisku text and numeric account evidence when available.
-Each block includes “Revise.” Lower-ranked definitions retain the same block layout with secondary text.
+Each block includes “Revise.” A native definition that the selected key controls also has “Retire” or “Restore” there, as quiet buttons.
+The public status follows the byline in small text. The author's own status messages stand above these tools, in small text, with “Refresh status” when the page can be behind.
+Retire and Restore open the shared confirmation sheet. It lists the definition, language, record and signing key as text, and long IDs wrap at 360px.
+After the confirmation, focus moves to the definition and stays there through the refresh. After a cancel, it returns to the button.
+A double click on a button that opens a confirmation sheet only opens it. A double click on a button of the sheet does nothing on the page below. A new click works at once.
+Lower-ranked definitions retain the same block layout with secondary text.
 After the last definition, offer “Add a definition,” “Add a translation,” and See also links.
 Rafsi claims retain their separate pair judgments, status, conflicts, and rationale.
 
