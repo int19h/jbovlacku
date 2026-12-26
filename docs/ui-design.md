@@ -122,6 +122,9 @@ Inline prose links and place markers use the [WCAG inline exception](https://www
 They remain clickable without overlapping enlarged hit areas.
 Small glyphs can remain visually compact within that target. Adjacent targets must not overlap.
 
+A double click or a quick double tap has the result of one press if either press is on a control that opens a draft, on a confirmation sheet, or on a status control of a definition.
+A double click on “Retire” only opens its sheet, for example, and a double click on a button of the sheet does nothing on the page below. A separate new press and the keyboard work at once.
+
 Place markers use a 1.5px border and a circular shape of 1.45em, with a 0.7em number and weight 650.
 Their accessible name is “place N.” Word-page markers link to the declared place rows.
 For numbers above 20, use an outlined numeric badge with the same accessible name.
@@ -243,7 +246,6 @@ Each block includes “Revise.” A native definition that the selected key cont
 The public status follows the byline in small text. The author's own status messages stand above these tools, in small text, with “Refresh status” when the page can be behind.
 Retire and Restore open the shared confirmation sheet. It lists the definition, language, record and signing key as text, and long IDs wrap at 360px.
 After the confirmation, focus moves to the definition and stays there through the refresh. After a cancel, it returns to the button.
-A double click on a button that opens a confirmation sheet only opens it. A double click on a button of the sheet does nothing on the page below. A new click works at once.
 Lower-ranked definitions retain the same block layout with secondary text.
 After the last definition, offer “Add a definition,” “Add a translation,” and See also links.
 Rafsi claims retain their separate pair judgments, status, conflicts, and rationale.
@@ -254,7 +256,7 @@ The first wizard screen uses two columns with a 40px gap when space permits.
 The left column asks “What does the word mean?” and provides a meaning textarea, language select, and optional Lojban word.
 Below the optional word field, show local morphology detection and the exact-word lookup state.
 An existing word shows “Already exists”, a word link, its definitions, and “Add a definition”.
-An unavailable lookup says that the word could not be checked and offers an in-app consent dialog for the server check. A failed check offers a retry.
+Without a usable local package, the lookup says “No usable local package is available for this language.” and offers an in-app consent dialog for the server check. A failed check offers a retry.
 The right column is “Close in meaning,” with existing words and exact definitions.
 Both columns can start from a 360px basis and stack at narrow widths.
 
@@ -267,6 +269,11 @@ After consent, the panel asks for each word, pins the snapshot and view of the f
 “By meaning” also requires consent before any private text leaves the browser.
 The best match offers “Add a definition” and “Revise this one.” Other matches offer “Use this word.”
 The author can continue despite every match. The bottom action area shows “Saved in this browser” and “New word.”
+
+A link for another word, meaning, or revision opens the page “A draft is already saved” instead of the form.
+One sentence says that both choices keep the saved draft. “Continue my draft for ‘vlacku’ (en)” is the primary action.
+The other action is “Keep my draft and start a definition for ‘cukta’ (en)”, or the same words for a meaning, a translation, or a revision. Each label is clear without the sentence, and long labels wrap.
+A failed action offers “Try again” beside the other one. A change in another tab offers only “Check the draft”.
 
 Underscores remain draft placeholders until the author approves their numbering.
 The original meaning remains separate from later editable definition prose.
@@ -439,7 +446,8 @@ New submissions (definitions, revisions, rafsi rationales, profiles, and report 
 The shared linked notice reads “By publishing, you release your own text under CC0 1.0.”
 Publishing expresses agreement without a separate checkbox. Imported text retains its source rights claim rather than a fabricated legacy CC0 choice.
 
-An untested backup warning appears above Publish. The author can test it or proceed after the required loss warning.
+An untested backup warning appears above Publish. It starts with the link “Test your key backup”. The author can test it or proceed after the required loss warning.
+A root conflict line starts with its rule. Only a recorded run for the current spelling adds “New since the recorded run” or “Acknowledged in the recorded evidence”.
 The panel names each configured recipient and states that failed delivery remains in this browser for retry.
 The definition, author blessing, selected rafsi claims, and pair blessings persist as one intended local group before dispatch.
 Separate receipts describe their outcomes.

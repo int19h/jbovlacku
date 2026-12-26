@@ -111,25 +111,27 @@ export async function typePage(
       : analysis.kind
     : null;
   if (draft.detectionFor !== spelling) {
-    if (draft.kind === null || draft.kind === draft.autoDetectedKind) {
-      if (confirmKindChange(draft, detected)) {
-        if (detected) draft.autoDetectedKind = detected;
-      } else {
+    saver.autosave(() => {
+      if (draft.kind === null || draft.kind === draft.autoDetectedKind) {
+        if (confirmKindChange(draft, detected)) {
+          if (detected) draft.autoDetectedKind = detected;
+        } else {
+          draft.review = [...new Set([...draft.review, "word type"])];
+        }
+      } else if (detected && draft.kind !== detected) {
         draft.review = [...new Set([...draft.review, "word type"])];
       }
-    } else if (detected && draft.kind !== detected) {
-      draft.review = [...new Set([...draft.review, "word type"])];
-    }
-    draft.detectionFor = spelling;
-    saver.touch();
+      draft.detectionFor = spelling;
+    });
   }
   if (
     detected &&
     draft.kind === detected &&
     draft.review.includes("word type")
   ) {
-    draft.review = draft.review.filter((field) => field !== "word type");
-    saver.touch();
+    saver.autosave(() => {
+      draft.review = draft.review.filter((field) => field !== "word type");
+    });
   }
   const labelFor = () =>
     spelling && (draft.kind === "gismu" || draft.kind === "fuhivla")
@@ -405,7 +407,9 @@ export async function typePage(
         if (!draft.kind || !confirmKindChange(draft, draft.kind)) return;
         const places =
           spelling && (draft.kind === "gismu" || draft.kind === "fuhivla");
-        draft.step = Math.max(draft.step, places ? 4 : 3) as Draft["step"];
+        saver.autosave(() => {
+          draft.step = Math.max(draft.step, places ? 4 : 3) as Draft["step"];
+        });
         if (!(await saver.flush())) return;
         navigate(places ? "/new/places" : formPath(draft));
       },

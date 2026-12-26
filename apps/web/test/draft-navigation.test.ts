@@ -155,7 +155,7 @@ for (const action of ["Back", "Add a word"] as const) {
         "Saved in this browser",
       );
       await expect(
-        page.getByRole("button", { name: "keep this copy", exact: true }),
+        page.getByRole("button", { name: "Keep both copies", exact: true }),
       ).toHaveCount(0);
       const edited = await draftRows(page);
       expect(edited.find((row) => row.key === before.savedKey).draft).toEqual(
@@ -184,7 +184,7 @@ for (const action of ["Back", "Add a word"] as const) {
 }
 
 for (const boundary of ["before the current read", "before the transaction"]) {
-  test(`a duplicate draft resume ${boundary} shows the current draft instead of hiding it`, async ({
+  test(`a duplicate draft resume ${boundary} names the saved draft that another tab opened`, async ({
     page,
   }) => {
     const before = await revisionWithSavedDraft(page);
@@ -217,13 +217,16 @@ for (const boundary of ["before the current read", "before the transaction"]) {
     } finally {
       await page.evaluate(() => (window as any).__releaseRestore());
     }
+    await expect(page.locator("main")).toContainText(
+      "That saved draft is no longer available at this link.",
+    );
+    await page
+      .getByRole("link", { name: "Open the current draft", exact: true })
+      .click();
     await expect(page).toHaveURL(/\/new\/meaning$/);
     await expect(
       page.getByRole("textbox", { name: "Meaning", exact: true }),
     ).toHaveValue(before.original.meaning);
-    await expect(
-      page.getByRole("heading", { name: "Saved drafts", exact: true }),
-    ).toHaveCount(0);
     const rows = await draftRows(page);
     expect(rows).toHaveLength(2);
     expect(rows.find((row) => row.key === "current").draft.text).toEqual(
@@ -505,15 +508,21 @@ test("a concurrent draft edit keeps an unconsumed resume available without retry
     );
   });
   await page.evaluate(() => (window as any).__releaseRestore());
+  await expect(page.locator("main")).toContainText(
+    "The current draft changed before the saved draft opened. Choose the draft to open.",
+  );
   const meaning = page.getByRole("textbox", { name: "Meaning", exact: true });
-  await expect(meaning).toHaveValue("The other tab's newer meaning.");
+  await expect(meaning).toHaveCount(0);
   expect(new URL(page.url()).searchParams.get("resume")).toBe(before.savedKey);
   let rows = await draftRows(page);
   expect(rows).toHaveLength(2);
   expect(rows.find((row) => row.key === before.savedKey).draft).toEqual(
     before.original,
   );
-  // An ordinary step link leaves the pending request without retrying it.
+  // The current draft opens at its step, without retrying the request.
+  await page
+    .getByRole("link", { name: "Open the current draft", exact: true })
+    .click();
   await page
     .getByRole("list", { name: "Steps" })
     .getByRole("link", { name: /^Type\b/ })

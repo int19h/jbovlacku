@@ -228,6 +228,12 @@ export interface Draft {
   savedDrafts?: { key: string; label: string }[];
   /** The ordinary revision notice waits until the editor first shows it. */
   revisionNotice?: string[];
+  /**
+   * The revision of a draft that the app wrote by itself, for a link or Add a word.
+   * Another request can replace the draft only while this is its present revision.
+   * A save that does not renew it, and the first edit, end that for good.
+   */
+  untouched?: string;
   /** Private suggestions, logs, and undo records. These fields never enter a signed body. */
   ai?: import("./assistance.ts").AssistanceData;
   version: 2;

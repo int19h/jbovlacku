@@ -13,6 +13,7 @@ import {
   describe,
   download,
 } from "../../lib/dom.ts";
+import { onePress } from "../../lib/double-press.ts";
 import {
   navigate,
   replaceQuery,
@@ -32,6 +33,7 @@ import { lexicalKinds, type LexicalKind } from "../../model/types.ts";
 import {
   DraftConflictError,
   SavedDraftUnavailableError,
+  isUntouched,
   type ExpectedDraft,
 } from "../../data/store.ts";
 import { assistanceSaveKey, retainAssistance } from "../../model/assistance.ts";
@@ -53,6 +55,10 @@ export function formPath(draft: Draft): string {
 }
 export function stepPath(step: number): string {
   return steps.find((s) => s.number === step)?.path ?? "/new/meaning";
+}
+/** The page that continues a saved draft at its own step. */
+export function draftPath(draft: Draft): string {
+  return draft.step === 3 ? formPath(draft) : stepPath(draft.step);
 }
 /**
  * A draft that an older build of this client saved. It is kept as it is
@@ -103,9 +109,22 @@ export function convertLegacyDraft(stored: Record<string, unknown>): Draft {
   });
   return draft;
 }
+/** Storage could not open the requested draft. It never means that no draft exists. */
+export class DraftOpenError extends Error {
+  constructor(public reason: unknown) {
+    super(describe(reason));
+  }
+}
+/** The last saved draft that this page opened, for a second press on its link. */
+let resumed: { key: string; revision: string } | null = null;
+/**
+ * Reads the current draft, after it opens the saved draft that the address
+ * names. Null means that storage holds no draft. Every failure throws a
+ * DraftOpenError and leaves the address and the stored drafts as they were.
+ */
 export async function loadDraft(
   app: App,
-  options: { throwOnReadError?: boolean; signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal } = {},
 ): Promise<Draft | null> {
   if (!app.session.storageAvailable) return null;
   legacyDraft = null;
@@ -113,44 +132,24 @@ export async function loadDraft(
   const { signal } = options;
   try {
     signal?.throwIfAborted();
-    let savedDrafts = await app.store.savedDrafts();
-    signal?.throwIfAborted();
     const resume = url.searchParams.get("resume");
-    if (resume && /^saved:[0-9a-f-]{36}$/.test(resume)) {
-      const saved = await app.store.get<Draft>("drafts", resume);
-      if (saved?.version === 2) {
-        const current = await app.store.get<Draft>("drafts", DRAFT_KEY);
-        try {
-          const restored = await app.store.switchDraft(
-            current?.revision ?? null,
-            { resume },
-            signal,
-          );
-          savedDrafts = restored.savedDrafts ?? [];
-        } catch (error) {
-          if (
-            !(error instanceof DraftConflictError) &&
-            !(error instanceof SavedDraftUnavailableError)
-          )
-            throw error;
-          // Another restore or writer won. Show its current draft without retrying the switch.
-          savedDrafts = await app.store.savedDrafts();
-        }
-      } else {
-        // Another restore can consume the saved row before this read reaches it.
-        savedDrafts = await app.store.savedDrafts();
+    if (resume !== null) {
+      const current = await app.store.get<Draft>("drafts", DRAFT_KEY);
+      if (resumed?.key !== resume || resumed.revision !== current?.revision) {
+        const { revision } = await app.store.switchDraft(
+          current?.revision ?? null,
+          { resume },
+          signal,
+        );
+        resumed = { key: resume, revision };
       }
       signal?.throwIfAborted();
-      // A conflicting edit can leave the requested saved row untouched.
-      // Keep its request in the URL until the author leaves or retries it.
-      if (
-        location.href === url.href &&
-        !savedDrafts.some((saved) => saved.key === resume)
-      ) {
+      if (location.href === url.href) {
         url.searchParams.delete("resume");
         replaceQuery(url.searchParams);
       }
     }
+    const savedDrafts = await app.store.savedDrafts();
     const stored = await app.store.get<Draft>("drafts", DRAFT_KEY);
     signal?.throwIfAborted();
     if (stored && stored.version !== 2) {
@@ -186,8 +185,7 @@ export async function loadDraft(
     return null;
   } catch (error) {
     if (signal?.aborted) return null;
-    if (options.throwOnReadError) throw error;
-    return null;
+    throw new DraftOpenError(error);
   }
 }
 let pendingSaver: DraftSaver | null = null;
@@ -232,8 +230,8 @@ export function guardDraftNavigation(
         : path === "/new/gismu"
           ? "gismu"
           : saver.draft.kind;
-    if (!confirmKindChange(saver.draft, kind)) return false;
-    saver.touch();
+    if (!saver.autosave(() => confirmKindChange(saver.draft, kind)))
+      return false;
   }
   if (saver.leaving === target) return true;
   return saver.flush().then(
@@ -254,10 +252,11 @@ export function guardDraftNavigation(
 }
 /** The fields that make two draft copies the same for saving. */
 export function contentKey(draft: Draft): string {
-  const { revision, updatedAt, ai, ...rest } = draft;
+  const { revision, updatedAt, ai, untouched, ...rest } = draft;
   void revision;
   void updatedAt;
-  return JSON.stringify([rest, assistanceSaveKey(ai)]);
+  void untouched;
+  return JSON.stringify([rest, isUntouched(draft), assistanceSaveKey(ai)]);
 }
 /**
  * Saves the draft and reports the outcome through the save indicator.
@@ -269,6 +268,7 @@ export function contentKey(draft: Draft): string {
 export class DraftSaver {
   private timer: ReturnType<typeof setTimeout> | undefined;
   readonly indicator = el("span", {
+    ...onePress,
     class: "meta",
     role: "status",
     "aria-live": "polite",
@@ -280,7 +280,9 @@ export class DraftSaver {
   private savedRevision: string;
   /** The content of the last successful save, for the unchanged check. */
   private savedContent: string;
-  /** What storage held when the last save conflicted, for an explicit replacement. */
+  /** The content that the app itself last left in the draft. */
+  private ownContent: string;
+  /** What storage held when the last save conflicted, for an explicit choice. */
   private conflict: ExpectedDraft | null = null;
   private saving: Promise<boolean> | null = null;
   constructor(
@@ -288,12 +290,28 @@ export class DraftSaver {
     public draft: Draft,
   ) {
     this.savedRevision = draft.revision;
-    this.savedContent = contentKey(draft);
+    this.savedContent = this.ownContent = contentKey(draft);
     pendingSaver?.detach();
     pendingSaver = this;
   }
-  /** Schedules a save after edits settle. */
+  /** Records an edit by the author, also one that the author takes back. */
   touch() {
+    delete this.draft.untouched;
+    this.schedule();
+  }
+  /**
+   * Makes and saves a change of the app itself, such as an automatic detection.
+   * An untouched draft stays untouched only if nothing else changed it before.
+   */
+  autosave<T>(change: () => T): T {
+    const own = this.ownContent === contentKey(this.draft);
+    const result = change();
+    if (own) this.ownContent = contentKey(this.draft);
+    this.schedule();
+    return result;
+  }
+  /** Schedules a save after changes settle. */
+  private schedule() {
     if (this.detached) return;
     this.draft.updatedAt = Date.now();
     // After a conflict the message and its controls stay while edits continue.
@@ -328,7 +346,7 @@ export class DraftSaver {
         continue;
       }
       if (this.conflict) {
-        // The page copy is stale. Only an explicit choice replaces the stored draft.
+        // The page copy is stale. Only an explicit choice makes it current.
         this.report();
         return false;
       }
@@ -355,17 +373,34 @@ export class DraftSaver {
     this.failure = `Not saved: ${describe(error)}.`;
   }
   private async write(expected: ExpectedDraft): Promise<boolean> {
-    const revision = crypto.randomUUID();
+    let revision: string = crypto.randomUUID();
     // The write commits exactly this snapshot. Later edits stay unsaved
     // until their own write, whatever this one reports.
-    const content = contentKey(this.draft);
+    const snapshot: Draft = { ...this.draft, revision };
+    // Only the app's own content renews the proof that no author changed it.
+    if (isUntouched(this.draft) && contentKey(this.draft) === this.ownContent)
+      snapshot.untouched = revision;
+    else delete snapshot.untouched;
+    let content = contentKey(snapshot);
     try {
-      await this.app.store.saveDraft(
-        DRAFT_KEY,
-        { ...this.draft, revision },
-        expected,
-      );
+      if (this.conflict && typeof expected === "object") {
+        // The version of the other tab becomes a saved draft in the same transaction.
+        const kept = await this.app.store.switchDraft(
+          expected.revision,
+          this.draft,
+          undefined,
+          true,
+        );
+        this.draft.savedDrafts = kept.savedDrafts;
+        ({ revision } = kept);
+        content = contentKey(kept);
+        document
+          .querySelector(".saved-drafts")
+          ?.replaceWith(savedDraftLinks(kept.savedDrafts ?? []));
+      } else await this.app.store.saveDraft(DRAFT_KEY, snapshot, expected);
       this.draft.revision = revision;
+      // An edit during the write already removed the mark.
+      if (this.draft.untouched) this.draft.untouched = snapshot.untouched;
       this.savedRevision = revision;
       this.savedContent = content;
       this.conflict = null;
@@ -411,14 +446,24 @@ export class DraftSaver {
         text("."),
       );
     } else if (this.conflict) {
-      parts.push(text("Export this copy, or keep this copy."));
+      parts.push(
+        text(
+          this.conflict === "absent"
+            ? "Export this copy, or keep this copy."
+            : "Export this copy, or keep both. The other one becomes a saved draft.",
+        ),
+      );
     } else {
       parts.push(text("Export the draft."));
     }
     if (this.conflict)
       parts.push(
         text(" "),
-        button("keep this copy", () => void this.keepThisCopy(), small),
+        button(
+          this.conflict === "absent" ? "keep this copy" : "Keep both copies",
+          () => void this.keepThisCopy(),
+          small,
+        ),
       );
     else if (blockedTarget)
       parts.push(
@@ -427,12 +472,15 @@ export class DraftSaver {
       );
     this.indicator.replaceChildren(...parts);
   }
-  /** Replaces the stored draft with this page's copy after an explicit choice. */
+  /**
+   * Makes this page's copy current after an explicit choice. A stored draft of
+   * another tab stays as a saved draft. A new conflict or a failure keeps the choice.
+   */
   async keepThisCopy(): Promise<boolean> {
     while (this.saving) await this.saving;
     const expected = this.conflict;
     if (!expected) return this.flush();
-    this.conflict = null;
+    delete this.draft.untouched;
     if (!(await this.run(this.write(expected)))) return false;
     // Edits made while that write ran are written next.
     return this.flush();
@@ -490,7 +538,7 @@ export function stepBar(draft: Draft, current: number): HTMLElement {
 export function savedDraftLinks(
   entries: NonNullable<Draft["savedDrafts"]>,
 ): HTMLElement {
-  const links = el("div", { class: "saved-drafts" });
+  const links = el("div", { class: "saved-drafts", ...onePress });
   for (const [index, saved] of entries.entries())
     links.append(
       link(
@@ -535,22 +583,6 @@ export function actionBar(
   right.append(primary);
   bar.append(left, right);
   return bar;
-}
-/**
- * Starts a new draft. `expected` names the stored state this replaces: the
- * revision of the draft the user chose to replace, or "absent" for an
- * automatic start. A conflict means another tab changed the draft first.
- */
-export async function startDraft(
-  app: App,
-  patch: Partial<Draft>,
-  expected: ExpectedDraft,
-): Promise<Draft> {
-  pendingSaver?.detach();
-  const draft = newDraft(patch);
-  await app.store.saveDraft(DRAFT_KEY, draft, expected);
-  draft.savedDrafts = await app.store.savedDrafts();
-  return draft;
 }
 /**
  * Deletes the draft this page shows. Newer work that another tab saved
@@ -622,6 +654,7 @@ export function confirmKindChange(
       `Changing the type to ${kindLabel(kind ?? "none")} no longer uses: ${dropping.join(", ")}. Remove those fields? The prose and annotations stay.`,
     );
     if (!ok) return false;
+    delete draft.untouched;
   }
   selectWordKind(draft, kind);
   return true;

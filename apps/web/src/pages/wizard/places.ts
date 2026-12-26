@@ -30,7 +30,6 @@ import {
   link,
   checkbox,
   disclosure,
-  describe,
 } from "../../lib/dom.ts";
 import {
   navigate,
@@ -40,9 +39,7 @@ import {
 } from "../../app/router.ts";
 import type { App } from "../../app/context.ts";
 import {
-  draftFromBody,
   draftToBody,
-  revisionChanges,
   hintForChoice,
   kindChoices,
   retiredTagMeaning,
@@ -73,7 +70,6 @@ import {
   type LexicalKind,
   type TypeHint,
 } from "../../model/types.ts";
-import { loadDefinition } from "../../data/api.ts";
 import {
   countNodes,
   placeMarker,
@@ -88,10 +84,11 @@ import {
   removeFormationEvidence,
   DraftSaver,
   loadDraft,
-  startDraft,
+  pendingLegacyDraft,
   stepBar,
-  DRAFT_KEY,
 } from "./common.ts";
+import { renderLegacyDraft } from "./meaning.ts";
+import { emptyRequest, openRequest, revisionRequest } from "./request.ts";
 import { describeArity } from "../../components/definition.ts";
 import { showSignedAddress } from "../../components/signed-addresses.ts";
 import { signedAddress } from "../../model/address.ts";
@@ -431,6 +428,22 @@ function hintEditor(
   render();
   return box;
 }
+/** Fills an empty definition from Meaning, with its places. */
+function fillDefinition(draft: Draft) {
+  const proposal = numberPlaceholders(draft.meaning);
+  draft.text = editorToRichText(proposal.text, true);
+  if (!draft.structured) draft.text = remapRich(draft.text, () => "literal");
+  if (proposal.count && !draft.places.length && !draft.fixedZeroApproved) {
+    draft.places = Array.from(
+      { length: Math.min(256, proposal.count) },
+      (_, i) => newPlace(i + 1),
+    );
+    if (draft.frameMode === "none") draft.frameMode = "fixed";
+    draft.fixedZeroApproved = false;
+  }
+  draft.definitionInitialized = true;
+  draft.numberingApproved = false;
+}
 export async function placesPage(
   route: Route,
   context: RenderContext,
@@ -450,90 +463,36 @@ export async function placesPage(
     );
     return;
   }
+  const reviseId = route.params.get("revise");
+  const request = reviseId ? revisionRequest(reviseId) : null;
   let draft = await loadDraft(app, { signal: context.signal });
   if (!context.live()) return;
-  const reviseId = route.params.get("revise");
-  if (reviseId && (!draft || draft.parents[0] !== reviseId)) {
-    // Revise copies the publication into a new draft with its exact parent ID.
-    if (
-      draft &&
-      (countNodes(draft.text) || draft.meaning.trim()) &&
-      !confirm(
-        `Revising replaces the saved draft for "${draft.spelling || "a new word"}". Continue?`,
-      )
-    ) {
-      navigate("/new/meaning", { replace: true });
-      return;
-    }
-    try {
-      const record = await loadDefinition(reviseId);
-      if (!context.live()) return;
-      if (!record.body)
-        throw new Error(
-          record.bodyError ??
-            "The parent body is unavailable, so it cannot be revised.",
-        );
-      const origin =
-        record.envelope.header.action.origin === "import" ? "import" : "native";
-      const replaced = draft;
-      draft = draftFromBody(record.body, reviseId, origin, record.rawBody);
-      draft.savedDrafts = await app.store.savedDrafts();
-      draft.revisionNotice = revisionChanges(record.body, origin);
-      await app.store.saveDraft(
-        DRAFT_KEY,
-        draft,
-        replaced ? { revision: replaced.revision } : "absent",
-      );
-    } catch (error) {
-      main.append(
-        el("h1", { class: "page", text: "Revise" }),
-        p(describe(error), "notice"),
-      );
-      return;
-    }
+  const legacy = draft ? null : pendingLegacyDraft();
+  if (legacy && (full || request)) {
+    renderLegacyDraft(app, main, route, legacy);
+    return;
   }
-  if (!context.live()) return;
-  if (!draft) {
-    if (full)
-      draft = await startDraft(
-        app,
-        {
-          step: 4,
-          language: app.session.preferences.definitionLanguage,
-        },
-        "absent",
-      );
-    else {
-      navigate("/new/meaning", { replace: true });
-      return;
-    }
-  }
+  if (request || (full && !draft))
+    draft = await openRequest(
+      app,
+      context,
+      request ?? emptyRequest(app, 4),
+      draft,
+    );
+  else if (!draft) navigate("/new/meaning", { replace: true });
+  if (!draft) return;
   const saver = new DraftSaver(app, draft);
   if (
     !draft.definitionInitialized &&
     !countNodes(draft.text) &&
     draft.meaning.trim()
   ) {
-    const proposal = numberPlaceholders(draft.meaning);
-    draft.text = editorToRichText(proposal.text, true);
-    if (!draft.structured) draft.text = remapRich(draft.text, () => "literal");
-    if (proposal.count && !draft.places.length && !draft.fixedZeroApproved) {
-      draft.places = Array.from(
-        { length: Math.min(256, proposal.count) },
-        (_, i) => newPlace(i + 1),
-      );
-      if (draft.frameMode === "none") draft.frameMode = "fixed";
-      draft.fixedZeroApproved = false;
-    }
-    draft.definitionInitialized = true;
-    draft.numberingApproved = false;
-    saver.touch();
+    saver.autosave(() => fillDefinition(draft));
   }
   main.append(stepBar(draft, 4));
   if (draft.revisionNotice) {
     const changes = draft.revisionNotice;
-    delete draft.revisionNotice;
-    saver.touch();
+    saver.autosave(() => delete draft.revisionNotice);
     main.append(
       p(
         changes.length
@@ -642,11 +601,14 @@ export async function placesPage(
         detected !== "unknown" &&
         (draft.kind === null || draft.kind === draft.autoDetectedKind)
       ) {
-        if (confirmKindChange(draft, detected)) {
+        const changed = saver.autosave(() => {
+          if (!confirmKindChange(draft, detected)) return false;
           draft.autoDetectedKind = detected;
+          return true;
+        });
+        if (changed) {
           kind.input.value = detected;
           kindTag.textContent = `${kindLabel(detected)} · ${draft.language}`;
-          saver.touch();
         }
       }
     };
@@ -2238,7 +2200,7 @@ export async function placesPage(
       primary: {
         label: "Review",
         action: async () => {
-          draft.step = 5;
+          saver.autosave(() => (draft.step = 5));
           if (!(await saver.flush())) return;
           navigate("/new/publish");
         },

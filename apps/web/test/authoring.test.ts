@@ -59,7 +59,9 @@ test("a first-time contributor writes a short literal definition and publishes i
     "href",
     "https://creativecommons.org/publicdomain/zero/1.0/",
   );
-  await expect(page.getByText("Your key backup is untested.")).toBeVisible();
+  await expect(
+    page.getByText("Test your key backup. It is untested."),
+  ).toBeVisible();
   await expect(
     page.getByText("Signed with your key, with your endorsement."),
   ).toBeVisible();
@@ -1467,9 +1469,17 @@ test("a delayed automatic save never replaces newer content from another tab, an
     await (await import("node:fs/promises")).readFile(file!, "utf8"),
   );
   expect(content.meaning).toBe("First text, edited here.");
-  // An explicit choice replaces the stored draft with this copy.
-  await page.getByRole("button", { name: "keep this copy" }).click();
+  // An explicit choice makes this copy current and keeps the other version.
+  await page.getByRole("button", { name: "Keep both copies" }).click();
   await expect(status).toHaveText("Saved in this browser");
+  expect(
+    await page.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const store = new LocalStore();
+      const [entry, ...others] = await store.savedDrafts();
+      return [(await store.get("drafts", entry.key)).meaning, others.length];
+    }),
+  ).toEqual(["Text from another tab.", 0]);
   const kept = await storedMeaning();
   expect(kept.meaning).toBe("First text, edited here.");
   expect(kept.revision).not.toBe(newer);
@@ -1621,7 +1631,7 @@ test("a conflicting save keeps the editor on navigation and keeps its feedback w
     "Not saved: The draft changed in another tab.",
   );
   await expect(
-    page.getByRole("button", { name: "keep this copy", exact: true }),
+    page.getByRole("button", { name: "Keep both copies", exact: true }),
   ).toHaveCount(1);
   expect(await storedDraft(page)).toEqual({
     meaning: "Another tab.",
@@ -1640,9 +1650,9 @@ test("a conflicting save keeps the editor on navigation and keeps its feedback w
   await page.goBack();
   await expect(box).toHaveValue("My next edit.");
   await expect(page).toHaveURL(/\/new\/meaning$/);
-  // Keeping this copy saves it, and the link then works.
+  // Keeping both copies saves this one, and the link then works.
   await page
-    .getByRole("button", { name: "keep this copy", exact: true })
+    .getByRole("button", { name: "Keep both copies", exact: true })
     .click();
   await expect(status).toHaveText("Saved in this browser");
   expect((await storedDraft(page))?.meaning).toBe("My next edit.");
@@ -2465,7 +2475,7 @@ test("root conflicts of a gismu are checked again against the current package be
   await expect(page.locator("#app > [role=status]")).toHaveText(
     "The English search package is saved in this browser.",
   );
-  // A reviewed gismu draft whose recorded run acknowledged no conflict, for a form the package now holds.
+  // A reviewed gismu draft whose manual evidence names no conflict, for a form the package now holds.
   await page.evaluate(async (corePath) => {
     const core = await import(corePath);
     const { LocalStore } = await import(String("/src/data/store.ts"));
@@ -2507,19 +2517,17 @@ test("root conflicts of a gismu are checked again against the current package be
   }, corePath);
   await page.goto("/new/publish");
   const conflicts = page.getByRole("region", { name: "Known conflicts" });
-  await expect(conflicts).toContainText(
-    "Root conflicts were checked again against the local package",
-  );
-  await expect(conflicts).toContainText(
-    "New since the recorded run: identical conflict with cukta",
-  );
+  // The draft records a manual choice and no run, so nothing is new since a run.
+  await expect(conflicts).toContainText("Root conflicts in the local package");
+  await expect(conflicts).toContainText("identical conflict with cukta");
+  await expect(conflicts).not.toContainText("recorded run");
   const publish = page
     .locator("aside")
     .getByRole("button", { name: "Publish", exact: true });
   await expect(publish).toBeDisabled();
   await page
     .getByLabel(
-      /although the local package shows a new root conflict with cukta/,
+      /although the local package shows a known root conflict with cukta/,
     )
     .check();
   await expect(publish).toBeEnabled();

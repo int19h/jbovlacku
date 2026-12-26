@@ -91,9 +91,9 @@ export async function publishPage(
   const readFailure = () => {
     if (!context.live()) return;
     main.replaceChildren(
-      el("h1", { class: "page", text: "Saved publication" }),
+      el("h1", { class: "page", text: "Publish" }),
       p(
-        "The browser could not read the saved publication. Your saved records were not changed.",
+        "The browser could not read your saved work for this page, and nothing was changed.",
         "notice",
       ),
       button(
@@ -116,11 +116,9 @@ export async function publishPage(
   };
   let draft;
   try {
-    draft = await loadDraft(app, {
-      throwOnReadError: true,
-      signal: context.signal,
-    });
-  } catch {
+    draft = await loadDraft(app, { signal: context.signal });
+  } catch (error) {
+    if (new URLSearchParams(location.search).has("resume")) throw error;
     readFailure();
     return;
   }
@@ -352,7 +350,11 @@ export async function publishPage(
     (!draft.formation?.generated ||
       draft.formation.generated ===
         detectWord(body?.word.spelling ?? "").normalized);
-  const hasRecordedFormation = draft.formation !== null;
+  // Only a recorded run for this form shows which conflicts are new since then.
+  const recordedRun =
+    formationMatchesForm &&
+    draft.formation?.method === "algorithmic" &&
+    draft.formation.candidates.length > 0;
   const rootLine = el("p", { class: "meta" });
   conflicts.append(rootLine);
   if (draft.kind === "gismu" && body) {
@@ -374,12 +376,12 @@ export async function publishPage(
                 known.snapshot === inventory.snapshot,
             ),
         );
-        const coverage = hasRecordedFormation
+        const coverage = recordedRun
           ? "Root conflicts were checked again against the local package"
           : "Root conflicts in the local package";
         rootLine.textContent = `${coverage} of snapshot ${inventory.snapshot.slice(7, 19)}…. ${
           foundRoots.length
-            ? `${foundRoots.length} known ${foundRoots.length === 1 ? "conflict" : "conflicts"}.${hasRecordedFormation ? ` ${newRoots.length} new since the recorded run.` : ""}`
+            ? `${foundRoots.length} known ${foundRoots.length === 1 ? "conflict" : "conflicts"}.${recordedRun ? ` ${newRoots.length} new since the recorded run.` : ""}`
             : "No root conflict."
         }`;
         for (const c of foundRoots) {
@@ -388,7 +390,7 @@ export async function publishPage(
             inlineProse(
               "The word link belongs to this root conflict sentence.",
               text(
-                `${hasRecordedFormation ? (newRoots.includes(c) ? "New since the recorded run: " : "Acknowledged in the recorded evidence: ") : ""}${c.rule} conflict with `,
+                `${recordedRun ? (newRoots.includes(c) ? "New since the recorded run: " : "Acknowledged in the recorded evidence: ") : ""}${c.rule} conflict with `,
               ),
               link(c.spelling, routes.word(c.spelling), { lang: "jbo" }),
               text("."),
@@ -408,7 +410,7 @@ export async function publishPage(
       p(
         isZeiCompound(draft.compound)
           ? "Zei links whole component words. No rafsi assignment applies."
-          : `Component rafsi: ${inventoryCoverage(inventory)}${componentConflicts.length || !inventory.snapshot ? "" : " No competing claim is known in that coverage."}`,
+          : `Component rafsi: ${inventoryCoverage(inventory)}${componentConflicts.length || !inventory.snapshot || !inventory.hasClaims ? "" : " No competing claim is known in that coverage."}`,
         "meta",
       ),
     );
@@ -522,9 +524,9 @@ export async function publishPage(
       el(
         "p",
         { class: "notice", style: "margin-top:12px" },
-        link("Test it", routes.localIdentity),
+        link("Test your key backup", routes.localIdentity),
         text(
-          " — your key backup is untested. Publish now and test later if you need to. Losing this key without a backup makes this identity unusable.",
+          ". It is untested. You can publish now and test it later. Losing this key without a backup makes this identity unusable.",
         ),
       ),
     );
@@ -631,7 +633,7 @@ export async function publishPage(
     return before !== JSON.stringify(draft.formation);
   };
   if (foundRoots.length) {
-    const state = hasRecordedFormation && newRoots.length ? "new" : "known";
+    const state = recordedRun && newRoots.length ? "new" : "known";
     const collision =
       foundRoots.length === 1
         ? `a ${state} root conflict`
