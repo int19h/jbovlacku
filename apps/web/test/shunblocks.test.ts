@@ -294,10 +294,10 @@ test("a signed public shun is pending until delivered and never changes an older
   await expect
     .poll(() => outboxStates(page), { timeout: 20000 })
     .toEqual(["unknown"]);
-  await expect(page.getByRole("status")).toContainText(
-    "Delivery is not finished.",
+  await expect(page.getByRole("status")).toHaveText(
+    "Signed and saved here. Delivery is not finished. See Not delivered. It stays in history after you undo it. " +
+      PENDING_NOTE,
   );
-  await expect(page.getByRole("status")).toContainText(PENDING_NOTE);
   await expect(
     page.getByRole("link", { name: "1 not delivered" }),
   ).toBeVisible();
@@ -517,11 +517,10 @@ test("Make public and Undo on the Trust page say when delivery is not finished, 
     .click();
   await unlockIfAsked(page);
   await acceptFirstSignature(page);
-  await expect(shellStatus(page)).toContainText(
-    "Signed and saved here. Delivery is not finished. See Not delivered.",
+  await expect(shellStatus(page)).toHaveText(
+    "Signed and saved here. Delivery is not finished. See Not delivered. It stays in history after you undo it. " +
+      PENDING_NOTE,
   );
-  await expect(shellStatus(page)).toContainText(PENDING_NOTE);
-  await expect(shellStatus(page)).not.toContainText("Others can build on it");
   expect(await outboxStates(page)).toEqual(["unknown"]);
   await retryDelivery(page, ["accepted"]);
   // Undo with a failing delivery: the clear is saved here and not finished,
@@ -534,11 +533,8 @@ test("Make public and Undo on the Trust page say when delivery is not finished, 
     .filter({ hasNotText: "private" });
   await publicRow.getByRole("button", { name: "Undo" }).click();
   await unlockIfAsked(page);
-  await expect(shellStatus(page)).toContainText(
-    "Signed a clear and saved here. Delivery is not finished. See Not delivered.",
-  );
-  await expect(shellStatus(page)).toContainText(
-    "A private Ignore stays until you remove it.",
+  await expect(shellStatus(page)).toHaveText(
+    "Signed a clear and saved here. Delivery is not finished. See Not delivered. The earlier public choice stays in history. Your personal view follows the clear after delivery, when you recompute for the snapshot that holds it. A private Ignore stays until you remove it.",
   );
   // The outbox lists records by ID, so the states are compared as a set.
   expect((await outboxStates(page)).sort()).toEqual(["accepted", "unknown"]);
@@ -551,11 +547,10 @@ test("Make public and Undo on the Trust page say when delivery is not finished, 
     .getByRole("button", { name: "Trust" })
     .click();
   await unlockIfAsked(page);
-  await expect(shellStatus(page)).toContainText(
-    "Signed. Others can build on it. It stays in history after you undo it.",
+  await expect(shellStatus(page)).toHaveText(
+    "Signed. Others can build on it. It stays in history after you undo it. " +
+      PENDING_NOTE,
   );
-  await expect(shellStatus(page)).toContainText(PENDING_NOTE);
-  await expect(shellStatus(page)).not.toContainText("saved here");
   expect(await outboxStates(page)).toEqual([
     "accepted",
     "accepted",
@@ -569,12 +564,8 @@ test("Make public and Undo on the Trust page say when delivery is not finished, 
     .filter({ hasNotText: "private" });
   await publicRule.getByRole("button", { name: "Undo" }).click();
   await unlockIfAsked(page);
-  await expect(shellStatus(page)).toContainText(
-    "Signed a clear. The earlier public choice stays in history.",
-  );
-  await expect(shellStatus(page)).not.toContainText("saved here");
-  await expect(shellStatus(page)).toContainText(
-    "A private Ignore stays until you remove it.",
+  await expect(shellStatus(page)).toHaveText(
+    "Signed a clear. The earlier public choice stays in history. Your personal view follows the clear after delivery, when you recompute for the snapshot that holds it. A private Ignore stays until you remove it.",
   );
 });
 

@@ -117,7 +117,8 @@ Races between tabs, workers, or concurrent requests over the same storage are or
 If a check fails on a derived or downloaded item, the program discards that item and gets it again.
 The browser downloads the item again. The server rebuilds the item from its original records.
 If a check fails on an item that exists only in that storage, the program keeps the item and reports the failure.
-Examples of such items are keys, drafts, private trust choices, and records that wait for delivery in the browser, and original records and receipts on the server.
+In the browser, examples are keys, drafts, private trust choices, and records that wait for delivery.
+On the server, examples are original records and receipts.
 Damage to the server's original records needs a restore from a trusted backup.
 
 A deliberate edit of browser storage can give wrong results only to the person who made it.
@@ -410,7 +411,7 @@ An unusable source leaves the draft available for manual editing.
 
 One static module worker validates and searches saved packages outside the main thread.
 Download hashing and entry checks retain their existing download path.
-It retains two prepared packages by distinct in-memory identity. Within one page session, repeated queries on a retained snapshot reuse its prepared index directly with no new full IndexedDB read and no structural comparison while that snapshot remains in the two-entry caches. A distinct fresh clone with the same durable revision shares that preparation only after content equality against the trusted snapshot succeeds within the request budget, checking row order, exact container prototypes, own array keys, holes, and worker fields. Comparison walks both copies per reference with no pair memo, charges only the cold path's per-row units (zero units for an empty package), and caps each row's walk at the cold path's per-row bound, so comparison and fallback stay within twice the cold path's work for the same input, including zero rows. Equal content with a different internal sharing pattern still counts as equal within that cap, and a hand-edited package with shared parts costs the same per-reference work as the cold path, so a small configured work limit can refuse it. An unequal copy, or a comparison that exceeds the per-row cap, declines reuse and takes the cold path to validate and prepare the package under a new in-memory identity. Only an exhausted request budget ends the request with a preparation-limit error.
+It retains two prepared packages by distinct in-memory identity. Within one page session, repeated queries on a retained snapshot reuse its prepared index directly with no new full IndexedDB read and no structural comparison while that snapshot remains in the two-entry caches. A distinct fresh clone with the same durable revision shares that preparation only after content equality against the trusted snapshot succeeds within the request budget, checking row order, exact container prototypes, own array keys, holes, and worker fields. Comparison walks both copies per reference with no pair memo. It charges only the cold path's per-row units, or zero units for an empty package. It caps each row's walk at 40 steps plus six times that row's cold-path units. Comparison and fallback stay within twice the cold path's work for the same input, including zero rows. Equal content with a different internal sharing pattern still counts as equal within that cap, and a hand-edited package with shared parts costs the same per-reference work as the cold path, so a small configured work limit can refuse it. An unequal copy, or a comparison that exceeds the per-row cap, declines reuse and takes the cold path to validate and prepare the package under a new in-memory identity. Only an exhausted request budget ends the request with a preparation-limit error.
 Page reload closes that worker and clears the session package cache. The first search after reload reads, transfers, validates, and prepares the saved package again, catching out-of-band storage edits made while an earlier page stayed open that fail validation.
 
 Nearby lookup in the meaning step and part lookup in the lujvo builder use the same worker and prepared index.
@@ -820,6 +821,7 @@ The conversion offer reads “Use te vecnu” for either `te vecnu` or an unambi
 The author can inspect the conversion, edit the base places, or write a different meaning through the ordinary lujvo or Other path.
 The offer never asserts semantic equivalence from spelling alone. An unavailable analysis preserves the draft and explains its missing evidence.
 The author can continue with another definition of that word. An unavailable check says that the word could not be checked.
+An in-app dialog asks before the server check, and a failed server check offers a retry without another dialog.
 A local package only establishes presence or absence in its named language and snapshot.
 
 The author can use `___` for argument placeholders, but ordinary prose also works.
@@ -836,8 +838,10 @@ The “N placeholders found” message reports places, rather than placeholder o
 Before approval on the Places step, the author sees each part and the places that it uses.
 
 The nearby-definition panel uses its local lexical package by default. It does not inherit remote upload from the ordinary search setting.
-If the package is missing, offer a download or continue manually. No private draft uploads passively.
-An explicit remote lexical request requires disclosure and consent for the text sent.
+If the package is missing, or if a local check runs for five seconds without an answer, the panel offers a server search or continued manual editing. No private draft uploads passively.
+An explicit remote lexical request opens an in-app dialog that names the server, the definition language, and up to six query words.
+After consent, the panel sends one request for each word, pins the snapshot and view of the first answer, and ranks the combined results.
+Edits that keep the same words and language keep the results without new requests. A failed run offers a retry without another dialog.
 A “by meaning” choice enables the selected semantic-search profile after consent.
 The panel shows exact words, definitions, and languages beside each result.
 
@@ -927,7 +931,8 @@ Unknown analysis shows its diagnostics and permits an experimental type.
 With a typed gismu or fu'ivla, type confirmation opens Places.
 A typed gismu shows nonblocking identical, final-vowel, and similar-consonant warnings beside confirmation, with links to every known conflicting word.
 Publish repeats that conflict review. Missing inventory coverage remains visible.
-An optional link opens the gismu builder for source-language evidence without replacing an equivalent typed spelling.
+An optional link opens the gismu builder at `/new/gismu?evidence=1&start=1` for source-language evidence without replacing an equivalent typed spelling.
+The `start=1` parameter sets the manual form and selection from the typed headword once and leaves the URL, so a reload keeps a later choice.
 Scoring uses the normalized form. The headword and its evidence binding keep the exact typed bytes.
 A different normalized candidate requires replacement confirmation.
 A typed lujvo opens the component builder. Cmavo, compound cmavo, letterals, cmevla, and other kinds open Form with the spelling filled in.
@@ -963,6 +968,8 @@ Fixed typed layout requires an exact construction under the selected evidence pr
 If a historical profile cannot construct that spelling, ordinary profile controls remain available.
 
 The fallback shows the current word's analyzed parts. Missing sources permit another analysis after a local package becomes available.
+Type, the lujvo builder, and the gismu generator read the saved search packages when they open.
+When another tab saves or removes a search package, the step never opens again by itself and instead shows a notice with the button “Use the current packages”.
 Repeated unresolved analysis preserves an ordinary profile that the author already chose.
 
 A spelling accepted from the ordinary builder keeps editable component rows when the builder reopens.
@@ -2092,6 +2099,7 @@ Float results cannot enter the exact algorithm field below.
 AssistanceProfile contains exactly id, label, provider, model, operations, and disclosure.
 
 Its ID is an opaque configuration name. Operations lists the supported assist operations from section 16. Other values are display strings.
+In `Capabilities`, `features.semantic_search` and `embedding_profiles` state that meaning search is configured on this server with an active published generation for the server view and a compatible query provider. `GET /embedding-profiles` reports exact indexing coverage and `query_available`.
 Public capability metadata never contains provider credentials or private endpoint URLs.
 The following objects define required response fields. Optional values use null rather than omitted fields, except the fields marked with `?`, which appear only when the request asks for them or when the server supports them.
 
@@ -2391,6 +2399,8 @@ Requests omit `version` or select `version=3`. Other versions are unavailable fo
 Each part contains `hash`, `bytes`, and `count`. Its hash identifies a canonical JSON array of candidate rows.
 Each part holds at most 2,000 rows and 4 MiB uncompressed. Split larger data into additional parts.
 The manifest hash covers its canonical bytes. Compression remains outside the hashes.
+`GET /packages/LANGUAGE` sends `Cache-Control: no-store` because a manifest states which parts are available now, so the browser must not reuse a stored manifest.
+A part stays available for at least 60 minutes after the server last sent a manifest that names it. After that, the part request can return 404. The client then starts again from the manifest.
 These derived parts use their dedicated endpoint, rather than the 256 KiB event-body limit.
 There is no per-language total for parts, rows, or bytes: a valid package of any size downloads, and only the per-artifact bounds above reject a download.
 An optional client download quota can cap one download. It is off by default.
@@ -2626,7 +2636,7 @@ When no assistance capability is available, the app looks the same. The checkbox
 
 The server offers assistance when capabilities expose a generation operation or a query-available embedding profile.
 A generation operation requires `features.assistance` and an `assistance_profiles` entry that lists the operation.
-Meaning search requires `features.semantic_search` and a `query_available` embedding profile. A partial setup keeps the checkbox and exposes only available actions.
+`features.semantic_search` states that meaning search is set up on this server. Offering meaning search requires `features.semantic_search` together with a `query_available` embedding profile from `GET /embedding-profiles`. A partial setup keeps the checkbox and exposes only available actions.
 If neither capability is available, the checkbox gives way to “Not available on this server.”
 
 While assistance is off or meaning search is unavailable, the search page keeps its Lojban and definition groups.

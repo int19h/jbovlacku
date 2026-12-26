@@ -121,10 +121,7 @@ test("U13/U29/U63/U64: outbox shows the word, the missing connection, exact seco
   const definitionRow = page.locator(`[data-outbox-record="${DEF_ID}"]`);
   await definitionRow.getByRole("button", { name: "Stop retrying" }).click();
   await expect(page.getByRole("status")).toContainText(
-    "Stop affects only this record.",
-  );
-  await expect(page.getByRole("status")).toContainText(
-    "Records that depend on it keep their own state; use the controls on their rows.",
+    "Stop affects only this record. Records that depend on it keep their own state; use the controls on their rows.",
   );
   await expect(
     definitionRow.getByText("Stopped", { exact: true }),
@@ -152,10 +149,7 @@ test("U64: stopping a record with an already stopped dependent leaves both stopp
   const definitionRow = page.locator(`[data-outbox-record="${DEF_ID}"]`);
   await definitionRow.getByRole("button", { name: "Stop retrying" }).click();
   await expect(page.getByRole("status")).toContainText(
-    "Stop affects only this record.",
-  );
-  await expect(page.getByRole("status")).toContainText(
-    "Records that depend on it keep their own state; use the controls on their rows.",
+    "Stop affects only this record. Records that depend on it keep their own state; use the controls on their rows.",
   );
   expect(await stoppedFlags(page)).toEqual({ 0: true, 1: true });
 });
@@ -167,10 +161,7 @@ test("U64: stopping a record with a refused dependent leaves it refused and unst
   const definitionRow = page.locator(`[data-outbox-record="${DEF_ID}"]`);
   await definitionRow.getByRole("button", { name: "Stop retrying" }).click();
   await expect(page.getByRole("status")).toContainText(
-    "Stop affects only this record.",
-  );
-  await expect(page.getByRole("status")).toContainText(
-    "Records that depend on it keep their own state; use the controls on their rows.",
+    "Stop affects only this record. Records that depend on it keep their own state; use the controls on their rows.",
   );
   expect(await stoppedFlags(page)).toEqual({ 0: true, 1: false });
   const endorsement = await page.evaluate(async (endId) => {

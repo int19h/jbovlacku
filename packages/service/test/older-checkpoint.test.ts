@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { SqliteCoordinator } from "../../../apps/server/src/storage.ts";
 import { FileCheckpointStore } from "../../../apps/server/src/checkpoint.ts";
-import { DictionaryService } from "../src/service.ts";
+import { DictionaryService, type ServiceOptions } from "../src/service.ts";
+import { MemoryPartStore } from "../src/storage.ts";
 import {
   initializeCore,
   createEvaluationSession,
@@ -134,6 +135,7 @@ async function fixture(
   );
   const store = () =>
     new FileCheckpointStore(join(directory, "evaluation-cache"), coordinator);
+  const parts = new MemoryPartStore();
   const options = {
     serverId: "older-test",
     policyUrl: "https://example.invalid",
@@ -142,6 +144,7 @@ async function fixture(
     selectedView: view.envelope.id,
     checkpointIntervalMs: 60000,
     stateLimits: limits,
+    parts,
   };
   let service = new DictionaryService(objects, coordinator, {
     ...options,
@@ -174,7 +177,7 @@ async function fixture(
     assert.deepEqual(coordinator.checkpointPin(), pin);
     return record;
   }
-  function restart(overrides: Record<string, unknown> = {}) {
+  function restart(overrides: Partial<ServiceOptions> = {}) {
     stopTimer(service);
     coordinator.close();
     coordinator = new SqliteCoordinator(path, retention);
@@ -249,20 +252,7 @@ for (const expired of [false, true]) {
       assert.equal((await f.coordinator.getSnapshot(f.base)) === null, expired);
       const metadata = await f.coordinator.loadMetadata();
       const expectedWord = await read(f.service, "/words/" + wordId(word));
-      const calls: [string, string][] = [];
-      const service = f.restart({
-        index: {
-          async replace(snapshot: string) {
-            calls.push(["replace", snapshot]);
-          },
-          async restore(snapshot: string) {
-            calls.push(["restore", snapshot]);
-          },
-          async publish(snapshot: string) {
-            calls.push(["publish", snapshot]);
-          },
-        },
-      });
+      const service = f.restart();
       const internal = service as any;
       const compute = internal.computeEvaluation.bind(service);
       let entered!: () => void;
@@ -292,7 +282,8 @@ for (const expired of [false, true]) {
       const beforeCatchup = {
         manifestReturned,
         wordReturned,
-        oldIndexCalls: calls.filter(([, snapshot]) => snapshot === f.base),
+        materializedSnapshot: (await f.coordinator.loadMetadata())
+          .materialized_snapshot,
       };
       release();
       const [manifest, result] = await Promise.all(requests);
@@ -300,7 +291,7 @@ for (const expired of [false, true]) {
       assert.deepEqual(beforeCatchup, {
         manifestReturned: false,
         wordReturned: false,
-        oldIndexCalls: [],
+        materializedSnapshot: metadata.materialized_snapshot,
       });
       const durableCursor = "older-test." + metadata.materialized_position;
       assert.equal(changes.materialized_cursor, durableCursor);
@@ -320,24 +311,12 @@ for (const expired of [false, true]) {
   });
 }
 
-test("an exact materialized checkpoint restores and publishes its index without evaluation", async () => {
+test("an exact materialized checkpoint restores packages without evaluation", async () => {
   const f = await fixture();
   try {
     const expected = await read(f.service, "/words/" + wordId(word));
-    const calls: [string, string][] = [];
-    const service = f.restart({
-      index: {
-        async replace(snapshot: string) {
-          calls.push(["replace", snapshot]);
-        },
-        async restore(snapshot: string) {
-          calls.push(["restore", snapshot]);
-        },
-        async publish(snapshot: string) {
-          calls.push(["publish", snapshot]);
-        },
-      },
-    });
+    const expectedPkg = await read(f.service, "/packages/en");
+    const service = f.restart();
     let evaluations = 0;
     const internal = service as any;
     const compute = internal.computeEvaluation.bind(service);
@@ -346,11 +325,8 @@ test("an exact materialized checkpoint restores and publishes its index without 
       return compute(...args);
     };
     await service.initialize();
-    assert.deepEqual(calls, [
-      ["restore", f.base],
-      ["publish", f.base],
-    ]);
     assert.equal((await read(service, "/manifest")).snapshot, f.base);
+    assert.deepEqual(await read(service, "/packages/en"), expectedPkg);
     assert.deepEqual(await read(service, "/words/" + wordId(word)), expected);
     assert.equal(evaluations, 0);
     assert.equal(
@@ -375,20 +351,7 @@ test("an exact materialized pin remains readable while a newer accepted snapshot
     const metadata = await f.coordinator.loadMetadata();
     assert.notEqual(metadata.snapshot, f.base);
     assert.equal(metadata.materialized_snapshot, f.base);
-    const calls: [string, string][] = [];
-    const service = f.restart({
-      index: {
-        async replace(snapshot: string) {
-          calls.push(["replace", snapshot]);
-        },
-        async restore(snapshot: string) {
-          calls.push(["restore", snapshot]);
-        },
-        async publish(snapshot: string) {
-          calls.push(["publish", snapshot]);
-        },
-      },
-    });
+    const service = f.restart();
     const internal = service as any;
     const compute = internal.computeEvaluation.bind(service);
     let entered!: () => void;
@@ -400,10 +363,6 @@ test("an exact materialized pin remains readable while a newer accepted snapshot
     };
     await service.initialize();
     await started;
-    assert.deepEqual(calls, [
-      ["restore", f.base],
-      ["publish", f.base],
-    ]);
     let manifestBeforeCatchup: any;
     let wordBeforeCatchup: any;
     requests.push(
@@ -534,7 +493,7 @@ test("older checkpoint recovery rejects incompatible context and damaged or abse
       const f = await fixture();
       try {
         await f.write(4);
-        let overrides: Record<string, unknown> = {};
+        let overrides: Partial<ServiceOptions> = {};
         if (failure === "core")
           overrides = { coreVersion: "another-loaded-artifact" };
         if (failure === "view")

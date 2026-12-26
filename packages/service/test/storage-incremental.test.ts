@@ -12,7 +12,6 @@ import {
   type State,
   type StoredEvent,
 } from "../src/storage.ts";
-import { SqliteIndexStore } from "../../../apps/server/src/storage.ts";
 import { serializeSnapshotCache } from "../src/snapshot-cache.ts";
 
 const hash = (n: number) => "sha256:" + n.toString(16).padStart(64, "0");
@@ -356,57 +355,6 @@ test("legacy full snapshot wrappers remain readable beside normalized wrappers",
   }
 });
 
-test("Node search reuse flattens aliases without copying unchanged entries", async () => {
-  const f = await fixture();
-  const path = join(f.directory, "index.sqlite");
-  const index = new SqliteIndexStore(path);
-  const database = new DatabaseSync(path);
-  try {
-    await index.replace(hash(1), [
-      {
-        event: "a",
-        word: { language: "jbo", spelling: "klama" },
-        language: "en",
-        glosses: [],
-        plain_text: "go",
-        classification: {},
-        body: hash(2),
-      },
-    ]);
-    await index.reuse(hash(1), hash(3));
-    await index.reuse(hash(3), hash(4));
-    assert.equal(
-      database.prepare("SELECT COUNT(*) AS n FROM search_entries").get()!.n,
-      1,
-    );
-    assert.equal(
-      database
-        .prepare("SELECT source FROM search_aliases WHERE snapshot=?")
-        .get(hash(4))!.source,
-      hash(1),
-    );
-    assert.equal(
-      database.prepare("SELECT snapshot FROM search_current").get()!.snapshot,
-      hash(4),
-    );
-    assert.equal(await index.reuse(hash(999), hash(1000)), false);
-    assert.equal(
-      database
-        .prepare("SELECT snapshot FROM search_snapshots WHERE snapshot=?")
-        .get(hash(1000)),
-      undefined,
-    );
-    assert.equal(
-      database.prepare("SELECT snapshot FROM search_current").get()!.snapshot,
-      hash(4),
-    );
-  } finally {
-    database.close();
-    index.close();
-    await f.close();
-  }
-});
-
 test("snapshot retention protects the last completed snapshot through an evaluation backlog", async () => {
   const f = await fixture(2);
   try {
@@ -472,49 +420,6 @@ test("snapshot retention protects the last completed snapshot through an evaluat
   }
 });
 
-test("Node staged search writes change the current marker only after publish", async () => {
-  const f = await fixture();
-  const path = join(f.directory, "index-staged.sqlite");
-  const index = new SqliteIndexStore(path, true);
-  const database = new DatabaseSync(path);
-  try {
-    await index.replace(hash(1), [
-      {
-        event: "a",
-        word: { language: "jbo", spelling: "klama" },
-        language: "en",
-        glosses: [],
-        plain_text: "go",
-        classification: {},
-        body: hash(2),
-      },
-    ]);
-    assert.equal(
-      database.prepare("SELECT snapshot FROM search_current").get(),
-      undefined,
-    );
-    await index.publish!(hash(1));
-    await index.reuse(hash(1), hash(3));
-    assert.equal(
-      database.prepare("SELECT snapshot FROM search_current").get()!.snapshot,
-      hash(1),
-    );
-    await index.publish!(hash(3));
-    assert.equal(
-      database.prepare("SELECT snapshot FROM search_current").get()!.snapshot,
-      hash(3),
-    );
-    assert.equal(
-      database.prepare("SELECT COUNT(*) AS n FROM search_entries").get()!.n,
-      1,
-    );
-  } finally {
-    database.close();
-    index.close();
-    await f.close();
-  }
-});
-
 test("metadata publication does not promote an older coordinator event cache", async () => {
   const f = await fixture();
   try {
@@ -546,128 +451,6 @@ test("metadata publication does not promote an older coordinator event cache", a
       undefined,
     );
   } finally {
-    await f.close();
-  }
-});
-
-test("Node restore rebuilds missing, partial, and extra rows and preserves alias sources", async () => {
-  const f = await fixture();
-  const path = join(f.directory, "index-restore.sqlite");
-  const index = new SqliteIndexStore(path, true);
-  const database = new DatabaseSync(path);
-  const entries = ["a", "b"].map((event) => ({
-    event,
-    word: { language: "jbo" as const, spelling: "klama" },
-    language: "en",
-    glosses: [],
-    plain_text: "go",
-    classification: {},
-    body: hash(2),
-  }));
-  try {
-    await assert.rejects(index.publish!(hash(1)), /generation is unavailable/);
-    await index.restore(hash(1), entries);
-    await index.publish!(hash(1));
-    const count = (snapshot: string) =>
-      database
-        .prepare("SELECT COUNT(*) AS n FROM search_entries WHERE snapshot=?")
-        .get(snapshot)!.n;
-    assert.equal(count(hash(1)), 2);
-    database
-      .prepare("DELETE FROM search_entries WHERE snapshot=? AND event=?")
-      .run(hash(1), "a");
-    await index.restore(hash(1), entries);
-    assert.equal(count(hash(1)), 2);
-    database
-      .prepare("INSERT INTO search_entries VALUES(?,?,?)")
-      .run(hash(1), "extra", "{}");
-    await index.restore(hash(1), entries);
-    assert.equal(count(hash(1)), 2);
-    assert.equal(
-      database
-        .prepare("SELECT event FROM search_entries WHERE event='extra'")
-        .get(),
-      undefined,
-    );
-    await index.reuse(hash(1), hash(3));
-    await index.reuse(hash(3), hash(4));
-    database
-      .prepare("INSERT INTO search_entries VALUES(?,?,?)")
-      .run(hash(1), "source-extra", "{}");
-    await index.restore(hash(3), entries);
-    assert.equal(count(hash(3)), 2);
-    assert.equal(count(hash(1)), 3);
-    assert.equal(
-      database
-        .prepare("SELECT source FROM search_aliases WHERE snapshot=?")
-        .get(hash(3)),
-      undefined,
-    );
-    assert.equal(
-      database
-        .prepare("SELECT source FROM search_aliases WHERE snapshot=?")
-        .get(hash(4))!.source,
-      hash(1),
-    );
-    await index.publish!(hash(3));
-    assert.equal(
-      database.prepare("SELECT snapshot FROM search_current").get()!.snapshot,
-      hash(3),
-    );
-  } finally {
-    database.close();
-    index.close();
-    await f.close();
-  }
-});
-
-test("Node restore keeps legacy matching rows and records empty generations", async () => {
-  const f = await fixture();
-  const path = join(f.directory, "index-legacy-restore.sqlite");
-  const index = new SqliteIndexStore(path, true);
-  const database = new DatabaseSync(path);
-  const entries = [
-    {
-      event: "a",
-      word: { language: "jbo" as const, spelling: "klama" },
-      language: "en",
-      glosses: [],
-      plain_text: "go",
-      classification: {},
-      body: hash(2),
-    },
-  ];
-  try {
-    await index.replace(hash(1), entries);
-    database.exec(
-      "DELETE FROM search_snapshots; CREATE TRIGGER no_rewrite BEFORE DELETE ON search_entries BEGIN SELECT RAISE(ABORT,'unchanged legacy rows must remain'); END",
-    );
-    await index.restore(hash(1), entries);
-    await index.publish!(hash(1));
-    assert.equal(
-      database
-        .prepare("SELECT entries FROM search_snapshots WHERE snapshot=?")
-        .get(hash(1))!.entries,
-      1,
-    );
-    database.exec("DROP TRIGGER no_rewrite");
-    await index.restore(hash(3), []);
-    await index.publish!(hash(3));
-    await index.reuse(hash(3), hash(4));
-    await index.publish!(hash(4));
-    assert.equal(
-      database
-        .prepare("SELECT entries FROM search_snapshots WHERE snapshot=?")
-        .get(hash(4))!.entries,
-      0,
-    );
-    assert.equal(
-      database.prepare("SELECT snapshot FROM search_current").get()!.snapshot,
-      hash(4),
-    );
-  } finally {
-    database.close();
-    index.close();
     await f.close();
   }
 });

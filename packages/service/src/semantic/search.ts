@@ -162,6 +162,22 @@ export class SemanticSearch {
       !(await this.options.store.compatibility(generation.profile))
     );
   }
+  async configuredProfiles(view: string): Promise<string[]> {
+    if (!this.providerAvailable) return [];
+    if (await this.options.store.compatibility(this.options.profile)) return [];
+    const generation = (await this.options.store.published(view)).find(
+      (g) => g.profile === this.options.profile && g.state !== "retired",
+    );
+    if (!generation) return [];
+    const release = await this.options.store.retainGeneration(generation.id);
+    try {
+      const profile = await this.options.store.profile(generation.id);
+      if (qwenRequestRoute(profile, this.options.route) === null) return [];
+      return [generation.profile];
+    } finally {
+      release();
+    }
+  }
   async profiles(
     context: SearchContext,
     language?: string,

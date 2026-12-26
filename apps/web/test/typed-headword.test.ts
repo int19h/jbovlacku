@@ -229,10 +229,13 @@ test("missing package and offline lookup stay honest without passive draft uploa
   const panel = page.getByRole("region", { name: "Typed word", exact: true });
   await expect(panel).toContainText("The word could not be checked.");
   expect(requests).toEqual([]);
-  page.on("dialog", (dialog) => void dialog.accept());
   await context.setOffline(true);
   await panel
     .getByRole("button", { name: "Check this word on the server" })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Check this word on this server?" })
+    .getByRole("button", { name: "Check", exact: true })
     .click();
   await expect(panel).toContainText(
     "The word could not be checked on this server:",
@@ -243,7 +246,6 @@ test("missing package and offline lookup stay honest without passive draft uploa
 test("remote duplicate consent belongs to one word and language and ignores an old response", async ({
   page,
 }) => {
-  page.on("dialog", (dialog) => void dialog.accept());
   await page.goto("/new/meaning");
   await page.getByLabel("Lojban word", { exact: true }).fill("cukta");
   const panel = page.getByRole("region", { name: "Typed word", exact: true });
@@ -263,6 +265,10 @@ test("remote duplicate consent belongs to one word and language and ignores an o
   });
   await panel
     .getByRole("button", { name: "Check this word on the server" })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Check this word on this server?" })
+    .getByRole("button", { name: "Check", exact: true })
     .click();
   await started;
   await page.getByLabel("Lojban word", { exact: true }).fill("bangu");
@@ -389,7 +395,6 @@ for (const spelling of ["sairzba", "bangu'y'ismu", "SAI,rZBA"])
 test("remote existence remains visible when a definition cannot be fetched", async ({
   page,
 }) => {
-  page.on("dialog", (dialog) => void dialog.accept());
   await page.goto("/new/meaning");
   await page.route("**/api/v1/events/**", (route) =>
     route.fulfill({
@@ -407,6 +412,10 @@ test("remote existence remains visible when a definition cannot be fetched", asy
   const panel = page.getByRole("region", { name: "Typed word", exact: true });
   await panel
     .getByRole("button", { name: "Check this word on the server" })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Check this word on this server?" })
+    .getByRole("button", { name: "Check", exact: true })
     .click();
   await expect(panel).toContainText("Already exists:");
   await expect(panel).toContainText("Definition unavailable.");
@@ -580,7 +589,7 @@ for (const spelling of ["bangu", "Bangu", "ban,gu", ".Bangu."])
       value.typedSpelling = spelling;
       await store.put("drafts", "current", value);
     }, spelling);
-    await page.goto("/new/gismu?evidence=1");
+    await page.goto("/new/gismu?evidence=1&start=1");
     const primary = page.getByRole("button", {
       name: "Use bangu",
       exact: true,
@@ -736,7 +745,7 @@ test("a different normalized gismu candidate still asks in evidence mode", async
   page,
 }) => {
   await seedBuilder(page, "gismu");
-  await page.goto("/new/gismu?evidence=1");
+  await page.goto("/new/gismu?evidence=1&start=1");
   await page.getByRole("button", { name: "Choose cukta", exact: true }).click();
   const primary = page.getByRole("button", { name: "Use cukta", exact: true });
   await expect(primary).toBeEnabled();
@@ -985,7 +994,7 @@ test("repeated gismu evidence visits retain typed identity and later replacement
 }) => {
   await seedBuilder(page, "gismu");
   for (let visit = 0; visit < 2; visit++) {
-    await page.goto("/new/gismu?evidence=1");
+    await page.goto("/new/gismu?evidence=1&start=1");
     await expect(
       page.getByRole("button", { name: "Use bangu", exact: true }),
     ).toBeEnabled();
@@ -1013,7 +1022,7 @@ test("gismu replacement reviews retained annotations and manual Form Use rebinds
   page,
 }) => {
   await seedBuilder(page, "gismu");
-  await page.goto("/new/gismu?evidence=1");
+  await page.goto("/new/gismu?evidence=1&start=1");
   await page.getByRole("button", { name: "Use bangu", exact: true }).click();
   await expect(page).toHaveURL(/\/new\/places$/);
   await page.goto("/new/gismu");

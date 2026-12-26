@@ -44,7 +44,12 @@ import {
   icon,
   describe,
 } from "../../lib/dom.ts";
-import { navigate, type RenderContext, type Route } from "../../app/router.ts";
+import {
+  navigate,
+  routes,
+  type RenderContext,
+  type Route,
+} from "../../app/router.ts";
 import type { App } from "../../app/context.ts";
 import { getWord, RequestError } from "../../data/api.ts";
 import type { Draft } from "../../model/draft.ts";
@@ -71,13 +76,17 @@ import {
   inventoryCoverage,
   lujvoConflictKey,
   isZeiLujvoState,
+  enterChoice,
   type LujvoComponentState,
+  type ShownPartRow,
+  type ShownPartSearch,
 } from "../../model/builders.ts";
 import {
   actionBar,
   confirmKindChange,
   DraftSaver,
   loadDraft,
+  packageChangeNotice,
   stepBar,
 } from "./common.ts";
 
@@ -94,7 +103,7 @@ function originLabel(origin: string): string | null {
   }
 }
 export async function lujvoPage(
-  _route: Route,
+  route: Route,
   context: RenderContext,
   app: App,
 ) {
@@ -114,6 +123,7 @@ export async function lujvoPage(
     return;
   }
   saver.touch();
+  const notice = packageChangeNotice(app, context, saver);
   const saved = await savedPackages(app.store);
   if (!context.live()) return;
   // An unusable saved package shows its message, and the builder goes on
@@ -125,6 +135,7 @@ export async function lujvoPage(
     inventory,
     invalid: packageInvalid,
   } = savedInventory(saved);
+  const knownClaimPairs = new Set(inventory.claims.map((claim) => claim.pair));
   const cached = selected?.pkg ?? null;
   let restoredInvalid = false;
   for (const row of draft.lujvo?.components ?? []) {
@@ -184,7 +195,7 @@ export async function lujvoPage(
             : null,
     };
   };
-  main.append(stepBar(draft, 3));
+  main.append(stepBar(draft, 3), notice);
   const columns = el("div", { class: "two-col" });
   const section = el("section", { "aria-labelledby": "h1", class: "main-col" });
   section.append(
@@ -288,6 +299,21 @@ export async function lujvoPage(
   addRow.append(addField.wrapper);
   section.append(addRow, addResults);
   if (fixedParts) addRow.hidden = true;
+  if (!cached && !fixedParts) {
+    section.append(
+      el(
+        "p",
+        { class: "meta" },
+        text(
+          packageInvalid
+            ? "The saved search package is invalid, so word search is unavailable here. Download another package in "
+            : "No usable local package is available for word search here. Download one in ",
+        ),
+        link("Settings", routes.preferences),
+        text(", or add a form as entered."),
+      ),
+    );
+  }
   if (!fixedParts)
     section.append(
       assistanceAction(app, draft, saver, context, {
@@ -371,9 +397,21 @@ export async function lujvoPage(
   // Search for parts.
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let partSearch = 0;
+  let shown: ShownPartSearch | null = null;
+  const queryIdentityOf = (raw: string): string | null => {
+    try {
+      return wordId({
+        language: "jbo",
+        spelling: raw.trim().normalize("NFC"),
+      });
+    } catch {
+      return null;
+    }
+  };
   const renderSearch = async () => {
     const request = ++partSearch;
     addResults.replaceChildren();
+    shown = null;
     const query = addField.input.value.trim();
     if (!query) return;
     const current = () =>
@@ -382,6 +420,7 @@ export async function lujvoPage(
       addField.input.value.trim() === query;
     let hits: LocalHit[] = [];
     let answered = false;
+    let failed = false;
     try {
       if (selected) {
         hits = (
@@ -393,10 +432,12 @@ export async function lujvoPage(
         answered = true;
       }
     } catch (error) {
+      failed = true;
       if (current())
         addResults.append(el("li", { class: "notice", text: describe(error) }));
     }
     if (!current()) return;
+    const rows: ShownPartRow[] = [];
     for (const hit of hits) {
       const fittingEntry =
         hit.fittingEntry !== undefined
@@ -415,9 +456,9 @@ export async function lujvoPage(
       // can carry entries for the whole package, so the display reads at
       // most HIT_CONTENT_LIMIT entries per hit and names how many more the
       // hit carries. Real words keep far fewer, so their rows are unchanged.
-      const shown = cappedHitEntries(hit);
-      const displayRafsi = distinctHitRafsi(shown);
-      const hidden = hit.entries.length - shown.length;
+      const shownEntries = cappedHitEntries(hit);
+      const displayRafsi = distinctHitRafsi(shownEntries);
+      const hidden = hit.entries.length - shownEntries.length;
       // The action needs the whole set, as on main: one synchronous step,
       // so concurrent Adds keep their click order and the component
       // survives immediate navigation. Nothing is silently truncated.
@@ -431,10 +472,11 @@ export async function lujvoPage(
           addResults.replaceChildren(
             el("li", { class: "notice", text: INVALID_PACKAGE_MESSAGE }),
           );
+          shown = null;
           return;
         }
-        editLujvoRows(state, (rows) =>
-          rows.push({
+        editLujvoRows(state, (componentRows) =>
+          componentRows.push({
             id: componentId(),
             spelling: displaySpelling,
             kind,
@@ -450,11 +492,18 @@ export async function lujvoPage(
           }),
         );
         addField.input.value = "";
+        addField.input.focus();
         addResults.replaceChildren();
+        shown = null;
         saver.touch();
         renderRows();
         rebuild();
       };
+      rows.push({
+        wordId: hit.word_id,
+        add: fits ? pushPart : null,
+        entered: false,
+      });
       const item = el("li", { class: "similar-item" });
       item.append(
         el("span", { class: "hw", lang: "jbo", text: displaySpelling }),
@@ -489,39 +538,33 @@ export async function lujvoPage(
     }
     // A recognized form without a dictionary entry.
     const analysis = analyzeWord(state.profile, query);
-    let queryIdentity: string | null = null;
-    try {
-      queryIdentity = wordId({
-        language: "jbo",
-        spelling: query.trim().normalize("NFC"),
-      });
-    } catch {
-      // An invalid query stays editable and cannot supply a component identity.
-    }
     const enteredSpelling = analysis.normalized
       ? stripAcuteAccents(query) !== query && analysis.kind === "cmevla"
         ? normalizeAcuteDisplay(query)
         : analysis.normalized
       : null;
-    const exactHit =
-      queryIdentity !== null
-        ? hits.find((h) => h.word_id === queryIdentity)
+    const enteredIdentity = enteredSpelling
+      ? queryIdentityOf(enteredSpelling)
+      : null;
+    const enteredHit =
+      enteredIdentity !== null
+        ? hits.find((h) => h.word_id === enteredIdentity)
         : undefined;
-    const hasExactHit = Boolean(exactHit);
-    const hasUsableExactHit = Boolean(
-      exactHit &&
-        (exactHit.fittingEntry !== undefined
-          ? exactHit.fittingEntry
-          : exactHit.entries.find((row) =>
+    const hasEnteredHit = Boolean(enteredHit);
+    const hasUsableEnteredHit = Boolean(
+      enteredHit &&
+        (enteredHit.fittingEntry !== undefined
+          ? enteredHit.fittingEntry
+          : enteredHit.entries.find((row) =>
               fitsComponentSpelling(row.word.spelling),
             )),
     );
     if (
       enteredSpelling &&
-      queryIdentity &&
+      enteredIdentity &&
       (stripAcuteAccents(query) === query || analysis.kind !== "unknown") &&
-      !hasUsableExactHit &&
-      (!hasExactHit || fitsComponentSpelling(enteredSpelling))
+      !hasUsableEnteredHit &&
+      (!hasEnteredHit || fitsComponentSpelling(enteredSpelling))
     ) {
       const item = el("li", { class: "similar-item" });
       const kind =
@@ -540,65 +583,97 @@ export async function lujvoPage(
         addResults.append(
           p("This spelling exceeds the builder limit of 128 bytes.", "notice"),
         );
+        shown = { query, failed, rows };
         return;
       }
       const lookup =
         !answered || !selected
           ? "local dictionary lookup is unavailable"
-          : hasExactHit
+          : hasEnteredHit
             ? "listed spelling exceeds the 128-byte builder limit"
-            : packageWordEntries(selected.pkg, selected.language, queryIdentity)
-                  .length
+            : packageWordEntries(
+                  selected.pkg,
+                  selected.language,
+                  enteredIdentity,
+                ).length
               ? "no exact match in these results"
               : "not in the local package";
+      const addEntered = () => {
+        editLujvoRows(state, (componentRows) =>
+          componentRows.push({
+            id: componentId(),
+            spelling: enteredSpelling,
+            kind,
+            definition: null,
+            gloss: "",
+            claims: [],
+            locked: null,
+          }),
+        );
+        addField.input.value = "";
+        addField.input.focus();
+        addResults.replaceChildren();
+        shown = null;
+        saver.touch();
+        renderRows();
+        rebuild();
+      };
+      rows.push({
+        wordId: null,
+        add: addEntered,
+        entered: true,
+      });
       item.append(
         el("span", { class: "hw", lang: "jbo", text: enteredSpelling }),
         text(` ${kindLabel(kind)}, ${lookup}`, "meta"),
         analysis.diagnostics.length
           ? text(` · ${analysis.diagnostics[0]}`, "meta")
           : text(""),
-        button(
-          "Add as entered",
-          () => {
-            editLujvoRows(state, (rows) =>
-              rows.push({
-                id: componentId(),
-                spelling: enteredSpelling!,
-                kind,
-                definition: null,
-                gloss: "",
-                claims: [],
-                locked: null,
-              }),
-            );
-            addField.input.value = "";
-            addResults.replaceChildren();
-            saver.touch();
-            renderRows();
-            rebuild();
-          },
-          {
-            class: "btn btn-quiet",
-            "aria-label": `Add ${enteredSpelling} as entered`,
-          },
-        ),
+        button("Add as entered", addEntered, {
+          class: "btn btn-quiet",
+          "aria-label": `Add ${enteredSpelling} as entered`,
+        }),
       );
       addResults.append(item);
     }
-    if (!cached)
-      addResults.append(
-        el("li", {
-          class: "meta",
-          text: packageInvalid
-            ? "The saved search package is invalid, so word search is unavailable here. Download another package on the Settings page, or add a form as entered."
-            : "No usable local package is available for word search here. Download one on the Settings page, or add a form as entered.",
-        }),
-      );
+    shown = { query, failed, rows };
   };
   addField.input.addEventListener("input", () => {
     partSearch++;
+    shown = null;
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => void renderSearch(), 200);
+    searchTimer = setTimeout(() => {
+      searchTimer = undefined;
+      void renderSearch();
+    }, 200);
+  });
+  addField.input.addEventListener("keydown", async (event) => {
+    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229)
+      return;
+    event.preventDefault();
+    if (event.repeat) return;
+    const query = addField.input.value.trim();
+    if (!query) return;
+    let seen = true;
+    if (searchTimer !== undefined || !shown || shown.query !== query) {
+      seen = false;
+      clearTimeout(searchTimer);
+      searchTimer = undefined;
+      const expected = partSearch + 1;
+      await renderSearch();
+      if (
+        !context.live() ||
+        expected !== partSearch ||
+        addField.input.value.trim() !== query ||
+        !shown ||
+        shown.query !== query
+      )
+        return;
+    }
+    const decision = enterChoice(shown, queryIdentityOf(query), seen);
+    if (decision.kind === "add") decision.row.add!();
+    else if (decision.kind === "ambiguous")
+      app.announce("Several words match. Choose one from the list.");
   });
   let result: LujvoResult | null = null;
   let failure: string | null = null;
@@ -872,7 +947,7 @@ export async function lujvoPage(
         );
       const known = field("Other rafsi you know", {
         value: component.claims
-          .filter((c) => !inventory.claims.some((k) => k.pair === c.pair))
+          .filter((c) => !knownClaimPairs.has(c.pair))
           .map((c) => c.rafsi)
           .join(", "),
         placeholder: "comma separated",
@@ -888,7 +963,7 @@ export async function lujvoPage(
       knownNotice.style.margin = "0";
       known.input.addEventListener("change", () => {
         const packaged = component.claims.filter((c) =>
-          inventory.claims.some((k) => k.pair === c.pair),
+          knownClaimPairs.has(c.pair),
         );
         const entered = [
           ...new Set(

@@ -17,6 +17,7 @@ import {
   navigate,
   replaceQuery,
   routes,
+  type RenderContext,
   type Route,
 } from "../../app/router.ts";
 import type { App } from "../../app/context.ts";
@@ -562,6 +563,45 @@ export async function discardDraft(app: App, draft: Draft) {
 /** Stops the active saver without touching storage, after a commit removed the draft. */
 export function forgetDraft() {
   pendingSaver?.detach();
+}
+const PACKAGE_CHANGE_MESSAGE =
+  "The saved search packages changed in another tab. This step still uses the packages from when it opened.";
+/** Shows one notice with a reopen button when another tab changes saved search packages. */
+export function packageChangeNotice(
+  app: App,
+  context: RenderContext,
+  saver: DraftSaver,
+): HTMLElement {
+  const box = el("div");
+  let shown = false;
+  let running = false;
+  const stop = app.store.onPackagesChanged(() => {
+    if (shown || !context.live()) return;
+    shown = true;
+    stop();
+    const reopen = async () => {
+      if (running || !context.live()) return;
+      running = true;
+      (document.activeElement as HTMLElement | null)?.blur();
+      if (!(await saver.flush()) || !context.live()) {
+        running = false;
+        return;
+      }
+      saver.detach();
+      const params = new URLSearchParams(location.search);
+      params.delete("resume");
+      navigate(`${location.pathname}${params.size ? `?${params}` : ""}`, {
+        replace: true,
+      });
+    };
+    box.append(
+      p(PACKAGE_CHANGE_MESSAGE, "notice"),
+      button("Use the current packages", reopen, { class: "btn btn-quiet" }),
+    );
+    app.announce(PACKAGE_CHANGE_MESSAGE);
+  });
+  context.signal.addEventListener("abort", stop, { once: true });
+  return box;
 }
 export function wizardTitle(route: Route): string {
   const step = steps.find((s) => s.path === route.path);
