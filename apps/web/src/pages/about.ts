@@ -2,7 +2,12 @@
 import { el, p, link, text } from "../lib/dom.ts";
 import type { RenderContext, Route } from "../app/router.ts";
 import type { App } from "../app/context.ts";
-import { getCapabilities, selfPeer } from "../data/api.ts";
+import {
+  DEFAULT_SOURCE_URL,
+  getCapabilities,
+  httpsUrl,
+  selfPeer,
+} from "../data/api.ts";
 
 export async function aboutPage(
   _route: Route,
@@ -29,41 +34,62 @@ export async function aboutPage(
     ),
   );
   main.append(el("h2", { class: "section", text: "This server" }));
+  let sourceUrl = DEFAULT_SOURCE_URL;
   try {
     const capabilities = await getCapabilities({ signal: context.signal });
     if (!context.live()) return;
+    if (httpsUrl(capabilities.source_url))
+      sourceUrl = capabilities.source_url;
     main.append(
       p(
         `${capabilities.server_id} at ${selfPeer.label}. Format version ${capabilities.versions.join(", ")}.`,
         "small",
       ),
-      el(
-        "p",
-        { class: "small" },
-        text("Admission policy: "),
-        link(capabilities.policy_url, capabilities.policy_url, {
-          class: "touch-link",
-          rel: "noopener noreferrer",
-          target: "_blank",
-        }),
-      ),
+      ...(httpsUrl(capabilities.policy_url)
+        ? [
+            el(
+              "p",
+              { class: "small" },
+              text("Admission policy: "),
+              link(capabilities.policy_url, capabilities.policy_url, {
+                class: "touch-link",
+                rel: "noopener noreferrer",
+                target: "_blank",
+              }),
+            ),
+          ]
+        : []),
       p(`Accepted body kinds: ${capabilities.body_kinds.join(", ")}.`, "meta"),
     );
   } catch {
-    if (context.live())
-      main.append(p("Server details are unavailable right now.", "small"));
+    if (!context.live()) return;
+    main.append(p("Server details are unavailable right now.", "small"));
   }
   main.append(
     el("h2", { class: "section", text: "Source and notices" }),
+    p(
+      "Jbovlacku software is licensed under the GNU Affero General Public License, version 3 (AGPL-3.0-only). Third-party components and bundled fonts keep their own licenses.",
+      "small",
+    ),
     el(
       "p",
-      { class: "small" },
-      link("Source code", "https://github.com/int19h/jbovlacku", {
+      {
+        class: "small",
+        style:
+          "display:flex;flex-wrap:wrap;align-items:center;column-gap:6px;row-gap:4px",
+      },
+      link("Source code", sourceUrl, {
         class: "touch-link",
         rel: "noopener noreferrer",
         target: "_blank",
       }),
-      text(" · "),
+      text("·"),
+      link("Software license", "/notices/LICENSE.txt", {
+        class: "touch-link",
+        rel: "noopener noreferrer",
+        target: "_blank",
+      }),
+      text("·"),
       link("Third-party notices", "/notices/", {
         class: "touch-link",
         rel: "noopener noreferrer",

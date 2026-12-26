@@ -1,3 +1,4 @@
+import { DEFAULT_SOURCE_URL, isPublicHttpsUrl } from "./inference.ts";
 import { BackgroundSemanticIndexer } from "./semantic/background.ts";
 import { languageTag } from "./language.ts";
 import { prepareAdmissionRecords } from "./admission-records.ts";
@@ -148,6 +149,7 @@ export interface ServiceOptions {
   selectedView?: string;
   stateLimits?: EvaluationRequest["limits"];
   policyUrl: string;
+  sourceUrl?: string;
   publicOrigin?: string;
   corsOrigins?: string[];
   parts?: PartStore;
@@ -196,6 +198,7 @@ const RECORD_PAGE_BYTES = 4194304;
 const PART_RETENTION_MS = 60 * 60 * 1000;
 export class DictionaryService {
   public parts: PartStore;
+  private sourceUrl: string;
   private partReferences = new Map<string, number>();
   private cachedPackages = new Map<string, MaterializedPackages>();
   private now: () => number;
@@ -285,6 +288,15 @@ export class DictionaryService {
     public coordinator: Coordinator,
     public options: ServiceOptions,
   ) {
+    if (!isPublicHttpsUrl(options.policyUrl))
+      throw new Error(
+        "policyUrl must be an absolute HTTPS URL without credentials.",
+      );
+    this.sourceUrl = options.sourceUrl ?? DEFAULT_SOURCE_URL;
+    if (!isPublicHttpsUrl(this.sourceUrl))
+      throw new Error(
+        "sourceUrl must be an absolute HTTPS URL without credentials.",
+      );
     this.now = options.now ?? (() => Date.now());
     const rawParts = options.parts ?? new MemoryPartStore();
     this.parts = {
@@ -2524,6 +2536,7 @@ export class DictionaryService {
         max_request_bytes: 1048576,
         server_id: this.options.serverId,
         policy_url: this.options.policyUrl,
+        source_url: this.sourceUrl,
         cors_origins: this.options.corsOrigins ?? [],
         body_kinds: [
           "definition.publish",

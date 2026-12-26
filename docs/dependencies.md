@@ -1,6 +1,6 @@
 # Dependencies and notices
 
-Jbovlacku does not yet select a software license.
+Jbovlacku software is licensed under the [GNU Affero General Public License, version 3](../LICENSE) (`AGPL-3.0-only`).
 New native definitions use the [CC0 contribution terms](format.md#remaining-body-fields). Imported content retains its separate source rights claim.
 Third-party licenses apply to their own components. They do not assign a license to Jbovlacku or imported dictionary content.
 The [third-party notices](third-party-notices.md) retain component versions, declared licenses, copyright notices, and full license texts.
@@ -83,7 +83,7 @@ The browser bundle ships ProseMirror for every rich-text editor. Its runtime dep
 The notices retain their full MIT license texts. ProseMirror view stays at 1.42.3 or later for the paste security fix.
 The standalone server uses Node.js built-in modules and the generated WebAssembly bindings.
 The notices also retain Vite and esbuild license files for generated JavaScript helpers.
-Build tools produce the browser and standalone server bundles. They do not select the project software license.
+Build tools produce the browser and standalone server bundles. Their licenses apply to their own code and helpers.
 
 The root manifest selects these direct npm packages:
 
@@ -123,12 +123,12 @@ Before a font changes, make sure that its replacement license and attribution tr
 
 ## Packaging
 
-The server and browser builds copy the dependency guide and full notices into their `dist/notices` directories.
+The server and browser builds copy the software license (`LICENSE.txt`), the dependency guide, and full notices into their `dist/notices` directories.
 They also copy the Rust standard library notice, morphology notice, and font notices.
-Each directory includes an HTML index that links to every notice file. Keep this directory with redistributed build output.
+Each directory includes an HTML index that links to the software license and every notice file. Keep this directory with redistributed build output.
 The standalone app serves the browser notice index at `/notices/`.
 
-The OCI image includes this guide and [third-party notices](third-party-notices.md) under `/app/docs`.
+The OCI image includes `/app/LICENSE` and copies the software license (`LICENSE.txt`), this guide, and [third-party notices](third-party-notices.md) under `/app/docs`.
 It also retains the Rust standard library notice and the font notices in the browser assets.
 The pinned container base images retain their own upstream terms.
 Make sure that every copied dependency notice matches the versions that the package builds.

@@ -17,6 +17,7 @@ WORKDIR /source
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY tsconfig.json ./
+COPY LICENSE ./
 COPY packages/ packages/
 COPY apps/ apps/
 COPY docs/dependencies.md docs/third-party-notices.md docs/
@@ -32,7 +33,8 @@ ENV NODE_ENV=production \
     JVC_ASSETS_DIR=/app/apps/web/dist
 WORKDIR /app
 RUN mkdir -p /var/lib/jbovlacku && chown node:node /var/lib/jbovlacku
-COPY package.json ./
+COPY LICENSE package.json ./
+COPY LICENSE docs/LICENSE.txt
 COPY docs/dependencies.md docs/third-party-notices.md docs/
 COPY --from=core /source/packages/core/generated/rust-standard-library-notices.html docs/rust-standard-library-notices.html
 COPY --from=application /source/apps/server/dist/notices/morphology-notices.md docs/morphology-notices.md

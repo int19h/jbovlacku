@@ -561,4 +561,4 @@ The behavior and corrections in these specifications take precedence over illust
 Example identities, fingerprints, scores, reviewer counts, dates, revisions, and undelivered records are not operational fixtures or trust roots.
 Deployment names, roots, witnesses, biographies, and recipient names come from actual configuration or records.
 Named generation presets require sourced, pinned parameters. Sample numerical outputs never become an independent algorithm oracle.
-The launch roster and baseline identity name remain separate approval decisions. The software license also remains undecided.
+The launch roster and baseline identity name remain separate approval decisions.

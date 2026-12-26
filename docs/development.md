@@ -64,7 +64,7 @@ Keep that variable set for later Cargo commands that reuse the build output.
 
 Use established cryptographic libraries. Do not implement curve arithmetic in application code.
 Keep dependency notices with redistributed files. The [dependency guide](dependencies.md) describes the required notices.
-The project software license remains a prelaunch choice.
+Jbovlacku software is licensed under `AGPL-3.0-only`. Third-party components and bundled fonts keep their own notices.
 New native definitions use the [CC0 contribution terms](format.md#remaining-body-fields). Imports retain their source rights and attribution.
 
 ## Morphology tools
@@ -137,6 +137,7 @@ The Node adapter accepts these environment variables:
 | `JVC_SNAPSHOT_LIMIT`              | Retained snapshot count. The default is 16. Allowed values are 1 through 64.                                  |
 | `JVC_CORS_ORIGINS`                | Comma-separated additional permitted origins.                                                                 |
 | `JVC_POLICY_URL`                  | Operator policy URL. The prototype placeholder is not a published policy.                                     |
+| `JVC_SOURCE_URL`                  | Source code URL for the running software. The default is `https://github.com/int19h/jbovlacku`.               |
 | `JVC_PROTOTYPE_BATCH`             | Set `enabled` only for authorized local batch fixtures. The default disables batch admission.                 |
 
 A browser write is allowed when its `Origin` equals the request URL's origin.
@@ -1370,7 +1371,7 @@ It does not authorize production deployment, live dictionary contributions, exte
 Expressly authorized private GitHub issues and pull requests remain development work.
 Do not merge or deploy through an inferred review approval.
 Real provider requests and authenticated cross-posting require their own authorized test scope.
-Before launch, select the software license, trust roots, witnesses, imports, and operator policies.
+Before launch, select the trust roots, witnesses, imports, and operator policies.
 Implement and test the chosen CC0 contribution flow and the separate imported source-rights convention before public contributions.
 Retain the distinction between signed attribution and permission to distribute source content.
 

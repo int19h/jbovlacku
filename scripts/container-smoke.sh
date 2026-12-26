@@ -65,14 +65,16 @@ fi
 "$jvc_engine" exec --interactive "$jvc_container_id" node --input-type=module <<'JS'
 import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
-for (const name of ['dependencies.md', 'third-party-notices.md', 'rust-standard-library-notices.html', 'morphology-notices.md']) {
+for (const name of ['LICENSE.txt', 'dependencies.md', 'third-party-notices.md', 'rust-standard-library-notices.html', 'morphology-notices.md']) {
   assert((await stat('/app/docs/' + name)).size > 0, 'The image lacks a dependency notice: ' + name);
   assert.deepEqual(await readFile('/app/docs/' + name), await readFile('/app/apps/web/dist/notices/' + name), 'The browser notice differs: ' + name);
   assert.deepEqual(await readFile('/app/docs/' + name), await readFile('/app/apps/server/dist/notices/' + name), 'The server notice differs: ' + name);
 }
+assert.deepEqual(await readFile('/app/LICENSE'), await readFile('/app/docs/LICENSE.txt'), 'The root license differs.');
 JS
 curl --silent --show-error --fail "$jvc_base/" >"$jvc_scratch/index.html"
 curl --silent --show-error --fail "$jvc_base/notices/" >"$jvc_scratch/notices-index.html"
+curl --silent --show-error --fail "$jvc_base/notices/LICENSE.txt" >"$jvc_scratch/license.txt"
 curl --silent --show-error --fail "$jvc_base/api/v1/capabilities" >"$jvc_scratch/capabilities.json"
 "$jvc_engine" exec --interactive "$jvc_container_id" node --input-type=module >"$jvc_scratch/signed.json" <<'JS'
 import { readFile } from 'node:fs/promises';
@@ -181,6 +183,8 @@ for phase, posted in [('first', first), ('retry', retry)]:
         assert posted['snapshot'] == load(phase + '-completed-receipt.json')['snapshot'], 'The POST named another completed inventory.'
 assert load('changes.json')['items'] == [{'cursor': first['cursor'], 'id': first['id']}], 'The journal changed the single receipt.'
 assert 'html' in (root / 'index.html').read_text().lower(), 'The image did not serve the browser.'
+assert 'LICENSE.txt' in (root / 'notices-index.html').read_text(), 'The software license is not linked.'
+assert 'GNU AFFERO GENERAL PUBLIC LICENSE' in (root / 'license.txt').read_text(), 'The software license is not served.'
 assert 'third-party-notices.md' in (root / 'notices-index.html').read_text(), 'The notice index is not accessible.'
 assert 'morphology-notices.md' in (root / 'notices-index.html').read_text(), 'The morphology notice is not linked.'
 PY

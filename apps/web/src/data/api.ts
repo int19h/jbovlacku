@@ -646,6 +646,39 @@ export async function waitForMaterialization(
     throw new MaterializationPendingError();
   }
 }
+export const DEFAULT_SOURCE_URL = "https://github.com/int19h/jbovlacku";
+export function httpsUrl(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    !value.startsWith("https://") ||
+    /\s/.test(value)
+  )
+    return false;
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === "https:" &&
+      Boolean(url.hostname) &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
+}
+let knownSourceUrl = DEFAULT_SOURCE_URL;
+const sourceUrlListeners = new Set<(url: string) => void>();
+export function currentSourceUrl(): string {
+  return knownSourceUrl;
+}
+export function subscribeSourceUrl(
+  listener: (url: string) => void,
+): () => void {
+  sourceUrlListeners.add(listener);
+  return () => {
+    sourceUrlListeners.delete(listener);
+  };
+}
 export async function getCapabilities(
   options: RequestOptions = {},
 ): Promise<Capabilities> {
@@ -653,9 +686,19 @@ export async function getCapabilities(
   if (
     !isObject(value) ||
     !isObject(value.features) ||
-    typeof value.server_id !== "string"
+    typeof value.server_id !== "string" ||
+    (value.policy_url !== undefined && !httpsUrl(value.policy_url)) ||
+    (value.source_url !== undefined && !httpsUrl(value.source_url))
   )
     throw new Error("The server returned invalid capabilities.");
+  if (
+    (!options.peer || localPeer(options.peer)) &&
+    httpsUrl(value.source_url) &&
+    value.source_url !== knownSourceUrl
+  ) {
+    knownSourceUrl = value.source_url;
+    for (const listener of sourceUrlListeners) listener(knownSourceUrl);
+  }
   return value as unknown as Capabilities;
 }
 export async function getManifest(

@@ -1891,7 +1891,7 @@ Public reads need no account. Public event admission follows published quotas an
 
 | Method and path                                                   | Contract                                                                                                                                                                                                             |
 | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /capabilities`                                               | Format version, size limits, accepted body types, optional service capabilities, CORS policy, peer identity, and admission-policy link.                                                                              |
+| `GET /capabilities`                                               | Format version, size limits, accepted body types, optional service capabilities, CORS policy, peer identity, policy link, and source-code link.                                                                        |
 | `GET /manifest`                                                   | Current snapshot, declared view, inventory manifest, cursors, and package availability. Raw discovery remains available when evaluation fails.                                                                       |
 | `GET /inventory?kind=K&snapshot=S&after=ID&limit=N`               | Sorted event, body, or import-selection IDs from one immutable snapshot, with next cursor.                                                                                                                           |
 | `GET /events/ID?snapshot=S`                                       | Exact envelope representation from the named snapshot, or explicit missing/withheld result.                                                                                                                          |
@@ -2113,6 +2113,7 @@ Transport requests have a 1 MiB uncompressed limit, except import-selection uplo
 Capabilities = {
   versions: [1], max_envelope_bytes: integer, max_body_bytes: integer,
   max_request_bytes: integer, server_id: string, policy_url: HTTPS-string,
+  source_url: HTTPS-string,
   cors_origins: [origin-string], body_kinds: [action-kind-string],
   features: {semantic_search: boolean, assistance: boolean, account_observation: boolean,
              lensisku_bridge: boolean, derived_exchange: boolean},

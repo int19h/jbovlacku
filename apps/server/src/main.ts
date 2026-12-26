@@ -28,6 +28,8 @@ import {
   stateTraversalLimit,
 } from "../../../packages/importer/src/load-config.ts";
 import {
+  DEFAULT_SOURCE_URL,
+  isPublicHttpsUrl,
   nodeClientNetwork,
   nodeAssistanceIdentityAvailable,
   isEmbeddingRoute,
@@ -48,6 +50,18 @@ const clientIpHeader = (
 ).toLowerCase();
 if (!/^[a-z0-9-]+$/.test(clientIpHeader))
   throw new Error("Invalid JVC_CLIENT_IP_HEADER.");
+const policyUrl =
+  process.env.JVC_POLICY_URL ??
+  "https://example.invalid/jbovlacku-prototype-policy";
+if (!isPublicHttpsUrl(policyUrl))
+  throw new Error(
+    "JVC_POLICY_URL must be an absolute HTTPS URL without credentials.",
+  );
+const sourceUrl = process.env.JVC_SOURCE_URL ?? DEFAULT_SOURCE_URL;
+if (!isPublicHttpsUrl(sourceUrl))
+  throw new Error(
+    "JVC_SOURCE_URL must be an absolute HTTPS URL without credentials.",
+  );
 const identityAvailable = nodeAssistanceIdentityAvailable(
   process.env.HOST ?? "127.0.0.1",
   process.env.JVC_PUBLIC_ORIGIN,
@@ -167,9 +181,8 @@ async function initializeService() {
               claim_depth: 1024,
             },
       allowPrototypeBatch: process.env.JVC_PROTOTYPE_BATCH === "enabled",
-      policyUrl:
-        process.env.JVC_POLICY_URL ??
-        "https://example.invalid/jbovlacku-prototype-policy",
+      policyUrl,
+      sourceUrl,
       publicOrigin: process.env.JVC_PUBLIC_ORIGIN,
       corsOrigins: (process.env.JVC_CORS_ORIGINS ?? "")
         .split(",")

@@ -1,7 +1,7 @@
 # Third-party notices
 
 These notices apply to third-party components, not to Jbovlacku itself.
-The project software license remains undecided.
+Jbovlacku software is licensed under `AGPL-3.0-only`, and third-party components keep their own licenses below.
 New native definitions use the [CC0 contribution terms](format.md#remaining-body-fields). Imported content retains its separate source rights claim.
 
 The Rust inventory follows the resolved normal and build dependencies of `jvc-runtime` for `wasm32-unknown-unknown`.

@@ -146,9 +146,8 @@ Do not silently remove planned features to label an earlier stage complete as th
 
 Public launch still needs these operator decisions:
 
-1. Select the software license.
-2. Publish the initial trust roots, account witnesses, and accepted import selections.
-3. Select retention, admission, and optional inference policies.
+1. Publish the initial trust roots, account witnesses, and accepted import selections.
+2. Select retention, admission, and optional inference policies.
 
 The protocol permits these choices without a format redesign. Prototype fixtures use explicit synthetic substitutes.
 New native definitions use the chosen [CC0 contribution terms](format.md#remaining-body-fields).
