@@ -955,7 +955,6 @@ export class DictionaryService {
           | {
               session: EvaluationSession;
               payload: ServiceCheckpoint;
-              startupEnvelopes: Map<string, string>;
             }
           | undefined;
         try {
@@ -982,7 +981,6 @@ export class DictionaryService {
             const snapshotIds = snapshot.events.sortedIds();
             const records: string[] = [];
             const packageRecords: PackageRecord[] = [];
-            const startupEnvelopes = new Map<string, string>();
             for await (const {
               value: id,
               result: record,
@@ -993,11 +991,6 @@ export class DictionaryService {
               snapshotIds,
             )) {
               const ev = snapshot.events.get(id)!;
-              if (this.options.asyncMaterialization)
-                startupEnvelopes.set(
-                  ev.envelope_hash,
-                  canonicalStoredEnvelope(id, ev),
-                );
               records.push(record.compact);
               const content = compactRecord(record).package;
               if (content)
@@ -1061,13 +1054,13 @@ export class DictionaryService {
               throw error;
             }
             this.packageRecords.set(recoveredId, packageRecords);
-            recovered = { session, payload, startupEnvelopes };
+            recovered = { session, payload };
           }
         } catch (error) {
           this.options.reportError?.(error);
         }
         if (recovered) {
-          const { session, payload, startupEnvelopes } = recovered;
+          const { session, payload } = recovered;
           const restoresMaterialized =
             publiclyRetained &&
             recoveredId === metadata.materialized_snapshot &&
@@ -1092,14 +1085,8 @@ export class DictionaryService {
             recoveredId,
             recoveredId === metadata.snapshot ? metadata.revision : undefined,
           );
-          if (this.options.asyncMaterialization && !this.keptAdmission) {
-            const loaded = await this.coordinator.load();
-            this.ensureKeptState(
-              loaded,
-              startupEnvelopes,
-              loaded.snapshot === snapshot.snapshot ? { snapshot } : undefined,
-            );
-          }
+          if (this.options.asyncMaterialization && !this.keptAdmission)
+            this.ensureKeptState(await this.coordinator.load());
         }
       }
     }
@@ -1313,36 +1300,21 @@ export class DictionaryService {
   private coordinatorContentKey(): symbol | undefined {
     return (this.coordinator as { contentKey?: symbol }).contentKey;
   }
-  private ensureKeptState(
-    state: State,
-    known?: Map<string, string>,
-    matching?: { snapshot: Snapshot },
-  ): KeptAdmissionState {
+  private ensureKeptState(state: State): KeptAdmissionState {
     const cur = this.keptAdmission;
     const cKey = this.coordinatorContentKey();
     if (cur && (cKey ? cur.contentKey === cKey : cur.revision === state.revision))
       return cur;
-    const matched =
-      matching &&
-      state.snapshot === matching.snapshot.snapshot &&
-      matching.snapshot.events.size === Object.keys(state.events).length
-        ? matching
-        : undefined;
-    const ids = matched
-      ? matched.snapshot.events.sortedIds()
-      : sorted(Object.keys(state.events));
-    const envelopes = KeptByteList.create(false, ids, (id) => {
-      const ev = state.events[id];
-      return (
-        (known?.get(ev.envelope_hash) ?? canonicalStoredEnvelope(id, ev)) + "\n"
-      );
-    });
+    const ids = sorted(Object.keys(state.events));
+    const envelopes = KeptByteList.create(
+      false,
+      ids,
+      (id) => canonicalStoredEnvelope(id, state.events[id]) + "\n",
+    );
     const bodyCounts = new Map<string, number>();
     const retainedBodySizes = new Map<string, number>();
     const missingBodyEvents = new Map<string, Set<string>>();
-    const snapshotEvents = matched
-      ? matched.snapshot.events
-      : SnapshotEvents.fromStateEvents(state.events, ids);
+    const snapshotEvents = SnapshotEvents.fromStateEvents(state.events, ids);
     for (let i = 0; i < ids.length; i++) {
       const id = ids[i];
       const ev = state.events[id];
@@ -1360,11 +1332,7 @@ export class DictionaryService {
         set.add(id);
       }
     }
-    const sortedBodies = matched
-      ? Object.isFrozen(matched.snapshot.bodies)
-        ? matched.snapshot.bodies
-        : Object.freeze([...matched.snapshot.bodies])
-      : Object.freeze(sorted([...bodyCounts.keys()]));
+    const sortedBodies = Object.freeze(sorted([...bodyCounts.keys()]));
     const eventIdsJson = KeptByteList.createJsonIds(ids);
     const bodiesJson = KeptByteList.createJsonIds(sortedBodies);
     const kept: KeptAdmissionState = {
@@ -1394,7 +1362,7 @@ export class DictionaryService {
     commit: (committedState: State) => void;
     rollback: () => void;
   }> {
-    const kept = this.ensureKeptState(prevState, known);
+    const kept = this.ensureKeptState(prevState);
     const undo: (() => void)[] = [];
     const bodyDeltas = new Map<string, number>();
     let nextSnapshotEvents = kept.snapshotEvents;
@@ -2193,10 +2161,6 @@ export class DictionaryService {
               previous.body_hash !== next.body_hash
             );
           });
-      const coldEnvelopes =
-        !baseSnapshot && this.options.asyncMaterialization && !this.keptAdmission
-          ? new Map<string, string>()
-          : undefined;
       for await (const { value: id, result: retained } of streamVerifiedRecords(
         this.coordinator,
         this.objects,
@@ -2204,10 +2168,6 @@ export class DictionaryService {
         changedIds,
       )) {
         const event = snapshot.events.get(id)!;
-        coldEnvelopes?.set(
-          event.envelope_hash,
-          canonicalStoredEnvelope(id, event),
-        );
         const record = await builder.addHostVerifiedRecord(retained.compact);
         if (
           record ||
@@ -2249,18 +2209,14 @@ export class DictionaryService {
             snapshot: baseSnapshot.snapshot,
             changed: changedPackages,
           });
-        if (coldEnvelopes && !this.keptAdmission)
+        if (
+          !baseSnapshot &&
+          this.options.asyncMaterialization &&
+          !this.keptAdmission
+        )
           await this.withAdmissionLock(async () => {
-            if (!this.keptAdmission) {
-              const loaded = await this.coordinator.load();
-              this.ensureKeptState(
-                loaded,
-                coldEnvelopes,
-                loaded.snapshot === snapshot.snapshot
-                  ? { snapshot }
-                  : undefined,
-              );
-            }
+            if (!this.keptAdmission)
+              this.ensureKeptState(await this.coordinator.load());
           });
       } else session.free();
       return state;
