@@ -1305,7 +1305,7 @@ test("held Enter: public trust preview stops at the preview, works at once after
     }),
   ).toBe(0);
 
-  // Release outside the page; the next Enter works at once, and holding it stops at the second dialog.
+  // Release outside the page. The next Enter works at once, and holding it stops at the second dialog.
   await releaseEnterOutsidePage(page);
   await expect(
     preview.getByRole("button", { name: "Trust", exact: true }),
@@ -1615,10 +1615,15 @@ test("held Enter: rich-text toolbar dialogs do not validate or insert lines on o
   await watchInvalid();
 
   const editor = page.getByRole("region", { name: "Edit public profile" });
+  await expect(page.locator("main h1")).toBeVisible();
+  const bio = editor.getByRole("textbox", { name: "Biography" });
+  await bio.click();
   const wordLinkBtn = editor.getByRole("button", {
     name: "Word link, link a Lojban word",
   });
+  await expect(wordLinkBtn).toBeVisible();
   await wordLinkBtn.focus();
+  await expect(wordLinkBtn).toBeFocused();
   const wordLinkDialog = page.getByRole("dialog", { name: "Link a word" });
   await page.keyboard.down("Enter");
   await expect(wordLinkDialog).toBeVisible();
@@ -1636,6 +1641,7 @@ test("held Enter: rich-text toolbar dialogs do not validate or insert lines on o
     exact: true,
   });
   await webLinkBtn.focus();
+  await expect(webLinkBtn).toBeFocused();
   const webLinkDialog = page.getByRole("dialog", { name: "Web link" });
   await page.keyboard.down("Enter");
   await expect(webLinkDialog).toBeVisible();
@@ -1653,6 +1659,7 @@ test("held Enter: rich-text toolbar dialogs do not validate or insert lines on o
     exact: true,
   });
   await codeBtn.focus();
+  await expect(codeBtn).toBeFocused();
   const codeDialog = page.getByRole("dialog", { name: "Insert code" });
   await page.keyboard.down("Enter");
   await expect(codeDialog).toBeVisible();
