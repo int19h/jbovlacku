@@ -389,7 +389,7 @@ export function providerConfig(
     decisionReports: env.JVC_AI_DECISION_REPORTS === "enabled",
     maxTokens,
     timeoutMs: Math.floor(number("JVC_AI_TIMEOUT_MS", 120000, 10, 540000)),
-    concurrency: Math.floor(number("JVC_AI_CONCURRENCY", 2, 1, 4)),
+    concurrency: Math.floor(number("JVC_AI_CONCURRENCY", 4, 1, 4)),
     maxCostUsd:
       env.JVC_AI_MAX_COST_USD === undefined
         ? undefined

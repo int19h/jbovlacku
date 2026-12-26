@@ -550,7 +550,7 @@ test("caller departure detaches the response while provider work settles once", 
   assert.equal(entries(budgetStore)[0].settledUsd, 0.000009);
 });
 
-test("a transport that ignores abort keeps its shared execution slot until it ends", async () => {
+test("a transport that ignores abort keeps its embedding place until it ends", async () => {
   const gate = deferred<void>();
   let calls = 0;
   const { service, budgetStore } = fixture(
@@ -581,8 +581,6 @@ test("a transport that ignores abort keeps its shared execution slot until it en
     service.embed(input, { route: "nebius", kind: "index" }),
     rejectCode("embedding_busy"),
   );
-  const refused = await generation(service);
-  assert.equal(refused.status, 429);
   assert.equal(calls, 1);
   gate.resolve();
   await until(
@@ -597,14 +595,16 @@ test("a transport that ignores abort keeps its shared execution slot until it en
   );
 });
 
-test("generation occupies the same execution slots as embedding", async () => {
+test("a running generation leaves the places for embedding requests free", async () => {
   const gate = deferred<void>();
   let calls = 0;
   const { service } = fixture(
     config({
       concurrency: 1,
-      fetch: async () => {
+      fetch: async (url) => {
         calls++;
+        if (String(url).endsWith("/embeddings"))
+          return Response.json(embedding());
         await gate.promise;
         return Response.json(completion());
       },
@@ -612,13 +612,10 @@ test("generation occupies the same execution slots as embedding", async () => {
   );
   assert.equal((await generation(service)).status, 202);
   await until(() => calls === 1);
-  await assert.rejects(
-    service.embed(input, { route: "nebius", kind: "index" }),
-    rejectCode("embedding_busy"),
-  );
+  await service.embed(input, query());
   gate.resolve();
   await waitForAssistance(service);
-  assert.equal(calls, 1);
+  assert.equal(calls, 2);
 });
 
 test("restart keeps interrupted embedding reservations and permits supported later attempts", async () => {
@@ -948,43 +945,6 @@ test("unsent failures release their reservation and no disabled capability is in
     ).status,
     404,
   );
-});
-
-test("a generation admission queued on final settlement receives a finite retry interval", async () => {
-  const durable = store();
-  const finalSave = deferred<void>();
-  let settling = false;
-  const budget: AssistanceBudgetStore = {
-    load: () => durable.load(),
-    async save(snapshot) {
-      if (
-        snapshot.entries.some((entry) => !entry.active && entry.settledUsd > 0)
-      ) {
-        settling = true;
-        await finalSave.promise;
-      }
-      await durable.save(snapshot);
-    },
-  };
-  const service = new AssistanceService(
-    { provider: config({ concurrency: 1 }), budgetStore: budget },
-    "test",
-    async () => [],
-  );
-  const embeddingWork = service.embed(input, {
-    route: "nebius",
-    kind: "probe",
-  });
-  await until(() => settling);
-  const generationWork = generation(service);
-  await new Promise(setImmediate);
-  finalSave.resolve();
-  const response = await generationWork;
-  await embeddingWork;
-  assert.equal(response.status, 429);
-  const retry = response.headers.get("retry-after");
-  assert(retry && /^\d+$/.test(retry));
-  assert(Number.isFinite(Number(retry)) && Number(retry) >= 1);
 });
 
 test("restored settled records use retained diagnostics without claiming an interruption", async () => {

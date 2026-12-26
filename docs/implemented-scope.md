@@ -522,7 +522,7 @@ The private attempt log offers Markdown and JSON export. Signed publications omi
 The Node server offers operator-controlled assistance, off by default, with server-held keys and bounded private jobs.
 It reserves costs before admission and enforces server and network spending limits that survive a restart.
 IPv6 limits also count /48 prefixes. The Node server stores spending ledgers in SQLite.
-The host service also admits bounded embedding batches through the same spending ledger and execution slots.
+The host service also admits bounded embedding batches through the same spending ledger, with places of their own beside the AI tasks.
 Caller cancellation during embedding admission prevents dispatch and removes any unsent reservation.
 Its provider adapter pins `qwen/qwen3-embedding-8b` to an explicitly selected compatible route through OpenRouter, with fallback and redirects disabled.
 Fresh profiles default to Nebius. A declared Nebius/SiliconFlow compatibility set preserves existing Nebius profile IDs and vectors.

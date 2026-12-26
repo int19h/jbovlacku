@@ -1499,6 +1499,7 @@ export class AssistanceService {
   private jobs = new Map<string, Job>();
   private expiredJobs = new Map<string, { owner: string; expires: number }>();
   private network = new Map<string, { expires: number; count: number }>();
+  /** AI tasks only. Embedding requests have places of their own in embeddingSlots. */
   private running = 0;
   private embeddingWork = new Map<string, EmbeddingOperation>();
   private embeddingSlots = new Map<string, number>();
@@ -1676,27 +1677,23 @@ export class AssistanceService {
           throw busy;
         }
       }
-      if (this.running >= (operator?.concurrency ?? config.concurrency)) {
+      if (
+        this.embeddingSlots.size >=
+        (operator?.concurrency ?? config.concurrency)
+      ) {
         const busy = new AssistanceError(
           429,
           "embedding_busy",
-          "The shared inference execution slots are full. Wait for active work to finish.",
+          "All places for embedding requests are in use. Wait for active work to finish.",
         );
-        if (!operator) {
-          const running = [...this.jobs.values()].filter((job) =>
-            this.activeJob(job),
-          );
-          const deadlines = [
-            ...running.map((job) => job.deadline),
-            ...this.embeddingSlots.values(),
-          ].filter(Number.isFinite);
-          const earliest = Math.max(
-            now + 1000,
-            deadlines.length ? Math.min(...deadlines) : now + 1000,
-          );
+        if (!operator)
           busy.retryAfterMs =
-            Math.max(1, Math.ceil((earliest - now) / 1000)) * 1000;
-        }
+            Math.max(
+              1,
+              Math.ceil(
+                (Math.min(...this.embeddingSlots.values()) - now) / 1000,
+              ),
+            ) * 1000;
         throw busy;
       }
       if (operator) {
@@ -1791,7 +1788,6 @@ export class AssistanceService {
       };
       this.embeddingWork.set(id, operation);
       this.embeddingSlots.set(id, deadline);
-      this.running++;
       return operation;
     });
     const work = admission
@@ -1917,7 +1913,6 @@ export class AssistanceService {
       if (!finished || operation.transportPending || released) return;
       released = true;
       this.embeddingSlots.delete(operation.id);
-      this.running--;
       drained?.();
       const terminal = [...this.embeddingWork.values()].filter(
         (item) =>
@@ -2835,18 +2830,9 @@ export class AssistanceService {
       1,
       Math.ceil((Math.min(...releases) - this.now()) / 1000),
     );
-    return json(
-      errorShape(
-        code,
-        code === "billing_limit"
-          ? `${message} Retry in ${seconds} seconds.`
-          : message,
-      ),
-      429,
-      {
-        "retry-after": String(seconds),
-      },
-    );
+    return json(errorShape(code, message), 429, {
+      "retry-after": String(seconds),
+    });
   }
   private admissionLimit(
     owner: string,
@@ -2860,15 +2846,17 @@ export class AssistanceService {
       session.quotaExpires = now + 3600000;
     }
     const quota = this.network.get(network);
-    const limits: number[] = [];
+    const used: number[] = [];
+    const retainedUntil: number[] = [];
+    const runningUntil: number[] = [];
     if (session.count >= (this.options.sessionJobs ?? 128))
-      limits.push(session.quotaExpires);
+      used.push(session.quotaExpires);
     if (
       quota &&
       quota.expires > now &&
       quota.count >= (this.options.networkJobs ?? 256)
     )
-      limits.push(quota.expires);
+      used.push(quota.expires);
     const jobs = [...this.jobs.values()];
     const ownJobs = jobs.filter((job) => job.owner === owner);
     if (ownJobs.length >= 128)
@@ -2884,34 +2872,45 @@ export class AssistanceService {
         own.length >=
         (this.options.networkRetainedJobs ?? MAX_NETWORK_CONCURRENT_REQUESTS)
       )
-        limits.push(Math.min(...own.map((job) => this.retainedRelease(job))));
+        retainedUntil.push(
+          Math.min(...own.map((job) => this.retainedRelease(job))),
+        );
     }
     if (retained.length >= Math.min(this.options.retainedJobs ?? 4, 4))
-      limits.push(
+      retainedUntil.push(
         Math.min(...retained.map((job) => this.retainedRelease(job))),
       );
     if (this.running >= config.concurrency) {
-      const running = jobs.filter((job) =>
-        ["queued", "running", "cancel_requested"].includes(job.state),
-      );
-      const deadlines = [
-        ...running.map((job) => job.deadline),
-        ...this.embeddingSlots.values(),
-      ].filter(Number.isFinite);
-      limits.push(
-        Math.max(
-          now + 1000,
-          deadlines.length ? Math.min(...deadlines) : now + 1000,
-        ),
+      const deadlines = jobs
+        .filter((job) => this.activeJob(job))
+        .map((job) => job.deadline);
+      runningUntil.push(
+        Math.max(now + 1000, deadlines.length ? Math.min(...deadlines) : 0),
       );
     }
     // Every exhausted limit must clear before a retry can be admitted.
-    return limits.length
-      ? this.retry(
-          "The private inference quota is exhausted. Save or dismiss earlier results, then try again.",
-          [Math.max(...limits)],
-        )
-      : null;
+    const until = Math.max(...used, ...retainedUntil, ...runningUntil);
+    if (until === -Infinity) return null;
+    if (used.length)
+      return this.retry(
+        `AI help is not available for you until ${utcTimeText(until, now)}.`,
+        [until],
+        "billing_limit",
+      );
+    // Only a session with finished results can free a place by itself.
+    if (
+      !runningUntil.length &&
+      ownJobs.some((job) => job.reserved && !this.activeJob(job))
+    )
+      return this.retry(
+        "The private inference quota is exhausted. Save or dismiss earlier results, then try again.",
+        [until],
+      );
+    return this.retry(
+      `AI help is busy for now on this server until ${utcTimeText(until, now)}.`,
+      [until],
+      "billing_pending",
+    );
   }
   async route(
     request: Request,

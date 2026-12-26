@@ -2067,3 +2067,156 @@ test("9.6.12: an answer without a cost counts its own worst case at the price th
     assert.equal(entry.reservedUsd, 0);
   }
 });
+
+const queryVector = () =>
+  Response.json({
+    model: EMBEDDING_MODEL,
+    data: [
+      {
+        index: 0,
+        embedding: Array.from({ length: 4096 }, (_, i) => (i ? 0 : 1)),
+      },
+    ],
+    usage: { prompt_tokens: 10, total_tokens: 10, cost: 0.00001 },
+  });
+
+for (const indexing of [false, true])
+  test(`9.6.13: with the default values one network runs two tasks, another starts a task, and a third gets a meaning search${indexing ? " while the index runs a batch" : ""}`, async (t) => {
+    const clock = Date.UTC(2026, 11, 22, 9, 0, 0);
+    t.mock.method(Date, "now", () => clock);
+    const gate = deferred();
+    let holdEmbedding = indexing;
+    const provider: ProviderConfig = {
+      ...providerConfig(
+        { JVC_AI_ENABLED: "enabled" },
+        async () => "disposable-d2-key",
+      )!,
+      fetch: (async (url) => {
+        if (String(url).endsWith("/embeddings")) {
+          if (holdEmbedding) {
+            holdEmbedding = false;
+            await gate.promise;
+          }
+          return queryVector();
+        }
+        await gate.promise;
+        return Response.json(definitionCompletion(0.01));
+      }) as typeof fetch,
+    };
+    const app = buildApp(provider, () => clock);
+    const input = [new TextEncoder().encode("travel")];
+    const batch = indexing
+      ? app.service.embed(input, { kind: "index", route: "nebius" })
+      : undefined;
+    try {
+      for (const network of ["198.51.100.1", "198.51.100.1", "203.0.113.2"]) {
+        const started = (await app.route(
+          "/assist",
+          await app.session(network),
+          definitionRequest(),
+          network,
+        ))!;
+        assert.equal(
+          started.status,
+          202,
+          `${network}: ${await started.clone().text()}`,
+        );
+      }
+      const found = await app.service.embed(input, {
+        kind: "query",
+        network: "192.0.2.3",
+        route: "nebius",
+      });
+      assert.equal(found.vectors.length, 1);
+    } finally {
+      gate.resolve();
+      await batch;
+    }
+  });
+
+test("9.3: a person at a full server reads that AI help is busy, and only a person with earlier results reads about them", async (t) => {
+  let clock = Date.UTC(2026, 11, 22, 9, 0, 0);
+  t.mock.method(Date, "now", () => clock);
+  const provider: ProviderConfig = {
+    ...providerConfig(
+      { JVC_AI_ENABLED: "enabled" },
+      async () => "disposable-d2-key",
+    )!,
+    concurrency: 4,
+    fetch: (async () =>
+      Response.json(definitionCompletion(0.01))) as typeof fetch,
+  };
+  const app = buildApp(provider, () => clock);
+  // Two authors get two results each and do not read them.
+  const owners: Record<string, string>[] = [];
+  for (const network of ["198.51.100.1", "203.0.113.2"]) {
+    const headers = await app.session(network);
+    owners.push(headers);
+    for (let i = 0; i < 2; i++) {
+      const started = (await app.route(
+        "/assist",
+        headers,
+        definitionRequest(),
+        network,
+      ))!;
+      assert.equal(started.status, 202);
+      const id = ((await started.json()) as { job: string }).job;
+      assert.equal((await app.poll(id, headers, network)).state, "completed");
+    }
+  }
+  clock += 20000;
+  const refusal = async (headers: Record<string, string>, network: string) => {
+    const refused = (await app.route(
+      "/assist",
+      headers,
+      definitionRequest(),
+      network,
+    ))!;
+    assert.equal(refused.status, 429);
+    assert.equal(refused.headers.get("retry-after"), "100");
+    return (await refused.json()) as { code: string; message: string };
+  };
+  const stranger = await refusal(await app.session("192.0.2.3"), "192.0.2.3");
+  assert.equal(stranger.code, "billing_pending");
+  assert.equal(
+    stranger.message,
+    "AI help is busy for now on this server until 09:02 UTC.",
+  );
+  // A second session on the first network has no results of its own.
+  const neighbor = await refusal(
+    await app.session("198.51.100.1"),
+    "198.51.100.1",
+  );
+  assert.equal(neighbor.code, "billing_pending");
+  const owner = await refusal(owners[0], "198.51.100.1");
+  assert.equal(owner.code, "quota");
+  assert.match(owner.message, /Save or dismiss earlier results/);
+});
+
+test("9.3: the hourly number of tasks of one network names the time and no earlier results", async (t) => {
+  const clock = Date.UTC(2026, 11, 22, 9, 0, 0);
+  t.mock.method(Date, "now", () => clock);
+  const provider: ProviderConfig = {
+    ...providerConfig(
+      { JVC_AI_ENABLED: "enabled" },
+      async () => "disposable-d2-key",
+    )!,
+    fetch: (async () =>
+      Response.json(definitionCompletion(0.001))) as typeof fetch,
+  };
+  const network = "198.51.100.1";
+  const app = buildApp(provider, () => clock, { networkJobs: 1 });
+  await app.runSettled(definitionRequest(), network);
+  const refused = (await app.route(
+    "/assist",
+    await app.session(network),
+    definitionRequest(),
+    network,
+  ))!;
+  assert.equal(refused.status, 429);
+  assert.equal(refused.headers.get("retry-after"), "3600");
+  assert.equal(
+    ((await refused.json()) as { message: string }).message,
+    "AI help is not available for you until 10:00 UTC.",
+  );
+});

@@ -730,7 +730,7 @@ The Node server accepts these variables:
 | `JVC_AI_DECISION_REPORTS`          | Set `enabled` to request a written decision report before the tool call. The default is disabled.                                                                             |
 | `JVC_AI_MAX_TOKENS`                | Optional output limit per provider turn. An explicit value replaces automatic task, effort, and report limits. The permitted range is 128 through 20,480.                     |
 | `JVC_AI_TIMEOUT_MS`                | Time limit for the complete job. The default is 120,000 milliseconds. The permitted range is 10 through 540,000. Job expiry leaves a reading window after this time.          |
-| `JVC_AI_CONCURRENCY`               | Maximum active jobs. The default is two. Node permits one through four.                                                                                                       |
+| `JVC_AI_CONCURRENCY`               | Maximum AI tasks that run at the same time. Embedding requests have the same number of places of their own. The default is four. Node permits one through four.               |
 | `JVC_AI_INPUT_PRICE`               | Model input price in USD per million tokens. The default is 0.10.                                                                                                             |
 | `JVC_AI_OUTPUT_PRICE`              | Model output price in USD per million tokens. The default is 0.20.                                                                                                            |
 | `JVC_AI_EMBEDDING_MODEL`           | Embedding model. The adapter permits only `qwen/qwen3-embedding-8b`, which is the default.                                                                                    |
@@ -929,7 +929,9 @@ An unreadable or unwritable ledger blocks new assistance jobs.
 The same ledger also controls host embedding calls through `AssistanceService.embed`.
 An embedding query uses the caller's network limits. Server index and probe batches use the server limits.
 Query callers must supply a valid IP address, a normalized IPv6 /64, or the trusted local host marker `local`.
-These server operations share hourly and daily limits and execution slots with generation.
+These server operations share the hourly, daily, and 30-day limits with generation.
+Embedding requests do not use the places of generation tasks, so a running task never keeps a meaning search out.
+One network runs at most two requests, and the background index sends one batch at a time. With the default of four places, neither can fill the places of all others.
 The existing Node key file also serves embedding requests.
 An invalid or empty `JVC_AI_EMBEDDING_*` value disables embedding alone.
 The host emits a fixed warning that names the invalid field. Generation profiles and remembered browser consent stay unchanged.
@@ -1090,6 +1092,8 @@ At most 128 sessions exist at once. A new visitor can replace the oldest idle se
 `GET /session` refreshes a session for one hour. Job admission also extends it through the job's expiry.
 Refreshing a session does not reset its hourly job quota.
 Quota failures include a retry interval based on the exhausted limit.
+When the places of the server are full, the refusal uses `billing_pending` and says until when AI help is busy.
+The code `quota` tells the author to save or dismiss earlier results. A session gets it only when its own finished results hold a place.
 A retained slot can last through the job deadline plus its reading window, capped by job expiry.
 Capacity retry times include that window. Completion cannot extend the window beyond that bound.
 

@@ -41,6 +41,9 @@ When a limit is reached, only AI assistance and meaning search stop.
 The page tells the reader or author when AI features will return.
 Word search, dictionary reading, and record writes continue without change, and the editor works by hand.
 
+The server runs up to four AI tasks at the same time (`JVC_AI_CONCURRENCY`), and as many embedding requests beside them.
+Keep the default of four on a public server. With one or two places, one author with two running tasks makes all others wait for up to two minutes.
+
 Set a separate spending limit for the API key in the provider console, under its API key or billing limit page.
 The server calculates costs from its configured prices, and the provider limit still stops spending if those prices do not match.
 

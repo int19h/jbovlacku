@@ -375,7 +375,7 @@ The profile must remain compatible. A context with no indexed targets returns em
 
 Set `JVC_SEMANTIC_INDEXING=enabled` to index new definitions and rebuild stale associations while the server runs.
 The server checks the latest completed snapshot every five seconds after each cycle ends.
-It uses its existing directory lock and AssistanceService, including the same execution slots, spending ledger, and limits.
+It uses its existing directory lock and AssistanceService, including the same places for embedding requests, spending ledger, and limits.
 
 The operator must first publish a completed generation for the selected profile and view.
 The server does not adopt unfinished operator jobs, which can contain failed or ambiguous sends.
