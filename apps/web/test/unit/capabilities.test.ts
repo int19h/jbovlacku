@@ -5,13 +5,7 @@ import test from "node:test";
   "http://local.test/",
 );
 
-const {
-  DEFAULT_SOURCE_URL,
-  currentSourceUrl,
-  getCapabilities,
-  httpsUrl,
-  subscribeSourceUrl,
-} = await import("../../src/data/api.ts");
+const { getCapabilities, httpsUrl } = await import("../../src/data/api.ts");
 
 test("httpsUrl accepts only absolute HTTPS addresses without whitespace or credentials", () => {
   assert.equal(httpsUrl("https://github.com/int19h/jbovlacku"), true);
@@ -34,58 +28,48 @@ test("httpsUrl accepts only absolute HTTPS addresses without whitespace or crede
   }
 });
 
-test("getCapabilities validates policy_url and source_url and updates local source subscribers only", async () => {
+test("getCapabilities keeps server details when policy_url or source_url is invalid", async () => {
   const originalFetch = globalThis.fetch;
-  const updates: string[] = [];
-  const unsubscribe = subscribeSourceUrl((url) => updates.push(url));
   try {
-    assert.equal(currentSourceUrl(), DEFAULT_SOURCE_URL);
-
     let payload: Record<string, unknown> = {
       server_id: "local-node",
+      versions: [1],
+      body_kinds: ["definition"],
       policy_url: "https://policy.example.org/rules",
       source_url: "https://git.example.org/local-fork",
-      features: { semantic_search: false, assistance: false },
+      features: { semantic_search: false, assistance: true },
+      assistance_profiles: [],
     };
     globalThis.fetch = (async () =>
       new Response(JSON.stringify(payload))) as typeof fetch;
 
     const capabilities = await getCapabilities();
+    assert.equal(capabilities.server_id, "local-node");
     assert.equal(capabilities.source_url, "https://git.example.org/local-fork");
-    assert.equal(currentSourceUrl(), "https://git.example.org/local-fork");
-    assert.deepEqual(updates, ["https://git.example.org/local-fork"]);
-
-    // Another peer's capabilities do not overwrite this site's source link.
-    payload = {
-      ...payload,
-      source_url: "https://git.example.org/remote-peer",
-    };
-    await getCapabilities({
-      peer: {
-        id: "remote-peer",
-        base: "https://peer.example.org/api/v1",
-        label: "peer",
-      },
-    });
-    assert.equal(currentSourceUrl(), "https://git.example.org/local-fork");
-    assert.deepEqual(updates, ["https://git.example.org/local-fork"]);
 
     for (const [field, bad] of [
       ["source_url", "http://git.example.org/plain"],
       ["source_url", "javascript:alert(1)"],
+      ["source_url", ""],
+      ["policy_url", "http://policy.example.org/plain"],
       ["policy_url", "https://token@policy.example.org/rules"],
+      ["policy_url", ""],
     ] as const) {
       payload = {
-        server_id: "local-node",
+        ...payload,
         policy_url: "https://policy.example.org/rules",
-        source_url: DEFAULT_SOURCE_URL,
-        features: { semantic_search: false, assistance: false },
+        source_url: "https://git.example.org/local-fork",
         [field]: bad,
       };
-      await assert.rejects(getCapabilities(), /invalid capabilities/);
+      const partial = await getCapabilities();
+      assert.equal(partial.server_id, "local-node");
+      assert.equal(partial.features.assistance, true);
+      assert.equal(partial[field], bad);
     }
+
+    payload = { policy_url: "https://policy.example.org/rules" };
+    await assert.rejects(getCapabilities(), /invalid capabilities/);
   } finally {
-    unsubscribe();
     globalThis.fetch = originalFetch;
   }
 });

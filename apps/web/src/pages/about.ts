@@ -2,12 +2,7 @@
 import { el, p, link, text } from "../lib/dom.ts";
 import type { RenderContext, Route } from "../app/router.ts";
 import type { App } from "../app/context.ts";
-import {
-  DEFAULT_SOURCE_URL,
-  getCapabilities,
-  httpsUrl,
-  selfPeer,
-} from "../data/api.ts";
+import { getCapabilities, httpsUrl, selfPeer } from "../data/api.ts";
 
 export async function aboutPage(
   _route: Route,
@@ -34,10 +29,12 @@ export async function aboutPage(
     ),
   );
   main.append(el("h2", { class: "section", text: "This server" }));
-  let sourceUrl = DEFAULT_SOURCE_URL;
+  let loaded = false;
+  let sourceUrl: string | null = null;
   try {
     const capabilities = await getCapabilities({ signal: context.signal });
     if (!context.live()) return;
+    loaded = true;
     if (httpsUrl(capabilities.source_url))
       sourceUrl = capabilities.source_url;
     main.append(
@@ -65,12 +62,20 @@ export async function aboutPage(
     if (!context.live()) return;
     main.append(p("Server details are unavailable right now.", "small"));
   }
+  const sourceHeading = el("h2", {
+    id: "source",
+    class: "section",
+    text: "Source and notices",
+  });
   main.append(
-    el("h2", { class: "section", text: "Source and notices" }),
+    sourceHeading,
     p(
       "Jbovlacku software is licensed under the GNU Affero General Public License, version 3 (AGPL-3.0-only). Third-party components and bundled fonts keep their own licenses.",
       "small",
     ),
+    ...(!loaded
+      ? [p("The source address of this server did not load.", "small")]
+      : []),
     el(
       "p",
       {
@@ -78,12 +83,16 @@ export async function aboutPage(
         style:
           "display:flex;flex-wrap:wrap;align-items:center;column-gap:6px;row-gap:4px",
       },
-      link("Source code", sourceUrl, {
-        class: "touch-link",
-        rel: "noopener noreferrer",
-        target: "_blank",
-      }),
-      text("·"),
+      ...(sourceUrl !== null
+        ? [
+            link("Source code", sourceUrl, {
+              class: "touch-link",
+              rel: "noopener noreferrer",
+              target: "_blank",
+            }),
+            text("·"),
+          ]
+        : []),
       link("Software license", "/notices/LICENSE.txt", {
         class: "touch-link",
         rel: "noopener noreferrer",
@@ -98,4 +107,8 @@ export async function aboutPage(
     ),
     p("This is a local prototype. It is not a public service.", "meta"),
   );
+  if (location.hash === "#source") {
+    sourceHeading.tabIndex = -1;
+    if (context.focus(sourceHeading)) sourceHeading.scrollIntoView();
+  }
 }

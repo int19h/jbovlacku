@@ -8,7 +8,6 @@ import type { Session } from "./session.ts";
 import type { DeliveryEngine } from "../data/delivery.ts";
 import { headerModel } from "../data/delivery-summary.ts";
 import { shortIdentity } from "../lib/format.ts";
-import { currentSourceUrl, subscribeSourceUrl } from "../data/api.ts";
 import type { OutboxItem } from "../data/store.ts";
 
 export interface Shell {
@@ -97,20 +96,13 @@ export function buildShell(
   });
   const footer = el("footer", { class: "footer" });
   const viewLink = link("Trust: site view", routes.trust);
-  const sourceLink = link("Source", currentSourceUrl(), {
-    rel: "noopener noreferrer",
-    target: "_blank",
-  });
-  subscribeSourceUrl((url) => {
-    sourceLink.href = url;
-  });
   const footerInner = el(
     "div",
     { class: "footer-inner" },
     viewLink,
     link("Settings", routes.preferences),
     link("About", routes.about),
-    sourceLink,
+    link("Source", routes.source),
   );
   footer.append(footerInner);
   const recovered = el("section", {
