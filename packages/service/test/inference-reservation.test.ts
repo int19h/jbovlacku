@@ -193,8 +193,9 @@ test("a full response with reasoning and tool arguments stays inside the admissi
   assert.equal(result.result.log.answers, 3);
   assert.equal(result.result.log.cost_usd, null);
   assert.equal(latest.entries[0].active, false);
-  assert.equal(latest.entries[0].reservedUsd, reservation);
-  assert.equal(Math.max(latest.entries[0].reservedUsd, settled), reservation);
+  // Three sent answers count their worst case, and the rest of the reservation is free.
+  assert.equal(latest.entries[0].reservedUsd, 0);
+  assert.ok(settled > 0);
   assert.ok(
     settled <= reservation,
     `${settled} exceeds admission reservation ${reservation}`,

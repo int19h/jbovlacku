@@ -589,8 +589,7 @@ test("reservation arithmetic uses actual UTF-8 requests, both prices and every p
       estimateAssistanceCost(places, [], provider),
   );
   assert.ok(
-    estimateAssistanceCost(generated, [], provider) <
-      provider.hourlyBudgetUsd,
+    estimateAssistanceCost(generated, [], provider) < provider.hourlyBudgetUsd,
   );
   const correction = INFERENCE_CORRECTION_BYTES;
   assert.ok(
@@ -690,7 +689,7 @@ test("unknown provider usage and transport failure retain estimated charges with
     await new Promise((resolve) => setTimeout(resolve, 1));
     assert.equal(saved!.entries.length, 1);
     assert.equal(saved!.entries[0].active, false);
-    assert.ok(saved!.entries[0].reservedUsd > 0);
+    assert.equal(saved!.entries[0].reservedUsd, 0);
     assert.ok(saved!.entries[0].settledUsd > 0);
     assert.equal(JSON.stringify(saved).includes("A teacher"), false);
     assert.equal(

@@ -50,8 +50,12 @@ At the default prices, the largest request at the byte limits reserves 4.31 USD,
 If you raise the prices, raise `JVC_AI_HOURLY_BUDGET_USD` in proportion, or large requests fail as too large.
 When the largest byte-limit reservation exceeds the smallest server limit, startup logs `ai_limit_small`.
 
-If the provider response omits usage cost, the request keeps its full reservation (`0.38` to `4.31` USD at the default prices).
-A network then reaches its 1 USD hourly limit after one or two requests, and the log records `ai_budget` early.
+Each call tells the provider to refuse a price above the configured one.
+If the configured prices are too low, the provider refuses every AI request, so check them first when all requests fail.
+
+A running request holds its full worst case. When it ends, only the answers that the server sent still count.
+An answer counts its reported cost, or its own worst case if the provider reports no cost, for example after a cancel or a provider error.
+A request that was running when the server process stopped counts its full worst case.
 The server logs one `ai_budget` event with `"state":"reached"` when a server limit is reached and `"state":"resumed"` when calls resume.
 
 The server saves all charges in `assistance-spending.sqlite` inside `JVC_DATA_DIR`.

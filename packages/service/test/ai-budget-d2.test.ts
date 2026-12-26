@@ -1948,3 +1948,122 @@ test("9.7 measurement: simulated 365-day year of paid traffic keeps assistance-s
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("9.6.10: five canceled requests for places count only their sent answers, and a definition of the same network then runs", async (t) => {
+  let clock = Date.UTC(2026, 11, 20, 9, 0, 0);
+  t.mock.method(Date, "now", () => clock);
+  let hang = true;
+  let calls = 0;
+  const provider: ProviderConfig = {
+    ...providerConfig(
+      { JVC_AI_ENABLED: "enabled" },
+      async () => "disposable-d2-key",
+    )!,
+    fetch: (async (_url, init) => {
+      calls++;
+      if (!hang) return Response.json(definitionCompletion(0.01));
+      return new Promise<Response>((_, reject) =>
+        init!.signal!.addEventListener(
+          "abort",
+          () => reject(init!.signal!.reason),
+          { once: true },
+        ),
+      );
+    }) as typeof fetch,
+  };
+  const { request, context } = gismuPlacesRequestWithReservation(1.8, provider);
+  const app = buildApp(provider, () => clock, {}, context);
+  const network = "198.51.100.40";
+  const headers = await app.session(network);
+  for (let cancel = 1; cancel <= 5; cancel++) {
+    const started = (await app.route("/assist", headers, request, network))!;
+    assert.equal(
+      started.status,
+      202,
+      `Request ${cancel}: ${await started.clone().text()}`,
+    );
+    const id = ((await started.json()) as { job: string }).job;
+    for (let i = 0; calls < cancel && i < 1000; i++)
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    assert.equal(calls, cancel, "The first answer must be sent.");
+    await app.route(`/jobs/${id}`, headers, undefined, network, "DELETE");
+    assert.equal((await app.poll(id, headers, network)).state, "canceled");
+    clock += 20000;
+  }
+  hang = false;
+  await app.runSettled(definitionRequest(), network);
+});
+
+test("9.6.11: a provider that refuses each request and bills nothing never uses up a limit in 30 days", async (t) => {
+  let clock = Date.UTC(2026, 11, 1, 0, 0, 0);
+  t.mock.method(Date, "now", () => clock);
+  const provider: ProviderConfig = {
+    ...providerConfig(
+      { JVC_AI_ENABLED: "enabled" },
+      async () => "disposable-d2-key",
+    )!,
+    fetch: (async () =>
+      Response.json(
+        { error: { code: 429, message: "Too many requests." } },
+        { status: 429 },
+      )) as typeof fetch,
+  };
+  const { request, context } = gismuPlacesRequestWithReservation(1.8, provider);
+  const app = buildApp(provider, () => clock, {}, context);
+  for (let hour = 0; hour < 30 * 24; hour++) {
+    for (let author = 0; author < 4; author++) {
+      const network = `198.51.${hour % 250}.${author + 1}`;
+      const headers = await app.session(network);
+      const started = (await app.route("/assist", headers, request, network))!;
+      assert.equal(
+        started.status,
+        202,
+        `Hour ${hour}, author ${author + 1}: ${await started.clone().text()}`,
+      );
+      const id = ((await started.json()) as { job: string }).job;
+      assert.equal((await app.poll(id, headers, network)).state, "failed");
+      await app.route(`/jobs/${id}`, headers, undefined, network, "DELETE");
+    }
+    clock += 3600000;
+  }
+});
+
+test("9.6.12: an answer without a cost counts its own worst case at the price that the call permits", async (t) => {
+  const clock = Date.UTC(2026, 11, 21, 9, 0, 0);
+  t.mock.method(Date, "now", () => clock);
+  for (const [env, prices] of [
+    [{}, { prompt: 0.1, completion: 0.2 }],
+    [{ JVC_AI_MAX_PRICE: "0.15" }, { prompt: 0.1, completion: 0.15 }],
+  ] as const) {
+    let body = "";
+    let saved: Awaited<ReturnType<AssistanceBudgetStore["load"]>> = null;
+    const provider: ProviderConfig = {
+      ...providerConfig(
+        { JVC_AI_ENABLED: "enabled", ...env },
+        async () => "disposable-d2-key",
+      )!,
+      fetch: (async (_url, init) => {
+        body = String(init!.body);
+        return Response.json(definitionCompletion(null));
+      }) as typeof fetch,
+    };
+    const app = buildApp(provider, () => clock, {
+      budgetStore: {
+        load: async () => saved,
+        save: async (value) => {
+          saved = structuredClone(value);
+        },
+      },
+    });
+    await app.runSettled(definitionRequest(), "198.51.100.41");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const sent = JSON.parse(body);
+    assert.deepEqual(sent.provider.max_price, prices);
+    const worst =
+      (2 * (utf8(body).byteLength * 0.1 + sent.max_tokens * 0.2)) / 1000000;
+    const [entry] = saved!.entries;
+    assert.equal(entry.active, false);
+    assert.ok(Math.abs(entry.settledUsd - worst) < 1e-12);
+    assert.equal(entry.reservedUsd, 0);
+  }
+});

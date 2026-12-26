@@ -1013,7 +1013,11 @@ function inferenceBody(
     provider: {
       only: [config.route],
       allow_fallbacks: false,
-      max_price: { prompt: config.maxPrice, completion: config.maxPrice },
+      // The count is right only up to these prices, so the provider must refuse more.
+      max_price: {
+        prompt: Math.min(config.inputPrice, config.maxPrice),
+        completion: Math.min(config.outputPrice, config.maxPrice),
+      },
     },
     tools: [tool],
     tool_choice: "auto",

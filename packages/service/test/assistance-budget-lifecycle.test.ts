@@ -406,7 +406,7 @@ test("a result discarded after its read window returns a clear private HTTP 410"
   );
 });
 
-test("an active unknown-cost reservation has no retry promise and retains its full reservation", async (t) => {
+test("an unknown-cost answer holds the full reservation only until the request ends", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const gate = deferred();
   const secondTurn = deferred();
@@ -448,10 +448,12 @@ test("an active unknown-cost reservation has no retry promise and retains its fu
   await app.poll(first.id, first.headers);
   await new Promise((resolve) => setTimeout(resolve, 1));
   assert.equal(response.status, 429);
-  assert.equal(response.headers.get("retry-after"), "3605");
+  assert.equal(response.headers.get("retry-after"), "5");
   assert.equal(((await response.json()) as any).code, "billing_pending");
   assert.equal((saved as any).entries[0].costKnown, false);
-  assert.ok((saved as any).entries[0].reservedUsd > 0);
+  assert.equal((saved as any).entries[0].reservedUsd, 0);
+  assert.ok((saved as any).entries[0].settledUsd > 0);
+  await accepted(app, "second");
 });
 
 test("billing retries wait until every global and network window can fit", async (t) => {
@@ -560,6 +562,11 @@ test("pending answers that raise charges or lose cost reporting receive no early
     assert.equal(response.headers.get("retry-after"), "5");
     assert.equal(((await response.json()) as any).code, "billing_pending");
     const terminal = (await app.route("/assist", headers, draft(), "second"))!;
+    if (laterCost === null) {
+      // The worst case of one answer is far below the reservation, so there is room.
+      assert.equal(terminal.status, 202);
+      continue;
+    }
     assert.equal(terminal.status, 429);
     assert.equal(terminal.headers.get("retry-after"), "3600");
     assert.equal(((await terminal.json()) as any).code, "billing_limit");

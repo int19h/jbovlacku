@@ -717,31 +717,31 @@ After three failed answers for one task, that task fails. A provider or transpor
 
 The Node server accepts these variables:
 
-| Variable                           | Purpose                                                                                                                                                              |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `JVC_AI_ENABLED`                   | Set `enabled` to offer assistance. The default is disabled.                                                                                                          |
-| `JVC_AI_BASE_URL`                  | Provider base URL. The default is `https://openrouter.ai/api/v1`. Use HTTPS, or HTTP on loopback for a local provider.                                               |
-| `JVC_AI_KEY_FILE`                  | Path to the server-held provider key. Node reads the file for each model turn.                                                                                       |
-| `JVC_AI_PROVIDER_NAME`             | Public provider name. The default is `OpenRouter`. Capability metadata uses this name and the route, without the private endpoint URL.                               |
-| `JVC_AI_MODEL`                     | Model name. The default is `meta/muse-spark-1.3-contributor`.                                                                                                        |
-| `JVC_AI_PROVIDER_ROUTE`            | Single permitted route. The default is `meta`.                                                                                                                       |
-| `JVC_AI_REASONING_EFFORT`          | Reasoning level. The default is `medium`.                                                                                                                            |
-| `JVC_AI_OPERATIONS`                | Comma-separated permitted operations. The default contains all six operations below. An empty value disables every operation.                                        |
-| `JVC_AI_DECISION_REPORTS`          | Set `enabled` to request a written decision report before the tool call. The default is disabled.                                                                    |
-| `JVC_AI_MAX_TOKENS`                | Optional output limit per provider turn. An explicit value replaces automatic task, effort, and report limits. The permitted range is 128 through 20,480.            |
-| `JVC_AI_TIMEOUT_MS`                | Time limit for the complete job. The default is 120,000 milliseconds. The permitted range is 10 through 540,000. Job expiry leaves a reading window after this time. |
-| `JVC_AI_CONCURRENCY`               | Maximum active jobs. The default is two. Node permits one through four.                                                                                              |
-| `JVC_AI_INPUT_PRICE`               | Model input price in USD per million tokens. The default is 0.10.                                                                                                    |
-| `JVC_AI_OUTPUT_PRICE`              | Model output price in USD per million tokens. The default is 0.20.                                                                                                   |
-| `JVC_AI_EMBEDDING_MODEL`           | Embedding model. The adapter permits only `qwen/qwen3-embedding-8b`, which is the default.                                                                           |
-| `JVC_AI_EMBEDDING_PROVIDER_ROUTE`  | Validity check only. If set, accepts `nebius`, `siliconflow/fp8`, or `deepinfra/us`. An invalid value disables embedding. It does not select a request route.        |
-| `JVC_AI_EMBEDDING_INPUT_PRICE`     | Embedding input price in USD per million tokens. Defaults are 0.01 for Nebius/DeepInfra and 0.04 for SiliconFlow. An explicit value overrides those defaults.        |
-| `JVC_AI_HOURLY_BUDGET_USD`         | Server spending limit for the past hour. The default is 5 USD.                                                                                                       |
-| `JVC_AI_DAILY_BUDGET_USD`          | Server spending limit for the past 24 hours. The default is 10 USD.                                                                                                  |
-| `JVC_AI_MONTHLY_BUDGET_USD`        | Server spending limit for the past 30 days. The default is 100 USD.                                                                                                  |
-| `JVC_AI_NETWORK_HOURLY_BUDGET_USD` | Hourly allowance for each network. The default is 1 USD.                                                                                                             |
-| `JVC_AI_NETWORK_DAILY_BUDGET_USD`  | Daily allowance for each network. The default is 2 USD.                                                                                                              |
-| `JVC_AI_MAX_PRICE`                 | Maximum input and output price in USD per million tokens. The default is 10. The permitted range is 0.001 through 100.                                               |
+| Variable                           | Purpose                                                                                                                                                                       |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `JVC_AI_ENABLED`                   | Set `enabled` to offer assistance. The default is disabled.                                                                                                                   |
+| `JVC_AI_BASE_URL`                  | Provider base URL. The default is `https://openrouter.ai/api/v1`. Use HTTPS, or HTTP on loopback for a local provider.                                                        |
+| `JVC_AI_KEY_FILE`                  | Path to the server-held provider key. Node reads the file for each model turn.                                                                                                |
+| `JVC_AI_PROVIDER_NAME`             | Public provider name. The default is `OpenRouter`. Capability metadata uses this name and the route, without the private endpoint URL.                                        |
+| `JVC_AI_MODEL`                     | Model name. The default is `meta/muse-spark-1.3-contributor`.                                                                                                                 |
+| `JVC_AI_PROVIDER_ROUTE`            | Single permitted route. The default is `meta`.                                                                                                                                |
+| `JVC_AI_REASONING_EFFORT`          | Reasoning level. The default is `medium`.                                                                                                                                     |
+| `JVC_AI_OPERATIONS`                | Comma-separated permitted operations. The default contains all six operations below. An empty value disables every operation.                                                 |
+| `JVC_AI_DECISION_REPORTS`          | Set `enabled` to request a written decision report before the tool call. The default is disabled.                                                                             |
+| `JVC_AI_MAX_TOKENS`                | Optional output limit per provider turn. An explicit value replaces automatic task, effort, and report limits. The permitted range is 128 through 20,480.                     |
+| `JVC_AI_TIMEOUT_MS`                | Time limit for the complete job. The default is 120,000 milliseconds. The permitted range is 10 through 540,000. Job expiry leaves a reading window after this time.          |
+| `JVC_AI_CONCURRENCY`               | Maximum active jobs. The default is two. Node permits one through four.                                                                                                       |
+| `JVC_AI_INPUT_PRICE`               | Model input price in USD per million tokens. The default is 0.10.                                                                                                             |
+| `JVC_AI_OUTPUT_PRICE`              | Model output price in USD per million tokens. The default is 0.20.                                                                                                            |
+| `JVC_AI_EMBEDDING_MODEL`           | Embedding model. The adapter permits only `qwen/qwen3-embedding-8b`, which is the default.                                                                                    |
+| `JVC_AI_EMBEDDING_PROVIDER_ROUTE`  | Validity check only. If set, accepts `nebius`, `siliconflow/fp8`, or `deepinfra/us`. An invalid value disables embedding. It does not select a request route.                 |
+| `JVC_AI_EMBEDDING_INPUT_PRICE`     | Embedding input price in USD per million tokens. Defaults are 0.01 for Nebius/DeepInfra and 0.04 for SiliconFlow. An explicit value overrides those defaults.                 |
+| `JVC_AI_HOURLY_BUDGET_USD`         | Server spending limit for the past hour. The default is 5 USD.                                                                                                                |
+| `JVC_AI_DAILY_BUDGET_USD`          | Server spending limit for the past 24 hours. The default is 10 USD.                                                                                                           |
+| `JVC_AI_MONTHLY_BUDGET_USD`        | Server spending limit for the past 30 days. The default is 100 USD.                                                                                                           |
+| `JVC_AI_NETWORK_HOURLY_BUDGET_USD` | Hourly allowance for each network. The default is 1 USD.                                                                                                                      |
+| `JVC_AI_NETWORK_DAILY_BUDGET_USD`  | Daily allowance for each network. The default is 2 USD.                                                                                                                       |
+| `JVC_AI_MAX_PRICE`                 | Upper bound in USD per million tokens for the price ceiling of each call. The configured prices apply when they are lower. The default is 10. The range is 0.001 through 100. |
 
 Operations are `type`, `lujvo`, `gismu-sources`, `cmavo-class`, `definition`, and `places-glosses`.
 The `default` profile covers the enabled operations. The `components` profile proposes lujvo components.
@@ -777,7 +777,9 @@ The operator sets input and output prices separately in USD per million tokens.
 The defaults come from [OpenRouter's Muse Spark 1.3 Contributor page](https://openrouter.ai/meta/muse-spark-1.3-contributor), read on October 22, 2026.
 That page lists 0.10 USD for input and 0.20 USD for output on the Meta route.
 If the model or route changes, update both prices before enabling assistance.
-`JVC_AI_MAX_PRICE` remains the provider routing ceiling. It does not set the reservation prices.
+Each call tells the provider to refuse a price above these configured prices, because the spending count is right only up to them.
+If the real price is higher than the configured price, the provider refuses every request until you update the price.
+`JVC_AI_MAX_PRICE` lowers that ceiling further when it is below a configured price. It does not set the reservation prices.
 An optional `JVC_AI_MAX_COST_USD` sets an additional admission ceiling for one complete job. It has no default.
 
 A reservation is a cost estimate held before job admission.
@@ -905,10 +907,11 @@ The server logs one `ai_budget` event when a server limit is first reached in it
 The service never reduces `max_tokens` to spend a remainder. Accepted jobs finish even if reported costs exceed their reservations.
 
 Each reported turn cost replaces that turn's estimate when the job settles.
-If a paid turn reports no cost, its charge remains twice the sum of its input estimate and full output allowance.
-The log leaves unknown provider usage unknown. A transport failure also retains that turn's estimated charge.
+If a sent answer reports no cost, it counts its worst case: twice the price of its sent bytes and its full output allowance.
+The log leaves unknown provider usage unknown. A canceled answer, a timeout, a provider error, and a transport failure count the same worst case.
 While a job runs, admission counts the larger of its complete reservation and accumulated charges.
-When every answer reports a cost, completion releases the unused reservation. Otherwise the complete reservation remains within the spending window.
+When a job ends for any reason, its reservation ends. An answer that the server never asked for counts nothing.
+A job that was open when the process stopped counts its complete reservation.
 The last paid answer sets the spending window for all charges in that job.
 Every turn sends `usage: { include: true }`, including correction turns.
 [OpenRouter's usage guide](https://openrouter.ai/docs/cookbook/administration/usage-accounting) says that this field is deprecated because usage is automatic.

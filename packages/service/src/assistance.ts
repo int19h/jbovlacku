@@ -1019,8 +1019,7 @@ function utcTimeText(atMs: number, nowMs: number): string {
   const date = new Date(atMs);
   const hh = String(date.getUTCHours()).padStart(2, "0");
   const mm = String(date.getUTCMinutes()).padStart(2, "0");
-  const sameDay =
-    Math.floor(atMs / 86400000) === Math.floor(nowMs / 86400000);
+  const sameDay = Math.floor(atMs / 86400000) === Math.floor(nowMs / 86400000);
   return sameDay
     ? `${hh}:${mm} UTC`
     : `${utcMonths[date.getUTCMonth()]} ${date.getUTCDate()} at ${hh}:${mm} UTC`;
@@ -2289,9 +2288,7 @@ export class AssistanceService {
     }
     return resumed;
   }
-  private emitResumedServerLimits(
-    resumed: ("hourly" | "daily" | "monthly")[],
-  ) {
+  private emitResumedServerLimits(resumed: ("hourly" | "daily" | "monthly")[]) {
     for (const limit of resumed) {
       if (!this.reachedServerLimits.delete(limit)) continue;
       this.options.reportLog?.({
@@ -2317,21 +2314,14 @@ export class AssistanceService {
       closedSum +
       entries.reduce((sum, entry) => {
         const charged = Math.max(entry.reservedUsd, entry.settledUsd);
-        return (
-          sum +
-          (entry.active
-            ? entry.costKnown
-              ? entry.settledUsd
-              : charged
-            : charged)
-        );
+        return sum + (entry.active ? entry.settledUsd : charged);
       }, 0);
     const events: { at: number; release: number }[] = [];
     for (const [day, usd] of this.budgetDays)
       events.push({ at: (day + 31) * 86400000, release: usd });
     for (const entry of entries) {
       const charged = Math.max(entry.reservedUsd, entry.settledUsd);
-      const afterDeadline = entry.costKnown ? entry.settledUsd : charged;
+      const afterDeadline = entry.settledUsd;
       if (entry.active) {
         const settledDay = Math.floor(
           Math.max(entry.at, entry.deadline) / 86400000,
@@ -2457,14 +2447,7 @@ export class AssistanceService {
       if (total + estimate <= limit) continue;
       const afterDeadlineTotal = entries.reduce((sum, entry) => {
         const charged = Math.max(entry.reservedUsd, entry.settledUsd);
-        return (
-          sum +
-          (entry.active
-            ? entry.costKnown
-              ? entry.settledUsd
-              : charged
-            : charged)
-        );
+        return sum + (entry.active ? entry.settledUsd : charged);
       }, 0);
       const hasActive = entries.some((entry) => {
         const job = this.jobs.get(entry.id);
@@ -2473,7 +2456,7 @@ export class AssistanceService {
       const events: { at: number; release: number }[] = [];
       for (const entry of entries) {
         const charged = Math.max(entry.reservedUsd, entry.settledUsd);
-        const afterDeadline = entry.costKnown ? entry.settledUsd : charged;
+        const afterDeadline = entry.settledUsd;
         if (entry.active) {
           events.push({
             at: Math.max(now, entry.deadline),
@@ -2519,7 +2502,8 @@ export class AssistanceService {
         kind: "monthly",
         releaseAt,
         hasActive: monthly.hasActive,
-        heldByActiveOnly: monthly.afterDeadlineTotal + estimate <= monthlyBudget,
+        heldByActiveOnly:
+          monthly.afterDeadlineTotal + estimate <= monthlyBudget,
       });
     }
     for (const hash of networkHashes) {
@@ -2545,7 +2529,7 @@ export class AssistanceService {
         const events: { at: number; release: number }[] = [];
         for (const entry of entries) {
           const charged = Math.max(entry.reservedUsd, entry.settledUsd);
-          const afterDeadline = entry.costKnown ? entry.settledUsd : charged;
+          const afterDeadline = entry.settledUsd;
           if (entry.active) {
             events.push({
               at: Math.max(now, entry.deadline),
@@ -2896,7 +2880,10 @@ export class AssistanceService {
     const retained = jobs.filter((job) => job.reserved);
     for (const unit of this.networkUnits(network)) {
       const own = retained.filter((job) => job.networkUnits.includes(unit));
-      if (own.length >= (this.options.networkRetainedJobs ?? MAX_NETWORK_CONCURRENT_REQUESTS))
+      if (
+        own.length >=
+        (this.options.networkRetainedJobs ?? MAX_NETWORK_CONCURRENT_REQUESTS)
+      )
         limits.push(Math.min(...own.map((job) => this.retainedRelease(job))));
     }
     if (retained.length >= Math.min(this.options.retainedJobs ?? 4, 4))
@@ -3397,8 +3384,9 @@ export class AssistanceService {
           const entry = this.budgetEntries.get(job.budgetId);
           if (!entry) return;
           entry.active = false;
-          if (entry.costKnown && job.costReports === (log?.answers ?? 0))
-            entry.reservedUsd = 0;
+          // Each sent answer already counts its cost or its worst case.
+          // The part for answers that were never sent is free again.
+          if (job.costReports === (log?.answers ?? 0)) entry.reservedUsd = 0;
           if (entry.settledUsd === 0 && entry.reservedUsd === 0)
             this.budgetEntries.delete(job.budgetId);
           await this.saveBudget();
