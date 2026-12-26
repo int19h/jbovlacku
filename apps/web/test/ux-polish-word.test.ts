@@ -513,8 +513,12 @@ test("scores that arrive later keep focus, scroll position and the status line",
       .context()
       .grantPermissions(["clipboard-read", "clipboard-write"]);
   await personalMode(page);
+  let releaseManifest = () => {};
+  const manifestHeld = new Promise<void>((resolve) => {
+    releaseManifest = resolve;
+  });
   await page.route("**/api/v1/manifest*", async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 6000));
+    await manifestHeld;
     await route.continue();
   });
   await page.goto("/word/cukta");
@@ -537,7 +541,9 @@ test("scores that arrive later keep focus, scroll position and the status line",
   // A real announcement from the reader's own action.
   await page.getByRole("button", { name: "Copy cukta" }).click();
   const status = page.getByRole("status");
-  await expect(status).not.toHaveText("");
+  await expect(status).toHaveText(
+    /^(?:Copied cukta\.|The browser did not allow copying\.)$/,
+  );
   const announced = await status.textContent();
   const last = articles.last();
   await last.scrollIntoViewIfNeeded();
@@ -555,6 +561,7 @@ test("scores that arrive later keep focus, scroll position and the status line",
   });
   expect(before.scrollY).toBeGreaterThan(300);
   expect(before.key).not.toBeNull();
+  releaseManifest();
   await expect(
     articles.first().getByRole("img", { name: /in your personal view$/ }),
   ).toBeVisible({ timeout: 40000 });

@@ -1150,27 +1150,40 @@ Use `npm run test:web -- --project firefox-editor --project firefox-authoring --
 The native composition case uses Chromium's debugging protocol. Firefox keeps the portable composition cases.
 
 GitHub Actions runs native validation, Chromium, Firefox, and the container tests in independent jobs in [the test workflow](../.github/workflows/test.yml).
+A push to `main` starts one workflow run on `push` and tests the combined result after a merge.
+Opening, reopening, or pushing to a mergeable pull request starts one workflow run on `pull_request`.
+A branch without an open pull request and a pull request with a merge conflict get no automatic run.
+Resolve the merge conflict to start `pull_request` checks, or start a manual run with `workflow_dispatch`.
+
 The `rust-native` job runs the Rust format check, the Rust lint, and the full Rust test suite.
+Cargo builds the test binaries with `opt-level = 2` and keeps `debug-assertions` and `overflow-checks` enabled.
 The Rust tests write the native parity corpora, and the job uploads them as a build artifact.
-The `wasm-and-browser-parity` job runs only after the Rust job passes. It downloads the corpora and runs all parity comparisons.
+The `wasm-and-browser-parity` job runs only after the Rust job passes, downloads the corpora, and runs all parity comparisons.
 The `typescript-and-applications` job runs the TypeScript check, the core, morphology, and search tests, the service and importer tests, the synthetic activity kit, the application builds, the adapter tests, and the browser model tests.
 The parity and TypeScript jobs each build the shared WebAssembly, and the parity job installs Chromium for the parity scripts.
-The `chromium-browser` job runs the unchanged `Test browser behavior` step with `--project chromium` and one worker.
-It follows the Firefox setup pattern, installs Chromium only, and builds the shared WebAssembly and browser assets.
-The `firefox-editing-and-authoring` job keeps the `firefox-editor`, `firefox-authoring`, `firefox-wizard`, `firefox-offline`, `firefox-ux`, `firefox-ux-word`, `firefox-ux-polish`, `firefox-ux-polish-settings`, `firefox-ux-trust`, `firefox-identity`, and `firefox-publish` projects with their existing test selection.
+
+The `chromium-browser` job runs `--project=chromium` across a four-shard matrix with `--shard=1/4` through `--shard=4/4` and one worker per shard.
+Each shard starts its own local server, installs Chromium only, and builds the shared WebAssembly and browser assets.
+The `firefox-editing-and-authoring` job runs the `firefox-editor`, `firefox-authoring`, `firefox-wizard`, `firefox-offline`, `firefox-ux`, `firefox-ux-word`, `firefox-ux-polish`, `firefox-ux-polish-settings`, `firefox-ux-trust`, `firefox-identity`, and `firefox-publish` projects across a two-shard matrix.
+When a browser shard fails, it uploads the traces and error context files of the failed tests for seven days.
 The `standalone-image` job continues to build and test the container separately.
+
 Put a new step in the job that matches its work. Rust-only checks go in `rust-native`.
 A step that reads the native corpora or compares native code with WebAssembly goes in `wasm-and-browser-parity`.
 TypeScript, service, and application steps that run without a browser go in `typescript-and-applications`.
 Any other step that starts a browser goes in the matching browser job, `chromium-browser` or `firefox-editing-and-authoring`.
 
-The Rust job allows 75 minutes. The parity job allows 30 minutes, and the TypeScript job allows 35 minutes.
-The Chromium job allows 75 minutes.
-Firefox keeps its 30-minute timeout, and the container job keeps its 60-minute timeout.
-Before the split, 21 measured attempts of the old combined job took about 28 to 65 minutes in total.
-The Rust part took about 16 to 53 minutes, and the parity part about 5 to 15 minutes.
-The TypeScript part took about 9 to 22 minutes in the 20 attempts that finished it.
-The timeouts leave further room over those worst cases for runner and download variation.
+The Rust job allows 30 minutes, the parity job allows 20 minutes, and the TypeScript job allows 40 minutes.
+Each Chromium shard and each Firefox shard allows 40 minutes, and the container job allows 15 minutes.
+The shard counts and timeouts keep every job under 30 minutes on a normal runner.
+Each timeout leaves about twice the normal time for runner speed variation.
+
+On 2026-12-25 and 2026-12-26, runs `51857393010` to `51870924865` measured the unsharded and unoptimized job times.
+Before test optimization, the Rust job took 37 to 64 minutes in completed runs.
+Run `51867986497` timed out at 75 minutes, while run `51867980883` on the same revision took 42 minutes.
+Unsharded Chromium took 55 to 74 minutes in 14 passed runs and timed out at 75 minutes in run `51866917840`.
+Unsharded Firefox took 28 to 42 minutes in 13 passed runs, and the parity job took 5 to 8 minutes.
+The TypeScript job took 14 to 20 minutes, and the container job took 3 to 4 minutes.
 
 The browser tests start their own API and Vite processes. Ports `8797` and `5177` must be free.
 `JVC_TEST_API_PORT` and `JVC_WEB_PORT` select other ports. `JVC_TEST_ROOT` selects the parent directory of the run data. Each run creates a separate `browser-run-*` directory. Workers reuse that directory through `JVC_PLAYWRIGHT_RUN_ROOT`. Runs retain their fixtures and results.
