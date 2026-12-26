@@ -74,7 +74,7 @@ test("status badges defer account evidence and the reader uses the exact pin", a
     },
     { id: fixture.words.ckusro, otherView: fixture.views.shun },
   );
-  expect(data.word.status_version).toBe(2);
+  expect(data.word.status_version).toBe(3);
   expect(data.first).toEqual(data.second);
   expect(data.rejectsInvalid).toBe(true);
   expect(data.expired).toBe("snapshot_expired");

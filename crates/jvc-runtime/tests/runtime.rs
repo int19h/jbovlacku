@@ -193,7 +193,7 @@ impl Fixture {
         let mut saved: Value =
             serde_json::from_slice(&state.checkpoint("oracle").unwrap()).unwrap();
         let mut value = saved["evaluation"].take();
-        value["state_export_version"] = json!(2);
+        value["state_export_version"] = json!(jvc_state::STATE_EXPORT_VERSION);
         for publication in value["publications"].as_object_mut().unwrap().values_mut() {
             let row = publication.as_object_mut().unwrap();
             for field in [
@@ -203,6 +203,11 @@ impl Fixture {
             ] {
                 row.remove(field);
             }
+            let bits = row["conversions"].as_u64().unwrap() as u8;
+            row.insert(
+                "conversions".into(),
+                json!(jvc_core::conversion_names(bits)),
+            );
             row.insert("account_control".into(), Value::Null);
             row.insert("account_authority_applied".into(), json!(false));
         }
@@ -1300,7 +1305,7 @@ fn patched_state(
 ) -> Value {
     let patch: Value = serde_json::from_str(&session.state_delta()).unwrap();
     assert_eq!(patch["version"], parent["state_export_version"]);
-    assert_eq!(patch["version"], 2);
+    assert_eq!(patch["version"], jvc_state::STATE_EXPORT_VERSION);
     assert_eq!(patch["base_session"], identity);
     for map in ["receipts", "registers"] {
         parent[map]
@@ -1641,11 +1646,16 @@ fn evaluation_record_payload_keeps_the_original_version_two_fields() {
             input["body"].as_str().map(str::as_bytes),
         )
         .unwrap();
-        let payload = String::from_utf8(compact).unwrap().replacen(
+        let mut payload = String::from_utf8(compact).unwrap().replacen(
             &format!("\"version\":{}", jvc_runtime::HOST_RECORD_VERSION),
             "\"version\":2",
             1,
         );
+        if let Some(start) = payload.find(",\"conversions\":") {
+            let tail = &payload[start..];
+            let end_offset = tail.find('}').unwrap();
+            payload.replace_range(start..start + end_offset, "");
+        }
         bytes.extend_from_slice(input["name"].as_str().unwrap().as_bytes());
         bytes.push(b'\n');
         bytes.extend_from_slice(payload.as_bytes());

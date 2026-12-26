@@ -134,6 +134,7 @@ fn preparation_boundary(session: &jvc_runtime::EvaluationSession, word: &str, un
                 owner_session: descriptor.owner_session.clone(),
                 descriptor_binding: descriptor.binding.clone(),
                 word: word.into(),
+                groups: Vec::new(),
             };
             let descriptor = descriptor_json(&descriptor);
             match session.prepare_ranking_native(&request) {
@@ -164,6 +165,7 @@ fn add_preparation_bounds(
         owner_session: baseline_descriptor.owner_session,
         descriptor_binding: baseline_descriptor.binding,
         word: word.into(),
+        groups: Vec::new(),
     };
     let Ok(baseline_preparation) = session.prepare_ranking_native(&baseline_request) else {
         return;

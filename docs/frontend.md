@@ -2040,7 +2040,7 @@ Neither request takes an overlay or any other private choice.
 ```text
 RankingBaseResponse = {snapshot: ID, view: event-ID, id: base-ID, base: RankingBase}
 RankingBase = {
-  version: 1, view: event-ID, available: boolean, reasons: [string],
+  version: 2, view: event-ID, available: boolean, reasons: [string],
   policy: {
     calculation: string, H: Ratio, alpha: Ratio, work: integer,
     roots: [{identity: identity-ID, q: Ratio}], excluded: [identity-ID]
@@ -2050,14 +2050,21 @@ RankingBase = {
   trust: [RankingRule]
 }
 WordInputs = {
-  version: 1, base: base-ID, logical_inventory: ID,
-  publications: [{
-    id: event-ID, kind: "definition.publish" | "rafsi.publish",
-    language: string | null, assignment: rafsi-pair-ID | null,
-    eligible: string, content_available: boolean, status: string, effective: boolean
+  version: 2, base: base-ID, logical_inventory: ID,
+  publications: [RankingPublication],
+  groups?: [{
+    base_word: word-ID, conversion: "se" | "te" | "ve" | "xe", context_word: word-ID,
+    publications: [RankingPublication], context_publications?: [RankingPublication]
   }],
-  judgments: {event-ID | rafsi-pair-ID: {identity-ID: "bless" | "curse" | "clear" | "conflicted"}},
+  judgments: {event-ID | rafsi-pair-ID | virtual-ID: {identity-ID: "bless" | "curse" | "clear" | "conflicted"}},
   trust: [RankingRule]
+}
+RankingPublication = {
+  id: event-ID, kind: "definition.publish" | "rafsi.publish",
+  language: string | null, assignment: rafsi-pair-ID | null,
+  eligible: string, content_available: boolean, status: string, effective: boolean,
+  imported?: boolean, conversions?: ["se" | "te" | "ve" | "xe"], frame_reviewed?: boolean,
+  missing_body?: boolean
 }
 RankingRule = {
   actor: identity-ID, subject: identity-ID,
@@ -2069,12 +2076,17 @@ Ratio = {numerator: integer, denominator: integer}
 The policy repeats the ranking fields of the selected view body. It is null when the server has no usable view policy.
 `key_actor` lists only the keys whose current identity differs from the key. A key that is not in the list is its own identity.
 `suspended` gives the causes for each suspended identity.
-The trust rules of the base have the word scope `*`. The trust rules of the word inputs name that word.
+The trust rules of the base have the word scope `*`. The trust rules of the word inputs name that word or a group `context_word`.
 Each rule has all its standing values. Rules are sorted by actor, subject, scope kind, scope word, and scope language.
 
 `publications` lists every known definition and rafsi publication of the word in ID order. It includes those that a ranking skips, because their judges also belong to the ranking context.
 `eligible` and `status` use the values of the evaluation. `effective` states whether the receipt interpretation is `effective`.
-`judgments` has an entry for each listed publication or rafsi assignment that has judgments.
+`imported` states whether the publication has origin `import`. `conversions` lists the permitted conversions of a valid definition body, and `frame_reviewed` states whether its frame is reviewed.
+`missing_body` is true and present only when a retained publication lacks its body.
+`groups` lists the conversion groups of the request, each with the publications of its base word in ID order.
+When `context_word` differs from the ranked word, `context_publications` lists the publications of `context_word` in ID order.
+Version 2 omits `groups`, `context_publications`, `conversions`, `imported`, `frame_reviewed`, and `missing_body` when they are empty or false. A reader restores `[]` or `false` for each omitted field.
+`judgments` has an entry for each judged publication or rafsi assignment in `publications` or `context_publications`, and for each judged virtual target of `groups`.
 
 A base ID is `sha256:` plus the SHA-256 of the canonical JSON bytes of `base`. The ID changes only when a field of the base changes. A judgment, or a trust rule that names a word, changes none of these fields by itself.
 A publication can change the base because it can clear the reason `selection_publications_pending`, and the reasons belong to the base. A client compares the base IDs and assumes nothing about which records change a base.

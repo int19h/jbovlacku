@@ -431,7 +431,7 @@ test("pinned previous-snapshot reads reuse cached results while another write co
       isAvailable: () => session.isAvailable?.() !== false,
       rankWord: (...args) => session.rankWord(...args),
       rankingBase: () => session.rankingBase(),
-      rankingInputs: (word) => session.rankingInputs(word),
+      rankingInputs: (...args) => session.rankingInputs(...args),
       checkpoint: (binding, resultsOnly) =>
         session.checkpoint(binding, resultsOnly),
       async fork(options) {

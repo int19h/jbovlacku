@@ -218,7 +218,7 @@ test("reading language lists show names and hide the test tag", async ({
           layers: [],
           calculation: null,
           unavailable_scores: ids,
-          status_version: 2,
+          status_version: 3,
           statuses: statusFixtures(ids),
         },
       }),
