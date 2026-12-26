@@ -967,7 +967,7 @@ The descriptor can be hashed before resolution, but an unsupported conversion ne
 #### Identity, eligibility, and authorship
 
 Spelling recognition uses the morphology profile and retained rafsi evidence described in the [frontend specification](frontend.md#place-conversions).
-It places one leading conversion of one recognized brivla. Automatic recognition excludes conversion chains, arbitrary phrases, and `zei` chains.
+It places one leading conversion of one recognized brivla. A single cmavo with a predicate frame is a base like a brivla. Automatic recognition excludes conversion chains, arbitrary phrases, and a `zei` compound that contains the conversion.
 This recognition governs aliases and page placement. It does not change the descriptor hash or the shared core's numeric frame transformation.
 The core computes from the authenticated predicate frame without invoking an external parser or guessing a rafsi assignment.
 An experimental base with an explicit predicate frame can therefore use its exact descriptor even when automatic spelling recognition is unavailable.
