@@ -1364,7 +1364,9 @@ export class DictionaryService {
     if (cur && (cKey ? cur.contentKey === cKey : cur.revision === state.revision))
       return { kept: cur, builtLines: 0 };
     const matched =
-      matching && state.snapshot === matching.snapshot.snapshot
+      matching &&
+      state.snapshot === matching.snapshot.snapshot &&
+      matching.snapshot.events.size === Object.keys(state.events).length
         ? matching
         : undefined;
     const ids = matched
