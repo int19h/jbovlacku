@@ -429,10 +429,10 @@ test("CC0 1.0 notice appears before signing on all four own-text forms, wraps at
     expect(box.x + box.width).toBeLessThanOrEqual(360.5);
   };
 
-  // About page separates new submissions under CC0 1.0 from AGPL-3.0-only software.
+  // About page separates text published through this app under CC0 1.0 from AGPL-3.0-only software.
   await page.goto("/about");
   await expect(page.locator("main")).toContainText(
-    "New submissions (definitions, revisions, rafsi rationales, profiles, and report explanations) are released under CC0 1.0. Imported text keeps its original rights statement and attribution.",
+    "When you publish through this app, you release your own text under CC0 1.0. This covers definitions, revisions, rafsi rationales, profiles, and report explanations. Records from other apps can have other terms. Imported text keeps the terms of its source. Its rights or its author can be unknown. Each definition shows its own terms.",
   );
   await expect(page.locator("main")).toContainText(
     "Jbovlacku software is licensed under the GNU Affero General Public License, version 3 (AGPL-3.0-only).",

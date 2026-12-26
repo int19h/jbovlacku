@@ -24,7 +24,7 @@ export async function aboutPage(
         "Independent servers exchange the same signed records. A word page shows every definition with its author and its score under the selected trust view. No definition is official by protocol.",
       ),
       p(
-        "New submissions (definitions, revisions, rafsi rationales, profiles, and report explanations) are released under CC0 1.0. Imported text keeps its original rights statement and attribution.",
+        "When you publish through this app, you release your own text under CC0 1.0. This covers definitions, revisions, rafsi rationales, profiles, and report explanations. Records from other apps can have other terms. Imported text keeps the terms of its source. Its rights or its author can be unknown. Each definition shows its own terms.",
       ),
     ),
   );

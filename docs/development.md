@@ -65,7 +65,7 @@ Keep that variable set for later Cargo commands that reuse the build output.
 Use established cryptographic libraries. Do not implement curve arithmetic in application code.
 Keep dependency notices with redistributed files. The [dependency guide](dependencies.md) describes the required notices.
 Jbovlacku software is licensed under `AGPL-3.0-only`. Third-party components and bundled fonts keep their own notices.
-New submissions (definitions, revisions, rafsi rationales, profiles, and report explanations) use the [CC0 contribution terms](format.md#remaining-body-fields). Imports retain their source rights and attribution.
+Text published through the web app (definitions, revisions, rafsi rationales, profiles, and report explanations) uses the [CC0 contribution terms](format.md#remaining-body-fields). Records from other clients can have other terms. Imported content keeps the terms of its source. Its rights or author can be unknown.
 
 ## Morphology tools
 

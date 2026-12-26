@@ -150,7 +150,7 @@ Public launch still needs these operator decisions:
 2. Select retention, admission, and optional inference policies.
 
 The protocol permits these choices without a format redesign. Prototype fixtures use explicit synthetic substitutes.
-New submissions (definitions, revisions, rafsi rationales, profiles, and report explanations) use the chosen [CC0 contribution terms](format.md#remaining-body-fields).
+Text published through the web app (definitions, revisions, rafsi rationales, profiles, and report explanations) uses the chosen [CC0 contribution terms](format.md#remaining-body-fields). Records from other clients can have other terms.
 The publication flow and Lensisku source-rights convention need implementation and tests before public contributions.
 Imported source claims remain distinct from CC0 agreement for new contributions. Existing signed imports remain immutable.
 

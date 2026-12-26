@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { corePath } from "./helpers.ts";
 
 const DEFAULT_PUBLIC_REPO = "https://github.com/int19h/jbovlacku";
 
@@ -15,7 +16,7 @@ test("About page names AGPL-3.0-only and links default source and license files"
     main.getByRole("heading", { name: "About jbovlacku", exact: true }),
   ).toBeVisible();
   await expect(main).toContainText(
-    "New submissions (definitions, revisions, rafsi rationales, profiles, and report explanations) are released under CC0 1.0. Imported text keeps its original rights statement and attribution.",
+    "When you publish through this app, you release your own text under CC0 1.0. This covers definitions, revisions, rafsi rationales, profiles, and report explanations. Records from other apps can have other terms. Imported text keeps the terms of its source. Its rights or its author can be unknown. Each definition shows its own terms.",
   );
   await expect(main).toContainText(
     "Jbovlacku software is licensed under the GNU Affero General Public License, version 3 (AGPL-3.0-only). Third-party components and bundled fonts keep their own licenses.",
@@ -237,4 +238,72 @@ test("About page without capabilities states that the source address did not loa
   await expect(
     main.getByRole("link", { name: "Third-party notices", exact: true }),
   ).toHaveAttribute("href", "/notices/");
+});
+
+test("the word page shows the terms that another client signed", async ({
+  page,
+}) => {
+  const url = "https://creativecommons.org/licenses/by/4.0/";
+  await page.goto("/about");
+  const seeded = await page.evaluate(
+    async ({ corePath, url }) => {
+      const core = await import(corePath);
+      await core.initializeCore();
+      const word = { language: "jbo", spelling: "laisens" };
+      const record = core.createEvent(
+        new Uint8Array(32).fill(97),
+        [],
+        "b7".repeat(16),
+        {
+          kind: "definition.publish",
+          word: core.wordId(word),
+          language: "en",
+          parents: [],
+          origin: "native",
+        },
+        {
+          word,
+          language: "en",
+          text: [["A synthetic name from another client."]],
+          classification: { kind: "cmevla" },
+          license: {
+            expression: "CC-BY-4.0",
+            url,
+            attribution: "Synthetic example",
+          },
+        },
+      );
+      const response = await fetch("/api/v1/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(record),
+      });
+      if (!response.ok) throw new Error(await response.text());
+      return { event: record.envelope.id, word: core.wordId(word) };
+    },
+    { corePath, url },
+  );
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(`/api/v1/words/${seeded.word}`);
+      return (
+        response.ok() &&
+        (await response.json()).definitions.includes(seeded.event)
+      );
+    })
+    .toBe(true);
+  await page.goto("/word/laisens");
+  const definition = page.locator("article.definition");
+  await expect(definition).toHaveCount(1);
+  await definition.locator("summary", { hasText: /^Source$/ }).click();
+  await expect(
+    definition.getByText("Rights: CC-BY-4.0 · Synthetic example", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(definition.getByRole("link", { name: url })).toHaveAttribute(
+    "href",
+    url,
+  );
+  await expect(definition).not.toContainText("CC0");
 });
