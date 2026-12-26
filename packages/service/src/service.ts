@@ -59,13 +59,7 @@ import {
   type PackageRecord,
   type PackageSplitLimits,
 } from "./packages.ts";
-import {
-  checkedLojbanWordId,
-  collectWordPublicationsAndVirtuals,
-  definitionWordsByEvent,
-  type VirtualReference,
-  type VirtualStatus,
-} from "./conversions.ts";
+import { collectWord, lojbanWordId, virtualTarget } from "./conversions.ts";
 import {
   canonicalize,
   contentHash,
@@ -81,10 +75,10 @@ import {
   wordId,
   STATE_EXPORT_VERSION,
   type AccountControlResponse,
-  type Conversion,
   type ConversionGroup,
   type Evaluation,
   type EvaluationRequest,
+  type VirtualDescriptor,
 } from "../../core/src/index.ts";
 import {
   MemoryPartStore,
@@ -2837,7 +2831,7 @@ export class DictionaryService {
       const id = decodeURIComponent(path.slice(7));
       this.identifier(id, "jvw1:");
       const spelling = url.searchParams.get("spelling");
-      if (spelling !== null && checkedLojbanWordId(spelling) !== id)
+      if (spelling !== null && lojbanWordId(spelling) !== id)
         throw new ApiError(
           400,
           "spelling",
@@ -2857,32 +2851,16 @@ export class DictionaryService {
           "resource_unavailable",
           "Selected view cannot be evaluated.",
         );
-      const builtPackages = await this.packages(snapshot);
-      let publications: Evaluation["publications"][string][];
-      let groups: ConversionGroup[] | undefined;
-      let virtuals: VirtualReference[] | undefined;
-      let virtualStatuses: VirtualStatus[] | undefined;
-      if (spelling === null) {
-        publications = Object.values(evaluation.publications).filter(
-          (p) =>
-            p.word === id &&
-            p.eligible !== "not_selected" &&
-            (p.kind !== "definition.publish" ||
-              evaluation.receipts[p.id]?.interpretation === "effective"),
-        );
-      } else {
-        const collected = collectWordPublicationsAndVirtuals(
-          id,
-          spelling,
-          snapshot,
-          evaluation,
-          builtPackages,
-        );
-        publications = collected.publications;
-        groups = collected.groups.length ? collected.groups : undefined;
-        virtuals = collected.virtuals;
-        virtualStatuses = collected.virtualStatuses;
-      }
+      const packages = await this.packages(snapshot);
+      const { publications, groups, virtuals } = collectWord(
+        id,
+        spelling,
+        snapshot,
+        evaluation,
+        packages,
+      );
+      // An empty list takes the path of a word without conversions.
+      const conversionGroups = groups.length ? groups : undefined;
       const definitions = publications
         .filter((p) => p.kind === "definition.publish")
         .map((p) => p.id)
@@ -2891,18 +2869,11 @@ export class DictionaryService {
         .filter((p) => p.kind === "rafsi.publish")
         .map((p) => p.id)
         .sort();
-      const entries = builtPackages.entries;
-      const storedWord =
-        spelling === null
-          ? (entries.find((entry) => definitions.includes(entry.event))?.word ??
-            null)
-          : (definitions
-              .map((event) => definitionWordsByEvent(builtPackages).get(event))
-              .find((entryWord) => entryWord !== undefined) ?? null);
+      const entries = packages.entries;
       const word =
-        storedWord ??
-        (spelling !== null && definitions.length === 0
-          ? { language: "jbo" as const, spelling }
+        entries.find((entry) => definitions.includes(entry.event))?.word ??
+        (spelling !== null && !definitions.length
+          ? { language: "jbo", spelling }
           : null);
       const assignments = [
         ...new Set(
@@ -2924,14 +2895,16 @@ export class DictionaryService {
                 : "unknown",
           };
         });
-      const virtualIds = virtuals ? virtuals.map((v) => v.id) : [];
+      const candidates = [
+        ...definitions,
+        ...virtuals.map((virtual) => virtual.reference.id),
+      ];
       let ranking: any = {
         calculation: null,
         scores: [],
         layers: [],
         unavailable_scores: [
-          ...definitions,
-          ...virtualIds,
+          ...candidates,
           ...assignments
             .filter((a) => a.status !== "inactive")
             .map((a) => a.id),
@@ -2965,7 +2938,7 @@ export class DictionaryService {
               withReviewers
                 ? this.bound("reviewers", REVIEWER_LIMIT)
                 : undefined,
-              groups,
+              conversionGroups,
             );
           } catch {}
           if (inputsFlag === "1")
@@ -2973,13 +2946,13 @@ export class DictionaryService {
               session,
               snapshot,
               id,
-              groups,
+              conversionGroups,
             );
         }).catch(() => {});
       const scores = ranking.scores as Record<string, unknown>[];
-      const layerTargets = new Set([...definitions, ...virtualIds]);
+      const layerTargets = new Set(candidates);
       const visibleTargets = new Set([
-        ...layerTargets,
+        ...candidates,
         ...assignments.map((assignment) => assignment.id),
       ]);
       return json({
@@ -2996,8 +2969,11 @@ export class DictionaryService {
         word,
         definitions,
         rafsi,
-        ...(virtuals !== undefined
-          ? { virtuals, virtual_statuses: virtualStatuses }
+        ...(spelling !== null
+          ? {
+              virtuals: virtuals.map((virtual) => virtual.reference),
+              virtual_statuses: virtuals.map((virtual) => virtual.status),
+            }
           : {}),
         assignments,
         scores: scores.filter((score) =>
@@ -3018,36 +2994,22 @@ export class DictionaryService {
     }
     if (path.startsWith("/virtual-definitions/")) {
       const id = decodeURIComponent(path.slice(21));
-      const base = url.searchParams.get("base");
-      const conversion = url.searchParams.get("conversion");
-      const rule = url.searchParams.get("rule");
-      if (base === null || conversion === null || rule === null)
-        throw new ApiError(
-          400,
-          "virtual",
-          "Virtual definition descriptor parameters are required.",
-        );
       const descriptor = {
-        base,
-        conversion: conversion as Conversion,
-        rule: rule as "place-conversion-v1",
-      };
-      let computedId: string;
+        base: url.searchParams.get("base"),
+        conversion: url.searchParams.get("conversion"),
+        rule: url.searchParams.get("rule"),
+      } as VirtualDescriptor;
+      let described: string | null = null;
       try {
-        computedId = virtualDefinitionId(descriptor);
-      } catch {
+        described = virtualDefinitionId(descriptor);
+      } catch {}
+      if (described !== id)
         throw new ApiError(
           400,
           "virtual",
-          "Virtual definition descriptor is invalid.",
+          "The descriptor does not match the requested virtual definition.",
         );
-      }
-      if (computedId !== id)
-        throw new ApiError(
-          400,
-          "virtual",
-          "Virtual definition descriptor does not match the requested identifier.",
-        );
+      const { base, conversion } = descriptor;
       const snapshot = await this.interpretedSnapshot(
         url.searchParams.get("snapshot"),
       );
@@ -3055,6 +3017,8 @@ export class DictionaryService {
         url.searchParams.get("view") ?? this.options.selectedView ?? zeroView;
       this.identifier(view, "jve1:");
       await this.requireView(snapshot, view);
+      if (!Object.hasOwn(snapshot.events, base))
+        throw new ApiError(404, "missing", "Event is unavailable.", base);
       const evaluation = await this.evaluation(snapshot, view);
       if (!evaluation.available)
         throw new ApiError(
@@ -3062,117 +3026,60 @@ export class DictionaryService {
           "resource_unavailable",
           "Selected view cannot be evaluated.",
         );
-      const event = snapshot.events[base];
-      if (!event)
-        throw new ApiError(404, "missing", "Event is unavailable.", base);
       const publication = evaluation.publications[base];
-      const receipt = evaluation.receipts[base];
       if (
-        !publication ||
-        publication.kind !== "definition.publish" ||
-        !event.header.content ||
-        !receipt ||
-        receipt.body === "invalid" ||
-        receipt.body.startsWith("invalid:") ||
+        publication?.kind !== "definition.publish" ||
+        evaluation.receipts[base]?.body.startsWith("invalid") ||
         (publication.content_available &&
-          !publication.conversions.includes(descriptor.conversion))
+          !publication.conversions.includes(conversion))
       )
         throw new ApiError(
           422,
           "invalid_virtual",
-          "Base event does not support this virtual place conversion.",
+          "The base has no virtual definition with this conversion.",
           base,
         );
-      const builtPackages = await this.packages(snapshot);
-      let virtualWord: { language: "jbo"; spelling: string } | null = null;
-      let eligibility: VirtualStatus["eligibility"] = "unavailable";
-      let reasons: string[];
-      if (publication.content_available) {
-        const baseWord = definitionWordsByEvent(builtPackages).get(base);
-        if (baseWord)
-          virtualWord = {
-            language: "jbo",
-            spelling: `${descriptor.conversion} ${baseWord.spelling}`,
-          };
-        if (publication.eligible === "not_selected") {
-          reasons = [...new Set([...publication.reasons, "not_selected"])].sort();
-        } else if (receipt.interpretation !== "effective") {
-          reasons = [
-            ...new Set([...publication.reasons, ...receipt.reasons]),
-          ].sort();
-        } else {
-          if (
-            publication.eligible === "eligible" &&
-            publication.status === "active"
-          )
-            eligibility = "eligible";
-          else if (
-            publication.eligible === "eligible" &&
-            publication.status === "deprecated"
-          )
-            eligibility = "inactive";
-          reasons = [...publication.reasons].sort();
-        }
-      } else {
-        reasons = [
-          ...new Set([
-            ...publication.reasons,
-            ...receipt.reasons,
-            "body_unavailable",
-            ...(publication.eligible === "not_selected"
-              ? ["not_selected"]
-              : []),
-          ]),
-        ].sort();
-      }
-      let score: unknown = null;
-      let calculation: unknown = null;
-      if (virtualWord !== null && eligibility !== "unavailable") {
-        const contextWord = wordId(virtualWord);
-        const group: ConversionGroup = {
+      const { entries } = await this.packages(snapshot);
+      const { reference, status } = virtualTarget(
+        snapshot,
+        evaluation,
+        publication,
+        conversion,
+        entries.find((entry) => entry.event === base)?.word ?? null,
+      );
+      let ranking: any = null;
+      const key = snapshot.snapshot + "|" + view;
+      const session = this.sessions.get(key);
+      if (session && reference.word && status.eligibility !== "unavailable") {
+        const word = wordId(reference.word);
+        const group = {
           base_word: publication.word,
-          conversion: descriptor.conversion,
-          context_word: contextWord,
+          conversion,
+          context_word: word,
         };
-        const key = snapshot.snapshot + "|" + view;
-        const session = this.sessions.get(key);
-        if (session)
-          await this.useSession(key, async () => {
-            try {
-              const ranking = await session.rankWord(
-                contextWord,
-                undefined,
-                [group],
-              );
-              score =
-                (ranking.scores as Record<string, unknown>[]).find(
-                  (entry) => String(entry.target) === id,
-                ) ?? null;
-              if (ranking.calculation !== null)
-                calculation = {
-                  ...ranking.calculation,
-                  inventory: snapshot.snapshot,
-                  logical_inventory: snapshot.logical_inventory,
-                };
-            } catch {}
-          }).catch(() => {});
+        await this.useSession(key, async () => {
+          ranking = await session.rankWord(word, undefined, [group]);
+        }).catch(() => {});
       }
       return json({
         snapshot: snapshot.snapshot,
         view,
         id,
         descriptor,
-        base_body: event.header.content.hash,
-        word: virtualWord,
-        status: {
-          id,
-          base,
-          eligibility,
-          base_status: evaluation.publication_statuses[base] ?? null,
-          reasons,
-        },
-        score,
-        calculation,
+        base_body: reference.base_body,
+        word: reference.word,
+        status,
+        score:
+          ranking?.scores.find(
+            (score: { target: string }) => score.target === id,
+          ) ?? null,
+        calculation: ranking?.calculation
+          ? {
+              ...ranking.calculation,
+              inventory: snapshot.snapshot,
+              logical_inventory: snapshot.logical_inventory,
+            }
+          : null,
       });
     }
     if (path === "/ranking-base") {

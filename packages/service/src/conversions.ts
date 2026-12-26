@@ -18,21 +18,20 @@ import type { MaterializedPackages } from "./packages.ts";
 import type { Snapshot } from "./storage.ts";
 
 export const CONVERSION_MORPHOLOGY_PROFILE: MorphologyProfile = "extended-v4";
-export const MAX_CONVERSION_GROUPS = 16;
+const MAX_CONVERSION_GROUPS = 16;
 
 export interface WordObject {
   language: "jbo";
   spelling: string;
 }
-
 export interface VirtualReference {
   id: string;
   descriptor: VirtualDescriptor;
   base_body: string;
+  /** Null, like `base_word`, only if the snapshot has no body for the base. */
   word: WordObject | null;
   base_word: WordObject | null;
 }
-
 export interface VirtualStatus {
   id: string;
   base: string;
@@ -40,294 +39,236 @@ export interface VirtualStatus {
   base_status: PublicationStatus | null;
   reasons: string[];
 }
+export interface VirtualTarget {
+  reference: VirtualReference;
+  status: VirtualStatus;
+}
 
-const cachedRafsiClaims = new WeakMap<
+/** The word ID of a Lojban spelling, or null if the spelling is invalid. */
+export const lojbanWordId = (spelling: string): string | null =>
+  validWordIdSpellings([spelling])
+    ? wordId({ language: "jbo", spelling })
+    : null;
+
+const byId = <T>([a]: [string, T], [b]: [string, T]) =>
+  a < b ? -1 : a > b ? 1 : 0;
+
+/** For each snapshot, the rafsi claims as [word ID, claim ID] by spelling. */
+const claimsByRafsi = new WeakMap<
   MaterializedPackages,
-  ReadonlyMap<string, readonly [string, string][]>
+  Map<string, [string, string][]>
 >();
-
-const cachedWordsByEvent = new WeakMap<
-  MaterializedPackages,
-  ReadonlyMap<string, WordObject>
->();
-
-/** Reverse rafsi claim index built once per materialized snapshot. */
-export function rafsiClaimIndex(
-  packages: MaterializedPackages,
-): ReadonlyMap<string, readonly [string, string][]> {
-  let index = cachedRafsiClaims.get(packages);
+function rafsiClaims(packages: MaterializedPackages, rafsi: string) {
+  let index = claimsByRafsi.get(packages);
   if (!index) {
-    const built = new Map<string, [string, string][]>();
+    index = new Map();
     for (const [word, claims] of Object.entries(
       packages.searchRafsiClaims ?? {},
-    )) {
-      for (const [claimId, rafsi] of claims) {
-        if (rafsi === null) continue;
-        let entries = built.get(rafsi);
-        if (!entries) {
-          entries = [];
-          built.set(rafsi, entries);
-        }
-        entries.push([word, claimId]);
+    ))
+      for (const [claim, spelling] of claims) {
+        if (spelling === null) continue;
+        const list = index.get(spelling);
+        if (list) list.push([word, claim]);
+        else index.set(spelling, [[word, claim]]);
       }
-    }
-    index = built;
-    cachedRafsiClaims.set(packages, index);
+    claimsByRafsi.set(packages, index);
   }
-  return index;
+  return index.get(rafsi) ?? [];
 }
 
-/** Stored headword lookup by definition event ID, built once per snapshot. */
-export function definitionWordsByEvent(
+/** The words that a converted spelling can have as its base. */
+function baseCandidates(
+  spelling: string,
+  evaluation: Evaluation,
   packages: MaterializedPackages,
-): ReadonlyMap<string, WordObject> {
-  let map = cachedWordsByEvent.get(packages);
-  if (!map) {
-    const built = new Map<string, WordObject>();
-    for (const entry of packages.entries) built.set(entry.event, entry.word);
-    map = built;
-    cachedWordsByEvent.set(packages, map);
-  }
-  return map;
+): { conversion: Conversion; words: Set<string | null> } | null {
+  const parsed = conversionSpelling(
+    CONVERSION_MORPHOLOGY_PROFILE,
+    stripAcuteAccents(spelling),
+  );
+  if (!parsed) return null;
+  if (parsed.rafsi !== null)
+    return {
+      conversion: parsed.conversion,
+      words: new Set(
+        rafsiClaims(packages, parsed.rafsi)
+          .filter(
+            ([, claim]) =>
+              evaluation.publications[claim]?.eligible === "eligible",
+          )
+          .map(([word]) => word),
+      ),
+    };
+  const bases = [...parsed.bases];
+  // `bases` has normalized letters. `Vecnu`, `vecnu.` and `vecnu` are three
+  // words, so the exact rest of a phrase is a candidate too.
+  if (parsed.form === "phrase")
+    bases.push(spelling.replace(/^[^\t\n\r ]+[\t\n\r ]+/, ""));
+  return {
+    conversion: parsed.conversion,
+    words: new Set(bases.map(lojbanWordId)),
+  };
 }
 
-/** Word ID for a valid Lojban spelling, or null when invalid. */
-export function checkedLojbanWordId(spelling: string): string | null {
-  if (!validWordIdSpellings([spelling])) return null;
-  try {
-    return wordId({ language: "jbo", spelling });
-  } catch {
-    return null;
-  }
-}
-
-const CAUSAL_MISSING_BODY_EXCLUSIONS = new Set([
+/** The same rule as `Evaluation::base_has_missing_body` in `jvc-state`. */
+const EXCLUDED_HISTORY = new Set([
   "own_history_pending",
   "outside_retained_history",
   "cutoff_pending",
   "incomplete_group",
   "invalid_action",
 ]);
-
-/** Mirrors `Evaluation::base_has_missing_body` in `jvc-state`. */
-export function baseHasMissingBody(
+function hasVirtual(
   evaluation: Evaluation,
   publication: Publication,
+  conversion: Conversion,
 ): boolean {
-  if (publication.content_available) return false;
   const receipt = evaluation.receipts[publication.id];
-  if (!receipt) return false;
-  if (receipt.interpretation === "effective")
-    return receipt.body !== "invalid" && !receipt.body.startsWith("invalid:");
-  if (receipt.interpretation === "unavailable")
+  if (publication.content_available)
     return (
-      receipt.body === "missing" &&
-      !receipt.reasons.some((reason) =>
-        CAUSAL_MISSING_BODY_EXCLUSIONS.has(reason),
-      )
+      receipt?.interpretation === "effective" &&
+      publication.conversions.includes(conversion)
     );
-  return false;
-}
-
-export function candidateBaseWords(
-  spelling: string,
-  packages: MaterializedPackages,
-  evaluation: Evaluation,
-): { conversion: Conversion; baseWordIds: ReadonlySet<string> } | null {
-  const parsed = conversionSpelling(
-    CONVERSION_MORPHOLOGY_PROFILE,
-    stripAcuteAccents(spelling),
+  return (
+    receipt?.interpretation === "unavailable" &&
+    receipt.body === "missing" &&
+    !receipt.reasons.some((reason) => EXCLUDED_HISTORY.has(reason))
   );
-  if (!parsed) return null;
-  const baseWordIds = new Set<string>();
-  if (parsed.form === "phrase") {
-    const match = /^[^\t\n\r ]+[\t\n\r ]+([\s\S]+)$/.exec(spelling);
-    if (match) {
-      const exactId = checkedLojbanWordId(match[1]);
-      if (exactId) baseWordIds.add(exactId);
-    }
-    for (const base of parsed.bases) {
-      const id = checkedLojbanWordId(base);
-      if (id) baseWordIds.add(id);
-    }
-  } else if (parsed.rafsi !== null) {
-    for (const [baseWordId, claimId] of rafsiClaimIndex(packages).get(
-      parsed.rafsi,
-    ) ?? []) {
-      const claim = evaluation.publications[claimId];
-      if (
-        claim?.eligible === "eligible" &&
-        evaluation.receipts[claimId]?.interpretation === "effective"
-      )
-        baseWordIds.add(baseWordId);
-    }
-  } else {
-    for (const base of parsed.bases) {
-      const id = checkedLojbanWordId(base);
-      if (id) baseWordIds.add(id);
-    }
-  }
-  return { conversion: parsed.conversion, baseWordIds };
 }
 
-export function collectWordPublicationsAndVirtuals(
-  wordIdValue: string,
-  spelling: string,
+/**
+ * One virtual definition under the base-state table of `docs/format.md`.
+ * `baseWord` is the word of the base's own body, or null without a body.
+ */
+export function virtualTarget(
+  snapshot: Snapshot,
+  evaluation: Evaluation,
+  publication: Publication,
+  conversion: Conversion,
+  baseWord: WordObject | null,
+): VirtualTarget {
+  const base = publication.id;
+  const descriptor: VirtualDescriptor = {
+    base,
+    conversion,
+    rule: "place-conversion-v1",
+  };
+  const id = virtualDefinitionId(descriptor);
+  const receipt = evaluation.receipts[base];
+  const effective = receipt?.interpretation === "effective";
+  const settled = effective && publication.eligible === "eligible";
+  return {
+    reference: {
+      id,
+      descriptor,
+      // The snapshot's own body hash is null for a missing body.
+      base_body: snapshot.events[base].header.content!.hash,
+      word: baseWord && {
+        language: "jbo",
+        spelling: `${conversion} ${baseWord.spelling}`,
+      },
+      base_word: baseWord,
+    },
+    status: {
+      id,
+      base,
+      eligibility:
+        settled && publication.status === "active"
+          ? "eligible"
+          : settled && publication.status === "deprecated"
+            ? "inactive"
+            : "unavailable",
+      base_status: evaluation.publication_statuses[base] ?? null,
+      reasons: [
+        ...new Set([
+          ...publication.reasons,
+          ...(effective ? [] : (receipt?.reasons ?? [])),
+          ...(publication.eligible === "not_selected" ? ["not_selected"] : []),
+        ]),
+      ].sort(),
+    },
+  };
+}
+
+/**
+ * The selected publications of a word and, for a converted spelling, its
+ * conversion groups and virtual definitions. It reads the publications once.
+ * Without a spelling, it does no morphology work.
+ */
+export function collectWord(
+  id: string,
+  spelling: string | null,
   snapshot: Snapshot,
   evaluation: Evaluation,
   packages: MaterializedPackages,
 ): {
   publications: Publication[];
   groups: ConversionGroup[];
-  virtuals: VirtualReference[];
-  virtualStatuses: VirtualStatus[];
+  virtuals: VirtualTarget[];
 } {
-  const candidate = candidateBaseWords(spelling, packages, evaluation);
-  const wantBases =
-    candidate && candidate.baseWordIds.size > 0
-      ? candidate.baseWordIds
-      : null;
+  const candidates =
+    spelling === null ? null : baseCandidates(spelling, evaluation, packages);
   const publications: Publication[] = [];
-  const baseDefinitions = wantBases ? new Map<string, Publication[]>() : null;
-
+  const bases = new Map<string, Publication[]>();
   for (const publication of Object.values(evaluation.publications)) {
-    if (publication.eligible === "not_selected") continue;
+    const own = publication.word === id;
+    const base = candidates?.words.has(publication.word) ?? false;
+    if ((!own && !base) || publication.eligible === "not_selected") continue;
+    const definition = publication.kind === "definition.publish";
     if (
-      publication.word === wordIdValue &&
-      (publication.kind !== "definition.publish" ||
+      own &&
+      (!definition ||
         evaluation.receipts[publication.id]?.interpretation === "effective")
     )
       publications.push(publication);
     if (
-      baseDefinitions &&
-      publication.kind === "definition.publish" &&
-      wantBases!.has(publication.word)
+      base &&
+      definition &&
+      hasVirtual(evaluation, publication, candidates!.conversion)
     ) {
-      let list = baseDefinitions.get(publication.word);
-      if (!list) {
-        list = [];
-        baseDefinitions.set(publication.word, list);
-      }
-      list.push(publication);
+      const list = bases.get(publication.word);
+      if (list) list.push(publication);
+      else bases.set(publication.word, [publication]);
     }
   }
-
-  const groups: ConversionGroup[] = [];
-  const virtualPairs: { reference: VirtualReference; status: VirtualStatus }[] =
-    [];
-
-  if (baseDefinitions && candidate) {
-    const conversion = candidate.conversion;
-    const wordsByEvent = definitionWordsByEvent(packages);
-    for (const baseWordId of [...baseDefinitions.keys()].sort()) {
-      if (groups.length >= MAX_CONVERSION_GROUPS) break;
-      const defs = baseDefinitions
-        .get(baseWordId)!
-        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-      const convertible = defs.find(
-        (p) =>
-          p.content_available &&
-          evaluation.receipts[p.id]?.interpretation === "effective" &&
-          p.conversions.includes(conversion),
-      );
-      if (!convertible) continue;
-      const storedBaseWord = wordsByEvent.get(convertible.id);
-      if (!storedBaseWord) continue;
-      const contextWord = wordId({
-        language: "jbo",
-        spelling: `${conversion} ${storedBaseWord.spelling}`,
-      });
-      groups.push({
-        base_word: baseWordId,
-        conversion,
-        context_word: contextWord,
-      });
-
-      for (const def of defs) {
-        const headerHash = snapshot.events[def.id]?.header.content?.hash;
-        if (!headerHash) continue;
-        if (def.content_available) {
-          if (
-            evaluation.receipts[def.id]?.interpretation !== "effective" ||
-            !def.conversions.includes(conversion)
-          )
-            continue;
-          const baseWord = wordsByEvent.get(def.id);
-          if (!baseWord) continue;
-          const descriptor: VirtualDescriptor = {
-            base: def.id,
-            conversion,
-            rule: "place-conversion-v1",
-          };
-          const id = virtualDefinitionId(descriptor);
-          const eligibility: VirtualStatus["eligibility"] =
-            def.eligible === "eligible" && def.status === "active"
-              ? "eligible"
-              : def.eligible === "eligible" && def.status === "deprecated"
-                ? "inactive"
-                : "unavailable";
-          virtualPairs.push({
-            reference: {
-              id,
-              descriptor,
-              base_body: headerHash,
-              word: {
-                language: "jbo",
-                spelling: `${conversion} ${baseWord.spelling}`,
-              },
-              base_word: baseWord,
-            },
-            status: {
-              id,
-              base: def.id,
-              eligibility,
-              base_status: evaluation.publication_statuses[def.id] ?? null,
-              reasons: [...def.reasons].sort(),
-            },
-          });
-        } else if (baseHasMissingBody(evaluation, def)) {
-          const descriptor: VirtualDescriptor = {
-            base: def.id,
-            conversion,
-            rule: "place-conversion-v1",
-          };
-          const id = virtualDefinitionId(descriptor);
-          const reasons = [
-            ...new Set([...def.reasons, "body_unavailable"]),
-          ].sort();
-          virtualPairs.push({
-            reference: {
-              id,
-              descriptor,
-              base_body: headerHash,
-              word: null,
-              base_word: null,
-            },
-            status: {
-              id,
-              base: def.id,
-              eligibility: "unavailable",
-              base_status: evaluation.publication_statuses[def.id] ?? null,
-              reasons,
-            },
-          });
-        }
-      }
-    }
-  }
-
-  virtualPairs.sort((a, b) =>
-    a.reference.id < b.reference.id
-      ? -1
-      : a.reference.id > b.reference.id
-        ? 1
-        : 0,
-  );
-
+  // A word whose definitions all lack their bodies gives no group.
+  const kept = [...bases]
+    .filter(([, list]) => list.some((base) => base.content_available))
+    .sort(byId)
+    .slice(0, MAX_CONVERSION_GROUPS);
+  if (!candidates || !kept.length)
+    return { publications, groups: [], virtuals: [] };
+  const { conversion } = candidates;
+  const ids = new Set(kept.flatMap(([, list]) => list.map((base) => base.id)));
+  const words = new Map<string, WordObject>();
+  for (const entry of packages.entries)
+    if (ids.has(entry.event)) words.set(entry.event, entry.word);
   return {
     publications,
-    groups,
-    virtuals: virtualPairs.map((pair) => pair.reference),
-    virtualStatuses: virtualPairs.map((pair) => pair.status),
+    groups: kept.map(([word, list]) => {
+      const stored = words.get(list.find((base) => base.content_available)!.id);
+      return {
+        base_word: word,
+        conversion,
+        context_word: wordId({
+          language: "jbo",
+          spelling: `${conversion} ${stored!.spelling}`,
+        }),
+      };
+    }),
+    virtuals: kept
+      .flatMap(([, list]) => list)
+      .map((base): [string, VirtualTarget] => {
+        const target = virtualTarget(
+          snapshot,
+          evaluation,
+          base,
+          conversion,
+          words.get(base.id) ?? null,
+        );
+        return [target.reference.id, target];
+      })
+      .sort(byId)
+      .map(([, target]) => target),
   };
 }

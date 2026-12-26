@@ -654,6 +654,7 @@ Without a base pin, it shows every eligible computable alternative for that base
 A `form=tervecnu` parameter keeps the requested spelling after the same morphological analysis establishes it.
 That alias page reads `GET /words/WORD_ID` for the alias word ID and includes stored `tervecnu` definitions and its matching virtuals.
 The client supplies `spelling` on every word page read. Without `spelling`, the response contains no virtuals.
+If the snapshot has no stored definition of the word, the `word` of the response is the requested spelling.
 The server requires its NFC word object to hash to `WORD_ID`. A mismatch returns HTTP 400.
 
 The word response owns the combined `layers`, `scores`, `virtuals`, and `virtual_statuses`. Clients never concatenate independently ranked layer lists.
@@ -2309,11 +2310,12 @@ The table's unavailable score status returns no numerical `Score`. Direct lookup
 For import-derived virtuals, ordinary word responses include selected bases only, even without an exact base-event pin.
 Virtuals of unselected imports appear in none of `definitions`, `virtuals`, `virtual_statuses`, `layers`, `scores`, or `unavailable_scores`.
 An explicit descriptor lookup still reports an unselected base as unavailable under the base-state table.
-Virtual references and candidate fields are required in this prelaunch API revision. Existing prototype data must be rebuilt where those fields are absent.
+A word response has `virtuals` and `virtual_statuses` exactly when the request has `spelling`. They are empty for a word without conversions.
+In a search response, virtual references and candidate fields are required in this prelaunch API revision. Existing prototype data must be rebuilt where those fields are absent.
 
 A virtual lookup requires its complete descriptor in the query. The server makes sure that it hashes to the requested ID.
 A malformed or mismatched descriptor returns HTTP 400. A deterministically invalid base or permutation returns HTTP 422 with `invalid_virtual`.
-Unavailable base content returns a null word, score, and calculation, with its unavailable status and reason. A resource failure follows the ordinary HTTP 503 rule.
+An unavailable virtual returns a null score and calculation, with its unavailable status and reasons. Its word is null only if the snapshot has no body for the base. A resource failure follows the ordinary HTTP 503 rule.
 The client authenticates the base through the event and body endpoints before calling the local core or signing a judgment.
 `/events` and `/bodies` remain immutable-object routes. They never return a fabricated virtual envelope or body.
 

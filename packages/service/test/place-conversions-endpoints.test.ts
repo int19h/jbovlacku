@@ -74,7 +74,10 @@ const authorSeed = new Uint8Array(32).fill(52);
 const secondAuthorSeed = new Uint8Array(32).fill(53);
 const importerSeed = new Uint8Array(32).fill(54);
 
-const descriptor = (base: string, conversion: Conversion): VirtualDescriptor => ({
+const descriptor = (
+  base: string,
+  conversion: Conversion,
+): VirtualDescriptor => ({
   base,
   conversion,
   rule: "place-conversion-v1",
@@ -450,7 +453,9 @@ test("W4: alias word combines stored and virtual candidates, and virtual judgmen
     await service.fetch(request(`/words/${aliasId}?spelling=terbajra`)),
   );
   assert.deepEqual(before.definitions, [storedAlias.envelope.id]);
-  const virtualId = virtualDefinitionId(descriptor(baseBajra.envelope.id, "te"));
+  const virtualId = virtualDefinitionId(
+    descriptor(baseBajra.envelope.id, "te"),
+  );
   assert.deepEqual(
     before.virtuals.map((v: any) => v.id),
     [virtualId],
@@ -677,10 +682,7 @@ test("W5: base-state table rows (active, deprecated, conflicted, missing body, n
       [vDeprecated, "deprecated"],
     ].sort((a, b) => (a[0] < b[0] ? -1 : 1)),
   );
-  assert.deepEqual(
-    plainRes.unavailable_scores,
-    [vMissing, vConflicted].sort(),
-  );
+  assert.deepEqual(plainRes.unavailable_scores, [vMissing, vConflicted].sort());
 
   const byRef = Object.fromEntries(
     plainRes.virtuals.map((v: any) => [v.id, v]),
@@ -716,6 +718,25 @@ test("W5: base-state table rows (active, deprecated, conflicted, missing body, n
   assert.ok(byStatus[vMissing].reasons.includes("body_unavailable"));
   assert.equal(byStatus[vMissing].base_status.state, "active");
 
+  // The virtual route gives the same word and status for each of them.
+  for (const reference of plainRes.virtuals) {
+    const { base, conversion, rule } = reference.descriptor;
+    const direct = await read(
+      await service.fetch(
+        request(
+          `/virtual-definitions/${reference.id}?base=${base}&conversion=${conversion}&rule=${rule}`,
+        ),
+      ),
+    );
+    assert.deepEqual(direct.word, reference.word);
+    assert.equal(direct.base_body, reference.base_body);
+    assert.deepEqual(direct.status, byStatus[reference.id]);
+    assert.deepEqual(
+      direct.score,
+      plainRes.scores.find((s: any) => s.target === reference.id) ?? null,
+    );
+  }
+
   // Request with accented "te dján zei ctuca" gives identical references.
   const accentedRes = await read(
     await service.fetch(
@@ -750,9 +771,8 @@ test("W5: base-state table rows (active, deprecated, conflicted, missing body, n
       retiredSessions: Set<string>;
     }
   ).sessions;
-  const retired = (
-    service as unknown as { retiredSessions: Set<string> }
-  ).retiredSessions;
+  const retired = (service as unknown as { retiredSessions: Set<string> })
+    .retiredSessions;
   const sessionKey = `${plainRes.snapshot}|${view.envelope.id}`;
   const live = sessions.get(sessionKey)!;
   sessions.delete(sessionKey);
@@ -981,10 +1001,7 @@ test("W8: service virtual target list equals evaluator virtual target list acros
     predicateBody(accentedZei, 3, { kind: "lujvo" }),
   );
   const { service, view } = await createFixture({
-    extra: [
-      zeiWithBody,
-      { envelope: zeiMissingBody.envelope, body: null },
-    ],
+    extra: [zeiWithBody, { envelope: zeiMissingBody.envelope, body: null }],
   });
 
   const baseSpellings = [
@@ -1027,15 +1044,27 @@ test("W8: service virtual target list equals evaluator virtual target list acros
           context_word: convertedId,
         },
       ]);
-      const evaluatorTargets =
-        serviceTargets.length === 0
-          ? []
-          : [
-              ...directRank.scores.map((s: any) => String(s.target)),
-              ...(directRank.unavailable_scores as string[]),
-            ]
-              .filter((t) => t.startsWith("jvv1:"))
-              .sort();
+      const evaluatorTargets = [
+        ...directRank.scores.map((s: any) => String(s.target)),
+        ...(directRank.unavailable_scores as string[]),
+      ]
+        .filter((t) => t.startsWith("jvv1:"))
+        .sort();
+      // The service makes no group when no body has the conversion. The
+      // evaluator, given that group here, lists the bases without a body.
+      if (
+        baseSpelling === plainZei &&
+        conversion !== "se" &&
+        conversion !== "te"
+      ) {
+        assert.deepEqual(serviceTargets, []);
+        assert.deepEqual(evaluatorTargets, [
+          virtualDefinitionId(
+            descriptor(zeiMissingBody.envelope.id, conversion),
+          ),
+        ]);
+        continue;
+      }
       assert.deepEqual(
         serviceTargets,
         evaluatorTargets,
@@ -1066,7 +1095,9 @@ test("W9: ranking_inputs of an alias word ranks byte-identically in PersonalRank
   const baseBajra = reviewedCarriers.find(
     (c) => c.body.word.spelling === "bajra",
   )!;
-  const virtualId = virtualDefinitionId(descriptor(baseBajra.envelope.id, "te"));
+  const virtualId = virtualDefinitionId(
+    descriptor(baseBajra.envelope.id, "te"),
+  );
   const contextRule = createEvent(
     rootSeed,
     [heedAuthor.envelope.id],
