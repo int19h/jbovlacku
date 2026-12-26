@@ -389,3 +389,212 @@ test("U13: label lookup comparisons grow linearly with the outbox size", async (
   console.log(`label comparisons: 64 rows=${at64}, 256 rows=${at256}`);
   expect(at256).toBeLessThan(at64 * 6 + 500);
 });
+
+const CC0_SENTENCE = "By publishing, you release your own text under CC0 1.0.";
+const CC0_HREF = "https://creativecommons.org/publicdomain/zero/1.0/";
+
+test("CC0 1.0 notice appears before signing on all four own-text forms, wraps at 360 px with buttons in view, and stays absent from actions without own text", async ({
+  page,
+}) => {
+  const f = fixture();
+  const viewportHeight = 800;
+  await page.setViewportSize({ width: 360, height: viewportHeight });
+
+  const expectNoHorizontalScroll = async () => {
+    const widths = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+    }));
+    expect(widths.scrollWidth).toBeLessThanOrEqual(widths.clientWidth);
+  };
+  const expectInViewport = async (
+    locator: import("@playwright/test").Locator,
+  ) => {
+    await expect(locator).toBeVisible();
+    const box = (await locator.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(360.5);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(viewportHeight);
+  };
+  const expectSharedNotice = async (
+    scope: import("@playwright/test").Locator,
+  ) => {
+    const notice = scope.locator("p", { hasText: CC0_SENTENCE });
+    await expect(notice).toHaveText(CC0_SENTENCE);
+    const link = notice.getByRole("link", { name: "CC0 1.0", exact: true });
+    await expect(link).toHaveAttribute("href", CC0_HREF);
+    const box = (await notice.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(360.5);
+  };
+
+  // About page separates new submissions under CC0 1.0 from AGPL-3.0-only software.
+  await page.goto("/about");
+  await expect(page.locator("main")).toContainText(
+    "New submissions (definitions, revisions, rafsi rationales, profiles, and report explanations) are released under CC0 1.0. Imported text keeps its original rights statement and attribution.",
+  );
+  await expect(page.locator("main")).toContainText(
+    "Jbovlacku software is licensed under the GNU Affero General Public License, version 3 (AGPL-3.0-only).",
+  );
+  await expectNoHorizontalScroll();
+
+  await createIdentity(page);
+  // Lensisku account link on /identity has no own text and shows no CC0 notice.
+  await expect(
+    page.locator("main").getByRole("link", { name: "CC0 1.0" }),
+  ).toHaveCount(0);
+
+  // 1. Profile editor preview (/identity/<self>#edit)
+  await page
+    .getByRole("link", { name: "Edit public profile", exact: true })
+    .click();
+  const profileSection = page.getByRole("region", {
+    name: "Edit public profile",
+    exact: true,
+  });
+  await profileSection.getByLabel("Name", { exact: true }).fill("la .krib.");
+  const bio = profileSection.getByRole("textbox", {
+    name: "Biography",
+    exact: true,
+  });
+  await bio.click();
+  await bio.pressSequentially("Writes Lojban dictionary definitions.");
+  const previewClaimBtn = profileSection.getByRole("button", {
+    name: "Preview the signed claim",
+    exact: true,
+  });
+  await expectInViewport(previewClaimBtn);
+  await previewClaimBtn.click();
+  const profilePreview = profileSection.getByRole("region", {
+    name: "Profile preview",
+    exact: true,
+  });
+  await profilePreview.scrollIntoViewIfNeeded();
+  await expectSharedNotice(profilePreview);
+  await expectInViewport(
+    profilePreview.locator("p", { hasText: CC0_SENTENCE }),
+  );
+  await expect(profileSection.getByRole("checkbox")).toHaveCount(0);
+  await expectInViewport(
+    profilePreview.getByRole("button", {
+      name: "Sign and publish the profile",
+      exact: true,
+    }),
+  );
+  await expectNoHorizontalScroll();
+
+  // 2. Wizard publish step (/new/publish)
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { newDraft } = await import(String("/src/model/draft.ts"));
+    await new LocalStore().put(
+      "drafts",
+      "current",
+      newDraft({
+        spelling: "brodu",
+        kind: "gismu",
+        meaning: "A disposable test meaning.",
+        text: "A disposable test meaning.",
+        structured: false,
+        frameMode: "none",
+        step: 5,
+      }),
+    );
+  });
+  await page.goto("/new/publish");
+  await expectSharedNotice(page.locator("main"));
+  await expect(page.locator("main").getByRole("checkbox")).toHaveCount(0);
+  await expectNoHorizontalScroll();
+
+  // 3. Rafsi claim preview (/claim/cukta)
+  await page.goto("/claim/cukta");
+  await page.getByLabel("Rafsi spelling", { exact: true }).fill("ckt");
+  const rationale = page.getByRole("textbox", {
+    name: "Rationale",
+    exact: true,
+  });
+  await rationale.click();
+  await rationale.pressSequentially("Consonant cluster from cukta.");
+  await page
+    .getByRole("button", { name: "Check claims and preview", exact: true })
+    .click();
+  const rafsiPreview = page.locator("main .card").filter({
+    has: page.getByRole("heading", { name: "Preview", exact: true }),
+  });
+  await expectSharedNotice(rafsiPreview);
+  await expect(page.locator("main").getByRole("checkbox")).toHaveCount(0);
+  await expect(
+    rafsiPreview.getByRole("button", {
+      name: "Sign and publish the claim",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expectNoHorizontalScroll();
+
+  // Judgment controls have no own text and show no CC0 notice.
+  await openWord(page, "cukta");
+  await expect(
+    page.locator("main").getByRole("link", { name: "CC0 1.0" }),
+  ).toHaveCount(0);
+
+  // Public trust choice preview has no own text and shows no CC0 notice.
+  await page.goto(`/identity/${encodeURIComponent(f.identities.author)}`);
+  await page
+    .getByRole("button", { name: "Trust their judgments", exact: true })
+    .click();
+  await page.getByRole("radio", { name: /^Publicly/ }).check();
+  await expect(
+    page.locator("main").getByRole("link", { name: "CC0 1.0" }),
+  ).toHaveCount(0);
+
+  // 4. Report identity abuse dialog (/identity/<author>)
+  await page
+    .getByRole("button", { name: "Report abuse", exact: true })
+    .click();
+  const reportDialog = page.getByRole("dialog", {
+    name: "Report identity abuse",
+    exact: true,
+  });
+  await expectInViewport(
+    reportDialog.getByRole("button", {
+      name: "Preview the public report",
+      exact: true,
+    }),
+  );
+  await expectInViewport(
+    reportDialog.getByRole("button", { name: "Cancel", exact: true }),
+  );
+  const explanation = reportDialog.getByRole("textbox", {
+    name: "Explanation",
+    exact: true,
+  });
+  await explanation.click();
+  await explanation.pressSequentially("Repeated spam records.");
+  await reportDialog
+    .getByRole("button", { name: "Preview the public report", exact: true })
+    .click();
+  const previewDialog = page.getByRole("dialog", {
+    name: "Preview the public report",
+    exact: true,
+  });
+  await expectSharedNotice(previewDialog);
+  await expect(previewDialog.getByRole("checkbox")).toHaveCount(0);
+  const dialogScroll = await previewDialog.evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(dialogScroll.scrollWidth).toBeLessThanOrEqual(
+    dialogScroll.clientWidth,
+  );
+  await expectInViewport(
+    previewDialog.getByRole("button", {
+      name: "Sign and publish the report",
+      exact: true,
+    }),
+  );
+  await expectInViewport(
+    previewDialog.getByRole("button", { name: "Cancel", exact: true }),
+  );
+  await expectNoHorizontalScroll();
+});

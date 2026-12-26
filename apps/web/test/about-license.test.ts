@@ -13,6 +13,9 @@ test("About page names AGPL-3.0-only and links default source and license files"
     main.getByRole("heading", { name: "About jbovlacku", exact: true }),
   ).toBeVisible();
   await expect(main).toContainText(
+    "New submissions (definitions, revisions, rafsi rationales, profiles, and report explanations) are released under CC0 1.0. Imported text keeps its original rights statement and attribution.",
+  );
+  await expect(main).toContainText(
     "Jbovlacku software is licensed under the GNU Affero General Public License, version 3 (AGPL-3.0-only). Third-party components and bundled fonts keep their own licenses.",
   );
   await expect(
