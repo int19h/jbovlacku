@@ -23,6 +23,7 @@ import {
   profileId,
 } from "../src/semantic/profile.ts";
 import type { IndexDocument } from "../src/semantic/source.ts";
+import { rejectOnAbort } from "./fixtures/abort-fetch.ts";
 
 before(async () =>
   initializeCore(
@@ -50,6 +51,70 @@ function deferred() {
     resolve = done;
   });
   return { promise, resolve };
+}
+/** Holds embedding request timeout timers during admission and starts each limit when fetch runs. */
+function startTimeoutOnFetch(t: TestContext, limitMs: number) {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  type HeldTimer = {
+    start: () => void;
+    cancel: () => void;
+  };
+  const waiting: HeldTimer[] = [];
+  const handles = new WeakMap<object, HeldTimer>();
+  t.mock.method(
+    globalThis,
+    "setTimeout",
+    ((callback: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+      if (ms === limitMs) {
+        let timer: ReturnType<typeof realSetTimeout> | undefined;
+        let canceled = false;
+        const held: HeldTimer = {
+          start() {
+            if (!canceled && !timer)
+              timer = realSetTimeout(() => callback(...args), limitMs);
+          },
+          cancel() {
+            canceled = true;
+            if (timer) realClearTimeout(timer);
+          },
+        };
+        const token = {
+          unref() {
+            return this;
+          },
+          ref() {
+            return this;
+          },
+        };
+        handles.set(token, held);
+        waiting.push(held);
+        return token as unknown as ReturnType<typeof realSetTimeout>;
+      }
+      return realSetTimeout(callback, ms, ...args);
+    }) as typeof setTimeout,
+  );
+  t.mock.method(
+    globalThis,
+    "clearTimeout",
+    ((id?: ReturnType<typeof realSetTimeout>) => {
+      const held =
+        id && (typeof id === "object" || typeof id === "function")
+          ? handles.get(id)
+          : undefined;
+      if (held) held.cancel();
+      else realClearTimeout(id);
+    }) as typeof clearTimeout,
+  );
+  t.after(() => {
+    for (const held of waiting) held.cancel();
+  });
+  return {
+    realSetTimeout,
+    begin() {
+      while (waiting.length) waiting.shift()!.start();
+    },
+  };
 }
 async function until(predicate: () => boolean) {
   for (let i = 0; i < 1000; i++) {
@@ -210,6 +275,8 @@ const charge = async (budget: SqliteAssistanceBudgetStore) =>
 
 test("background recovery completes busy then 5xx then timeout then success with exact shared charges", async (t) => {
   const gate = deferred();
+  t.after(() => gate.resolve());
+  const timeoutClock = startTimeoutOnFetch(t, 200);
   let calls = 0;
   const sizes: number[] = [];
   const f = await fixture(
@@ -223,14 +290,10 @@ test("background recovery completes busy then 5xx then timeout then success with
         return success();
       }
       if (calls === 2) return new Response("Unknown", { status: 503 });
-      if (calls === 3)
-        return await new Promise<Response>((_resolve, reject) => {
-          init!.signal!.addEventListener(
-            "abort",
-            () => reject(init!.signal!.reason),
-            { once: true },
-          );
-        });
+      if (calls === 3) {
+        timeoutClock.begin();
+        return await rejectOnAbort(init?.signal);
+      }
       return success(size);
     },
     9,
@@ -253,13 +316,13 @@ test("background recovery completes busy then 5xx then timeout then success with
   );
   gate.resolve();
   await occupying;
-  f.config.timeoutMs = 200;
   await f.next(background);
   assert.equal(
     calls,
     2,
     "A busy background job must retry without operator selection",
   );
+  f.config.timeoutMs = 200;
   await f.next(background);
   await f.assistance.drainEmbeddingTransports();
   assert.equal(calls, 3);
@@ -374,11 +437,16 @@ for (const window of ["hourlyBudgetUsd", "dailyBudgetUsd"] as const) {
 
 test("background retry waits for timed-out transport drain even when another slot is free", async (t) => {
   const gate = deferred();
+  t.after(() => gate.resolve());
+  const timeoutClock = startTimeoutOnFetch(t, 200);
   let calls = 0;
   const f = await fixture(
     t,
     async () => {
-      if (++calls === 1) await gate.promise;
+      if (++calls === 1) {
+        timeoutClock.begin();
+        await gate.promise;
+      }
       return success();
     },
     1,
@@ -947,3 +1015,34 @@ for (const hint of ["31536000", "9007199254740991"]) {
     assert(Math.abs((await charge(f.budget)) - (quote + cost)) < 1e-12);
   });
 }
+
+test("background timeout transport drains at once when its request signal is already aborted", async (t) => {
+  const timeoutClock = startTimeoutOnFetch(t, 40);
+  let calls = 0;
+  let sawPreAborted = false;
+  const f = await fixture(
+    t,
+    async (_url, init) => {
+      if (++calls === 1) {
+        timeoutClock.begin();
+        await new Promise((resolve) =>
+          timeoutClock.realSetTimeout(resolve, 120),
+        );
+        sawPreAborted = init?.signal?.aborted === true;
+        return await rejectOnAbort(init?.signal);
+      }
+      return success();
+    },
+    1,
+    { timeoutMs: 40 },
+  );
+  const background = f.host();
+  await background.cycle();
+  assert.equal((await f.job()).error, "embedding_timeout");
+  await f.assistance.drainEmbeddingTransports();
+  assert.equal(sawPreAborted, true);
+  f.config.timeoutMs = 2000;
+  await f.next(background);
+  assert.equal(calls, 2);
+  assert.equal((await f.job()).state, "completed");
+});

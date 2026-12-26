@@ -352,6 +352,7 @@ export interface WordResponse {
   statuses: PublicationStatus[];
   layers: string[][];
   unavailable_scores: string[];
+  ranking_inputs?: unknown;
 }
 export interface SearchHit {
   word: WordObject;

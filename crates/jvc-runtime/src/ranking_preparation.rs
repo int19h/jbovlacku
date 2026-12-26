@@ -220,6 +220,8 @@ pub struct RankingPreparationRequest {
     pub owner_session: String,
     pub descriptor_binding: String,
     pub word: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<jvc_state::ConversionGroup>,
 }
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct PreparationTarget {
@@ -269,6 +271,7 @@ pub(crate) struct PreparedContext {
 pub(crate) struct PreparedRanking {
     pub(crate) contexts: Vec<PreparedContext>,
     pub(crate) summary: RankingPreparationSummary,
+    pub(crate) starting_kinds: Vec<jvc_rank::StartingKind>,
 }
 pub(crate) struct SessionPreparation {
     policy: RankingPreparationPolicy,
@@ -683,6 +686,7 @@ impl SessionPreparation {
         if !jvc_core::valid_id(&request.word, "jvw1:") {
             return Err(Error::new("word", "word identifier is invalid"));
         }
+        jvc_state::validate_conversion_groups(&request.groups)?;
         if !self.descriptor.available {
             return Err(Error::new(
                 if self.descriptor.reasons.contains("unsupported_calculation") {
@@ -717,15 +721,29 @@ impl SessionPreparation {
         self.usage.visited_publications = publications.len();
         self.charge(add(1, mul(publications.len() as u64, 8)?)?)?;
         let e = session.state.evaluation();
-        let mut targets: BTreeMap<
+        let full_context_key = |c: &jvc_state::Context| -> String {
+            match &c.language {
+                Some(l) => format!("{}\0{}\0\x01{l}", c.kind, c.word),
+                None => format!("{}\0{}\0\x00", c.kind, c.word),
+            }
+        };
+        type TargetEntry = (
+            jvc_state::Context,
             String,
-            (jvc_state::Context, String, bool, bool, BTreeSet<String>),
-        > = BTreeMap::new();
+            bool,
+            bool,
+            BTreeSet<String>,
+            jvc_rank::StartingKind,
+        );
+        let mut extra_targets_by_context: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut targets: BTreeMap<String, TargetEntry> = BTreeMap::new();
         for p in publications {
             if p.eligible == jvc_state::Eligibility::NotSelected {
                 continue;
             }
-            let (id, context, status, definition, eligible) = if p.kind == "definition.publish" {
+            let (id, context, status, definition, eligible, starting_kind) = if p.kind
+                == "definition.publish"
+            {
                 if !e
                     .receipts
                     .get(&p.id)
@@ -752,6 +770,11 @@ impl SessionPreparation {
                             p.status,
                             jvc_state::Status::Active | jvc_state::Status::Deprecated
                         ),
+                    if p.imported {
+                        jvc_rank::StartingKind::Imported
+                    } else {
+                        jvc_rank::StartingKind::NativeReviewed
+                    },
                 )
             } else if let Some(assignment) = &p.assignment {
                 let status =
@@ -766,6 +789,7 @@ impl SessionPreparation {
                     status.into(),
                     false,
                     status == "active",
+                    jvc_rank::StartingKind::NativeReviewed,
                 )
             } else {
                 continue;
@@ -775,30 +799,96 @@ impl SessionPreparation {
             }
             targets.insert(
                 id,
-                (context, status, definition, eligible, p.reasons.clone()),
+                (
+                    context,
+                    status,
+                    definition,
+                    eligible,
+                    p.reasons.clone(),
+                    starting_kind,
+                ),
             );
         }
-        let mut contexts: BTreeMap<(String, Option<String>), usize> = BTreeMap::new();
-        for (c, _, _, eligible, _) in targets.values() {
-            if *eligible && !contexts.contains_key(&(c.kind.clone(), c.language.clone())) {
+        for group in &request.groups {
+            let remaining_pubs = self
+                .policy
+                .limits
+                .word_publications
+                .saturating_sub(self.usage.visited_publications);
+            let group_pubs = session
+                .state
+                .ranking_publications(&group.base_word, remaining_pubs)?;
+            self.usage.visited_publications += group_pubs.len();
+            self.charge(add(1, mul(group_pubs.len() as u64, 8)?)?)?;
+            for p in group_pubs {
+                let Some(vc) = e.virtual_candidate(group, p) else {
+                    continue;
+                };
+                if !targets.contains_key(&vc.id) && targets.len() >= self.policy.limits.targets {
+                    return Err(resource("ranking target limit"));
+                }
+                extra_targets_by_context
+                    .entry(crate::def_context_key(
+                        &vc.context.word,
+                        vc.context.language.as_deref(),
+                    ))
+                    .or_default()
+                    .insert(vc.id.clone());
+                let starting_kind = if vc.frame_reviewed {
+                    jvc_rank::StartingKind::NativeReviewed
+                } else {
+                    jvc_rank::StartingKind::VirtualUnreviewed
+                };
+                targets.insert(
+                    vc.id,
+                    (
+                        vc.context,
+                        vc.status.as_str().into(),
+                        true,
+                        vc.status.is_eligible_layer_candidate(),
+                        vc.reasons,
+                        starting_kind,
+                    ),
+                );
+            }
+        }
+        let mut contexts: BTreeMap<String, usize> = BTreeMap::new();
+        for (c, _, _, eligible, _, _) in targets.values() {
+            let key = full_context_key(c);
+            if *eligible && !contexts.contains_key(&key) {
                 if contexts.len() >= self.policy.limits.contexts {
                     return Err(resource("ranking context limit"));
                 }
-                contexts.insert((c.kind.clone(), c.language.clone()), 0);
+                contexts.insert(key, 0);
             }
         }
         for (i, index) in contexts.values_mut().enumerate() {
             *index = i;
         }
+        let empty_extra = BTreeSet::new();
         let mut prepared = Vec::new();
         let mut summaries = Vec::new();
-        for (kind, language) in contexts.keys() {
+        for key in contexts.keys() {
+            let mut parts = key.splitn(3, '\0');
+            let kind = parts.next().unwrap_or_default();
+            let word = parts.next().unwrap_or_default();
+            let lang_tag = parts.next().unwrap_or_default();
+            let language = lang_tag.strip_prefix('\x01').map(str::to_owned);
             let context = jvc_state::Context {
-                kind: kind.clone(),
-                word: request.word.clone(),
+                kind: kind.to_owned(),
+                word: word.to_owned(),
                 language: language.clone(),
             };
-            let bound = session.state.ranking_context_bound(&context)?;
+            let extra = if kind == "definition" {
+                extra_targets_by_context
+                    .get(&crate::def_context_key(word, language.as_deref()))
+                    .unwrap_or(&empty_extra)
+            } else {
+                &empty_extra
+            };
+            let bound = session
+                .state
+                .ranking_context_bound_with_targets(&context, extra)?;
             let cost = add(
                 add(
                     mul(add(bound.targets, bound.judgments)?, 4)?,
@@ -833,7 +923,7 @@ impl SessionPreparation {
             self.usage.context_calls += 1;
             let contextual = session
                 .state
-                .prepare_indexed_approximate_context(&context)?;
+                .prepare_indexed_approximate_context_with_targets(&context, extra)?;
             let actors = contextual.actors.len();
             let edges = contextual.rows.iter().map(Vec::len).sum();
             let refusals = contextual.refusals.iter().map(Vec::len).sum();
@@ -934,18 +1024,20 @@ impl SessionPreparation {
             });
             prepared.push(p);
         }
+        let mut starting_kinds = Vec::with_capacity(targets.len());
         let targets = targets
             .into_iter()
-            .map(
-                |(id, (c, status, definition, eligible, reasons))| PreparationTarget {
+            .map(|(id, (c, status, definition, eligible, reasons, kind))| {
+                starting_kinds.push(kind);
+                PreparationTarget {
                     id,
-                    context: contexts.get(&(c.kind, c.language)).copied(),
+                    context: contexts.get(&full_context_key(&c)).copied(),
                     status,
                     definition,
                     eligible,
                     reasons,
-                },
-            )
+                }
+            })
             .collect();
         let binding = digest(
             b"jvc-ranking-prepared-word-v1\n",
@@ -979,6 +1071,7 @@ impl SessionPreparation {
         self.prepared = Some(PreparedRanking {
             contexts: prepared,
             summary: summary.clone(),
+            starting_kinds,
         });
         Ok(summary)
     }
@@ -1042,14 +1135,52 @@ impl EvaluationSession {
         output(self.ranking_descriptor_native(&policy).map_err(fail)?)
     }
     pub fn prepare_ranking(&self, request: &[u8]) -> std::result::Result<String, JsValue> {
-        if request.len() > 4096 {
+        if request.len() > 8192 {
             return Err(fail(Error::new(
                 "ranking_preparation",
-                "ranking request exceeds 4096 bytes",
+                "ranking request exceeds 8192 bytes",
             )));
         }
-        let request = serde_json::from_value(parse_json(request).map_err(fail)?)
-            .map_err(|e| fail(Error::new("ranking_preparation", e.to_string())))?;
+        let raw = parse_json(request).map_err(fail)?;
+        let Some(obj) = raw.as_object() else {
+            return Err(fail(Error::new(
+                "ranking_preparation",
+                "ranking request must be a JSON object",
+            )));
+        };
+        for key in obj.keys() {
+            if !matches!(
+                key.as_str(),
+                "owner_session" | "descriptor_binding" | "word" | "groups"
+            ) {
+                return Err(fail(Error::new(
+                    "ranking_preparation",
+                    format!("unknown field `{key}`"),
+                )));
+            }
+        }
+        let (Some(owner_session), Some(descriptor_binding), Some(word)) = (
+            obj.get("owner_session").and_then(Value::as_str),
+            obj.get("descriptor_binding").and_then(Value::as_str),
+            obj.get("word").and_then(Value::as_str),
+        ) else {
+            return Err(fail(Error::new(
+                "ranking_preparation",
+                "missing required string fields in ranking request",
+            )));
+        };
+        let groups = match obj.get("groups") {
+            Some(v) => {
+                crate::parse_conversion_groups_value(v, "ranking_preparation").map_err(fail)?
+            }
+            None => Vec::new(),
+        };
+        let request = RankingPreparationRequest {
+            owner_session: owner_session.into(),
+            descriptor_binding: descriptor_binding.into(),
+            word: word.into(),
+            groups,
+        };
         output(self.prepare_ranking_native(&request).map_err(fail)?)
     }
     pub fn ranking_preparation(&self) -> std::result::Result<String, JsValue> {
@@ -1156,6 +1287,7 @@ mod tests {
             owner_session: descriptor.owner_session,
             descriptor_binding: descriptor.binding,
             word,
+            groups: Vec::new(),
         };
         session.prepare_ranking_native(&request).unwrap();
         let first = graph(&session);
@@ -1232,6 +1364,7 @@ mod tests {
             owner_session: descriptor.owner_session,
             descriptor_binding: descriptor.binding,
             word,
+            groups: Vec::new(),
         };
         let summary = session.prepare_ranking_native(&request).unwrap();
         let previous = graph(&session);
@@ -1314,6 +1447,7 @@ mod tests {
                 owner_session: descriptor.owner_session,
                 descriptor_binding: descriptor.binding,
                 word,
+                groups: Vec::new(),
             })
             .unwrap();
         assert!(summary.contexts[0].available);
@@ -1459,6 +1593,7 @@ mod tests {
                 owner_session: descriptor.owner_session.clone(),
                 descriptor_binding: descriptor.binding.clone(),
                 word: word.clone(),
+                groups: Vec::new(),
             })
             .unwrap();
         assert_eq!(summary.usage.setup_records, descriptor.setup.setup_records);
@@ -2752,6 +2887,7 @@ mod tests {
             owner_session: descriptor.owner_session,
             descriptor_binding: descriptor.binding,
             word,
+            groups: Vec::new(),
         };
         let summary = session.prepare_ranking_native(&request).unwrap();
         assert!(summary.usage.charged_units > 0);

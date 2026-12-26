@@ -9,20 +9,20 @@
   "scripts": {
     "build:core": "bash scripts/build-core.sh",
     "typecheck": "tsc --noEmit && tsc --noEmit -p apps/web/tsconfig.json",
-    "test:service": "tsx --test packages/service/test/*.test.ts",
+    "test:service": "tsx --test --test-timeout=180000 packages/service/test/*.test.ts",
     "start": "tsx apps/server/src/main.ts",
     "build:web": "vite build --config apps/web/vite.config.ts && node scripts/copy-notices.mjs web",
     "dev:web": "vite --config apps/web/vite.config.ts",
-    "test:web-unit": "tsx --test apps/web/test/unit/*.test.ts",
+    "test:web-unit": "tsx --test --test-timeout=180000 apps/web/test/unit/*.test.ts",
     "test:web": "playwright test --config apps/web/playwright.config.ts",
     "build:server": "esbuild apps/server/src/main.ts apps/server/src/evaluation-worker.ts apps/server/src/semantic-worker.ts apps/server/src/pattern-search-worker.ts --bundle --platform=node --format=esm --target=node24 --outdir=apps/server/dist && node scripts/copy-notices.mjs server",
     "build": "npm run build:morphology && npm run build:core && npm run build:server && npm run build:web",
     "start:built": "node apps/server/dist/main.js",
     "test:adapters": "tsx scripts/test-adapters.ts",
     "build:morphology": "node scripts/build-morphology.mjs",
-    "test:morphology": "node scripts/build-morphology.mjs --check && tsx --test packages/morphology/test/*.test.ts",
-    "test:search": "tsx --test packages/search/test/*.test.ts",
-    "test:synthetic": "tsx --test --test-concurrency=2 scripts/synthetic-activity/smoke.test.ts"
+    "test:morphology": "node scripts/build-morphology.mjs --check && tsx --test --test-timeout=180000 packages/morphology/test/*.test.ts",
+    "test:search": "tsx --test --test-timeout=180000 packages/search/test/*.test.ts",
+    "test:synthetic": "tsx --test --test-concurrency=2 --test-timeout=180000 scripts/synthetic-activity/smoke.test.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.58.2",

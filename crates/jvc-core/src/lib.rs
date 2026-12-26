@@ -8,8 +8,9 @@ mod signature;
 mod wasm;
 
 pub use conversion::{
-    PLACE_CONVERSION_RULE, applicable_conversions, conversion_place, convert_definition,
-    virtual_definition_id,
+    PLACE_CONVERSION_RULE, applicable_conversion_bits, applicable_conversions, conversion_bit,
+    conversion_names, conversion_names_slice, conversion_place, convert_definition, frame_reviewed,
+    virtual_definition_id, virtual_definition_id_parts,
 };
 pub use definition::{interpret_definition, omit_definition_defaults};
 pub use json::{

@@ -1184,7 +1184,7 @@ test("word status references the pinned account evidence once", async () => {
   );
   assert.equal(wordResponse.status, 200);
   const word = await read(wordResponse);
-  assert.equal(word.status_version, 2);
+  assert.equal(word.status_version, 3);
   assert.equal(word.account_controls, undefined);
   assert.equal(word.statuses.length, 1);
   const [status] = word.statuses;

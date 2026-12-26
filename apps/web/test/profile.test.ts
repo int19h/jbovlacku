@@ -696,17 +696,42 @@ for (const outcome of ["leave", "deadline"] as const) {
       return { identity: records[0].envelope.header.issuer, records };
     }, corePath);
     await page.addInitScript(() => {
-      (window as unknown as { variantAborts: number }).variantAborts = 0;
+      type DeadlineWindow = {
+        variantAborts: number;
+        profileDeadlines: number;
+        expireFirstProfileDeadline: () => void;
+      };
+      const win = window as unknown as DeadlineWindow;
+      win.variantAborts = 0;
+      win.profileDeadlines = 0;
+      const controllers: AbortController[] = [];
+      win.expireFirstProfileDeadline = () => {
+        controllers[0]?.abort(
+          new DOMException("The deadline expired.", "TimeoutError"),
+        );
+      };
+      const timeout = AbortSignal.timeout.bind(AbortSignal);
+      AbortSignal.timeout = (ms: number) => {
+        if (ms === 15000) {
+          const controller = new AbortController();
+          controllers.push(controller);
+          win.profileDeadlines++;
+          return controller.signal;
+        }
+        return timeout(ms);
+      };
       const fetch = window.fetch.bind(window);
       window.fetch = (input, options) => {
         if (String(input).includes("/api/v1/events/")) {
-          options?.signal?.addEventListener(
-            "abort",
-            () => {
-              (window as unknown as { variantAborts: number }).variantAborts++;
-            },
-            { once: true },
-          );
+          if (options?.signal?.aborted) win.variantAborts++;
+          else
+            options?.signal?.addEventListener(
+              "abort",
+              () => {
+                win.variantAborts++;
+              },
+              { once: true },
+            );
         }
         return fetch(input, options);
       };
@@ -720,12 +745,10 @@ for (const outcome of ["leave", "deadline"] as const) {
       (resolve) => (releaseReceipts = resolve),
     );
     let variantReads = 0;
-    let firstVariantAt = 0;
     let profileReads = 0;
     let receiptReads = 0;
     await page.route("**/api/v1/events/*", async (route) => {
       variantReads++;
-      if (!firstVariantAt) firstVariantAt = Date.now();
       const id = decodeURIComponent(
         new URL(route.request().url()).pathname.split("/").pop()!,
       );
@@ -791,18 +814,37 @@ for (const outcome of ["leave", "deadline"] as const) {
           "Its view is still updating.",
         );
       } else {
-        // Spend part of the real deadline on variant authentication.
-        await new Promise((resolve) => setTimeout(resolve, 8000));
+        expect(
+          await page.evaluate(
+            () =>
+              (window as unknown as { profileDeadlines: number })
+                .profileDeadlines,
+          ),
+        ).toBe(1);
         releaseVariants();
         await expect(
           page.getByRole("status").filter({ hasText: "Its view is updating." }),
         ).toBeVisible();
+        await expect
+          .poll(() => receiptReads)
+          .toBeGreaterThan(saved.records.length);
+        expect(
+          await page.evaluate(
+            () =>
+              (window as unknown as { profileDeadlines: number })
+                .profileDeadlines,
+          ),
+        ).toBe(1);
+        await page.evaluate(() =>
+          (
+            window as unknown as { expireFirstProfileDeadline: () => void }
+          ).expireFirstProfileDeadline(),
+        );
         await expect(
           page
             .getByRole("status")
             .filter({ hasText: "Its view is still updating." }),
-        ).toBeVisible({ timeout: 12000 });
-        expect(Date.now() - firstVariantAt).toBeLessThan(18000);
+        ).toBeVisible();
         expect(profileReads).toBe(0);
         await expect(
           page.getByRole("button", { name: "Refresh the profile" }),

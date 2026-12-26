@@ -154,7 +154,9 @@ Browser assets allow local scripts and WebAssembly. They block inline scripts, J
 The coordinator keeps the most recent 16 distinct snapshot wrappers by default.
 Use `JVC_SNAPSHOT_LIMIT` to change this count.
 Expired or unpublished snapshot reads return HTTP 410 with `snapshot_expired`.
-Signed envelopes, bodies, selections, and accepted event cursors remain durable after wrapper expiry.
+Signed envelopes, bodies, selections, and accepted event cursors remain durable in `objects/` and `coordinator.sqlite` after wrapper expiry.
+Derived search package parts live separately in `package-parts/`, and package manifests are served from memory.
+The service deletes unreferenced part files that no cached package set names once their last write or manifest read is more than 60 minutes old.
 Reusing an identical retained snapshot ID refreshes its retention position.
 A wrapper becomes visible only in the transaction that publishes its current pointer.
 
@@ -163,12 +165,6 @@ Migration from the first prototype retains its current snapshot only. Other old 
 A rebuilt inventory must match the stored current pointer. A mismatch reports storage unavailable.
 Legacy object-store wrappers and the old snapshot-ID table remain as one-time cleanup debt.
 Anonymous event and selection admission has no contributor quota. Signed object retention remains unbounded.
-
-A generation is an index copy for one snapshot. An alias points to a generation with the same entries.
-The search index retains its current generation, one rollback generation, active staged generations, and the source generations that aliases use.
-Index publication removes obsolete rows, aliases, and markers in the same transaction as the current pointer.
-Unchanged entries use aliases. Failed writes leave the preceding complete generation available.
-Historical API reads use immutable packages. If an index base is absent, the service rebuilds it from the completed package entries.
 
 This prototype needs an admission policy and resource limits before public use.
 New admissions store wrappers in bounded coordinator rows and create no more legacy wrapper objects.
@@ -233,7 +229,7 @@ A failed wait keeps delivery accepted and offers a refresh. Ordinary reads and e
 After a profile publication, the profile page uses the same wait before it requests the current claim.
 The page bypasses its cached profile and shows a pending notice during the wait.
 If the wait fails, the page offers a profile refresh without another signature.
-Personal recomputation waits before it requests the manifest for the next snapshot.
+Site-view record recomputation waits before it requests the manifest for the next snapshot.
 The manifest lists that snapshot's inventory and packages.
 Cancellation stops these waits without removing accepted delivery evidence.
 
@@ -466,7 +462,7 @@ JVC_LENSISKU_CARRIERS=/absolute/path/to/carriers.jsonl \
 
 Search packages reuse authenticated text and attribution fields from unchanged records.
 New admissions pass the original validators. Server package builds reuse stored compact projections. Stored objects remain immutable.
-Judgments reuse package parts and search entries. Changed publications rebuild the affected language packages.
+Judgments reuse package parts and search entries. A changed publication writes only the parts that hold its rows.
 
 Missing and late body mappings retain their separate handling. Browser builders cache at most 1,024 validated public keys.
 Every newly admitted signature and every browser signature check passes the point, scalar, embedded-key, and equation rules.
@@ -1160,27 +1156,40 @@ Use `npm run test:web -- --project firefox-editor --project firefox-authoring --
 The native composition case uses Chromium's debugging protocol. Firefox keeps the portable composition cases.
 
 GitHub Actions runs native validation, Chromium, Firefox, and the container tests in independent jobs in [the test workflow](../.github/workflows/test.yml).
+A push to `main` starts one workflow run on `push` and tests the combined result after a merge.
+Opening, reopening, or pushing to a mergeable pull request starts one workflow run on `pull_request`.
+A branch without an open pull request and a pull request with a merge conflict get no automatic run.
+Resolve the merge conflict to start `pull_request` checks, or start a manual run with `workflow_dispatch`.
+
 The `rust-native` job runs the Rust format check, the Rust lint, and the full Rust test suite.
+Cargo builds the test binaries with `opt-level = 2` and keeps `debug-assertions` and `overflow-checks` enabled.
 The Rust tests write the native parity corpora, and the job uploads them as a build artifact.
-The `wasm-and-browser-parity` job runs only after the Rust job passes. It downloads the corpora and runs all parity comparisons.
+The `wasm-and-browser-parity` job runs only after the Rust job passes, downloads the corpora, and runs all parity comparisons.
 The `typescript-and-applications` job runs the TypeScript check, the core, morphology, and search tests, the service and importer tests, the synthetic activity kit, the application builds, the adapter tests, and the browser model tests.
 The parity and TypeScript jobs each build the shared WebAssembly, and the parity job installs Chromium for the parity scripts.
-The `chromium-browser` job runs the unchanged `Test browser behavior` step with `--project chromium` and one worker.
-It follows the Firefox setup pattern, installs Chromium only, and builds the shared WebAssembly and browser assets.
-The `firefox-editing-and-authoring` job keeps the `firefox-editor`, `firefox-authoring`, `firefox-wizard`, `firefox-offline`, `firefox-ux`, `firefox-ux-word`, `firefox-ux-polish`, `firefox-ux-polish-settings`, `firefox-ux-trust`, `firefox-identity`, and `firefox-publish` projects with their existing test selection.
+
+The `chromium-browser` job runs `--project=chromium` across a four-shard matrix with `--shard=1/4` through `--shard=4/4` and one worker per shard.
+Each shard starts its own local server, installs Chromium only, and builds the shared WebAssembly and browser assets.
+The `firefox-editing-and-authoring` job runs the `firefox-editor`, `firefox-authoring`, `firefox-wizard`, `firefox-offline`, `firefox-ux`, `firefox-ux-word`, `firefox-ux-polish`, `firefox-ux-polish-settings`, `firefox-ux-trust`, `firefox-identity`, and `firefox-publish` projects across a two-shard matrix.
+When a browser shard fails, it uploads the traces and error context files of the failed tests for seven days.
 The `standalone-image` job continues to build and test the container separately.
+
 Put a new step in the job that matches its work. Rust-only checks go in `rust-native`.
 A step that reads the native corpora or compares native code with WebAssembly goes in `wasm-and-browser-parity`.
 TypeScript, service, and application steps that run without a browser go in `typescript-and-applications`.
 Any other step that starts a browser goes in the matching browser job, `chromium-browser` or `firefox-editing-and-authoring`.
 
-The Rust job allows 75 minutes. The parity job allows 30 minutes, and the TypeScript job allows 35 minutes.
-The Chromium job allows 75 minutes.
-Firefox keeps its 30-minute timeout, and the container job keeps its 60-minute timeout.
-Before the split, 21 measured attempts of the old combined job took about 28 to 65 minutes in total.
-The Rust part took about 16 to 53 minutes, and the parity part about 5 to 15 minutes.
-The TypeScript part took about 9 to 22 minutes in the 20 attempts that finished it.
-The timeouts leave further room over those worst cases for runner and download variation.
+The Rust job allows 30 minutes, the parity job allows 20 minutes, and the TypeScript job allows 40 minutes.
+Each Chromium shard and each Firefox shard allows 40 minutes, and the container job allows 15 minutes.
+The shard counts and timeouts keep every job under 30 minutes on a normal runner.
+Each timeout leaves about twice the normal time for runner speed variation.
+
+On 2026-12-25 and 2026-12-26, runs `51857393010` to `51870924865` measured the unsharded and unoptimized job times.
+Before test optimization, the Rust job took 37 to 64 minutes in completed runs.
+Run `51867986497` timed out at 75 minutes, while run `51867980883` on the same revision took 42 minutes.
+Unsharded Chromium took 55 to 74 minutes in 14 passed runs and timed out at 75 minutes in run `51866917840`.
+Unsharded Firefox took 28 to 42 minutes in 13 passed runs, and the parity job took 5 to 8 minutes.
+The TypeScript job took 14 to 20 minutes, and the container job took 3 to 4 minutes.
 
 The browser tests start their own API and Vite processes. Ports `8797` and `5177` must be free.
 `JVC_TEST_API_PORT` and `JVC_WEB_PORT` select other ports. `JVC_TEST_ROOT` selects the parent directory of the run data. Each run creates a separate `browser-run-*` directory. Workers reuse that directory through `JVC_PLAYWRIGHT_RUN_ROOT`. Runs retain their fixtures and results.
@@ -1248,6 +1257,14 @@ npx tsx scripts/personal-view-parity.ts DATA_DIR WORK_DIR --shards 4
 
 Run it after a change to the Rust ranking code or to the ranking inputs. It only reads `DATA_DIR`. `WORK_DIR` must be outside it.
 Each shard needs about 1 GiB of memory. With `--capture EVENTS.jsonl`, it uses the trust rules and judgments of a synthetic activity capture and adds more overlays.
+
+`scripts/personal-view-measure` measures the personal view on a disposable copy of a server data directory:
+
+```sh
+node --import tsx scripts/personal-view-measure --data COPY_DIR --out OUT_DIR
+```
+
+Do not point `--data` at a live server directory. The script starts a local server on the disposable copy and runs at least five trials under `cpu1` and `cpu6`. Under `cpu1`, it measures the browser worker path from word-response arrival to rendered personal scores. Under `cpu6`, the phone condition uses Chromium with a 390 by 844 viewport and `Emulation.setCPUThrottlingRate` set to 6. That DevTools setting does not slow a Web Worker, so `cpu6` runs WebAssembly startup, base loading, and `createPersonalRanker` on the page thread. The standing phone memory budget is 1 GiB of proportional set size (PSS) for the renderer process, including its workers.
 
 The [ranking guide](../crates/jvc-rank/README.md) describes its independent route oracle and eleven measurement scenarios.
 Its measurement script uses `CARGO_TARGET_DIR` or the repository's `target` directory.

@@ -121,7 +121,6 @@ export const stateTraversalLimit = () => undefined;
 export const shutdownHost = async () => {};
 export const sendResponseBody = async () => {};
 class Resource { close() {} }
-export class SqliteIndexStore extends Resource {}
 export class SqliteCoordinator extends Resource {
   async discardAbandonedVerifiedRecordStages() {}
 }
@@ -130,6 +129,7 @@ export class NodeEvaluationRuntime extends Resource {}
 export class NodePatternScanner extends Resource {}
 export class NodeVectorScanner extends Resource {}
 export class FileObjectStore extends Resource {}
+export class FilePartStore extends Resource {}
 export class FileCheckpointStore extends Resource {}
 export const semanticVectorLimits = () => ({
   associations: Number(state.env.JVC_SEMANTIC_STORE_ASSOCIATIONS ?? 300000),

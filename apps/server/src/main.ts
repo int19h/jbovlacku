@@ -52,8 +52,8 @@ import { qwenRequestRoute } from "../../../packages/service/src/semantic/profile
 import {
   durableDirectory,
   FileObjectStore,
+  FilePartStore,
   SqliteCoordinator,
-  SqliteIndexStore,
 } from "./storage.ts";
 const directory = resolve(process.env.JVC_DATA_DIR ?? "data/node");
 const publicOrigin = parseOptionalConfiguredOrigin(
@@ -84,7 +84,6 @@ const identityAvailable = nodeAssistanceIdentityAvailable(
 async function initializeService() {
   await durableDirectory(directory);
   const release = await lockDataDirectory(directory, "node-server");
-  let index: SqliteIndexStore | undefined;
   let coordinator: SqliteCoordinator | undefined;
   let assistanceBudget: SqliteAssistanceBudgetStore | undefined;
   let evaluationRuntime: NodeEvaluationRuntime | undefined;
@@ -102,13 +101,13 @@ async function initializeService() {
     evaluationRuntime = new NodeEvaluationRuntime(coreBytes);
     patternScanner = new NodePatternScanner(coreBytes);
     const coreVersion = `${createHash("sha256").update(coreBytes).digest("hex")}:${coreCheckpointVersion()}:service-checkpoint-v1`;
-    index = new SqliteIndexStore(join(directory, "indexes.sqlite"), true);
     coordinator = new SqliteCoordinator(
       join(directory, "coordinator.sqlite"),
       Number(process.env.JVC_SNAPSHOT_LIMIT ?? 16),
     );
     await coordinator.discardAbandonedVerifiedRecordStages();
     const objects = new FileObjectStore(join(directory, "objects"));
+    const parts = new FilePartStore(join(directory, "package-parts"));
     const loadedView = await readLoadedView(directory);
     if (loadedView) await checkLoadedView(loadedView, coordinator, objects);
     const traversal = stateTraversalLimit(
@@ -153,6 +152,7 @@ async function initializeService() {
     }
     const service = new DictionaryService(objects, coordinator, {
       assistance,
+      parts,
       patternScanner: patternScanner.scan,
       semantic:
         vectors && scanner && semanticProfile
@@ -164,7 +164,6 @@ async function initializeService() {
               scanner,
             }
           : undefined,
-      index,
       checkpoints: new FileCheckpointStore(
         join(directory, "evaluation-cache"),
         coordinator,
@@ -207,7 +206,6 @@ async function initializeService() {
       service.startSemanticIndexing();
     return {
       service,
-      index,
       coordinator,
       assistanceBudget,
       evaluationRuntime,
@@ -222,7 +220,6 @@ async function initializeService() {
     vectors?.close();
     await evaluationRuntime?.close();
     coordinator?.close();
-    index?.close();
     assistanceBudget?.close();
     await release();
     throw error;
@@ -230,7 +227,6 @@ async function initializeService() {
 }
 const {
   service,
-  index,
   coordinator,
   assistanceBudget,
   evaluationRuntime,
@@ -537,13 +533,9 @@ function closeService(): Promise<void> {
         coordinator.close();
       } finally {
         try {
-          index.close();
+          assistanceBudget?.close();
         } finally {
-          try {
-            assistanceBudget?.close();
-          } finally {
-            await release();
-          }
+          await release();
         }
       }
     },

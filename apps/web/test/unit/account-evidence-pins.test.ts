@@ -50,7 +50,7 @@ const status = {
   account_authority_applied: true,
 };
 const wordResponse = (pin: { snapshot: string; view: string }) => ({
-  status_version: 2,
+  status_version: 3,
   ...pin,
   word: { language: "jbo", spelling: "cukta" },
   definitions: [event],
@@ -400,10 +400,12 @@ const freshPeer = () => ({
   },
 });
 
-test("account rows that the evaluator cannot write fail", () => {
+test("account rows that the evaluator cannot write fail", async (t) => {
   const base = controlledRow();
   const [first, second] = base.contributions;
-  const cases: [string, Record<string, unknown>][] = [
+  // One list breaks one rule each, and the other keeps the earlier rows,
+  // which can break two rules.
+  const singleRule: [string, Record<string, unknown>][] = [
     // Selected observations exist only for a controller.
     [
       "unclaimed selection",
@@ -432,8 +434,12 @@ test("account rows that the evaluator cannot write fail", () => {
     ],
     // Candidate counts for each state.
     [
-      "controlled without a candidate",
-      { ...base, controller_candidates: [], chain: [] },
+      "controlled with two candidates",
+      {
+        ...base,
+        controller_candidates: [claim, other],
+        contributions: [first, group(2, [other], [obs("c")])],
+      },
     ],
     [
       "disputed with one candidate",
@@ -461,15 +467,68 @@ test("account rows that the evaluator cannot write fail", () => {
     ],
     [
       "candidate that no group claims",
-      { ...base, controller_candidates: [claim, other] },
+      { ...base, controller_candidates: [other], chain: [other] },
+    ],
+    [
+      "disputed with a third witness that claims an unlisted candidate",
+      {
+        state: "disputed",
+        controller_candidates: [claim, other],
+        contributions: [
+          group(1, [claim], [obs("a")]),
+          group(2, [other], [obs("c")]),
+          group(3, [proof], [obs("e")]),
+        ],
+      },
+    ],
+    [
+      "disputed with an unclaimed second candidate",
+      {
+        state: "disputed",
+        controller_candidates: [claim, other],
+        contributions: [group(1, [claim], [obs("a")]), group(2, [], [])],
+      },
+    ],
+    [
+      "unclaimed without candidates when one witness claims a period",
+      {
+        state: "unclaimed",
+        contributions: [group(1, [claim], [obs("a")]), group(2, [], [])],
+      },
+    ],
+    [
+      "unclaimed with one candidate when a witness also claims a second period",
+      {
+        state: "unclaimed",
+        controller_candidates: [claim],
+        contributions: [
+          group(1, [claim], [obs("a")]),
+          group(2, [claim, other], [obs("c"), obs("e")]),
+        ],
+      },
+    ],
+    [
+      "unclaimed with a candidate that no witness claims",
+      {
+        state: "unclaimed",
+        controller_candidates: [claim],
+        contributions: [group(1, [], [])],
+      },
     ],
     // A group's claims come from its own observations.
     [
       "claim without observations",
       {
-        ...base,
-        contributions: [group(1, [claim], []), second],
-        current_observations: [obs("c")],
+        state: "unclaimed",
+        controller_candidates: [claim],
+        contributions: [group(1, [claim], []), group(2, [], [])],
+      },
+    ],
+    [
+      "observation without a claim",
+      {
+        state: "unclaimed",
+        contributions: [group(1, [], [obs("a")])],
       },
     ],
     // Each observation belongs to one witness.
@@ -488,20 +547,12 @@ test("account rows that the evaluator cannot write fail", () => {
     ],
     // A controller needs every group to claim it alone.
     [
-      "controlled with an empty group",
+      "controlled with two claims in one group",
       {
         ...base,
-        contributions: [first, group(2, [], [])],
-        current_observations: [obs("a")],
+        controller_candidates: [claim, other],
+        contributions: [first, group(2, [claim, other], [obs("c"), obs("e")])],
       },
-    ],
-    [
-      "controlled with another period",
-      { ...base, contributions: [first, group(2, [other], [obs("c")])] },
-    ],
-    [
-      "controlled without groups",
-      { ...base, contributions: [], current_observations: [] },
     ],
     // The controller belongs to the chain.
     ["controller outside the chain", { ...base, chain: [] }],
@@ -522,8 +573,52 @@ test("account rows that the evaluator cannot write fail", () => {
       { ...base, current_observations: [obs("a"), obs("e")] },
     ],
   ];
-  for (const [name, row] of cases)
-    assert.throws(() => checkRow(row), /invalid account evidence/, name);
+  const earlierRows: [string, Record<string, unknown>][] = [
+    [
+      "controlled without a candidate",
+      { ...base, controller_candidates: [], chain: [] },
+    ],
+    [
+      "controlled with an unclaimed second candidate",
+      { ...base, controller_candidates: [claim, other] },
+    ],
+    [
+      "controlled with a first witness that claims the controller without observations",
+      {
+        ...base,
+        contributions: [group(1, [claim], []), second],
+        current_observations: [obs("c")],
+      },
+    ],
+    [
+      "controlled with a second witness that claims the controller without observations",
+      {
+        ...base,
+        contributions: [first, group(2, [claim], [])],
+        current_observations: [obs("a")],
+      },
+    ],
+    [
+      "controlled with an empty second witness",
+      {
+        ...base,
+        contributions: [first, group(2, [], [])],
+        current_observations: [obs("a")],
+      },
+    ],
+    [
+      "controlled with a second witness that claims an unlisted candidate",
+      { ...base, contributions: [first, group(2, [other], [obs("c")])] },
+    ],
+    [
+      "controlled without witnesses",
+      { ...base, contributions: [], current_observations: [] },
+    ],
+  ];
+  for (const [name, row] of [...singleRule, ...earlierRows])
+    await t.test(name, () =>
+      assert.throws(() => checkRow(row), /invalid account evidence/, name),
+    );
 });
 
 test("account and word reads keep the pin that they sent", async () => {

@@ -40,7 +40,7 @@ export default defineConfig({
     {
       name: "firefox-wizard",
       testMatch:
-        /(?:wizard-explanations|place-numbering|wizard-polish|saved-package-language|saved-package-guard)\.test\.ts/,
+        /(?:wizard-explanations|place-numbering|wizard-polish|wizard-remote-search|wizard-parts-packages|saved-package-language|saved-package-guard)\.test\.ts/,
       // Chromium covers all saved package guards. Firefox also runs the shape cases.
       grepInvert: /saved-package-guard\.test\.ts (?!saved shapes )/,
       use: { browserName: "firefox" },
@@ -91,7 +91,8 @@ export default defineConfig({
     },
     {
       name: "firefox-ux-trust",
-      testMatch: /(?:ux-polish-trust|private-names)\.test\.ts/,
+      testMatch:
+        /(?:ux-polish-trust|private-names|personal-ranker(?:-states)?)\.test\.ts/,
       use: { browserName: "firefox" },
     },
   ],
