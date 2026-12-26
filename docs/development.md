@@ -535,6 +535,19 @@ Overlapping evaluation runtimes still require several GiB, and individual reques
 The measurements do not establish performance on another host.
 An explicit traversal limit or a larger Node heap does not remove the WebAssembly memory limit.
 
+WebAssembly memory grows in steps of 64 KiB, and each step can make V8 collect the whole JavaScript heap.
+So each evaluation thread of the Node server reserves 1,152 MiB once, before its first request.
+`RESERVED_BYTES` in `apps/server/src/evaluation-worker.ts` holds this number.
+The reservation is address space. The operating system supplies real memory only for pages that the core uses.
+If the host refuses the reservation, or if a dictionary needs more, the memory grows on demand as before. Results do not change.
+The browser makes no reservation.
+
+To see whether the number became too small, start a server under `node --trace-gc` with a checkpoint that the same build saved.
+Each line names its isolate, which is one JavaScript heap. The evaluation thread has its own isolate.
+Frequent `Mark-Compact` lines from that isolate during the restore are a reason to look, not a proof. A refused reservation shows the same picture.
+Confirm that `reserve_memory` returned true. Then compare `memory.buffer.byteLength` before and after the restore in that thread.
+If it grew, the number is too small.
+
 ## Browser development
 
 The browser development server proxies `/api` to `http://127.0.0.1:8789` by default.

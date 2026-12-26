@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { before, test } from "node:test";
 import { Worker } from "node:worker_threads";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { NodeEvaluationRuntime } from "../../../apps/server/src/evaluation.ts";
+import { RESERVED_BYTES } from "../../../apps/server/src/evaluation-worker.ts";
 import {
   initializeCore,
   createEvent,
@@ -427,3 +432,67 @@ test(
     }
   },
 );
+
+test("each evaluation worker reserves memory once, and a refused reservation changes no result", async () => {
+  const run = async (...flags: string[]) => {
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      ...flags,
+      "--import",
+      "tsx",
+      fileURLToPath(
+        new URL("./fixtures/evaluation-memory.ts", import.meta.url),
+      ),
+    ]);
+    return JSON.parse(stdout) as {
+      limited: boolean;
+      workers: { initial: number; ready: number; last: number }[];
+      results: Record<string, string>;
+    };
+  };
+  // 1,024 pages are 64 MiB, so the limited process refuses the reservation.
+  const [ordinary, limited] = await Promise.all([
+    run(),
+    run("--wasm-max-mem-pages=1024"),
+  ]);
+  assert.equal(ordinary.limited, false);
+  assert.equal(ordinary.workers.length, 4);
+  for (const { initial, ready, last } of ordinary.workers) {
+    const reserved = ready - initial;
+    const wanted = RESERVED_BYTES / 65536;
+    assert.ok(reserved >= wanted && reserved < wanted + 16, String(reserved));
+    assert.equal(last, ready, "The memory grew after the reservation.");
+  }
+  assert.equal(limited.limited, true);
+  assert.equal(limited.workers.length, 4);
+  for (const { initial, ready, last } of limited.workers) {
+    assert.equal(ready, initial);
+    assert.ok(last > ready && last <= 1024, String(last));
+  }
+  assert.deepEqual(limited.results, ordinary.results);
+});
+
+test("memory grows past a small reservation and after a refused one", async () => {
+  const fresh = async (instance: string) => {
+    const path = "../../core/generated/jvc_runtime.js?" + instance;
+    const core = (await import(
+      path
+    )) as typeof import("../../core/generated/jvc_runtime.js");
+    const { memory } = await core.default({ module_or_path: wasm });
+    return { core, pages: () => memory.buffer.byteLength / 65536 };
+  };
+  const large = new Uint8Array(8 * 1024 * 1024).fill(7);
+  const expected = "sha256:" + createHash("sha256").update(large).digest("hex");
+  for (const [bytes, accepted] of [
+    [2 * 1024 * 1024, true],
+    [0xffffffff, false],
+  ] as const) {
+    const { core, pages } = await fresh("reserve-" + bytes);
+    const initial = pages();
+    assert.equal(core.reserve_memory(bytes), accepted);
+    const reserved = pages();
+    if (accepted) assert.ok(reserved - initial >= 32);
+    else assert.equal(reserved, initial);
+    assert.equal(core.content_hash(large), expected);
+    assert.ok(pages() > reserved);
+  }
+});

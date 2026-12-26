@@ -1499,6 +1499,11 @@ test("U12: the worker keeps two base rankers and frees the third, and a core err
     assert.deepEqual(rankedWithExplicitDefaults.layers, ranked.layers);
     assert.equal(realWorkerStarts, 1);
     assert.equal(realWorkerTerminates, 0);
+    // Only the evaluation workers of the server reserve 18,432 pages.
+    const { memory } = (await core.initializeCore()) as {
+      memory: WebAssembly.Memory;
+    };
+    assert.ok(memory.buffer.byteLength / 65536 < 2048);
 
     const expectedOverlay = effectiveOverlay(
       savedOverlay,
