@@ -3,6 +3,8 @@
  * delivery groups, and own-history caches, and migrates version 1 outbox rows.
  * Version 5 adds authenticated projection rows and their metadata.
  * Version 6 discards records from before body tracking for a fresh sync.
+ * Version 7 removes the record, inventory, projection, and selection stores
+ * and the projection keys in meta.
  */
 import {
   createProjectionDigest,
@@ -302,11 +304,7 @@ const stores = [
   "packageRevisions",
   "prefs",
   "ownhistory",
-  "inventory",
-  "records",
-  "projections",
   "meta",
-  "selections",
 ];
 export interface SavedDraftIndex {
   kind: "saved-drafts";
@@ -424,14 +422,28 @@ export class LocalStore {
   }
   constructor(readonly name = "jbovlacku-browser-v1") {
     this.database = new Promise((resolve, reject) => {
-      const request = indexedDB.open(name, 6);
+      const request = indexedDB.open(name, 7);
       request.onupgradeneeded = (event) => {
         const db = request.result;
         for (const store of stores)
           if (!db.objectStoreNames.contains(store)) db.createObjectStore(store);
-        if (event.oldVersion > 0 && event.oldVersion < 6)
-          for (const store of ["records", "projections", "inventory", "meta"])
-            request.transaction!.objectStore(store).clear();
+        if (event.oldVersion > 0 && event.oldVersion < 7) {
+          for (const store of [
+            "inventory",
+            "records",
+            "projections",
+            "selections",
+          ])
+            if (db.objectStoreNames.contains(store))
+              db.deleteObjectStore(store);
+          const meta = request.transaction!.objectStore("meta");
+          const metaKeys = meta.getAllKeys();
+          metaKeys.onsuccess = () => {
+            for (const key of metaKeys.result)
+              if (typeof key === "string" && key.startsWith("projection:"))
+                meta.delete(key);
+          };
+        }
         if (event.oldVersion < 2 && event.oldVersion > 0) {
           const outbox = request.transaction!.objectStore("outbox");
           const cursor = outbox.openCursor();

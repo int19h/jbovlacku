@@ -1927,21 +1927,28 @@ test("B14: visiting word, search, rafsi, rafsi-pair, definition, and Trust pages
     .filter((p) => /^\/api\/v1\/(records|inventory)\b/.test(p));
   expect(legacyDownloads).toEqual([]);
 
-  const counts = await page.evaluate(async () => {
+  const storageState = await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const store = new LocalStore();
+    const db = await store.database;
     return {
-      inventory: (await store.keys("inventory")).length,
-      records: (await store.keys("records")).length,
-      projections: (await store.keys("projections")).length,
-      selections: (await store.keys("selections")).length,
+      version: db.version,
+      inventory: db.objectStoreNames.contains("inventory"),
+      records: db.objectStoreNames.contains("records"),
+      projections: db.objectStoreNames.contains("projections"),
+      selections: db.objectStoreNames.contains("selections"),
+      projectionMeta: (await store.keys("meta")).filter((k: string) =>
+        k.startsWith("projection:"),
+      ),
     };
   });
-  expect(counts).toEqual({
-    inventory: 0,
-    records: 0,
-    projections: 0,
-    selections: 0,
+  expect(storageState).toEqual({
+    version: 7,
+    inventory: false,
+    records: false,
+    projections: false,
+    selections: false,
+    projectionMeta: [],
   });
 });
 
