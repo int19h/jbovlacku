@@ -1484,8 +1484,8 @@ test("view import sets use UTF-8 byte order for mixed-case sources", async () =>
 });
 
 test("view import sets use UTF-8 byte order for non-ASCII sources", async () => {
-  const accented = "https://example.test/\u00e4";
-  const plain = "https://example.test/b";
+  const accented = "Archive \u00e4";
+  const plain = "Archive b";
   const sets = await publishedImportSets(9634, [accented, plain]);
   assert.deepEqual(sets.map((set) => set.source), [plain, accented]);
 });

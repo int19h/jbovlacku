@@ -1191,12 +1191,3 @@ fn non_nfc_word_without_acute_reports_spelling_error() {
 fn non_nfc_rafsi_without_acute_reports_spelling_error() {
     assert_non_nfc_rafsi_claim_error("djan", "e\u{308}");
 }
-
-#[test]
-fn specification_states_the_prelaunch_accent_break() {
-    let spec = include_str!("../../../docs/format.md");
-    assert!(spec.contains(
-        "Former accented word IDs and the signed records that use them are not preserved."
-    ));
-    assert!(spec.contains("No migration is required."));
-}

@@ -11,9 +11,12 @@ import {
 import { randomBytes } from "node:crypto";
 import {
   canonicalize,
+  composeSpelling,
   contentHash,
   createEvent,
   identityFromSeed,
+  isHttpsAddress,
+  isHttpsOrigin,
   prepareAdmission,
   prepareSelection,
   utf8,
@@ -395,7 +398,7 @@ function definition(
       dates.time = time.$source_number;
   }
   return {
-    word: { language: "jbo", spelling: spelling.normalize("NFC") },
+    word: { language: "jbo", spelling: composeSpelling(spelling) },
     language: "en",
     text: converted.text,
     frame: converted.frame,
@@ -451,7 +454,7 @@ function definition(
           account === null
             ? null
             : {
-                origin: new URL(manifest.source).origin,
+                origin: manifest.source,
                 account,
                 username,
                 evidence: {
@@ -475,8 +478,8 @@ export function importCapture(options: ImportOptions): ImportResult {
   )
     throw new Error("The capture extraction recipe is unsupported.");
   if (
-    new URL(manifest.source).protocol !== "https:" ||
-    new URL(manifest.source).origin !== manifest.source ||
+    !isHttpsOrigin(manifest.source) ||
+    !isHttpsAddress(manifest.url) ||
     new URL(manifest.url).origin !== manifest.source
   )
     throw new Error(
@@ -908,7 +911,7 @@ export function importCapture(options: ImportOptions): ImportResult {
     ids: prepared.ids,
   };
   const roots = [...options.roots].sort((a, b) =>
-    a.identity.localeCompare(b.identity),
+    a.identity < b.identity ? -1 : 1,
   );
   const viewBody = {
     name: "Pinned Lensisku import",
@@ -949,6 +952,6 @@ export function importCapture(options: ImportOptions): ImportResult {
   const carriers = Object.values(journal.entries)
     .flatMap((entry) => entry.versions.map((version) => version.carrier))
     .concat(journal.views, journal.rafsi_claims ?? [])
-    .sort((a, b) => a.envelope.id.localeCompare(b.envelope.id));
+    .sort((a, b) => (a.envelope.id < b.envelope.id ? -1 : 1));
   return { journal, carriers, selection, view, report };
 }

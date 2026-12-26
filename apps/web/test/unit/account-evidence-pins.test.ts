@@ -17,6 +17,17 @@ const {
   getAccountControl,
 } = await import("../../src/data/api.ts");
 import { readFileSync } from "node:fs";
+const { initializeCore } =
+  await import("../../../../packages/core/src/index.ts");
+// The core decides whether an account origin is canonical.
+await initializeCore(
+  readFileSync(
+    new URL(
+      "../../../../packages/core/generated/jvc_runtime_bg.wasm",
+      import.meta.url,
+    ),
+  ),
+);
 
 /** Rows and statuses copied from real evaluator output (state export version 2). */
 const evaluated = JSON.parse(

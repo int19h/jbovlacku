@@ -32,6 +32,7 @@ A normal clone provides readable JSONL. A dictionary merger supplies set-union s
 ## 3. Bytes, identifiers, and signatures
 
 All JSON uses UTF-8 and RFC 8785 canonicalization. Reject duplicate object keys, invalid Unicode scalar values, and noncanonical stored bytes.
+Strings can contain noncharacters unless a field excludes them, although RFC 8785 builds on I-JSON, which forbids them.
 HTTP transport can use ordinary JSON whitespace and key order. Receivers reject duplicate keys and canonicalize enclosed objects before computing signed inputs.
 Stored objects must already use canonical bytes. Canonicalization cannot repair a wrong signature, forbidden field, or invalid value.
 
@@ -39,9 +40,24 @@ Numbers are integers within the JavaScript safe integer range. Exact decimal qua
 Transport accepts mathematically integral decimal and exponent forms, such as `1.0` and `1e0`. Canonicalization writes these values as integer tokens.
 Receivers must reject genuine fractions before binary64 rounding can turn them into integers. Stored JSON remains strictly canonical.
 
-Unknown fields are errors for version 1, except explicitly open legacy source objects and derived-profile parameters.
-Missing required fields and additional union variants are errors. Each optional field has the absence rule stated for its object.
-Section 7 defines omitted fields within definition bodies. It does not change the required fields of headers, actions, or other body types.
+Reject an unknown envelope or header field, record version, key type or signature algorithm. An invalid envelope cannot be a predecessor. Each object requires all fields except those it declares optional.
+A valid header with an unknown action, extra action field or unknown action variant keeps its causal position. Its action is inert.
+An unknown body field or variant invalidates that body. A valid register header keeps its effect under section 4.
+An unknown view calculation is an unknown body variant. It also leaves scores unavailable. Never fall back to a parent. An unknown conversion rule gives no judgment target.
+
+A record has three levels of validity:
+
+| Level | Faults at this level | Result |
+| --- | --- | --- |
+| Envelope | The JSON, fields, values, and size of the envelope and of its header, except the fields and values of the action. The signature. | Reject the complete record. |
+| Action | The fields, values, and array limits of the action. Content that is absent or present against the table in section 5. | The action is inert. No body is valid for it. |
+| Body | The JSON, fields, values, and limits of the body, and each disagreement with its action. The shared limits for event references and rich text nodes. | The body is invalid. |
+
+These levels depend only on the record itself. A rule about other records, such as the ancestors of a compromise or the target of a judgment, decides the effect of a valid action.
+
+Only declared open maps accept arbitrary keys. These include source originals, attribution date labels and derived-profile parameters. Their value and size rules still apply. A rule for a named field never applies to a key of an open map that has the same name. A reader never discards a field to make a record valid.
+Every new optional field must define absence. A new reader must preserve the meaning of every earlier omission.
+Invalid v1 bytes stay invalid in v1. Giving them effect, rejecting valid bytes or changing their meaning requires a new format version. Missing evidence, local refusal and unfinished work do not make bytes invalid.
 
 Identifiers have these forms:
 
@@ -56,19 +72,57 @@ Identifiers have these forms:
 | View | The event ID of a `view.publish` event. |
 
 The `\n` notation above means one LF byte. Hash inputs contain no trailing LF unless specified.
+
+Version 1 uses Unicode 16.0.0 for normalization, combining classes, unassigned scalars (Cn), controls (Cc) and white space (White_Space). Noncharacters are in Cn.
+Before normalization, reject any unassigned scalar in a Lojban word object’s `spelling` or in a rafsi assignment’s `rafsi`.
+Private-use scalars keep their Unicode 16 properties. An unassigned scalar in other text has combining class 0 and no decomposition. Preserve other text as supplied unless a field requires normalization.
+Use the same tables for the plain spelling, references, conversions, accent placement and word boundaries in the `zei` rule.
+
+A writer prepares typed or imported text once, before it signs the text or derives an ID from it:
+
+| Text | Preparation |
+| --- | --- |
+| Typed spelling of a word or rafsi | Refuse the text if it contains an unassigned scalar. Remove White_Space at both ends, then compose to NFC. |
+| Typed profile name | Remove White_Space at both ends, then compose to NFC. A name permits unassigned scalars. |
+| Imported word spelling | Refuse the text if it contains an unassigned scalar. Compose to NFC and do not trim. |
+
+Preparation makes no other change. For example, trimming removes U+0085 but keeps U+001C, U+180E and U+FEFF, which are not White_Space.
+A successful preparation does not make a spelling valid. The result can be empty, for example. Apply the field rules to it afterward.
+Never prepare a signed value again. A reader checks it without changing it, and a reference to it copies it exactly. Text that a person submits in an edit form is typed text.
+
+Where an array requires sorted strings, compare their unsigned UTF-8 bytes in lexicographic order. Compare sort tuples field by field. Preserve numeric ordering, prescribed canonical-byte ordering and the order of all other arrays. RFC 8785 governs object keys.
+
+Signed HTTPS addresses use this ASCII subset of [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986#appendix-A). The subset applies to non-null `url` fields in rich text links, source references, and licenses, to profile links, and to custom type tags. It also applies to the `id` of an algorithm, morphology, or scoring object. Match the whole string. Quoted literals are case sensitive. `*` means zero or more, `?` means optional and `|` separates choices.
+
+```text
+address = "https://" host (":" port)? ("/" unit*)* ("?" tail)? ("#" tail)?
+tail    = (unit | "/" | "?")*
+unit    = letter | digit | one of "-._~!$&'()*+,;=:@" | "%" hex hex
+host    = label ("." label)* | IPv4 | "[" IPv6 "]"
+```
+
+Letters are A–Z and a–z, digits are 0–9, and hex adds A–F and a–f to digits. A label is nonempty and starts and ends with a letter or digit. Only letters, digits and hyphens may occur within it.
+An all-digit final label requires IPv4. Reject a final label consisting of `0x` or `0X` followed by zero or more hex digits.
+IPv4 has four decimal octets (0–255) separated by dots. A port is decimal 1–65535. Neither permits leading zeros on a multi-digit number.
+IPv6 has eight groups of one to four hex digits separated by colons. A single `::` may replace one or more consecutive zero groups, including at either end.
+A canonical origin ends after the host or port. It is lowercase and omits port 443. For an IPv6 host, first write all eight groups, each with the fewest digits. Then replace the longest run of two or more zero groups with `::`. Break ties to the left.
+Never rewrite a signed string. No credentials are allowed. Apply the same rule to a legacy or import-set source beginning with `https:` in any ASCII case.
+
 A word object contains exactly `language: "jbo"` and `spelling`.
-A rafsi pair object contains exactly `word`, as its word ID, and `rafsi`, as its NFC spelling.
-Stored spellings use NFC. Preserve case, apostrophes, periods, and internal spaces.
+A rafsi pair object contains exactly `word`, as its word ID, and `rafsi`, as its spelling.
+
+A strict spelling is nonempty NFC text without unassigned scalars, without controls, and without White_Space at either end. White_Space inside it is permitted, unless it is a control.
+A word spelling must be strict and contain at most 256 UTF-8 bytes, including its acute marks. The rafsi spelling in a pair object must be strict and contain at most 64 UTF-8 bytes.
+Preserve case, apostrophes, periods, and internal spaces.
 
 Acute accents mark display stress on cmevla vowels or consonants. They never change word identity or parsing.
-For a word ID, normalize the spelling to NFD, remove U+0301 COMBINING ACUTE ACCENT, then normalize the remainder to NFC.
+For a word ID, normalize the spelling to NFD, remove U+0301 COMBINING ACUTE ACCENT, then normalize the remainder to NFC. The result is the plain form.
 Hash a canonical word-object copy with that plain spelling. This removes both precomposed acute forms and combining acute marks.
-Keep every other diacritic. An acute mark must directly follow a Lojban vowel or consonant, with no intervening punctuation or mark.
+Keep every other diacritic. A spelling is plain if it equals its plain form.
+
+Check the placement of acute marks in the NFD form of every word spelling. Each U+0301 must immediately follow one of `abcdefgijklmnoprstuvxyz` or its ASCII uppercase form.
+For example, `ý` is valid. U+0301 after `h`, a digit or a comma is invalid. U+1E17 (`ḗ`) is also invalid, because its NFD form is U+0065 U+0304 U+0301 and U+0301 follows U+0304.
 These rules keep earlier unaccented word IDs unchanged. Case and the other spelling distinctions above still affect identity.
-Former accented word IDs and the signed records that use them are not preserved.
-A signed action that names a former accented ID fails the current body and action match.
-Accented nonname headwords outside the `zei` exception and misplaced acute marks now fail validation, including in formerly admitted records.
-This is an accepted prelaunch break within format version 1. No live signed records require preservation. No migration is required.
 
 Each definition keeps its accented display spelling in its existing `word.spelling` field.
 Different definitions of one word can supply different display stress. A reader shows the spelling from the definition that it displays.
@@ -76,11 +130,11 @@ This field keeps the display claim with its definition and needs no second spell
 The body hash, signature, exports, and retained bytes use the exact accented body. Only the word-ID preimage uses the plain copy.
 Word references use the same word-ID normalization. They can copy display marks without asserting a lexical class.
 Admission checks their acute placement but does not classify referenced words.
-Rafsi claims require plain spellings without acute marks in both `body.word.spelling` and `body.rafsi`.
+The rafsi spelling of a pair object can contain acute marks. The pair object keeps them, and the placement check does not apply to them.
+Rafsi claims require plain spellings without acute marks in both `body.word.spelling` and `body.rafsi`, so no claim can assert such a pair.
 Clients remove display stress from a legitimate name source before they construct its rafsi claim.
 A rafsi spelling itself gains no accent alias.
 
-Reject empty spellings, control characters, and leading or trailing whitespace. Limit a spelling to 256 UTF-8 bytes.
 Search aliases do not change word identity. Morphology disagreement does not invalidate a word.
 
 The SSHSIG message M equals the event hash input, including its domain prefix and single LF separator.
@@ -133,7 +187,7 @@ Angle-bracket values in examples are placeholders, not valid production records.
 A header contains exactly the six fields shown. `previous` is a sorted, duplicate-free array of this key's preceding event IDs.
 `nonce` contains 16 random bytes as lowercase hexadecimal. It distinguishes intentional identical actions.
 
-`content` is null or `{"hash":"sha256:...","bytes":123}`. The byte count measures canonical body bytes.
+`content` is null or `{"hash":"sha256:...","bytes":123}`. The byte count measures canonical body bytes. A header is invalid if this count exceeds the body limit below.
 Bodies contain no authoritative timestamps. Optional author dates in provenance remain descriptive claims.
 
 Limits are part of this version:
@@ -149,6 +203,13 @@ Limits are part of this version:
 | Definition parents | 16 |
 | Rich text nodes | 8,192 per body |
 | Place declarations | 256 per definition |
+
+Count each occurrence in a field typed as an event ID in the action and its body, even repeated IDs.
+The limit of 256 includes a virtual base and an account claim’s prior period. Only header `previous` has a separate budget. Do not count opaque source values, date labels or arbitrary strings.
+Each paragraph list and each paragraph can contain at most 8,192 entries. All rich text in a body shares the limit of 8,192 inline nodes.
+Each gloss list, example list and list of place defaults permits at most 8,192 entries.
+A view permits 10,000 exclusions, 64 witness keys and 8,192 import entries.
+View parents, each exclusion’s evidence and observation markers each permit at most 256 IDs within the shared budget. The byte limits also apply.
 
 These limits protect parsers. A server can impose stricter admission limits, but it must identify them as local policy.
 Large legacy rows require retained source files and an explicit incomplete-import notice. An importer never truncates them silently.
@@ -192,7 +253,49 @@ Unavailable profile content never restores an older profile. An unavailable adop
 A publication with a missing or invalid body remains unavailable as content. Header validity and body availability remain separate.
 
 Server receipts separate admission, interpretation, and body availability, as specified in the frontend API contract.
-Interpretation is effective, pending, suspended, inert, or unavailable. Suspended means that incomplete group history or a pending compromise cutoff temporarily prevents authority.
+Interpretation is effective, pending, suspended, inert, or unavailable. The first line that applies to an action decides its interpretation:
+
+| Line | Action | Condition | Interpretation |
+| --- | --- | --- | --- |
+| 1 | Any action | The action is invalid. | inert |
+| 2 | Publication, view, profile, or observation | Its body is missing or invalid. | unavailable |
+| 3 | `judgment.set`, `status.set`, `import.status`, or `bridge.set` | Its target is unknown. | pending |
+| 4 | The same four actions | Its target is known but does not suit the action. | inert |
+| 5 | `bridge.set` with the value `managed` | No known imported definition has an account link that the selected view accepts and that establishes the bridge under section 11. | pending |
+| 6 | `import.status` | No valid body of the selected view is known. | unavailable |
+| 7 | `import.status` | The selected view has `account_authority` false, or the action has no permission as defined below. | inert |
+| 8 | Any action | Its own history is incomplete. | pending |
+| 9 | Publication or view | A transfer with a complete own history or a resolved compromise cutoff excludes it under section 6. | inert |
+| 10 | Publication | Its key has a pending compromise cutoff. | suspended |
+| 11 | View | Its key has a pending compromise cutoff. | inert |
+| 12 | Any action except a publication or view | A key in its continuity group has an incomplete history or a pending compromise cutoff. | suspended |
+| 13 | Any action except a publication, view, or `identity.*` action | A transfer with a complete own history or a resolved compromise cutoff excludes it under section 6. | inert |
+| 14 | Any action | No earlier line applies. | effective |
+
+A publication is a `definition.publish` or `rafsi.publish` action. Only the actions in line 2 use their own bodies to decide interpretation.
+An action's own history is incomplete if a predecessor at any depth is missing or belongs to another key.
+A key that takes part in no accepted transfer forms a continuity group of its own.
+
+Each compromise notice has its own cutoff, so one key can have a resolved cutoff and a pending one.
+If each known `safe` event is a known ancestor of the notice, any of these missing dependencies keeps the cutoff pending:
+
+- a predecessor of the notice at any depth
+- a `safe` event
+- a predecessor of a `safe` event at any depth
+
+A target event is known if its header is known. A pair is known if a known rafsi publication with a valid action names it, even without its body. A virtual target is known if its base event is known.
+Sections 5 and 11 say which targets suit each action. An event with an invalid action suits none. A virtual target whose base is a definition with a missing body suits the judgment.
+A `status.set` suits a native publication of its own key. It also suits one of another key that its history reaches through matching transfer and acceptance events, even if that continuity is contested.
+A `bridge.set` suits a native definition of its own continuity group. If the source has another word or definition language, the target still suits, but a `managed` value stays pending under line 5.
+
+An `import.status` has permission if both of these conditions hold:
+
+- The target has a valid body that names a numeric source account with source-id evidence.
+- In the action's strict causal past, the register of that account uniquely selects the claim that the action names, as section 11 specifies.
+
+So a missing claim or a missing target body gives no permission. Observation evidence is separate from this permission test. Section 11 determines the effect of carried decisions on imported status.
+
+A receipt can also name reasons from later lines. They do not change the interpretation. An incomplete history suspends the influence of its group even if an earlier line decides a receipt.
 Rejected encoding or signatures never become admitted events. Local withholding is an availability decision, not an editorial verdict.
 
 Local admission refusal is separate from an invalid signature. No peer's invalid event invalidates a complete repository.
@@ -243,7 +346,7 @@ Imported rafsi claims retain no author status control. Their word-level eligibil
 Definition parents must name definitions for the same word and language. A different-word derivation belongs in source references.
 Missing parents keep lineage unresolved. They do not block a complete publication body or its judgments.
 
-An identity profile contains `name`, `bio`, and `links`. The name is at most 80 Unicode scalar values.
+An identity profile contains `name`, `bio`, and `links`. The name is at most 80 Unicode scalar values. It has no other rule, so it can contain unassigned scalars.
 The biography uses rich text. Links are HTTPS strings, at most eight.
 A profile is a register with one key per issuer. Conflicting profiles show the fingerprint and both claims.
 
@@ -253,6 +356,9 @@ An explanation body contains exactly `text`, as rich text. It does not affect th
 The judgment register key is actor plus target ID. Values are `bless`, `curse`, and `clear`.
 A stored definition target is its exact publication ID. A virtual definition target is its exact `jvv1:` ID.
 A rafsi target is its immutable pair ID, shared by all publications asserting that pair.
+A judgment can also name the event ID of a rafsi publication. It then has its own register, but it does not assess the pair and gives no score.
+A judgment of any other known event is inert, also if that event is a publication with an invalid action.
+A target that is not an event ID, a pair ID, or a virtual ID makes the judgment action invalid.
 
 `target` remains a string. For a virtual target, the action requires `virtual`, the descriptor defined in section 7.
 For event and rafsi targets, the action omits `virtual`. Null is not an omission.
@@ -289,7 +395,7 @@ Its word is the same word-object shape as a definition. Its rationale uses rich 
 Sources use the source-reference array. Legacy is null or the import object in section 11.
 
 `word.spelling` and `rafsi` contain no acute marks.
-`rafsi` is one NFC string, at most 64 UTF-8 bytes. Syntax analysis is an attributed tool result, not admission authority.
+`rafsi` is one strict spelling of at most 64 UTF-8 bytes, as section 3 defines it. Syntax analysis is an attributed tool result, not admission authority.
 Different claims for the same rafsi can coexist. Withdrawal of one definition does not withdraw a separate rafsi claim.
 A view treats rafsi claims as inactive when every known eligible definition for that word is deprecated.
 
@@ -434,16 +540,15 @@ A selmaho is a Lojban grammatical class. Preserve its spelling, including experi
 
 An accented headword requires classification `cmevla`.
 A `lujvo` can also contain accented name components in a `zei` chain.
-For this exception, split the spelling at whitespace and `.`, `?`, or `!`. Ignore commas within tokens.
-A comma after a `zei` token also ends that token, so `zei,blanu` separates `zei` from `blanu`.
-At least one token must be `zei`, without case distinctions.
-Each accented token must end in a Lojban consonant after accent removal and removal of final commas.
+For this exception, scan the spelling from left to right. White_Space, `.`, `?`, and `!` end a token.
+At a comma, end the token if the token so far equals `zei`, ignoring ASCII case. Otherwise, skip that comma. No token contains a comma.
+For example, `dján zei,blanu` and `dján ze,i,blanu` both have the tokens `dján`, `zei`, and `blanu`.
+Ignore ASCII case in the rest of this rule too. At least one token must be `zei`, and `zéi` does not count.
+A token is accented if it differs from its plain form. The plain form of each accented token must end in one of the consonants `bcdfgjklmnprstvxz`.
 This bounded spelling rule does not establish a complete morphology parse. The client checks each marked component as a cmevla.
 Other lexical kinds reject accented headwords. Classification remains an author claim, and the server does not run a morphology parser.
 
 ### Absent fields and compatibility
-
-The prelaunch acute-accent break in section 3 is an explicit exception to the compatibility policy below.
 
 A field default is the meaning of an absent field. It does not add content to a signed record.
 Readers accept both an omitted optional field and its explicit default value.
@@ -463,12 +568,7 @@ The rules never invent place declarations, source evidence, license consent, or 
 An absent frame remains unspecified. A present fixed frame with count zero still means zero places.
 Each revision supplies a complete definition. An omitted field never inherits its parent's value.
 
-Every future optional field must define its absence meaning when introduced.
-That meaning must preserve the interpretation of records that predate the field.
-A later specification cannot silently change an existing default or make an old optional field mandatory.
-A change that cannot preserve those meanings needs an explicit format version with rules for earlier records.
-This policy lets newer readers handle older records. Unknown fields and unknown union variants still follow section 3.
-The absence policy does not make older readers understand new fields or permit them to discard unknown signed content.
+Section 3 governs later changes to fields, defaults and validity.
 
 The following defaults apply only within definition content. They do not apply inside `legacy` or other imported source evidence.
 All fields absent from these tables remain required when their containing object exists.
@@ -734,6 +834,7 @@ The compound object requires components, morphology, and scoring. It also permit
 Components is an ordered array of 2 through 64 objects. Each contains word, definition, and rafsi.
 Word is a word object. Definition is a nullable exact definition event ID.
 Rafsi is the selected nonempty component spelling. It excludes joining characters, whether the algorithm or the author selects them.
+This rafsi is source evidence. A reader accepts any nonempty string here, because the rules for a strict spelling and for a rafsi assignment do not apply.
 
 Morphology and scoring are objects with exactly id and version. Id is an HTTPS identifier, and version is nonempty.
 Score is null or a safe integer. Notes is rich text. This metadata does not itself assign or endorse any rafsi.
@@ -1118,7 +1219,7 @@ Site calculations use a null overlay. Version 1 keeps its existing interpretatio
 
 A scope contains exactly `kind`, `word`, and `language`.
 Version 1 does not scope trust by free-form vocabulary labels or infer dialect equivalence. Distinct views can make different editorial choices.
-`kind` is `definition`, `rafsi`, or `*`. Word and language are exact identifiers or `*`.
+`kind` is `definition`, `rafsi`, or `*`. Word is a word ID or `*`. Language is `*` or a tag that satisfies the language rule in section 5.
 A rafsi context has no definition language, so it matches only `language: "*"`.
 
 The comparison context uses the target definition's word and language, or the rafsi pair's word with no definition language. Every route edge must match that same context.
@@ -1543,7 +1644,7 @@ Each record contains exactly envelope and body. Envelope has the shape from sect
 A present body must match its header's hash and byte count. A null body means unavailable, not an authenticated empty body.
 
 A null content descriptor requires a null body. Unsupported or invalid action content can remain stored with its authenticated header.
-Content-schema failures make that action unavailable or inert under its action rules. They do not alter the signed bytes.
+Section 3 gives the level of each fault, and section 4 gives its effect. A fault does not alter the signed bytes.
 
 Partition records by the first two digest digits after the `jve1:` prefix. Sort each partition by full event ID.
 Pack consecutive canonical JSON lines greedily into parts of at most 8 MiB. Each line ends with LF.
@@ -1792,7 +1893,7 @@ All semantic coverage uses the [coverage object](#semantic-coverage) below, incl
 One admission procedure governs both signed and virtual targets before indexing or returning a semantic hit.
 
 The semantic extraction version identifies the core projection used to build the embedded input.
-It is a positive integer, currently `5`, exposed by `SEMANTIC_PROJECTION_VERSION` in the shared core.
+It is a positive integer, currently `6`, exposed by `SEMANTIC_PROJECTION_VERSION` in the shared core.
 It applies to native, imported, and virtual targets. It is separate from the Lensisku import string in `legacy.extraction`.
 For a virtual, it versions the semantic input projection of computed content. The conversion rule remains `place-conversion-v1`.
 
@@ -1891,6 +1992,7 @@ Every source number becomes `{"$source_number":"<original numeric token>"}` duri
 An original source object containing the reserved key `$source_number` becomes `{"$source_object":[[key,value],...]}` instead.
 The same escape applies to `$source_object`. Escaped object pairs preserve original key order and recursively encoded values.
 This tagged representation preserves fractional and large numbers without violating the protocol's integer restriction.
+An escaped source object must contain distinct decoded keys at every level. Reject a duplicate even if the two values agree.
 
 It is an import encoding, not an assertion that the source supplied those tagged objects.
 Attribution contains exactly author, editor, author_account, and dates. Author and editor are nullable strings. Dates maps source labels to original date strings.
@@ -1925,9 +2027,10 @@ A view can adopt a corrected import selection. Its previous selection remains av
 The default view pins exact accepted publications through the import selections in section 8. It does not accept arbitrary new imports because they claim official status.
 
 Retain definitions, notes, etymology, glosses, place keywords, grammatical class, scores, source dates, and available history.
-Form imported word IDs from NFC source spellings with the word-ID normalization in section 3.
+Prepare each imported word spelling as section 3 specifies, then form its word ID with the word-ID normalization.
 Keep acute cmevla display marks in `word.spelling`. Retain the exact original spelling in legacy source fields.
-If the normalized spelling fails the word rules, retain the row in the source archive with an unresolved-mapping notice.
+If the importer refuses the spelling or the prepared spelling fails the word rules, retain the row in the source archive with an unresolved-mapping notice.
+Do not prepare a source rafsi token. If a token is not valid as the `rafsi` of a claim, retain its complete definition row in the same way and publish nothing from that row.
 Keep exact SQL place indices when available. Preserve missing API indices as unassigned legacy keywords.
 
 Keep older word-level rafsi and newer definition-level rafsi as distinct source evidence for separate word-level claims.

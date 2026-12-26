@@ -1,6 +1,6 @@
 use crate::{
-    Error, Header, MAX_SAFE_INTEGER, Result, canonical_value, rafsi_pair_id, sorted_ids, valid_id,
-    validate_spelling, word_id,
+    Error, Header, MAX_SAFE_INTEGER, Result, canonical_value, is_https_address, is_https_origin,
+    rafsi_pair_id, sorted_ids, valid_id, validate_claim_rafsi, validate_spelling, word_id,
 };
 use num_bigint::BigUint;
 use num_integer::Integer;
@@ -77,15 +77,17 @@ fn identity(v: &Value) -> Result<()> {
         &hex::decode(&string(v)?[8..]).unwrap().try_into().unwrap(),
     )
 }
-fn language(v: &Value) -> Result<()> {
-    let s = string(v)?;
-    if s.len() > 63
-        || !s.is_ascii()
-        || s.to_ascii_lowercase() != s
+/// Whether a signed language tag has the well-formed lowercase syntax of version 1.
+pub fn is_language_tag(s: &str) -> bool {
+    s.len() <= 63
+        && s.is_ascii()
+        && s.to_ascii_lowercase() == s
         // The library skips subtag length checks for private-use-only tags.
-        || s.split('-').any(|part| part.is_empty() || part.len() > 8)
-        || language_tags::LanguageTag::parse(s).is_err()
-    {
+        && s.split('-').all(|part| !part.is_empty() && part.len() <= 8)
+        && language_tags::LanguageTag::parse(s).is_ok()
+}
+fn language(v: &Value) -> Result<()> {
+    if !is_language_tag(string(v)?) {
         return Err(bad(
             "language must have well-formed lowercase BCP 47 syntax",
         ));
@@ -93,19 +95,21 @@ fn language(v: &Value) -> Result<()> {
     Ok(())
 }
 fn https(v: &Value) -> Result<()> {
-    let s = string(v)?;
-    let u = url::Url::parse(s).map_err(|_| bad("URL must be an absolute HTTPS URL"))?;
-    if u.scheme() != "https" || u.host_str().is_none() {
-        return Err(bad("URL must use HTTPS"));
+    if !is_https_address(string(v)?) {
+        return Err(bad("address must follow the ASCII HTTPS grammar"));
     }
     Ok(())
 }
 fn origin(v: &Value) -> Result<()> {
-    https(v)?;
-    let s = string(v)?;
-    let u = url::Url::parse(s).unwrap();
-    if !u.username().is_empty() || u.password().is_some() || u.origin().ascii_serialization() != s {
+    if !is_https_origin(string(v)?) {
         return Err(bad("origin must be a canonical HTTPS origin"));
+    }
+    Ok(())
+}
+/// An operator name, or an HTTPS address when the name begins with that scheme.
+fn source_name(v: &Value) -> Result<()> {
+    if crate::address::names_https(nonempty(v)?) {
+        https(v)?;
     }
     Ok(())
 }
@@ -131,41 +135,11 @@ pub fn validate_scope(v: &Value) -> Result<()> {
     }
     Ok(())
 }
-fn reference_count(v: &Value) -> usize {
-    fn count(v: &Value, key: &str) -> usize {
-        match v {
-            Value::String(s)
-                if [
-                    "transfer",
-                    "target",
-                    "claim",
-                    "parents",
-                    "safe",
-                    "previous",
-                    "carry",
-                    "event",
-                    "definition",
-                    "evidence",
-                    "markers",
-                    "base",
-                ]
-                .contains(&key)
-                    && valid_id(s, "jve1:") =>
-            {
-                1
-            }
-            Value::Array(a) => a.iter().map(|v| count(v, key)).sum(),
-            Value::Object(o) => o
-                .iter()
-                .filter(|(k, _)| k.as_str() != "original")
-                .map(|(k, v)| count(v, k))
-                .sum(),
-            _ => 0,
-        }
-    }
-    count(v, "")
-}
 pub fn validate_action(h: &Header) -> Result<()> {
+    action(h).map(|_| ())
+}
+/// Check the action and count its event references for the shared record budget.
+fn action(h: &Header) -> Result<Context> {
     let a = &h.action;
     let kind = string(&a["kind"])?;
     let names: &[&str] = match kind {
@@ -196,19 +170,17 @@ pub fn validate_action(h: &Header) -> Result<()> {
         _ => return Err(bad("unknown action kind")),
     };
     fields(a, names)?;
-    if reference_count(a) > 256 {
-        return Err(bad("action exceeds 256 other event references"));
-    }
+    let mut r = Context::default();
     match kind {
         "identity.merge" | "identity.profile" => {}
         "identity.transfer" => identity(&a["successor"])?,
-        "identity.accept" => id(&a["transfer"], "jve1:")?,
-        "identity.compromise" => ids(&a["safe"], "jve1:", 64)?,
+        "identity.accept" => r.event(&a["transfer"])?,
+        "identity.compromise" => r.events(&a["safe"], 64)?,
         "definition.publish" => {
             id(&a["word"], "jvw1:")?;
             language(&a["language"])?;
             for parent in array(&a["parents"], 16)? {
-                id(parent, "jve1:")?;
+                r.event(parent)?;
             }
             oneof(&a["origin"], &["native", "import"])?;
         }
@@ -226,7 +198,10 @@ pub fn validate_action(h: &Header) -> Result<()> {
                 if expected != target {
                     return Err(bad("virtual descriptor does not match judgment target"));
                 }
-            } else if !valid_id(target, "jve1:") && !valid_id(target, "jvr1:") {
+                r.event(&a["virtual"]["base"])?;
+            } else if valid_id(target, "jve1:") {
+                r.event(&a["target"])?;
+            } else if !valid_id(target, "jvr1:") {
                 return Err(bad("judgment target must be a publication or rafsi pair"));
             }
         }
@@ -236,12 +211,12 @@ pub fn validate_action(h: &Header) -> Result<()> {
             oneof(&a["value"], &["heed", "shun", "clear"])?;
         }
         "status.set" => {
-            id(&a["target"], "jve1:")?;
+            r.event(&a["target"])?;
             oneof(&a["value"], &["active", "deprecated"])?;
         }
         "import.status" => {
-            id(&a["target"], "jve1:")?;
-            id(&a["claim"], "jve1:")?;
+            r.event(&a["target"])?;
+            r.event(&a["claim"])?;
             oneof(&a["value"], &["active", "deprecated"])?;
         }
         "report.set" => {
@@ -261,8 +236,8 @@ pub fn validate_action(h: &Header) -> Result<()> {
             origin(&a["origin"])?;
             integer(&a["account"], 1, MAX_SAFE_INTEGER)?;
             if oneof(&a["value"], &["claim", "clear"])? == "claim" {
-                nullable(&a["previous"], |v| id(v, "jve1:"))?;
-                ids(&a["carry"], "jve1:", 64)?;
+                nullable(&a["previous"], |v| r.event(v))?;
+                r.events(&a["carry"], 64)?;
                 let empty = a["carry"].as_array().unwrap().is_empty();
                 if a["previous"].is_null() != empty {
                     return Err(bad(
@@ -274,12 +249,12 @@ pub fn validate_action(h: &Header) -> Result<()> {
         "account.observe" => {
             origin(&a["origin"])?;
             integer(&a["account"], 1, MAX_SAFE_INTEGER)?;
-            let r = oneof(
+            let result = oneof(
                 &a["result"],
                 &["present", "absent", "conflict", "unreachable"],
             )?;
-            if r == "present" {
-                id(&a["claim"], "jve1:")?;
+            if result == "present" {
+                r.event(&a["claim"])?;
             } else if !a["claim"].is_null() {
                 return Err(bad("non-present observation requires null claim"));
             }
@@ -287,12 +262,12 @@ pub fn validate_action(h: &Header) -> Result<()> {
         "bridge.set" => {
             origin(&a["origin"])?;
             integer(&a["source_definition"], 1, MAX_SAFE_INTEGER)?;
-            id(&a["target"], "jve1:")?;
+            r.event(&a["target"])?;
             oneof(&a["value"], &["managed", "clear"])?;
         }
         "view.publish" => {
             for parent in array(&a["parents"], 256)? {
-                id(parent, "jve1:")?;
+                r.event(parent)?;
             }
         }
         _ => unreachable!(),
@@ -312,21 +287,34 @@ pub fn validate_action(h: &Header) -> Result<()> {
     if (required && h.content.is_none()) || (forbidden && h.content.is_some()) {
         return Err(bad("content presence does not match the action kind"));
     }
-    Ok(())
+    Ok(r)
 }
 
-struct Rich {
+/// The declarations and budgets that the fields of one record share.
+#[derive(Default)]
+struct Context {
     places: BTreeSet<u64>,
     operands: BTreeSet<String>,
     nodes: usize,
+    references: usize,
 }
-impl Rich {
-    fn new() -> Self {
-        Self {
-            places: BTreeSet::new(),
-            operands: BTreeSet::new(),
-            nodes: 0,
+impl Context {
+    /// Check one field that the format types as an event ID, and count its position.
+    fn event(&mut self, v: &Value) -> Result<()> {
+        id(v, "jve1:")?;
+        self.count(1)
+    }
+    /// Check a sorted and unique array of event IDs, and count every position.
+    fn events(&mut self, v: &Value, max: usize) -> Result<()> {
+        ids(v, "jve1:", max)?;
+        self.count(array(v, max)?.len())
+    }
+    fn count(&mut self, positions: usize) -> Result<()> {
+        self.references += positions;
+        if self.references > 256 {
+            return Err(bad("record exceeds 256 other event references"));
         }
+        Ok(())
     }
     fn text(&mut self, v: &Value, local: bool) -> Result<()> {
         for paragraph in array(v, 8192)? {
@@ -387,16 +375,16 @@ fn gloss(v: &Value) -> Result<()> {
     string(&v["text"])?;
     nullable(&v["sense"], |v| string(v).map(|_| ()))
 }
-fn source(v: &Value) -> Result<()> {
+fn source(v: &Value, r: &mut Context) -> Result<()> {
     fields(v, &["label", "url", "event", "locator"])?;
     string(&v["label"])?;
     nullable(&v["url"], https)?;
-    nullable(&v["event"], |v| id(v, "jve1:"))?;
+    nullable(&v["event"], |v| r.event(v))?;
     nullable(&v["locator"], |v| string(v).map(|_| ()))
 }
-fn sources(v: &Value) -> Result<()> {
+fn sources(v: &Value, r: &mut Context) -> Result<()> {
     for s in array(v, usize::MAX)? {
-        source(s)?;
+        source(s, r)?;
     }
     Ok(())
 }
@@ -417,7 +405,7 @@ fn arity(v: &Value, max: u64) -> Result<&str> {
     }
     Ok(mode)
 }
-fn type_hints(v: &Value, r: &mut Rich) -> Result<()> {
+fn type_hints(v: &Value, r: &mut Context) -> Result<()> {
     for hint in array(v, 1)? {
         fields(hint, &["alternatives", "note"])?;
         let alternatives = array(&hint["alternatives"], 32)?;
@@ -485,7 +473,7 @@ fn type_hints(v: &Value, r: &mut Rich) -> Result<()> {
     }
     Ok(())
 }
-fn frame(v: &Value, r: &mut Rich) -> Result<()> {
+fn frame(v: &Value, r: &mut Context) -> Result<()> {
     if v.is_null() {
         return Ok(());
     }
@@ -562,7 +550,7 @@ fn frame(v: &Value, r: &mut Rich) -> Result<()> {
         for d in array(&p["derivation"], usize::MAX)? {
             fields(d, &["word", "definition", "place", "explanation"])?;
             validate_word(&d["word"])?;
-            nullable(&d["definition"], |v| id(v, "jve1:"))?;
+            nullable(&d["definition"], |v| r.event(v))?;
             integer(&d["place"], 1, 65535)?;
             r.text(&d["explanation"], false)?;
         }
@@ -602,7 +590,7 @@ fn calculated(v: &Value) -> Result<()> {
     }
     Ok(())
 }
-fn formation(v: &Value, r: &mut Rich) -> Result<()> {
+fn formation(v: &Value, r: &mut Context) -> Result<()> {
     if v.is_null() {
         return Ok(());
     }
@@ -629,7 +617,7 @@ fn formation(v: &Value, r: &mut Rich) -> Result<()> {
         fields(a, &["id", "version", "implementation", "parameters"])?;
         https(&a["id"])?;
         nonempty(&a["version"])?;
-        nullable(&a["implementation"], source)?;
+        nullable(&a["implementation"], |v| source(v, r))?;
         fields(
             &a["parameters"],
             &[
@@ -666,7 +654,7 @@ fn formation(v: &Value, r: &mut Rich) -> Result<()> {
     nullable(&v["weights_profile"], |p| {
         fields(p, &["name", "source"])?;
         nullable(&p["name"], |v| nonempty(v).map(|_| ()))?;
-        nullable(&p["source"], source)
+        nullable(&p["source"], |v| source(v, r))
     })?;
     nullable(&v["generated"], |v| string(v).map(|_| ()))?;
     nullable(&v["selected_score"], calculated)?;
@@ -691,7 +679,7 @@ fn formation(v: &Value, r: &mut Rich) -> Result<()> {
     }
     Ok(())
 }
-fn etymology(v: &Value, r: &mut Rich) -> Result<()> {
+fn etymology(v: &Value, r: &mut Context) -> Result<()> {
     fields(v, &["text", "formation", "compound"])?;
     r.text(&v["text"], false)?;
     formation(&v["formation"], r)?;
@@ -707,7 +695,7 @@ fn etymology(v: &Value, r: &mut Rich) -> Result<()> {
         for p in components {
             fields(p, &["word", "definition", "rafsi"])?;
             validate_word(&p["word"])?;
-            nullable(&p["definition"], |v| id(v, "jve1:"))?;
+            nullable(&p["definition"], |v| r.event(v))?;
             nonempty(&p["rafsi"])?;
         }
         for key in ["morphology", "scoring"] {
@@ -727,7 +715,7 @@ fn etymology(v: &Value, r: &mut Rich) -> Result<()> {
         r.text(&c["notes"], false)
     })
 }
-fn legacy(v: &Value) -> Result<()> {
+fn legacy(v: &Value, r: &mut Context) -> Result<()> {
     fields(
         v,
         &[
@@ -742,7 +730,7 @@ fn legacy(v: &Value) -> Result<()> {
             "limitations",
         ],
     )?;
-    nonempty(&v["source"])?;
+    source_name(&v["source"])?;
     id(&v["snapshot"], "sha256:")?;
     let extraction = nonempty(&v["extraction"])?;
     if !extraction.is_ascii() || extraction.len() > 80 {
@@ -777,7 +765,7 @@ fn legacy(v: &Value) -> Result<()> {
         nullable(&a["username"], |v| string(v).map(|_| ()))?;
         fields(&a["evidence"], &["kind", "source"])?;
         oneof(&a["evidence"]["kind"], &["source-id", "username-lookup"])?;
-        source(&a["evidence"]["source"])
+        source(&a["evidence"]["source"], r)
     })?;
     let c = &v["conversion"];
     fields(
@@ -836,17 +824,17 @@ fn legacy(v: &Value) -> Result<()> {
     }
     Ok(())
 }
-fn publication_legacy(h: &Header, b: &Value) -> Result<()> {
+fn publication_legacy(h: &Header, b: &Value, r: &mut Context) -> Result<()> {
     if h.action["origin"] == "native" {
         if !b["legacy"].is_null() {
             return Err(bad("native publication requires null legacy"));
         }
     } else {
-        legacy(&b["legacy"])?;
+        legacy(&b["legacy"], r)?;
     }
     Ok(())
 }
-fn definition(h: &Header, b: &Value, r: &mut Rich) -> Result<()> {
+fn definition(h: &Header, b: &Value, r: &mut Context) -> Result<()> {
     fields(
         b,
         &[
@@ -923,7 +911,7 @@ fn definition(h: &Header, b: &Value, r: &mut Rich) -> Result<()> {
         let mut words = Vec::new();
         let mut token = String::new();
         for c in spelling.chars() {
-            if c.is_whitespace()
+            if crate::is_white_space(c)
                 || ".?!".contains(c)
                 || (c == ',' && token.eq_ignore_ascii_case("zei"))
             {
@@ -961,14 +949,14 @@ fn definition(h: &Header, b: &Value, r: &mut Rich) -> Result<()> {
     for l in array(&b["labels"], 32)? {
         bounded_string(l, 80)?;
     }
-    sources(&b["sources"])?;
+    sources(&b["sources"], r)?;
     fields(&b["license"], &["expression", "url", "attribution"])?;
     string(&b["license"]["expression"])?;
     nullable(&b["license"]["url"], https)?;
     string(&b["license"]["attribution"])?;
-    publication_legacy(h, b)
+    publication_legacy(h, b, r)
 }
-fn view(b: &Value, r: &mut Rich) -> Result<()> {
+fn view(b: &Value, r: &mut Context) -> Result<()> {
     fields(
         b,
         &[
@@ -1009,7 +997,7 @@ fn view(b: &Value, r: &mut Rich) -> Result<()> {
     }
     sorted_identity_objects(&b["excluded"], &["identity", "evidence"], 10000)?;
     for e in b["excluded"].as_array().unwrap() {
-        ids(&e["evidence"], "jve1:", 256)?;
+        r.events(&e["evidence"], 256)?;
     }
     let (n, _) = rational(&b["rafsi_threshold"])?;
     if n == 0 {
@@ -1045,7 +1033,7 @@ fn view(b: &Value, r: &mut Rich) -> Result<()> {
     let mut last: Option<(String, String, String)> = None;
     for entry in array(&b["import_sets"], 8192)? {
         fields(entry, &["source", "importer", "selection"])?;
-        nonempty(&entry["source"])?;
+        source_name(&entry["source"])?;
         identity(&entry["importer"])?;
         id(&entry["selection"], "sha256:")?;
         let tuple = (
@@ -1101,7 +1089,7 @@ fn timestamp(v: &Value) -> Result<()> {
     }
     Ok(())
 }
-fn observation(h: &Header, b: &Value) -> Result<()> {
+fn observation(h: &Header, b: &Value, r: &mut Context) -> Result<()> {
     fields(
         b,
         &[
@@ -1118,7 +1106,7 @@ fn observation(h: &Header, b: &Value) -> Result<()> {
         return Err(bad("observation account differs from its action"));
     }
     nullable(&b["username"], |v| string(v).map(|_| ()))?;
-    ids(&b["markers"], "jve1:", 256)?;
+    r.events(&b["markers"], 256)?;
     oneof(&b["method"], &["lensisku-public-profile-v1"])?;
     timestamp(&b["observed_at"])?;
     if h.action["result"] == "unreachable" {
@@ -1139,20 +1127,15 @@ fn observation(h: &Header, b: &Value) -> Result<()> {
     Ok(())
 }
 pub fn validate_body(h: &Header, b: &Value) -> Result<()> {
-    validate_action(h)?;
+    let context = action(h)?;
     canonical_value(b)?;
-    validate_body_fields(h, b)
+    validate_body_fields(h, b, context)
 }
 /// The body already passed the strict JSON reader and canonical byte check.
 pub(crate) fn validate_parsed_body(h: &Header, b: &Value) -> Result<()> {
-    validate_action(h)?;
-    validate_body_fields(h, b)
+    validate_body_fields(h, b, action(h)?)
 }
-fn validate_body_fields(h: &Header, b: &Value) -> Result<()> {
-    if reference_count(&h.action) + reference_count(b) > 256 {
-        return Err(bad("record exceeds 256 other event references"));
-    }
-    let mut r = Rich::new();
+fn validate_body_fields(h: &Header, b: &Value, mut r: Context) -> Result<()> {
     match string(&h.action["kind"])? {
         "identity.profile" => {
             fields(b, &["name", "bio", "links"])?;
@@ -1166,12 +1149,9 @@ fn validate_body_fields(h: &Header, b: &Value) -> Result<()> {
         "rafsi.publish" => {
             fields(b, &["word", "rafsi", "rationale", "sources", "legacy"])?;
             let spelling = string(&b["word"]["spelling"])?;
-            let rafsi = string(&b["rafsi"])?;
             validate_spelling(spelling, 256)?;
-            validate_spelling(rafsi, 64)?;
-            if crate::strip_acute_accents(spelling) != spelling
-                || crate::strip_acute_accents(rafsi) != rafsi
-            {
+            validate_claim_rafsi(string(&b["rafsi"])?)?;
+            if crate::strip_acute_accents(spelling) != spelling {
                 return Err(bad(
                     "Rafsi claims require plain body.word.spelling and body.rafsi without acute accents.",
                 ));
@@ -1184,11 +1164,11 @@ fn validate_body_fields(h: &Header, b: &Value) -> Result<()> {
                 return Err(bad("rafsi assignment differs from its pair identifier"));
             }
             r.text(&b["rationale"], false)?;
-            sources(&b["sources"])?;
-            publication_legacy(h, b)?;
+            sources(&b["sources"], &mut r)?;
+            publication_legacy(h, b, &mut r)?;
         }
         "view.publish" => view(b, &mut r)?,
-        "account.observe" => observation(h, b)?,
+        "account.observe" => observation(h, b, &mut r)?,
         "account.set" => {
             fields(b, &["username", "note"])?;
             nullable(&b["username"], |v| string(v).map(|_| ()))?;
@@ -1221,12 +1201,15 @@ fn source_original(v: &Value) -> Result<()> {
                 }
             } else if o.contains_key("$source_object") {
                 fields(v, &["$source_object"])?;
+                let mut keys = BTreeSet::new();
                 for pair in array(&v["$source_object"], usize::MAX)? {
                     let pair = array(pair, 2)?;
                     if pair.len() != 2 {
                         return Err(bad("escaped source object requires key-value pairs"));
                     }
-                    string(&pair[0])?;
+                    if !keys.insert(string(&pair[0])?) {
+                        return Err(bad("escaped source object repeats a key"));
+                    }
                     source_original(&pair[1])?;
                 }
             } else {
@@ -1279,26 +1262,4 @@ fn source_number(s: &str) -> bool {
         }
     }
     at == b.len()
-}
-
-#[cfg(test)]
-mod reference_count_tests {
-    use super::reference_count;
-    use serde_json::json;
-
-    #[test]
-    fn reference_count_counts_virtual_base() {
-        let base = format!("jve1:{}", "0".repeat(64));
-        let action = json!({
-            "kind": "judgment.set",
-            "target": "jvv1:621af66a8812cbb27dcdeb5bf42f35b6f9ee9aca6a46a9e04775ad70971c2756",
-            "value": "bless",
-            "virtual": {
-                "base": base,
-                "conversion": "te",
-                "rule": "place-conversion-v1"
-            }
-        });
-        assert_eq!(reference_count(&action), 1);
-    }
 }

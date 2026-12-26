@@ -1,6 +1,5 @@
 import { richValue } from "../../model/rich-values.ts";
 import type { RichText } from "../../model/types.ts";
-import { stripAcuteAccents } from "../../../../../packages/morphology/src/accents.ts";
 import { kindLabel } from "../../model/types.ts";
 import { detectWord } from "../../model/typed-headword.ts";
 /**
@@ -10,7 +9,13 @@ import { detectWord } from "../../model/typed-headword.ts";
  * page binds to that group and offers delivery controls instead of a second
  * publication.
  */
-import { rafsiPairId } from "../../../../../packages/core/src/browser.ts";
+import {
+  authorSpelling,
+  rafsiPairId,
+} from "../../../../../packages/core/src/browser.ts";
+import { signedAddressList } from "../../components/signed-addresses.ts";
+import { signedAddresses } from "../../model/address.ts";
+import { rafsiClaim, rafsiProblem } from "../../model/record-check.ts";
 import {
   el,
   inlineProse,
@@ -232,6 +237,13 @@ export async function publishPage(
         for (const anchor of card.querySelectorAll("a.identity-link"))
           anchor.replaceWith(document.createTextNode("your key"));
       }
+      const addresses = signedAddressList([
+        { ...body, license: null },
+        draft.rafsiClaims.map((claim) =>
+          signedAddresses(richValue(claim.rationale)),
+        ),
+      ]);
+      if (addresses) card.append(addresses);
       preview.append(card);
     } else
       preview.append(
@@ -271,12 +283,18 @@ export async function publishPage(
   const claims: RequestedClaim[] = [];
   if (wordId)
     for (const claim of draft.rafsiClaims) {
-      const rafsi = claim.rafsi.trim().normalize("NFC");
-      if (!rafsi || claims.some((c) => c.rafsi === rafsi)) continue;
+      const rafsi = authorSpelling(claim.rafsi);
+      // The problem list names a rafsi that cannot be in a claim.
+      if (
+        !rafsi ||
+        rafsiProblem(wordId, rafsi) ||
+        claims.some((c) => c.rafsi === rafsi)
+      )
+        continue;
       claims.push({
         rafsi,
         pair: rafsiPairId(wordId, rafsi),
-        rationale: richValue(claim.rationale),
+        rationale: signedAddresses(richValue(claim.rationale)),
         competitors: [],
       });
     }
@@ -513,7 +531,7 @@ export async function publishPage(
   }
   // Acknowledgments stay in the private draft, bound to the exact conflict group.
   const reviewedSpelling =
-    body?.word.spelling ?? draft.spelling.trim().normalize("NFC");
+    body?.word.spelling ?? authorSpelling(draft.spelling);
   const rootReview = conflictReviewKey(
     reviewedSpelling,
     inventory.snapshot,
@@ -718,24 +736,9 @@ export async function publishPage(
       },
     ];
     for (const claim of claims) {
-      group.push({
-        action: {
-          kind: "rafsi.publish",
-          word: wordId!,
-          assignment: claim.pair,
-          origin: "native",
-        },
-        body: {
-          word: {
-            ...body!.word,
-            spelling: stripAcuteAccents(body!.word.spelling),
-          },
-          rafsi: claim.rafsi,
-          rationale: claim.rationale,
-          sources: [],
-          legacy: null,
-        },
-      });
+      group.push(
+        rafsiClaim(wordId!, body!.word.spelling, claim.rafsi, claim.rationale),
+      );
       group.push({
         action: { kind: "judgment.set", target: claim.pair, value: "bless" },
         body: null,
