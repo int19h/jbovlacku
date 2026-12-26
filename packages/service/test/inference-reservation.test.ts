@@ -760,3 +760,38 @@ for (const unique of [true, false])
       actualCost,
     );
   });
+
+test("blank prices and blank provider names stop the enabled configuration, and an explicit price of zero stays", () => {
+  const configure = (env: Record<string, string>) =>
+    providerConfig({ JVC_AI_ENABLED: "enabled", ...env }, async () => "")!;
+  for (const name of [
+    "JVC_AI_INPUT_PRICE",
+    "JVC_AI_OUTPUT_PRICE",
+    "JVC_AI_PROVIDER_NAME",
+    "JVC_AI_PROVIDER_ROUTE",
+    "JVC_AI_MODEL",
+  ])
+    for (const blank of ["", "  "]) {
+      assert.throws(
+        () => configure({ [name]: blank }),
+        { message: `Invalid ${name}.` },
+        `${name}=${JSON.stringify(blank)}`,
+      );
+      // The setting has no effect while AI help is off.
+      assert.equal(
+        providerConfig({ [name]: blank }, async () => ""),
+        undefined,
+      );
+    }
+  assert.equal(configure({}).inputPrice, 0.1);
+  assert.equal(configure({}).outputPrice, 0.2);
+  assert.equal(configure({ JVC_AI_INPUT_PRICE: "0" }).inputPrice, 0);
+  assert.equal(configure({ JVC_AI_OUTPUT_PRICE: "0" }).outputPrice, 0);
+  assert.equal(configure({ JVC_AI_INPUT_PRICE: "0.3" }).inputPrice, 0.3);
+  // Both keep their documented meaning.
+  assert.deepEqual(configure({ JVC_AI_OPERATIONS: "" }).operations, []);
+  assert.equal(
+    configure({ JVC_AI_EMBEDDING_INPUT_PRICE: "" }).embeddingDisabledReason,
+    "Embedding inference is disabled because JVC_AI_EMBEDDING_INPUT_PRICE is invalid.",
+  );
+});

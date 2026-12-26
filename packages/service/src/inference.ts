@@ -417,6 +417,8 @@ export function providerConfig(
     throw new Error(
       "AI provider URL must use HTTPS or loopback HTTP without credentials or query fields.",
     );
+  // An empty setting is a mistake. Number("") would make it a price of zero.
+  const blank = (name: keyof ProviderEnv) => env[name]?.trim() === "";
   const number = (
     name: keyof ProviderEnv,
     fallback: number,
@@ -424,10 +426,16 @@ export function providerConfig(
     max: number,
   ) => {
     const value = Number(env[name] ?? fallback);
-    if (!Number.isFinite(value) || value < min || value > max)
+    if (blank(name) || !Number.isFinite(value) || value < min || value > max)
       throw new Error(`Invalid ${name}.`);
     return value;
   };
+  for (const name of [
+    "JVC_AI_PROVIDER_NAME",
+    "JVC_AI_PROVIDER_ROUTE",
+    "JVC_AI_MODEL",
+  ] as const)
+    if (blank(name)) throw new Error(`Invalid ${name}.`);
   const configured = (env.JVC_AI_OPERATIONS ?? operations.join(","))
     .split(",")
     .filter(Boolean);
@@ -1283,80 +1291,78 @@ export class InferenceRunner {
       };
       let raw: string;
       let response: Response;
-      let costRecorded = false;
-      const recordCost = async (cost: number | null) => {
-        if (costRecorded) return;
-        costRecorded = true;
-        await this.config.onCost?.(cost, turnEstimate);
-      };
-      try {
-        response = await abortable(
-          (this.config.fetch ?? fetch)(
-            `${this.config.baseUrl}/chat/completions`,
-            {
-              method: "POST",
-              redirect: "manual",
-              headers: {
-                "content-type": "application/json",
-                authorization: `Bearer ${key}`,
-              },
-              body: compactJson(body),
-              signal: this.signal,
-            },
-          ),
-          this.signal,
-        );
-        raw = await boundedResponse(response, this.signal);
-      } catch (error) {
-        unknown(
-          this.signal.aborted
-            ? "The provider request stopped before usage was reported."
-            : "The provider request failed.",
-        );
-        await recordCost(null);
-        this.signal.throwIfAborted();
-        if (error instanceof AssistanceError) throw error;
-        entry.check.problems = ["The provider request failed."];
-        throw new AssistanceError(
-          502,
-          "provider_error",
-          "The provider request failed.",
-        );
-      }
       let value: JsonObject;
+      let visible: JsonObject;
+      let usage: JsonObject | null;
+      let cost: number | null = null;
       try {
-        value = JSON.parse(raw) as JsonObject;
-      } catch {
-        entry.response = publicResponse(raw, key);
-        unknown("The provider returned invalid JSON.");
-        await recordCost(null);
-        throw new AssistanceError(
-          502,
-          "provider_error",
-          "The provider returned invalid JSON.",
-        );
+        try {
+          response = await abortable(
+            (this.config.fetch ?? fetch)(
+              `${this.config.baseUrl}/chat/completions`,
+              {
+                method: "POST",
+                redirect: "manual",
+                headers: {
+                  "content-type": "application/json",
+                  authorization: `Bearer ${key}`,
+                },
+                body: compactJson(body),
+                signal: this.signal,
+              },
+            ),
+            this.signal,
+          );
+          raw = await boundedResponse(response, this.signal);
+        } catch (error) {
+          unknown(
+            this.signal.aborted
+              ? "The provider request stopped before usage was reported."
+              : "The provider request failed.",
+          );
+          this.signal.throwIfAborted();
+          if (error instanceof AssistanceError) throw error;
+          entry.check.problems = ["The provider request failed."];
+          throw new AssistanceError(
+            502,
+            "provider_error",
+            "The provider request failed.",
+          );
+        }
+        try {
+          value = JSON.parse(raw) as JsonObject;
+        } catch {
+          entry.response = publicResponse(raw, key);
+          unknown("The provider returned invalid JSON.");
+          throw new AssistanceError(
+            502,
+            "provider_error",
+            "The provider returned invalid JSON.",
+          );
+        }
+        visible = publicResponse(value, key) as JsonObject;
+        compactField(entry, "response", visible);
+        if (!isObject(value)) {
+          unknown("The provider response must contain a JSON object.");
+          throw new AssistanceError(
+            502,
+            "provider_error",
+            "The provider response must contain a JSON object.",
+          );
+        }
+        usage = isObject(value.usage) ? value.usage : null;
+        compactField(entry, "usage", publicResponse(usage, key));
+        cost =
+          typeof usage?.cost === "number" &&
+          Number.isFinite(usage.cost) &&
+          usage.cost >= 0
+            ? usage.cost
+            : null;
+        entry.cost_usd = cost;
+      } finally {
+        // Every sent answer is settled here, once, also when the code above fails.
+        await this.config.onCost?.(cost, turnEstimate);
       }
-      const visible = publicResponse(value, key) as JsonObject;
-      compactField(entry, "response", visible);
-      if (!isObject(value)) {
-        unknown("The provider response must contain a JSON object.");
-        await recordCost(null);
-        throw new AssistanceError(
-          502,
-          "provider_error",
-          "The provider response must contain a JSON object.",
-        );
-      }
-      const usage = isObject(value.usage) ? value.usage : null;
-      compactField(entry, "usage", publicResponse(usage, key));
-      const cost =
-        typeof usage?.cost === "number" &&
-        Number.isFinite(usage.cost) &&
-        usage.cost >= 0
-          ? usage.cost
-          : null;
-      entry.cost_usd = cost;
-      await recordCost(cost);
       this.log.input_tokens = sum(
         this.log.answers === 1 ? 0 : this.log.input_tokens,
         count(usage?.prompt_tokens),
