@@ -13,6 +13,18 @@ thread_local! {
     static VALIDATED_STRING_BYTES: Cell<usize> = const { Cell::new(0) };
     static PACKED_VALUE_NODES: Cell<usize> = const { Cell::new(0) };
     static SERIALIZED_VALUE_BYTES: Cell<usize> = const { Cell::new(0) };
+    #[cfg(test)]
+    static COMPACT_VALUE_COMPARISONS: Cell<usize> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn compact_value_comparisons() -> usize {
+    COMPACT_VALUE_COMPARISONS.with(Cell::get)
+}
+
+#[cfg(test)]
+pub(crate) fn reset_compact_value_comparisons() {
+    COMPACT_VALUE_COMPARISONS.with(|comparisons| comparisons.set(0));
 }
 
 /// How many serde value nodes have been packed into arenas.
@@ -474,6 +486,8 @@ impl fmt::Display for CompactValue {
 
 impl PartialEq for CompactValue {
     fn eq(&self, other: &Self) -> bool {
+        #[cfg(test)]
+        COMPACT_VALUE_COMPARISONS.with(|comparisons| comparisons.set(comparisons.get() + 1));
         if Rc::ptr_eq(&self.arena, &other.arena) && self.root == other.root {
             return true;
         }

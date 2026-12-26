@@ -2193,6 +2193,8 @@ fn check_saved_state(
     let mut policy_count = 0;
     let mut missing_policy_parent = false;
     while let Some(id) = policy_ids.pop() {
+        #[cfg(test)]
+        rebuild_tests::record_restore_policy_step();
         if !visited.insert(id.clone()) {
             continue;
         }
@@ -10174,9 +10176,26 @@ mod rebuild_tests {
         );
     }
 
+    thread_local! {
+        static RESTORE_POLICY_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    pub(super) fn record_restore_policy_step() {
+        RESTORE_POLICY_STEPS.with(|steps| steps.set(steps.get() + 1));
+    }
+
+    fn measure_restore_view_work<T>(run: impl FnOnce() -> T) -> (T, usize) {
+        RESTORE_POLICY_STEPS.with(|steps| steps.set(0));
+        arena::reset_compact_value_comparisons();
+        let value = run();
+        let work =
+            RESTORE_POLICY_STEPS.with(std::cell::Cell::get) + arena::compact_value_comparisons();
+        (value, work)
+    }
+
     #[test]
     fn chained_distinct_views_restore_linearly() {
-        let measure_views = |count: usize| -> (std::time::Duration, std::time::Duration) {
+        let measure_views = |count: usize| -> (usize, usize) {
             let mut prepared = PreparedEvaluationInput::new(EvaluationOptions {
                 selected_view: String::new(),
                 import_selections: BTreeMap::new(),
@@ -10233,36 +10252,34 @@ mod rebuild_tests {
             let full_bytes = state.checkpoint("chained-views").unwrap();
             let result_bytes = state.result_checkpoint("chained-views").unwrap();
 
-            let start_full = std::time::Instant::now();
-            let restored_full =
-                EvaluatedState::restore_host_checkpoint(&full_bytes, "chained-views").unwrap();
-            let full_elapsed = start_full.elapsed();
-
-            let start_result = std::time::Instant::now();
-            let restored_result = EvaluatedState::restore_host_result_checkpoint(
-                &result_bytes,
-                "chained-views",
-                records,
-            )
-            .unwrap();
-            let result_elapsed = start_result.elapsed();
+            let (restored_full, full_work) = measure_restore_view_work(|| {
+                EvaluatedState::restore_host_checkpoint(&full_bytes, "chained-views").unwrap()
+            });
+            let (restored_result, result_work) = measure_restore_view_work(|| {
+                EvaluatedState::restore_host_result_checkpoint(
+                    &result_bytes,
+                    "chained-views",
+                    records,
+                )
+                .unwrap()
+            });
 
             assert_eq!(restored_full.evaluation(), state.evaluation());
             assert_eq!(restored_result.evaluation(), state.evaluation());
-            (full_elapsed, result_elapsed)
+            (full_work, result_work)
         };
 
         let (small_full, small_res) = measure_views(200);
         let (large_full, large_res) = measure_views(1_000);
         eprintln!(
-            "chained_distinct_views_restore_linearly: 200=({small_full:?}, {small_res:?}), 1000=({large_full:?}, {large_res:?})"
+            "chained_distinct_views_restore_linearly: 200=({small_full}, {small_res}), 1000=({large_full}, {large_res})"
         );
         assert!(
-            large_full < small_full * 8
-                && large_res < small_res * 8
-                && large_full < std::time::Duration::from_secs(1)
-                && large_res < std::time::Duration::from_secs(1),
-            "1000 chained views restore grew super-linearly: 200=({small_full:?}, {small_res:?}), 1000=({large_full:?}, {large_res:?})"
+            small_full >= 200
+                && small_res >= 200
+                && large_full <= small_full * 6
+                && large_res <= small_res * 6,
+            "1000 chained views restore work grew super-linearly: 200=({small_full}, {small_res}), 1000=({large_full}, {large_res})"
         );
     }
 
