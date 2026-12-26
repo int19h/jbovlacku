@@ -422,122 +422,147 @@ for (const outcome of ["unreachable", "malformed"] as const) {
   });
 }
 
-test("personal roots use accepted continuity from the cached snapshot, including zero and removal", async ({
+test("personal roots use accepted continuity from the ranking base, including zero and removal", async ({
   page,
 }) => {
+  const f = fixture();
   await page.goto("/");
+  const { source, sourceView } = await page.evaluate(async (fx) => {
+    const { loadRecord } = await import(String("/src/data/api.ts"));
+    return {
+      source: await loadRecord(fx.definitions.cukta1),
+      sourceView: await loadRecord(fx.view),
+    };
+  }, f);
+  const { readFile } = await import("node:fs/promises");
+  const nodeCore = await import("../../../packages/core/src/index.ts");
+  await nodeCore.initializeCore(
+    await readFile(
+      new URL(
+        "../../../packages/core/generated/jvc_runtime_bg.wasm",
+        import.meta.url,
+      ),
+    ),
+  );
+  const oldSeed = crypto.getRandomValues(new Uint8Array(32));
+  const nextSeed = crypto.getRandomValues(new Uint8Array(32));
+  const old = nodeCore.identityFromSeed(oldSeed);
+  const successor = nodeCore.identityFromSeed(nextSeed);
+  const create = (
+    seed: Uint8Array,
+    previous: string[],
+    action: Record<string, unknown>,
+    body: unknown = null,
+  ) =>
+    nodeCore.createEvent(
+      seed,
+      previous,
+      crypto.randomUUID().replaceAll("-", ""),
+      action,
+      body,
+    );
+  const definition = create(
+    oldSeed,
+    [],
+    { ...(source.envelope.header.action as Record<string, unknown>), parents: [] },
+    source.body,
+  );
+  const judgment = create(oldSeed, [definition.envelope.id], {
+    kind: "judgment.set",
+    target: definition.envelope.id,
+    value: "bless",
+  });
+  const transfer = create(oldSeed, [judgment.envelope.id], {
+    kind: "identity.transfer",
+    successor,
+  });
+  const accept = create(nextSeed, [], {
+    kind: "identity.accept",
+    transfer: transfer.envelope.id,
+  });
+  const view = create(
+    crypto.getRandomValues(new Uint8Array(32)),
+    [],
+    { kind: "view.publish", parents: [] },
+    {
+      ...(sourceView.body as Record<string, unknown>),
+      roots: [{ identity: old, q: { numerator: 1, denominator: 2 } }],
+      import_sets: [],
+    },
+  );
+  const records = [definition, judgment, transfer, accept, view];
+  let revision = 1;
+  const buildInputs = (items: typeof records) => {
+    const snapshot = "sha256:" + String(revision++).padStart(64, "0");
+    const baseId = "sha256:" + String(revision++).padStart(64, "0");
+    const session = nodeCore.evaluateSession({
+      events: items.map((i) =>
+        nodeCore.canonicalize(nodeCore.utf8(JSON.stringify(i.envelope))),
+      ),
+      bodies: Object.fromEntries(
+        items
+          .filter((i) => i.body !== null)
+          .map((i) => [
+            i.envelope.id,
+            nodeCore.canonicalize(nodeCore.utf8(JSON.stringify(i.body))),
+          ]),
+      ),
+      selected_view: view.envelope.id,
+      import_selections: {},
+    });
+    try {
+      const base = JSON.parse(session.rankingBase());
+      const wordInputs = {
+        ...session.rankingInputs(f.words.cukta),
+        base: baseId,
+        logical_inventory: "sha256:" + "a".repeat(64),
+      };
+      return {
+        baseResponse: {
+          snapshot,
+          view: view.envelope.id,
+          id: baseId,
+          base,
+        },
+        wordResponse: {
+          status_version: 2,
+          snapshot,
+          view: view.envelope.id,
+          calculation: null,
+          word: { language: "jbo", spelling: "cukta" },
+          definitions: [definition.envelope.id],
+          rafsi: [],
+          assignments: [],
+          scores: [],
+          statuses: [],
+          layers: [],
+          unavailable_scores: [],
+          ranking_inputs: wordInputs,
+        },
+      };
+    } finally {
+      session.free();
+    }
+  };
+  const withAccept = buildInputs(records);
+  const withoutAccept = buildInputs(records.filter((item) => item !== accept));
+
   const result = await page.evaluate(
-    async ({ corePath, f }) => {
-      const core = await import(corePath);
-      await core.initializeCore();
-      const { loadRecord } = await import(String("/src/data/api.ts"));
+    async ({ f, old, successor, viewId, withAccept, withoutAccept }) => {
       const { LocalStore, emptyOverlay } = await import(
         String("/src/data/store.ts")
       );
-      const { PersonalCalculator } = await import(
-        String("/src/data/personal.ts")
-      );
+      const { Ranker } = await import(String("/src/data/ranker.ts"));
       const { effectiveOverlay, overlayDigest } = await import(
         String("/src/data/overlay.ts")
       );
-      const oldSeed = crypto.getRandomValues(new Uint8Array(32));
-      const nextSeed = crypto.getRandomValues(new Uint8Array(32));
-      const old = core.identityFromSeed(oldSeed),
-        successor = core.identityFromSeed(nextSeed);
-      const source = await loadRecord(f.definitions.cukta1);
-      const sourceView = await loadRecord(f.view);
-      const create = (
-        seed: Uint8Array,
-        previous: string[],
-        action: unknown,
-        body: unknown = null,
-      ) =>
-        core.createEvent(
-          seed,
-          previous,
-          crypto.randomUUID().replaceAll("-", ""),
-          action,
-          body,
-        );
-      const definition = create(
-        oldSeed,
-        [],
-        { ...source.envelope.header.action, parents: [] },
-        source.body,
-      );
-      const judgment = create(oldSeed, [definition.envelope.id], {
-        kind: "judgment.set",
-        target: definition.envelope.id,
-        value: "bless",
-      });
-      const transfer = create(oldSeed, [judgment.envelope.id], {
-        kind: "identity.transfer",
-        successor,
-      });
-      const accept = create(nextSeed, [], {
-        kind: "identity.accept",
-        transfer: transfer.envelope.id,
-      });
-      const view = create(
-        crypto.getRandomValues(new Uint8Array(32)),
-        [],
-        { kind: "view.publish", parents: [] },
-        {
-          ...sourceView.body,
-          roots: [{ identity: old, q: { numerator: 1, denominator: 2 } }],
-          import_sets: [],
-        },
-      );
       const store = new LocalStore(`continuity-${crypto.randomUUID()}`);
-      const records = [definition, judgment, transfer, accept, view];
-      for (const item of records)
-        await store.put("records", item.envelope.id, {
-          id: item.envelope.id,
-          envelope: core.canonicalize(core.utf8(JSON.stringify(item.envelope))),
-          body: item.body
-            ? core.canonicalize(core.utf8(JSON.stringify(item.body)))
-            : null,
-          bodyHash: item.envelope.header.content?.hash ?? null,
-          bodyStatus: item.body ? "present" : "none",
-        });
-      let revision = 1;
-      const inventory = async (items: any[]) => {
-        const snapshot = "sha256:" + String(revision++).padStart(64, "0");
-        const ids = items.map((i) => i.envelope.id).sort();
-        const inventory = {
-          snapshot,
-          logical_inventory: "sha256:" + "a".repeat(64),
-          events_digest: core.contentHash(
-            core.utf8(
-              ids
-                .map(
-                  (id) =>
-                    core.canonicalize(
-                      core.utf8(
-                        JSON.stringify(
-                          items.find((item) => item.envelope.id === id)
-                            .envelope,
-                        ),
-                      ),
-                    ) + "\n",
-                )
-                .join(""),
-            ),
-          ),
-          view: view.envelope.id,
-          events: ids,
-          bodies: items
-            .filter((i) => i.body)
-            .map((i) => i.envelope.header.content.hash)
-            .sort(),
-          selections: [],
-        };
-        await store.commitInventory(inventory);
-      };
-      await inventory(records);
-      const calculator = new PersonalCalculator(store, async () => ({
-        identity: successor,
-      }));
+      let current = withAccept;
+      const ranker = new Ranker(
+        store,
+        { identity: successor },
+        async () => current.baseResponse,
+      );
       const supports = [];
       for (const change of [
         undefined,
@@ -548,35 +573,40 @@ test("personal roots use accepted continuity from the cached snapshot, including
         if (change !== undefined)
           overlay.root_changes.push({ identity: old, q: change });
         await store.setOverlay(overlay);
-        calculator.invalidate();
-        const ranked = await calculator.rankWord(f.words.cukta);
+        const ranked = await ranker.rank(f.words.cukta, current.wordResponse);
         if (!ranked.scores.length)
-          throw new Error(
-            JSON.stringify({ ranked, status: calculator.status }),
-          );
+          throw new Error(JSON.stringify({ ranked }));
         supports.push(ranked.scores[0].support);
       }
       await store.setOverlay(emptyOverlay());
       await store.put("keys", `handover-of:${successor}`, { old, successor });
       // The next snapshot omits the acceptance. Local lifecycle metadata cannot supply continuity.
-      await inventory(records.filter((item) => item !== accept));
-      calculator.invalidate();
-      const status = await calculator.ensure();
+      current = withoutAccept;
+      const rankedWithoutAccept = await ranker.rank(
+        f.words.cukta,
+        current.wordResponse,
+      );
       const expected = overlayDigest(
         effectiveOverlay(
           emptyOverlay(),
-          view.envelope.id,
+          viewId,
           { identity: successor, actors: {} },
           [old],
         ),
       );
-      calculator.cancel();
       const db = await store.database;
       db.close();
       indexedDB.deleteDatabase(db.name);
-      return { supports, digest: status.overlay, expected };
+      return { supports, digest: rankedWithoutAccept.overlay, expected };
     },
-    { corePath, f: fixture() },
+    {
+      f,
+      old,
+      successor,
+      viewId: view.envelope.id,
+      withAccept,
+      withoutAccept,
+    },
   );
   expect(result.supports).toEqual([
     [

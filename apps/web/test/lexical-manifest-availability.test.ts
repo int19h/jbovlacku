@@ -41,35 +41,13 @@ test("an unconfigured view declaration is never loaded or saved as a signed poli
   });
   const unconfigured = await page.evaluate(async () => {
     const { loadSiteView } = await import(String("/src/data/view.ts"));
-    const { syncRecords, RecordsError } = await import(
-      String("/src/data/records.ts")
-    );
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const store = new LocalStore("unconfigured-view-regression");
-    const policy = await loadSiteView();
-    let failure = null;
-    try {
-      await syncRecords(store);
-    } catch (error) {
-      failure = {
-        recordsError: error instanceof RecordsError,
-        kind: error instanceof RecordsError ? (error as any).kind : null,
-        message: (error as Error).message,
-      };
-    }
-    return { policy, failure, saved: await store.keys("inventory") };
+    return { policy: await loadSiteView() };
   });
   expect(unconfigured.policy).toEqual({
     id: "",
     body: null,
     error: "The server did not report its selected view.",
   });
-  expect(unconfigured.failure).toEqual({
-    recordsError: true,
-    kind: "invalid",
-    message: "The server did not report its selected view.",
-  });
-  expect(unconfigured.saved).toEqual([]);
   expect(sentinelFetches).toEqual([]);
   expect(probes).toEqual([]);
   await page.goto("/trust");
@@ -82,44 +60,31 @@ test("an unconfigured view declaration is never loaded or saved as a signed poli
     page.evaluate(async (selected) => {
       const { setPreferredView } = await import(String("/src/data/api.ts"));
       const { loadSiteView } = await import(String("/src/data/view.ts"));
-      const { syncRecords } = await import(String("/src/data/records.ts"));
-      const { LocalStore } = (await import(
-        String("/src/data/store.ts")
-      )) as typeof import("../src/data/store.ts");
-      const store = new LocalStore("unconfigured-view-regression");
       setPreferredView(selected);
       const policy = await loadSiteView();
-      const inventory = await syncRecords(store);
-      const saved = await store.get<{ view: string }>("inventory", "latest");
       setPreferredView(null);
-      return { policy, view: inventory.view, savedView: saved?.view };
+      return { policy };
     }, selected);
   // A real reader selection overrides the absent server selection without evaluation.
   const preferred = await readSelection(f.views.shun);
   expect(preferred.policy.id).toBe(f.views.shun);
   expect(preferred.policy.error).toBeNull();
   expect(preferred.policy.body).not.toBeNull();
-  expect(preferred.view).toBe(f.views.shun);
-  expect(preferred.savedView).toBe(f.views.shun);
   declaration = "real";
   const configured = await readSelection(null);
   expect(configured.policy.id).toBe(f.view);
   expect(configured.policy.error).toBeNull();
-  expect(configured.view).toBe(f.view);
-  expect(configured.savedView).toBe(f.view);
   expect(sentinelFetches).toEqual([]);
   expect(probes).toEqual([]);
   declaration = "legacy";
   const legacy = await readSelection(null);
   expect(legacy.policy.id).toBe(f.view);
   expect(legacy.policy.error).toBeNull();
-  expect(legacy.view).toBe(f.view);
-  expect(legacy.savedView).toBe(f.view);
   expect(probes.length).toBeGreaterThan(0);
   expect(sentinelFetches).toEqual([]);
 });
 
-test("unavailable package discovery preserves record sync, own history, signed policy inspection, and cached packages", async ({
+test("unavailable package discovery preserves own history, signed policy inspection, and cached packages", async ({
   page,
 }) => {
   const f = fixture();
@@ -177,17 +142,15 @@ test("unavailable package discovery preserves record sync, own history, signed p
   const result = await page.evaluate(
     async ({ identity, selected }) => {
       const { LocalStore } = await import(String("/src/data/store.ts"));
-      const { syncRecords, loadRecords } = await import(
-        String("/src/data/records.ts")
-      );
       const { loadOwnHistory } = await import(String("/src/data/history.ts"));
       const { loadSiteView } = await import(String("/src/data/view.ts"));
-      const { setPreferredView } = await import(String("/src/data/api.ts"));
+      const { getManifest, setPreferredView } = await import(
+        String("/src/data/api.ts")
+      );
       const { downloadPackage } = await import(String("/src/data/search.ts"));
       const store = new LocalStore();
       const cached = await store.get("packages", "en");
-      const inventory = await syncRecords(store);
-      const records = await loadRecords(store, inventory);
+      const manifest = await getManifest();
       const history = await loadOwnHistory(store, identity);
       const policy = await loadSiteView();
       let downloadError = "";
@@ -198,15 +161,12 @@ test("unavailable package discovery preserves record sync, own history, signed p
       }
       setPreferredView(selected);
       const preferred = await loadSiteView();
-      const preferredInventory = await syncRecords(store);
       setPreferredView(null);
       return {
-        inventory,
-        count: records.events.length,
+        snapshot: manifest.snapshot,
         history: { complete: history.complete, snapshot: history.snapshot },
         policy,
         preferred,
-        preferredInventoryView: preferredInventory.view,
         downloadError,
         retained:
           JSON.stringify(cached) ===
@@ -215,15 +175,12 @@ test("unavailable package discovery preserves record sync, own history, signed p
     },
     { identity: f.identities.author, selected: f.views.shun },
   );
-  expect(result.count).toBeGreaterThan(0);
-  expect(result.inventory.view).toBe(f.view);
   expect(result.history.complete).toBe(true);
-  expect(result.history.snapshot).toBe(result.inventory.snapshot);
+  expect(result.history.snapshot).toBe(result.snapshot);
   expect(result.policy.id).toBe(f.view);
   expect(result.policy.body).not.toBeNull();
   expect(result.policy.error).toBeNull();
   expect(result.preferred.id).toBe(f.views.shun);
-  expect(result.preferredInventoryView).toBe(f.views.shun);
   expect(result.downloadError).toContain(
     "Search packages are temporarily unavailable.",
   );
@@ -265,17 +222,13 @@ test("unavailable package discovery preserves record sync, own history, signed p
   malformed = null;
   legacy = true;
   const old = await page.evaluate(async () => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const { syncRecords } = await import(String("/src/data/records.ts"));
     const { loadSiteView } = await import(String("/src/data/view.ts"));
     const { downloadPackage } = await import(String("/src/data/search.ts"));
     return {
-      inventory: await syncRecords(new LocalStore()),
       policy: await loadSiteView(),
       package: await downloadPackage("en"),
     };
   });
-  expect(old.inventory.view).toBe(f.view);
   expect(old.policy.id).toBe(f.view);
   expect(old.package.entries.length).toBeGreaterThan(0);
   expect(probes.length).toBeGreaterThan(0);

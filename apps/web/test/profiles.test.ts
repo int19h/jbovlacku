@@ -206,41 +206,39 @@ test("the personal view follows the chosen profile, private blocks and own publi
     async ({ corePath, view, wordId }) => {
       const core = await import(corePath);
       await core.initializeCore();
-      const { loadRecords, syncRecords } = await import(
-        String("/src/data/records.ts")
-      );
+      const { getWord } = await import(String("/src/data/api.ts"));
       const { LocalStore } = await import(String("/src/data/store.ts"));
       const { effectiveOverlay } = await import(String("/src/data/overlay.ts"));
       const store = new LocalStore();
-      const inventory = await syncRecords(store);
-      const records = await loadRecords(store, inventory);
+      const word = await getWord(wordId, { view, inputs: true, fresh: true });
+      const baseRes = await (
+        await fetch(
+          `/api/v1/ranking-base?snapshot=${encodeURIComponent(word.snapshot)}&view=${encodeURIComponent(word.view)}`,
+        )
+      ).json();
       const identity = (await store.get("keys", "selected"))?.identity ?? null;
-      const viewBody = JSON.parse(records.bodies[inventory.view]);
       const overlay = effectiveOverlay(
         await store.overlay(),
         view,
-        { identity },
-        viewBody.roots.map((r: any) => r.identity),
+        { identity, actors: baseRes.base.key_actor },
+        baseRes.base.policy.roots.map((r: any) => r.identity),
       );
-      const session = core.evaluateSession({
-        events: records.events,
-        bodies: records.bodies,
-        selected_view: view,
-        import_selections: records.selections,
-        overlay,
-      });
-      const ranking = session.rankWord(wordId);
-      session.free();
-      return {
-        view: inventory.view,
-        algorithm: ranking.calculation.algorithm,
-        nets: Object.fromEntries(
-          ranking.scores.map((s: any) => [
-            s.target,
-            `${s.net[0].numerator}/${s.net[0].denominator}`,
-          ]),
-        ),
-      };
+      const ranker = core.createPersonalRanker(baseRes.base);
+      try {
+        const ranking = ranker.rank(wordId, word.ranking_inputs, overlay, 64);
+        return {
+          view: word.view,
+          algorithm: ranking.calculation.algorithm,
+          nets: Object.fromEntries(
+            ranking.scores.map((s: any) => [
+              s.target,
+              `${s.net[0].numerator}/${s.net[0].denominator}`,
+            ]),
+          ),
+        };
+      } finally {
+        ranker.free();
+      }
     },
     { corePath, view: f.views.shun, wordId: f.words.dunda },
   );
