@@ -139,6 +139,10 @@ test("Playwright discovery excludes Node unit execution and keeps browser cases"
 });
 
 test("both build outputs carry the software license, exact morphology notice, and index links", async () => {
+  assert.deepEqual(
+    await readFile(join(root, ".dockerignore")),
+    await readFile(join(root, ".containerignore")),
+  );
   const license = await readFile(join(root, "LICENSE"));
   const notice = await readFile(
     join(root, "packages/morphology/THIRD-PARTY-NOTICES.md"),
