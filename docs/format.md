@@ -272,7 +272,7 @@ Interpretation is effective, pending, suspended, inert, or unavailable. The firs
 | 13 | Any action except a publication, view, or `identity.*` action | A transfer with a complete own history or a resolved compromise cutoff excludes it under section 6. | inert |
 | 14 | Any action | No earlier line applies. | effective |
 
-A publication is a `definition.publish` or `rafsi.publish` action. The body of any other action, such as an explanation or the reason of a report, does not change the interpretation.
+A publication is a `definition.publish` or `rafsi.publish` action. Only the actions in line 2 use their own bodies to decide interpretation.
 An action's own history is incomplete if a predecessor at any depth is missing or belongs to another key.
 A key that takes part in no accepted transfer forms a continuity group of its own.
 
@@ -293,7 +293,7 @@ An `import.status` has permission if both of these conditions hold:
 - The target has a valid body that names a numeric source account with source-id evidence.
 - In the action's strict causal past, the register of that account uniquely selects the claim that the action names, as section 11 specifies.
 
-So a missing claim or a missing target body gives no permission. A missing observation of the claim does not change the interpretation, but the action then has no effect on the imported status.
+So a missing claim or a missing target body gives no permission. Observation evidence is separate from this permission test. Section 11 determines the effect of carried decisions on imported status.
 
 A receipt can also name reasons from later lines. They do not change the interpretation. An incomplete history suspends the influence of its group even if an earlier line decides a receipt.
 Rejected encoding or signatures never become admitted events. Local withholding is an availability decision, not an editorial verdict.
