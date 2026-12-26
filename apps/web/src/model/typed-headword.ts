@@ -3,6 +3,7 @@ import {
   fitsSavedComponent,
   PACKAGE_RAFSI_LIMIT,
   PackageValidationError,
+  rafsiPair,
   validPackageRafsi,
 } from "../data/saved-package.ts";
 /**
@@ -11,6 +12,7 @@ import {
  */
 import {
   analyzeWord,
+  authorSpelling,
   buildLujvo,
   morphologyProfile,
   rafsiPairId,
@@ -48,7 +50,7 @@ import {
 import { detectWord, supportsJoins } from "./word-form.ts";
 export { detectWord } from "./word-form.ts";
 
-export const typedWord = (spelling: string) => spelling.trim().normalize("NFC");
+export const typedWord = (spelling: string) => authorSpelling(spelling);
 /** Keep authored fields and flag evidence and annotations after a spelling edit. */
 export function changeTypedWord(draft: Draft, spelling: string) {
   const previousSpelling = typedWord(draft.spelling);
@@ -319,20 +321,14 @@ function signedComponent(
       unresolvedSource: "Link a source word if you know it.",
     };
   }
+  // The rafsi of a compound part has its own rule. A claim can name fewer strings.
+  const pair = zei ? null : rafsiPair(wordId(component.word), component.rafsi);
   return {
     id: componentId(),
     spelling: component.word.spelling,
     kind: detectWord(component.word.spelling, profile).kind,
     definition: component.definition,
-    claims:
-      zei || !validPackageRafsi(component.rafsi)
-        ? []
-        : [
-            {
-              rafsi: component.rafsi,
-              pair: rafsiPairId(wordId(component.word), component.rafsi),
-            },
-          ],
+    claims: pair ? [{ rafsi: component.rafsi, pair }] : [],
     locked,
     gloss: "",
   };
@@ -909,7 +905,7 @@ export function typedLujvoState(
     joins: parts.slice(1).map((part) => part.join_before ?? ""),
     components: parts.map((part, index) => {
       const choices = sourceOptions(part, cached, zei);
-      const display = displayed?.[index]?.trim().normalize("NFC");
+      const display = displayed && authorSpelling(displayed[index] ?? "");
       if (choices.length === 1)
         return display &&
           fitsComponentSpelling(display) &&

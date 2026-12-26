@@ -25,10 +25,10 @@ import type {
   RichText,
 } from "./types.ts";
 import { lexicalKinds } from "./types.ts";
+import { rafsiPair } from "../data/saved-package.ts";
 import {
   buildLujvo,
   analyzeWord,
-  rafsiPairId,
   wordId,
 } from "../../../../packages/core/src/browser.ts";
 import {
@@ -422,6 +422,10 @@ export function applyProposals(draft: Draft, result: Suggestion) {
           compound.components.length < 2
         )
           throw new Error("The suggested components are invalid.");
+        const claimed = (c: Compound["components"][number]) => {
+          const pair = rafsiPair(wordId(c.word), c.rafsi);
+          return pair ? [{ rafsi: c.rafsi, pair }] : [];
+        };
         const components = compound.components.map((c) => ({
           id: componentId(),
           spelling: c.word.spelling,
@@ -431,9 +435,7 @@ export function applyProposals(draft: Draft, result: Suggestion) {
           ).kind,
           definition: c.definition,
           gloss: "",
-          claims: c.rafsi
-            ? [{ rafsi: c.rafsi, pair: rafsiPairId(wordId(c.word), c.rafsi) }]
-            : [],
+          claims: claimed(c),
           locked: c.rafsi || null,
         }));
         const built = buildLujvo({

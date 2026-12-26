@@ -24,7 +24,6 @@ wasm-bindgen = "=0.2.105"
 ssh-encoding = { version = "=0.2.0", features = ["std"] }
 num-bigint = "=0.4.6"
 num-integer = "=0.1.46"
-url = "=2.5.7"
 language-tags = "=0.3.2"
 
 [dev-dependencies]

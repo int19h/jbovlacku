@@ -30,33 +30,21 @@ The license texts below retain upstream wording. Shared text appears once with e
 | `curve25519-dalek` | 4.1.3 | BSD-3-Clause | [Repository](https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek) |
 | `der` | 0.7.10 | Apache-2.0 OR MIT | [Repository](https://github.com/RustCrypto/formats/tree/master/der) |
 | `digest` | 0.10.7 | MIT OR Apache-2.0 | [Repository](https://github.com/RustCrypto/traits) |
-| `displaydoc` | 0.2.7 | MIT OR Apache-2.0 | [Repository](https://github.com/yaahc/displaydoc) |
 | `ecdsa` | 0.16.9 | Apache-2.0 OR MIT | [Repository](https://github.com/RustCrypto/signatures/tree/master/ecdsa) |
 | `ed25519` | 2.2.3 | Apache-2.0 OR MIT | [Repository](https://github.com/RustCrypto/signatures/tree/master/ed25519) |
 | `ed25519-dalek` | 2.2.0 | BSD-3-Clause | [Repository](https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek) |
 | `elliptic-curve` | 0.13.8 | Apache-2.0 OR MIT | [Repository](https://github.com/RustCrypto/traits/tree/master/elliptic-curve) |
 | `ff` | 0.13.1 | MIT/Apache-2.0 | [Repository](https://github.com/zkcrypto/ff) |
-| `form_urlencoded` | 1.2.2 | MIT OR Apache-2.0 | [Repository](https://github.com/servo/rust-url) |
 | `generic-array` | 0.14.7 | MIT | [Repository](https://github.com/fizyk20/generic-array.git) |
 | `getrandom` | 0.2.17 | MIT OR Apache-2.0 | [Repository](https://github.com/rust-random/getrandom) |
 | `group` | 0.13.0 | MIT/Apache-2.0 | [Repository](https://github.com/zkcrypto/group) |
 | `hex` | 0.4.3 | MIT OR Apache-2.0 | [Repository](https://github.com/KokaKiwi/rust-hex) |
 | `hmac` | 0.12.1 | MIT OR Apache-2.0 | [Repository](https://github.com/RustCrypto/MACs) |
-| `icu_collections` | 2.3.0 | Unicode-3.0 | [Repository](https://github.com/unicode-org/icu4x) |
-| `icu_locale_core` | 2.3.0 | Unicode-3.0 | [Repository](https://github.com/unicode-org/icu4x) |
-| `icu_normalizer` | 2.3.0 | Unicode-3.0 | [Repository](https://github.com/unicode-org/icu4x) |
-| `icu_normalizer_data` | 2.3.0 | Unicode-3.0 | [Repository](https://github.com/unicode-org/icu4x) |
-| `icu_properties` | 2.3.0 | Unicode-3.0 | [Repository](https://github.com/unicode-org/icu4x) |
-| `icu_properties_data` | 2.3.0 | Unicode-3.0 | [Repository](https://github.com/unicode-org/icu4x) |
-| `icu_provider` | 2.3.1 | Unicode-3.0 | [Repository](https://github.com/unicode-org/icu4x) |
-| `idna` | 1.1.0 | MIT OR Apache-2.0 | [Repository](https://github.com/servo/rust-url/) |
-| `idna_adapter` | 1.2.2 | Apache-2.0 OR MIT | [Repository](https://github.com/hsivonen/idna_adapter) |
 | `inout` | 0.1.4 | MIT OR Apache-2.0 | [Repository](https://github.com/RustCrypto/utils) |
 | `itoa` | 1.0.18 | MIT OR Apache-2.0 | [Repository](https://github.com/dtolnay/itoa) |
 | `language-tags` | 0.3.2 | MIT/Apache-2.0 | [Repository](https://github.com/pyfisch/rust-language-tags) |
 | `lazy_static` | 1.5.1 | MIT OR Apache-2.0 | [Repository](https://github.com/rust-lang-nursery/lazy-static.rs) |
 | `libm` | 0.2.16 | MIT | [Repository](https://github.com/rust-lang/compiler-builtins) |
-| `litemap` | 0.8.3 | Unicode-3.0 | [Repository](https://github.com/unicode-org/icu4x) |
 | `memchr` | 2.8.3 | Unlicense OR MIT | [Repository](https://github.com/BurntSushi/memchr) |
 | `num-bigint` | 0.4.6 | MIT OR Apache-2.0 | [Repository](https://github.com/rust-num/num-bigint) |
 | `num-bigint-dig` | 0.8.6 | MIT/Apache-2.0 | [Repository](https://github.com/dignifiedquire/num-bigint) |
@@ -69,10 +57,8 @@ The license texts below retain upstream wording. Shared text appears once with e
 | `p384` | 0.13.1 | Apache-2.0 OR MIT | [Repository](https://github.com/RustCrypto/elliptic-curves/tree/master/p384) |
 | `p521` | 0.13.3 | Apache-2.0 OR MIT | [Repository](https://github.com/RustCrypto/elliptic-curves/tree/master/p521) |
 | `pem-rfc7468` | 0.7.0 | Apache-2.0 OR MIT | [Repository](https://github.com/RustCrypto/formats/tree/master/pem-rfc7468) |
-| `percent-encoding` | 2.3.2 | MIT OR Apache-2.0 | [Repository](https://github.com/servo/rust-url/) |
 | `pkcs1` | 0.7.5 | Apache-2.0 OR MIT | [Repository](https://github.com/RustCrypto/formats/tree/master/pkcs1) |
 | `pkcs8` | 0.10.2 | Apache-2.0 OR MIT | [Repository](https://github.com/RustCrypto/formats/tree/master/pkcs8) |
-| `potential_utf` | 0.1.6 | Unicode-3.0 | [Repository](https://github.com/unicode-org/icu4x) |
 | `ppv-lite86` | 0.2.21 | MIT OR Apache-2.0 | [Repository](https://github.com/cryptocorrosion/cryptocorrosion) |
 | `primeorder` | 0.13.6 | Apache-2.0 OR MIT | [Repository](https://github.com/RustCrypto/elliptic-curves/tree/master/primeorder) |
 | `proc-macro2` | 1.0.107 | MIT OR Apache-2.0 | [Repository](https://github.com/dtolnay/proc-macro2) |
@@ -96,39 +82,25 @@ The license texts below retain upstream wording. Shared text appears once with e
 | `serde_json_canonicalizer` | 0.3.2 | MIT | [Repository](https://github.com/evik42/serde-json-canonicalizer) |
 | `sha2` | 0.10.9 | MIT OR Apache-2.0 | [Repository](https://github.com/RustCrypto/hashes) |
 | `signature` | 2.2.0 | Apache-2.0 OR MIT | [Repository](https://github.com/RustCrypto/traits/tree/master/signature) |
-| `smallvec` | 1.16.3 | MIT OR Apache-2.0 | [Repository](https://github.com/servo/rust-smallvec) |
 | `spin` | 0.9.9 | MIT | [Repository](https://github.com/mvdnes/spin-rs.git) |
 | `spki` | 0.7.3 | Apache-2.0 OR MIT | [Repository](https://github.com/RustCrypto/formats/tree/master/spki) |
 | `ssh-cipher` | 0.2.0 | Apache-2.0 OR MIT | [Repository](https://github.com/RustCrypto/SSH/tree/master/ssh-cipher) |
 | `ssh-encoding` | 0.2.0 | Apache-2.0 OR MIT | [Repository](https://github.com/RustCrypto/SSH/tree/master/ssh-encoding) |
 | `ssh-key` | 0.6.7 | Apache-2.0 OR MIT | [Repository](https://github.com/RustCrypto/SSH/tree/master/ssh-key) |
-| `stable_deref_trait` | 1.2.1 | MIT OR Apache-2.0 | [Repository](https://github.com/storyyeller/stable_deref_trait) |
 | `subtle` | 2.6.1 | BSD-3-Clause | [Repository](https://github.com/dalek-cryptography/subtle) |
 | `syn` | 2.0.119 | MIT OR Apache-2.0 | [Repository](https://github.com/dtolnay/syn) |
 | `syn` | 3.0.7 | MIT OR Apache-2.0 | [Repository](https://github.com/dtolnay/syn) |
-| `synstructure` | 0.14.0 | MIT | [Repository](https://github.com/mystor/synstructure) |
-| `tinystr` | 0.8.4 | Unicode-3.0 | [Repository](https://github.com/unicode-org/icu4x) |
 | `tinyvec` | 1.13.3 | Zlib OR Apache-2.0 OR MIT | [Repository](https://github.com/Lokathor/tinyvec) |
 | `typenum` | 1.20.1 | MIT OR Apache-2.0 | [Repository](https://github.com/paholg/typenum) |
 | `unicode-ident` | 1.0.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | [Repository](https://github.com/dtolnay/unicode-ident) |
 | `unicode-normalization` | 0.1.24 | MIT/Apache-2.0 | [Repository](https://github.com/unicode-rs/unicode-normalization) |
-| `url` | 2.5.7 | MIT OR Apache-2.0 | [Repository](https://github.com/servo/rust-url) |
-| `utf8_iter` | 1.0.4 | Apache-2.0 OR MIT | [Repository](https://github.com/hsivonen/utf8_iter) |
 | `version_check` | 0.9.5 | MIT/Apache-2.0 | [Repository](https://github.com/SergioBenitez/version_check) |
 | `wasm-bindgen` | 0.2.105 | MIT OR Apache-2.0 | [Repository](https://github.com/wasm-bindgen/wasm-bindgen) |
 | `wasm-bindgen-macro` | 0.2.105 | MIT OR Apache-2.0 | [Repository](https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro) |
 | `wasm-bindgen-macro-support` | 0.2.105 | MIT OR Apache-2.0 | [Repository](https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro-support) |
 | `wasm-bindgen-shared` | 0.2.105 | MIT OR Apache-2.0 | [Repository](https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/shared) |
-| `writeable` | 0.6.4 | Unicode-3.0 | [Repository](https://github.com/unicode-org/icu4x) |
-| `yoke` | 0.8.3 | Unicode-3.0 | [Repository](https://github.com/unicode-org/icu4x) |
-| `yoke-derive` | 0.8.4 | Unicode-3.0 | [Repository](https://github.com/unicode-org/icu4x) |
 | `zerocopy` | 0.8.62 | BSD-2-Clause OR Apache-2.0 OR MIT | [Repository](https://github.com/google/zerocopy) |
-| `zerofrom` | 0.1.8 | Unicode-3.0 | [Repository](https://github.com/unicode-org/icu4x) |
-| `zerofrom-derive` | 0.1.8 | Unicode-3.0 | [Repository](https://github.com/unicode-org/icu4x) |
 | `zeroize` | 1.9.1 | Apache-2.0 OR MIT | [Repository](https://github.com/RustCrypto/utils) |
-| `zerotrie` | 0.2.5 | Unicode-3.0 | [Repository](https://github.com/unicode-org/icu4x) |
-| `zerovec` | 0.11.8 | Unicode-3.0 | [Repository](https://github.com/unicode-org/icu4x) |
-| `zerovec-derive` | 0.11.6 | Unicode-3.0 | [Repository](https://github.com/unicode-org/icu4x) |
 | `zmij` | 1.0.23 | MIT | [Repository](https://github.com/dtolnay/zmij) |
 
 ## npm lock inventory
@@ -398,11 +370,7 @@ Sources:
 - `base64 0.22.1 / LICENSE-APACHE`.
 - `bumpalo 3.20.3 / LICENSE-APACHE`.
 - `cfg-if 1.0.5 / LICENSE-APACHE`.
-- `displaydoc 0.2.7 / LICENSE-APACHE`.
-- `form_urlencoded 1.2.2 / LICENSE-APACHE`.
 - `group 0.13.0 / LICENSE-APACHE`.
-- `idna 1.1.0 / LICENSE-APACHE`.
-- `idna_adapter 1.2.2 / LICENSE-APACHE`.
 - `lazy_static 1.5.1 / LICENSE-APACHE`.
 - `num-bigint 0.4.6 / LICENSE-APACHE`.
 - `num-bigint-dig 0.8.6 / LICENSE-APACHE`.
@@ -411,12 +379,8 @@ Sources:
 - `num-rational 0.4.2 / LICENSE-APACHE`.
 - `num-traits 0.2.19 / LICENSE-APACHE`.
 - `once_cell 1.21.4 / LICENSE-APACHE`.
-- `percent-encoding 2.3.2 / LICENSE-APACHE`.
 - `rustc_version 0.4.1 / LICENSE-APACHE`.
-- `smallvec 1.16.3 / LICENSE-APACHE`.
-- `stable_deref_trait 1.2.1 / LICENSE-APACHE`.
 - `unicode-normalization 0.1.24 / LICENSE-APACHE`.
-- `url 2.5.7 / LICENSE-APACHE`.
 - `version_check 0.9.5 / LICENSE-APACHE`.
 - `wasm-bindgen 0.2.105 / LICENSE-APACHE`.
 - `wasm-bindgen-macro 0.2.105 / LICENSE-APACHE`.
@@ -1421,7 +1385,6 @@ DEALINGS IN THE SOFTWARE.
 
 Sources:
 
-- `displaydoc 0.2.7 / LICENSE-MIT`.
 - `group 0.13.0 / LICENSE-MIT`.
 - `itoa 1.0.18 / LICENSE-MIT`.
 - `lazy_static 1.5.1 / LICENSE-MIT`.
@@ -2075,42 +2038,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Source text 20c7855c364d
-
-Sources:
-
-- `form_urlencoded 1.2.2 / LICENSE-MIT`.
-
-SHA-256: `20c7855c364d57ea4c97889a5e8d98470a9952dade37bd9248b9a54431670e5e`.
-
-```text
-Copyright (c) 2013-2016 The rust-url developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
 ### Source text ad4fcfaf8d5b
 
 Sources:
@@ -2659,154 +2586,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-```
-
-### Source text f367c1b8e1aa
-
-Sources:
-
-- `icu_collections 2.3.0 / LICENSE`.
-- `icu_locale_core 2.3.0 / LICENSE`.
-- `icu_normalizer 2.3.0 / LICENSE`.
-- `icu_normalizer_data 2.3.0 / LICENSE`.
-- `icu_properties 2.3.0 / LICENSE`.
-- `icu_properties_data 2.3.0 / LICENSE`.
-- `icu_provider 2.3.1 / LICENSE`.
-- `litemap 0.8.3 / LICENSE`.
-- `potential_utf 0.1.6 / LICENSE`.
-- `tinystr 0.8.4 / LICENSE`.
-- `writeable 0.6.4 / LICENSE`.
-- `yoke 0.8.3 / LICENSE`.
-- `yoke-derive 0.8.4 / LICENSE`.
-- `zerofrom 0.1.8 / LICENSE`.
-- `zerofrom-derive 0.1.8 / LICENSE`.
-- `zerotrie 0.2.5 / LICENSE`.
-- `zerovec 0.11.8 / LICENSE`.
-- `zerovec-derive 0.11.6 / LICENSE`.
-
-SHA-256: `f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2`.
-
-```text
-UNICODE LICENSE V3
-
-COPYRIGHT AND PERMISSION NOTICE
-
-Copyright © 2020-2024 Unicode, Inc.
-
-NOTICE TO USER: Carefully read the following legal agreement. BY
-DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
-SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
-TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
-DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
-
-Permission is hereby granted, free of charge, to any person obtaining a
-copy of data files and any associated documentation (the "Data Files") or
-software and any associated documentation (the "Software") to deal in the
-Data Files or Software without restriction, including without limitation
-the rights to use, copy, modify, merge, publish, distribute, and/or sell
-copies of the Data Files or Software, and to permit persons to whom the
-Data Files or Software are furnished to do so, provided that either (a)
-this copyright and permission notice appear with all copies of the Data
-Files or Software, or (b) this copyright and permission notice appear in
-associated Documentation.
-
-THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
-KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
-THIRD PARTY RIGHTS.
-
-IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
-BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
-OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
-WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
-ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
-FILES OR SOFTWARE.
-
-Except as contained in this notice, the name of a copyright holder shall
-not be used in advertising or otherwise to promote the sale, use or other
-dealings in these Data Files or Software without prior written
-authorization of the copyright holder.
-
-SPDX-License-Identifier: Unicode-3.0
-
-—
-
-Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
-ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
-```
-
-### Source text b38f11f60967
-
-Sources:
-
-- `idna 1.1.0 / LICENSE-MIT`.
-- `percent-encoding 2.3.2 / LICENSE-MIT`.
-- `url 2.5.7 / LICENSE-MIT`.
-
-SHA-256: `b38f11f6096706e6de553dabe2a7ed142d59b6fa8c97e290c67496154745cdd5`.
-
-```text
-Copyright (c) 2013-2025 The rust-url developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-### Source text 8b43ce8accd6
-
-Sources:
-
-- `idna_adapter 1.2.2 / LICENSE-MIT`.
-
-SHA-256: `8b43ce8accd61e9d370b5ca9e9c4f953279b5c239926c62315b40e24df51b726`.
-
-```text
-Copyright (c) The rust-url developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 ```
 
 ### Source text 304b898acad7
@@ -4730,42 +4509,6 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Source text 0b28172679e0
-
-Sources:
-
-- `smallvec 1.16.3 / LICENSE-MIT`.
-
-SHA-256: `0b28172679e0009b655da42797c03fd163a3379d5cfa67ba1f1655e974a2a1a9`.
-
-```text
-Copyright (c) 2018 The Servo Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
 ### Source text 6ac8711fb340
 
 Sources:
@@ -4870,42 +4613,6 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Source text 5e05b024f653
-
-Sources:
-
-- `stable_deref_trait 1.2.1 / LICENSE-MIT`.
-
-SHA-256: `5e05b024f653a5ce199e77cbbbd42fb5553562ec714b819421ed0c3e552a75d7`.
-
-```text
-Copyright (c) 2017 Robert Grosse
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
 ### Source text d1fc1bc0d155
 
 Sources:
@@ -4946,30 +4653,11 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE. 
 ```
 
-### Source text 219920e865ee
-
-Sources:
-
-- `synstructure 0.14.0 / LICENSE`.
-
-SHA-256: `219920e865eee70b7dcfc948a86b099e7f4fe2de01bcca2ca9a20c0a033f2b59`.
-
-```text
-Copyright 2016 Nika Layzell
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
 ### Source text cfc7749b96f6
 
 Sources:
 
 - `tinyvec 1.13.3 / LICENSE-APACHE.md`.
-- `utf8_iter 1.0.4 / LICENSE-APACHE`.
 - `zeroize 1.9.1 / LICENSE-APACHE`.
 
 SHA-256: `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`.
@@ -5551,95 +5239,6 @@ SHA-256: `7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0`.
 
 ```text
 Copyright (c) 2015 The Rust Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-### Source text c30152c94a6d
-
-Sources:
-
-- `utf8_iter 1.0.4 / COPYRIGHT`.
-
-SHA-256: `c30152c94a6d75e021adbc52b3a52470366a46edb917e17deae3259251af244c`.
-
-```text
-Copyright Mozilla Foundation
-
-Licensed under the Apache License (Version 2.0), or the MIT license,
-(the "Licenses") at your option. You may not use this file except in
-compliance with one of the Licenses. You may obtain copies of the
-Licenses at:
-
-   https://www.apache.org/licenses/LICENSE-2.0
-   https://opensource.org/licenses/MIT
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the Licenses is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the Licenses for the specific language governing permissions and
-limitations under the Licenses.
-
---
-
-Test code is dedicated to the Public Domain when so designated (see
-the individual files for PD/CC0-dedicated sections).
-
---
-
-The implementation for Utf8CharIndices was adapted from the
-CharIndices implementation of the Rust standard library at revision
-ab32548539ec38a939c1b58599249f3b54130026
-(https://github.com/rust-lang/rust/blob/ab32548539ec38a939c1b58599249f3b54130026/library/core/src/str/iter.rs).
-
-Excerpt from https://github.com/rust-lang/rust/blob/ab32548539ec38a939c1b58599249f3b54130026/COPYRIGHT ,
-which refers to
-https://github.com/rust-lang/rust/blob/ab32548539ec38a939c1b58599249f3b54130026/LICENSE-APACHE
-and
-https://github.com/rust-lang/rust/blob/ab32548539ec38a939c1b58599249f3b54130026/LICENSE-MIT
-:
-
-For full authorship information, see the version control history or
-https://thanks.rust-lang.org
-
-Except as otherwise noted (below and/or in individual files), Rust is
-licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
-<http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
-<LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
-```
-
-### Source text 3fa4ca83dcc9
-
-Sources:
-
-- `utf8_iter 1.0.4 / LICENSE-MIT`.
-
-SHA-256: `3fa4ca83dcc9237839b1bdeb2e6d16bdfb5ec0c5ce42b24694d8bbf0dcbef72c`.
-
-```text
-Copyright Mozilla Foundation
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated

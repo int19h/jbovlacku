@@ -295,7 +295,9 @@ test("word links and code use accessible dialogs and preserve empty labels", asy
     .getByLabel("HTTPS address", { exact: true })
     .fill("http://example.org/");
   await web.getByRole("button", { name: "Insert", exact: true }).click();
-  await expect(web.getByRole("status")).toHaveText("Enter an HTTPS address.");
+  await expect(web.getByRole("status")).toHaveText(
+    "Enter an HTTPS address. It must start with https:// and name a host. It cannot hold a user name or password.",
+  );
   await web
     .getByLabel("HTTPS address", { exact: true })
     .fill("https://example.org/");

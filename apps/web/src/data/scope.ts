@@ -1,5 +1,9 @@
 /** Scope validation uses the same core schema as a public trust record. */
-import { createEvent, wordId } from "../../../../packages/core/src/browser.ts";
+import {
+  authorSpelling,
+  createEvent,
+  wordId,
+} from "../../../../packages/core/src/browser.ts";
 import type { TrustScope } from "../model/types.ts";
 const probeSeed = new Uint8Array(32);
 /** This disposable record stays in memory. It never uses the reader's key or leaves the browser. */
@@ -28,7 +32,7 @@ export function checkedScope(scope: TrustScope): TrustScope {
   const word =
     scope.word === "*" || scope.word.startsWith("jvw1:")
       ? scope.word
-      : wordId({ language: "jbo", spelling: scope.word.normalize("NFC") });
+      : wordId({ language: "jbo", spelling: authorSpelling(scope.word) });
   const checked = { ...scope, word };
   const error = scopeError(checked);
   if (error) throw new Error(error);

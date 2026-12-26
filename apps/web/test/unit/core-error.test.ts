@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  coreErrorText,
   isSpellingRefusal,
   nullOnSpellingRefusal,
 } from "../../src/lib/core-error.ts";
@@ -9,6 +10,17 @@ const SPELLING_REFUSAL = JSON.stringify({
   code: "spelling",
   message:
     "spelling must be nonempty NFC text without controls or edge whitespace",
+});
+
+test("a core error gives its reason without the JSON around it", () => {
+  assert.equal(
+    coreErrorText(SPELLING_REFUSAL),
+    "spelling must be nonempty NFC text without controls or edge whitespace",
+  );
+  assert.equal(coreErrorText(new Error("It failed.")), "It failed");
+  assert.equal(coreErrorText("not json"), "not json");
+  assert.equal(coreErrorText('{"code":"size"}'), '{"code":"size"}');
+  assert.equal(coreErrorText(null), "null");
 });
 
 test("the core spelling refusal becomes null", () => {

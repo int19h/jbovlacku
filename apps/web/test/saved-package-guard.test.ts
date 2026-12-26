@@ -1297,7 +1297,7 @@ test("saved shapes checks a later row before the rafsi pair selects a language",
 test("saved shapes bounds UTF-8 bytes and permits duplicate claims across word aliases", async ({
   page,
 }) => {
-  const boundary = "é".repeat(64);
+  const boundary = "ü".repeat(32);
   const alias = { ...validRow, word: { language: "jbo", spelling: "dján" } };
   const first = {
     ...alias,
@@ -2308,11 +2308,11 @@ test("saved shapes reject non-plain attribution dates on warm reuse and enforce 
   });
   await page.goto("/new/lujvo");
   const knownRafsi = page.getByLabel("Other rafsi you know").first();
-  await knownRafsi.fill("a".repeat(129));
+  await knownRafsi.fill("a".repeat(65));
   await knownRafsi.dispatchEvent("change");
   await expect(
     page.getByText(
-      "Each rafsi must fit within the builder limit of 128 bytes.",
+      "Each rafsi must be a valid spelling of at most 64 bytes.",
     ),
   ).toBeVisible();
   await knownRafsi.fill(

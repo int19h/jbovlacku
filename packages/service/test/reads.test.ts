@@ -1269,6 +1269,36 @@ test("account control marks present and absent unclaimed rows", async () => {
   );
 });
 
+test("account control accepts only an origin that a signed record can hold", async () => {
+  const { service, view } = await fixture();
+  const status = async (origin?: string) => {
+    const query = new URLSearchParams({
+      account: "41",
+      view: view.envelope.id,
+    });
+    if (origin !== undefined) query.set("origin", origin);
+    const response = await service.fetch(request(`/account-control?${query}`));
+    if (response.status !== 200)
+      assert.equal((await read(response)).code, "origin");
+    return response.status;
+  };
+  for (const origin of ["https://a.example", "https://[::1]:8443"])
+    assert.equal(await status(origin), 200, origin);
+  // A URL parser accepts the first three as origins, but the format does not.
+  for (const origin of [
+    "https://a_b.example",
+    "https://a..example",
+    "https://a.example.",
+    "https://A.example",
+    "https://a.example/",
+    "https://a.example:443",
+    "http://a.example",
+    "",
+    undefined,
+  ])
+    assert.equal(await status(origin), 400, origin);
+});
+
 test("account control allows 16 MiB and refuses a larger UTF-8 response", async () => {
   const { service, view } = await fixture();
   const origin = "https://source.example";

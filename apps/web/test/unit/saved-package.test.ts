@@ -455,7 +455,7 @@ test("dense lists reject missing indices and extra keys in both readers", () => 
 });
 
 test("both readers enforce the UTF-8 rafsi boundary", () => {
-  const boundary = "é".repeat(64);
+  const boundary = "ü".repeat(32);
   const accepted = pkg([v2Row({ rafsi: [boundary] })]);
   assert.equal(readAll(accepted), accepted);
   assert.equal(workerAccepts(accepted), true);

@@ -384,8 +384,8 @@ Cold evaluation and checkpoint restore fill the envelope cache from these privat
 The first admission after a restart needs no retained envelope reads.
 
 An extraction format or body-validation change requires another projection of existing data.
-Compact extraction version 8 and semantic extraction version 5 also admit the signed float calculation profile.
-They retain the current acute-accent word identity and body rules.
+Compact extraction version 10 and semantic extraction version 6 apply the version 1 text, address, and reference count rules of the [format specification](format.md#3-bytes-identifiers-and-signatures).
+A stored row of an earlier version can hold an obsolete verdict, so the server derives it again from the original bytes.
 Restore requires the current checkpoint format for the saved state.
 The full checkpoint tag is `jvc-evaluation-checkpoint-v13`. The results checkpoint tag is `jvc-evaluation-results-v14`.
 Both restore paths derive the layout guard from records before they admit an append.
@@ -1231,7 +1231,15 @@ Playwright excludes the Node unit directory from discovery. Run `npm run test:we
 
 Select separate directories for each concurrent run through `PLAYWRIGHT_BROWSERS_PATH` and `JVC_TEST_ROOT`.
 
-The shared format corpus also supports native and Chromium comparison:
+The [shared format vectors](../crates/jvc-core/tests/fixtures/README.md) hold inputs, canonical bytes, identifiers, and verdicts for every runtime.
+The Rust, core, and importer test commands run them. After you change a vector, derive its bytes again, or check them:
+
+```sh
+node scripts/format-vectors.mjs
+node scripts/format-vectors.mjs --check
+```
+
+The older shared format corpus also supports native and Chromium comparison:
 
 ```sh
 PLAYWRIGHT_BROWSERS_PATH="$PWD/.cache/playwright" python3 crates/jvc-core/tests/run-browser-parity.py

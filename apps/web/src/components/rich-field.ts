@@ -39,6 +39,25 @@ import {
   richToEditor,
 } from "../model/rich-editor.ts";
 import type { RichText } from "../model/types.ts";
+import {
+  authorSpelling,
+  wordId,
+} from "../../../../packages/core/src/browser.ts";
+import { ADDRESS_RULE, signedAddress } from "../model/address.ts";
+import { showSignedAddress } from "./signed-addresses.ts";
+
+/** Why a link target cannot be signed, or null. */
+function linkProblem(word: boolean, target: string | null): string | null {
+  if (!word)
+    return target === null ? `Enter an HTTPS address. ${ADDRESS_RULE}` : null;
+  if (!target) return "Enter a Lojban word.";
+  try {
+    wordId({ language: "jbo", spelling: target });
+    return null;
+  } catch (error) {
+    return `Enter a Lojban word. ${error instanceof Error ? error.message : String(error)}.`;
+  }
+}
 
 export interface RichFieldOptions extends Omit<
   FieldOptions,
@@ -1824,19 +1843,24 @@ export function richField(label: string, options: RichFieldOptions) {
         value: selectedText().replace(/\r\n?|\n/gu, " "),
         hint: "The label can be empty. New labels use one line. Line breaks become spaces.",
       });
+      const error = el("p", { role: "status", class: "notice", hidden: true });
       openDialog(
         "Link a word",
         linkWord,
-        [spelling.wrapper, label.wrapper],
+        [spelling.wrapper, label.wrapper, error],
         () => {
-          if (!spelling.input.value.trim()) return false;
+          const target = authorSpelling(spelling.input.value);
+          const problem = linkProblem(true, target);
+          if (problem) {
+            error.hidden = false;
+            error.textContent = problem;
+            spelling.input.focus();
+            return false;
+          }
           insert(
             richEditorSchema.nodes.word_link.create(
               {
-                word: {
-                  language: "jbo",
-                  spelling: spelling.input.value.trim(),
-                },
+                word: { language: "jbo", spelling: target },
               },
               label.input.value
                 ? richEditorSchema.text(label.input.value)
@@ -1854,6 +1878,7 @@ export function richField(label: string, options: RichFieldOptions) {
     "Web link",
     () => {
       const target = field("HTTPS address", { type: "url", required: true });
+      showSignedAddress(target.input);
       const label = field("Link label", {
         value: selectedText().replace(/\r\n?|\n/gu, " "),
         hint: "The label can be empty. New labels use one line. Line breaks become spaces.",
@@ -1864,18 +1889,17 @@ export function richField(label: string, options: RichFieldOptions) {
         linkWeb,
         [target.wrapper, label.wrapper, error],
         () => {
-          try {
-            if (new URL(target.input.value).protocol !== "https:")
-              throw new Error();
-          } catch {
+          const url = signedAddress(target.input.value);
+          const problem = linkProblem(false, url);
+          if (problem) {
             error.hidden = false;
-            error.textContent = "Enter an HTTPS address.";
+            error.textContent = problem;
             target.input.focus();
             return false;
           }
           insert(
             richEditorSchema.nodes.web_link.create(
-              { url: target.input.value },
+              { url },
               label.input.value
                 ? richEditorSchema.text(label.input.value)
                 : undefined,
@@ -1925,6 +1949,7 @@ export function richField(label: string, options: RichFieldOptions) {
         ...(word ? { lang: "jbo", spellcheck: false } : { type: "url" }),
         required: true,
       });
+      if (!word) showSignedAddress(target.input);
       const label = field("Link label", {
         value: existing.node.textContent,
         multiline: /[\r\n]/u.test(existing.node.textContent),
@@ -1941,15 +1966,13 @@ export function richField(label: string, options: RichFieldOptions) {
         editLink!,
         [target.wrapper, label.wrapper, error],
         () => {
-          const value = target.input.value.trim();
-          try {
-            if (!value || (!word && new URL(value).protocol !== "https:"))
-              throw new Error();
-          } catch {
+          const value = word
+            ? authorSpelling(target.input.value)
+            : signedAddress(target.input.value);
+          const problem = linkProblem(word, value);
+          if (problem) {
             error.hidden = false;
-            error.textContent = word
-              ? "Enter a Lojban word."
-              : "Enter an HTTPS address.";
+            error.textContent = problem;
             target.input.focus();
             return false;
           }

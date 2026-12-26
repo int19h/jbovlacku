@@ -74,6 +74,7 @@ import {
 import { collectWord, lojbanWordId, virtualTarget } from "./conversions.ts";
 import { publicationsByWord } from "./word-publications.ts";
 import {
+  authorSpelling,
   canonicalize,
   contentHash,
   prepareAdmission,
@@ -83,6 +84,7 @@ import {
   utf8,
   inspectHostStoredBody,
   interpretDefinition,
+  isHttpsOrigin,
   stripAcuteAccents,
   virtualDefinitionId,
   wordId,
@@ -621,7 +623,7 @@ export class DictionaryService {
     const byEvent = new Map(
       packages.entries.map((entry) => [entry.event, entry]),
     );
-    const spelling = request.current.spelling?.trim().normalize("NFC");
+    const spelling = authorSpelling(request.current.spelling ?? "");
     const plainSpelling = spelling && stripAcuteAccents(spelling);
     signal.throwIfAborted();
     const searches = query_words.map((query) => {
@@ -3835,13 +3837,7 @@ export class DictionaryService {
     if (path === "/account-control") {
       const origin = url.searchParams.get("origin");
       const accountText = url.searchParams.get("account");
-      let parsed: URL;
-      try {
-        parsed = new URL(origin ?? "");
-      } catch {
-        throw new ApiError(400, "origin", "Account origin is invalid.");
-      }
-      if (parsed.protocol !== "https:" || parsed.origin !== origin)
+      if (origin === null || !isHttpsOrigin(origin))
         throw new ApiError(
           400,
           "origin",

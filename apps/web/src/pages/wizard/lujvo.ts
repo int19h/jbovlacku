@@ -25,6 +25,7 @@ import { assistanceAction } from "../../components/assistance.ts";
  */
 import {
   analyzeWord,
+  authorSpelling,
   BuilderError,
   rafsiPairId,
   wordId,
@@ -59,6 +60,7 @@ import {
   fitsSavedComponent,
   INVALID_PACKAGE_MESSAGE,
   PACKAGE_RAFSI_LIMIT,
+  rafsiPair,
   validPackageRafsi,
 } from "../../data/saved-package.ts";
 import {
@@ -402,7 +404,7 @@ export async function lujvoPage(
     try {
       return wordId({
         language: "jbo",
-        spelling: raw.trim().normalize("NFC"),
+        spelling: authorSpelling(raw),
       });
     } catch {
       return null;
@@ -969,32 +971,33 @@ export async function lujvoPage(
           ...new Set(
             known.input.value
               .split(",")
-              .map((s) => s.trim().toLowerCase())
+              .map((s) => authorSpelling(s).toLowerCase())
               .filter(Boolean),
           ),
         ];
         const extra = entered.filter(
           (r) => !packaged.some((c) => c.rafsi === r),
         );
-        if (extra.some((r) => !validPackageRafsi(r))) {
-          knownNotice.textContent =
-            "Each rafsi must fit within the builder limit of 128 bytes.";
-          knownNotice.hidden = false;
-          return;
-        }
         if (packaged.length + extra.length > PACKAGE_RAFSI_LIMIT) {
           knownNotice.textContent = `A part can list at most ${PACKAGE_RAFSI_LIMIT} rafsi.`;
           knownNotice.hidden = false;
           return;
         }
         const id = wordId({ language: "jbo", spelling: component.spelling });
+        const typed = extra.flatMap((rafsi) => {
+          const pair = rafsiPair(id, rafsi);
+          return pair ? [{ rafsi, pair }] : [];
+        });
+        if (typed.length !== extra.length) {
+          knownNotice.textContent =
+            "Each rafsi must be a valid spelling of at most 64 bytes.";
+          knownNotice.hidden = false;
+          return;
+        }
         knownNotice.textContent = "";
         knownNotice.hidden = true;
         editLujvoRows(state, (rows) => {
-          rows[index].claims = [
-            ...packaged,
-            ...extra.map((r) => ({ rafsi: r, pair: rafsiPairId(id, r) })),
-          ];
+          rows[index].claims = [...packaged, ...typed];
         });
         saver.touch();
         rebuild();
@@ -1180,7 +1183,7 @@ export async function lujvoPage(
     const availability = el("p", { class: "small", role: "status" });
     const candidateId = wordId({
       language: "jbo",
-      spelling: candidate.spelling.normalize("NFC"),
+      spelling: authorSpelling(candidate.spelling),
     });
     const taken = selected
       ? packageWordEntries(selected.pkg, selected.language, candidateId)

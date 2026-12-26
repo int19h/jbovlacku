@@ -5,13 +5,19 @@
  */
 import { announce } from "../data/delivery-summary.ts";
 import {
+  authorSpelling,
   rafsiPairId,
-  stripAcuteAccents,
   wordId as deriveWordId,
 } from "../../../../packages/core/src/browser.ts";
 import { el, p, text, link, button, field, describe } from "../lib/dom.ts";
 import { nullOnSpellingRefusal } from "../lib/core-error.ts";
 import { cc0Notice } from "../components/cc0-notice.ts";
+import { signedAddressList } from "../components/signed-addresses.ts";
+import {
+  rafsiClaim,
+  rafsiProblem,
+  recordProblem,
+} from "../model/record-check.ts";
 import {
   navigate,
   navigationCount,
@@ -512,7 +518,7 @@ export async function claimPage(
 ) {
   const { main } = context;
   main.className = "";
-  const spelling = (route.segments[1] ?? "").normalize("NFC");
+  const spelling = authorSpelling(route.segments[1] ?? "");
   context.title(`Claim a rafsi for ${spelling}`);
   main.append(
     el("h1", { class: "page", text: "Assign a rafsi" }),
@@ -581,14 +587,18 @@ export async function claimPage(
   main.append(previewBox);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const value = rafsi.input.value.trim().normalize("NFC");
+    previewBox.replaceChildren();
+    const value = authorSpelling(rafsi.input.value);
     if (!value) return;
-    if (stripAcuteAccents(value) !== value) {
-      app.announce("Rafsi claims require a spelling without acute accents.");
+    const refused = rafsiProblem(id, value);
+    if (refused) {
+      app.announce(`The rafsi ${refused}`);
       return;
     }
-    if (new TextEncoder().encode(value).length > 64) {
-      app.announce("The rafsi exceeds 64 bytes.");
+    const claim = rafsiClaim(id, spelling, value, rationale.input.value);
+    const problem = recordProblem(claim.action, claim.body, "rationale");
+    if (problem) {
+      app.announce(problem);
       return;
     }
     submit.disabled = true;
@@ -636,8 +646,7 @@ export async function claimPage(
             "small",
           ),
         );
-      const pair = rafsiPairId(id, value);
-      previewBox.replaceChildren();
+      const pair = claim.action.assignment;
       const preview = el("div", { class: "card", style: "margin-top:12px" });
       preview.append(
         el("h2", { class: "section", style: "margin-top:0", text: "Preview" }),
@@ -651,6 +660,8 @@ export async function claimPage(
           }),
           text(`. Pair ${pair}`, "fingerprint"),
         ),
+        renderRichText(claim.body.rationale, { placeHref: null }),
+        signedAddressList(claim.body) ?? "",
         p(
           "Publishing signs the claim and a separate blessing of this word and rafsi pair. One judgment applies to the pair across all its publishers. A claim does not reserve the rafsi.",
           "meta",
@@ -666,27 +677,9 @@ export async function claimPage(
               `Claiming ${value} for ${spelling}`,
               async () => {
                 if (!(await app.session.firstSignatureDisclosure())) return;
-                const body: RafsiBody = {
-                  word: {
-                    language: "jbo",
-                    spelling: stripAcuteAccents(spelling),
-                  },
-                  rafsi: value,
-                  rationale: rationale.input.value,
-                  sources: [],
-                  legacy: null,
-                };
                 const requests = navigationCount();
                 const result = await app.signer.publish([
-                  {
-                    action: {
-                      kind: "rafsi.publish",
-                      word: id,
-                      assignment: pair,
-                      origin: "native",
-                    },
-                    body,
-                  },
+                  claim,
                   {
                     action: {
                       kind: "judgment.set",

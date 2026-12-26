@@ -185,15 +185,62 @@ export function wordIdSpellings(spellings: string[]): string[] {
   }
   return wasm.word_id_spellings(spellings.join("\0")).split("\0");
 }
-/** The rafsi pair ID of a word ID and NFC rafsi spelling, per the format specification. */
-export const rafsiPairId = (word: string, rafsi: string): string =>
-  "jvr1:" +
-  contentHash(
-    utf8(
-      "jbovlacku-rafsi-v1\n" +
-        canonicalize(utf8(JSON.stringify({ word, rafsi }))),
-    ),
-  ).slice(7);
+/** The binding replaces lone surrogates, so no text function passes one to it. */
+const wellFormed = (text: string) => !/\p{Cs}/u.test(text);
+/** Printable ASCII without edge spaces is composed, plain, and already trimmed. */
+const plainAscii = (text: string) => /^(?:[!-~](?:[ -~]*[!-~])?)?$/.test(text);
+/**
+ * Prepare a spelling that an author typed: trim the version 1 edge white space
+ * and compose the rest with the core tables. Text that the core refuses comes
+ * back unchanged, so the strict spelling check refuses it as well.
+ */
+export function authorSpelling(text: string): string {
+  if (plainAscii(text) || !wellFormed(text)) return text;
+  try {
+    return wasm.author_spelling(text);
+  } catch {
+    return text;
+  }
+}
+/** Trim and compose a name with the core tables. A name can hold any character. */
+export const authorText = (text: string): string =>
+  plainAscii(text) || !wellFormed(text) ? text : wasm.author_text(text);
+/** Compose a source spelling without trimming it. Refuse unassigned characters. */
+export function composeSpelling(text: string): string {
+  if (!wellFormed(text))
+    throw new Error("The spelling contains a lone surrogate.");
+  return plainAscii(text) ? text : wasm.compose_spelling(text);
+}
+/** The plain form of a spelling. Acute stress marks affect display only. */
+export const stripAcuteAccents = (spelling: string): string =>
+  plainAscii(spelling) || !wellFormed(spelling)
+    ? spelling
+    : wasm.plain_spelling(spelling);
+/** The rafsi pair ID of a word ID and a strict rafsi spelling. */
+export function rafsiPairId(word: string, rafsi: string): string {
+  if (!wellFormed(rafsi))
+    throw new Error("The rafsi contains a lone surrogate.");
+  return wasm.rafsi_pair_identifier(word, rafsi);
+}
+/** Whether a rafsi can be in a claim: a plain strict spelling of at most 64 bytes. */
+export const validClaimRafsi = (rafsi: string): boolean =>
+  rafsi !== "" &&
+  rafsi.length <= 64 &&
+  (plainAscii(rafsi) || (wellFormed(rafsi) && wasm.valid_claim_rafsi(rafsi)));
+/** Whether a string is a signed HTTPS address, canonical HTTPS origin, or language tag. */
+export const isHttpsAddress = (text: string): boolean =>
+  wasm.is_https_address(text);
+export const isHttpsOrigin = (text: string): boolean =>
+  wasm.is_https_origin(text);
+export const isLanguageTag = (text: string): boolean =>
+  wasm.is_language_tag(text);
+/** Unsigned UTF-8 order. UTF-16 order differs for characters above U+FFFF. */
+export function compareUtf8(a: string, b: string): number {
+  const [x, y] = [utf8(a), utf8(b)];
+  const shared = Math.min(x.length, y.length);
+  for (let i = 0; i < shared; i++) if (x[i] !== y[i]) return x[i] - y[i];
+  return x.length - y.length;
+}
 
 export const validateAction = (envelopeBytes: Uint8Array): boolean =>
   wasm.check_action(envelopeBytes);
@@ -720,7 +767,6 @@ export {
   BuilderError,
   builderPresets,
   analyzeWord,
-  stripAcuteAccents,
   buildLujvo,
   generateGismu,
 } from "../../morphology/src/index.ts";
