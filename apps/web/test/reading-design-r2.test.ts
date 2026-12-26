@@ -119,9 +119,6 @@ test("word diagnostics open by keyboard below definitions", async ({
   const snapshot = source.getByText(/^Snapshot /);
   await expect(page.locator("article.definition").first()).toBeVisible();
   await expect(snapshot).toBeHidden();
-  await expect(
-    source.getByText("Check the scores locally", { exact: true }),
-  ).toBeHidden();
   expect(
     await source.evaluate((node) =>
       Boolean(
@@ -134,10 +131,12 @@ test("word diagnostics open by keyboard below definitions", async ({
   await source.locator(":scope > summary").focus();
   await page.keyboard.press("Enter");
   await expect(snapshot).toBeVisible();
-  await source.getByText("Check the scores locally", { exact: true }).click();
+  await expect(
+    source.getByText("Check the scores locally", { exact: true }),
+  ).toHaveCount(0);
   await expect(
     source.getByRole("button", { name: "Recompute from records", exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
 });
 
 test("reading language lists show names and hide the test tag", async ({

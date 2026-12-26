@@ -98,7 +98,6 @@ A multi-page scan of another peer keeps the snapshot that its first page found.
 
 Local ranking for the personal view exists to keep private trust choices on the device. It is not a check of the home server.
 The home server supplies the public ranking inputs. The browser checks their shape and binding.
-The optional site-view comparison, “Recompute from records,” helps a reader inspect scores. A malicious home server can defeat it.
 
 A server has no home server, and it trusts no other server's evaluated state.
 It admits records from a peer through record admission and recomputes every digest.
@@ -583,7 +582,7 @@ Reading language lists show names instead of raw tags, including Lojban, Klingon
 Language tabs show counts. Each block includes a permanent revision link, reviewer disclosure, place strip, and “Revise” action.
 A proposed revision includes a notice and “Compare.” A place strip without descriptions offers “Add descriptions.”
 After the definitions, offer “Add a definition,” “Add a translation,” and related word links.
-A closed Source and scores disclosure follows the word content. It contains snapshot and view IDs. In the site view it also contains the optional “Check the scores locally”, whose “Recompute from records” action compares a local site-view calculation with the server scores. The personal view has no such comparison, because its scores already come from the local ranking.
+A closed Source and scores disclosure follows the word content. It contains snapshot and view IDs.
 Personal score-availability warnings remain visible without opaque identifiers. Detailed identifiers remain in the disclosure.
 Source disclosures retain original text, Lensisku attribution, numeric account evidence when known, and the importer signer.
 No “official” badge appears. Organizations use ordinary identities and endorsements.
@@ -1990,9 +1989,7 @@ A deprecated target does not make a judgment upload fail. The receipt describes 
 Dependencies can arrive later. The server revisits pending events without changing their IDs.
 
 Materialized word and search responses name their snapshot and view. Immutable-object reads carry no ranking context. Scores also name the local-overlay digest, calculation profile, work count, and exact or bounded status.
-An API score is the home server's calculation. The UI calls the optional comparison action “Recompute from records,” not “Prove correctness.”
-Local recomputation needs all relevant trust and lifecycle events for the chosen inventory, not just a definition and its blessings.
-The app identifies incomplete input instead of treating unrequested events as absent.
+An API score is the home server's calculation.
 
 Known history gaps suspend affected identities under the format rules. Exact arithmetic over that reduced graph does not mean complete historical knowledge.
 
