@@ -1095,7 +1095,7 @@ test("pure functions: host, origin, URL base, ETag, and proxy network tables", (
   );
 });
 
-test("3.7 extra client-error boundary checks: invalid batch UTF-8, TRACE method, NUL path, authority-form target, and canceled pattern search", async () => {
+test("3.7 extra client-error boundary checks: invalid batch UTF-8, TRACE method, NUL path, request targets that are not a path, and canceled pattern search", async () => {
   const wasmBytes = await readFile(
     join(root, "packages/core/generated/jvc_runtime_bg.wasm"),
   );
@@ -1182,11 +1182,24 @@ test("3.7 extra client-error boundary checks: invalid batch UTF-8, TRACE method,
     });
     assert.equal(nulRes.status, 400);
 
-    const doubleSlashRaw = await sendRawTcp(
-      srv.port,
-      `GET //evil.example/api/v1/capabilities HTTP/1.1\r\nHost: 127.0.0.1:${srv.port}\r\nConnection: close\r\n\r\n`,
-    );
-    assert.match(doubleSlashRaw.split("\r\n")[0], /^HTTP\/1\.1 400\b/);
+    const answers: Record<string, string> = {};
+    for (const requestLine of [
+      "GET //evil.example/api/v1/capabilities",
+      `GET http://127.0.0.1:${srv.port}/api/v1/capabilities`,
+      "OPTIONS *",
+    ]) {
+      const raw = await sendRawTcp(
+        srv.port,
+        `${requestLine} HTTP/1.1\r\nHost: 127.0.0.1:${srv.port}\r\nConnection: close\r\n\r\n`,
+      );
+      answers[requestLine] = raw.split("\r\n")[0];
+    }
+    assert.deepEqual(answers, {
+      "GET //evil.example/api/v1/capabilities": "HTTP/1.1 400 Bad Request",
+      [`GET http://127.0.0.1:${srv.port}/api/v1/capabilities`]:
+        "HTTP/1.1 400 Bad Request",
+      "OPTIONS *": "HTTP/1.1 400 Bad Request",
+    });
     assert.deepEqual(errorStderrLines(srv), []);
   } finally {
     await srv.stop();
