@@ -145,6 +145,8 @@ The panel reports a server search while requests run, keeps results across edits
 Overlong queries and search-phase budget limits stay local.
 
 The server prepares lexical indexes during package materialization, before completed snapshots become readable.
+For the selected view it also indexes the publications by word, so a word read does not walk the publications of other words in the service.
+The core ranks a word with one walk over all publications, and it calculates each different trust graph of the word once. It repeats a failed graph only when the descriptions of the failed graphs of that word pass 4 MiB.
 Within one page session, `LocalStore.get` checks durable revision markers and retains at most two language snapshots in memory.
 App writes and deletions write a new revision marker, so this tab's writes, another tab's app writes, and eviction by a third language cause the next read to read fresh from storage even when the snapshot ID is unchanged.
 Page reload clears the session cache, so the next package read after reload reads fresh from storage, and every row passes the checks before a page uses the package. This catches raw storage edits that kept the revision marker and fail the checks that apply to that page.

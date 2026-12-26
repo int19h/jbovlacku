@@ -1,4 +1,5 @@
 import {
+  receiptLacksBody,
   stripAcuteAccents,
   validWordIdSpellings,
   virtualDefinitionId,
@@ -16,6 +17,7 @@ import {
 } from "../../morphology/src/index.ts";
 import type { MaterializedPackages } from "./packages.ts";
 import type { Snapshot } from "./storage.ts";
+import { publicationsByWord } from "./word-publications.ts";
 
 export const CONVERSION_MORPHOLOGY_PROFILE: MorphologyProfile = "extended-v4";
 const MAX_CONVERSION_GROUPS = 16;
@@ -110,30 +112,18 @@ function baseCandidates(
   };
 }
 
-/** The same rule as `Evaluation::base_has_missing_body` in `jvc-state`. */
-const EXCLUDED_HISTORY = new Set([
-  "own_history_pending",
-  "outside_retained_history",
-  "cutoff_pending",
-  "incomplete_group",
-  "invalid_action",
-]);
+/** The same targets as `Evaluation::virtual_candidate` in `jvc-state`. */
 function hasVirtual(
   evaluation: Evaluation,
   publication: Publication,
   conversion: Conversion,
 ): boolean {
   const receipt = evaluation.receipts[publication.id];
-  if (publication.content_available)
-    return (
-      receipt?.interpretation === "effective" &&
-      publication.conversions.includes(conversion)
-    );
-  return (
-    receipt?.interpretation === "unavailable" &&
-    receipt.body === "missing" &&
-    !receipt.reasons.some((reason) => EXCLUDED_HISTORY.has(reason))
-  );
+  if (!receipt) return false;
+  return publication.content_available
+    ? receipt.interpretation === "effective" &&
+        publication.conversions.includes(conversion)
+    : receiptLacksBody(receipt);
 }
 
 /**
@@ -194,8 +184,8 @@ export function virtualTarget(
 
 /**
  * The selected publications of a word and, for a converted spelling, its
- * conversion groups and virtual definitions. It reads the publications once.
- * Without a spelling, it does no morphology work.
+ * conversion groups and virtual definitions. It reads only the publications of
+ * these words. Without a spelling, it does no morphology work.
  */
 export function collectWord(
   id: string,
@@ -210,31 +200,26 @@ export function collectWord(
 } {
   const candidates =
     spelling === null ? null : baseCandidates(spelling, evaluation, packages);
-  const publications: Publication[] = [];
-  const bases = new Map<string, Publication[]>();
-  for (const publication of Object.values(evaluation.publications)) {
-    const own = publication.word === id;
-    const base = candidates?.words.has(publication.word) ?? false;
-    if ((!own && !base) || publication.eligible === "not_selected") continue;
-    const definition = publication.kind === "definition.publish";
-    if (
-      own &&
-      (!definition ||
-        evaluation.receipts[publication.id]?.interpretation === "effective")
-    )
-      publications.push(publication);
-    if (
-      base &&
-      definition &&
-      hasVirtual(evaluation, publication, candidates!.conversion)
-    ) {
-      const list = bases.get(publication.word);
-      if (list) list.push(publication);
-      else bases.set(publication.word, [publication]);
-    }
-  }
+  const index = publicationsByWord(evaluation.publications);
+  const selected = (word: string | null) =>
+    (index.get(word ?? "") ?? []).filter(
+      (publication) => publication.eligible !== "not_selected",
+    );
+  const publications = selected(id).filter(
+    (publication) =>
+      publication.kind !== "definition.publish" ||
+      evaluation.receipts[publication.id]?.interpretation === "effective",
+  );
   // A word whose definitions all lack their bodies gives no group.
-  const kept = [...bases]
+  const kept = [...(candidates?.words ?? [])]
+    .map((word): [string, Publication[]] => [
+      word ?? "",
+      selected(word).filter(
+        (publication) =>
+          publication.kind === "definition.publish" &&
+          hasVirtual(evaluation, publication, candidates!.conversion),
+      ),
+    ])
     .filter(([, list]) => list.some((base) => base.content_available))
     .sort(byId)
     .slice(0, MAX_CONVERSION_GROUPS);

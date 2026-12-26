@@ -104,6 +104,10 @@ const jsonBytes = (value: unknown): Uint8Array => {
 };
 export const virtualDefinitionId = (descriptor: VirtualDescriptor): string =>
   JSON.parse(wasm.virtual_definition_identifier(jsonBytes(descriptor)));
+/** Whether a publication without content is retained and only lacks its body. */
+export const receiptLacksBody = (
+  receipt: Evaluation["receipts"][string],
+): boolean => wasm.receipt_lacks_body(jsonBytes(receipt));
 export const applicableConversions = (body: unknown): Conversion[] => {
   const encoded = JSON.stringify(body);
   if (encoded === undefined) return [];

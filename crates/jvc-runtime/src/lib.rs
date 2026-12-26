@@ -49,6 +49,12 @@ pub fn virtual_definition_identifier(bytes: &[u8]) -> std::result::Result<String
     output(jvc_core::virtual_definition_id(&parse_json(bytes).map_err(fail)?).map_err(fail)?)
 }
 #[wasm_bindgen]
+pub fn receipt_lacks_body(bytes: &[u8]) -> std::result::Result<bool, JsValue> {
+    serde_json::from_slice::<jvc_state::Receipt>(bytes)
+        .map(|receipt| receipt.lacks_body())
+        .map_err(|e| fail(Error::new("receipt", e.to_string())))
+}
+#[wasm_bindgen]
 pub fn definition_applicable_conversions(bytes: &[u8]) -> std::result::Result<String, JsValue> {
     output(jvc_core::applicable_conversions(
         &parse_json(bytes).map_err(fail)?,
@@ -541,12 +547,33 @@ pub(crate) fn parse_conversion_groups_value(
     Ok(out)
 }
 
+/// The most bytes of failed graph descriptions that one word keeps.
+const MAX_FAILED_GRAPH_BYTES: usize = 4 << 20;
+
 /// Ranks one word with optional conversion groups.
 pub fn rank_word_state_with_groups(
     evaluation: &jvc_state::Evaluation,
     word: &str,
     reviewers_limit: Option<usize>,
     groups: &[jvc_state::ConversionGroup],
+) -> Result<Value> {
+    rank_word_with_limits(
+        evaluation,
+        word,
+        reviewers_limit,
+        groups,
+        &jvc_rank::Limits::default(),
+        MAX_FAILED_GRAPH_BYTES,
+    )
+}
+
+fn rank_word_with_limits(
+    evaluation: &jvc_state::Evaluation,
+    word: &str,
+    reviewers_limit: Option<usize>,
+    groups: &[jvc_state::ConversionGroup],
+    limits: &jvc_rank::Limits,
+    max_failed_graph_bytes: usize,
 ) -> Result<Value> {
     jvc_state::validate_conversion_groups(groups)?;
     if evaluation
@@ -569,8 +596,17 @@ pub fn rank_word_state_with_groups(
         jvc_rank::StartingKind,
     );
     let mut targets: BTreeMap<String, ExactTargetEntry> = BTreeMap::new();
-    let mut extra_targets_by_context: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for publication in evaluation.publications.values() {
+    let mut extra_targets_by_context: BTreeMap<jvc_state::Context, BTreeSet<String>> =
+        BTreeMap::new();
+    // Every publication of a context word, in any state, can add people to a context.
+    let mut members = Vec::new();
+    let context_words: BTreeSet<&str> = std::iter::once(word)
+        .chain(groups.iter().map(|group| group.context_word.as_str()))
+        .collect();
+    for publication in evaluation.every_publication() {
+        if context_words.contains(publication.word.as_str()) {
+            members.push(publication);
+        }
         if publication.word == word && publication.eligible != jvc_state::Eligibility::NotSelected {
             if publication.kind == "definition.publish" {
                 if evaluation
@@ -639,10 +675,7 @@ pub fn rank_word_state_with_groups(
                 continue;
             };
             extra_targets_by_context
-                .entry(def_context_key(
-                    &vc.context.word,
-                    vc.context.language.as_deref(),
-                ))
+                .entry(vc.context.clone())
                 .or_default()
                 .insert(vc.id.clone());
             targets.insert(
@@ -692,9 +725,10 @@ pub fn rank_word_state_with_groups(
             })
         })
         .transpose()?;
-    let limits = jvc_rank::Limits::default();
     let empty_extra = BTreeSet::new();
     let mut graphs: BTreeMap<String, jvc_rank::Ranking> = BTreeMap::new();
+    let mut failed_graphs: BTreeSet<String> = BTreeSet::new();
+    let mut failed_graph_bytes = 0usize;
     let mut unavailable = Vec::new();
     let mut definition_incomplete = false;
     type ScoredEntry = (
@@ -705,9 +739,10 @@ pub fn rank_word_state_with_groups(
         usize,
         jvc_rank::StartingKind,
     );
-    let mut scores = Vec::new();
+    let mut scores = BTreeMap::new();
     let mut scored: BTreeMap<String, ScoredEntry> = BTreeMap::new();
     let mut exact = true;
+    let mut targets_by_context: BTreeMap<&jvc_state::Context, Vec<_>> = BTreeMap::new();
     for (id, (context, eligible, status, definition, starting_kind)) in &targets {
         if status == "inactive" {
             continue;
@@ -719,54 +754,141 @@ pub fn rank_word_state_with_groups(
             }
             continue;
         }
-        let extra = if context.kind == "definition" {
+        targets_by_context.entry(context).or_default().push((
+            id,
+            status,
+            definition,
+            starting_kind,
+        ));
+    }
+    // All targets of one context have the same people and the same graph.
+    for (context, context_targets) in targets_by_context {
+        let contextual = jvc_state::evaluate_context_with_targets(
+            evaluation,
+            context,
+            members.iter().copied(),
             extra_targets_by_context
-                .get(&def_context_key(&context.word, context.language.as_deref()))
-                .unwrap_or(&empty_extra)
-        } else {
-            &empty_extra
-        };
-        let contextual = jvc_state::evaluate_context_with_targets(evaluation, context, extra);
-        if !contextual.available || params.is_none() {
-            unavailable.push(id.clone());
-            if *definition {
-                definition_incomplete = true;
+                .get(context)
+                .unwrap_or(&empty_extra),
+        );
+        let mut graph_key = String::new();
+        if contextual.available && params.is_some() {
+            // Reuse weights only when the profile and the complete resolved graph match.
+            let mut graph_description = json!({"calculation":contextual.calculation,"actors":contextual.actors,"roots":contextual.roots,"rows":contextual.rows});
+            if profile == Some(jvc_rank::Profile::ShunV1) {
+                graph_description["refusals"] = json!(contextual.refusals);
             }
+            graph_key = serde_json::to_string(&graph_description).unwrap();
+            if !graphs.contains_key(&graph_key) && !failed_graphs.contains(&graph_key) {
+                #[cfg(test)]
+                word_graph_tests::GRAPH_ATTEMPTS.with(|attempts| attempts.set(attempts.get() + 1));
+                let graph = jvc_rank::Graph::with_refusals(
+                    profile.unwrap(),
+                    contextual.actors.clone(),
+                    contextual.roots.clone(),
+                    contextual
+                        .rows
+                        .iter()
+                        .map(|row| {
+                            row.iter()
+                                .map(|e| jvc_rank::Edge {
+                                    to: e.to,
+                                    share: e.share.clone(),
+                                })
+                                .collect()
+                        })
+                        .collect(),
+                    contextual.refusals.clone(),
+                    limits,
+                );
+                match graph
+                    .and_then(|g| jvc_rank::rank(&g, params.as_ref().unwrap(), limits.clone()))
+                {
+                    Ok(ranking) => {
+                        exact &= ranking.exact;
+                        graphs.insert(graph_key.clone(), ranking);
+                    }
+                    // The same graph fails again, so the word remembers it.
+                    Err(_) if graph_key.len() <= max_failed_graph_bytes - failed_graph_bytes => {
+                        failed_graph_bytes += graph_key.len();
+                        failed_graphs.insert(graph_key.clone());
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+        let Some(ranking) = graphs.get(&graph_key) else {
+            unavailable.extend(context_targets.iter().map(|(id, ..)| (*id).clone()));
+            definition_incomplete |= context.kind == "definition";
             exact = false;
             continue;
-        }
-        // Reuse weights only when the profile and the complete resolved graph match.
-        let mut graph_description = json!({"calculation":contextual.calculation,"actors":contextual.actors,"roots":contextual.roots,"rows":contextual.rows});
-        if profile == Some(jvc_rank::Profile::ShunV1) {
-            graph_description["refusals"] = json!(contextual.refusals);
-        }
-        let graph_key = serde_json::to_string(&graph_description).unwrap();
-        if !graphs.contains_key(&graph_key) {
-            let graph = jvc_rank::Graph::with_refusals(
-                profile.unwrap(),
-                contextual.actors.clone(),
-                contextual.roots.clone(),
-                contextual
-                    .rows
-                    .iter()
-                    .map(|row| {
-                        row.iter()
-                            .map(|e| jvc_rank::Edge {
-                                to: e.to,
-                                share: e.share.clone(),
-                            })
-                            .collect()
-                    })
-                    .collect(),
-                contextual.refusals.clone(),
-                &limits,
-            );
-            let ranking =
-                graph.and_then(|g| jvc_rank::rank(&g, params.as_ref().unwrap(), limits.clone()));
-            match ranking {
-                Ok(ranking) => {
-                    exact &= ranking.exact;
-                    graphs.insert(graph_key.clone(), ranking);
+        };
+        for (id, status, definition, starting_kind) in context_targets {
+            let verdicts = contextual
+                .actors
+                .iter()
+                .map(|actor| {
+                    match contextual
+                        .judgments
+                        .get(id)
+                        .and_then(|judgments| judgments.get(actor))
+                    {
+                        Some(jvc_state::Judgment::Bless) => jvc_rank::Verdict::Bless,
+                        Some(jvc_state::Judgment::Curse) => jvc_rank::Verdict::Curse,
+                        _ => jvc_rank::Verdict::Absent,
+                    }
+                })
+                .collect::<Vec<_>>();
+            let candidate = jvc_rank::Candidate {
+                id: id.clone(),
+                verdicts,
+                eligibility: jvc_rank::Eligibility::Eligible,
+                deprecated: status == "deprecated",
+            };
+            match jvc_rank::score_with_limits(&candidate, &ranking.weights, limits) {
+                Ok(score) => {
+                    let deprecated_virtual = candidate.deprecated && id.starts_with("jvv1:");
+                    let reviewers = if deprecated_virtual {
+                        0
+                    } else {
+                        candidate
+                            .verdicts
+                            .iter()
+                            .filter(|v| **v != jvc_rank::Verdict::Absent)
+                            .count()
+                    };
+                    let mut entry = json!({"target":id,"support":interval_value(&score.support),"opposition":interval_value(&score.opposition),"net":interval_value(&score.net),"direct_reviewers":reviewers,"status":status});
+                    if let Some(limit) = reviewers_limit {
+                        let detail_verdicts: &[jvc_rank::Verdict] = if deprecated_virtual {
+                            &[]
+                        } else {
+                            &candidate.verdicts
+                        };
+                        let (details, complete) = reviewer_details(
+                            &contextual,
+                            ranking,
+                            detail_verdicts,
+                            limit,
+                            evaluation
+                                .overlay
+                                .as_ref()
+                                .is_some_and(|overlay| overlay["version"] == 2),
+                        );
+                        entry["reviewers"] = Value::Array(details);
+                        entry["reviewers_complete"] = Value::Bool(complete);
+                    }
+                    scores.insert(id.clone(), entry);
+                    scored.insert(
+                        id.clone(),
+                        (
+                            candidate,
+                            score,
+                            graph_key.clone(),
+                            *definition,
+                            reviewers,
+                            *starting_kind,
+                        ),
+                    );
                 }
                 Err(_) => {
                     unavailable.push(id.clone());
@@ -774,86 +896,11 @@ pub fn rank_word_state_with_groups(
                         definition_incomplete = true;
                     }
                     exact = false;
-                    continue;
                 }
-            }
-        }
-        let ranking = &graphs[&graph_key];
-        let verdicts = contextual
-            .actors
-            .iter()
-            .map(|actor| {
-                match contextual
-                    .judgments
-                    .get(id)
-                    .and_then(|judgments| judgments.get(actor))
-                {
-                    Some(jvc_state::Judgment::Bless) => jvc_rank::Verdict::Bless,
-                    Some(jvc_state::Judgment::Curse) => jvc_rank::Verdict::Curse,
-                    _ => jvc_rank::Verdict::Absent,
-                }
-            })
-            .collect::<Vec<_>>();
-        let candidate = jvc_rank::Candidate {
-            id: id.clone(),
-            verdicts,
-            eligibility: jvc_rank::Eligibility::Eligible,
-            deprecated: status == "deprecated",
-        };
-        match jvc_rank::score_with_limits(&candidate, &ranking.weights, &limits) {
-            Ok(score) => {
-                let deprecated_virtual = candidate.deprecated && id.starts_with("jvv1:");
-                let reviewers = if deprecated_virtual {
-                    0
-                } else {
-                    candidate
-                        .verdicts
-                        .iter()
-                        .filter(|v| **v != jvc_rank::Verdict::Absent)
-                        .count()
-                };
-                let mut entry = json!({"target":id,"support":interval_value(&score.support),"opposition":interval_value(&score.opposition),"net":interval_value(&score.net),"direct_reviewers":reviewers,"status":status});
-                if let Some(limit) = reviewers_limit {
-                    let detail_verdicts: &[jvc_rank::Verdict] = if deprecated_virtual {
-                        &[]
-                    } else {
-                        &candidate.verdicts
-                    };
-                    let (details, complete) = reviewer_details(
-                        &contextual,
-                        ranking,
-                        detail_verdicts,
-                        limit,
-                        evaluation
-                            .overlay
-                            .as_ref()
-                            .is_some_and(|overlay| overlay["version"] == 2),
-                    );
-                    entry["reviewers"] = Value::Array(details);
-                    entry["reviewers_complete"] = Value::Bool(complete);
-                }
-                scores.push(entry);
-                scored.insert(
-                    id.clone(),
-                    (
-                        candidate,
-                        score,
-                        graph_key,
-                        *definition,
-                        reviewers,
-                        *starting_kind,
-                    ),
-                );
-            }
-            Err(_) => {
-                unavailable.push(id.clone());
-                if *definition {
-                    definition_incomplete = true;
-                }
-                exact = false;
             }
         }
     }
+    unavailable.sort_unstable();
     let ids = scored
         .iter()
         .filter(|(_, value)| value.3)
@@ -896,7 +943,7 @@ pub fn rank_word_state_with_groups(
                 }
             }
             let difference = if ga == gb {
-                jvc_rank::difference_with_limits(ca, cb, &graphs[ga].weights, &limits)
+                jvc_rank::difference_with_limits(ca, cb, &graphs[ga].weights, limits)
                     .map_err(|e| Error::new("resource_unavailable", e.to_string()))?
             } else {
                 jvc_rank::separate_difference(sa, sb)
@@ -960,7 +1007,7 @@ pub fn rank_word_state_with_groups(
         json!({"algorithm":profile.unwrap().name(),"budget":params.as_ref().unwrap().work,"completed":graphs.values().map(|r|r.completed_work).sum::<u64>(),"exact":exact,"overlay":jvc_core::hash_id("sha256:",b"",&canonical_value(overlay)?),"incomplete_identities":evaluation.lifecycle.suspended.keys().collect::<Vec<_>>(),"suspensions":suspensions})
     };
     Ok(
-        json!({"calculation":calculation,"scores":scores,"layers":layers,"unavailable_scores":unavailable}),
+        json!({"calculation":calculation,"scores":scores.into_values().collect::<Vec<_>>(),"layers":layers,"unavailable_scores":unavailable}),
     )
 }
 #[wasm_bindgen]
@@ -1695,6 +1742,9 @@ fn assignment_status(current: Option<&str>, eligibility: &jvc_state::Eligibility
         "inactive"
     }
 }
+#[cfg(test)]
+mod word_graph_tests;
+
 #[cfg(test)]
 mod admission_tests {
     use super::*;

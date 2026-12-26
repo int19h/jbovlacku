@@ -638,8 +638,12 @@ test("W5: every base state gives its status and reasons on both routes, and a mi
     [te(deprecated)],
   ]);
   assert.deepEqual(
-    word.scores.map((s: any) => s.target).sort(),
-    word.layers.flat().sort(),
+    word.scores.map((s: any) => [s.target, s.status]),
+    [
+      [stored.envelope.id, "active"],
+      [te(withBody), "active"],
+      [te(deprecated), "deprecated"],
+    ].sort(),
   );
 
   // Each state, its reason, and whether the word response lists it.
@@ -656,6 +660,7 @@ test("W5: every base state gives its status and reasons on both routes, and a mi
     [unresolved, "active", "unavailable", "import_selection_unavailable"],
   ] as const) {
     const direct = await virtualRead(service, event.envelope.id, "te");
+    assert.equal(direct.status_version, word.status_version);
     assert.equal(direct.status.base_status.state, state, String(reason));
     assert.equal(direct.status.eligibility, eligibility, String(reason));
     if (reason === null) assert.deepEqual(direct.status.reasons, []);
@@ -719,6 +724,11 @@ test("W5: every base state gives its status and reasons on both routes, and a mi
       fallback.unavailable_scores,
       [stored.envelope.id, ...listed].sort(),
     );
+    // The direct route keeps the state of the target and has no ranking now.
+    const direct = await virtualRead(service, withBody.envelope.id, "te");
+    assert.equal(direct.status.eligibility, "eligible");
+    assert.equal(direct.score, null);
+    assert.equal(direct.calculation, null);
   } finally {
     live.free();
   }
@@ -1418,7 +1428,7 @@ test("V1 and V2: GET /virtual-definitions covers every error and status row, omi
   assert.deepEqual(restAfter, restBefore);
 });
 
-test("single pass over publications, 16-group bound, CORS Retry-After headers, and snapshot expiry hold on both routes", async () => {
+test("no word read walks all publications, 16-group bound, CORS Retry-After headers, and snapshot expiry hold on both routes", async () => {
   // Build 17 eligible words sharing short rafsi "bri" to verify the 16-group bound.
   const extraEvents: { envelope: any; body: any }[] = [];
   let prev: string[] = [];
@@ -1462,22 +1472,28 @@ test("single pass over publications, 16-group bound, CORS Retry-After headers, a
   });
   service.options.corsOrigins = ["https://reader.example"];
 
-  // Warm package materialization first so the counter measures the word request itself.
-  assert.equal((await service.fetch(request("/manifest"))).status, 200);
-
-  // Instrument evaluation() once to count passes over evaluation.publications.
+  // Count the walks over each publications map from its materialization on.
   let publicationPasses = 0;
+  const counted = new WeakMap<object, object>();
   const origEval = (service as any).evaluation.bind(service);
   (service as any).evaluation = async (...args: unknown[]) => {
     const ev = await origEval(...args);
-    const pubs = new Proxy(ev.publications, {
-      ownKeys(target) {
-        publicationPasses++;
-        return Reflect.ownKeys(target);
-      },
-    });
-    return { ...ev, publications: pubs };
+    if (!counted.has(ev.publications))
+      counted.set(
+        ev.publications,
+        new Proxy(ev.publications, {
+          ownKeys(target) {
+            publicationPasses++;
+            return Reflect.ownKeys(target);
+          },
+        }),
+      );
+    return { ...ev, publications: counted.get(ev.publications) };
   };
+  const later = define(secondAuthorSeed, "aa", "vecnu", 5);
+  assert.equal((await service.fetch(request("/events", later))).status, 201);
+  assert.equal((await service.fetch(request("/manifest"))).status, 200);
+  assert.ok(publicationPasses > 0);
 
   const selbriId = wordId({ language: "jbo", spelling: "selbri" });
   publicationPasses = 0;
@@ -1488,7 +1504,6 @@ test("single pass over publications, 16-group bound, CORS Retry-After headers, a
     ),
   );
   assert.equal(wordRes.status, 200);
-  assert.equal(publicationPasses, 1);
   assert.equal(wordRes.headers.get("cache-control"), "no-store");
   assert.equal(
     wordRes.headers.get("access-control-allow-origin"),
@@ -1527,6 +1542,13 @@ test("single pass over publications, 16-group bound, CORS Retry-After headers, a
     virtualRes.headers.get("access-control-expose-headers") ?? "",
     /Retry-After/,
   );
+
+  // Two ordinary words. The materialization already indexed them.
+  for (const spelling of ["vecnu", "briba"]) {
+    const response = await service.fetch(request(`/words/${lojban(spelling)}`));
+    assert.equal((await read(response)).definitions.length, 1, spelling);
+  }
+  assert.equal(publicationPasses, 0);
 
   const expired = "sha256:" + "0".repeat(64);
   for (const expiredPath of [

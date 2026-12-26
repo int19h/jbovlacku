@@ -4,7 +4,7 @@ use num_traits::{One, Zero};
 
 const MAX_CONTEXT_REFUSALS: usize = 100_000;
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Context {
     pub kind: String,
     pub word: String,
@@ -398,18 +398,17 @@ pub fn evaluate_context(evaluation: &Evaluation, context: &Context) -> ContextGr
 
 /// Construct the positive graph for one exact comparison context with extra
 /// target IDs (such as virtual definitions belonging to that context).
-pub fn evaluate_context_with_targets(
+/// `publications` must hold every publication of the context's word. Other
+/// words may be present. This function does not read `evaluation.publications`.
+pub fn evaluate_context_with_targets<'a>(
     evaluation: &Evaluation,
     context: &Context,
+    publications: impl IntoIterator<Item = &'a Publication>,
     extra_targets: &BTreeSet<String>,
 ) -> ContextGraph {
-    resolve_context_indexed::<ExactRows>(
-        evaluation,
-        context,
-        MAX_CONTEXT_REFUSALS,
-        None,
-        extra_targets,
-    )
+    let mut targets = context_target_ids(publications.into_iter(), context);
+    targets.extend(extra_targets.iter().map(String::as_str));
+    resolve_context_indexed::<ExactRows>(evaluation, context, MAX_CONTEXT_REFUSALS, None, targets)
 }
 
 /// Prepare float rows only. This operation does not rank the context.
@@ -1296,12 +1295,14 @@ impl ApproximateContextIndex {
         context: &Context,
         extra_targets: &BTreeSet<String>,
     ) -> ContextGraph<f64> {
+        let stored = self.targets.get(&Self::target_key(context));
+        let targets = stored.into_iter().flatten().chain(extra_targets);
         resolve_context_indexed::<FloatRows>(
             evaluation,
             context,
             MAX_CONTEXT_REFUSALS,
             Some(self),
-            extra_targets,
+            targets.map(String::as_str).collect(),
         )
     }
 }
@@ -1311,7 +1312,8 @@ fn resolve_context<A: RowArithmetic>(
     context: &Context,
     max_refusals: usize,
 ) -> ContextGraph<A::Value> {
-    resolve_context_indexed::<A>(evaluation, context, max_refusals, None, &BTreeSet::new())
+    let targets = context_target_ids(evaluation.every_publication(), context);
+    resolve_context_indexed::<A>(evaluation, context, max_refusals, None, targets)
 }
 fn overlay_context_refused(evaluation: &Evaluation) -> bool {
     evaluation.reasons.contains("invalid_overlay")
@@ -1331,13 +1333,16 @@ fn overlay_context_refused_metered(
     Ok(false)
 }
 
+/// `targets` holds the ID of every target in the context.
 fn resolve_context_indexed<A: RowArithmetic>(
     evaluation: &Evaluation,
     context: &Context,
     max_refusals: usize,
     index: Option<&ApproximateContextIndex>,
-    extra_targets: &BTreeSet<String>,
+    targets: BTreeSet<&str>,
 ) -> ContextGraph<A::Value> {
+    #[cfg(any(test, feature = "test-support"))]
+    super::RANKING_PASSES.with(|passes| passes.set((passes.get().0, passes.get().1 + 1)));
     let calculation = evaluation
         .policy
         .as_ref()
@@ -1366,27 +1371,6 @@ fn resolve_context_indexed<A: RowArithmetic>(
         return refusal(evaluation.reasons.clone());
     }
     let mut actors = BTreeSet::new();
-    let mut targets: BTreeSet<&str> = match index {
-        Some(index) => index
-            .targets
-            .get(&(
-                if context.kind == "definition" {
-                    "definition".into()
-                } else {
-                    "rafsi".into()
-                },
-                context.word.clone(),
-                if context.kind == "definition" {
-                    context.language.clone()
-                } else {
-                    None
-                },
-            ))
-            .map(|ids| ids.iter().map(String::as_str).collect())
-            .unwrap_or_default(),
-        None => context_target_ids(evaluation.publications.values(), context),
-    };
-    targets.extend(extra_targets.iter().map(String::as_str));
     let judgments = judgments_for_targets(targets.into_iter(), &evaluation.judgments);
     for values in judgments.values() {
         actors.extend(values.keys().cloned());

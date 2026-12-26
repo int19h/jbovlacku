@@ -368,23 +368,25 @@ pub struct VirtualCandidate {
     pub reasons: BTreeSet<String>,
 }
 
-impl Evaluation {
-    /// True when `publication` is causally retained and its body is missing
-    /// (as opposed to invalid, unselected, or causally excluded).
-    pub fn base_has_missing_body(&self, publication: &Publication) -> bool {
-        if publication.content_available {
-            return false;
-        }
-        let Some(receipt) = self.receipts.get(&publication.id) else {
-            return false;
-        };
-        match receipt.interpretation {
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// The walks over all publications and the context resolutions so far.
+    #[doc(hidden)]
+    pub static RANKING_PASSES: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+impl Receipt {
+    /// True when a publication without content is causally retained and only
+    /// lacks its body (as opposed to an invalid, unselected, or causally
+    /// excluded one).
+    pub fn lacks_body(&self) -> bool {
+        match self.interpretation {
             Interpretation::Effective => {
-                receipt.body != "invalid" && !receipt.body.starts_with("invalid:")
+                self.body != "invalid" && !self.body.starts_with("invalid:")
             }
             Interpretation::Unavailable => {
-                receipt.body == "missing"
-                    && !receipt.reasons.iter().any(|reason| {
+                self.body == "missing"
+                    && !self.reasons.iter().any(|reason| {
                         matches!(
                             reason.as_str(),
                             "own_history_pending"
@@ -397,6 +399,24 @@ impl Evaluation {
             }
             _ => false,
         }
+    }
+}
+
+impl Evaluation {
+    /// One walk over all publications. Ranking a word makes one such walk.
+    pub fn every_publication(&self) -> impl Iterator<Item = &Publication> {
+        #[cfg(any(test, feature = "test-support"))]
+        RANKING_PASSES.with(|passes| passes.set((passes.get().0 + 1, passes.get().1)));
+        self.publications.values()
+    }
+
+    /// True when `publication` has no content and its receipt `lacks_body`.
+    pub fn base_has_missing_body(&self, publication: &Publication) -> bool {
+        !publication.content_available
+            && self
+                .receipts
+                .get(&publication.id)
+                .is_some_and(Receipt::lacks_body)
     }
 
     /// Evaluates one base publication against a conversion group according to
