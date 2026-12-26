@@ -868,3 +868,40 @@ export function decimal(
   const fraction = (scaled % scale).toString().padStart(digits, "0");
   return `${whole}.${fraction}`;
 }
+
+export interface ShownPartRow {
+  wordId: string | null;
+  add: (() => void) | null;
+  entered: boolean;
+}
+export interface ShownPartSearch {
+  query: string;
+  failed: boolean;
+  rows: ShownPartRow[];
+}
+export type EnterPartDecision =
+  | { kind: "add"; row: ShownPartRow }
+  | { kind: "ambiguous" }
+  | { kind: "none" };
+
+/** Selects the part row that Enter activates in the lujvo builder. */
+export function enterChoice(
+  shown: ShownPartSearch,
+  queryIdentity: string | null,
+  seen: boolean,
+): EnterPartDecision {
+  if (shown.failed) return { kind: "none" };
+  if (queryIdentity !== null) {
+    const exact = shown.rows.find(
+      (row) => !row.entered && row.wordId === queryIdentity && row.add !== null,
+    );
+    if (exact) return { kind: "add", row: exact };
+  }
+  const addable = shown.rows.filter((row) => row.add !== null);
+  if (addable.length === 1) {
+    if (addable[0].entered || seen) return { kind: "add", row: addable[0] };
+    return { kind: "none" };
+  }
+  if (addable.length >= 2) return { kind: "ambiguous" };
+  return { kind: "none" };
+}
