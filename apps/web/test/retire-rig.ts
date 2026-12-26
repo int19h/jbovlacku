@@ -170,6 +170,25 @@ export const action = (entry: Locator, name: string) =>
 export const sheet = (page: Page, verb: string) =>
   page.getByRole("dialog", { name: `${verb} this definition?`, exact: true });
 
+/** An author with one published definition of a new word. */
+export async function publishOne(
+  page: Page,
+  spelling: string,
+  text = `A test meaning of ${spelling}.`,
+) {
+  const author = new Signatory();
+  const event = author.define(spelling, text);
+  await deliver(page, event);
+  return { author, id: event.envelope.id, path: `/word/${spelling}` };
+}
+export const actionsOf = (page: Page, id: string) =>
+  card(page, id).getByRole("button", { name: /^(Retire|Restore)$/ });
+/** Waits until the own part of the card can no longer change. */
+export const quiet = async (page: Page) => {
+  await page.waitForLoadState("networkidle");
+  await page.waitForTimeout(300);
+};
+
 /** Presses Retire or Restore and approves the sheet. */
 export async function choose(
   page: Page,

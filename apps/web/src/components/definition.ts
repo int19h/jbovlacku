@@ -350,7 +350,7 @@ export function definitionBlock(
   );
   byline.append(metaLine, el("span", { class: "spacer" }));
   if (options.status === "deprecated")
-    byline.append(text("Deprecated in this snapshot", "meta"));
+    byline.append(text("Retired", "meta"));
   if (!options.preview) {
     const target = {
       id,

@@ -393,7 +393,7 @@ test("the deprecated layer says that its definitions are not ranked against each
   await expect(page.locator("article.definition")).toHaveCount(3);
   await expect(
     page.getByText(
-      "2 alternatives with unresolved order. Deprecated definitions are not ranked against each other. Presentation order follows event IDs.",
+      "2 alternatives with unresolved order. Retired definitions are not ranked against each other. Presentation order follows event IDs.",
     ),
   ).toBeVisible();
 });

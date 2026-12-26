@@ -220,10 +220,10 @@ export function judgmentControl(
       );
     }
     if (current.status === "deprecated") {
-      score.title = "Deprecated. Its judgments are inactive.";
+      score.title = "Retired. Its judgments do not count toward its score.";
       score.setAttribute(
         "aria-label",
-        "Deprecated definition. Judgments are inactive.",
+        "Retired definition. Its judgments do not count toward its score.",
       );
     }
   };
@@ -418,7 +418,7 @@ export function scoreDetails(
     if (options.status === "deprecated")
       body.append(
         p(
-          "This definition is retired. Its stored judgments do not count while it is retired.",
+          "This definition is retired. Its judgments stay on record but do not count toward its score.",
           "small retired-note",
         ),
       );
@@ -446,7 +446,7 @@ export function scoreDetails(
       );
       if (options.calculation === null)
         body.append(
-          p("Ranking for this word is unavailable in this snapshot.", "meta"),
+          p("Ranking for this word is unavailable in this view.", "meta"),
         );
       else if (
         options.calculation &&

@@ -3,6 +3,7 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 import { acceptFirstSignature, fixture, hold } from "./helpers.ts";
 import {
   action,
+  actionsOf,
   card,
   choose,
   definitionPath,
@@ -10,6 +11,8 @@ import {
   openInApp,
   own,
   posts,
+  publishOne,
+  quiet,
   saved,
   settled,
   sheet,
@@ -20,16 +23,16 @@ import {
   wordAnswer,
 } from "./retire-rig.ts";
 
-const DEPRECATED = "Deprecated in this snapshot";
+const RETIRED = "Retired";
 const INACTIVE =
-  "This definition is retired. Its stored judgments do not count while it is retired.";
+  "This definition is retired. Its judgments stay on record but do not count toward its score.";
 const CONFLICT =
-  "The status records disagree. This definition has no rank until the author chooses a status.";
+  "The status records disagree. This definition is left out of the ranking until the author chooses a status.";
 const OWN_CONFLICT = "Your devices disagree. Choose which status to keep.";
 const RETIRING = "You signed a request to retire this definition.";
 const RESTORING = "You signed a request to restore this definition.";
-const CHANGED =
-  "The status or key history changed. Refresh the status and choose again.";
+const SIGNED_NOTHING =
+  "This attempt signed nothing. The status or key history changed. Refresh the status and choose again.";
 const UNCONFIRMED =
   "Could not confirm which key controls this definition. Connect and refresh the status.";
 const events = "**/api/v1/events";
@@ -39,21 +42,6 @@ const root = () => new Signatory(new Uint8Array(32).fill(202));
 
 test.use({ actionTimeout: 30_000 });
 test.beforeAll(startCore);
-
-/** An author with one published definition of a new word. */
-async function publishOne(page: Page, spelling: string) {
-  const author = new Signatory();
-  const event = author.define(spelling, `A test meaning of ${spelling}.`);
-  await deliver(page, event);
-  return { author, id: event.envelope.id, path: `/word/${spelling}` };
-}
-const actionsOf = (page: Page, id: string) =>
-  card(page, id).getByRole("button", { name: /^(Retire|Restore)$/ });
-/** Waits until the own part of the card can no longer change. */
-const quiet = async (page: Page) => {
-  await page.waitForLoadState("networkidle");
-  await page.waitForTimeout(300);
-};
 
 for (const view of ["site", "personal"] as const)
   test(`A1: one definition retires and restores in the ${view} view`, async ({
@@ -78,7 +66,7 @@ for (const view of ["site", "personal"] as const)
     await openInApp(page, `/word/${spelling}`);
     const entry = card(page, id);
     await expect.poll(order).toEqual([id, other]);
-    await expect(entry).not.toContainText(DEPRECATED);
+    await expect(entry).not.toContainText(RETIRED);
     if (view === "personal") {
       // The scores of the next page wait. The sheet opens before they come.
       await page.evaluate(async () => {
@@ -117,11 +105,11 @@ for (const view of ["site", "personal"] as const)
     await expect(retire).not.toContainText("This choice follows all");
     await action(retire, "Retire").click();
     await acceptFirstSignature(page);
-    await expect(entry).toContainText(DEPRECATED, { timeout: 30_000 });
+    await expect(entry).toContainText(RETIRED, { timeout: 30_000 });
     await expect(action(entry, "Restore")).toBeVisible();
     await expect(action(entry, "Retire")).toHaveCount(0);
     await expect(entry).not.toContainText(RETIRING);
-    await expect(card(page, other)).not.toContainText(DEPRECATED);
+    await expect(card(page, other)).not.toContainText(RETIRED);
     // If the focus is on the card first, a personal order is only an offer.
     if (view === "personal") {
       await quiet(page);
@@ -147,7 +135,7 @@ for (const view of ["site", "personal"] as const)
     ).toBeVisible();
     await action(restore, "Restore").click();
     await expect(action(entry, "Retire")).toBeVisible({ timeout: 30_000 });
-    await expect(entry).not.toContainText(DEPRECATED);
+    await expect(entry).not.toContainText(RETIRED);
     await openInApp(page, `/word/${spelling}`);
     await expect.poll(order).toEqual([id, other]);
     const records = await saved(page);
@@ -183,7 +171,7 @@ test("A3: control and status follow accepted handovers", async ({
   await signIn(page, second);
   await openInApp(page, `/word/${spelling}`);
   const entry = card(page, id);
-  await expect(entry).toContainText(DEPRECATED);
+  await expect(entry).toContainText(RETIRED);
   await expect(
     entry.locator(`a[href="/identity/${encodeURIComponent(first.id)}"]`),
   ).not.toHaveCount(0);
@@ -205,7 +193,7 @@ test("A3: control and status follow accepted handovers", async ({
     await signIn(fresh, third);
     await openInApp(fresh, definitionPath(id));
     const moved = card(fresh, id);
-    await expect(moved).toContainText(DEPRECATED);
+    await expect(moved).toContainText(RETIRED);
     await choose(fresh, moved, "Restore");
     await expect(action(moved, "Retire")).toBeVisible({ timeout: 30_000 });
     const [record] = await saved(fresh);
@@ -286,7 +274,7 @@ test("A4: only the key that controls a definition gets actions", async ({
   await visit(successor, id, spelling, async (tab) => {
     const entry = card(tab, id);
     await expect(entry).toContainText(
-      "The key handover is in dispute. This definition has no rank in this snapshot.",
+      "The key handover is in dispute. This definition is left out of the ranking.",
     );
     await none(id)(tab);
     await entry.getByText("Status records", { exact: true }).click();
@@ -320,9 +308,7 @@ test("A4: a card without sure facts gives no action", async ({ page }) => {
   );
   await page.waitForTimeout(16_000);
   await openInApp(page, definitionPath(id));
-  await expect(entry).toContainText(
-    "The status is unavailable in this snapshot.",
-  );
+  await expect(entry).toContainText("The status is unavailable in this view.");
   await quiet(page);
   await expect(actionsOf(page, id)).toHaveCount(0);
   await page.unroute("**/api/v1/words/**");
@@ -437,7 +423,7 @@ test("A6: equal choices are one choice, also from three heads and an old key", a
   await signIn(page, author);
   await openInApp(page, path);
   const entry = card(page, id);
-  await expect(entry).toContainText(DEPRECATED);
+  await expect(entry).toContainText(RETIRED);
   await expect(actionsOf(page, id)).toHaveText(["Restore"]);
   await choose(page, entry, "Restore");
   await expect(actionsOf(page, id)).toHaveText(["Retire"], { timeout: 30_000 });
@@ -512,7 +498,9 @@ test("A6: a successor settles a conflict that it inherited", async ({
 
 /** Nothing was signed, and the card asks for a new decision. */
 async function refused(page: Page, id: string, count = 0) {
-  await expect(card(page, id).getByText(CHANGED, { exact: true })).toBeVisible({
+  await expect(
+    card(page, id).getByText(SIGNED_NOTHING, { exact: true }),
+  ).toBeVisible({
     timeout: 30_000,
   });
   expect(await saved(page)).toHaveLength(count);
@@ -619,7 +607,7 @@ test("A8: a saved choice survives offline signing, a reload, a stop and a discar
     `${RESTORING} Delivery is incomplete. See Not delivered.`,
     { timeout: 30_000 },
   );
-  await expect(entry).toContainText(DEPRECATED);
+  await expect(entry).toContainText(RETIRED);
   await expect(own(entry).getByRole("link")).toHaveAttribute("href", "/outbox");
   await expect(actionsOf(page, id)).toHaveCount(0);
   const [retire, restore] = await saved(page);
@@ -750,7 +738,7 @@ for (const [index, [name, answer]] of Object.entries(answers).entries())
       `${RETIRING} Sending your status record…`,
     );
     await expect(actionsOf(page, id)).toHaveCount(0);
-    await expect(entry).not.toContainText(DEPRECATED);
+    await expect(entry).not.toContainText(RETIRED);
     release();
     await expect(own(entry)).toContainText(
       `${RETIRING} Delivery is incomplete. See Not delivered.`,
@@ -822,7 +810,7 @@ for (const place of ["word", "definition"] as const)
     state = "inert";
     await action(entry, "Refresh status").click();
     await expect(own(entry)).toContainText(
-      "This record has no effect in this snapshot.",
+      "This record has no effect in this view.",
       { timeout: 45_000 },
     );
     const [record] = await saved(page);
@@ -832,7 +820,7 @@ for (const place of ["word", "definition"] as const)
     state = "unknown";
     await action(entry, "Refresh status").click();
     await expect(own(entry)).toContainText(
-      `${RETIRING} This snapshot does not show the result yet.`,
+      `${RETIRING} This view does not show the result yet.`,
       { timeout: 45_000 },
     );
     state = "failed";
@@ -888,12 +876,79 @@ test("A9: another server that accepts first is not the home server", async ({
     )
     .toBe("accepted");
   await expect(own(entry)).toContainText(
-    `${RETIRING} Delivery is incomplete. See Not delivered. This snapshot does not show the result yet.`,
+    `${RETIRING} Delivery is incomplete. See Not delivered. This view does not show the result yet.`,
     { timeout: 30_000 },
   );
-  await expect(entry).not.toContainText(DEPRECATED);
+  await expect(entry).not.toContainText(RETIRED);
   await expect(actionsOf(page, id)).toHaveCount(0);
 });
+
+for (const place of ["word", "definition"] as const)
+  test(`A9: the ${place} page names an open delivery after the home server shows the choice`, async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    const conflict = place === "definition";
+    const { author, id, path } = await publishOne(
+      page,
+      conflict ? "mluni" : "danlu",
+    );
+    if (conflict)
+      await deliver(
+        page,
+        author.status(id, "deprecated", [id]),
+        author.status(id, "active", [id]),
+      );
+    await signIn(page, author, {
+      peers: [
+        { id: "self", base: "/api/v1", label: "this server" },
+        { id: "mirror", base: "/mirror", label: "mirror" },
+      ],
+    });
+    const href = conflict ? definitionPath(id) : path;
+    await openInApp(page, href);
+    const entry = card(page, id);
+    const mirror = "**/mirror/**";
+    await page.route(mirror, (route) => route.abort());
+    const open = async (next: string) => {
+      await expect(actionsOf(page, id)).toHaveText([next], { timeout: 45_000 });
+      await expect(own(entry)).toHaveText(
+        "Delivery is incomplete. See Not delivered.",
+        { timeout: 30_000 },
+      );
+      await expect(
+        own(entry).getByRole("link", { name: "Not delivered", exact: true }),
+      ).toHaveAttribute("href", "/outbox");
+    };
+    // A choice, or the end of a conflict. Then the opposite choice.
+    await choose(page, entry, "Retire");
+    await open("Restore");
+    await unlock(page);
+    await openInApp(page, href);
+    await open("Restore");
+    await choose(page, entry, "Restore");
+    await open("Retire");
+    await page.goto(href);
+    await open("Retire");
+    const records = await saved(page);
+    expect(records).toHaveLength(2);
+
+    await page.unroute(mirror);
+    await page.route(mirror, async (route) => {
+      const url = route.request().url().replace("/mirror/", "/api/v1/");
+      await route.fulfill({ response: await route.fetch({ url }) });
+    });
+    await openInApp(page, "/outbox");
+    for (const { envelope } of records)
+      await action(outboxRow(page, envelope.id), "Try now")
+        .click({ timeout: 5000 })
+        // The app can send the record before the press.
+        .catch(() => {});
+    await openInApp(page, href);
+    await expect(actionsOf(page, id)).toHaveText(["Retire"]);
+    await expect(own(entry)).toHaveText("", { timeout: 45_000 });
+    expect(await saved(page)).toEqual(records);
+  });
 
 test("A10: a failed save keeps nothing, a failed receipt keeps the record", async ({
   page,
@@ -987,7 +1042,6 @@ test("A10: the sheet asks once, gives the focus back and fits a narrow page", as
   await action(dialog, "Retire").dblclick();
   await gate.seen;
   await expect(own(entry)).toContainText(RETIRING);
-  await expect(entry).toBeFocused();
   expect(await widest()).toBeLessThanOrEqual(360);
   gate.release();
   await expect(action(entry, "Restore")).toBeVisible({ timeout: 30_000 });

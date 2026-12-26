@@ -1,5 +1,6 @@
 import type { RenderContext } from "../app/router.ts";
 import { append, button, el, p } from "../lib/dom.ts";
+import { onePress } from "../lib/double-press.ts";
 
 export interface ConfirmSheetOptions {
   title: string;
@@ -10,19 +11,12 @@ export interface ConfirmSheetOptions {
 
 let sheetCounter = 0;
 
-/** The second click of a double click does nothing on the page below. */
-const ignoreRepeat = (event: MouseEvent) => {
-  if (event.detail < 2) return;
-  event.preventDefault();
-  event.stopImmediatePropagation();
-};
-const repeats = ["mousedown", "click"] as const;
-
 /**
  * Opens an in-app confirmation dialog and resolves true only when the reader
  * chooses the confirm button while the current page render stays live.
  * Repeated Enter keydown events are ignored so holding Enter on the opener
- * cannot also accept the dialog.
+ * cannot also accept the dialog. The mark gives a double click on the opener,
+ * or on a button of the dialog, the result of one click.
  */
 export function confirmSheet(
   context: RenderContext,
@@ -38,6 +32,7 @@ export function confirmSheet(
     const dialog = el("dialog", {
       class: "sheet",
       "aria-labelledby": titleId,
+      ...onePress,
     });
     const proceed = button(
       options.confirm,
@@ -72,12 +67,6 @@ export function confirmSheet(
       settled = true;
       context.signal.removeEventListener("abort", onAbort);
       dialog.remove();
-      for (const type of repeats)
-        document.addEventListener(type, ignoreRepeat, true);
-      setTimeout(() => {
-        for (const type of repeats)
-          document.removeEventListener(type, ignoreRepeat, true);
-      }, 500);
       if (!aborted) {
         if (!accepted && opener?.isConnected) opener.focus();
         else if (options.fallbackFocus.isConnected)

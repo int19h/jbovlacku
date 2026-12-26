@@ -5,6 +5,7 @@
  * only guard the next signature, and no public label ever follows them.
  */
 import { button, describe, disclosure, el, link, p, text } from "../lib/dom.ts";
+import { onePress } from "../lib/double-press.ts";
 import { languageName } from "../lib/format.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
 import { actsOn, redraw } from "../lib/redraw.ts";
@@ -60,6 +61,7 @@ const CHOICES = {
 };
 const CHANGED =
   "The status or key history changed. Refresh the status and choose again.";
+const REFUSED = `This attempt signed nothing. ${CHANGED}`;
 const SENDING = "Sending your status record…";
 
 type Definition = LoadedRecord<DefinitionBody>;
@@ -69,18 +71,18 @@ const statusOf = (word: WordResponse | null, id: string) =>
 /** What the snapshot says to every reader, apart from the byline. */
 function publicText(status: PublicationStatus | undefined): string[] {
   if (!status || status.state === "unavailable")
-    return ["The status is unavailable in this snapshot."];
+    return ["The status is unavailable in this view."];
   if (status.state === "uncertain")
     return [
       status.reasons.includes("contested_status_authority")
-        ? "The key handover is in dispute. This definition has no rank in this snapshot."
-        : "This server lacks the key history it needs to decide the status. This definition has no rank in this snapshot.",
+        ? "The key handover is in dispute. This definition is left out of the ranking."
+        : "This server lacks the key history it needs to decide the status. This definition is left out of the ranking.",
     ];
   return [
     status.state === "conflicted" &&
-      "The status records disagree. This definition has no rank until the author chooses a status.",
+      "The status records disagree. This definition is left out of the ranking until the author chooses a status.",
     status.authority === "none" &&
-      "No key can change this status in this snapshot.",
+      "No key can change this status in this view.",
     status.authority === "uncertain" &&
       "Control of this definition is in dispute.",
   ].filter((line) => line !== false);
@@ -204,8 +206,11 @@ export function definitionStatus(
     { class: "definition-status small" },
     ...publicText(status).map((line) => p(line)),
   );
-  const own = el("div", { class: "definition-status own-status small" });
-  const actions = el("span", { class: "status-actions" });
+  const own = el("div", {
+    class: "definition-status own-status small",
+    ...onePress,
+  });
+  const actions = el("span", { class: "status-actions", ...onePress });
   const parts = { notes, own, actions };
   let decision: Decision | null = null;
   const branches = el("ul");
@@ -250,7 +255,7 @@ export function definitionStatus(
   const deliveryText = () => {
     if (saved) return SENDING;
     const waiting = app.delivery.unfinished(
-      decision!.heads.map((head) => head.id),
+      decision?.heads.map((head) => head.id) ?? [],
     );
     if (!waiting.length) return "";
     return waiting.some((summary) => summary.listed)
@@ -263,23 +268,25 @@ export function definitionStatus(
       nodes.push(actsOn(el("p", {}, ...children), about));
     const choice = saved ? signing : decision?.ahead ? decision.value : null;
     const disagree = !choice && decision?.ahead && decision.heads.length > 0;
-    const delivery = choice ? deliveryText() : "";
+    const delivery = deliveryText();
+    // The page can show the choice while another server still lacks it.
+    const open = delivery !== "" && delivery !== SENDING;
+    const outbox = () => [
+      `${delivery} See `,
+      link("Not delivered", routes.outbox, { class: "touch-link" }),
+      ".",
+    ];
     if (choice) {
       const parts: (Node | string)[] = [CHOICES[choice].requested];
-      if (delivery) parts.push(` ${delivery}`);
-      if (delivery && delivery !== SENDING)
-        parts.push(
-          " See ",
-          link("Not delivered", routes.outbox, { class: "touch-link" }),
-          ".",
-        );
+      if (open) parts.push(" ", ...outbox());
+      else if (delivery) parts.push(` ${delivery}`);
       if (delivery !== SENDING && result)
         parts.push(
           result === "pending"
             ? " This server stored your record. Its view is still updating."
             : result === "inert"
-              ? " This record has no effect in this snapshot. "
-              : " This snapshot does not show the result yet.",
+              ? " This record has no effect in this view. "
+              : " This view does not show the result yet.",
         );
       if (delivery !== SENDING && result === "inert")
         parts.push(
@@ -306,6 +313,7 @@ export function definitionStatus(
       );
     } else if (decision?.offers.length === 2)
       line("conflict", "Your devices disagree. Choose which status to keep.");
+    if (open && !choice) line("delivery", ...outbox());
     if (decision?.problem === "unconfirmed" && !message)
       line(
         "problem",
@@ -506,7 +514,7 @@ export function definitionStatus(
     const requireApproval = () => {
       if (!context.live())
         throw new Error("You left the page. Nothing was signed.");
-      if (identity !== app.session.identity) throw new Error(CHANGED);
+      if (identity !== app.session.identity) throw new Error(REFUSED);
     };
     try {
       requireApproval();
@@ -523,11 +531,11 @@ export function definitionStatus(
             label: { subject: spelling },
             async checkHistory(history) {
               const now = await decideAt(history, identity).catch((error) => {
-                throw snapshotExpired(error) ? new Error(CHANGED) : error;
+                throw snapshotExpired(error) ? new Error(REFUSED) : error;
               });
               requireApproval();
               if (now?.facts !== approved.facts || !now.offers.includes(value))
-                throw new Error(CHANGED);
+                throw new Error(REFUSED);
             },
           },
         ]);
@@ -565,7 +573,7 @@ export function definitionStatus(
 
   /** Follows each delivery step, and the first acceptance by the home server. */
   const follow = (news: DeliveryNews) => {
-    if (saved || decision?.ahead) paint();
+    paint();
     if (news.kind !== "rows" || !(saved || decision?.ahead)) return;
     for (const item of news.items)
       if (setsStatus(item, id) && atHome(item) && !refreshed.has(item.id)) {

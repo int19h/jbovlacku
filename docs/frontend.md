@@ -489,6 +489,7 @@ A delivery outcome changes only this line. Only a history read changes the judgm
 If the history for signing is incomplete, the app refuses the judgment. The app can sign from the history saved in this browser. An arrow for a target with no judgment in that history then signs the value of the arrow. The page shows that judgment as unknown before the press.
 A status choice for an own definition uses the same history, the same signing path and the same rules for saved history.
 The card shows a saved choice that the snapshot of the page does not contain yet. It never changes the public status, the score or the order for that choice, and it offers no second signature.
+The card also names an unfinished delivery of the latest own status record, with a link to the outbox. That line follows the outbox alone, so it stays when the home server already shows the choice and another server still lacks the record.
 A judgment never needs information about trusted people.
 An open Score details disclosure starts to follow history changes before its first read finishes.
 Score details uses the same known judgment as the arrows. Before signing a Clear or conflict choice, the signer checks that the approved register heads still match.
@@ -1489,7 +1490,7 @@ The latest own status records of the definition must match the public ones befor
 When they conflict, the card offers both choices. One new record follows every branch that the author saw. Equal values on two branches are one choice.
 The confirmation shows the definition, its language, the record and the signing key. For a conflict it also shows each status record and its choice.
 The signer compares the status, the controller, the handover path and the own records again with the history that supplies the parents. When that history has another snapshot, the signer reads the word and the key again at that snapshot.
-If one of them changed, the app signs nothing and asks for a new choice.
+If one of them changed, the app signs nothing, says so and asks for a new choice.
 
 Retire and restore controls appear for controlled native definitions and imported definitions authorized through a source-account link.
 Imported controls require the selected view to enable account_authority and require numeric source-author evidence. A username match never enables them.
@@ -1507,8 +1508,8 @@ Imported bytes, attribution, and importer signatures remain unchanged. Restorati
 Publishing a native revision adds its author endorsement but inherits no other endorsements.
 
 For other authors, offer “Oppose” and “Propose a revision.” Neither action pretends to change another author's status.
-A word with only known deprecated definitions reads “No active definitions in this snapshot.”
-It never claims that every server considers the word deprecated.
+A word with only known deprecated definitions reads “No active definitions in this view.”
+The pages say “retired” for the record value `deprecated`. The word page never claims that every server considers the word retired.
 
 Rafsi claims appear in a separate section on the word page.
 “Assign a rafsi” asks for the spelling, rationale, and optional source references.
@@ -2634,7 +2635,8 @@ The implementer must demonstrate these end-to-end cases before public release:
 55. A person whom the reader ignores in public stays blocked in the personal view after a private Clear.
 56. Retire an own native definition from the word page and restore it from its permanent page, also with a successor key. Its revision keeps its own status.
 57. Settle a conflict between two devices with one status record that follows both branches. A status that arrives during the confirmation stops the signature.
-58. Keep one signed status record through a lost answer, a refusal, a reload and a slow evaluation. The card names the saved choice and the known result, and a refresh shows the real status.
+58. Keep one signed status record through a lost answer, a refusal, a reload and a slow evaluation. The card names the saved choice and the known result, and a refresh shows the real status. An unfinished delivery to another server stays named after the home server shows the choice.
+59. Double-click “Retire” where the confirmation opens under the pointer. The confirmation stays open and nothing is signed. A new click on the approval works once.
 
 The app must also measure cold package load, local search latency, signature latency, backup unlock time, and ranking cost on representative mobile devices.
 No target in this design constitutes a completed browser compatibility or accessibility audit.
