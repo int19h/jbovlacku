@@ -148,7 +148,9 @@ Browser assets allow local scripts and WebAssembly. They block inline scripts, J
 The coordinator keeps the most recent 16 distinct snapshot wrappers by default.
 Use `JVC_SNAPSHOT_LIMIT` to change this count.
 Expired or unpublished snapshot reads return HTTP 410 with `snapshot_expired`.
-Signed envelopes, bodies, selections, and accepted event cursors remain durable after wrapper expiry.
+Signed envelopes, bodies, selections, and accepted event cursors remain durable in `objects/` and `coordinator.sqlite` after wrapper expiry.
+Derived search package parts live separately in `package-parts/`, and package manifests are served from memory.
+The service deletes unreferenced part files that no cached package set names once their last write or manifest read is more than 60 minutes old.
 Reusing an identical retained snapshot ID refreshes its retention position.
 A wrapper becomes visible only in the transaction that publishes its current pointer.
 
@@ -157,12 +159,6 @@ Migration from the first prototype retains its current snapshot only. Other old 
 A rebuilt inventory must match the stored current pointer. A mismatch reports storage unavailable.
 Legacy object-store wrappers and the old snapshot-ID table remain as one-time cleanup debt.
 Anonymous event and selection admission has no contributor quota. Signed object retention remains unbounded.
-
-A generation is an index copy for one snapshot. An alias points to a generation with the same entries.
-The search index retains its current generation, one rollback generation, active staged generations, and the source generations that aliases use.
-Index publication removes obsolete rows, aliases, and markers in the same transaction as the current pointer.
-Unchanged entries use aliases. Failed writes leave the preceding complete generation available.
-Historical API reads use immutable packages. If an index base is absent, the service rebuilds it from the completed package entries.
 
 This prototype needs an admission policy and resource limits before public use.
 New admissions store wrappers in bounded coordinator rows and create no more legacy wrapper objects.
@@ -460,7 +456,7 @@ JVC_LENSISKU_CARRIERS=/absolute/path/to/carriers.jsonl \
 
 Search packages reuse authenticated text and attribution fields from unchanged records.
 New admissions pass the original validators. Server package builds reuse stored compact projections. Stored objects remain immutable.
-Judgments reuse package parts and search entries. Changed publications rebuild the affected language packages.
+Judgments reuse package parts and search entries. A changed publication writes only the parts that hold its rows.
 
 Missing and late body mappings retain their separate handling. Browser builders cache at most 1,024 validated public keys.
 Every newly admitted signature and every browser signature check passes the point, scalar, embedded-key, and equation rules.

@@ -13,7 +13,7 @@ import {
   readdirSync,
   writeFileSync,
 } from "node:fs";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -234,40 +234,96 @@ export function lockedRequest(
 }
 
 const extractor = String.raw`
-import hashlib,json,sqlite3,sys
+import hashlib,json,sqlite3,sys,urllib.error,urllib.parse,urllib.request
+from contextlib import closing
 from pathlib import Path
 source=Path(sys.argv[1]).resolve()
 output=Path(sys.argv[2]).resolve()
-def db(name):return sqlite3.connect(f"file:{source/name}?mode=ro&immutable=1",uri=True)
+server=sys.argv[3].rstrip('/')
+def stop(message):
+ sys.stderr.write(message+'\n')
+ sys.exit(1)
+def db(name):
+ conn=sqlite3.connect(f"file:{source/name}?mode=ro",uri=True)
+ conn.execute('PRAGMA query_only=ON')
+ return closing(conn)
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
-before={name:digest(source/name) for name in ['coordinator.sqlite','indexes.sqlite']}
+def read_meta(connection):
+ row=connection.execute('SELECT revision, state FROM metadata WHERE id=1').fetchone()
+ if row is None:stop('Coordinator metadata row is missing.')
+ return int(row[0]),json.loads(row[1])
+def same_state(meta,top,snapshot):
+ if top.get('snapshot')!=snapshot or top.get('accepted_cursor')!=top.get('materialized_cursor'):return False
+ if meta.get('position',0)==0:return top.get('accepted_cursor') is None and meta.get('snapshot') is None
+ return meta.get('snapshot')==snapshot and meta.get('materialized_snapshot')==snapshot and meta.get('position')==meta.get('materialized_position')
+def get_bytes(path,snapshot=None):
+ try:
+  with urllib.request.urlopen(server+path,timeout=60) as r:return r.read()
+ except urllib.error.HTTPError as err:
+  if err.code==410 and snapshot is not None:stop(f'Dictionary changed during extraction: snapshot {snapshot} expired on the server.')
+  raise
+def get_json(path,snapshot=None):return json.loads(get_bytes(path,snapshot))
+with db('coordinator.sqlite') as connection:
+ connection.execute('BEGIN')
+ before_rev,before_meta=read_meta(connection)
+top=get_json('/api/v1/manifest')
+if top.get('packages_available') is False:stop('Search packages are unavailable on the server.')
+snapshot=top['snapshot']
+if not same_state(before_meta,top,snapshot):
+ stop(f"Dictionary changed during extraction: server snapshot {snapshot} does not match SQLite snapshot {before_meta.get('snapshot')} at revision {before_rev}.")
+snapshot_q=urllib.parse.quote(snapshot,safe='')
 indexed=set()
-with db('indexes.sqlite') as connection:
- for (value,) in connection.execute('SELECT value FROM search_entries'):
-  indexed.add(json.loads(value)['word']['spelling'])
+for pkg in top['packages']:
+ lang=urllib.parse.quote(pkg['language'],safe='')
+ raw_pkg=get_bytes(f'/api/v1/packages/{lang}?snapshot={snapshot_q}',snapshot)
+ if len(raw_pkg)!=pkg['bytes'] or 'sha256:'+hashlib.sha256(raw_pkg).hexdigest()!=pkg['hash']:
+  stop(f"Package manifest hash mismatch for {pkg['language']} at snapshot {snapshot}.")
+ manifest=json.loads(raw_pkg)
+ if manifest.get('snapshot')!=snapshot:
+  stop(f"Package manifest for {pkg['language']} returned snapshot {manifest.get('snapshot')} instead of {snapshot}.")
+ for part in manifest['parts']:
+  part_q=urllib.parse.quote(part['hash'],safe='')
+  raw_part=get_bytes(f'/api/v1/package-parts/{part_q}',snapshot)
+  if len(raw_part)!=part['bytes'] or 'sha256:'+hashlib.sha256(raw_part).hexdigest()!=part['hash']:
+   stop(f"Package part hash mismatch for {part['hash']}.")
+  for entry in json.loads(raw_part):
+   indexed.add(entry['word']['spelling'])
 raw=set();seen=set();events=0
 body_hashes=hashlib.sha256()
 with db('coordinator.sqlite') as connection:
+ connection.execute('BEGIN')
+ raw_rev,raw_meta=read_meta(connection)
+ if raw_rev!=before_rev or not same_state(raw_meta,top,snapshot):
+  stop(f"Dictionary changed during extraction: snapshot {snapshot} at revision {before_rev} became {raw_meta.get('snapshot')} at revision {raw_rev}.")
  for (value,) in connection.execute('SELECT value FROM events'):
   event=json.loads(value)
   if event['header']['action']['kind']!='definition.publish':continue
   events+=1;body_hash=event['body_hash']
-  if body_hash in seen:continue
+  if not body_hash or body_hash in seen:continue
   seen.add(body_hash)
   data=(source/'objects'/body_hash.replace(':','-')).read_bytes()
   assert 'sha256:'+hashlib.sha256(data).hexdigest()==body_hash,body_hash
   raw.add(json.loads(data)['word']['spelling'])
 for body_hash in sorted(seen):body_hashes.update((body_hash+'\n').encode())
-after={name:digest(source/name) for name in before}
-assert before==after,'Dictionary changed during extraction'
+with db('coordinator.sqlite') as connection:
+ connection.execute('BEGIN')
+ after_rev,after_meta=read_meta(connection)
+after_top=get_json('/api/v1/manifest')
+if after_rev!=before_rev or not same_state(after_meta,after_top,snapshot):
+ stop(f"Dictionary changed during extraction: snapshot {snapshot} at revision {before_rev} became {after_top.get('snapshot')} at revision {after_rev}.")
+db_hashes={}
+for name in ['coordinator.sqlite','coordinator.sqlite-wal']:
+ try:db_hashes[name]=digest(source/name)
+ except FileNotFoundError:pass
 words=sorted(raw|indexed)
 data=(json.dumps(words,ensure_ascii=False,indent=2)+'\n').encode()
 (output/'dictionary-words.json').write_bytes(data)
-print(json.dumps({'source':str(source),'access':'SQLite mode=ro and immutable=1; object files read only; no server','definition_events':events,'distinct_definition_bodies':len(seen),'raw_headwords':len(raw),'indexed_headwords':len(indexed),'union_headwords':len(words),'raw_only':sorted(raw-indexed),'index_only':sorted(indexed-raw),'database_sha256':before,'sorted_body_hashes_sha256':body_hashes.hexdigest(),'words_sha256':hashlib.sha256(data).hexdigest()}))
+print(json.dumps({'source':str(source),'server':server,'snapshot':snapshot,'revision':before_rev,'access':'SQLite mode=ro with WAL visible, object files read only, and indexed spellings from running server package parts at one snapshot','definition_events':events,'distinct_definition_bodies':len(seen),'raw_headwords':len(raw),'indexed_headwords':len(indexed),'union_headwords':len(words),'raw_only':sorted(raw-indexed),'index_only':sorted(indexed-raw),'database_sha256':db_hashes,'sorted_body_hashes_sha256':body_hashes.hexdigest(),'words_sha256':hashlib.sha256(data).hexdigest()}))
 `;
 interface Options {
   oracle: string;
   data: string;
+  server: string;
   typedData: string;
   gencmu: string;
   out: string;
@@ -280,7 +336,7 @@ function options(argv: string[]): Options {
   for (let i = 0; i < argv.length; i += 2) {
     if (!argv[i].startsWith("--") || argv[i + 1] === undefined)
       throw Error(
-        "Use --oracle PATH --data PATH --typed-data PATH --gencmu PATH --out PATH. Optional: --random N --combinations N --word-limit N.",
+        "Use --oracle PATH --data PATH --server URL --typed-data PATH --gencmu PATH --out PATH. Optional: --random N --combinations N --word-limit N.",
       );
     fields.set(argv[i].slice(2), argv[i + 1]);
   }
@@ -288,6 +344,11 @@ function options(argv: string[]): Options {
     const value = fields.get(name) ?? (env ? process.env[env] : undefined);
     if (!value) throw Error(`Missing --${name}.`);
     return resolve(value);
+  };
+  const requiredText = (name: string): string => {
+    const value = fields.get(name);
+    if (!value) throw Error(`Missing --${name}.`);
+    return value;
   };
   const count = (name: string, fallback: number): number => {
     const value = Number(fields.get(name) ?? fallback);
@@ -298,6 +359,7 @@ function options(argv: string[]): Options {
   const allowed = new Set([
     "oracle",
     "data",
+    "server",
     "typed-data",
     "gencmu",
     "out",
@@ -310,6 +372,7 @@ function options(argv: string[]): Options {
   return {
     oracle: required("oracle", "JVC_MORPHOLOGY_ORACLE"),
     data: required("data"),
+    server: requiredText("server"),
     typedData: required("typed-data"),
     gencmu: required("gencmu"),
     out: required("out"),
@@ -673,7 +736,8 @@ Usage: npx tsx scripts/compare-morphology.ts [options]
 Required options:
   --oracle PATH       Native morphology-oracle executable.
                       JVC_MORPHOLOGY_ORACLE can supply this path instead.
-  --data PATH         Dictionary directory with SQLite databases and objects.
+  --data PATH         Dictionary directory with coordinator.sqlite (including WAL) and objects.
+  --server URL        Running server URL for the same dictionary at one quiet snapshot.
   --typed-data PATH   PR #31 directory with words.json and gencmu-oracle.json.
   --gencmu PATH       Read-only gencmu checkout with tests/corpus/*.jsonl.
   --out PATH          New evidence directory. Existing summaries are preserved.
@@ -687,6 +751,9 @@ Optional options:
 For full process CPU and peak RSS, run with:
   /usr/bin/time -v -o OUT/process-time.txt npx tsx scripts/compare-morphology.ts [options]
 
+The harness reads coordinator.sqlite with its write-ahead log in read-only mode
+and requests every language package at the snapshot of the first manifest.
+If the dictionary changes during extraction, the run stops and writes no word list.
 The harness also records TypeScript CPU and peak RSS and native oracle timing.
 It records approved source-explanation changes with both complete raw results.
 It stops at the first unexpected mismatch and writes the complete request and both results.`);
@@ -725,15 +792,26 @@ It stops at the first unexpected mismatch and writes the complete request and bo
   ])
     await addInput(join(root, path));
   console.log(
-    "Extracting dictionary headwords with immutable read-only SQLite.",
+    "Extracting dictionary headwords from read-only SQLite (WAL visible) and one server snapshot.",
   );
-  const dictionary = JSON.parse(
-    execFileSync(
-      "python3",
-      ["-c", extractor, configuration.data, configuration.out],
-      { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
-    ),
+  const extracted = spawnSync(
+    "python3",
+    [
+      "-c",
+      extractor,
+      configuration.data,
+      configuration.out,
+      configuration.server,
+    ],
+    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
   );
+  if (extracted.error) throw extracted.error;
+  if (extracted.status !== 0)
+    throw Error(
+      extracted.stderr.trim() ||
+        `Dictionary extraction exited with status ${extracted.status}.`,
+    );
+  const dictionary = JSON.parse(extracted.stdout);
   metadata.dictionary = dictionary;
   writeFileSync(
     join(configuration.out, "dictionary-provenance.json"),
