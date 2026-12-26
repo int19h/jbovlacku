@@ -538,18 +538,24 @@ test("B10: failure modes F1..F9 and F19 show exact reasons without site scores o
       );
       await p.unroute("**/api/v1/ranking-base?*");
 
-      // F6: core refuses unknown ranking_inputs.version
-      await p.route("**/api/v1/words/**", async (route) => {
-        const response = await route.fetch();
-        const json = await response.json();
-        json.ranking_inputs = { ...json.ranking_inputs, version: 999 };
-        await route.fulfill({ response, json });
-      });
-      await navigateInApp(p, "/word/cukta?fresh=1");
-      await expect(
-        p.getByText(/^Personal scores are unavailable:/),
-      ).toContainText("The local ranking failed:");
-      await p.unroute("**/api/v1/words/**");
+      // F6: core refuses version 1 and unknown future ranking_inputs.version
+      for (const [badVersion, expectedReason] of [
+        [1, "The local ranking failed: ranking input version is unsupported"],
+        [3, "The local ranking failed: ranking input version is unsupported"],
+        [999, "The local ranking failed:"],
+      ] as const) {
+        await p.route("**/api/v1/words/**", async (route) => {
+          const response = await route.fetch();
+          const json = await response.json();
+          json.ranking_inputs = { ...json.ranking_inputs, version: badVersion };
+          await route.fulfill({ response, json });
+        });
+        await navigateInApp(p, "/word/cukta?fresh=1");
+        await expect(
+          p.getByText(/^Personal scores are unavailable:/),
+        ).toContainText(expectedReason);
+        await p.unroute("**/api/v1/words/**");
+      }
 
       // F9: calculation === null from core (e.g. suspended reader issuer)
       // Simulate via Ranker returning calculation: null to verify the F9 page state.

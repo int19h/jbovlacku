@@ -10,20 +10,34 @@ test("the browser worker loads stored rows and rebuilds stale or damaged project
     const core = await import(corePath);
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await core.initializeCore();
-    const record = core.createEvent(
-      new Uint8Array(32).fill(92),
+    const maxHash = (1n << 256n) - 1n;
+    let record = core.createEvent(
+      crypto.getRandomValues(new Uint8Array(32)),
       [],
       "1".repeat(32),
       { kind: "identity.merge" },
       null,
     );
-    const other = core.createEvent(
-      new Uint8Array(32).fill(93),
+    let other = core.createEvent(
+      crypto.getRandomValues(new Uint8Array(32)),
       [],
       "2".repeat(32),
       { kind: "identity.merge" },
       null,
     );
+    for (;;) {
+      const sorted = [record.envelope.id, other.envelope.id].sort();
+      const a = BigInt("0x" + sorted[0].slice(5));
+      const b = BigInt("0x" + sorted[1].slice(5));
+      if (b - a >= 2n && b < maxHash) break;
+      other = core.createEvent(
+        crypto.getRandomValues(new Uint8Array(32)),
+        [],
+        "2".repeat(32),
+        { kind: "identity.merge" },
+        null,
+      );
+    }
     const hostPorts = [
       "addHostVerifiedRecord",
       "extractHostVerifiedRecord",
@@ -138,7 +152,7 @@ test("the browser worker loads stored rows and rebuilds stale or damaged project
         record.envelope.id,
       );
       const damaged = new Uint8Array(firstRow!);
-      damaged[67] ^= 1;
+      damaged[33] ^= 1;
       const decoder = core.createEvaluationSession(options);
       decoder.addProjectionRow(damaged, record.envelope.id);
       decoder.free();

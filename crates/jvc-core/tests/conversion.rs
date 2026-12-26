@@ -353,14 +353,15 @@ fn t11_reviewed_fixture_produces_61_valid_converted_bodies() {
 }
 
 #[test]
-fn t13_virtual_judgment_remains_invalid_until_slice_3() {
-    // Slice 3 inverts this test when the judgment.set schema and state evaluator change together.
+fn t13_virtual_judgment_is_admitted_in_slice_3() {
+    let base = format!("jve1:{}", "0".repeat(64));
     let descriptor = json!({
-        "base": format!("jve1:{}", "0".repeat(64)),
+        "base": base,
         "conversion": "te",
         "rule": "place-conversion-v1",
     });
     let target = virtual_definition_id(&descriptor).unwrap();
+    assert_eq!(virtual_definition_id_parts(&base, "te").unwrap(), target);
     let header = Header {
         version: 1,
         issuer: identity_from_seed(&[19; 32]),
@@ -375,5 +376,19 @@ fn t13_virtual_judgment_remains_invalid_until_slice_3() {
         content: None,
     };
     let signed = sign_header(&[19; 32], header).unwrap();
-    assert!(validate_action(signed.header()).is_err());
+    assert!(validate_action(signed.header()).is_ok());
+
+    let native_body = parse_json(include_bytes!("fixtures/definition.json")).unwrap();
+    assert_eq!(applicable_conversion_bits(&native_body), 0b0011);
+    assert_eq!(conversion_names(0b0011), vec!["se", "te"]);
+    assert!(frame_reviewed("native", &native_body));
+    assert!(!frame_reviewed("import", &native_body));
+    assert!(frame_reviewed(
+        "import",
+        &json!({"legacy": {"conversion": {"review": "reviewed"}}})
+    ));
+    assert!(!frame_reviewed(
+        "import",
+        &json!({"legacy": {"conversion": {"review": "unreviewed"}}})
+    ));
 }

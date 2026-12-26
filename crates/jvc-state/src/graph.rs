@@ -155,6 +155,8 @@ pub(crate) struct Node {
     #[serde(deserialize_with = "Option::deserialize")]
     pub body: Option<CompactValue>,
     pub body_label: String,
+    pub conversions: u8,
+    pub frame_reviewed: bool,
 }
 impl Node {
     pub fn new_with_in<T>(
@@ -193,11 +195,19 @@ impl Node {
         inspect: impl FnOnce(&BodyAvailability) -> T,
     ) -> (Self, T) {
         let kind = header.action["kind"].as_str().unwrap_or_default();
+        let semantic = validate_action(header).is_ok();
         let content = inspect(&availability);
+        let mut conversions = 0u8;
+        let mut frame_reviewed = false;
         let (body, body_label) = match availability {
             BodyAvailability::Absent => (None, "absent".into()),
             BodyAvailability::Missing => (None, "missing".into()),
             BodyAvailability::Valid { mut body } => {
+                if semantic && kind == "definition.publish" {
+                    let origin = header.action["origin"].as_str().unwrap_or_default();
+                    conversions = jvc_core::applicable_conversion_bits(&body);
+                    frame_reviewed = jvc_core::frame_reviewed(origin, &body);
+                }
                 if matches!(kind, "definition.publish" | "rafsi.publish") {
                     // Content validation uses the complete body above. State needs
                     // only import provenance and the fact that content is valid.
@@ -246,10 +256,12 @@ impl Node {
                 previous: header.previous.clone(),
                 action: CompactValue::from_arena(arena.clone(), &header.action),
                 kind: kind.into(),
-                semantic: validate_action(header).is_ok(),
+                semantic,
                 body_hash: header.content.as_ref().map(|c| c.hash.clone()),
                 body: body.map(|body| CompactValue::from_arena(arena, &body)),
                 body_label,
+                conversions,
+                frame_reviewed,
             },
             content,
         )
@@ -1717,6 +1729,8 @@ mod tests {
             body_hash: None,
             body: None,
             body_label: "absent".into(),
+            conversions: 0,
+            frame_reviewed: false,
         }
     }
 
@@ -1740,6 +1754,8 @@ mod tests {
                         body_hash: None,
                         body: None,
                         body_label: "absent".into(),
+                        conversions: 0,
+                        frame_reviewed: false,
                     },
                 )
             })
@@ -1771,6 +1787,8 @@ mod tests {
                         body_hash: None,
                         body: None,
                         body_label: "absent".into(),
+                        conversions: 0,
+                        frame_reviewed: false,
                     },
                 )
             })
@@ -1839,6 +1857,8 @@ mod tests {
                         body_hash: None,
                         body: None,
                         body_label: "absent".into(),
+                        conversions: 0,
+                        frame_reviewed: false,
                     },
                 );
             };
@@ -1916,6 +1936,8 @@ mod tests {
                     body_hash: None,
                     body: None,
                     body_label: "absent".into(),
+                    conversions: 0,
+                    frame_reviewed: false,
                 },
             );
         };
@@ -1988,6 +2010,8 @@ mod tests {
                             body_hash: None,
                             body: None,
                             body_label: "absent".into(),
+                            conversions: 0,
+                            frame_reviewed: false,
                         },
                     )
                 })
@@ -2334,6 +2358,8 @@ mod tests {
                         body_hash: None,
                         body: None,
                         body_label: "absent".into(),
+                        conversions: 0,
+                        frame_reviewed: false,
                     },
                 )
             })
@@ -2358,6 +2384,8 @@ mod tests {
                     body_hash: None,
                     body: None,
                     body_label: "absent".into(),
+                    conversions: 0,
+                    frame_reviewed: false,
                 };
                 let leaf_node = Node {
                     id: g.clone(),
@@ -2369,6 +2397,8 @@ mod tests {
                     body_hash: None,
                     body: None,
                     body_label: "absent".into(),
+                    conversions: 0,
+                    frame_reviewed: false,
                 };
                 [(s, spine_node), (g, leaf_node)]
             })
