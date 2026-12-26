@@ -2299,3 +2299,133 @@ for (const [name, network, other] of [
       (failure: any) => failure.code === "billing_network_limit",
     );
   });
+
+test("9.6.13: one author on an unused network runs two tasks for places at once, and the two places refuse a third request, not the money", async (t) => {
+  let clock = Date.UTC(2026, 11, 22, 9, 0, 0);
+  t.mock.method(Date, "now", () => clock);
+  const gate = deferred();
+  const network = "198.51.100.1";
+  const provider: ProviderConfig = {
+    ...providerConfig(
+      { JVC_AI_ENABLED: "enabled" },
+      async () => "disposable-d2-key",
+    )!,
+    fetch: (async (url) => {
+      if (String(url).endsWith("/embeddings")) return queryVector();
+      await gate.promise;
+      return Response.json(definitionCompletion(0.01));
+    }) as typeof fetch,
+  };
+  const app = buildApp(provider, () => clock);
+  const places = gismuPlacesRequestWithReservation(1.8, provider);
+  assert.ok(1.8 > provider.networkHourlyBudgetUsd!);
+  const headers = await app.session(network);
+  const start = async () =>
+    (await app.route("/assist", headers, places.request, network))!;
+  const search = () =>
+    app.service.embed([new TextEncoder().encode("travel")], {
+      kind: "query",
+      network,
+      route: "nebius",
+    });
+  try {
+    const first = await start();
+    assert.equal(first.status, 202, await first.clone().text());
+    // A meaning search of the same author runs beside the task.
+    assert.equal((await search()).vectors.length, 1);
+    const second = await start();
+    assert.equal(second.status, 202, await second.clone().text());
+    const third = await start();
+    assert.equal(third.status, 429);
+    assert.equal(
+      ((await third.json()) as { code: string }).code,
+      "billing_network_busy",
+    );
+    await assert.rejects(
+      search(),
+      (failure: any) => failure.code === "billing_network_busy",
+    );
+  } finally {
+    gate.resolve();
+  }
+});
+
+test("9.2: a running request counts its settled answers against its network and its full reservation against the server", async (t) => {
+  let clock = Date.UTC(2026, 11, 22, 9, 0, 0);
+  t.mock.method(Date, "now", () => clock);
+  const gate = deferred();
+  const network = "198.51.100.1";
+  let answers = 0;
+  const provider: ProviderConfig = {
+    ...providerConfig(
+      { JVC_AI_ENABLED: "enabled" },
+      async () => "disposable-d2-key",
+    )!,
+    fetch: (async () => {
+      // The first answer costs the whole hourly amount of the network and needs a correction.
+      if (answers++ === 0)
+        return Response.json({
+          choices: [
+            {
+              finish_reason: "tool_calls",
+              message: {
+                tool_calls: [
+                  {
+                    id: "bad",
+                    type: "function",
+                    function: { name: "submit_answer", arguments: "{}" },
+                  },
+                ],
+              },
+            },
+          ],
+          usage: { cost: 1 },
+        });
+      await gate.promise;
+      return Response.json(definitionCompletion(0.01));
+    }) as typeof fetch,
+  };
+  const app = buildApp(provider, () => clock);
+  const places = gismuPlacesRequestWithReservation(1.8, provider);
+  try {
+    const first = (await app.route(
+      "/assist",
+      await app.session(network),
+      places.request,
+      network,
+    ))!;
+    assert.equal(first.status, 202, await first.clone().text());
+    for (let i = 0; answers < 2 && i < 500; i++)
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    assert.equal(answers, 2, "The task must wait for its second answer.");
+    clock += 1000;
+    const refused = (await app.route(
+      "/assist",
+      await app.session(network),
+      definitionRequest(),
+      network,
+    ))!;
+    assert.equal(refused.status, 429);
+    assert.equal(
+      ((await refused.json()) as { code: string }).code,
+      "billing_network_limit",
+    );
+    assert.ok(Number(refused.headers.get("retry-after")) >= 3599);
+    // The server still holds the full 1.80 USD.
+    provider.hourlyBudgetUsd = 1.9;
+    const other = "203.0.113.2";
+    const blocked = (await app.route(
+      "/assist",
+      await app.session(other),
+      definitionRequest(),
+      other,
+    ))!;
+    assert.equal(blocked.status, 429);
+    assert.equal(
+      ((await blocked.json()) as { code: string }).code,
+      "billing_pending",
+    );
+  } finally {
+    gate.resolve();
+  }
+});

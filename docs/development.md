@@ -874,7 +874,7 @@ An existing frame uses its actual place keys. The reservation includes mappings 
 Before admission, every server allowance must cover existing charges and active reservations plus the new reservation.
 The server defaults are 5 USD over the past hour, 10 USD over the past 24 hours, and 100 USD over the past 30 days.
 Network allowances use fixed defaults of 1 USD per hour and 2 USD per 24 hours.
-A network limit counts only what that network already holds in the window, without adding the new reservation.
+Network limits count what a network already spent, including the settled answers of its running requests, while the server limits also count the full reservation of each running request.
 At most two requests from one network can run at the same time. A third concurrent request returns HTTP 429 with `billing_network_busy`.
 IPv6 requests count against both their /64 and /48 allowances. One IPv4 address has one allowance.
 The durable ledger stores keyed SHA-256 hashes of these units. It stores no client address or prefix.

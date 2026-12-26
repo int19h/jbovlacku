@@ -2511,31 +2511,24 @@ export class AssistanceService {
             (entry.active || entry.at + window > now) &&
             (!entry.networkHashes.length || entry.networkHashes.includes(hash)),
         );
-        let total = entries.reduce(
-          (sum, entry) => sum + Math.max(entry.reservedUsd, entry.settledUsd),
-          0,
-        );
-        // Network limits count only what this network already holds, not the new reservation.
+        // A network limit counts what the network already spent. A running request counts
+        // its settled answers here, and its full reservation only against the server.
+        const spent = (entry: AssistanceBudgetEntry) =>
+          entry.active
+            ? entry.settledUsd
+            : Math.max(entry.reservedUsd, entry.settledUsd);
+        let total = entries.reduce((sum, entry) => sum + spent(entry), 0);
         if (total < limit - 1e-12) continue;
         const hasActive = entries.some((entry) => {
           const job = this.jobs.get(entry.id);
           return entry.active && (!job || this.activeJob(job));
         });
-        const events: { at: number; release: number }[] = [];
-        for (const entry of entries) {
-          const charged = Math.max(entry.reservedUsd, entry.settledUsd);
-          const afterDeadline = entry.settledUsd;
-          if (entry.active) {
-            events.push({
-              at: Math.max(now, entry.deadline),
-              release: charged - afterDeadline,
-            });
-            events.push({
-              at: Math.max(entry.at, entry.deadline) + window,
-              release: afterDeadline,
-            });
-          } else events.push({ at: entry.at + window, release: charged });
-        }
+        const events = entries.map((entry) => ({
+          at:
+            (entry.active ? Math.max(entry.at, entry.deadline) : entry.at) +
+            window,
+          release: spent(entry),
+        }));
         events.sort((a, b) => a.at - b.at);
         let releaseAt = now + window;
         for (const event of events) {

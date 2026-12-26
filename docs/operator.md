@@ -35,8 +35,8 @@ Paid calls include editor AI assistance, query embeddings for meaning search, ba
 | One client network | Any hour | 1 USD | `JVC_AI_NETWORK_HOURLY_BUDGET_USD` |
 | One client network | Running at the same time | 2 requests | Constant in the service |
 
-Server limits count active reservations in full together with settled costs.
-Network limits count what the network already holds in the window, so a large single request can still start on an unused network.
+Network limits count what a network already spent, including the settled answers of its running requests, while the server limits also count the full reservation of each running request.
+So one author can run two large requests at the same time on an unused network.
 When a limit is reached, only AI assistance and meaning search stop.
 The page tells the reader or author when AI features will return.
 Word search, dictionary reading, and record writes continue without change, and the editor works by hand.
