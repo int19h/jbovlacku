@@ -11,6 +11,11 @@ const escape = (part: string) =>
     ).join(""),
   );
 
+/** Remove only characters that URL parsing ignores before reading the address. */
+export const urlTarget = (value: string) =>
+  value
+    .replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/gu, "")
+    .replace(/[\t\n\r]/gu, "");
 /**
  * The address to sign for typed text, or null if there is none. Text that the
  * core accepts stays as typed. The browser URL parser reads the rest, and each
@@ -19,10 +24,7 @@ const escape = (part: string) =>
  */
 export function signedAddress(typed: string): string | null {
   if (isHttpsAddress(typed)) return typed;
-  // The parser ignores tabs and line breaks everywhere, and control characters at the edges.
-  const text = typed
-    .replace(/[\t\n\r]/gu, "")
-    .replace(/^[\p{Cc}\s]+|[\p{Cc}\s]+$/gu, "");
+  const text = urlTarget(typed);
   if (isHttpsAddress(text)) return text;
   const authority = /^https:[/\\]*([^/\\?#]*)/i.exec(text)?.[1];
   if (authority === undefined || authority.includes("@")) return null;

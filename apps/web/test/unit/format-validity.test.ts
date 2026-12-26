@@ -114,6 +114,13 @@ test("a typed address becomes one signed address or none", () => {
     ["https://example.org./", null],
     ["https://\u0001e/", null],
     ["https:\n//user\n@e/", null],
+    // The parser drops only spaces and ASCII controls at the edges.
+    [
+      "\u0001 https://e/a\n \n①?q=x y\u00a0",
+      "https://e/a%20%E2%91%A0?q=x%20y%C2%A0",
+    ],
+    ["https://e/\ufeff", "https://e/%EF%BB%BF"],
+    ["\u00a0https://e/", null],
     ["https://e/\ud800", null],
   ] as const) {
     const result = signedAddress(typed);

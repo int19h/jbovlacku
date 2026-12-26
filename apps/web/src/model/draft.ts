@@ -22,6 +22,7 @@ import {
   refusedAddresses,
   signedAddress,
   signedAddresses,
+  urlTarget,
 } from "./address.ts";
 import {
   checkRecord,
@@ -698,11 +699,6 @@ const TOKEN = new RegExp(
 );
 const unescape = (value: string, code = false) =>
   value.replace(code ? /\\([\\`])/gu : /\\([\\\]|`])/gu, "$1");
-/** Remove only characters that URL parsing ignores before reading the address. */
-const urlTarget = (value: string) =>
-  value
-    .replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/gu, "")
-    .replace(/[\t\n\r]/gu, "");
 /** Use the existing URL syntax for a stored address without its two slashes. */
 function editorUrl(value: string): string {
   if (/^https?:\/\//iu.test(value)) return value;
