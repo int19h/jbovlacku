@@ -53,9 +53,7 @@ test("a first-time contributor writes a short literal definition and publishes i
   await page.getByRole("button", { name: "Review" }).click();
   await expect(page.getByRole("heading", { name: "Publish as" })).toBeVisible();
   await expect(
-    page.getByText(
-      "New definitions use CC0 1.0. By publishing, you release your contribution under CC0 1.0.",
-    ),
+    page.getByText("By publishing, you release your own text under CC0 1.0."),
   ).toBeVisible();
   await expect(page.getByRole("link", { name: "CC0 1.0" })).toHaveAttribute(
     "href",

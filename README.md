@@ -54,8 +54,14 @@ The standalone app listens at [http://127.0.0.1:8789](http://127.0.0.1:8789). A 
 
 ## Rights and release
 
-In the target contribution flow, new native definitions use CC0 1.0. The client shows the [CC0 notice](https://creativecommons.org/publicdomain/zero/1.0/) before publication, and selecting Publish is explicit agreement. There is no separate box to tick. The [format specification](docs/format.md#remaining-body-fields) defines the fixed fields and the convention for imported source rights.
+The web app uses CC0 1.0 for the text that a person publishes through it (definitions, revisions, rafsi rationales, profiles, and report explanations). Records from other clients can have other terms. The web app shows the [CC0 notice](https://creativecommons.org/publicdomain/zero/1.0/) before signing, and publishing is explicit agreement without a separate box to tick. The [format specification](docs/format.md#remaining-body-fields) defines the `license` fields on definition bodies and the convention for imported source rights.
 
-Under that target convention, imported Lensisku dictionary text keeps its public-domain source claim, its original attribution, and its pinned notice evidence. It does not become a historical CC0 submission. Existing signed imports stay unchanged. A contributor who revises imported text releases only their own contribution under CC0, and the revision keeps the source evidence. Imports whose rights are not established stay marked as unknown, and third-party images need their own rights evidence.
+Under that target convention, imported Lensisku dictionary text keeps its public-domain source claim, its pinned notice evidence, and the attribution that the source gives. The author can be unknown. It does not become a historical CC0 submission. Existing signed imports stay unchanged. A contributor who revises imported text through the web app releases only their own contribution under CC0, and the revision keeps the source evidence. Imports whose rights are not established stay marked as unknown, and third-party images need their own rights evidence.
 
-The software license is still a prelaunch decision, and this repository does not imply one. The [third-party notices](docs/third-party-notices.md) preserve the licenses of dependencies and bundled fonts. A public launch must also state its trust roots, account witnesses, accepted imports, retention rules, and optional inference policies.
+A public launch must still state its trust roots, account witnesses, accepted imports, retention rules, and optional inference policies.
+
+## License
+
+Copyright (C) 2026 Pavel Minaev
+
+Jbovlacku software is licensed under the [GNU Affero General Public License, version 3](LICENSE) (`AGPL-3.0-only`). Submitted content is separate: text published through the web app (definitions, revisions, rafsi rationales, profiles, and report explanations) uses CC0 1.0, records from other clients can have other terms, and imported text keeps the terms of its source. Third-party components, ported morphology rules, test corpora, and bundled fonts keep their own licenses in the [third-party notices](docs/third-party-notices.md) and [morphology notices](packages/morphology/THIRD-PARTY-NOTICES.md).

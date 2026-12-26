@@ -1,6 +1,6 @@
 /*!
 Source notices for the generated morphology parser.
-The application software license remains undecided.
+See ../THIRD-PARTY-NOTICES.md for the MIT source licenses of this grammar and parser.
 
 Copyright (c) 2013, 2014 Masato Hagiwara
 Copyright (c) 2014 lagleki, ilmen, and other contributors.

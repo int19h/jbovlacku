@@ -138,7 +138,12 @@ test("Playwright discovery excludes Node unit execution and keeps browser cases"
   }
 });
 
-test("both build outputs carry the exact morphology notice and an index link", async () => {
+test("both build outputs carry the software license, exact morphology notice, and index links", async () => {
+  assert.deepEqual(
+    await readFile(join(root, ".dockerignore")),
+    await readFile(join(root, ".containerignore")),
+  );
+  const license = await readFile(join(root, "LICENSE"));
   const notice = await readFile(
     join(root, "packages/morphology/THIRD-PARTY-NOTICES.md"),
   );
@@ -156,14 +161,14 @@ test("both build outputs carry the exact morphology notice and an index link", a
         },
       );
       const directory = join(build, "notices");
+      assert.deepEqual(await readFile(join(directory, "LICENSE.txt")), license);
       assert.deepEqual(
         await readFile(join(directory, "morphology-notices.md")),
         notice,
       );
-      assert.match(
-        await readFile(join(directory, "index.html"), "utf8"),
-        /href="morphology-notices\.md"/,
-      );
+      const index = await readFile(join(directory, "index.html"), "utf8");
+      assert.match(index, /href="LICENSE\.txt"/);
+      assert.match(index, /href="morphology-notices\.md"/);
     }
   } finally {
     await rm(output, { recursive: true, force: true });
