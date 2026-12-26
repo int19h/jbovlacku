@@ -12,6 +12,7 @@ import {
 } from "../../../apps/server/src/storage.ts";
 import {
   canonicalize,
+  contentHash,
   createEvaluationSession,
   createEvent,
   initializeCore,
@@ -813,5 +814,128 @@ test("Sequence 2: cold evaluation without checkpoint after post-load write (all 
     }
   } finally {
     await rm(base.baseDir, { recursive: true, force: true });
+  }
+});
+
+test("Sequence 3: restart with matching checkpoint after offline reload queues background catch-up without waiting for a write", async () => {
+  const dir = await makeTempDir("jvc-seq3-offline-checkpoint-");
+  try {
+    // First load establishes selectedView and a saved checkpoint for that view.
+    const source = await readFile(
+      new URL(
+        "../../importer/fixtures/lensisku-sample.json",
+        import.meta.url,
+      ),
+    );
+    const manifest = JSON.parse(
+      await readFile(
+        new URL(
+          "../../importer/fixtures/lensisku-sample.manifest.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    const proposal = join(dir, "proposal");
+    await publishProposal(
+      proposal,
+      source,
+      manifest,
+      importCapture({
+        sourceBytes: source,
+        manifest,
+        seed: new Uint8Array(32).fill(42),
+        roots: [],
+      }),
+    );
+    await loadImportProposal({ directory: dir, proposal });
+
+    let { service, coordinator } = await openServer(dir, true);
+    await service.flushMaterialization();
+    const firstState = await coordinator.load();
+    const firstSnapId = firstState.snapshot!;
+    assert.equal(firstState.materialized_snapshot, firstSnapId);
+    const firstPlain = plainSnapshot(buildReferenceSnapshot(firstState));
+    await service.prepareEvaluationShutdown();
+    coordinator.close();
+
+    // While server is stopped, an offline commit adds a new record with snapshot: null
+    // and keeps the same selectedView (as in an offline reload on the same view).
+    const extraEv = makeDefEvent(55, "c", "vecnu");
+    const offlineCoord = new SqliteCoordinator(join(dir, "coordinator.sqlite"));
+    const offlineObjects = new FileObjectStore(join(dir, "objects"));
+    try {
+      const st = await offlineCoord.load();
+      const envBytes = utf8(
+        canonicalize(utf8(JSON.stringify(extraEv.envelope))),
+      );
+      const bodyBytes = utf8(canonicalize(utf8(JSON.stringify(extraEv.body))));
+      const envHash = contentHash(envBytes);
+      const bodyHash = extraEv.envelope.header.content!.hash;
+      await offlineObjects.put(envHash, envBytes);
+      await offlineObjects.put(bodyHash, bodyBytes);
+      const sigBytes = Array.from(
+        Uint8Array.from(atob(extraEv.envelope.signature), (c) =>
+          c.charCodeAt(0),
+        ),
+      );
+      const position = st.position + 1;
+      assert.equal(
+        await offlineCoord.compareAndSwap(
+          st.revision,
+          {
+            ...st,
+            revision: st.revision + 1,
+            position,
+            snapshot: null,
+            events: {
+              ...st.events,
+              [extraEv.envelope.id]: {
+                envelope_hash: envHash,
+                body_hash: bodyHash,
+                header: extraEv.envelope.header,
+                signature: sigBytes,
+                position,
+              },
+            },
+            journal: [...st.journal, { position, id: extraEv.envelope.id }],
+          },
+          undefined,
+          [extraEv.envelope.id],
+        ),
+        true,
+      );
+    } finally {
+      offlineCoord.close();
+    }
+
+    // Restart with checkpoint enabled and send NO writes: initialize() must queue
+    // catch-up materialization so materialized_cursor reaches accepted_cursor.
+    ({ service, coordinator } = await openServer(dir, true));
+    await service.flushMaterialization();
+    const manifestRes = await service.fetch(
+      new Request("http://localhost/api/v1/manifest"),
+    );
+    assert.equal(manifestRes.status, 200);
+    const manifestJson = (await manifestRes.json()) as {
+      accepted_cursor: string;
+      materialized_cursor: string;
+    };
+    assert.equal(
+      manifestJson.materialized_cursor,
+      manifestJson.accepted_cursor,
+    );
+    await assertStateEqualsFullBuild(
+      dir,
+      service,
+      coordinator,
+      firstSnapId,
+      firstPlain,
+      "seq3/after-checkpoint-restart-catchup",
+    );
+    await service.prepareEvaluationShutdown();
+    coordinator.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

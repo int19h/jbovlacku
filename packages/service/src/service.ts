@@ -1062,10 +1062,11 @@ export class DictionaryService {
     } catch (error) {
       this.options.reportError?.(error);
     }
+    const latest = await this.metadata();
     if (
       this.options.asyncMaterialization &&
-      metadata.snapshot &&
-      this.completed?.snapshot.snapshot !== metadata.snapshot
+      latest.snapshot &&
+      this.completed?.snapshot.snapshot !== latest.snapshot
     )
       this.queueMaterialization((await this.current()).snapshot);
   }
