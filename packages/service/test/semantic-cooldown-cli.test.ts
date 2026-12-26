@@ -276,7 +276,10 @@ globalThis.fetch = async (url, init) => {
     const release = await lockDataDirectory(directory, "cooldown-cli-test");
     try {
       const output = await cli("clear-cooldown", old.id, "blocked", 1);
-      assert.match(output[0].message, /The data directory is locked/);
+      assert.match(
+        output[0].message,
+        /The data directory is in use by cooldown-cli-test/,
+      );
     } finally {
       await release();
     }

@@ -50,25 +50,47 @@ curl -H 'X-Forwarded-For: 192.0.2.1' -H 'X-Real-IP: 192.0.2.1' https://dict.exam
 
 Build and run the server either from the [container package](development.md#container-package) or from the [standalone app](development.md#standalone-app) bundle (`npm run build` and `npm run start:built`).
 To load an existing dictionary proposal before the first start, follow [initial Lensisku data](development.md#initial-lensisku-data).
-The `listening` line in the server log shows the accepted host names in `hosts`.
+
+The server opens its port before it loads the dictionary, and then writes the `listening` line to its log.
+The `listening` line shows the accepted host names in `hosts`.
+When the dictionary is loaded, the server writes `ready` with the duration in `startup_ms`. If the start fails, it writes `startup_failed` with the error message and exits with status 1.
+Until the server is ready, readers get the browser application, and the API answers HTTP 503 with code `starting` and `Retry-After: 5`.
 `GET /api/health/ready` returns HTTP 200 when the server is ready.
+
+A ready server accepts requests. If it cannot use a saved evaluation, word pages and search can still time out.
+Wait for the evaluation to finish and reload the page. A timeout tells you nothing about whether a word has definitions.
+
+Set `/api/health/live` as the health check path of the host. It answers HTTP 200 from the moment when the server listens.
+Do not use `/api/health/ready` for that check. It answers HTTP 503 until the dictionary is loaded, which can take minutes on a large dictionary. A host that restarts an instance after a minute of failed checks then restarts a loading server forever.
+On a large dictionary, one step of the start can hold the server for about 30 seconds. Single health checks can time out while such a step runs.
+
+While the server starts, it stops when the event loop handles the signal. One step took 32 seconds on a large dictionary.
+The host can kill the process first. When the server is ready, it allows ten seconds for ordinary work to finish.
+A write or a checkpoint save can keep it open longer. Wait for exit before you start another writer.
+After a kill, no accepted record is lost. Restart with the same directory. The operating system releases the lock.
+
+On Render, a service with a disk has one instance, and each deploy stops it before the new one starts. So each deploy and each restart makes the dictionary unavailable at least for the duration of one start.
+Render kills the process 30 seconds after `SIGTERM`, and this delay cannot be changed for a service with a disk. A kill after that delay is safe.
 
 ## The data directory
 
 Mount a persistent local disk and point `JVC_DATA_DIR` to a directory on that disk, so that its content survives restarts and deploys.
+Do not use a network share.
+One process at a time uses the directory. The operating system releases the lock when that process ends for any reason, so a stopped or crashed server never blocks the next start. A copy of the directory is not locked.
 The table below lists every file and subdirectory in `JVC_DATA_DIR` and what losing it causes.
 
-| Path                         | Content                                                                           | Result of loss                       |
-| ---------------------------- | --------------------------------------------------------------------------------- | ------------------------------------ |
-| `coordinator.sqlite`         | Accepted records, their order, receipts, and snapshots                            | Loss of the dictionary               |
-| `objects/`                   | Signed envelopes, bodies, and import selections                                   | Loss of the dictionary               |
-| `loaded-view.json`           | The selected view and the work budget that the loader recorded                    | Must be configured again by hand     |
-| `assistance-spending.sqlite` | Spending records for AI assistance and embeddings                                 | The spending windows start again     |
-| `semantic-vectors.sqlite`    | The meaning-search vector index                                                   | Paid provider work to build it again |
-| `package-parts/`             | Derived search package parts. The server deletes unreferenced old parts           | Built again at the next start        |
-| `evaluation-cache/`          | Derived evaluated checkpoint state                                                | A longer next start                  |
-| `.node-data-lock`            | The active data lock. Never delete, copy over, or replace it while a process runs | Nothing                              |
-| `indexes.sqlite`             | Unused legacy search database. Delete it when the server is stopped               | Nothing                              |
+| Path                         | Content                                                                                 | Result of loss                        |
+| ---------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------- |
+| `coordinator.sqlite`         | Accepted records, their order, receipts, and snapshots                                  | Loss of the dictionary                |
+| `objects/`                   | Signed envelopes, bodies, and import selections                                         | Loss of the dictionary                |
+| `loaded-view.json`           | The selected view and the work budget that the loader recorded                          | Must be configured again by hand      |
+| `assistance-spending.sqlite` | Spending records for AI assistance and embeddings                                       | The spending windows start again      |
+| `semantic-vectors.sqlite`    | The meaning-search vector index                                                         | Paid provider work to build it again  |
+| `package-parts/`             | Derived search package parts. The server deletes unreferenced old parts                 | Built again at the next start         |
+| `evaluation-cache/`          | Derived evaluated checkpoint state                                                      | Calculated again after the next start |
+| `.node-data-lock.sqlite`     | The lock on this directory. Never delete, copy over, or replace it while a process runs | Nothing                               |
+| `.node-data-lock.owner`      | The role and process ID of the last process that took the lock, for the error message   | Nothing                               |
+| `indexes.sqlite`             | Unused legacy search database. Delete it when the server is stopped                     | Nothing                               |
 
 ## What AI help can cost
 
@@ -142,6 +164,9 @@ Set `JVC_POLICY_URL` to the page that states your server admission policy.
 Both `JVC_POLICY_URL` and `JVC_SOURCE_URL` require an absolute `https://` address without whitespace or embedded credentials, or startup fails.
 
 ## Problems
+
+If a server, loader, or operator command ends with `The data directory is in use by ROLE (process PID)`, stop the process that the message names first.
+A `.node-data-lock` directory comes from an older server version. The server ignores it, and you can delete it.
 
 If every request returns HTTP 421, the proxy does not forward the reader `Host` header, and its own upstream name for the server is not a loopback name.
 Configure the proxy to forward the `Host` header, or add that upstream name to `JVC_ALLOWED_HOSTS`.

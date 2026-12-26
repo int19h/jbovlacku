@@ -947,7 +947,7 @@ test("CLI teardown keeps stores and the directory lock until an abort-ignoring t
     assert.equal(closed, false);
     await assert.rejects(
       lockDataDirectory(directory, "another-host"),
-      /directory is locked/,
+      /data directory is in use by semantic-index-test/,
     );
     assert.equal((await vectors.coverage(job.id)).indexed, 0);
     const snapshot = (await budget.load())!;

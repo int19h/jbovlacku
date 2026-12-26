@@ -673,7 +673,10 @@ test("server and loader exclude each other, and startup restores the loaded view
   const f = await fixture();
   await loadImportProposal(f);
   const release = await lockDataDirectory(f.directory, "test");
-  await assert.rejects(loadImportProposal(f), /data directory is locked/);
+  await assert.rejects(
+    loadImportProposal(f),
+    /data directory is in use by test/,
+  );
   await release();
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -697,22 +700,35 @@ test("server and loader exclude each other, and startup restores the loaded view
     stderr += chunk;
   });
   try {
-    const line = await new Promise<string>((resolve, reject) => {
-      let text = "";
-      child.stdout.on("data", (chunk) => {
-        text += chunk;
-        if (text.includes("\n")) resolve(text.split("\n")[0]);
-      });
-      child.once("exit", (code) =>
-        reject(new Error(`Server exited ${code}: ${stderr}`)),
-      );
-      setTimeout(
-        () => reject(new Error(`Server startup timed out: ${stderr}`)),
-        15000,
-      ).unref();
-    });
-    const info = JSON.parse(line);
-    await assert.rejects(loadImportProposal(f), /data directory is locked/);
+    const info = await new Promise<{ address: { port: number } }>(
+      (resolve, reject) => {
+        let text = "";
+        let listeningInfo: { address: { port: number } } | undefined;
+        child.stdout.on("data", (chunk) => {
+          text += chunk;
+          for (const rawLine of text.split("\n")) {
+            if (!rawLine.trim()) continue;
+            try {
+              const parsed = JSON.parse(rawLine);
+              if (parsed.event === "listening") listeningInfo = parsed;
+              if (parsed.event === "ready" && listeningInfo)
+                resolve(listeningInfo);
+            } catch {}
+          }
+        });
+        child.once("exit", (code) =>
+          reject(new Error(`Server exited ${code}: ${stderr}`)),
+        );
+        setTimeout(
+          () => reject(new Error(`Server startup timed out: ${stderr}`)),
+          15000,
+        ).unref();
+      },
+    );
+    await assert.rejects(
+      loadImportProposal(f),
+      /data directory is in use by node-server/,
+    );
     const response = await fetch(
       `http://127.0.0.1:${info.address.port}/api/v1/search?q=klama&language=en`,
     );

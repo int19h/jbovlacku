@@ -41,6 +41,10 @@ Word requests without `spelling` omit virtuals, and no browser page displays vir
 
 ## Server and storage
 
+The Node server listens before it loads the dictionary. Until it is ready, the API answers HTTP 503 with code `starting`, and readers get the browser application.
+A lock of the operating system lets one process at a time use a data directory. It ends with its process, so a crash never blocks the next start.
+The [operator guide](operator.md) describes health checks, restarts, and the files of the data directory.
+
 The Node.js server uses local object files and SQLite for admission, receipts, snapshots, search packages, and dictionary API reads.
 Derived search package parts live in `package-parts/`, package manifests are served from memory, and parts outside cached package sets are deleted 60 minutes after their last reference.
 The native `jvc` command reads, writes, validates, and merges dictionary carriers. It also reads exact committed Git trees locally.

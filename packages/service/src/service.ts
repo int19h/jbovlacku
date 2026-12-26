@@ -30,6 +30,7 @@ import {
   compactRecord,
   type StoredVerifiedRecord,
 } from "./verified-records.ts";
+import { eventLoopTurn } from "./event-loop.ts";
 import type { EvaluationRuntime, EvaluationSession } from "./evaluation.ts";
 import {
   AssistanceService,
@@ -676,12 +677,14 @@ export class DictionaryService {
         this.partReferences.delete(hash);
     }
   }
+  /** The turns between the long steps let a stop signal end the start. */
   private async initializeCheckpoint() {
     const startupAt = this.now();
     for (const hash of await this.parts.list()) this.touchPart(hash, startupAt);
     const metadata = await this.metadata();
     const id = metadata.materialized_snapshot ?? metadata.snapshot;
     if (id && this.options.checkpoints && this.options.coreVersion) {
+      await eventLoopTurn();
       const currentBase = await this.coordinator.getSnapshot(id);
       let candidate = currentBase
         ? {
@@ -709,6 +712,7 @@ export class DictionaryService {
               limits: this.options.stateLimits ?? null,
             })
         ) {
+          await eventLoopTurn();
           const publicSnapshot = await this.coordinator.getSnapshot(
             pinned.snapshot,
           );
@@ -720,6 +724,7 @@ export class DictionaryService {
             base.snapshot === pinned.snapshot &&
             base.logical_inventory === pinned.logical_inventory
           ) {
+            await eventLoopTurn();
             const current = (await this.current()).snapshot;
             const bodies = new Set(current.bodies);
             const selections = new Set(current.import_selections);
@@ -752,6 +757,7 @@ export class DictionaryService {
             }
           | undefined;
         try {
+          await eventLoopTurn();
           const payload = await this.options.checkpoints.load(binding);
           if (payload) {
             if (
@@ -893,8 +899,12 @@ export class DictionaryService {
       this.options.asyncMaterialization &&
       metadata.snapshot &&
       this.completed?.snapshot.snapshot !== metadata.snapshot
-    )
-      this.queueMaterialization((await this.current()).snapshot);
+    ) {
+      await eventLoopTurn();
+      const { snapshot } = await this.current();
+      await eventLoopTurn();
+      this.queueMaterialization(snapshot);
+    }
   }
   private queueMaterialization(snapshot: Snapshot) {
     if (this.evaluationStopping) return;

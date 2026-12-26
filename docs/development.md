@@ -254,6 +254,10 @@ Startup does not publish that base's index or mark it as completed.
 Without a current completed state, interpreted reads wait for catch-up. Recovery never moves the served snapshot or its materialized cursor backward.
 An expired private base also supports calculation only and remains unavailable through public snapshot routes.
 
+The server listens before it opens its stores, and answers `starting` until the start ends.
+A stop signal during the start ends the process with status 0 at the next turn of the event loop. It does not wait for the initialization.
+The start gives the event loop a turn between its long steps. Work can still begin between the arrival of the signal and that turn.
+
 Shutdown stops admission and closes idle connections immediately.
 Active responses close their connection after their bytes finish. Idle keep-alive sockets do not delay checkpoint work.
 
@@ -323,8 +327,8 @@ It records the selected view and explicit traversal budget in `loaded-view.json`
 Node startup reads that file. `JVC_VIEW` and `JVC_STATE_TRAVERSAL_LIMIT` provide explicit overrides.
 A repeat load reuses accepted event positions. It does not create new signatures.
 
-The loader and Node server hold an exclusive `.node-data-lock` in the target directory.
-If a process leaves that lock, settle the process before removing its exact lock directory.
+The loader, Node server, and semantic operator commands hold an exclusive operating-system lock on `.node-data-lock.sqlite` in the target directory.
+The kernel releases that lock automatically when the holding process exits, and a copied data directory is never locked.
 Keep the proposal journal and external source archive available for retries and source inspection.
 The SQL archive records the digest and path of the external dump instead of copying it into the proposal.
 Rights remain unknown in this extraction. Local loading grants no publication authority.
