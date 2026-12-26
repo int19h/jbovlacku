@@ -485,7 +485,7 @@ async function runProductUiTrial(options) {
           };
           const obs = new MutationObserver(check);
           state.obs = obs;
-          obs.observe(document.documentElement, {
+          obs.observe(document, {
             subtree: true,
             childList: true,
             attributes: true,
@@ -655,7 +655,7 @@ async function runProductUiTrial(options) {
                 resolvePromise(elapsed);
               }
             });
-            obs.observe(document.documentElement, {
+            obs.observe(document, {
               subtree: true,
               childList: true,
               attributes: true,
