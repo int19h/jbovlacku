@@ -83,12 +83,8 @@ test("personal view shows definitions while the calculation runs, then scores th
     page.getByRole("link", { name: "Trust: personal view" }),
   ).toBeVisible();
   // Hold the record download open. The definitions must still appear.
-  let releaseManifest = () => {};
-  const manifestHeld = new Promise<void>((resolve) => {
-    releaseManifest = resolve;
-  });
   await page.route("**/api/v1/manifest*", async (route) => {
-    await manifestHeld;
+    await new Promise((resolve) => setTimeout(resolve, 6000));
     await route.continue();
   });
   await page.goto("/word/cukta");
