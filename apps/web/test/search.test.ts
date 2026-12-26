@@ -1483,12 +1483,12 @@ test("the retired-results filter asks the server for retired publications and sh
   ).toBeVisible();
   expect(requests.at(-1)).not.toContain("retired=");
   await expect(
-    page.locator("article.hit").getByText("status: deprecated"),
+    page.locator("article.hit").getByText("status: retired"),
   ).toHaveCount(0);
   await page.getByLabel("Include retired results").check();
   await expect(page).toHaveURL(/retired=1/);
   await expect(
-    page.locator("article.hit").getByText("status: deprecated").first(),
+    page.locator("article.hit").getByText("status: retired").first(),
   ).toBeVisible();
   expect(requests.at(-1)).toContain("retired=1");
   await expect(
