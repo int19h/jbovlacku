@@ -435,24 +435,14 @@ test("N8: Cancel and Escape close the nearby dialog with zero requests and retur
   const dialog = page.getByRole("dialog", { name: "Search this server?" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  expect(
-    await page.evaluate(() => ({
-      openDialogs: document.querySelectorAll("dialog").length,
-      text: document.activeElement?.textContent?.trim() ?? null,
-    })),
-  ).toEqual({ openDialogs: 0, text: "allow server search" });
+  await expect(page.locator("dialog")).toHaveCount(0);
   await expect(allow).toBeFocused();
   expect(watched.requests).toHaveLength(0);
 
   await allow.click();
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
-  expect(
-    await page.evaluate(() => ({
-      openDialogs: document.querySelectorAll("dialog").length,
-      text: document.activeElement?.textContent?.trim() ?? null,
-    })),
-  ).toEqual({ openDialogs: 0, text: "allow server search" });
+  await expect(page.locator("dialog")).toHaveCount(0);
   await expect(allow).toBeFocused();
   expect(watched.requests).toHaveLength(0);
   expect(watched.nativeDialogs()).toBe(0);
@@ -497,6 +487,16 @@ test("N9 [F]: pressing Search moves focus to #similar-h and never drops focus to
     await page.evaluate(() => {
       const steps: string[] = [];
       (globalThis as any).__n9FocusSteps = steps;
+      const look = () => {
+        if (
+          document.activeElement === document.body &&
+          steps[steps.length - 1] !== "BODY"
+        ) {
+          steps.push("BODY");
+        }
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
       document.addEventListener("focusin", (event) => {
         const el = event.target as HTMLElement | null;
         if (!el) return;
@@ -509,11 +509,9 @@ test("N9 [F]: pressing Search moves focus to #similar-h and never drops focus to
     await dialog.getByRole("button", { name: "Search", exact: true }).click();
   }
 
-  const activeRightAfter = await page.evaluate(() => ({
-    tag: document.activeElement?.tagName ?? null,
-    id: document.activeElement?.id ?? null,
-    steps: ((globalThis as any).__n9FocusSteps as string[] | undefined) ?? [],
-  }));
+  const similarHeading = page.locator("#similar-h");
+  await expect(page.locator("dialog")).toHaveCount(0);
+  await expect(similarHeading).toBeFocused();
   releaseFirst();
   if (nativeDialogs === 0) {
     await expect(
@@ -525,14 +523,13 @@ test("N9 [F]: pressing Search moves focus to #similar-h and never drops focus to
   const activeAfterRun = await page.evaluate(() => ({
     tag: document.activeElement?.tagName ?? null,
     id: document.activeElement?.id ?? null,
+    steps: ((globalThis as any).__n9FocusSteps as string[] | undefined) ?? [],
   }));
 
-  expect(activeRightAfter.tag).not.toBe("BODY");
-  expect(activeRightAfter.id).toBe("similar-h");
   expect(activeAfterRun.tag).not.toBe("BODY");
   expect(activeAfterRun.id).toBe("similar-h");
   expect(nativeDialogs).toBe(0);
-  expect(activeRightAfter.steps).toEqual(["similar-h"]);
+  expect(activeAfterRun.steps).toEqual(["similar-h"]);
 });
 
 test("N10: navigating back while the nearby dialog is open removes the dialog, sends zero requests, and keeps focus off body", async ({
@@ -927,9 +924,7 @@ test("N16: releasing a slow local check without consent removes the button, show
       .getByRole("link", { name: "cukta", exact: true }),
   ).toBeVisible();
   expect(watched.requests).toHaveLength(0);
-  expect(await page.evaluate(() => document.activeElement?.id ?? null)).toBe(
-    "similar-h",
-  );
+  await expect(page.locator("#similar-h")).toBeFocused();
 });
 
 test("T1 [F]: typed-word server check uses in-app dialog with accurate disclosure and sends no language parameter", async ({
@@ -1011,23 +1006,13 @@ test("T2: typed-word dialog restores focus on Cancel and Escape and focuses type
   });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  expect(
-    await page.evaluate(() => ({
-      openDialogs: document.querySelectorAll("dialog").length,
-      text: document.activeElement?.textContent?.trim() ?? null,
-    })),
-  ).toEqual({ openDialogs: 0, text: "Check this word on the server" });
+  await expect(page.locator("dialog")).toHaveCount(0);
   await expect(checkBtn).toBeFocused();
 
   await checkBtn.click();
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
-  expect(
-    await page.evaluate(() => ({
-      openDialogs: document.querySelectorAll("dialog").length,
-      text: document.activeElement?.textContent?.trim() ?? null,
-    })),
-  ).toEqual({ openDialogs: 0, text: "Check this word on the server" });
+  await expect(page.locator("dialog")).toHaveCount(0);
   await expect(checkBtn).toBeFocused();
 
   await checkBtn.click();
@@ -1046,17 +1031,12 @@ test("T2: typed-word dialog restores focus on Cancel and Escape and focuses type
     });
   });
   await dialog.getByRole("button", { name: "Check", exact: true }).click();
-  const activeRightAfter = await page.evaluate(() => ({
-    openDialogs: document.querySelectorAll("dialog").length,
-    tag: document.activeElement?.tagName ?? null,
-    label: document.activeElement?.getAttribute("aria-label") ?? null,
-    steps: ((globalThis as any).__t2FocusSteps as string[] | undefined) ?? [],
-  }));
-  expect(activeRightAfter.openDialogs).toBe(0);
-  expect(activeRightAfter.tag).not.toBe("BODY");
-  expect(activeRightAfter.label).toBe("Typed word");
-  expect(activeRightAfter.steps).toEqual(["Typed word"]);
+  await expect(page.locator("dialog")).toHaveCount(0);
   await expect(panel).toBeFocused();
+  const focusSteps = await page.evaluate(
+    () => ((globalThis as any).__t2FocusSteps as string[] | undefined) ?? [],
+  );
+  expect(focusSteps).toEqual(["Typed word"]);
 
   releaseWord();
   await expect(panel).toContainText("Already exists:");
@@ -1118,13 +1098,8 @@ test("T3 [F]: failed typed-word check offers Check the server again and retries 
   expect(nativeDialogs).toBe(0);
 
   await retry.click();
-  expect(
-    await page.evaluate(() => ({
-      openDialogs: document.querySelectorAll("dialog[open]").length,
-      tag: document.activeElement?.tagName ?? null,
-      label: document.activeElement?.getAttribute("aria-label") ?? null,
-    })),
-  ).toEqual({ openDialogs: 0, tag: "DIV", label: "Typed word" });
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await expect(panel).toBeFocused();
   await expect(panel).toContainText("Already exists:");
   expect(attempts).toBe(2);
   expect(nativeDialogs).toBe(0);

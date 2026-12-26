@@ -26,6 +26,7 @@ import {
   normalizeClientNetwork,
   INFERENCE_GENERATED_FRAME_BYTES,
   abortable,
+  isAbortError,
   type ProviderConfig,
   type EmbeddingRoute,
   type InferenceLog,
@@ -3053,6 +3054,7 @@ export class AssistanceService {
       } catch (error) {
         if (
           error instanceof AssistanceError ||
+          isAbortError(request.signal, error) ||
           (isObject(error) && typeof error.status === "number")
         )
           throw error;

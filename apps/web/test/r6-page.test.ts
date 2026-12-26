@@ -234,28 +234,30 @@ test("the typed-word check caps a 1001-definition word with show-all", async ({
   await showAll.focus();
   await page.keyboard.press("Enter");
   await expect(list).toHaveCount(1001, { timeout: 60000 });
+  const targetRow = page
+    .locator('div[aria-label="Typed word"] ul.small > li')
+    .filter({
+      has: page.getByRole("link", {
+        name: "Definition 1000 is a book.",
+        exact: true,
+      }),
+    });
   await expect(
     page.getByRole("link", { name: "Definition 1000 is a book." }),
   ).toBeVisible();
-  const focused = await page.evaluate(() => ({
-    tag: document.activeElement?.tagName ?? null,
-    text: document.activeElement?.textContent ?? null,
-  }));
   // Each rendered batch focuses its first new row, including the final one.
-  expect(focused.tag).toBe("LI");
-  expect(focused.text).toBe("Definition 1000 is a book.");
-  const box = await page.evaluate(() => {
-    const active = document.activeElement as HTMLElement | null;
-    if (!active) return null;
-    const rect = active.getBoundingClientRect();
-    return { top: rect.top, bottom: rect.bottom, height: window.innerHeight };
-  });
+  await expect(targetRow).toBeFocused();
   // The final focus target scrolls into view instead of staying far below
-  // the viewport.
-  expect(box).not.toBeNull();
-  expect(box!.top).toBeGreaterThanOrEqual(0);
-  // A one-pixel tolerance absorbs sub-pixel rounding at the viewport edge.
-  expect(box!.bottom).toBeLessThanOrEqual(box!.height + 1);
+  // the viewport. A one-pixel tolerance absorbs sub-pixel rounding at the
+  // viewport edge.
+  await expect
+    .poll(() =>
+      targetRow.evaluate((active) => {
+        const rect = active.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= window.innerHeight + 1;
+      }),
+    )
+    .toBe(true);
 });
 
 test("the typed-word check pages a 100000-definition word in batches", async ({
@@ -312,26 +314,28 @@ test("the typed-word check pages a 100000-definition word in batches", async ({
     { timeout: 300000 },
   );
   await expect(list).toHaveCount(100000);
+  const targetRow = page
+    .locator('div[aria-label="Typed word"] ul.small > li')
+    .filter({
+      has: page.getByRole("link", {
+        name: "Definition 99950 is a book.",
+        exact: true,
+      }),
+    });
   await expect(
     page.getByRole("link", { name: "Definition 99999 is a book." }),
   ).toBeVisible();
-  const focused = await page.evaluate(() => ({
-    tag: document.activeElement?.tagName ?? null,
-    text: document.activeElement?.textContent ?? null,
-  }));
   // Each rendered batch focuses its first new row, including the final one.
-  expect(focused.tag).toBe("LI");
-  expect(focused.text).toBe("Definition 99950 is a book.");
-  const box = await page.evaluate(() => {
-    const active = document.activeElement as HTMLElement | null;
-    if (!active) return null;
-    const rect = active.getBoundingClientRect();
-    return { top: rect.top, bottom: rect.bottom, height: window.innerHeight };
-  });
-  expect(box).not.toBeNull();
-  expect(box!.top).toBeGreaterThanOrEqual(0);
+  await expect(targetRow).toBeFocused();
   // A one-pixel tolerance absorbs sub-pixel rounding at the viewport edge.
-  expect(box!.bottom).toBeLessThanOrEqual(box!.height + 1);
+  await expect
+    .poll(() =>
+      targetRow.evaluate((active) => {
+        const rect = active.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= window.innerHeight + 1;
+      }),
+    )
+    .toBe(true);
 });
 
 test("a later language's rafsi row replaces the earlier one", async ({

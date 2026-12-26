@@ -103,9 +103,7 @@ test("unlock uses its own message and focus lands on the Unlocked status text", 
   await expect(
     page.getByText("Your backup test passed in this browser."),
   ).toBeVisible();
-  expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe(
-    "BODY",
-  );
+  await expect(page.locator("main h1")).toBeFocused();
 
   await page.getByRole("button", { name: "Lock", exact: true }).click();
   await expect(page.getByText("Locked", { exact: true })).toBeVisible();
@@ -117,9 +115,7 @@ test("unlock uses its own message and focus lands on the Unlocked status text", 
   await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
   await page.getByLabel("Passphrase", { exact: true }).press("Enter");
   await expect(page.getByText("Unlocked", { exact: true })).toBeVisible();
-  expect(
-    await page.evaluate(() => document.activeElement?.textContent?.trim()),
-  ).toBe("Unlocked");
+  await expect(page.getByText("Unlocked", { exact: true })).toBeFocused();
   // A second Enter must not lock the key again.
   await page.keyboard.press("Enter");
   await page.waitForTimeout(300);
@@ -135,9 +131,7 @@ test("unlock uses its own message and focus lands on the Unlocked status text", 
   await page.keyboard.up("Enter");
   await expect(page.getByText("Unlocked", { exact: true })).toBeVisible();
   await expect(page.getByText("Locked", { exact: true })).toHaveCount(0);
-  expect(
-    await page.evaluate(() => document.activeElement?.textContent?.trim()),
-  ).toBe("Unlocked");
+  await expect(page.getByText("Unlocked", { exact: true })).toBeFocused();
 });
 
 test("handover banner keeps the delivery link out of the sentence and follows delivery updates", async ({
@@ -476,6 +470,9 @@ test("unlock keeps the reading position when the reader clicks prose during the 
   expect(during.tag).toBe("BODY");
   await page.evaluate(() => (window as any).releaseUnlock());
   await expect(page.getByText("Unlocked", { exact: true })).toBeAttached();
+  await expect(page.locator("#app > [role=status]")).toHaveText(
+    "Your key is unlocked for this session.",
+  );
   await page.waitForTimeout(300);
   const settled = await page.evaluate(() => ({
     y: window.scrollY,

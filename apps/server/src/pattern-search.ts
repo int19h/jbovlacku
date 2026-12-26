@@ -23,7 +23,7 @@ interface Task {
   query: string;
   signal?: AbortSignal;
   resolve: (rows: PatternMatch[]) => void;
-  reject: (error: Error) => void;
+  reject: (error: unknown) => void;
   cancel: () => void;
   slot?: Slot;
 }
@@ -66,7 +66,9 @@ export class NodePatternScanner {
         cancel: () => {},
       };
       task.cancel = () => {
-        const error = new DOMException("Search was canceled.", "AbortError");
+        const error =
+          task.signal?.reason ??
+          new DOMException("Search was canceled.", "AbortError");
         if (task.slot) this.finish(task.slot, error, undefined, true);
         else {
           const index = this.waiting.indexOf(task);
@@ -80,10 +82,10 @@ export class NodePatternScanner {
       this.pump();
     });
   };
-  private settle(task: Task, error?: Error, rows?: PatternMatch[]) {
+  private settle(task: Task, error?: unknown, rows?: PatternMatch[]) {
     task.signal?.removeEventListener("abort", task.cancel);
     task.slot = undefined;
-    if (error) task.reject(error);
+    if (error !== undefined) task.reject(error);
     else task.resolve(rows!);
   }
   private pump() {
@@ -102,7 +104,8 @@ export class NodePatternScanner {
     if (task.signal?.aborted) {
       this.finish(
         slot,
-        new DOMException("Search was canceled.", "AbortError"),
+        task.signal.reason ??
+          new DOMException("Search was canceled.", "AbortError"),
         undefined,
         true,
       );
@@ -195,7 +198,7 @@ export class NodePatternScanner {
   }
   private finish(
     slot: Slot,
-    error?: Error,
+    error?: unknown,
     rows?: PatternMatch[],
     retire = false,
   ) {

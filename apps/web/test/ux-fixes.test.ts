@@ -1,5 +1,12 @@
 import { test, expect, type Page } from "@playwright/test";
-import { acceptFirstSignature, createIdentity } from "./helpers.ts";
+import {
+  PASSPHRASE,
+  acceptFirstSignature,
+  createIdentity,
+  fixture,
+  openWord,
+  transferFixture,
+} from "./helpers.ts";
 import { typeRichText } from "./rich-helpers.ts";
 
 /** The languages of the packages in the browser store. */
@@ -1107,4 +1114,569 @@ test("the row check of a render runs after its list is shown", async ({
       ),
     )
     .toBe(1);
+});
+
+async function releaseEnterOutsidePage(page: Page) {
+  await page.evaluate(() => {
+    window.addEventListener(
+      "keyup",
+      (event) => event.stopImmediatePropagation(),
+      { capture: true, once: true },
+    );
+    window.dispatchEvent(new Event("blur"));
+  });
+  await page.keyboard.up("Enter");
+}
+
+async function mockHeldEnterAssistant(page: Page) {
+  const calls: unknown[] = [];
+  const log = {
+    operation: "type",
+    model: "mock-model",
+    reasoning_effort: "medium",
+    provider: "Mock provider",
+    prompt_version: "test-v1",
+    prompt_files: ["type.task.txt"],
+    started_at: "2026-10-22T12:00:00Z",
+    duration_ms: 25,
+    answers: 1,
+    corrections: 0,
+    input_tokens: 10,
+    output_tokens: 5,
+    cost_usd: 0.001,
+    unknown_cost_attempts: 0,
+    exchanges: [
+      {
+        task: "type",
+        system_prompt: "Suggest a word type.",
+        request: { meaning: "Original meaning" },
+        attempts: [
+          {
+            attempt: 1,
+            reasoning_summary: "A short summary.",
+            text: "The assistant chose cmavo.",
+            tool_calls: [
+              {
+                function: {
+                  name: "submit_answer",
+                  arguments: '{"word_type":"cmavo"}',
+                },
+              },
+            ],
+            check: { accepted: true, problems: [] },
+            usage: { input_tokens: 10, output_tokens: 5 },
+            cost_usd: 0.001,
+            request: { messages: [] },
+            response: { choices: [] },
+          },
+        ],
+      },
+    ],
+  };
+  await page.route("**/api/v1/capabilities", async (route) => {
+    const actual = await route.fetch();
+    const caps = await actual.json();
+    await route.fulfill({
+      json: {
+        ...caps,
+        features: { ...caps.features, assistance: true },
+        assistance_profiles: [
+          {
+            id: "default",
+            label: "Local test assistant",
+            provider: "Mock provider",
+            model: "mock-model",
+            operations: [
+              "type",
+              "lujvo",
+              "gismu-sources",
+              "cmavo-class",
+              "definition",
+              "places-glosses",
+            ],
+            disclosure: "Send the draft fields and selected definitions.",
+          },
+        ],
+      },
+    });
+  });
+  await page.route("**/api/v1/session", (route) =>
+    route.fulfill({ json: { csrf: "disposable-csrf" } }),
+  );
+  let draftRevision = 1;
+  await page.route("**/api/v1/assist", async (route) => {
+    const body = route.request().postDataJSON();
+    draftRevision = body.draft_revision;
+    calls.push(body);
+    await route.fulfill({
+      status: 202,
+      json: {
+        job: "held-enter-job",
+        expires_at: "2026-10-22T13:00:00Z",
+        poll_after_ms: 50,
+      },
+    });
+  });
+  await page.route("**/api/v1/jobs/held-enter-job", (route) =>
+    route.fulfill({
+      json: {
+        state: "completed",
+        result: {
+          operation: "type",
+          draft_revision: draftRevision,
+          proposals: [{ path: "/word_type", value: "cmavo" }],
+          explanation: "Suggested cmavo.",
+          provenance: {
+            provider: "Mock provider",
+            model: "mock-model",
+            revision: null,
+            recipe: "test-v1",
+            seed: null,
+          },
+          usage: { input_tokens: 10, output_tokens: 5 },
+          log,
+        },
+        error: null,
+      },
+    }),
+  );
+  await page.goto("/search");
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { newDraft } = await import(String("/src/model/draft.ts"));
+    await new LocalStore().put(
+      "drafts",
+      "current",
+      newDraft({
+        meaning: "Original meaning",
+        text: "Original prose.",
+        kind: "gismu",
+        spelling: "brodu",
+      }),
+    );
+  });
+  await page.goto("/new/type");
+  return { calls };
+}
+
+test("held Enter: public trust preview stops at the preview, works at once after an outside release, and stops again at first signature", async ({
+  page,
+}) => {
+  const subject = fixture().identities.author;
+  await createIdentity(page);
+  let posted = 0;
+  page.on("request", (req) => {
+    if (req.method() === "POST" && req.url().includes("/api/v1/events"))
+      posted++;
+  });
+  await page.evaluate(
+    async (subject) =>
+      (await import(String("/src/app/router.ts"))).navigate(
+        `/identity/${encodeURIComponent(subject)}`,
+      ),
+    subject,
+  );
+  await page.getByRole("button", { name: "Trust their judgments" }).click();
+  const panel = page.getByRole("region", { name: /^Trust\b/ });
+  await panel.getByRole("radio", { name: /Publicly/ }).check();
+  const opener = panel.getByRole("button", { name: "Trust", exact: true });
+  await opener.focus();
+  await expect(opener).toBeFocused();
+
+  const preview = page.getByRole("dialog", {
+    name: "Trust: public signed record",
+  });
+  const firstSign = page.getByRole("dialog", {
+    name: "Before your first public signature",
+  });
+
+  await page.keyboard.down("Enter");
+  await expect(preview).toBeVisible();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(100);
+  await expect(preview).toBeVisible();
+  await expect(firstSign).toHaveCount(0);
+  expect(posted).toBe(0);
+  expect(
+    await page.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      return (await new LocalStore().list("outbox")).length;
+    }),
+  ).toBe(0);
+
+  // Release outside the page. The next Enter works at once, and holding it stops at the second dialog.
+  await releaseEnterOutsidePage(page);
+  await expect(
+    preview.getByRole("button", { name: "Trust", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.down("Enter");
+  await expect(preview).toHaveCount(0);
+  await expect(firstSign).toBeVisible();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(100);
+  await expect(firstSign).toBeVisible();
+  await expect(
+    firstSign.getByRole("button", { name: "Continue", exact: true }),
+  ).toBeFocused();
+  expect(posted).toBe(0);
+  await page.keyboard.up("Enter");
+
+  await page.keyboard.press("Enter");
+  await expect(firstSign).toHaveCount(0);
+  await expect(page.getByRole("status")).toContainText(
+    "Signed. Others can build on it.",
+  );
+  expect(posted).toBe(1);
+});
+
+test("held Enter: Endorse stops at Before your first public signature and signs nothing", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  let posted = 0;
+  page.on("request", (req) => {
+    if (req.method() === "POST" && req.url().includes("/api/v1/events"))
+      posted++;
+  });
+  await openWord(page, "cukta");
+  const endorse = page
+    .locator("article.definition")
+    .first()
+    .getByRole("button", { name: "Endorse", exact: true });
+  await endorse.focus();
+  await expect(endorse).toBeFocused();
+
+  const firstSign = page.getByRole("dialog", {
+    name: "Before your first public signature",
+  });
+  await page.keyboard.down("Enter");
+  await expect(firstSign).toBeVisible();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(100);
+  await expect(firstSign).toBeVisible();
+  await expect(
+    firstSign.getByRole("button", { name: "Continue", exact: true }),
+  ).toBeFocused();
+  expect(posted).toBe(0);
+  expect(
+    await page.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      return (await new LocalStore().list("outbox")).length;
+    }),
+  ).toBe(0);
+
+  await releaseEnterOutsidePage(page);
+  await page.keyboard.press("Enter");
+  await expect(firstSign).toHaveCount(0);
+  await expect(page.getByRole("status")).toContainText(
+    "Your endorsement is published.",
+  );
+  expect(posted).toBe(1);
+});
+
+test("held Enter: AI action stops at Before using AI assistance and sends nothing", async ({
+  page,
+}) => {
+  const mock = await mockHeldEnterAssistant(page);
+  const action = page.getByRole("button", {
+    name: "Recommend a type",
+    exact: true,
+  });
+  await action.focus();
+  await expect(action).toBeFocused();
+
+  const consent = page.getByRole("dialog", {
+    name: "Before using AI assistance",
+  });
+  await page.keyboard.down("Enter");
+  await expect(consent).toBeVisible();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(100);
+  await expect(consent).toBeVisible();
+  await expect(
+    consent.getByRole("button", { name: "Allow these tasks", exact: true }),
+  ).toBeFocused();
+  expect(mock.calls).toHaveLength(0);
+
+  await releaseEnterOutsidePage(page);
+  await page.keyboard.press("Enter");
+  await expect(consent).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "Recommend a type suggestion" }),
+  ).toBeVisible();
+  expect(mock.calls).toHaveLength(1);
+});
+
+test("held Enter: How the assistant decided stays open across repeats and closes on the next Enter", async ({
+  page,
+}) => {
+  await mockHeldEnterAssistant(page);
+  await page.getByRole("button", { name: "Recommend a type", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Before using AI assistance" })
+    .getByRole("button", { name: "Allow these tasks", exact: true })
+    .click();
+  const panel = page.getByRole("region", {
+    name: "Recommend a type suggestion",
+  });
+  const openLog = panel.getByRole("button", {
+    name: "How the assistant decided",
+    exact: true,
+  });
+  await expect(openLog).toBeVisible();
+  await openLog.focus();
+  await expect(openLog).toBeFocused();
+
+  await page.evaluate(() => {
+    (window as unknown as { dialogCloses: number }).dialogCloses = 0;
+    document.addEventListener(
+      "close",
+      (event) => {
+        if ((event.target as Element | null)?.tagName === "DIALOG")
+          (window as unknown as { dialogCloses: number }).dialogCloses++;
+      },
+      true,
+    );
+  });
+  const logDialog = page.getByRole("dialog", {
+    name: "How the assistant decided",
+  });
+  await page.keyboard.down("Enter");
+  await expect(logDialog).toBeVisible();
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(100);
+  await expect(logDialog).toBeVisible();
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(100);
+  await expect(logDialog).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { dialogCloses: number }).dialogCloses,
+    ),
+  ).toBe(0);
+  await expect(
+    logDialog.getByRole("button", { name: "Close", exact: true }),
+  ).toBeFocused();
+
+  await releaseEnterOutsidePage(page);
+  await page.keyboard.press("Enter");
+  await expect(logDialog).toHaveCount(0);
+  await expect(openLog).toBeFocused();
+});
+
+test("held Enter: empty-field dialogs do not validate or insert lines on open, and repeated Enter in multiline editors still inserts lines", async ({
+  page,
+}) => {
+  const watchInvalid = async () => {
+    await page.evaluate(() => {
+      const scope = window as unknown as { invalidCount: number };
+      scope.invalidCount = 0;
+      document.addEventListener(
+        "invalid",
+        () => {
+          scope.invalidCount++;
+        },
+        true,
+      );
+    });
+  };
+  const invalidCount = () =>
+    page.evaluate(
+      () => (window as unknown as { invalidCount: number }).invalidCount,
+    );
+
+  // 1. Unlock the retired key (compromise.ts).
+  const hand = await transferFixture(page, true);
+  await page.evaluate(async (hand) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const store = new LocalStore();
+    await store.put("keys", "selected", hand.successor);
+    await store.put("keys", `retired:${hand.old.identity}`, hand.old);
+  }, hand);
+  await page.goto("/identity/compromise");
+  await watchInvalid();
+  await page.getByLabel("Which key").selectOption(hand.old.identity);
+  const records = page.getByRole("list", {
+    name: "Own records in causal order",
+  });
+  await records.getByRole("checkbox").first().check();
+  await page
+    .getByRole("checkbox", { name: /cannot prove which holder/ })
+    .check();
+  const signNotice = page.getByRole("button", {
+    name: "Sign the notice",
+    exact: true,
+  });
+  await signNotice.focus();
+  const retiredDialog = page.getByRole("dialog", {
+    name: /^Unlock the retired key/,
+  });
+  await page.keyboard.down("Enter");
+  await expect(retiredDialog).toBeVisible();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(100);
+  await page.keyboard.up("Enter");
+  expect
+    .soft(await invalidCount(), "Unlock the retired key invalid events")
+    .toBe(0);
+  await expect.soft(retiredDialog.getByRole("alert")).toBeHidden();
+  await retiredDialog
+    .getByLabel("Passphrase of the retired key")
+    .fill(PASSPHRASE);
+  await page.keyboard.press("Enter");
+  await expect(retiredDialog).toHaveCount(0);
+
+  // 2. Unlock your key (session.ts).
+  await page.goto("/word/cukta");
+  await watchInvalid();
+  const endorse = page
+    .locator("article.definition")
+    .first()
+    .getByRole("button", { name: "Endorse", exact: true });
+  await endorse.focus();
+  const unlock = page.getByRole("dialog", { name: "Unlock your key" });
+  await page.keyboard.down("Enter");
+  await expect(unlock).toBeVisible();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(100);
+  await page.keyboard.up("Enter");
+  expect.soft(await invalidCount(), "Unlock your key invalid events").toBe(0);
+  await expect.soft(unlock.getByRole("alert")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(unlock).toHaveCount(0);
+
+  // 3. Report identity abuse (person.ts) and rich-text editor repeated Enter inside a dialog.
+  const subject = fixture().identities.author;
+  await page.goto(`/identity/${encodeURIComponent(subject)}`);
+  await watchInvalid();
+  const reportBtn = page.getByRole("button", {
+    name: "Report abuse",
+    exact: true,
+  });
+  await reportBtn.focus();
+  const reportDialog = page.getByRole("dialog", {
+    name: "Report identity abuse",
+  });
+  await page.keyboard.down("Enter");
+  await expect(reportDialog).toBeVisible();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(100);
+  await page.keyboard.up("Enter");
+  expect.soft(await invalidCount(), "Report dialog invalid events").toBe(0);
+  await expect.soft(reportDialog.getByRole("alert")).toBeHidden();
+  const explanation = reportDialog.getByRole("textbox", {
+    name: "Explanation",
+  });
+  await expect.soft(explanation).not.toHaveAttribute("aria-invalid", "true");
+  await explanation.click();
+  await explanation.pressSequentially("first");
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await explanation.pressSequentially("last");
+  await expect(explanation.locator("p")).toHaveCount(4);
+  await reportDialog
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  await expect(reportDialog).toHaveCount(0);
+});
+
+test("held Enter: rich-text toolbar dialogs do not validate or insert lines on open, and repeated Enter in textarea still inserts lines", async ({
+  page,
+}) => {
+  const watchInvalid = async () => {
+    await page.evaluate(() => {
+      const scope = window as unknown as { invalidCount: number };
+      scope.invalidCount = 0;
+      document.addEventListener(
+        "invalid",
+        () => {
+          scope.invalidCount++;
+        },
+        true,
+      );
+    });
+  };
+  const invalidCount = () =>
+    page.evaluate(
+      () => (window as unknown as { invalidCount: number }).invalidCount,
+    );
+
+  await createIdentity(page);
+  await page.getByRole("link", { name: "Edit public profile" }).click();
+  await watchInvalid();
+
+  const editor = page.getByRole("region", { name: "Edit public profile" });
+  await expect(page.locator("main h1")).toBeVisible();
+  const bio = editor.getByRole("textbox", { name: "Biography" });
+  await bio.click();
+  const wordLinkBtn = editor.getByRole("button", {
+    name: "Word link, link a Lojban word",
+  });
+  await expect(wordLinkBtn).toBeVisible();
+  await wordLinkBtn.focus();
+  await expect(wordLinkBtn).toBeFocused();
+  const wordLinkDialog = page.getByRole("dialog", { name: "Link a word" });
+  await page.keyboard.down("Enter");
+  await expect(wordLinkDialog).toBeVisible();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(100);
+  await page.keyboard.up("Enter");
+  expect.soft(await invalidCount(), "Link a word invalid events").toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(wordLinkDialog).toHaveCount(0);
+
+  await watchInvalid();
+  const webLinkBtn = editor.getByRole("button", {
+    name: "Web link",
+    exact: true,
+  });
+  await webLinkBtn.focus();
+  await expect(webLinkBtn).toBeFocused();
+  const webLinkDialog = page.getByRole("dialog", { name: "Web link" });
+  await page.keyboard.down("Enter");
+  await expect(webLinkDialog).toBeVisible();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(100);
+  await page.keyboard.up("Enter");
+  expect.soft(await invalidCount(), "Web link invalid events").toBe(0);
+  await expect.soft(webLinkDialog.getByRole("status")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(webLinkDialog).toHaveCount(0);
+
+  const codeBtn = editor.getByRole("button", {
+    name: "Insert code",
+    exact: true,
+  });
+  await codeBtn.focus();
+  await expect(codeBtn).toBeFocused();
+  const codeDialog = page.getByRole("dialog", { name: "Insert code" });
+  await page.keyboard.down("Enter");
+  await expect(codeDialog).toBeVisible();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(100);
+  await page.keyboard.up("Enter");
+  const codeField = codeDialog.getByLabel("Code", { exact: true });
+  expect
+    .soft(await codeField.inputValue(), "Insert code opening press value")
+    .toBe("");
+  await codeField.fill("");
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  expect(await codeField.inputValue()).toBe("\n\n\n");
+  await page.keyboard.press("Escape");
+  await expect(codeDialog).toHaveCount(0);
 });

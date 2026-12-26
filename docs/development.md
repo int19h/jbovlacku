@@ -120,28 +120,34 @@ Build the WebAssembly bindings before either command.
 
 The Node adapter accepts these environment variables:
 
-| Variable                          | Purpose                                                                                                       |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `JVC_DATA_DIR`                    | Persistent objects and SQLite databases. The default is `data/node` relative to the checkout.                 |
-| `HOST`                            | Listen address. The source default is `127.0.0.1`.                                                            |
-| `PORT`                            | Listen port. The default is `8789`.                                                                           |
-| `JVC_ASSETS_DIR`                  | Browser assets. The source default is `apps/web/dist`.                                                        |
-| `JVC_SERVER_ID`                   | Service identifier. The source default is `local-node`.                                                       |
-| `JVC_VIEW`                        | Explicit selected view event ID. A fresh service has no dictionary view.                                      |
-| `JVC_STATE_TRAVERSAL_LIMIT`       | Explicit state work budget from 1 through 1,000,000,000. It overrides the saved import limit.                 |
-| `JVC_PUBLIC_ORIGIN`               | Explicit public origin permitted to submit browser writes through a reverse proxy.                            |
-| `JVC_SEMANTIC_INDEXING`           | Set `enabled` to index pending definitions in the running Node server under its shared budgets.               |
-| `JVC_SEMANTIC_STORE_ASSOCIATIONS` | Maximum semantic associations. The default is 300,000. A value must be a positive safe integer.               |
-| `JVC_SEMANTIC_STORE_VECTORS`      | Maximum semantic vectors. The default is 100,000. A value must be a positive safe integer.                    |
-| `JVC_SEMANTIC_STORE_BYTES`        | Maximum bytes for semantic inputs and vectors. The default is 2 GiB. A value must be a positive safe integer. |
-| `JVC_SNAPSHOT_LIMIT`              | Retained snapshot count. The default is 16. Allowed values are 1 through 64.                                  |
-| `JVC_CORS_ORIGINS`                | Comma-separated additional permitted origins.                                                                 |
-| `JVC_POLICY_URL`                  | Operator policy URL. The prototype placeholder is not a published policy.                                     |
-| `JVC_PROTOTYPE_BATCH`             | Set `enabled` only for authorized local batch fixtures. The default disables batch admission.                 |
+| Variable                          | Purpose                                                                                                                           |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `JVC_DATA_DIR`                    | Persistent objects and SQLite databases. The default is `data/node` relative to the checkout.                                     |
+| `HOST`                            | Listen address. The source default is `127.0.0.1`.                                                                                |
+| `PORT`                            | Listen port. The default is `8789`.                                                                                               |
+| `JVC_ASSETS_DIR`                  | Browser assets. The source default is `apps/web/dist`.                                                                            |
+| `JVC_SERVER_ID`                   | Service identifier. The source default is `local-node`.                                                                           |
+| `JVC_VIEW`                        | Explicit selected view event ID. A fresh service has no dictionary view.                                                          |
+| `JVC_STATE_TRAVERSAL_LIMIT`       | Explicit state work budget from 1 through 1,000,000,000. It overrides the saved import limit.                                     |
+| `JVC_PUBLIC_ORIGIN`               | Canonical `http:` or `https:` public origin (`https://dict.example`) with no path or final slash. An empty value counts as unset. |
+| `JVC_ALLOWED_HOSTS`               | Comma-separated extra host names or IP addresses (with IPv6 in brackets) accepted in `Host`.                                      |
+| `JVC_TRUSTED_PROXY_ADDRESSES`     | Comma-separated proxy IP addresses or CIDR ranges (`10.0.0.0/8`, `fd00::/8`) trusted for client IP headers.                       |
+| `JVC_CLIENT_IP_HEADER`            | Header carrying a single client IP or comma-separated IP list from a trusted proxy. The default is `x-real-ip`.                   |
+| `JVC_PROXY_DIAGNOSTIC`            | Set `enabled` during proxy setup to log `peer`, forwarding headers, and `client_network` for the first 5 non-health requests.     |
+| `JVC_SEMANTIC_INDEXING`           | Set `enabled` to index pending definitions in the running Node server under its shared budgets.                                   |
+| `JVC_SEMANTIC_STORE_ASSOCIATIONS` | Maximum semantic associations. The default is 300,000. A value must be a positive safe integer.                                   |
+| `JVC_SEMANTIC_STORE_VECTORS`      | Maximum semantic vectors. The default is 100,000. A value must be a positive safe integer.                                        |
+| `JVC_SEMANTIC_STORE_BYTES`        | Maximum bytes for semantic inputs and vectors. The default is 2 GiB. A value must be a positive safe integer.                     |
+| `JVC_SNAPSHOT_LIMIT`              | Retained snapshot count. The default is 16. Allowed values are 1 through 64.                                                      |
+| `JVC_CORS_ORIGINS`                | Comma-separated additional permitted browser origins in exact `http:` or `https:` origin form.                                    |
+| `JVC_POLICY_URL`                  | Operator policy URL. The prototype placeholder is not a published policy.                                                         |
+| `JVC_PROTOTYPE_BATCH`             | Set `enabled` only for authorized local batch fixtures. The default disables batch admission.                                     |
 
-A browser write is allowed when its `Origin` equals the request URL's origin.
-Set `JVC_PUBLIC_ORIGIN` when an HTTPS reverse proxy gives the browser a different public origin.
-Other browser origins need explicit `JVC_CORS_ORIGINS` entries.
+Use the [operator guide](operator.md) for public server setup and proxy configuration.
+The adapter always answers for `localhost`, `127.0.0.1`, and `[::1]`, plus the host name of `JVC_PUBLIC_ORIGIN` and any `JVC_ALLOWED_HOSTS` entries.
+`GET /api/health/live` and `GET /api/health/ready` answer for any valid `Host` header. Other unaccepted host names return HTTP 421.
+When `Host` matches the host and port of `JVC_PUBLIC_ORIGIN`, the request URL uses `JVC_PUBLIC_ORIGIN`. Otherwise it uses `http://` plus `Host`.
+A public API request without `Origin` is allowed. With `Origin`, it must match the request URL origin, `JVC_PUBLIC_ORIGIN`, or an entry in `JVC_CORS_ORIGINS`.
 The adapter does not infer the public origin from forwarded headers.
 Browser assets allow local scripts and WebAssembly. They block inline scripts, JavaScript string evaluation, and framing.
 
@@ -358,8 +364,8 @@ Old compact records remain available for historical snapshots. Original envelope
 
 Every server evaluation uses these stored compact records. This includes cold starts, view changes, core upgrades, and checkpoint fallback.
 These paths do not repeat signature checks, body hashing, or full body parsing.
-The core uses a separate host-only port to accept the trusted host projections. The browser authenticates original records at sync or during a projection rebuild, then uses its own browser projection rows.
-Browser source imports the public `browser.ts` facade. It exposes original-record verification and the browser's own projection-row construction, retained-body selection, and digest support. It exposes no private host-record insertion, extraction, or checkpoint restore ports.
+The core uses a separate host-only port to accept the trusted host projections.
+Browser source imports the public `browser.ts` facade. It exposes original-record reading and local word ranking from public ranking inputs. It exposes no private host-record insertion, extraction, or checkpoint restore ports.
 A source-policy test rejects host ports and direct runtime imports under `apps/web/src`.
 The shared raw Wasm artifact still contains host exports. The facade and source policy define the browser application boundary.
 
@@ -765,11 +771,11 @@ Selma'o suggestions contain at most 16 classes. Larger existing structures remai
 Start the Node source service with the variables above and `npm run start`.
 Node permits assistance on direct loopback by default and ignores forwarding headers.
 Without proxy trust, a non-loopback listener or an HTTPS public origin disables assistance. Manual routes remain available.
-Behind an HTTPS proxy, set `JVC_PUBLIC_ORIGIN` to the app origin and `JVC_TRUSTED_PROXY_ADDRESSES` to its exact socket peer IP addresses.
-Separate several trusted addresses with commas. Spaces around entries are allowed. Do not put a network range in that list.
-Set `JVC_CLIENT_IP_HEADER` to one header that the proxy replaces with the real client IP. Its default is `X-Real-IP`.
-The proxy must replace the header with one IP address rather than append client input or a forwarding chain.
-Restrict the Node listener to that proxy. Requests from other peers or without a valid single IP cannot start private jobs.
+Behind an HTTPS proxy, set `JVC_PUBLIC_ORIGIN` to the app origin and `JVC_TRUSTED_PROXY_ADDRESSES` to the proxy peer IP addresses or CIDR ranges.
+Separate several trusted addresses or CIDR ranges with commas. Spaces around entries are allowed.
+Set `JVC_CLIENT_IP_HEADER` to the header that carries the client IP address or comma-separated proxy list. Its default is `X-Real-IP`.
+When the peer is trusted, the server scans that list from the right, skips trusted proxy addresses, and uses the first entry outside the trusted ranges without parsing entries to its left.
+Restrict the Node listener to that proxy. Requests from untrusted peers or without a usable client IP cannot start private jobs.
 The address used for a quota is the IPv4 address or the IPv6 /64 prefix. IPv4-mapped IPv6 addresses use the IPv4 bucket.
 Spending and retained-job limits also count each IPv6 /48. Prefix changes within one /48 do not create more spending shares or retained slots.
 

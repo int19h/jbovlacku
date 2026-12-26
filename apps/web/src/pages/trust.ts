@@ -744,7 +744,6 @@ function viewChooser(app: App, current: string, context: RenderContext) {
       const profile = describeProfile(record.body.calculation);
       if (!context.live() || request !== viewRequest) return;
       await app.session.setPreferences({ view: id });
-      await app.personal.forgetView();
       if (!context.live() || request !== viewRequest) return;
       status.textContent = `Using "${record.body.name}" with calculation profile ${record.body.calculation}.${profile.known ? "" : " This client does not know that profile, so scores stay unavailable."}`;
       navigate(routes.trust, { replace: true });
@@ -769,7 +768,6 @@ function viewChooser(app: App, current: string, context: RenderContext) {
           } catch {
             return;
           }
-          await app.personal.forgetView();
           if (context.live() && request === viewRequest)
             navigate(routes.trust, { replace: true });
         },

@@ -113,7 +113,7 @@ test("site calculation and browser session metadata use the same null overlay di
   expect(result.sameScores).toBe(true);
 });
 
-test("a site calculation in the browser worker agrees with its saved session metadata", async ({
+test("server site calculations use the null overlay digest and browser personal rankings match their effective overlay digest", async ({
   page,
 }) => {
   await harness(page);
@@ -122,31 +122,47 @@ test("a site calculation in the browser worker agrees with its saved session met
       const core = await import(corePath);
       await core.initializeCore();
       const { LocalStore } = await import(String("/src/data/store.ts"));
-      const { PersonalCalculator } = await import(
-        String("/src/data/personal.ts")
-      );
-      const { nullOverlayDigest } = await import(
-        String("/src/data/overlay.ts")
-      );
-      const calculator = new PersonalCalculator(
-        new LocalStore(`site-digest-${crypto.randomUUID()}`),
-        async () => ({ identity: null }),
-      );
+      const { getWord } = await import(String("/src/data/api.ts"));
+      const { Ranker } = await import(String("/src/data/ranker.ts"));
+      const { effectiveOverlay, nullOverlayDigest, overlayDigest } =
+        await import(String("/src/data/overlay.ts"));
+      const store = new LocalStore(`site-digest-${crypto.randomUUID()}`);
       try {
-        const ranking = await calculator.rankWord(word, { mode: "site" });
+        const siteWord = await getWord(word, { inputs: true, fresh: true });
+        const baseRes = await (
+          await fetch(
+            `/api/v1/ranking-base?snapshot=${encodeURIComponent(siteWord.snapshot)}&view=${encodeURIComponent(siteWord.view)}`,
+          )
+        ).json();
+        const ranker = new Ranker(store, { identity: null });
+        const ranking = await ranker.rank(word, siteWord);
+        const expectedPersonal = overlayDigest(
+          effectiveOverlay(
+            await store.overlay(),
+            siteWord.view,
+            { identity: null, actors: baseRes.base.key_actor },
+            baseRes.base.policy
+              ? baseRes.base.policy.roots.map(
+                  (r: { identity: string }) => r.identity,
+                )
+              : [],
+          ),
+        );
         return {
-          session: ranking.overlay,
-          calculation: ranking.calculation?.overlay,
-          status: calculator.status.overlay,
-          expected: nullOverlayDigest(),
+          siteCalculation: siteWord.calculation?.overlay,
+          expectedNull: nullOverlayDigest(),
+          personalCalculation: ranking.calculation?.overlay,
+          expectedPersonal,
         };
       } finally {
-        calculator.cancel();
+        const db = await store.database;
+        db.close();
+        indexedDB.deleteDatabase(db.name);
       }
     },
     { corePath, word: fixture().words.cukta },
   );
-  expect(result.session).toBe(result.expected);
-  expect(result.calculation).toBe(result.session);
-  expect(result.status).toBe(result.session);
+  expect(result.siteCalculation).toBe(result.expectedNull);
+  expect(result.personalCalculation).toBe(result.expectedPersonal);
+  expect(result.personalCalculation).not.toBe(result.expectedNull);
 });

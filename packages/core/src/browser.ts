@@ -1,4 +1,4 @@
-/** The browser uses original-record verification and its own projection rows. Host storage ports stay outside this facade. */
+/** The browser uses original-record verification and ranking inputs. Host storage ports stay outside this facade. */
 export {
   utf8,
   initializeCore,
@@ -13,13 +13,10 @@ export {
   type Evaluation,
   canonicalize,
   contentHash,
-  createContentDigest,
-  maxIncrementalRecords,
   createSearchPattern,
   prepareAdmission,
   verifyEnvelope,
   prepareSelection,
-  prepareSelectionCanonical,
   evaluate,
   signHeader,
   identityFromSeed,
@@ -32,11 +29,6 @@ export {
   rafsiPairId,
   validateAction,
   inspectBody,
-  projectRecord,
-  createRecordProjector,
-  createProjectionDigest,
-  projectionBuildIdentity,
-  PROJECTION_ROW_VERSION,
   interpretDefinition,
   omitDefinitionDefaults,
   type Conversion,
@@ -111,11 +103,6 @@ import {
 function wrapBrowserBuilder(builder: EvaluationBuilder) {
   return {
     addRecord: builder.addRecord,
-    addRecordText: builder.addRecordText,
-    setRetainedBodies: builder.setRetainedBodies,
-    clearImportSelections: builder.clearImportSelections,
-    setImportSelection: builder.setImportSelection,
-    addProjectionRow: builder.addProjectionRow,
     finish: () => wrapBrowserSession(builder.finish()),
     free: builder.free,
   };

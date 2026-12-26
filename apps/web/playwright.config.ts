@@ -92,7 +92,7 @@ export default defineConfig({
     {
       name: "firefox-ux-trust",
       testMatch:
-        /(?:ux-polish-trust|private-names|personal-ranker(?:-states)?)\.test\.ts/,
+        /(?:ux-polish-trust|private-names|personal-ranker(?:-states)?|store-upgrade-v7)\.test\.ts/,
       use: { browserName: "firefox" },
     },
   ],
