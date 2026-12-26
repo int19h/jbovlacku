@@ -402,8 +402,10 @@ const freshPeer = () => ({
 
 test("account rows that the evaluator cannot write fail", async (t) => {
   const base = controlledRow();
-  const [first] = base.contributions;
-  const cases: [string, Record<string, unknown>][] = [
+  const [first, second] = base.contributions;
+  // One list breaks one rule each, and the other keeps the earlier rows,
+  // which can break two rules.
+  const singleRule: [string, Record<string, unknown>][] = [
     // Selected observations exist only for a controller.
     [
       "unclaimed selection",
@@ -467,6 +469,52 @@ test("account rows that the evaluator cannot write fail", async (t) => {
       "candidate that no group claims",
       { ...base, controller_candidates: [other], chain: [other] },
     ],
+    [
+      "disputed with a third witness that claims an unlisted candidate",
+      {
+        state: "disputed",
+        controller_candidates: [claim, other],
+        contributions: [
+          group(1, [claim], [obs("a")]),
+          group(2, [other], [obs("c")]),
+          group(3, [proof], [obs("e")]),
+        ],
+      },
+    ],
+    [
+      "disputed with an unclaimed second candidate",
+      {
+        state: "disputed",
+        controller_candidates: [claim, other],
+        contributions: [group(1, [claim], [obs("a")]), group(2, [], [])],
+      },
+    ],
+    [
+      "unclaimed without candidates when one witness claims a period",
+      {
+        state: "unclaimed",
+        contributions: [group(1, [claim], [obs("a")]), group(2, [], [])],
+      },
+    ],
+    [
+      "unclaimed with one candidate when a witness also claims a second period",
+      {
+        state: "unclaimed",
+        controller_candidates: [claim],
+        contributions: [
+          group(1, [claim], [obs("a")]),
+          group(2, [claim, other], [obs("c"), obs("e")]),
+        ],
+      },
+    ],
+    [
+      "unclaimed with a candidate that no witness claims",
+      {
+        state: "unclaimed",
+        controller_candidates: [claim],
+        contributions: [group(1, [], [])],
+      },
+    ],
     // A group's claims come from its own observations.
     [
       "claim without observations",
@@ -524,13 +572,22 @@ test("account rows that the evaluator cannot write fail", async (t) => {
       "selection outside every group",
       { ...base, current_observations: [obs("a"), obs("e")] },
     ],
-    // These cases protect the witness and candidate evidence and can break two rules.
+  ];
+  const earlierRows: [string, Record<string, unknown>][] = [
     [
-      "controlled with a second witness that claims the controller without observations",
+      "controlled without a candidate",
+      { ...base, controller_candidates: [], chain: [] },
+    ],
+    [
+      "controlled with an unclaimed second candidate",
+      { ...base, controller_candidates: [claim, other] },
+    ],
+    [
+      "controlled with a witness that claims the controller without observations",
       {
         ...base,
-        contributions: [first, group(2, [claim], [])],
-        current_observations: [obs("a")],
+        contributions: [group(1, [claim], []), second],
+        current_observations: [obs("c")],
       },
     ],
     [
@@ -542,68 +599,15 @@ test("account rows that the evaluator cannot write fail", async (t) => {
       },
     ],
     [
-      "controlled without witnesses",
-      {
-        ...base,
-        contributions: [],
-        current_observations: [],
-      },
-    ],
-    [
       "controlled with a second witness that claims an unlisted candidate",
-      {
-        ...base,
-        contributions: [first, group(2, [other], [obs("c")])],
-      },
+      { ...base, contributions: [first, group(2, [other], [obs("c")])] },
     ],
     [
-      "disputed with a third witness that claims an unlisted candidate",
-      {
-        state: "disputed",
-        controller_candidates: [claim, other],
-        contributions: [
-          group(1, [claim], [obs("a")]),
-          group(2, [other], [obs("c")]),
-          group(3, [proof], [obs("e")]),
-        ],
-      },
-    ],
-    [
-      "disputed with an unclaimed second candidate",
-      {
-        state: "disputed",
-        controller_candidates: [claim, other],
-        contributions: [group(1, [claim], [obs("a")]), group(2, [], [])],
-      },
-    ],
-    [
-      "unclaimed without candidates when one witness claims a period",
-      {
-        state: "unclaimed",
-        contributions: [group(1, [claim], [obs("a")]), group(2, [], [])],
-      },
-    ],
-    [
-      "unclaimed with one candidate when a witness also claims a second period",
-      {
-        state: "unclaimed",
-        controller_candidates: [claim],
-        contributions: [
-          group(1, [claim], [obs("a")]),
-          group(2, [claim, other], [obs("c"), obs("e")]),
-        ],
-      },
-    ],
-    [
-      "unclaimed with a candidate that no witness claims",
-      {
-        state: "unclaimed",
-        controller_candidates: [claim],
-        contributions: [group(1, [], [])],
-      },
+      "controlled without witnesses",
+      { ...base, contributions: [], current_observations: [] },
     ],
   ];
-  for (const [name, row] of cases)
+  for (const [name, row] of [...singleRule, ...earlierRows])
     await t.test(name, () =>
       assert.throws(() => checkRow(row), /invalid account evidence/, name),
     );
