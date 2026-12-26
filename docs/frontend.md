@@ -183,7 +183,7 @@ The delivery marker counts distinct waiting and stopped records listed on Not de
 Waiting records include offline failure, refusal, and unknown delivery. Stopped records stay in the list and count.
 Ordinary transient sends and accepted index lag remain excluded.
 One record with unfinished delivery at several peers counts once. Its per-peer outcomes remain separately visible.
-The footer links to the active trust view, Settings, About, and Source. Settings opens `/preferences`.
+The footer links to the active trust view, Settings, About, and Source. Settings opens `/preferences`, and Source opens `/about#source`.
 The search page starts with results for the current query, without an introduction.
 There is no general activity feed, chat, discussion control, or icon-only navigation.
 Short explanations appear where the user takes the relevant action. Critical state, conflicts, and errors remain visible.

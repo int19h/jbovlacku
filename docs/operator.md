@@ -28,7 +28,8 @@ Section 13 applies when you modify the software and run the service for users ov
 You must give those users access to the Corresponding Source of the version that runs.
 
 By default, `JVC_SOURCE_URL` is `https://github.com/int19h/jbovlacku`.
-The server returns this address in `GET /api/v1/capabilities` as `source_url`, and the About page and page footer link to it.
+The server returns this address in `GET /api/v1/capabilities` as `source_url`.
+The About page links to it under Source and notices, and the page footer links to that section.
 If you run a modified version of Jbovlacku, set `JVC_SOURCE_URL` to the Corresponding Source for the running version.
 The server build does not embed a Git commit hash automatically.
 If you run an unmodified build from a specific commit or tag, you can set `JVC_SOURCE_URL` to that address.
