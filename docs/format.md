@@ -55,7 +55,7 @@ A record has three levels of validity:
 
 These levels depend only on the record itself. A rule about other records, such as the ancestors of a compromise or the target of a judgment, decides the effect of a valid action.
 
-Only declared open maps accept arbitrary keys. These include source originals, attribution date labels and derived-profile parameters. Their value and size rules still apply. A reader never discards a field to make a record valid.
+Only declared open maps accept arbitrary keys. These include source originals, attribution date labels and derived-profile parameters. Their value and size rules still apply. A rule for a named field never applies to a key of an open map that has the same name. A reader never discards a field to make a record valid.
 Every new optional field must define absence. A new reader must preserve the meaning of every earlier omission.
 Invalid v1 bytes stay invalid in v1. Giving them effect, rejecting valid bytes or changing their meaning requires a new format version. Missing evidence, local refusal and unfinished work do not make bytes invalid.
 
@@ -92,7 +92,7 @@ Never prepare a signed value again. A reader checks it without changing it, and 
 
 Where an array requires sorted strings, compare their unsigned UTF-8 bytes in lexicographic order. Compare sort tuples field by field. Preserve numeric ordering, prescribed canonical-byte ordering and the order of all other arrays. RFC 8785 governs object keys.
 
-Signed HTTPS addresses use this ASCII subset of [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986#appendix-A). The subset applies to each `url` outside a legacy `original`, to profile links, and to custom type tags. It also applies to the `id` of an algorithm, morphology, or scoring object. Match the whole string. Quoted literals are case sensitive. `*` means zero or more, `?` means optional and `|` separates choices.
+Signed HTTPS addresses use this ASCII subset of [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986#appendix-A). The subset applies to non-null `url` fields in rich text links, source references, and licenses, to profile links, and to custom type tags. It also applies to the `id` of an algorithm, morphology, or scoring object. Match the whole string. Quoted literals are case sensitive. `*` means zero or more, `?` means optional and `|` separates choices.
 
 ```text
 address = "https://" host (":" port)? ("/" unit*)* ("?" tail)? ("#" tail)?
@@ -105,7 +105,7 @@ Letters are A–Z and a–z, digits are 0–9, and hex adds A–F and a–f to d
 An all-digit final label requires IPv4. Reject a final label consisting of `0x` or `0X` followed by zero or more hex digits.
 IPv4 has four decimal octets (0–255) separated by dots. A port is decimal 1–65535. Neither permits leading zeros on a multi-digit number.
 IPv6 has eight groups of one to four hex digits separated by colons. A single `::` may replace one or more consecutive zero groups, including at either end.
-A canonical origin ends after the host or port. Use lowercase, omit port 443 and write each IPv6 group with the fewest digits. Replace the longest run of two or more zero groups with `::`. Break ties to the left.
+A canonical origin ends after the host or port. It is lowercase and omits port 443. For an IPv6 host, first write all eight groups, each with the fewest digits. Then replace the longest run of two or more zero groups with `::`. Break ties to the left.
 Never rewrite a signed string. No credentials are allowed. Apply the same rule to a legacy or import-set source beginning with `https:` in any ASCII case.
 
 A word object contains exactly `language: "jbo"` and `spelling`.
@@ -253,9 +253,49 @@ Unavailable profile content never restores an older profile. An unavailable adop
 A publication with a missing or invalid body remains unavailable as content. Header validity and body availability remain separate.
 
 Server receipts separate admission, interpretation, and body availability, as specified in the frontend API contract.
-Interpretation is effective, pending, suspended, inert, or unavailable. An action is always inert if it is invalid, or if its `target` is known but does not suit the action.
-An otherwise valid publication, view, profile, or observation is unavailable while its body is missing or invalid.
-Any other valid action is pending while its own history misses a predecessor at any depth, or while its `target` is unknown. Otherwise, suspended means that incomplete group history or a pending compromise cutoff temporarily prevents authority.
+Interpretation is effective, pending, suspended, inert, or unavailable. The first line that applies to an action decides its interpretation:
+
+| Line | Action | Condition | Interpretation |
+| --- | --- | --- | --- |
+| 1 | Any action | The action is invalid. | inert |
+| 2 | Publication, view, profile, or observation | Its body is missing or invalid. | unavailable |
+| 3 | `judgment.set`, `status.set`, `import.status`, or `bridge.set` | Its target is unknown. | pending |
+| 4 | The same four actions | Its target is known but does not suit the action. | inert |
+| 5 | `bridge.set` with the value `managed` | No known imported definition has an account link that the selected view accepts and that establishes the bridge under section 11. | pending |
+| 6 | `import.status` | No valid body of the selected view is known. | unavailable |
+| 7 | `import.status` | The selected view has `account_authority` false, or the action has no permission as defined below. | inert |
+| 8 | Any action | Its own history is incomplete. | pending |
+| 9 | Publication or view | A transfer with a complete own history or a resolved compromise cutoff excludes it under section 6. | inert |
+| 10 | Publication | Its key has a pending compromise cutoff. | suspended |
+| 11 | View | Its key has a pending compromise cutoff. | inert |
+| 12 | Any action except a publication or view | A key in its continuity group has an incomplete history or a pending compromise cutoff. | suspended |
+| 13 | Any action except a publication, view, or `identity.*` action | A transfer with a complete own history or a resolved compromise cutoff excludes it under section 6. | inert |
+| 14 | Any action | No earlier line applies. | effective |
+
+A publication is a `definition.publish` or `rafsi.publish` action. The body of any other action, such as an explanation or the reason of a report, does not change the interpretation.
+An action's own history is incomplete if a predecessor at any depth is missing or belongs to another key.
+A key that takes part in no accepted transfer forms a continuity group of its own.
+
+Each compromise notice has its own cutoff, so one key can have a resolved cutoff and a pending one.
+If each known `safe` event is a known ancestor of the notice, any of these missing dependencies keeps the cutoff pending:
+
+- a predecessor of the notice at any depth
+- a `safe` event
+- a predecessor of a `safe` event at any depth
+
+A target event is known if its header is known. A pair is known if a known rafsi publication with a valid action names it, even without its body. A virtual target is known if its base event is known.
+Sections 5 and 11 say which targets suit each action. An event with an invalid action suits none. A virtual target whose base is a definition with a missing body suits the judgment.
+A `status.set` suits a native publication of its own key. It also suits one of another key that its history reaches through matching transfer and acceptance events, even if that continuity is contested.
+A `bridge.set` suits a native definition of its own continuity group. If the source has another word or definition language, the target still suits, but a `managed` value stays pending under line 5.
+
+An `import.status` has permission if both of these conditions hold:
+
+- The target has a valid body that names a numeric source account with source-id evidence.
+- In the action's strict causal past, the register of that account uniquely selects the claim that the action names, as section 11 specifies.
+
+So a missing claim or a missing target body gives no permission. A missing observation of the claim does not change the interpretation, but the action then has no effect on the imported status.
+
+A receipt can also name reasons from later lines. They do not change the interpretation. An incomplete history suspends the influence of its group even if an earlier line decides a receipt.
 Rejected encoding or signatures never become admitted events. Local withholding is an availability decision, not an editorial verdict.
 
 Local admission refusal is separate from an invalid signature. No peer's invalid event invalidates a complete repository.
@@ -500,8 +540,10 @@ A selmaho is a Lojban grammatical class. Preserve its spelling, including experi
 
 An accented headword requires classification `cmevla`.
 A `lujvo` can also contain accented name components in a `zei` chain.
-For this exception, split the spelling at White_Space, `.`, `?`, and `!`. A comma after a `zei` token also ends that token, so `zei,blanu` separates `zei` from `blanu`.
-Remove every other comma from its token. Ignore ASCII case in this rule. At least one token must be `zei`, and `zéi` does not count.
+For this exception, scan the spelling from left to right. White_Space, `.`, `?`, and `!` end a token.
+At a comma, end the token if the token so far equals `zei`, ignoring ASCII case. Otherwise, skip that comma. No token contains a comma.
+For example, `dján zei,blanu` and `dján ze,i,blanu` both have the tokens `dján`, `zei`, and `blanu`.
+Ignore ASCII case in the rest of this rule too. At least one token must be `zei`, and `zéi` does not count.
 A token is accented if it differs from its plain form. The plain form of each accented token must end in one of the consonants `bcdfgjklmnprstvxz`.
 This bounded spelling rule does not establish a complete morphology parse. The client checks each marked component as a cmevla.
 Other lexical kinds reject accented headwords. Classification remains an author claim, and the server does not run a morphology parser.
