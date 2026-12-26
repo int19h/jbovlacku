@@ -1123,6 +1123,11 @@ test("B13: in the personal view the definition page shows the personal score and
   expect(expectedCukta2.personalSupport).toBe("0");
   expect(expectedCukta2.delegateBlocked).toBe(true);
 
+  const readScore = (node: ReturnType<Page["locator"]>) =>
+    node.evaluate((el) => ({
+      text: (el.textContent ?? "").trim(),
+      label: el.getAttribute("aria-label") ?? "",
+    }));
   const seenCukta2States: { text: string; label: string }[] = [];
   await navigateInApp(
     page,
@@ -1130,20 +1135,14 @@ test("B13: in the personal view the definition page shows the personal score and
   );
   const score = page.locator("main .judgment .score").first();
   await expect(score).toBeVisible();
-  seenCukta2States.push({
-    text: ((await score.textContent()) ?? "").trim(),
-    label: (await score.getAttribute("aria-label")) ?? "",
-  });
+  seenCukta2States.push(await readScore(score));
 
   await expect(score).toHaveAttribute(
     "aria-label",
     expectedCukta2.expectedAriaLabel,
     { timeout: 6000 },
   );
-  seenCukta2States.push({
-    text: ((await score.textContent()) ?? "").trim(),
-    label: (await score.getAttribute("aria-label")) ?? "",
-  });
+  seenCukta2States.push(await readScore(score));
   const allowedCukta2States = [
     { text: "—", label: "Score unavailable in the personal view" },
     { text: "0", label: expectedCukta2.expectedAriaLabel },
@@ -1226,19 +1225,13 @@ test("B13: in the personal view the definition page shows the personal score and
   );
   const ownScore = page.locator("main .judgment .score").first();
   await expect(ownScore).toBeVisible();
-  seenOwnStates.push({
-    text: ((await ownScore.textContent()) ?? "").trim(),
-    label: (await ownScore.getAttribute("aria-label")) ?? "",
-  });
+  seenOwnStates.push(await readScore(ownScore));
   const expectedOwnLabel =
     "Score 1: 1 for, 0 against, 1 reviewer, in your personal view";
   await expect(ownScore).toHaveAttribute("aria-label", expectedOwnLabel, {
     timeout: 6000,
   });
-  seenOwnStates.push({
-    text: ((await ownScore.textContent()) ?? "").trim(),
-    label: (await ownScore.getAttribute("aria-label")) ?? "",
-  });
+  seenOwnStates.push(await readScore(ownScore));
   const allowedOwnStates = [
     { text: "—", label: "Score unavailable in the personal view" },
     { text: "1", label: expectedOwnLabel },
