@@ -930,15 +930,21 @@ test("U10: the message sent to the worker contains no saved_name", async () => {
         scope: allScope,
         value: "heed",
         weight: null,
-        saved_name: { name: "PrivateAlice", at: "2026-01-02T12:00:00.000Z" },
+        saved_name: {
+          name: "PrivateAlice_9g4m2p8w",
+          at: "2031-07-19T14:23:47.819Z",
+        },
       },
     ],
     blocked: [
       {
         identity: key("3"),
         scope: allScope,
-        reason: "local note",
-        saved_name: { name: "PrivateBob", at: "2026-01-02T12:00:00.000Z" },
+        reason: "PrivateNote_7q2t9x4z",
+        saved_name: {
+          name: "PrivateBob_3k8n1r6v",
+          at: "2031-08-21T16:41:53.627Z",
+        },
       },
     ],
   };
@@ -962,8 +968,11 @@ test("U10: the message sent to the worker contains no saved_name", async () => {
   assert.equal(message.overlay.blocked.length, 1);
   const serialized = JSON.stringify(message);
   assert.equal(serialized.includes("saved_name"), false);
-  assert.equal(serialized.includes("PrivateAlice"), false);
-  assert.equal(serialized.includes("PrivateBob"), false);
+  assert.equal(serialized.includes("PrivateAlice_9g4m2p8w"), false);
+  assert.equal(serialized.includes("PrivateBob_3k8n1r6v"), false);
+  assert.equal(serialized.includes("PrivateNote_7q2t9x4z"), false);
+  assert.equal(serialized.includes("2031-07-19T14:23:47.819Z"), false);
+  assert.equal(serialized.includes("2031-08-21T16:41:53.627Z"), false);
 });
 
 test("U11: getWord adds inputs=1 for the home peer only with separate cache entries, enforces exact byte limits, and readRankingBase turns non-JSON 200 into RankingBaseShapeError", async () => {

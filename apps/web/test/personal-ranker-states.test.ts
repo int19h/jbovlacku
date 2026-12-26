@@ -1123,27 +1123,33 @@ test("B13: in the personal view the definition page shows the personal score and
   expect(expectedCukta2.personalSupport).toBe("0");
   expect(expectedCukta2.delegateBlocked).toBe(true);
 
-  const seenCukta2Labels: string[] = [];
+  const seenCukta2States: { text: string; label: string }[] = [];
   await navigateInApp(
     page,
     `/definition/${encodeURIComponent(fx.definitions.cukta2)}`,
   );
   const score = page.locator("main .judgment .score").first();
   await expect(score).toBeVisible();
-  const firstLabel = (await score.getAttribute("aria-label")) ?? "";
-  seenCukta2Labels.push(firstLabel);
-  expect(firstLabel).not.toContain("+3");
-  expect(firstLabel).not.toContain("Score 3");
+  seenCukta2States.push({
+    text: ((await score.textContent()) ?? "").trim(),
+    label: (await score.getAttribute("aria-label")) ?? "",
+  });
 
   await expect(score).toHaveAttribute(
     "aria-label",
     expectedCukta2.expectedAriaLabel,
     { timeout: 6000 },
   );
-  seenCukta2Labels.push((await score.getAttribute("aria-label")) ?? "");
-  for (const label of seenCukta2Labels) {
-    expect(label).not.toContain("+3");
-    expect(label).not.toContain("Score 3");
+  seenCukta2States.push({
+    text: ((await score.textContent()) ?? "").trim(),
+    label: (await score.getAttribute("aria-label")) ?? "",
+  });
+  const allowedCukta2States = [
+    { text: "—", label: "Score unavailable in the personal view" },
+    { text: "0", label: expectedCukta2.expectedAriaLabel },
+  ];
+  for (const state of seenCukta2States) {
+    expect(allowedCukta2States).toContainEqual(state);
   }
   await page.locator("details.judgment-details > summary").click();
   await expect(page.getByRole("region", { name: "Reviewers" })).toContainText(
@@ -1213,22 +1219,32 @@ test("B13: in the personal view the definition page shows the personal score and
     ],
   });
 
-  const seenOwnLabels: string[] = [];
+  const seenOwnStates: { text: string; label: string }[] = [];
   await navigateInApp(
     page,
     `/definition/${encodeURIComponent(seededOwn.defId)}`,
   );
   const ownScore = page.locator("main .judgment .score").first();
   await expect(ownScore).toBeVisible();
-  seenOwnLabels.push((await ownScore.getAttribute("aria-label")) ?? "");
-  await expect(ownScore).toHaveAttribute(
-    "aria-label",
-    "Score 1: 1 for, 0 against, 1 reviewer, in your personal view",
-    { timeout: 6000 },
-  );
-  seenOwnLabels.push((await ownScore.getAttribute("aria-label")) ?? "");
-  for (const label of seenOwnLabels) {
-    expect(label).not.toContain("Score 0");
+  seenOwnStates.push({
+    text: ((await ownScore.textContent()) ?? "").trim(),
+    label: (await ownScore.getAttribute("aria-label")) ?? "",
+  });
+  const expectedOwnLabel =
+    "Score 1: 1 for, 0 against, 1 reviewer, in your personal view";
+  await expect(ownScore).toHaveAttribute("aria-label", expectedOwnLabel, {
+    timeout: 6000,
+  });
+  seenOwnStates.push({
+    text: ((await ownScore.textContent()) ?? "").trim(),
+    label: (await ownScore.getAttribute("aria-label")) ?? "",
+  });
+  const allowedOwnStates = [
+    { text: "—", label: "Score unavailable in the personal view" },
+    { text: "1", label: expectedOwnLabel },
+  ];
+  for (const state of seenOwnStates) {
+    expect(allowedOwnStates).toContainEqual(state);
   }
 });
 

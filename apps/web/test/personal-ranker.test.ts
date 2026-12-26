@@ -20,7 +20,6 @@ import type { Overlay } from "../src/data/store.ts";
 const allScope = { kind: "*", word: "*", language: "*" } as const;
 const settle = (page: Page) => page.waitForTimeout(300);
 const status = (page: Page) => page.locator("#app > [role=status]");
-const short = (id: string) => `${id.slice(8, 12)}…${id.slice(-4)}`;
 
 function trackRequests(target: Page | BrowserContext) {
   const entries: { method: string; path: string; body: string }[] = [];
@@ -798,19 +797,32 @@ test("B3: two profiles differing only in a full private overlay send equal sorte
     return { events: [def], lastId: def.envelope.id };
   }, corePath);
   await admitSigned(page, searchSeed.events, searchSeed.lastId);
-  const privateTrustNamed = `ed25519:${"a1".repeat(32)}`;
-  const privateTrustUnnamed = `ed25519:${"a2".repeat(32)}`;
-  const privateClearSubject = `ed25519:${"a3".repeat(32)}`;
-  const privateBlockNamed = `ed25519:${"a4".repeat(32)}`;
-  const privateBlockUnnamed = `ed25519:${"a5".repeat(32)}`;
-  const privateRootSubject = `ed25519:${"a6".repeat(32)}`;
-  const readerIssuer = `ed25519:${"a7".repeat(32)}`;
+  const privateTrustNamedHex = "a1f9c4e28b7d6351a1f9c4e28b7d6351a1f9c4e28b7d6351a1f9c4e28b7d6351";
+  const privateTrustUnnamedHex = "a2e8b3d17c6f5240a2e8b3d17c6f5240a2e8b3d17c6f5240a2e8b3d17c6f5240";
+  const privateClearSubjectHex = "a3d7c2f06b5e4139a3d7c2f06b5e4139a3d7c2f06b5e4139a3d7c2f06b5e4139";
+  const privateBlockNamedHex = "a4c6b1e95a4d3028a4c6b1e95a4d3028a4c6b1e95a4d3028a4c6b1e95a4d3028";
+  const privateBlockUnnamedHex = "a5b5a0d8493c2f17a5b5a0d8493c2f17a5b5a0d8493c2f17a5b5a0d8493c2f17";
+  const privateRootSubjectHex = "a694f8c7382b1e06a694f8c7382b1e06a694f8c7382b1e06a694f8c7382b1e06";
+  const readerIssuerHex = "a783e7b6271a0df5a783e7b6271a0df5a783e7b6271a0df5a783e7b6271a0df5";
+  const privateTrustNamed = `ed25519:${privateTrustNamedHex}`;
+  const privateTrustUnnamed = `ed25519:${privateTrustUnnamedHex}`;
+  const privateClearSubject = `ed25519:${privateClearSubjectHex}`;
+  const privateBlockNamed = `ed25519:${privateBlockNamedHex}`;
+  const privateBlockUnnamed = `ed25519:${privateBlockUnnamedHex}`;
+  const privateRootSubject = `ed25519:${privateRootSubjectHex}`;
+  const readerIssuer = `ed25519:${readerIssuerHex}`;
+  const privateAliceName = "PrivateAliceSecret_9g4m2p8w";
+  const privateAliceAt = "2031-07-19T14:23:47.819Z";
+  const privateBobName = "PrivateBobSecret_3k8n1r6v";
+  const privateBobAt = "2031-08-21T16:41:53.627Z";
+  const privateBlockReason = "PrivateReasonSecret_7q2t9x4z";
+  const privateWork = 974831;
 
   const fullOverlay: Partial<Overlay> = {
     root_changes: [
       {
         identity: privateRootSubject,
-        q: { numerator: 3, denominator: 2 },
+        q: { numerator: 7529, denominator: 4817 },
       },
     ],
     trust: [
@@ -819,10 +831,10 @@ test("B3: two profiles differing only in a full private overlay send equal sorte
         subject: privateTrustNamed,
         scope: allScope,
         value: "heed",
-        weight: { numerator: 1, denominator: 2 },
+        weight: { numerator: 3719, denominator: 8429 },
         saved_name: {
-          name: "PrivateAliceSecret",
-          at: "2026-12-24T12:00:00.000Z",
+          name: privateAliceName,
+          at: privateAliceAt,
         },
       },
       {
@@ -830,7 +842,7 @@ test("B3: two profiles differing only in a full private overlay send equal sorte
         subject: privateTrustUnnamed,
         scope: { kind: "definition", word: "*", language: "en" },
         value: "heed",
-        weight: { numerator: 3, denominator: 4 },
+        weight: { numerator: 6173, denominator: 9241 },
       },
       {
         issuer: readerIssuer,
@@ -844,10 +856,10 @@ test("B3: two profiles differing only in a full private overlay send equal sorte
       {
         identity: privateBlockNamed,
         scope: allScope,
-        reason: "PrivateReasonSecret",
+        reason: privateBlockReason,
         saved_name: {
-          name: "PrivateBobSecret",
-          at: "2026-12-24T13:00:00.000Z",
+          name: privateBobName,
+          at: privateBobAt,
         },
       },
       {
@@ -855,7 +867,7 @@ test("B3: two profiles differing only in a full private overlay send equal sorte
         scope: { kind: "rafsi", word: "*", language: "*" },
       },
     ],
-    work: 2500,
+    work: privateWork,
   };
 
   const runScript = async (withFullOverlay: boolean) => {
@@ -944,26 +956,57 @@ test("B3: two profiles differing only in a full private overlay send equal sorte
   const emptyProfile = await runScript(false);
   const fullProfile = await runScript(true);
 
-  expect(fullProfile.sorted).toEqual(emptyProfile.sorted);
+  const stripProtocolIds = (value: string) =>
+    value.replace(/[a-z0-9]+(?::|%3[aA])[0-9a-f]{64}/g, "<id>");
 
-  const forbidden = [
+  // Verify the ID stripper removes random hex substrings inside 64-hex protocol IDs while keeping query/path/body values.
+  expect(
+    stripProtocolIds(
+      `GET /api/v1/identities/ed25519:c3e5a6${privateWork}587b${"0".repeat(48)}`,
+    ),
+  ).toBe("GET /api/v1/identities/<id>");
+
+  const forbiddenInRaw = [
     privateTrustNamed,
+    privateTrustNamedHex,
     privateTrustUnnamed,
+    privateTrustUnnamedHex,
     privateClearSubject,
+    privateClearSubjectHex,
     privateBlockNamed,
+    privateBlockNamedHex,
     privateBlockUnnamed,
+    privateBlockUnnamedHex,
     privateRootSubject,
+    privateRootSubjectHex,
     readerIssuer,
-    "PrivateAliceSecret",
-    "PrivateBobSecret",
-    "PrivateReasonSecret",
-    "2500",
+    readerIssuerHex,
+    privateAliceName,
+    privateAliceAt,
+    privateBobName,
+    privateBobAt,
+    privateBlockReason,
+  ];
+  const forbiddenOutsideIds = [
+    String(privateWork),
+    "7529",
+    "4817",
+    "3719",
+    "8429",
+    "6173",
+    "9241",
   ];
   for (const req of fullProfile.sorted) {
-    for (const secret of forbidden) {
+    for (const secret of forbiddenInRaw) {
       expect(req).not.toContain(secret);
     }
+    const withoutIds = stripProtocolIds(req);
+    for (const secret of forbiddenOutsideIds) {
+      expect(withoutIds).not.toContain(secret);
+    }
   }
+
+  expect(fullProfile.sorted).toEqual(emptyProfile.sorted);
 
   if (process.env.JVC_PRIVATE_REQUESTS_OUT) {
     writeFileSync(
@@ -993,7 +1036,11 @@ test("B4: changing a private choice and opening a word again names no private su
   browser,
   page,
 }) => {
-  const privateSubject = `ed25519:${"b4".repeat(32)}`;
+  const privateSubjectHex =
+    "b4e7c9a25f1836d0b4e7c9a25f1836d0b4e7c9a25f1836d0b4e7c9a25f1836d0";
+  const privateSubject = `ed25519:${privateSubjectHex}`;
+  const hiddenSubjectName = "HiddenSubjectName_6m9p2t8x";
+  const hiddenSubjectAt = "2031-09-17T18:37:49.513Z";
   await page.goto("/about");
   const seeded = await page.evaluate(async (coreUrl) => {
     const core = await import(coreUrl);
@@ -1110,8 +1157,8 @@ test("B4: changing a private choice and opening a word again names no private su
           identity: privateSubject,
           scope: allScope,
           saved_name: {
-            name: "HiddenSubjectName",
-            at: "2026-12-24T15:00:00.000Z",
+            name: hiddenSubjectName,
+            at: hiddenSubjectAt,
           },
         },
         {
@@ -1132,10 +1179,14 @@ test("B4: changing a private choice and opening a word again names no private su
     );
     await settle(p);
 
+    const judgeHex = seeded.judgeId.replace(/^ed25519:/, "");
     for (const entry of tracked.formatted()) {
       expect(entry).not.toContain(privateSubject);
+      expect(entry).not.toContain(privateSubjectHex);
       expect(entry).not.toContain(seeded.judgeId);
-      expect(entry).not.toContain("HiddenSubjectName");
+      expect(entry).not.toContain(judgeHex);
+      expect(entry).not.toContain(hiddenSubjectName);
+      expect(entry).not.toContain(hiddenSubjectAt);
       expect(plainReloadSet.has(entry)).toBe(true);
     }
   } finally {
@@ -2017,8 +2068,10 @@ test("B15: after a handover, personal Score details show 'you' for the first key
   await block1.locator("details.judgment-details > summary").click();
   const table1 = block1.getByRole("region", { name: "Reviewers" });
   await expect(table1).toBeVisible();
-  await expect(table1).toContainText("trusted by you", { timeout: 4000 });
-  await expect(table1).not.toContainText(short(handover.old.identity));
+  await expect(table1.locator("tbody tr td").nth(1)).toHaveText(
+    "trusted by you",
+    { timeout: 4000 },
+  );
   await settle(page);
   expect(tracked.about(handover.old.identity)).toEqual([]);
 
