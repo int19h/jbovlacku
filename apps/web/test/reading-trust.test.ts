@@ -1393,7 +1393,6 @@ test("private rule labels use the loaded calculation continuity across a newer a
       const app = {
         store,
         ranker,
-        personal: { forgetView: async () => {} },
         session,
         own: { trust: async () => null, subscribe: () => () => {} },
       };
