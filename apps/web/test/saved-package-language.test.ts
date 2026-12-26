@@ -1279,7 +1279,7 @@ test("unmodified shared-collection clones keep warm reuse, and long-string cross
     const sharedSelmaho22 = Array.from({ length: 22 }, () => "A".repeat(65));
     const sharedRafsi22 = Array.from(
       { length: 22 },
-      (_, j) => "a".repeat(63) + String(j).padStart(2, "0"),
+      (_, j) => "a".repeat(62) + String(j).padStart(2, "0"),
     );
     const sharedDates23 = Object.fromEntries(
       Array.from({ length: 23 }, (_, j) => [`k${j}`, "1"]),

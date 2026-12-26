@@ -1297,7 +1297,7 @@ test("saved shapes checks a later row before the rafsi pair selects a language",
 test("saved shapes bounds UTF-8 bytes and permits duplicate claims across word aliases", async ({
   page,
 }) => {
-  const boundary = "é".repeat(64);
+  const boundary = "ü".repeat(32);
   const alias = { ...validRow, word: { language: "jbo", spelling: "dján" } };
   const first = {
     ...alias,
