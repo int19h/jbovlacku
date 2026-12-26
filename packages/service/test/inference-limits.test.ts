@@ -52,7 +52,7 @@ test("adapter address identity normalizes IPv6 prefixes and mapped IPv4", () => 
   assert.equal(normalize("::1]/forged"), "");
 });
 
-test("Node proxy trust uses one replaced IP header from exact trusted peers only", () => {
+test("Node proxy trust selects rightmost untrusted client IP from trusted proxy peers and ranges", () => {
   const identify = (inferenceModule as any).nodeClientNetwork;
   assert.equal(typeof identify, "function");
   assert.equal(identify("192.0.2.1", "198.51.100.8", []), "192.0.2.1");
@@ -67,7 +67,29 @@ test("Node proxy trust uses one replaced IP header from exact trusted peers only
   assert.equal(identify("127.0.0.1", null, ["127.0.0.1"]), "");
   assert.equal(
     identify("127.0.0.1", "198.51.100.8, 198.51.100.9", ["127.0.0.1"]),
+    "198.51.100.9",
+  );
+  assert.equal(
+    identify("10.1.2.3", "203.0.113.9, 198.51.100.7, 10.0.0.2", [
+      "10.0.0.0/8",
+      "127.0.0.1",
+    ]),
+    "198.51.100.7",
+  );
+  assert.equal(
+    identify("10.1.2.3", "198.51.100.8, garbage", ["10.0.0.0/8"]),
     "",
+  );
+  assert.equal(
+    identify("10.1.2.3", "garbage, 198.51.100.8", ["10.0.0.0/8"]),
+    "198.51.100.8",
+  );
+  assert.equal(
+    identify("10.1.2.3", "203.0.113.9, garbage, 198.51.100.7, 10.0.0.2", [
+      "10.0.0.0/8",
+      "127.0.0.1",
+    ]),
+    "198.51.100.7",
   );
   assert.equal(identify("127.0.0.1", "198.51.100.8", ["::1"]), "");
 });
