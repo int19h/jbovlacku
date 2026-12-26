@@ -15,6 +15,7 @@ const output = process.argv[3]
   : join(root, "apps", application, "dist");
 const destination = join(output, "notices");
 const sources = [
+  ["LICENSE", "LICENSE.txt"],
   ["docs/dependencies.md", "dependencies.md"],
   ["docs/third-party-notices.md", "third-party-notices.md"],
   ["packages/morphology/THIRD-PARTY-NOTICES.md", "morphology-notices.md"],
@@ -37,11 +38,12 @@ await writeFile(
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Dependency notices</title>
+<title>License and dependency notices</title>
 <body>
-<h1>Dependency notices</h1>
-<p>These files preserve the licenses and attribution for libraries and fonts in this package.</p>
+<h1>License and dependency notices</h1>
+<p>Jbovlacku software is licensed under the GNU Affero General Public License, version 3 (AGPL-3.0-only). The other files preserve the licenses and attribution for third-party libraries, ported morphology rules, and bundled fonts in this package.</p>
 <ul>
+<li><a href="LICENSE.txt">Jbovlacku software license (AGPL-3.0-only)</a></li>
 <li><a href="dependencies.md">Dependency guide</a></li>
 <li><a href="third-party-notices.md">Full dependency notices</a></li>
 <li><a href="morphology-notices.md">Morphology notices</a></li>
@@ -49,7 +51,7 @@ await writeFile(
 <li><a href="font-notices.txt">Font attribution</a></li>
 <li><a href="font-license.txt">Font license</a></li>
 </ul>
-<p>These notices apply to their own components. They do not assign a license to dictionary content.</p>
+<p>Third-party notices apply to their own components. None of these software or font licenses assign a license to dictionary content.</p>
 </body>
 </html>
 `,

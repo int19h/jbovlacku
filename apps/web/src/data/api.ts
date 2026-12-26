@@ -655,6 +655,25 @@ export async function waitForMaterialization(
     throw new MaterializationPendingError();
   }
 }
+export function httpsUrl(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    !value.startsWith("https://") ||
+    /\s/.test(value)
+  )
+    return false;
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === "https:" &&
+      Boolean(url.hostname) &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
+}
 export async function getCapabilities(
   options: RequestOptions = {},
 ): Promise<Capabilities> {

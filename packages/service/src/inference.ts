@@ -218,6 +218,26 @@ export function nodeClientNetwork(
   }
   return "";
 }
+export const DEFAULT_SOURCE_URL = "https://github.com/int19h/jbovlacku";
+export function isPublicHttpsUrl(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    !value.startsWith("https://") ||
+    /\s/.test(value)
+  )
+    return false;
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === "https:" &&
+      Boolean(url.hostname) &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
+}
 export function nodeAssistanceIdentityAvailable(
   host: string,
   origin: string | undefined,

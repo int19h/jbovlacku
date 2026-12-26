@@ -1,6 +1,7 @@
 {
   "scope": "Resolved jvc-core dependencies, including native test dependencies.",
-  "software_license_selected": false,
+  "software_license_selected": true,
+  "software_license": "AGPL-3.0-only",
   "dependencies": [
     {
       "name": "autocfg",

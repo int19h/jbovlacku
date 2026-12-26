@@ -1,4 +1,4 @@
-This crate has no selected software license. Dependency licenses apply to their own source code. The disposable fixture corpus declares CC0-1.0 rights for its new test inputs.
+This crate is licensed under `AGPL-3.0-only`. Dependency licenses apply to their own source code. The disposable fixture corpus declares CC0-1.0 rights for its new test inputs.
 
 DEPENDENCIES.json records the resolved library versions, source repositories, and license expressions from Cargo metadata. It includes native test dependencies. Cargo.lock pins the source versions for this prototype.
 

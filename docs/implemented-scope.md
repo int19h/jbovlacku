@@ -374,6 +374,7 @@ A draft saved by the earlier prototype opens a choice to export it, convert it i
 
 The lujvo builder says whether a candidate spelling is taken in the local package and on the server.
 The rafsi page lists known assignments across words from version 2 packages, and the claim page signs a claim with its pair blessing.
+New submissions of own text in the wizard, rafsi claim preview, profile preview, and abuse-report preview show the shared linked CC0 1.0 notice before signing without a checkbox. Judgments, trust choices, and account links show no CC0 notice.
 The lujvo builder offers short rafsi, gismu stems, whole gismu, whole-word parts under the extended profile, locks, CLL scores, recovered parts, and every competing rafsi claim from the local package.
 Pressing Enter in “Add a part” activates an exact match or a single visible row or as-entered form, ignores repeated events from a held key, and announces when several words match.
 When another tab saves or removes a search package, the Type, Lujvo, and Gismu wizard steps never open again by themselves. Each step keeps its current state and shows one notice with the button “Use the current packages”.
