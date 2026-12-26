@@ -33,6 +33,7 @@ import { lexicalKinds, type LexicalKind } from "../../model/types.ts";
 import {
   DraftConflictError,
   SavedDraftUnavailableError,
+  isUntouched,
   type ExpectedDraft,
 } from "../../data/store.ts";
 import { assistanceSaveKey, retainAssistance } from "../../model/assistance.ts";
@@ -229,8 +230,8 @@ export function guardDraftNavigation(
         : path === "/new/gismu"
           ? "gismu"
           : saver.draft.kind;
-    if (!confirmKindChange(saver.draft, kind)) return false;
-    saver.autosave();
+    if (!saver.autosave(() => confirmKindChange(saver.draft, kind)))
+      return false;
   }
   if (saver.leaving === target) return true;
   return saver.flush().then(
@@ -251,10 +252,11 @@ export function guardDraftNavigation(
 }
 /** The fields that make two draft copies the same for saving. */
 export function contentKey(draft: Draft): string {
-  const { revision, updatedAt, ai, ...rest } = draft;
+  const { revision, updatedAt, ai, untouched, ...rest } = draft;
   void revision;
   void updatedAt;
-  return JSON.stringify([rest, assistanceSaveKey(ai)]);
+  void untouched;
+  return JSON.stringify([rest, isUntouched(draft), assistanceSaveKey(ai)]);
 }
 /**
  * Saves the draft and reports the outcome through the save indicator.
@@ -278,6 +280,8 @@ export class DraftSaver {
   private savedRevision: string;
   /** The content of the last successful save, for the unchanged check. */
   private savedContent: string;
+  /** The content that the app itself last left in the draft. */
+  private ownContent: string;
   /** What storage held when the last save conflicted, for an explicit choice. */
   private conflict: ExpectedDraft | null = null;
   private saving: Promise<boolean> | null = null;
@@ -286,17 +290,28 @@ export class DraftSaver {
     public draft: Draft,
   ) {
     this.savedRevision = draft.revision;
-    this.savedContent = contentKey(draft);
+    this.savedContent = this.ownContent = contentKey(draft);
     pendingSaver?.detach();
     pendingSaver = this;
   }
   /** Records an edit by the author, also one that the author takes back. */
   touch() {
     delete this.draft.untouched;
-    this.autosave();
+    this.schedule();
   }
-  /** Schedules a save after changes settle, such as an automatic detection. */
-  autosave() {
+  /**
+   * Makes and saves a change of the app itself, such as an automatic detection.
+   * An untouched draft stays untouched only if nothing else changed it before.
+   */
+  autosave<T>(change: () => T): T {
+    const own = this.ownContent === contentKey(this.draft);
+    const result = change();
+    if (own) this.ownContent = contentKey(this.draft);
+    this.schedule();
+    return result;
+  }
+  /** Schedules a save after changes settle. */
+  private schedule() {
     if (this.detached) return;
     this.draft.updatedAt = Date.now();
     // After a conflict the message and its controls stay while edits continue.
@@ -361,7 +376,12 @@ export class DraftSaver {
     let revision: string = crypto.randomUUID();
     // The write commits exactly this snapshot. Later edits stay unsaved
     // until their own write, whatever this one reports.
-    let content = contentKey(this.draft);
+    const snapshot: Draft = { ...this.draft, revision };
+    // Only the app's own content renews the proof that no author changed it.
+    if (isUntouched(this.draft) && contentKey(this.draft) === this.ownContent)
+      snapshot.untouched = revision;
+    else delete snapshot.untouched;
+    let content = contentKey(snapshot);
     try {
       if (this.conflict && typeof expected === "object") {
         // The version of the other tab becomes a saved draft in the same transaction.
@@ -377,13 +397,10 @@ export class DraftSaver {
         document
           .querySelector(".saved-drafts")
           ?.replaceWith(savedDraftLinks(kept.savedDrafts ?? []));
-      } else
-        await this.app.store.saveDraft(
-          DRAFT_KEY,
-          { ...this.draft, revision },
-          expected,
-        );
+      } else await this.app.store.saveDraft(DRAFT_KEY, snapshot, expected);
       this.draft.revision = revision;
+      // An edit during the write already removed the mark.
+      if (this.draft.untouched) this.draft.untouched = snapshot.untouched;
       this.savedRevision = revision;
       this.savedContent = content;
       this.conflict = null;

@@ -1472,7 +1472,8 @@ The link also continues a current draft that already is the requested one:
 “Add a translation” always asks for a separate definition, because the link does not know the target language.
 A draft that a link or “Add a word” created, and that its author never changed, gives way without a question and leaves no saved row.
 The first edit ends this for good, also an edit that the author takes back. Moving between steps and automatic detection are not edits.
-A converted or restored draft, or an older draft without this private mark, always counts as the author's work.
+The app proves this with a private mark that names the exact revision that the app itself wrote. An automatic save renews the mark only if the draft had no other change since that revision.
+Any other save makes the mark invalid, also a save that copies every field. A draft without a valid mark, such as a converted or restored draft, always counts as the author's work.
 For every other current draft, the page says “A draft is already saved” and offers “Continue my draft for …” or “Keep my draft and start …”.
 Each answer names its word, meaning, or language. For a revision, the page also links to the original definition.
 Continuing, or leaving with Back, writes nothing.

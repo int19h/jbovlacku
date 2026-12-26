@@ -107,6 +107,10 @@ export interface PublicationRecord {
   identity: string;
   signedAt: number;
 }
+/** Whether this version of a draft is exactly the one that the app wrote by itself. */
+export function isUntouched(draft: Draft): boolean {
+  return !!draft.untouched && draft.untouched === draft.revision;
+}
 /** The group transaction found a different draft state than the preview. */
 /** The stored draft state that a save expects to find. */
 export type ExpectedDraft = { revision: string } | "absent" | "unversioned";
@@ -909,18 +913,20 @@ export class LocalStore {
             consumed ? (resumed!.result as Draft) : (replacement as Draft),
           );
           const savedKey =
-            previous && (keepUntouched || !previous.untouched)
+            previous && (keepUntouched || !isUntouched(previous))
               ? `saved:${crypto.randomUUID()}`
               : null;
-          delete previous?.untouched;
           index.entries = [
             ...index.entries.filter((entry) => entry.key !== consumed),
             ...(previous && savedKey
               ? [{ key: savedKey, label: previous.spelling || "a new word" }]
               : []),
           ];
+          const untouched = !consumed && isUntouched(next);
           next.savedDrafts = index.entries;
           next.revision = crypto.randomUUID();
+          if (untouched) next.untouched = next.revision;
+          else delete next.untouched;
           next.updatedAt = Date.now();
           if (previous && savedKey) drafts.add(previous, savedKey);
           drafts.put(index, "saved-index");

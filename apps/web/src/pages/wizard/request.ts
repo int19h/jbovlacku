@@ -23,6 +23,7 @@ import {
 import { typedWord } from "../../model/typed-headword.ts";
 import {
   SavedDraftUnavailableError,
+  isUntouched,
   type SavedDraftIndex,
 } from "../../data/store.ts";
 import {
@@ -252,14 +253,17 @@ export async function openRequest(
   const address = location.href;
   const view = createView(app, context);
   /** Opens the requested draft in place of the draft that the page showed. */
-  const start = async () =>
-    app.store.switchDraft(
+  const start = async () => {
+    const next = await request.prepare();
+    next.untouched = next.revision;
+    return app.store.switchDraft(
       current?.revision ?? null,
-      { ...(await request.prepare()), untouched: true },
+      next,
       context.signal,
     );
+  };
   const matching = current && request.matches(current) ? current : null;
-  if (matching || (current ? current.untouched : !saved.length)) {
+  if (matching || (current ? isUntouched(current) : !saved.length)) {
     let draft: Draft;
     try {
       draft = matching ?? (await start());

@@ -33,8 +33,9 @@ export async function formPage(route: Route, context: RenderContext, app: App) {
     return;
   }
   const saver = new DraftSaver(app, draft);
-  if (draft.kind) confirmKindChange(draft, draft.kind);
-  saver.autosave();
+  saver.autosave(() => {
+    if (draft.kind) confirmKindChange(draft, draft.kind);
+  });
   main.append(stepBar(draft, 3));
   const kind = draft.kind;
   const section = el("section", {

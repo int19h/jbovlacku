@@ -114,13 +114,12 @@ export async function gismuPage(
   }
   const saver = new DraftSaver(app, draft);
   // Changes made while opening the generator are saved like any other edit.
-  if (!confirmKindChange(draft, "gismu")) {
+  if (!saver.autosave(() => confirmKindChange(draft, "gismu"))) {
     navigate("/new/type", { replace: true });
     return;
   }
-  saver.autosave();
   const existingBuilder = draft.gismu;
-  const state = (draft.gismu ??= newGismuState());
+  const state = saver.autosave(() => (draft.gismu ??= newGismuState()));
   const url = new URL(location.href);
   const evidenceOnly =
     url.searchParams.get("evidence") === "1" && !!draft.typedSpelling;
@@ -130,8 +129,10 @@ export async function gismuPage(
       ? (detectWord(spelling).normalized ?? spelling.trim())
       : spelling.trim();
   if (evidenceOnly && (startEvidence || !existingBuilder)) {
-    state.manual = scoringForm(draft.spelling);
-    state.selected = state.manual;
+    saver.autosave(() => {
+      state.manual = scoringForm(draft.spelling);
+      state.selected = state.manual;
+    });
   }
   if (url.searchParams.has("start")) {
     url.searchParams.delete("start");
@@ -139,15 +140,18 @@ export async function gismuPage(
   }
   const presets = builderPresets();
   if (!existingBuilder && draft.formation?.sources.length) {
-    state.rows = sourceRowsFromFormation(
-      draft.formation.sources,
-      draft.retainedWordIpaNullSources ?? [],
-    );
-    saver.autosave();
+    const { sources } = draft.formation;
+    saver.autosave(() => {
+      state.rows = sourceRowsFromFormation(
+        sources,
+        draft.retainedWordIpaNullSources ?? [],
+      );
+    });
   } else if (state.preset === null && !state.rows.length && !existingBuilder) {
-    state.preset = presets[0].id;
-    state.rows = presetRows(presets[0], []);
-    saver.autosave();
+    saver.autosave(() => {
+      state.preset = presets[0].id;
+      state.rows = presetRows(presets[0], []);
+    });
   }
   const notice = packageChangeNotice(app, context, saver);
   const saved = await savedPackages(app.store);
@@ -449,9 +453,11 @@ export async function gismuPage(
           !record.key.startsWith("source-") || activeKeys.has(record.key),
       );
       if (kept.length !== draft.ai.records.length) {
-        draft.ai.records = kept;
-        retainAssistance(draft);
-        saver.autosave();
+        const { ai } = draft;
+        saver.autosave(() => {
+          ai.records = kept;
+          retainAssistance(draft);
+        });
       }
     }
     detailRows.clear();

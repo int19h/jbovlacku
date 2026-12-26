@@ -498,7 +498,7 @@ The page then says why no draft opened, lists the saved drafts, and links to the
 A saved-draft link whose row another tab consumed names that and opens no other draft. A failed read or write names the draft that did not open and offers “Try again”.
 An independent saved index also keeps those links after publication, replacement, discard, and ordinary revisions.
 Links that ask for a word, a translation, a meaning, or a revision never remove work from a current draft. A different current draft opens a choice, and starting the requested one keeps the current draft in the saved list.
-A private mark records that the author never changed a new draft. Such a draft gives way without a choice and leaves no saved row. The first edit removes the mark for good.
+A private mark names the revision of a new draft that the app itself wrote. While that is the stored revision, the draft gives way without a choice and leaves no saved row. The first edit removes the mark for good, and every save that is not a known automatic one makes it invalid.
 “Keep both copies” after a conflict between two tabs moves the other version to the saved list and makes the copy on the page current.
 The new draft and the saved list change in one transaction. A newer edit in another tab, a failed parent load, or a failed save leaves every stored draft unchanged.
 Meaning can restore a saved draft without creating a new current draft first. Earlier orphaned saved rows migrate into the index.

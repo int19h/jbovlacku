@@ -419,6 +419,22 @@ function hintEditor(
   render();
   return box;
 }
+/** Fills an empty definition from Meaning, with its places. */
+function fillDefinition(draft: Draft) {
+  const proposal = numberPlaceholders(draft.meaning);
+  draft.text = editorToRichText(proposal.text, true);
+  if (!draft.structured) draft.text = remapRich(draft.text, () => "literal");
+  if (proposal.count && !draft.places.length && !draft.fixedZeroApproved) {
+    draft.places = Array.from(
+      { length: Math.min(256, proposal.count) },
+      (_, i) => newPlace(i + 1),
+    );
+    if (draft.frameMode === "none") draft.frameMode = "fixed";
+    draft.fixedZeroApproved = false;
+  }
+  draft.definitionInitialized = true;
+  draft.numberingApproved = false;
+}
 export async function placesPage(
   route: Route,
   context: RenderContext,
@@ -462,26 +478,12 @@ export async function placesPage(
     !countNodes(draft.text) &&
     draft.meaning.trim()
   ) {
-    const proposal = numberPlaceholders(draft.meaning);
-    draft.text = editorToRichText(proposal.text, true);
-    if (!draft.structured) draft.text = remapRich(draft.text, () => "literal");
-    if (proposal.count && !draft.places.length && !draft.fixedZeroApproved) {
-      draft.places = Array.from(
-        { length: Math.min(256, proposal.count) },
-        (_, i) => newPlace(i + 1),
-      );
-      if (draft.frameMode === "none") draft.frameMode = "fixed";
-      draft.fixedZeroApproved = false;
-    }
-    draft.definitionInitialized = true;
-    draft.numberingApproved = false;
-    saver.autosave();
+    saver.autosave(() => fillDefinition(draft));
   }
   main.append(stepBar(draft, 4));
   if (draft.revisionNotice) {
     const changes = draft.revisionNotice;
-    delete draft.revisionNotice;
-    saver.autosave();
+    saver.autosave(() => delete draft.revisionNotice);
     main.append(
       p(
         changes.length
@@ -590,11 +592,14 @@ export async function placesPage(
         detected !== "unknown" &&
         (draft.kind === null || draft.kind === draft.autoDetectedKind)
       ) {
-        if (confirmKindChange(draft, detected)) {
+        const changed = saver.autosave(() => {
+          if (!confirmKindChange(draft, detected)) return false;
           draft.autoDetectedKind = detected;
+          return true;
+        });
+        if (changed) {
           kind.input.value = detected;
           kindTag.textContent = `${kindLabel(detected)} · ${draft.language}`;
-          saver.autosave();
         }
       }
     };
@@ -2185,7 +2190,7 @@ export async function placesPage(
       primary: {
         label: "Review",
         action: async () => {
-          draft.step = 5;
+          saver.autosave(() => (draft.step = 5));
           if (!(await saver.flush())) return;
           navigate("/new/publish");
         },

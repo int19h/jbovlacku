@@ -401,7 +401,7 @@ export async function meaningPage(
           button(
             "Add a definition",
             async () => {
-              continueWithWord(draft);
+              saver.autosave(() => continueWithWord(draft));
               if (await saver.flush()) navigate("/new/type");
             },
             { class: "btn" },
@@ -1034,7 +1034,7 @@ export async function meaningPage(
       primary: {
         label: "New word",
         action: async () => {
-          continueWithWord(draft);
+          saver.autosave(() => continueWithWord(draft));
           if (!(await saver.flush())) return;
           navigate("/new/type");
         },

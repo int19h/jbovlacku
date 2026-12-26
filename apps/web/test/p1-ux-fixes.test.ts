@@ -1068,6 +1068,84 @@ test("an edit that the author takes back still protects the draft", async ({
   expect((await storage(page)).saved).toEqual([before.current]);
 });
 
+for (const writer of [
+  "another tab",
+  "a button",
+  "a button before an automatic step",
+  "a button during an automatic save",
+] as const)
+  for (const request of ["a link", "Return"] as const)
+    test(`a text that ${writer} saved without reporting an edit survives ${request}`, async ({
+      page,
+    }) => {
+      if (request === "Return") await storeSavedRow(page);
+      await page.goto("/new/meaning?word=vlacku&lang=en");
+      await expect(wordField(page)).toHaveValue("vlacku");
+      await page.goto("/about");
+      const { current } = await storage(page);
+      expect(current.untouched).toBeTruthy();
+      // Each writer keeps every private field of the draft, also the mark.
+      if (writer === "another tab") await editElsewhere(page, "Unique work");
+      else
+        await page.evaluate(async (writer) => {
+          const { LocalStore } = await import(String("/src/data/store.ts"));
+          const { DraftSaver } = await import(
+            String("/src/pages/wizard/common.ts")
+          );
+          const store = new LocalStore();
+          const draft = await store.get("drafts", "current");
+          const saver = new DraftSaver({ store }, draft);
+          const step = () => (draft.step = 3);
+          let saving;
+          if (writer === "a button during an automatic save") {
+            saver.autosave(step);
+            saving = saver.flush();
+          }
+          draft.meaning = "Unique work";
+          if (writer === "a button before an automatic step")
+            saver.autosave(step);
+          await saving;
+          await saver.flush();
+          saver.detach();
+        }, writer);
+      const before = await storage(page);
+      expect(before.current.meaning).toBe("Unique work");
+      if (request === "a link") {
+        await page.goto("/new/meaning?word=cukta&lang=en");
+        await expect(question(page)).toBeVisible();
+        expect(await storage(page)).toEqual(before);
+        await startButton(page).click();
+        await expect(wordField(page)).toHaveValue("cukta");
+      } else {
+        await page.goto("/new/meaning");
+        await returnLink(page).click();
+        await expect(wordField(page)).toHaveValue("sance");
+      }
+      expect((await storage(page)).saved.map((draft) => draft.meaning)).toEqual(
+        ["Unique work"],
+      );
+    });
+
+test("Publish does not call an unread draft a saved publication", async ({
+  page,
+}) => {
+  await storeDraft(page, { spelling: "vlacku", meaning: "A saved work" });
+  const before = await storage(page);
+  await failDraftReads(page);
+  await follow(page, "/new/publish");
+  const main = page.locator("main");
+  await expect(main.getByRole("heading")).toHaveText(["Publish"]);
+  await expect(main.locator("p")).toHaveText([
+    "The browser could not read your saved work for this page, and nothing was changed.",
+  ]);
+  await expect(main.getByRole("button")).toHaveText(["Retry reading"]);
+  await page.evaluate(() => (window as any).__repair());
+  await button(page, "Retry reading").click();
+  await expect(button(page, "Export draft")).toBeVisible();
+  await expect(main).not.toContainText("could not read");
+  expect(await storage(page)).toEqual(before);
+});
+
 test("an edit in another tab protects an untouched draft while the parent loads", async ({
   page,
 }) => {

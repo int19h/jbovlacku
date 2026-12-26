@@ -86,9 +86,9 @@ export async function publishPage(
   const readFailure = () => {
     if (!context.live()) return;
     main.replaceChildren(
-      el("h1", { class: "page", text: "Saved publication" }),
+      el("h1", { class: "page", text: "Publish" }),
       p(
-        "The browser could not read the saved publication. Your saved records were not changed.",
+        "The browser could not read your saved work for this page, and nothing was changed.",
         "notice",
       ),
       button(
