@@ -3027,7 +3027,7 @@ export class DictionaryService {
       });
     }
     if (path.startsWith("/virtual-definitions/")) {
-      const id = decodeURIComponent(path.slice(21));
+      const id = this.decodePath(path.slice(21));
       const descriptor = {
         base: url.searchParams.get("base"),
         conversion: url.searchParams.get("conversion"),
