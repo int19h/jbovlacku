@@ -235,9 +235,9 @@ test("Node persistent storage reserves before inference and enforces settled spe
     );
     const recreatedStore = adapter.recreate();
     const reopened = (await recreatedStore.load())!;
-    assert.equal(settled.version, 2);
-    assert.equal(reopened.version, 2);
-    if (settled.version !== 2 || reopened.version !== 2)
+    assert.equal(settled.version, 3);
+    assert.equal(reopened.version, 3);
+    if (settled.version !== 3 || reopened.version !== 3)
       throw new Error("The spending snapshot did not upgrade.");
     assert.equal(settled.networkHashKey === reopened.networkHashKey, true);
     assert.equal(/^[a-f0-9]{64}$/.test(reopened.networkHashKey), true);

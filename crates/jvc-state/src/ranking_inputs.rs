@@ -233,8 +233,7 @@ impl Evaluation {
     /// One pass over the publications and the trust rules.
     pub fn word_inputs(&self, word: &str) -> WordInputs {
         let publications: Vec<_> = self
-            .publications
-            .values()
+            .every_publication()
             .filter(|publication| publication.word == word)
             .map(|publication| self.ranking_publication(publication))
             .collect();
@@ -277,7 +276,7 @@ impl Evaluation {
             })
             .collect();
         let mut virtual_targets = BTreeSet::new();
-        for publication in self.publications.values() {
+        for publication in self.every_publication() {
             if publication.word == word {
                 publications.push(self.ranking_publication(publication));
             }

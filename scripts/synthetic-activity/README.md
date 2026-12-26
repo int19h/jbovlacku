@@ -48,12 +48,10 @@ lock. A `loaded-view.json` file that exists and is bad, or that
 names a view the data does not retain, also refuses startup. It
 never falls back to a reduced server.
 
-If a server stops hard, its data folder keeps a
-`.node-data-lock` folder. First make sure that no server
-process uses that data folder. Then delete that exact
-`.node-data-lock` folder inside the data folder, and nothing
-else. The next server start can then take the lock. If a
-server process still uses the data, do not delete that folder.
+The test server holds the same operating-system lock on
+`.node-data-lock.sqlite` as the standalone server. If a server
+stops hard or crashes, the kernel releases that lock at once,
+and the next server start acquires it with no manual cleanup.
 
 ## Setup
 

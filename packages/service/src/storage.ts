@@ -91,6 +91,8 @@ export interface Coordinator {
   discardVerifiedRecordStage?(stage: string): Promise<void>;
   load(): Promise<State>;
   loadMetadata?(): Promise<StateMetadata>;
+  getEvent?(id: string): Promise<StoredEvent | null>;
+  hasSelection?(hash: string): Promise<boolean>;
   markMaterialized?(snapshot: string, position: number): Promise<boolean>;
   getSnapshot(id: string): Promise<Snapshot | null>;
   /** The retained snapshot's coordinator revision also orders late-body admissions. */

@@ -62,50 +62,48 @@ function startTimeoutOnFetch(t: TestContext, limitMs: number) {
   };
   const waiting: HeldTimer[] = [];
   const handles = new WeakMap<object, HeldTimer>();
-  t.mock.method(
-    globalThis,
-    "setTimeout",
-    ((callback: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
-      if (ms === limitMs) {
-        let timer: ReturnType<typeof realSetTimeout> | undefined;
-        let canceled = false;
-        const held: HeldTimer = {
-          start() {
-            if (!canceled && !timer)
-              timer = realSetTimeout(() => callback(...args), limitMs);
-          },
-          cancel() {
-            canceled = true;
-            if (timer) realClearTimeout(timer);
-          },
-        };
-        const token = {
-          unref() {
-            return this;
-          },
-          ref() {
-            return this;
-          },
-        };
-        handles.set(token, held);
-        waiting.push(held);
-        return token as unknown as ReturnType<typeof realSetTimeout>;
-      }
-      return realSetTimeout(callback, ms, ...args);
-    }) as typeof setTimeout,
-  );
-  t.mock.method(
-    globalThis,
-    "clearTimeout",
-    ((id?: ReturnType<typeof realSetTimeout>) => {
-      const held =
-        id && (typeof id === "object" || typeof id === "function")
-          ? handles.get(id)
-          : undefined;
-      if (held) held.cancel();
-      else realClearTimeout(id);
-    }) as typeof clearTimeout,
-  );
+  t.mock.method(globalThis, "setTimeout", ((
+    callback: (...args: unknown[]) => void,
+    ms?: number,
+    ...args: unknown[]
+  ) => {
+    if (ms === limitMs) {
+      let timer: ReturnType<typeof realSetTimeout> | undefined;
+      let canceled = false;
+      const held: HeldTimer = {
+        start() {
+          if (!canceled && !timer)
+            timer = realSetTimeout(() => callback(...args), limitMs);
+        },
+        cancel() {
+          canceled = true;
+          if (timer) realClearTimeout(timer);
+        },
+      };
+      const token = {
+        unref() {
+          return this;
+        },
+        ref() {
+          return this;
+        },
+      };
+      handles.set(token, held);
+      waiting.push(held);
+      return token as unknown as ReturnType<typeof realSetTimeout>;
+    }
+    return realSetTimeout(callback, ms, ...args);
+  }) as typeof setTimeout);
+  t.mock.method(globalThis, "clearTimeout", ((
+    id?: ReturnType<typeof realSetTimeout>,
+  ) => {
+    const held =
+      id && (typeof id === "object" || typeof id === "function")
+        ? handles.get(id)
+        : undefined;
+    if (held) held.cancel();
+    else realClearTimeout(id);
+  }) as typeof clearTimeout);
   t.after(() => {
     for (const held of waiting) held.cancel();
   });
@@ -392,14 +390,23 @@ for (const recovery of ["cooldown", "restart"] as const) {
   });
 }
 
-for (const window of ["hourlyBudgetUsd", "dailyBudgetUsd"] as const) {
-  test(`background ${window} refusal waits for its full window across restart without another charge`, async (t) => {
+for (const [window, code, hours] of [
+  ["hourlyBudgetUsd", "billing_limit", 1],
+  ["dailyBudgetUsd", "billing_limit", 24],
+  ["monthlyBudgetUsd", "billing_monthly_limit", 24],
+] as const) {
+  test(`background ${window} refusal tries again each hour across restart without another charge`, async (t) => {
     let calls = 0;
     const f = await fixture(
       t,
       async () => success(1, ++calls === 1 ? 0.002 : cost),
       1,
-      { hourlyBudgetUsd: 1, dailyBudgetUsd: 1, [window]: 0.002 },
+      {
+        hourlyBudgetUsd: 1,
+        dailyBudgetUsd: 1,
+        monthlyBudgetUsd: 1,
+        [window]: 0.002,
+      },
     );
     await f.assistance.embed([utf8("Earlier paid work")], {
       route: "siliconflow/fp8",
@@ -408,29 +415,36 @@ for (const window of ["hourlyBudgetUsd", "dailyBudgetUsd"] as const) {
     let background = f.host();
     await background.cycle();
     const refused = await f.job();
-    assert.equal(refused.error, "billing_limit");
+    assert.equal(refused.error, code);
     assert.equal(await charge(f.budget), 0.002);
-    const duration = window === "hourlyBudgetUsd" ? 3600000 : 86400000;
-    assert(
-      refused.background_recovery,
-      "A budget refusal must retain an automatic recovery deadline",
-    );
-    assert.equal(refused.background_recovery.not_before - Date.now(), duration);
-    await background.close();
-    background = f.host();
-    f.advance(duration - 1);
-    await background.cycle();
-    assert.equal(calls, 1);
-    f.advance(1);
-    await background.cycle();
-    assert.equal(calls, 2);
+    for (let hour = 1; hour <= hours; hour++) {
+      const waiting = (await f.job()).background_recovery;
+      assert(
+        waiting,
+        "A budget refusal must retain an automatic recovery deadline",
+      );
+      assert.equal(waiting.next_attempt - Date.now(), 3600000);
+      await background.close();
+      background = f.host();
+      f.advance(3600000 - 1);
+      await background.cycle();
+      assert.equal(calls, 1);
+      if (window === "monthlyBudgetUsd" && hour === hours) {
+        // The operator raises the limit and starts the server again.
+        f.config.monthlyBudgetUsd = 1;
+        await background.close();
+        await f.reopen();
+        background = f.host();
+      }
+      f.advance(1);
+      await background.cycle();
+      assert.equal(calls, hour === hours ? 2 : 1);
+    }
     assert.equal((await f.job()).state, "completed");
-    assert.equal(f.config[window], 0.002);
-    assert(
-      Math.abs(
-        (await charge(f.budget)) -
-          ((window === "dailyBudgetUsd" ? 0 : 0.002) + cost),
-      ) < 1e-12,
+    assert.equal(
+      f.reports.length,
+      1,
+      "The hourly attempts must not repeat the report.",
     );
   });
 }

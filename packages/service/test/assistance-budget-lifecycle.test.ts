@@ -159,7 +159,7 @@ test("one network gets half the hourly and daily budget and leaves another netwo
         dailyBudgetUsd: period === "day" ? 1 : 100,
         networkHourlyBudgetUsd: period === "hour" ? 0.5 : 50,
         networkDailyBudgetUsd: period === "day" ? 0.5 : 50,
-        fetch: (async () => Response.json(completion(0.3))) as typeof fetch,
+        fetch: (async () => Response.json(completion(0.5))) as typeof fetch,
       } as any),
     );
     await accepted(app, "192.0.2.1");
@@ -170,7 +170,10 @@ test("one network gets half the hourly and daily budget and leaves another netwo
       "192.0.2.1",
     ))!;
     assert.equal(response.status, 429, period);
-    assert.equal(((await response.json()) as any).code, "billing_limit");
+    assert.equal(
+      ((await response.json()) as any).code,
+      "billing_network_limit",
+    );
     await accepted(app, "192.0.2.2");
   }
 });
@@ -179,6 +182,8 @@ test("IPv6 retained capacity and spending count both the /64 and the /48", async
   const app = fixture(config());
   const first = await accepted(app, "2001:db8:1:1::/64", false);
   await app.poll(first.id, first.headers);
+  const second = await accepted(app, "2001:db8:1:1::/64", false);
+  await app.poll(second.id, second.headers);
   const same48 = (await app.route(
     "/assist",
     await app.session("2001:db8:1:2::/64"),
@@ -190,7 +195,7 @@ test("IPv6 retained capacity and spending count both the /64 and the /48", async
 
   const spend = fixture(
     config({
-      fetch: (async () => Response.json(completion(0.3))) as typeof fetch,
+      fetch: (async () => Response.json(completion(0.5))) as typeof fetch,
     }),
   );
   await accepted(spend, "2001:db8:1:1::/64");
@@ -201,7 +206,7 @@ test("IPv6 retained capacity and spending count both the /64 and the /48", async
     "2001:db8:1:2::/64",
   ))!;
   assert.equal(blocked.status, 429);
-  assert.equal(((await blocked.json()) as any).code, "billing_limit");
+  assert.equal(((await blocked.json()) as any).code, "billing_network_limit");
   await accepted(spend, "2001:db8:2:1::/64");
 });
 
@@ -216,12 +221,12 @@ test("durable network identities are keyed hashes and survive restart", async ()
     },
   };
   const provider = config({
-    fetch: (async () => Response.json(completion(0.3))) as typeof fetch,
+    fetch: (async () => Response.json(completion(0.5))) as typeof fetch,
   });
   await accepted(fixture(provider, options), "2001:db8:1:1::/64");
   await new Promise((resolve) => setTimeout(resolve, 1));
   const snapshot = saved as any;
-  assert.equal(snapshot.version, 2);
+  assert.equal(snapshot.version, 3);
   assert.match(snapshot.networkHashKey, /^[a-f0-9]{64}$/);
   assert.equal(snapshot.entries[0].networkHashes.length, 2);
   for (const hash of snapshot.entries[0].networkHashes)
@@ -262,7 +267,7 @@ test("an active reservation alone has no promised retry before its costs are kno
   gate.resolve();
   await app.poll(first.id, first.headers);
   assert.equal(response.status, 429);
-  assert.equal(response.headers.get("retry-after"), null);
+  assert.equal(response.headers.get("retry-after"), "5");
   assert.equal(((await response.json()) as any).code, "billing_pending");
   await accepted(app, "second");
 });
@@ -299,7 +304,7 @@ test("a running settled charge gives no early promise and its terminal charge us
   gate.resolve();
   await app.poll(first.id, first.headers);
   assert.equal(response.status, 429);
-  assert.equal(response.headers.get("retry-after"), null);
+  assert.equal(response.headers.get("retry-after"), "3605");
   assert.equal(((await response.json()) as any).code, "billing_pending");
   const terminal = (await app.route(
     "/assist",
@@ -316,7 +321,7 @@ test("a permanently oversized request has a distinct code and no retry hint", as
   for (const overrides of [
     { maxCostUsd: 0.00001 },
     { hourlyBudgetUsd: 0.00001 },
-    { networkDailyBudgetUsd: 0.00001 },
+    { monthlyBudgetUsd: 0.00001 },
   ]) {
     const app = fixture(config(overrides as any));
     const response = (await app.route(
@@ -404,7 +409,7 @@ test("a result discarded after its read window returns a clear private HTTP 410"
   );
 });
 
-test("an active unknown-cost reservation has no retry promise and retains its full reservation", async (t) => {
+test("an unknown-cost answer holds the full reservation only until the request ends", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const gate = deferred();
   const secondTurn = deferred();
@@ -446,10 +451,12 @@ test("an active unknown-cost reservation has no retry promise and retains its fu
   await app.poll(first.id, first.headers);
   await new Promise((resolve) => setTimeout(resolve, 1));
   assert.equal(response.status, 429);
-  assert.equal(response.headers.get("retry-after"), null);
+  assert.equal(response.headers.get("retry-after"), "5");
   assert.equal(((await response.json()) as any).code, "billing_pending");
   assert.equal((saved as any).entries[0].costKnown, false);
-  assert.ok((saved as any).entries[0].reservedUsd > 0);
+  assert.equal((saved as any).entries[0].reservedUsd, 0);
+  assert.ok((saved as any).entries[0].settledUsd > 0);
+  await accepted(app, "second");
 });
 
 test("billing retries wait until every global and network window can fit", async (t) => {
@@ -461,7 +468,7 @@ test("billing retries wait until every global and network window can fit", async
     networkHourlyBudgetUsd: 0.5,
     networkDailyBudgetUsd: 0.5,
     fetch: (async () =>
-      Response.json(completion(++calls === 1 ? 0.2 : 0.7))) as typeof fetch,
+      Response.json(completion(++calls === 1 ? 0.5 : 0.7))) as typeof fetch,
   });
   const app = fixture(provider);
   await accepted(app, "192.0.2.1");
@@ -555,9 +562,14 @@ test("pending answers that raise charges or lose cost reporting receive no early
     await app.poll(first.id, first.headers);
     await new Promise((resolve) => setTimeout(resolve, 1));
     assert.equal(response.status, 429);
-    assert.equal(response.headers.get("retry-after"), null);
+    assert.equal(response.headers.get("retry-after"), "5");
     assert.equal(((await response.json()) as any).code, "billing_pending");
     const terminal = (await app.route("/assist", headers, draft(), "second"))!;
+    if (laterCost === null) {
+      // The worst case of one answer is far below the reservation, so there is room.
+      assert.equal(terminal.status, 202);
+      continue;
+    }
     assert.equal(terminal.status, 429);
     assert.equal(terminal.headers.get("retry-after"), "3600");
     assert.equal(((await terminal.json()) as any).code, "billing_limit");
@@ -589,7 +601,7 @@ test("restart keeps an interrupted reservation until the stored deadline plus it
   );
   const first = await accepted(original, "192.0.2.1", false);
   const interrupted = structuredClone(saved);
-  const restarted = fixture(config(), {
+  const restarted = fixture(config({ hourlyBudgetUsd: 0.7 }), {
     budgetStore: {
       load: async () => interrupted,
       save: async (value) => {

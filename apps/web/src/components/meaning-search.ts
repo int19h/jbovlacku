@@ -6,6 +6,7 @@ import {
   type RenderContext,
 } from "../app/router.ts";
 import {
+  RequestError,
   getCapabilities,
   getManifest,
   getPreferredView,
@@ -20,6 +21,7 @@ import {
   type SemanticResult,
 } from "../data/semantic-search.ts";
 import { button, describe, el, icon, link, p } from "../lib/dom.ts";
+import { retryTime } from "../lib/format.ts";
 import { richTextToText } from "../model/richtext.ts";
 import {
   eventId,
@@ -93,6 +95,11 @@ function savedMeaning(query: string, language: string): SavedMeaning | null {
   return saved;
 }
 
+const busyCodes = new Set([
+  "embedding_busy",
+  "billing_network_busy",
+  "billing_pending",
+]);
 /** Meaning search has its own inline consent and never blocks lexical results. */
 export async function meaningSearchGroup(
   host: HTMLElement,
@@ -414,8 +421,20 @@ export async function meaningSearchGroup(
       } catch (error) {
         if (!live()) return;
         saved = null;
-        setStatus(`Meaning search failed. ${describe(error)}`);
-        const recovery = el("div");
+        const recovery = el("div", { class: "stack-s" });
+        if (
+          error instanceof RequestError &&
+          error.status === 429 &&
+          error.retryAt !== null
+        ) {
+          const time = retryTime(error.retryAt);
+          // A place is often free much earlier than the time of these codes.
+          const line = busyCodes.has(error.code ?? "")
+            ? `Meaning search is busy. Try again by ${time} or sooner.`
+            : `Meaning search is not available until ${time}.`;
+          setStatus("", line);
+          recovery.append(p(line, "notice"));
+        } else setStatus(`Meaning search failed. ${describe(error)}`);
         appendReadRetry(recovery, error, context, app.announce);
         recovery.append(
           button("Try meaning search again", () => void run(true)),

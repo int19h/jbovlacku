@@ -30,6 +30,7 @@ import {
   compactRecord,
   type StoredVerifiedRecord,
 } from "./verified-records.ts";
+import { eventLoopTurn } from "./event-loop.ts";
 import type { EvaluationRuntime, EvaluationSession } from "./evaluation.ts";
 import {
   AssistanceService,
@@ -65,6 +66,7 @@ import {
   type PackageSplitLimits,
 } from "./packages.ts";
 import { collectWord, lojbanWordId, virtualTarget } from "./conversions.ts";
+import { publicationsByWord } from "./word-publications.ts";
 import {
   canonicalize,
   contentHash,
@@ -324,7 +326,7 @@ export class DictionaryService {
         : {}),
     };
     this.assistance = new AssistanceService(
-      options.assistance ?? {},
+      { now: this.now, ...options.assistance },
       options.serverId,
       async (events) => {
         const state = await coordinator.load();
@@ -379,6 +381,7 @@ export class DictionaryService {
         Boolean(options.assistance?.provider?.embedding) &&
           options.assistance?.provider?.baseUrl ===
             "https://openrouter.ai/api/v1",
+        this.now,
       );
   }
   /** Replace lexical retrieval here when an available semantic route is disclosed. */
@@ -674,12 +677,14 @@ export class DictionaryService {
         this.partReferences.delete(hash);
     }
   }
+  /** The turns between the long steps let a stop signal end the start. */
   private async initializeCheckpoint() {
     const startupAt = this.now();
     for (const hash of await this.parts.list()) this.touchPart(hash, startupAt);
     const metadata = await this.metadata();
     const id = metadata.materialized_snapshot ?? metadata.snapshot;
     if (id && this.options.checkpoints && this.options.coreVersion) {
+      await eventLoopTurn();
       const currentBase = await this.coordinator.getSnapshot(id);
       let candidate = currentBase
         ? {
@@ -707,6 +712,7 @@ export class DictionaryService {
               limits: this.options.stateLimits ?? null,
             })
         ) {
+          await eventLoopTurn();
           const publicSnapshot = await this.coordinator.getSnapshot(
             pinned.snapshot,
           );
@@ -718,6 +724,7 @@ export class DictionaryService {
             base.snapshot === pinned.snapshot &&
             base.logical_inventory === pinned.logical_inventory
           ) {
+            await eventLoopTurn();
             const current = (await this.current()).snapshot;
             const bodies = new Set(current.bodies);
             const selections = new Set(current.import_selections);
@@ -750,6 +757,7 @@ export class DictionaryService {
             }
           | undefined;
         try {
+          await eventLoopTurn();
           const payload = await this.options.checkpoints.load(binding);
           if (payload) {
             if (
@@ -891,8 +899,12 @@ export class DictionaryService {
       this.options.asyncMaterialization &&
       metadata.snapshot &&
       this.completed?.snapshot.snapshot !== metadata.snapshot
-    )
-      this.queueMaterialization((await this.current()).snapshot);
+    ) {
+      await eventLoopTurn();
+      const { snapshot } = await this.current();
+      await eventLoopTurn();
+      this.queueMaterialization(snapshot);
+    }
   }
   private queueMaterialization(snapshot: Snapshot) {
     if (this.evaluationStopping) return;
@@ -1316,12 +1328,15 @@ export class DictionaryService {
   private searchDefinitionStatuses(
     evaluation: Evaluation,
   ): Record<string, "active" | "retired"> {
+    const publications = Object.values(evaluation.publications);
+    // This walk also prepares the word reads.
+    publicationsByWord(evaluation.publications, publications);
     return Object.fromEntries(
-      Object.entries(evaluation.publications).flatMap(([id, publication]) =>
-        publication.kind === "definition.publish" &&
-        publication.eligible === "eligible" &&
+      publications.flatMap(({ id, kind, eligible, status }) =>
+        kind === "definition.publish" &&
+        eligible === "eligible" &&
         evaluation.receipts[id]?.interpretation === "effective"
-          ? [[id, publication.status === "active" ? "active" : "retired"]]
+          ? [[id, status === "active" ? "active" : "retired"]]
           : [],
       ),
     );
@@ -2253,7 +2268,17 @@ export class DictionaryService {
           error.status,
           error instanceof PatternError && error.code === "search_busy"
             ? { "Retry-After": "1" }
-            : {},
+            : (error instanceof AssistanceError ||
+                  error instanceof SemanticError) &&
+                typeof error.retryAfterMs === "number" &&
+                Number.isFinite(error.retryAfterMs) &&
+                error.retryAfterMs > 0
+              ? {
+                  "Retry-After": String(
+                    Math.max(1, Math.ceil(error.retryAfterMs / 1000)),
+                  ),
+                }
+              : {},
         );
       else if (isAbortError(request.signal, error))
         response = json(
@@ -3118,6 +3143,7 @@ export class DictionaryService {
         descriptor,
         base_body: reference.base_body,
         word: reference.word,
+        status_version: STATE_EXPORT_VERSION,
         status,
         score:
           ranking?.scores.find(
