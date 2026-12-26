@@ -1,3 +1,4 @@
+import { PART_SIZE, type Parts } from "./event-loop.ts";
 import type {
   StoredVerifiedRecord,
   VerifiedRecordBinding,
@@ -233,15 +234,16 @@ export class SnapshotEvents {
     );
   }
 
-  static fromStateEvents(
+  static *fromStateEvents(
     events: Record<string, StoredEvent>,
     preSortedIds?: readonly string[],
-  ): SnapshotEvents {
+  ): Parts<SnapshotEvents> {
     const ids = preSortedIds ?? Object.keys(events).sort();
     const mutable: (Record<string, SnapshotEvent> | undefined)[] = new Array(
       SNAPSHOT_EVENT_BUCKETS,
     );
     for (let i = 0; i < ids.length; i++) {
+      if (i % PART_SIZE === 0) yield;
       const id = ids[i];
       const { position: _p, ...rep } = events[id];
       const idx = eventBucket(id);

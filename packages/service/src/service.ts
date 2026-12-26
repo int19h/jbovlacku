@@ -30,7 +30,13 @@ import {
   compactRecord,
   type StoredVerifiedRecord,
 } from "./verified-records.ts";
-import { eventLoopTurn } from "./event-loop.ts";
+import {
+  eventLoopTurn,
+  PART_SIZE,
+  runThrough,
+  runWithTurns,
+  type Parts,
+} from "./event-loop.ts";
 import type { EvaluationRuntime, EvaluationSession } from "./evaluation.ts";
 import {
   AssistanceService,
@@ -215,7 +221,7 @@ class KeptByteList {
     private buf: Uint8Array,
     private len: number,
   ) {}
-  static create(isJson: boolean, sortedIds: readonly string[], encodeText: (id: string) => string): KeptByteList {
+  static *create(isJson: boolean, sortedIds: readonly string[], encodeText: (id: string) => string): Parts<KeptByteList> {
     const count = sortedIds.length;
     if (isJson && !count) {
       const buf = new Uint8Array(64);
@@ -230,6 +236,7 @@ class KeptByteList {
     let pos = isJson ? 1 : 0;
     if (isJson) buf[0] = 0x5b;
     for (let i = 0; i < count; i++) {
+      if (i % PART_SIZE === 0) yield;
       const str = encodeText(sortedIds[i]);
       const maxBytes = str.length * 3;
       if (pos + maxBytes > buf.byteLength) buf = growBuffer(buf, pos + maxBytes);
@@ -1303,19 +1310,43 @@ export class DictionaryService {
   private async prepareKeptState(): Promise<void> {
     if (this.keptAdmission) return;
     await this.withAdmissionLock(async () => {
-      if (this.keptAdmission) return;
+      if (!this.keptAdmission) await this.loadKeptState();
+    });
+  }
+  /** Loads the state and its kept state, with turns between the parts. */
+  private async loadKeptState(): Promise<{
+    state: State;
+    kept: KeptAdmissionState;
+  }> {
+    for (;;) {
       await eventLoopTurn();
       const state = await this.coordinator.load();
+      const { contentKey } = this.coordinator;
       await eventLoopTurn();
-      this.ensureKeptState(state);
-      await eventLoopTurn();
-    });
+      const kept =
+        this.keptAdmission?.contentKey === contentKey
+          ? this.keptAdmission
+          : await runWithTurns(this.buildKeptState(state, contentKey));
+      // The stored state can change during the turns.
+      if (this.coordinator.contentKey !== contentKey) continue;
+      this.keptAdmission = kept;
+      return { state, kept };
+    }
   }
   private ensureKeptState(state: State): KeptAdmissionState {
     if (this.keptAdmission?.contentKey === this.coordinator.contentKey)
       return this.keptAdmission;
+    this.keptAdmission = runThrough(
+      this.buildKeptState(state, this.coordinator.contentKey),
+    );
+    return this.keptAdmission;
+  }
+  private *buildKeptState(
+    state: State,
+    contentKey: symbol,
+  ): Parts<KeptAdmissionState> {
     const ids = sorted(Object.keys(state.events));
-    const envelopes = KeptByteList.create(
+    const envelopes = yield* KeptByteList.create(
       false,
       ids,
       (id) => canonicalStoredEnvelope(id, state.events[id]) + "\n",
@@ -1323,8 +1354,9 @@ export class DictionaryService {
     const bodyCounts = new Map<string, number>();
     const retainedBodySizes = new Map<string, number>();
     const missingBodyEvents = new Map<string, Set<string>>();
-    const snapshotEvents = SnapshotEvents.fromStateEvents(state.events, ids);
+    const snapshotEvents = yield* SnapshotEvents.fromStateEvents(state.events, ids);
     for (let i = 0; i < ids.length; i++) {
+      if (i % PART_SIZE === 0) yield;
       const id = ids[i];
       const ev = state.events[id];
       if (ev.body_hash !== null) {
@@ -1341,11 +1373,12 @@ export class DictionaryService {
         set.add(id);
       }
     }
+    yield;
     const sortedBodies = Object.freeze(sorted([...bodyCounts.keys()]));
-    const eventIdsJson = KeptByteList.create(true, ids, jsonEntryString);
-    const bodiesJson = KeptByteList.create(true, sortedBodies, jsonEntryString);
-    const kept: KeptAdmissionState = {
-      contentKey: this.coordinator.contentKey,
+    const eventIdsJson = yield* KeptByteList.create(true, ids, jsonEntryString);
+    const bodiesJson = yield* KeptByteList.create(true, sortedBodies, jsonEntryString);
+    return {
+      contentKey,
       envelopes,
       eventIdsJson,
       bodiesJson,
@@ -1356,8 +1389,6 @@ export class DictionaryService {
       snapshotEvents,
       inventoryScratch: new Uint8Array(0),
     };
-    this.keptAdmission = kept;
-    return kept;
   }
   private async stageSnapshot(
     kept: KeptAdmissionState,
@@ -1736,11 +1767,7 @@ export class DictionaryService {
         if ((await this.metadata()).revision !== metadata.revision) continue;
       }
       const publishInitial = async () => {
-        await eventLoopTurn();
-        const state = await this.coordinator.load();
-        await eventLoopTurn();
-        const kept = this.ensureKeptState(state);
-        await eventLoopTurn();
+        const { state, kept } = await this.loadKeptState();
         const next = { ...state, revision: state.revision + 1 };
         const staged = await this.stageSnapshot(kept, state, state.events, state.selections, []);
         let committed = false;

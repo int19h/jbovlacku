@@ -1,3 +1,4 @@
+import { runThrough } from "../src/event-loop.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -39,7 +40,7 @@ function snapshot(state: State, n: number): Snapshot {
       bodies: { count: 0, hash: hash(2) },
       import_selections: { count: 0, hash: hash(3) },
     },
-    events: SnapshotEvents.fromStateEvents(state.events),
+    events: runThrough(SnapshotEvents.fromStateEvents(state.events)),
     bodies: Object.values(state.events).flatMap((value) =>
       value.body_hash ? [value.body_hash] : [],
     ),
