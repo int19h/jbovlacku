@@ -171,6 +171,7 @@ export async function definitionPage(
         calculation: word?.calculation,
         revisions: siblings,
         word,
+        context,
       }),
     );
   } else if (!word) {
@@ -182,6 +183,7 @@ export async function definitionPage(
       reason,
       revisions: siblings,
       word: null,
+      context,
     });
     main.append(block);
     const scoresNote = personalScoresNote(app, context, {
@@ -205,6 +207,7 @@ export async function definitionPage(
       calculation: null,
       revisions: siblings,
       word,
+      context,
       deferScoreDetails: true,
     });
     main.append(block);

@@ -24,8 +24,9 @@ import type {
 } from "../model/types.ts";
 import { attribution, identityLink } from "./attribution.ts";
 import { scoreSlot, type ScoreSlot } from "./judgment.ts";
+import { definitionStatus } from "./status.ts";
 import type { App } from "../app/context.ts";
-import { routes } from "../app/router.ts";
+import { routes, type RenderContext } from "../app/router.ts";
 import { getIdentity } from "../data/api.ts";
 import { isZeiCompound } from "../model/builders.ts";
 import type { LoadedRecord } from "../data/api.ts";
@@ -42,6 +43,8 @@ export interface DefinitionBlockOptions {
   /** Known revisions of this definition, as loaded records. */
   revisions?: LoadedRecord<DefinitionBody>[];
   word?: WordResponse | null;
+  /** The page of a full card. The card then shows its status and actions. */
+  context?: RenderContext;
   onChange?: () => void;
   /** Preview mode hides judgment and tools. */
   preview?: boolean;
@@ -347,7 +350,7 @@ export function definitionBlock(
   );
   byline.append(metaLine, el("span", { class: "spacer" }));
   if (options.status === "deprecated")
-    byline.append(text("Deprecated in this snapshot", "meta"));
+    byline.append(text("Retired", "meta"));
   if (!options.preview) {
     const target = {
       id,
@@ -382,6 +385,17 @@ export function definitionBlock(
     );
   }
   article.append(byline);
+  const status =
+    options.context && envelope.header.action.origin === "native"
+      ? definitionStatus(
+          app,
+          article,
+          record,
+          options.word ?? null,
+          options.context,
+        )
+      : null;
+  if (status) article.append(status.notes);
   if (body) {
     const reviseHref = routes.revise(id);
     const strip = placeStrip(body, id, {
@@ -541,6 +555,10 @@ export function definitionBlock(
           style: "font-size:14px",
         }),
       );
+    if (status) {
+      tools.append(status.actions);
+      article.append(status.own);
+    }
     article.append(tools);
   }
   void button;

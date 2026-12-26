@@ -1003,9 +1003,8 @@ function hitRow(
     line1.append(
       el("span", {
         class: "meta",
-        text: `status: ${hit.preview.status}`,
-        title:
-          "The status of this publication in the selected snapshot and view.",
+        text: `status: ${hit.preview.status === "deprecated" ? "retired" : hit.preview.status}`,
+        title: "The status of this publication in this view.",
       }),
     );
   const selmaho = el("span", { class: "meta", lang: "jbo" });
