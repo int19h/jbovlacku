@@ -371,13 +371,13 @@ test("9.6.3: after the clock passes Retry-After, the 30-day-limited request runs
   );
 });
 
-test("9.6.4: providerConfig defaults with no budget settings are 5, 10, 1, 2, and 100 USD", () => {
+test("9.6.4: providerConfig defaults with no budget settings are 7, 10, 1, 2, and 100 USD", () => {
   const defaults = providerConfig(
     { JVC_AI_ENABLED: "enabled" },
     async () => "disposable-d2-key",
   )!;
   assert.ok(defaults);
-  assert.equal(defaults.hourlyBudgetUsd, 5);
+  assert.equal(defaults.hourlyBudgetUsd, 7);
   assert.equal(defaults.dailyBudgetUsd, 10);
   assert.equal(defaults.networkHourlyBudgetUsd, 1);
   assert.equal(defaults.networkDailyBudgetUsd, 2);
@@ -742,7 +742,7 @@ function placesRequestWithReservation(
   return { request, context };
 }
 
-test("9.6.6 and 9.6.6c: byte-limit 4.31 USD request starts, concurrent 2.52 USD request gets Retry-After then runs, and 2 per-network requests run while a 3rd gets billing_network_busy", async (t) => {
+test("9.6.6 and 9.6.6c: byte-limit 4.31 USD request starts, concurrent 2.80 USD request gets Retry-After then runs, and 2 per-network requests run while a 3rd gets billing_network_busy", async (t) => {
   let clock = Date.UTC(2026, 11, 15, 12, 0, 0);
   t.mock.method(Date, "now", () => clock);
   const firstGate = deferred();
@@ -767,7 +767,7 @@ test("9.6.6 and 9.6.6c: byte-limit 4.31 USD request starts, concurrent 2.52 USD 
       );
     }) as typeof fetch,
   };
-  assert.equal(provider.hourlyBudgetUsd, 5);
+  assert.equal(provider.hourlyBudgetUsd, 7);
   assert.equal(provider.dailyBudgetUsd, 10);
   assert.equal(provider.networkHourlyBudgetUsd, 1);
   assert.equal(provider.networkDailyBudgetUsd, 2);
@@ -785,7 +785,7 @@ test("9.6.6 and 9.6.6c: byte-limit 4.31 USD request starts, concurrent 2.52 USD 
   );
   assert.ok(maximumAssistanceCost(provider) <= provider.hourlyBudgetUsd);
 
-  const second = gismuPlacesRequestWithReservation(2.52, provider);
+  const second = gismuPlacesRequestWithReservation(2.8, provider);
   const app = buildApp(provider, () => clock, {}, [
     ...largest.context,
     ...second.context,
@@ -801,7 +801,7 @@ test("9.6.6 and 9.6.6c: byte-limit 4.31 USD request starts, concurrent 2.52 USD 
   assert.equal(firstRes.status, 202);
   const firstJob = ((await firstRes.json()) as { job: string }).job;
 
-  // Second network's 2.52 USD request is refused for the server's 5 USD hour limit with Retry-After.
+  // Second network's 2.80 USD request is refused for the server's 7 USD hour limit with Retry-After.
   const net2Headers = await app.session("198.51.100.2");
   const refusedSecond = (await app.route(
     "/assist",
@@ -815,7 +815,7 @@ test("9.6.6 and 9.6.6c: byte-limit 4.31 USD request starts, concurrent 2.52 USD 
   const retryHeader = Number(refusedSecond.headers.get("retry-after"));
   assert.ok(Number.isInteger(retryHeader) && retryHeader > 0);
 
-  // After the first request settles, the second network's 2.52 USD request starts and completes.
+  // After the first request settles, the second network's 2.80 USD request starts and completes.
   firstGate.resolve();
   assert.equal(
     (await app.poll(firstJob, net1Headers, "198.51.100.1")).state,
@@ -1007,7 +1007,7 @@ test("9.6.6a: 50 sequential 0.01 USD requests in an hour succeed for one network
   await app.runSettled(req, "198.51.100.22");
 });
 
-test("9.6.6b: 10 concurrent 1.80 USD requests from 10 networks never exceed 5 USD in the hour, including after reopen with open requests", async (t) => {
+test("9.6.6b: 10 concurrent 1.80 USD requests from 10 networks never exceed 7 USD in the hour, including after reopen with open requests", async (t) => {
   const base = process.env.JVC_TEST_ROOT ?? tmpdir();
   await mkdir(base, { recursive: true });
   const directory = await mkdtemp(join(base, "ai-budget-6b-"));
@@ -1059,8 +1059,8 @@ test("9.6.6b: 10 concurrent 1.80 USD requests from 10 networks never exceed 5 US
     );
     const admitted = responses.filter((res) => res!.status === 202);
     const refused = responses.filter((res) => res!.status === 429);
-    assert.equal(admitted.length, 2);
-    assert.equal(refused.length, 8);
+    assert.equal(admitted.length, 3);
+    assert.equal(refused.length, 7);
 
     const openSnapshot = (await store.load())!;
     assert.equal(openSnapshot.version, 3);
@@ -1069,11 +1069,11 @@ test("9.6.6b: 10 concurrent 1.80 USD requests from 10 networks never exceed 5 US
       0,
     );
     assert.ok(
-      heldDuringRun <= 5 && Math.abs(heldDuringRun - 3.6) < 0.01,
-      `Expected ~3.60 USD <= 5 USD held during concurrent run, got ${heldDuringRun}`,
+      heldDuringRun <= 7 && Math.abs(heldDuringRun - 5.4) < 0.01,
+      `Expected ~5.40 USD <= 7 USD held during concurrent run, got ${heldDuringRun}`,
     );
 
-    // Simulate closing the service with the 2 open requests unsettled and reopening on the same ledger.
+    // Simulate closing the service with the 3 open requests unsettled and reopening on the same ledger.
     store.close();
     store = new SqliteAssistanceBudgetStore(ledgerPath);
     const secondProvider = makeProvider();
@@ -1107,7 +1107,7 @@ test("9.6.6b: 10 concurrent 1.80 USD requests from 10 networks never exceed 5 US
       (sum, entry) => sum + Math.max(entry.reservedUsd, entry.settledUsd),
       0,
     );
-    assert.ok(heldAfterRestart <= 5 && Math.abs(heldAfterRestart - 3.6) < 0.01);
+    assert.ok(heldAfterRestart <= 7 && Math.abs(heldAfterRestart - 5.4) < 0.01);
   } finally {
     for (const gate of gates) gate.resolve();
     store?.close();
@@ -2425,6 +2425,47 @@ test("9.2: a running request counts its settled answers against its network and 
       ((await blocked.json()) as { code: string }).code,
       "billing_pending",
     );
+  } finally {
+    gate.resolve();
+  }
+});
+
+test("9.2: with the default values two large tasks of one author and help with places for another author run at once", async (t) => {
+  const clock = Date.UTC(2026, 11, 22, 9, 0, 0);
+  t.mock.method(Date, "now", () => clock);
+  const gate = deferred();
+  const provider: ProviderConfig = {
+    ...providerConfig(
+      { JVC_AI_ENABLED: "enabled" },
+      async () => "disposable-d2-key",
+    )!,
+    fetch: (async () => {
+      await gate.promise;
+      return Response.json(definitionCompletion(0.01));
+    }) as typeof fetch,
+  };
+  const app = buildApp(provider, () => clock);
+  // The reservations of help with places for a lujvo of two words and for a gismu.
+  const large = gismuPlacesRequestWithReservation(2.52, provider).request;
+  const places = gismuPlacesRequestWithReservation(1.8, provider).request;
+  try {
+    for (const [network, request] of [
+      ["198.51.100.1", large],
+      ["198.51.100.1", large],
+      ["203.0.113.2", places],
+    ] as const) {
+      const started = (await app.route(
+        "/assist",
+        await app.session(network),
+        request,
+        network,
+      ))!;
+      assert.equal(
+        started.status,
+        202,
+        `${network}: ${await started.clone().text()}`,
+      );
+    }
   } finally {
     gate.resolve();
   }

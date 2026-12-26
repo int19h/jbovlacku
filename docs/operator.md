@@ -30,14 +30,14 @@ Paid calls include editor AI assistance, query embeddings for meaning search, ba
 | --- | --- | --- | --- |
 | Whole server | Any 30 days | 100 USD | `JVC_AI_MONTHLY_BUDGET_USD` |
 | Whole server | Any 24 hours | 10 USD | `JVC_AI_DAILY_BUDGET_USD` |
-| Whole server | Any hour | 5 USD | `JVC_AI_HOURLY_BUDGET_USD` |
+| Whole server | Any hour | 7 USD | `JVC_AI_HOURLY_BUDGET_USD` |
 | One client network | Any 24 hours | 2 USD | `JVC_AI_NETWORK_DAILY_BUDGET_USD` |
 | One client network | Any hour | 1 USD | `JVC_AI_NETWORK_HOURLY_BUDGET_USD` |
 | One client network | Running at the same time | 2 requests | Constant in the service |
 
 Network limits count what a network already spent, including the settled answers of its running requests, while the server limits also count the full reservation of each running request.
-So one author on an unused network can run help with places twice at the same time.
-Two of the largest requests together do not fit into the 5 USD hourly server limit, so the second one waits until the first ends, for at most two minutes.
+The hourly server limit is 7 USD so that two large tasks of one author (2.52 USD each) and help with places for another author (1.80 USD) can run at the same time.
+Two requests at the byte limits do not fit together, so the second one waits until the first ends, for at most two minutes.
 When a limit is reached, only AI assistance and meaning search stop.
 The page tells the reader or author when AI features will return.
 Word search, dictionary reading, and record writes continue without change, and the editor works by hand.
@@ -50,7 +50,7 @@ The server calculates costs from its configured prices, and the provider limit s
 
 Model and embedding prices are configuration variables (`JVC_AI_INPUT_PRICE`, `JVC_AI_OUTPUT_PRICE`, and `JVC_AI_EMBEDDING_INPUT_PRICE`).
 If you change the model or route, update its prices before you enable AI assistance.
-At the default prices, the largest request at the byte limits reserves 4.31 USD, below the 5 USD hourly server limit.
+At the default prices, the largest request at the byte limits reserves 4.31 USD, below the 7 USD hourly server limit.
 If you raise the prices, raise `JVC_AI_HOURLY_BUDGET_USD` in proportion, or large requests fail as too large.
 From about 2.3 times the default prices, the largest request also passes the 10 USD limit for 24 hours, so raise `JVC_AI_DAILY_BUDGET_USD` too.
 When the largest byte-limit reservation exceeds the smallest server limit, startup logs `ai_limit_small`.

@@ -363,7 +363,7 @@ export function providerConfig(
     };
   const hourlyBudgetUsd = number(
     "JVC_AI_HOURLY_BUDGET_USD",
-    5,
+    7,
     0.000001,
     10000,
   );

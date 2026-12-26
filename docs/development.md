@@ -736,7 +736,7 @@ The Node server accepts these variables:
 | `JVC_AI_EMBEDDING_MODEL`           | Embedding model. The adapter permits only `qwen/qwen3-embedding-8b`, which is the default.                                                                           |
 | `JVC_AI_EMBEDDING_PROVIDER_ROUTE`  | Validity check only. If set, accepts `nebius`, `siliconflow/fp8`, or `deepinfra/us`. An invalid value disables embedding. It does not select a request route.        |
 | `JVC_AI_EMBEDDING_INPUT_PRICE`     | Embedding input price in USD per million tokens. Defaults are 0.01 for Nebius/DeepInfra and 0.04 for SiliconFlow. An explicit value overrides those defaults.        |
-| `JVC_AI_HOURLY_BUDGET_USD`         | Server spending limit for the past hour. The default is 5 USD.                                                                                                       |
+| `JVC_AI_HOURLY_BUDGET_USD`         | Server spending limit for the past hour. The default is 7 USD.                                                                                                       |
 | `JVC_AI_DAILY_BUDGET_USD`          | Server spending limit for the past 24 hours. The default is 10 USD.                                                                                                  |
 | `JVC_AI_MONTHLY_BUDGET_USD`        | Server spending limit for the past 30 days. The default is 100 USD.                                                                                                  |
 | `JVC_AI_NETWORK_HOURLY_BUDGET_USD` | Hourly allowance for each network. The default is 1 USD.                                                                                                             |
@@ -872,7 +872,7 @@ The independent raw response limit still stops unexpected larger responses. A di
 The operation determines which tasks remain. An absent initial frame includes the places task and up to sixteen generated places.
 An existing frame uses its actual place keys. The reservation includes mappings only when selected definitions supply component places.
 Before admission, every server allowance must cover existing charges and active reservations plus the new reservation.
-The server defaults are 5 USD over the past hour, 10 USD over the past 24 hours, and 100 USD over the past 30 days.
+The server defaults are 7 USD over the past hour, 10 USD over the past 24 hours, and 100 USD over the past 30 days.
 Network allowances use fixed defaults of 1 USD per hour and 2 USD per 24 hours.
 Network limits count what a network already spent, including the settled answers of its running requests, while the server limits also count the full reservation of each running request.
 At most two requests from one network can run at the same time. A third concurrent request returns HTTP 429 with `billing_network_busy`.
@@ -891,7 +891,7 @@ ceiling = 4 × 6 × ((2,097,152 + 626,688) × 0.10 + 20,480 × 0.20) / 1,000,000
 ```
 
 Actual requests at the 262,144-byte body limit and 131,072-byte context limit reserve at most 4.31 USD at the default prices.
-Every enabled operation fits within the 5 USD server hourly default at each effort, with reports enabled or disabled.
+Every enabled operation fits within the 7 USD server hourly default at each effort, with reports enabled or disabled.
 This includes a generated frame with glosses, hints, and mappings, and an explicit maximum override of 20,480.
 The exact reservation depends on the actual prompts, input, and tool schemas. Model prices remain separate from spending allowances.
 Capability filtering uses the server allowances and `JVC_AI_MAX_COST_USD` only. Smaller server allowances can omit operations and log `ai_operations_omitted` at startup.
