@@ -61,7 +61,7 @@ Set `/api/health/live` as the health check path of the host. It answers HTTP 200
 Do not use `/api/health/ready` for that check. It answers HTTP 503 until the dictionary is loaded, which can take minutes on a large dictionary. A host that restarts an instance after a minute of failed checks then restarts a loading server forever.
 On a large dictionary, one step of the start can hold the server for 20 to 30 seconds. Single health checks can time out while such a step runs.
 
-A ready server stops within 10 seconds after `SIGTERM`.
+A ready server stops in about 10 seconds or less after `SIGTERM`.
 A server that is still starting stops when the running step ends, and it begins no other step.
 If the host kills the process earlier, no accepted record is lost, and the next start needs no manual step.
 
@@ -75,18 +75,18 @@ Do not use a network share.
 One process at a time uses the directory. The operating system releases the lock when that process ends for any reason, so a stopped or crashed server never blocks the next start. A copy of the directory is not locked.
 The table below lists every file and subdirectory in `JVC_DATA_DIR` and what losing it causes.
 
-| Path                         | Content                                                                                 | Result of loss                       |
-| ---------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------ |
-| `coordinator.sqlite`         | Accepted records, their order, receipts, and snapshots                                  | Loss of the dictionary               |
-| `objects/`                   | Signed envelopes, bodies, and import selections                                         | Loss of the dictionary               |
-| `loaded-view.json`           | The selected view and the work budget that the loader recorded                          | Must be configured again by hand     |
-| `assistance-spending.sqlite` | Spending records for AI assistance and embeddings                                       | The spending windows start again     |
-| `semantic-vectors.sqlite`    | The meaning-search vector index                                                         | Paid provider work to build it again |
-| `package-parts/`             | Derived search package parts. The server deletes unreferenced old parts                 | Built again at the next start        |
-| `evaluation-cache/`          | Derived evaluated checkpoint state                                                      | A longer next start                  |
-| `.node-data-lock.sqlite`     | The lock on this directory. Never delete, copy over, or replace it while a process runs | Nothing                              |
-| `.node-data-lock.owner`      | The role and process ID of the last process that took the lock, for the error message   | Nothing                              |
-| `indexes.sqlite`             | Unused legacy search database. Delete it when the server is stopped                     | Nothing                              |
+| Path                         | Content                                                                                 | Result of loss                        |
+| ---------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------- |
+| `coordinator.sqlite`         | Accepted records, their order, receipts, and snapshots                                  | Loss of the dictionary                |
+| `objects/`                   | Signed envelopes, bodies, and import selections                                         | Loss of the dictionary                |
+| `loaded-view.json`           | The selected view and the work budget that the loader recorded                          | Must be configured again by hand      |
+| `assistance-spending.sqlite` | Spending records for AI assistance and embeddings                                       | The spending windows start again      |
+| `semantic-vectors.sqlite`    | The meaning-search vector index                                                         | Paid provider work to build it again  |
+| `package-parts/`             | Derived search package parts. The server deletes unreferenced old parts                 | Built again at the next start         |
+| `evaluation-cache/`          | Derived evaluated checkpoint state                                                      | Calculated again after the next start |
+| `.node-data-lock.sqlite`     | The lock on this directory. Never delete, copy over, or replace it while a process runs | Nothing                               |
+| `.node-data-lock.owner`      | The role and process ID of the last process that took the lock, for the error message   | Nothing                               |
+| `indexes.sqlite`             | Unused legacy search database. Delete it when the server is stopped                     | Nothing                               |
 
 ## Source code and policy links
 
