@@ -356,8 +356,7 @@ class KeptByteList {
   }
 }
 interface KeptAdmissionState {
-  revision: number;
-  contentKey?: symbol;
+  contentKey: symbol;
   envelopes: KeptByteList;
   eventIdsJson: KeptByteList;
   bodiesJson: KeptByteList;
@@ -1297,14 +1296,9 @@ export class DictionaryService {
     this.admissionQueue = next.then(() => {}, () => {});
     return next;
   }
-  private coordinatorContentKey(): symbol | undefined {
-    return (this.coordinator as { contentKey?: symbol }).contentKey;
-  }
   private ensureKeptState(state: State): KeptAdmissionState {
-    const cur = this.keptAdmission;
-    const cKey = this.coordinatorContentKey();
-    if (cur && (cKey ? cur.contentKey === cKey : cur.revision === state.revision))
-      return cur;
+    if (this.keptAdmission?.contentKey === this.coordinator.contentKey)
+      return this.keptAdmission;
     const ids = sorted(Object.keys(state.events));
     const envelopes = KeptByteList.create(
       false,
@@ -1336,8 +1330,7 @@ export class DictionaryService {
     const eventIdsJson = KeptByteList.createJsonIds(ids);
     const bodiesJson = KeptByteList.createJsonIds(sortedBodies);
     const kept: KeptAdmissionState = {
-      revision: state.revision,
-      contentKey: cKey,
+      contentKey: this.coordinator.contentKey,
       envelopes,
       eventIdsJson,
       bodiesJson,
@@ -1359,7 +1352,7 @@ export class DictionaryService {
     known?: Map<string, string>,
   ): Promise<{
     snapshot: Snapshot;
-    commit: (committedState: State) => void;
+    commit: () => void;
     rollback: () => void;
   }> {
     const kept = this.ensureKeptState(prevState);
@@ -1441,7 +1434,7 @@ export class DictionaryService {
           import_selections: selections,
         },
         rollback,
-        commit: (committedState: State) => {
+        commit: () => {
           for (const [bh, delta] of bodyDeltas) {
             const c = (kept.bodyCounts.get(bh) ?? 0) + delta;
             if (c > 0) kept.bodyCounts.set(bh, c);
@@ -1475,8 +1468,7 @@ export class DictionaryService {
           }
           kept.bodiesFrozen = bodies;
           kept.snapshotEvents = nextSnapshotEvents;
-          kept.revision = committedState.revision;
-          kept.contentKey = this.coordinatorContentKey();
+          kept.contentKey = this.coordinator.contentKey;
         },
       };
     } catch (error) {
@@ -1618,8 +1610,6 @@ export class DictionaryService {
                 undefined,
                 [],
               );
-              if (published && this.keptAdmission?.revision === state.revision)
-                this.keptAdmission.revision = next.revision;
             }
             if (published) {
               this.completed = { snapshot, position: metadata.position };
@@ -1753,7 +1743,7 @@ export class DictionaryService {
             state.snapshot === null ? undefined : [],
           );
           if (committed) {
-            staged.commit(next);
+            staged.commit();
             this.snapshotRevisions.set(staged.snapshot.snapshot, next.revision);
             return { state: next, snapshot: staged.snapshot };
           }
@@ -2500,7 +2490,7 @@ export class DictionaryService {
           );
           committed = committedState !== null;
           if (committed && committedState) {
-            staged.commit(committedState);
+            staged.commit();
             this.snapshotRevisions.set(snapshot.snapshot, nextRevision);
             if (!this.coordinator.saveVerifiedRecords)
               await retainVerifiedRecords(this.coordinator, verified);
@@ -2833,7 +2823,7 @@ export class DictionaryService {
             next.snapshot = staged.snapshot.snapshot;
             committed = await this.coordinator.compareAndSwap(state.revision, next, staged.snapshot, []);
             if (committed) {
-              staged.commit(next);
+              staged.commit();
               this.snapshotRevisions.set(staged.snapshot.snapshot, next.revision);
               this.rememberDelta(staged.snapshot.snapshot, state.snapshot, []);
               if (this.options.asyncMaterialization) this.queueMaterialization(staged.snapshot);

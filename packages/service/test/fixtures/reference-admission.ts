@@ -244,12 +244,8 @@ export async function checkServiceAdmissionInvariants(
   const kept = (service as any).keptAdmission;
   admissionInvariantCheckCount++;
 
-  const cKey = coordinator.contentKey;
   const keptIsCurrent =
-    kept !== undefined &&
-    (cKey !== undefined
-      ? kept.contentKey === cKey
-      : kept.revision === state.revision);
+    kept !== undefined && kept.contentKey === coordinator.contentKey;
 
   if (keptIsCurrent) {
     checkKeptAdmissionAgainstState(kept, state);

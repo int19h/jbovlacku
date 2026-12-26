@@ -744,6 +744,7 @@ test("private source paging uses evaluator eligibility and exact record bindings
   } as Snapshot;
   let retained = true;
   const coordinator: Coordinator = {
+    contentKey: Symbol(),
     async load() {
       throw new Error("This source fixture supports retained reads only.");
     },

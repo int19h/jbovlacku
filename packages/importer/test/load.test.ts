@@ -457,6 +457,9 @@ test("corrupt persisted selection bytes and unavailable selected bodies fail bef
         admitImportProposal(
           f.proposal,
           {
+            get contentKey() {
+              return retained.coordinator.contentKey;
+            },
             load: () => retained.coordinator.load(),
             getSnapshot: (id) => retained.coordinator.getSnapshot(id),
             getSnapshotRevision: (id) =>
@@ -891,6 +894,9 @@ test("a concurrent coordinator change refuses the load before pointer publicatio
       admitImportProposal(
         f.proposal,
         {
+          get contentKey() {
+            return state.coordinator.contentKey;
+          },
           load: () => state.coordinator.load(),
           getSnapshot: (id) => state.coordinator.getSnapshot(id),
           getSnapshotRevision: (id) =>

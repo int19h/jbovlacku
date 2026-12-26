@@ -631,6 +631,8 @@ export class SqlRowsCoordinator {
     semanticRecords: StoredSemanticRecord[] = [],
   ): Promise<boolean> {
     const expiredIds: string[] = [];
+    const prevSelectionsLen =
+      this.loaded?.revision === revision ? this.loaded.selections.length : -1;
     let committed = false;
     try {
       committed = this.sql.transaction(() => {
@@ -669,7 +671,13 @@ export class SqlRowsCoordinator {
       throw error;
     }
     if (committed) {
-      this.contentKey = Symbol();
+      if (
+        snapshot !== undefined ||
+        !changedIds ||
+        changedIds.length > 0 ||
+        state.selections.length !== prevSelectionsLen
+      )
+        this.contentKey = Symbol();
       this.loaded = undefined;
       const snapshots = this.sql
         .exec("SELECT hash FROM cached_snapshots ORDER BY revision,hash")
@@ -694,6 +702,8 @@ export class SqlRowsCoordinator {
   ): Promise<State | null> {
     const changedIds = Object.keys(changedEvents);
     const expiredIds: string[] = [];
+    const prevSelectionsLen =
+      this.loaded?.revision === revision ? this.loaded.selections.length : -1;
     let committed = false;
     try {
       committed = this.sql.transaction(() => {

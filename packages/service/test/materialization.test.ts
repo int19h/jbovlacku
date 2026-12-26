@@ -2238,6 +2238,9 @@ test("fallback publication rechecks the snapshot after loading full state", asyn
   await service.admitMany([utf8(JSON.stringify(second))]);
   let metadataReads = 0;
   const fallback = {
+    get contentKey() {
+      return coordinator.contentKey;
+    },
     load: coordinator.load.bind(coordinator),
     loadMetadata: async () =>
       ++metadataReads <= 2 ? captured : coordinator.loadMetadata(),

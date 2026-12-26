@@ -1317,6 +1317,9 @@ test("current snapshot reads retry if its wrapper expires after the pointer read
   await service.admit(utf8(JSON.stringify(event())));
   let changed = false;
   const racing = {
+    get contentKey() {
+      return coordinator.contentKey;
+    },
     load: coordinator.load.bind(coordinator),
     getSnapshotRevision: coordinator.getSnapshotRevision.bind(coordinator),
     compareAndSwap: coordinator.compareAndSwap.bind(coordinator),

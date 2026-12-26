@@ -75,6 +75,7 @@ export const emptyState = (): State => ({
   materialized_snapshot: null,
 });
 export interface Coordinator {
+  readonly contentKey: symbol;
   getSemanticRecord?(
     binding: SemanticRecordBinding,
   ): Promise<StoredSemanticRecord | null>;
