@@ -120,9 +120,13 @@ export interface AssistanceOptions {
   terminalReadMs?: number;
   requestBodyTimeoutMs?: number;
   budgetStore?: AssistanceBudgetStore;
+  now?: () => number;
+  reportLog?: (entry: Record<string, unknown>) => void;
   /** Host-only bulk indexing. HTTP callers cannot choose this policy. */
   operatorIndexing?: { concurrency: number; maxCostUsd?: number };
 }
+/** Two requests let an author overlap tasks without letting one network take every slot. */
+export const MAX_NETWORK_CONCURRENT_REQUESTS = 2;
 export interface LegacyAssistanceBudgetEntry {
   id: string;
   at: number;
@@ -135,12 +139,22 @@ export interface AssistanceBudgetEntry extends LegacyAssistanceBudgetEntry {
   deadline: number;
   costKnown: boolean;
 }
+export interface AssistanceBudgetDay {
+  day: number;
+  settledUsd: number;
+}
 export type AssistanceBudgetSnapshot =
   | { version: 1; entries: LegacyAssistanceBudgetEntry[] }
   | {
       version: 2;
       networkHashKey: string;
       entries: AssistanceBudgetEntry[];
+    }
+  | {
+      version: 3;
+      networkHashKey: string;
+      entries: AssistanceBudgetEntry[];
+      days: AssistanceBudgetDay[];
     };
 export interface AssistanceBudgetStore {
   load(): Promise<AssistanceBudgetSnapshot | null>;
@@ -839,17 +853,180 @@ export function minimumAssistanceCost(
   }
   return estimateAssistanceCost(request, [], config);
 }
-function fitsEmptyAllowance(config: ProviderConfig, estimate: number) {
-  return (
-    estimate <=
-    Math.min(
-      config.hourlyBudgetUsd,
-      config.dailyBudgetUsd,
-      config.networkHourlyBudgetUsd,
-      config.networkDailyBudgetUsd,
-      config.maxCostUsd ?? Infinity,
-    )
+function smallestServerLimitUsd(config: ProviderConfig): number {
+  return Math.min(
+    config.hourlyBudgetUsd,
+    config.dailyBudgetUsd,
+    config.monthlyBudgetUsd ?? 100,
+    config.maxCostUsd ?? Infinity,
   );
+}
+function fitsEmptyAllowance(config: ProviderConfig, estimate: number) {
+  return estimate <= smallestServerLimitUsd(config);
+}
+/** Compute the largest reservation at the request and context byte limits. */
+export function maximumAssistanceCost(config: ProviderConfig): number {
+  if (!config.operations.length) return 0;
+  const place = () => ({
+    index: 1,
+    description: [["A traveler."]],
+    glosses: [],
+    type_hints: [],
+    defaults: [],
+    constraints: [],
+    derivation: [],
+  });
+  const baseDraft = (operation: Operation): AssistRequest => ({
+    operation,
+    draft_revision: "r".repeat(128),
+    language: "en",
+    meaning: "M".repeat(16384),
+    current: {
+      word_type: null,
+      classification: null,
+      spelling: null,
+      text: [[""]],
+      frame: null,
+      glosses: [],
+      formation: null,
+      compound: null,
+    },
+    context: [],
+    profile: "default",
+  });
+  const candidates: { request: AssistRequest; context: ContextDefinition[] }[] =
+    [];
+  for (const name of config.operations) {
+    const operation = name as Operation;
+    if (operation === "gismu-sources") {
+      for (const language of Object.keys(sourceLanguages).filter(
+        (code) => code.length === 2,
+      )) {
+        const request = baseDraft(operation);
+        request.current.formation = {
+          method: "unknown",
+          sources: [
+            { language, word: "", input: null, weight: null, notes: [] },
+          ],
+        };
+        candidates.push({ request, context: [] });
+      }
+      continue;
+    }
+    const request = baseDraft(operation);
+    if (operation === "cmavo-class") {
+      request.current.word_type = "cmavo";
+      request.current.classification = { kind: "cmavo", selmaho: [] };
+    }
+    candidates.push({ request, context: [] });
+    if (operation === "places-glosses") {
+      const existing = baseDraft(operation);
+      existing.current.frame = {
+        role: "predicate",
+        arity: { mode: "fixed", count: 256 },
+        places: Array.from({ length: 256 }, (_, index) => ({
+          ...place(),
+          index: index + 1,
+        })),
+        tail: null,
+        constraints: [],
+      };
+      candidates.push({ request: existing, context: [] });
+      const compound = baseDraft(operation);
+      compound.current.word_type = "lujvo";
+      compound.current.spelling = "klamkarce";
+      const baseParts = ["klama", "karce"].map((spelling, index) => ({
+        word: { language: "jbo", spelling },
+        definition: `jve1:${String(index + 1).repeat(64)}`,
+        rafsi: spelling.slice(0, 4),
+      }));
+      compound.current.compound = {
+        components: Array.from(
+          { length: 64 },
+          (_, index) => baseParts[index % baseParts.length],
+        ),
+        morphology: { id: "https://example.test/morphology", version: "1" },
+        scoring: { id: "https://example.test/scoring", version: "1" },
+      };
+      const context: ContextDefinition[] = baseParts.map((part) => ({
+        event: part.definition,
+        body: {
+          word: part.word,
+          frame: {
+            role: "predicate",
+            arity: { mode: "fixed", count: 256 },
+            places: Array.from({ length: 256 }, (_, index) => ({
+              ...place(),
+              index: index + 1,
+            })),
+            tail: null,
+            constraints: [],
+          },
+        },
+      }));
+      candidates.push({ request: compound, context });
+    }
+  }
+  const encoder = new TextEncoder();
+  let largest = 0;
+  for (const { request, context } of candidates) {
+    while (context.length < 32) {
+      const event = `jve1:${context.length.toString(16).padStart(64, "0")}`;
+      if (context.some((entry) => entry.event === event)) continue;
+      context.push({
+        event,
+        body: { word: { language: "jbo", spelling: "broda" }, text: [] },
+      });
+    }
+    request.context = context.map((entry) => entry.event);
+    request.current.text = [[""]];
+    const bodyRoom =
+      262144 - encoder.encode(JSON.stringify(request)).byteLength;
+    if (bodyRoom > 1)
+      request.current.text = [['"'.repeat(Math.floor(bodyRoom / 2))]];
+    context[0].body.text = [[""]];
+    const contextRoom =
+      131072 - encoder.encode(JSON.stringify(context)).byteLength;
+    if (contextRoom > 1)
+      context[0].body.text = [['"'.repeat(Math.floor(contextRoom / 2))]];
+    largest = Math.max(
+      largest,
+      estimateAssistanceCost(request, context, config),
+    );
+  }
+  return largest;
+}
+const utcMonths = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+function utcDateText(atMs: number): string {
+  const date = new Date(atMs);
+  return `${utcMonths[date.getUTCMonth()]} ${date.getUTCDate()}, ${date.getUTCFullYear()} UTC`;
+}
+function utcTimeText(atMs: number, nowMs: number): string {
+  if (atMs - nowMs >= 2 * 86400000) return utcDateText(atMs);
+  const date = new Date(atMs);
+  const hh = String(date.getUTCHours()).padStart(2, "0");
+  const mm = String(date.getUTCMinutes()).padStart(2, "0");
+  const sameDay =
+    Math.floor(atMs / 86400000) === Math.floor(nowMs / 86400000);
+  return sameDay
+    ? `${hh}:${mm} UTC`
+    : `${utcMonths[date.getUTCMonth()]} ${date.getUTCDate()} at ${hh}:${mm} UTC`;
+}
+function isoSeconds(atMs: number): string {
+  return new Date(atMs).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 /** The caller owns the log. This function does not persist draft data. */
 export async function runAssistance(
@@ -1338,12 +1515,18 @@ export class AssistanceService {
     }
   >();
   private budgetEntries = new Map<string, AssistanceBudgetEntry>();
+  private budgetDays = new Map<number, number>();
+  private reachedServerLimits = new Map<
+    "hourly" | "daily" | "monthly",
+    { until: number; blockedEstimate: number }
+  >();
   private operatorCharges = new Map<string, number>();
   private networkHashKey = "";
   private budgetLoaded = false;
   private budgetUnavailable = false;
   private budgetTail: Promise<void> = Promise.resolve();
   private version = promptVersion();
+  private now: () => number;
   constructor(
     private options: AssistanceOptions,
     private server: string,
@@ -1353,7 +1536,35 @@ export class AssistanceService {
       context: ContextDefinition[],
       signal: AbortSignal,
     ) => Promise<TypeDictionary>,
-  ) {}
+  ) {
+    this.now = options.now ?? (() => Date.now());
+    if (options.reportLog && options.provider && !options.operatorIndexing) {
+      const provider = options.provider;
+      const smallestLimit = smallestServerLimitUsd(provider);
+      const omitted = provider.operations.filter(
+        (operation) =>
+          !fitsEmptyAllowance(
+            provider,
+            minimumAssistanceCost(provider, operation as Operation),
+          ),
+      );
+      if (omitted.length)
+        options.reportLog({
+          event: "ai_operations_omitted",
+          operations: omitted,
+          smallest_limit_usd: smallestLimit,
+        });
+      if (provider.operations.length) {
+        const largest = maximumAssistanceCost(provider);
+        if (largest > smallestLimit)
+          options.reportLog({
+            event: "ai_limit_small",
+            largest_reservation_usd: Number(largest.toFixed(6)),
+            smallest_limit_usd: smallestLimit,
+          });
+      }
+    }
+  }
   /** Detaching a caller never cancels or repeats an admitted provider request. */
   async embed(
     inputs: readonly Uint8Array[],
@@ -1417,7 +1628,7 @@ export class AssistanceService {
     const timeoutMs = operator
       ? Math.min(540000, config.timeoutMs * Math.ceil(prepared.count / 8))
       : config.timeoutMs;
-    const deadline = Date.now() + timeoutMs;
+    const deadline = this.now() + timeoutMs;
     let resolveLifetime!: () => void;
     const lifetime = new Promise<void>((resolve) => {
       resolveLifetime = resolve;
@@ -1440,28 +1651,57 @@ export class AssistanceService {
             "The embedding request reached its time limit. Read its operation status before another attempt.",
           ),
         ),
-      Math.max(1, deadline - Date.now()),
+      Math.max(1, deadline - this.now()),
     );
     const signal = controller.signal;
     const admission = this.budgetLock(async () => {
       callerSignal?.throwIfAborted();
       signal.throwIfAborted();
       if (this.budgetUnavailable) await this.saveBudget();
-      if (this.running >= (operator?.concurrency ?? config.concurrency))
-        throw new AssistanceError(
-          429,
-          "embedding_busy",
-          "The shared inference execution slots are full. Wait for active work to finish.",
-        );
+      const now = this.now();
       const hashes = await this.networkHashes(
         caller.kind === "query"
           ? this.networkUnits(caller.network)
           : ["operator"],
       );
+      if (caller.kind === "query") {
+        const busyUntil = this.networkBusyDeadline(hashes);
+        if (busyUntil !== null) {
+          const seconds = Math.max(1, Math.ceil((busyUntil - now) / 1000));
+          const busy = new AssistanceError(
+            429,
+            "billing_network_busy",
+            `Another AI task from your network still runs. Try again after ${utcTimeText(busyUntil, now)}.`,
+          );
+          busy.retryAfterMs = seconds * 1000;
+          throw busy;
+        }
+      }
+      if (this.running >= (operator?.concurrency ?? config.concurrency)) {
+        const busy = new AssistanceError(
+          429,
+          "embedding_busy",
+          "The shared inference execution slots are full. Wait for active work to finish.",
+        );
+        if (!operator) {
+          const running = [...this.jobs.values()].filter((job) =>
+            this.activeJob(job),
+          );
+          const deadlines = [
+            ...running.map((job) => job.deadline),
+            ...this.embeddingSlots.values(),
+          ].filter(Number.isFinite);
+          const earliest = Math.max(
+            now + 1000,
+            deadlines.length ? Math.min(...deadlines) : now + 1000,
+          );
+          busy.retryAfterMs =
+            Math.max(1, Math.ceil((earliest - now) / 1000)) * 1000;
+        }
+        throw busy;
+      }
       if (operator) {
-        for (const [id, entry] of this.budgetEntries)
-          if (!entry.active && entry.at + 86400000 <= Date.now())
-            this.budgetEntries.delete(id);
+        this.rollExpiredEntries(now);
         this.compactOperatorCosts();
         if (this.budgetEntries.size >= 16384)
           throw new AssistanceError(
@@ -1482,6 +1722,12 @@ export class AssistanceService {
             "billing_operator_limit",
             "This run reached its operator cost ceiling. Raise --max-cost-usd to admit another batch.",
           );
+        const monthlyFailure = this.operatorMonthlyLimit(
+          prepared.estimatedUsd,
+          config,
+          now,
+        );
+        if (monthlyFailure) throw monthlyFailure;
       }
       const limit = operator
         ? null
@@ -1507,12 +1753,13 @@ export class AssistanceService {
       }
       signal.throwIfAborted();
       callerSignal?.throwIfAborted();
+      const resumed = this.resumedServerLimits(config, now);
       const id = `embedding:${caller.kind}:${crypto.randomUUID()}`;
       operationId = id;
       if (operator) this.operatorCharges.set(id, prepared.estimatedUsd);
       this.budgetEntries.set(id, {
         id,
-        at: Date.now(),
+        at: now,
         reservedUsd: prepared.estimatedUsd,
         settledUsd: 0,
         active: true,
@@ -1534,6 +1781,7 @@ export class AssistanceService {
         this.operatorCharges.delete(id);
         throw failure;
       }
+      this.emitResumedServerLimits(resumed);
       const operation: EmbeddingOperation = {
         id,
         kind: caller.kind,
@@ -1781,21 +2029,26 @@ export class AssistanceService {
     await previous;
     try {
       if (!this.budgetLoaded) {
+        const now = this.now();
         const snapshot = await this.options.budgetStore?.load();
         let migrated = false;
         if (snapshot !== null && snapshot !== undefined) {
           if (
             !isObject(snapshot) ||
-            ![1, 2].includes(snapshot.version) ||
+            ![1, 2, 3].includes(snapshot.version) ||
             Object.keys(snapshot).sort().join(",") !==
               (snapshot.version === 1
                 ? "entries,version"
-                : "entries,networkHashKey,version") ||
+                : snapshot.version === 2
+                  ? "entries,networkHashKey,version"
+                  : "days,entries,networkHashKey,version") ||
             !Array.isArray(snapshot.entries) ||
             snapshot.entries.length > 16384 ||
-            (snapshot.version === 2 &&
+            (snapshot.version !== 1 &&
               (typeof snapshot.networkHashKey !== "string" ||
-                !/^[a-f0-9]{64}$/.test(snapshot.networkHashKey)))
+                !/^[a-f0-9]{64}$/.test(snapshot.networkHashKey))) ||
+            (snapshot.version === 3 &&
+              (!Array.isArray(snapshot.days) || snapshot.days.length > 64))
           )
             throw new Error("Invalid private spending state.");
           const entries = new Map<string, AssistanceBudgetEntry>();
@@ -1820,7 +2073,7 @@ export class AssistanceService {
                   Number.isFinite(value) &&
                   value >= 0,
               ) ||
-              (snapshot.version === 2 &&
+              (snapshot.version !== 1 &&
                 (!Number.isSafeInteger(entry.deadline) ||
                   entry.deadline < 0 ||
                   typeof entry.costKnown !== "boolean" ||
@@ -1842,28 +2095,49 @@ export class AssistanceService {
                 ? Math.max(entry.reservedUsd, entry.settledUsd)
                 : entry.settledUsd,
               networkHashes:
-                snapshot.version === 2 ? [...entry.networkHashes] : [],
-              deadline: snapshot.version === 2 ? entry.deadline : entry.at,
+                snapshot.version !== 1 ? [...entry.networkHashes] : [],
+              deadline: snapshot.version !== 1 ? entry.deadline : entry.at,
               costKnown:
-                !entry.active && snapshot.version === 2
+                !entry.active && snapshot.version !== 1
                   ? entry.costKnown
                   : false,
               at: entry.active
                 ? Math.max(
                     entry.at,
-                    Date.now(),
-                    snapshot.version === 2 ? entry.deadline : 0,
+                    now,
+                    snapshot.version !== 1 ? entry.deadline : 0,
                   )
                 : entry.at,
               active: false,
             });
           }
+          const days = new Map<number, number>();
+          if (snapshot.version === 3) {
+            for (const rawDay of snapshot.days) {
+              const row: Record<string, any> = rawDay;
+              if (
+                !isObject(row) ||
+                Object.keys(row).sort().join(",") !== "day,settledUsd" ||
+                !Number.isSafeInteger(row.day) ||
+                row.day < 0 ||
+                days.has(row.day) ||
+                typeof row.settledUsd !== "number" ||
+                !Number.isFinite(row.settledUsd) ||
+                row.settledUsd <= 0
+              )
+                throw new Error("Invalid private spending state.");
+              days.set(row.day, row.settledUsd);
+            }
+          }
           this.budgetEntries = entries;
-          if (snapshot.version === 2)
+          this.budgetDays = days;
+          if (snapshot.version !== 1)
             this.networkHashKey = snapshot.networkHashKey;
+          const rolled = this.rollExpiredEntries(now);
           migrated =
-            snapshot.version === 1 ||
-            snapshot.entries.some((entry) => entry.active);
+            snapshot.version !== 3 ||
+            snapshot.entries.some((entry) => entry.active) ||
+            rolled;
         }
         if (!this.networkHashKey) {
           this.networkHashKey = [...crypto.getRandomValues(new Uint8Array(32))]
@@ -1888,19 +2162,232 @@ export class AssistanceService {
   }
   private async saveBudget() {
     try {
+      this.rollExpiredEntries(this.now());
+      const days = [...this.budgetDays.entries()]
+        .filter(([, settledUsd]) => settledUsd > 0)
+        .sort(([left], [right]) => left - right)
+        .map(([day, settledUsd]) => ({ day, settledUsd }));
       await this.options.budgetStore?.save({
-        version: 2,
+        version: 3,
         networkHashKey: this.networkHashKey,
         entries: [...this.budgetEntries.values()].map((entry) => ({
           ...entry,
           networkHashes: [...entry.networkHashes],
         })),
+        days,
       });
       this.budgetUnavailable = false;
     } catch (error) {
       this.budgetUnavailable = true;
       throw error;
     }
+  }
+  private rollExpiredEntries(now: number): boolean {
+    let changed = false;
+    const currentDay = Math.floor(now / 86400000);
+    const minDay = currentDay - 30;
+    for (const [day] of this.budgetDays) {
+      if (day < minDay) {
+        this.budgetDays.delete(day);
+        changed = true;
+      }
+    }
+    for (const [id, entry] of this.budgetEntries) {
+      if (!entry.active && entry.at + 86400000 <= now) {
+        const charged = Math.max(entry.reservedUsd, entry.settledUsd);
+        const day = Math.floor(entry.at / 86400000);
+        if (charged > 0 && day >= minDay) {
+          const next = (this.budgetDays.get(day) ?? 0) + charged;
+          this.budgetDays.set(
+            day,
+            Number.isFinite(next) ? next : Number.MAX_VALUE,
+          );
+        }
+        this.budgetEntries.delete(id);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+  private networkBusyDeadline(networkHashes: string[]): number | null {
+    if (!networkHashes.length) return null;
+    const releases: number[] = [];
+    const activeEntries = [...this.budgetEntries.values()].filter(
+      (entry) => entry.active,
+    );
+    for (const hash of networkHashes) {
+      const matching = activeEntries.filter((entry) =>
+        entry.networkHashes.includes(hash),
+      );
+      if (matching.length >= MAX_NETWORK_CONCURRENT_REQUESTS) {
+        const deadlines = matching
+          .map((entry) => entry.deadline)
+          .sort((a, b) => a - b);
+        releases.push(
+          deadlines[matching.length - MAX_NETWORK_CONCURRENT_REQUESTS],
+        );
+      }
+    }
+    return releases.length ? Math.max(...releases) : null;
+  }
+  private recordServerLimitReached(
+    limit: "hourly" | "daily" | "monthly",
+    until: number,
+    blockedEstimate: number,
+    now: number,
+  ) {
+    const existing = this.reachedServerLimits.get(limit);
+    if (existing && existing.until > now) return;
+    this.reachedServerLimits.set(limit, { until, blockedEstimate });
+    this.options.reportLog?.({
+      event: "ai_budget",
+      state: "reached",
+      limit,
+      until: isoSeconds(until),
+    });
+  }
+  private serverHeldAmount(
+    limit: "hourly" | "daily" | "monthly",
+    now: number,
+  ): number {
+    if (limit === "monthly") {
+      const closed = [...this.budgetDays.values()].reduce(
+        (sum, usd) => sum + usd,
+        0,
+      );
+      const open = [...this.budgetEntries.values()].reduce(
+        (sum, entry) => sum + Math.max(entry.reservedUsd, entry.settledUsd),
+        0,
+      );
+      return closed + open;
+    }
+    const window = limit === "hourly" ? 3600000 : 86400000;
+    return [...this.budgetEntries.values()]
+      .filter((entry) => entry.active || entry.at + window > now)
+      .reduce(
+        (sum, entry) => sum + Math.max(entry.reservedUsd, entry.settledUsd),
+        0,
+      );
+  }
+  private resumedServerLimits(
+    config: ProviderConfig,
+    now: number,
+  ): ("hourly" | "daily" | "monthly")[] {
+    if (!this.reachedServerLimits.size) return [];
+    const resumed: ("hourly" | "daily" | "monthly")[] = [];
+    const limits = {
+      hourly: config.hourlyBudgetUsd,
+      daily: config.dailyBudgetUsd,
+      monthly: config.monthlyBudgetUsd ?? 100,
+    };
+    for (const [name, state] of this.reachedServerLimits) {
+      if (
+        now >= state.until ||
+        this.serverHeldAmount(name, now) + state.blockedEstimate <= limits[name]
+      )
+        resumed.push(name);
+    }
+    return resumed;
+  }
+  private emitResumedServerLimits(
+    resumed: ("hourly" | "daily" | "monthly")[],
+  ) {
+    for (const limit of resumed) {
+      if (!this.reachedServerLimits.delete(limit)) continue;
+      this.options.reportLog?.({
+        event: "ai_budget",
+        state: "resumed",
+        limit,
+      });
+    }
+  }
+  private monthlyState(now: number) {
+    const closedSum = [...this.budgetDays.values()].reduce(
+      (sum, usd) => sum + usd,
+      0,
+    );
+    const entries = [...this.budgetEntries.values()];
+    const total =
+      closedSum +
+      entries.reduce(
+        (sum, entry) => sum + Math.max(entry.reservedUsd, entry.settledUsd),
+        0,
+      );
+    const afterDeadlineTotal =
+      closedSum +
+      entries.reduce((sum, entry) => {
+        const charged = Math.max(entry.reservedUsd, entry.settledUsd);
+        return (
+          sum +
+          (entry.active
+            ? entry.costKnown
+              ? entry.settledUsd
+              : charged
+            : charged)
+        );
+      }, 0);
+    const events: { at: number; release: number }[] = [];
+    for (const [day, usd] of this.budgetDays)
+      events.push({ at: (day + 31) * 86400000, release: usd });
+    for (const entry of entries) {
+      const charged = Math.max(entry.reservedUsd, entry.settledUsd);
+      const afterDeadline = entry.costKnown ? entry.settledUsd : charged;
+      if (entry.active) {
+        const settledDay = Math.floor(
+          Math.max(entry.at, entry.deadline) / 86400000,
+        );
+        events.push({
+          at: Math.max(now, entry.deadline),
+          release: charged - afterDeadline,
+        });
+        events.push({
+          at: (settledDay + 31) * 86400000,
+          release: afterDeadline,
+        });
+      } else {
+        const day = Math.floor(entry.at / 86400000);
+        events.push({ at: (day + 31) * 86400000, release: charged });
+      }
+    }
+    events.sort((a, b) => a.at - b.at);
+    const hasActive = entries.some((entry) => {
+      const job = this.jobs.get(entry.id);
+      return entry.active && (!job || this.activeJob(job));
+    });
+    return { total, afterDeadlineTotal, events, hasActive };
+  }
+  private operatorMonthlyLimit(
+    estimate: number,
+    config: ProviderConfig,
+    now: number,
+  ): AssistanceError | null {
+    const monthlyBudget = config.monthlyBudgetUsd ?? 100;
+    if (estimate > monthlyBudget)
+      return new AssistanceError(
+        429,
+        "billing_monthly_limit",
+        `This batch exceeds the server 30-day AI spending limit of ${monthlyBudget} USD (JVC_AI_MONTHLY_BUDGET_USD).`,
+      );
+    const monthly = this.monthlyState(now);
+    if (monthly.total + estimate <= monthlyBudget) return null;
+    let remaining = monthly.total;
+    let releaseAt = (Math.floor(now / 86400000) + 31) * 86400000;
+    for (const event of monthly.events) {
+      remaining -= event.release;
+      if (remaining + estimate <= monthlyBudget + 1e-12) {
+        releaseAt = event.at;
+        break;
+      }
+    }
+    this.recordServerLimitReached("monthly", releaseAt, estimate, now);
+    const error = new AssistanceError(
+      429,
+      "billing_monthly_limit",
+      `This server reached its 30-day AI spending limit of ${monthlyBudget} USD (JVC_AI_MONTHLY_BUDGET_USD) until ${utcDateText(releaseAt)}.`,
+    );
+    error.retryAfterMs =
+      Math.max(1, Math.ceil((releaseAt - now) / 1000)) * 1000;
+    return error;
   }
   private networkUnits(network: string): string[] {
     const normalized =
@@ -1938,68 +2425,128 @@ export class AssistanceService {
     config: ProviderConfig,
     networkHashes: string[],
   ): Response | null {
-    const now = Date.now();
-    for (const [id, entry] of this.budgetEntries)
-      if (!entry.active && entry.at + 86400000 <= now)
-        this.budgetEntries.delete(id);
+    const now = this.now();
+    this.rollExpiredEntries(now);
     this.compactOperatorCosts();
-    const scopes = [
-      { hash: null, hour: config.hourlyBudgetUsd, day: config.dailyBudgetUsd },
-      ...networkHashes.map((hash) => ({
-        hash,
-        hour: config.networkHourlyBudgetUsd,
-        day: config.networkDailyBudgetUsd,
-      })),
-    ];
-    if (
-      estimate >
-      Math.min(
-        config.hourlyBudgetUsd,
-        config.dailyBudgetUsd,
-        networkHashes.length ? config.networkHourlyBudgetUsd : Infinity,
-        networkHashes.length ? config.networkDailyBudgetUsd : Infinity,
-        config.maxCostUsd ?? Infinity,
-      )
-    )
+    if (!fitsEmptyAllowance(config, estimate))
       return json(
         errorShape(
           "billing_request_too_large",
-          "This request exceeds an inference spending limit even with no earlier charges. Reduce the request or ask the operator to raise the limit.",
+          "Make the request smaller: use less context or a shorter text. This request exceeds a server spending limit.",
         ),
         429,
       );
-    const releases: number[] = [];
-    let pending = false;
-    for (const scope of scopes) {
+    type Failure = {
+      kind: "server" | "monthly" | "network" | "history";
+      releaseAt: number;
+      hasActive: boolean;
+      heldByActiveOnly: boolean;
+    };
+    const failures: Failure[] = [];
+    for (const [limitName, window, limit] of [
+      ["hourly", 3600000, config.hourlyBudgetUsd],
+      ["daily", 86400000, config.dailyBudgetUsd],
+    ] as const) {
+      const entries = [...this.budgetEntries.values()].filter(
+        (entry) => entry.active || entry.at + window > now,
+      );
+      let total = entries.reduce(
+        (sum, entry) => sum + Math.max(entry.reservedUsd, entry.settledUsd),
+        0,
+      );
+      if (total + estimate <= limit) continue;
+      const afterDeadlineTotal = entries.reduce((sum, entry) => {
+        const charged = Math.max(entry.reservedUsd, entry.settledUsd);
+        return (
+          sum +
+          (entry.active
+            ? entry.costKnown
+              ? entry.settledUsd
+              : charged
+            : charged)
+        );
+      }, 0);
+      const hasActive = entries.some((entry) => {
+        const job = this.jobs.get(entry.id);
+        return entry.active && (!job || this.activeJob(job));
+      });
+      const events: { at: number; release: number }[] = [];
+      for (const entry of entries) {
+        const charged = Math.max(entry.reservedUsd, entry.settledUsd);
+        const afterDeadline = entry.costKnown ? entry.settledUsd : charged;
+        if (entry.active) {
+          events.push({
+            at: Math.max(now, entry.deadline),
+            release: charged - afterDeadline,
+          });
+          events.push({
+            at: Math.max(entry.at, entry.deadline) + window,
+            release: afterDeadline,
+          });
+        } else events.push({ at: entry.at + window, release: charged });
+      }
+      events.sort((a, b) => a.at - b.at);
+      let releaseAt = now + window;
+      for (const event of events) {
+        total -= event.release;
+        if (total + estimate <= limit + 1e-12) {
+          releaseAt = event.at;
+          break;
+        }
+      }
+      this.recordServerLimitReached(limitName, releaseAt, estimate, now);
+      failures.push({
+        kind: "server",
+        releaseAt,
+        hasActive,
+        heldByActiveOnly: afterDeadlineTotal + estimate <= limit,
+      });
+    }
+    const monthlyBudget = config.monthlyBudgetUsd ?? 100;
+    const monthly = this.monthlyState(now);
+    if (monthly.total + estimate > monthlyBudget) {
+      let remaining = monthly.total;
+      let releaseAt = (Math.floor(now / 86400000) + 31) * 86400000;
+      for (const event of monthly.events) {
+        remaining -= event.release;
+        if (remaining + estimate <= monthlyBudget + 1e-12) {
+          releaseAt = event.at;
+          break;
+        }
+      }
+      this.recordServerLimitReached("monthly", releaseAt, estimate, now);
+      failures.push({
+        kind: "monthly",
+        releaseAt,
+        hasActive: monthly.hasActive,
+        heldByActiveOnly: monthly.afterDeadlineTotal + estimate <= monthlyBudget,
+      });
+    }
+    for (const hash of networkHashes) {
       for (const [window, limit] of [
-        [3600000, scope.hour],
-        [86400000, scope.day],
-      ]) {
+        [3600000, config.networkHourlyBudgetUsd],
+        [86400000, config.networkDailyBudgetUsd],
+      ] as const) {
         const entries = [...this.budgetEntries.values()].filter(
           (entry) =>
             (entry.active || entry.at + window > now) &&
-            (scope.hash === null ||
-              !entry.networkHashes.length ||
-              entry.networkHashes.includes(scope.hash)),
+            (!entry.networkHashes.length || entry.networkHashes.includes(hash)),
         );
         let total = entries.reduce(
           (sum, entry) => sum + Math.max(entry.reservedUsd, entry.settledUsd),
           0,
         );
-        if (total + estimate <= limit) continue;
-        if (
-          entries.some((entry) => {
-            const job = this.jobs.get(entry.id);
-            return entry.active && (!job || this.activeJob(job));
-          })
-        )
-          pending = true;
+        // Network limits count only what this network already holds, not the new reservation.
+        if (total < limit - 1e-12) continue;
+        const hasActive = entries.some((entry) => {
+          const job = this.jobs.get(entry.id);
+          return entry.active && (!job || this.activeJob(job));
+        });
         const events: { at: number; release: number }[] = [];
         for (const entry of entries) {
           const charged = Math.max(entry.reservedUsd, entry.settledUsd);
           const afterDeadline = entry.costKnown ? entry.settledUsd : charged;
           if (entry.active) {
-            // Known charges can move to the last answer at the deadline.
             events.push({
               at: Math.max(now, entry.deadline),
               release: charged - afterDeadline,
@@ -2011,40 +2558,80 @@ export class AssistanceService {
           } else events.push({ at: entry.at + window, release: charged });
         }
         events.sort((a, b) => a.at - b.at);
+        let releaseAt = now + window;
         for (const event of events) {
           total -= event.release;
-          if (total + estimate <= limit) {
-            releases.push(event.at);
+          if (total < limit - 1e-12) {
+            releaseAt = event.at;
             break;
           }
         }
+        failures.push({
+          kind: "network",
+          releaseAt,
+          hasActive,
+          heldByActiveOnly: false,
+        });
       }
     }
     if (this.budgetEntries.size >= 16384)
-      releases.push(
-        Math.min(
+      failures.push({
+        kind: "history",
+        releaseAt: Math.min(
           ...[...this.budgetEntries.values()].map(
             (entry) =>
               (entry.active ? Math.max(entry.at, entry.deadline) : entry.at) +
               86400000,
           ),
         ),
+        hasActive: false,
+        heldByActiveOnly: false,
+      });
+    if (!failures.length) return null;
+    const finalReleaseAt = Math.max(...failures.map((item) => item.releaseAt));
+    const seconds = Math.max(1, Math.ceil((finalReleaseAt - now) / 1000));
+    if (
+      failures.some((item) => item.kind === "monthly" && !item.heldByActiveOnly)
+    )
+      return json(
+        errorShape(
+          "billing_monthly_limit",
+          `AI help is used up for this month on this server until ${utcDateText(finalReleaseAt)}.`,
+        ),
+        429,
+        { "retry-after": String(seconds) },
       );
-    if (pending)
+    if (failures.some((item) => item.hasActive)) {
+      const serverScoped = failures.some(
+        (item) => item.kind === "server" || item.kind === "monthly",
+      );
       return json(
         errorShape(
           "billing_pending",
-          "Active inference work holds this allowance while its final costs are unknown. Wait for that work to finish, then request the suggestion again.",
+          serverScoped
+            ? `AI help is busy for now on this server until ${utcTimeText(finalReleaseAt, now)}.`
+            : `AI help is not available for you until ${utcTimeText(finalReleaseAt, now)}.`,
         ),
         429,
+        { "retry-after": String(seconds) },
       );
-    return releases.length
-      ? this.retry(
-          "The inference spending allowance cannot cover this job yet.",
-          [Math.max(...releases)],
-          "billing_limit",
-        )
-      : null;
+    }
+    const serverScoped = failures.some(
+      (item) =>
+        item.kind === "server" ||
+        item.kind === "monthly" ||
+        item.kind === "history",
+    );
+    return json(
+      errorShape(
+        "billing_limit",
+        serverScoped
+          ? `AI help is used up for now on this server until ${utcTimeText(finalReleaseAt, now)}.`
+          : `AI help is not available for you until ${utcTimeText(finalReleaseAt, now)}.`,
+      ),
+      429,
+      { "retry-after": String(seconds) },
+    );
   }
   /** Successful operator batches share a conservative charge row for each hour. */
   private compactOperatorCosts() {
@@ -2107,7 +2694,7 @@ export class AssistanceService {
           );
         if (reported === null) entry.costKnown = false;
         // Keep all charges for a full window after the latest paid answer.
-        entry.at = Math.max(entry.at, Date.now());
+        entry.at = Math.max(entry.at, this.now());
         await this.saveBudget();
       });
     } catch {
@@ -2176,7 +2763,7 @@ export class AssistanceService {
     );
     return busy.length
       ? Math.max(...busy.map((job) => this.retainedRelease(job)))
-      : Date.now();
+      : this.now();
   }
   private activeJob(job: Job) {
     return ["queued", "running", "cancel_requested"].includes(job.state);
@@ -2199,7 +2786,7 @@ export class AssistanceService {
     this.releaseRetained(job);
     job.error = null;
     this.jobs.delete(id);
-    if (!this.sessions.has(job.owner) || job.expires + 3600000 <= Date.now())
+    if (!this.sessions.has(job.owner) || job.expires + 3600000 <= this.now())
       return;
     this.expiredJobs.set(id, { owner: job.owner, expires: job.expires });
     const own = [...this.expiredJobs.entries()]
@@ -2213,7 +2800,7 @@ export class AssistanceService {
       this.expiredJobs.delete(oldest);
   }
   private sweep() {
-    const now = Date.now();
+    const now = this.now();
     for (const [id, session] of this.sessions)
       if (session.expires <= now) {
         this.evictSession(id);
@@ -2235,7 +2822,7 @@ export class AssistanceService {
       request.headers.get("cookie") ?? "",
     )?.[1];
     const value = id ? this.sessions.get(id) : null;
-    if (!id || !value || value.expires <= Date.now())
+    if (!id || !value || value.expires <= this.now())
       throw new AssistanceError(
         401,
         "session",
@@ -2255,14 +2842,14 @@ export class AssistanceService {
   private cookie(id: string, session: Session) {
     const seconds = Math.max(
       1,
-      Math.ceil((session.expires - Date.now()) / 1000),
+      Math.ceil((session.expires - this.now()) / 1000),
     );
     return `__Host-jvc-assist=${id}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${seconds}`;
   }
   private retry(message: string, releases: number[], code = "quota") {
     const seconds = Math.max(
       1,
-      Math.ceil((Math.min(...releases) - Date.now()) / 1000),
+      Math.ceil((Math.min(...releases) - this.now()) / 1000),
     );
     return json(
       errorShape(
@@ -2283,19 +2870,19 @@ export class AssistanceService {
     network: string,
     config: ProviderConfig,
   ) {
-    const now = Date.now();
+    const now = this.now();
     if (session.quotaExpires <= now) {
       session.count = 0;
       session.quotaExpires = now + 3600000;
     }
     const quota = this.network.get(network);
     const limits: number[] = [];
-    if (session.count >= (this.options.sessionJobs ?? 12))
+    if (session.count >= (this.options.sessionJobs ?? 128))
       limits.push(session.quotaExpires);
     if (
       quota &&
       quota.expires > now &&
-      quota.count >= (this.options.networkJobs ?? 48)
+      quota.count >= (this.options.networkJobs ?? 256)
     )
       limits.push(quota.expires);
     const jobs = [...this.jobs.values()];
@@ -2309,7 +2896,7 @@ export class AssistanceService {
     const retained = jobs.filter((job) => job.reserved);
     for (const unit of this.networkUnits(network)) {
       const own = retained.filter((job) => job.networkUnits.includes(unit));
-      if (own.length >= (this.options.networkRetainedJobs ?? 1))
+      if (own.length >= (this.options.networkRetainedJobs ?? MAX_NETWORK_CONCURRENT_REQUESTS))
         limits.push(Math.min(...own.map((job) => this.retainedRelease(job))));
     }
     if (retained.length >= Math.min(this.options.retainedJobs ?? 4, 4))
@@ -2402,7 +2989,7 @@ export class AssistanceService {
         request.headers.get("cookie") ?? "",
       )?.[1];
       let session = id ? this.sessions.get(id) : null;
-      const now = Date.now();
+      const now = this.now();
       if (!session) {
         const own = [...this.sessions.values()].filter(
           (value) => value.network === network,
@@ -2538,13 +3125,46 @@ export class AssistanceService {
           this.session(request, true);
           if (this.budgetUnavailable) await this.saveBudget();
           // One lock covers durable spending, quotas, retained slots and execution slots.
+          const units = this.networkUnits(network);
+          const now = this.now();
+          const activeJobs = [...this.jobs.values()].filter((job) =>
+            this.activeJob(job),
+          );
+          const activeDeadlines: number[] = [];
+          for (const unit of units) {
+            const matching = activeJobs.filter((job) =>
+              job.networkUnits.includes(unit),
+            );
+            if (matching.length >= MAX_NETWORK_CONCURRENT_REQUESTS) {
+              const sorted = matching
+                .map((job) => job.deadline)
+                .sort((a, b) => a - b);
+              activeDeadlines.push(
+                sorted[matching.length - MAX_NETWORK_CONCURRENT_REQUESTS],
+              );
+            }
+          }
+          if (activeDeadlines.length) {
+            const busyUntil = Math.max(...activeDeadlines);
+            return this.retry(
+              `Another AI task from your network still runs. Try again after ${utcTimeText(busyUntil, now)}.`,
+              [busyUntil],
+              "billing_network_busy",
+            );
+          }
           const limited = this.admissionLimit(owner, session, network, config);
           if (limited) return limited;
-          const units = this.networkUnits(network);
           const hashes = await this.networkHashes(units);
+          const busyUntil = this.networkBusyDeadline(hashes);
+          if (busyUntil !== null)
+            return this.retry(
+              `Another AI task from your network still runs. Try again after ${utcTimeText(busyUntil, now)}.`,
+              [busyUntil],
+              "billing_network_busy",
+            );
           const spending = this.spendingLimit(estimate, config, hashes);
           if (spending) return spending;
-          const now = Date.now();
+          const resumed = this.resumedServerLimits(config, now);
           const id = crypto.randomUUID();
           const deadline =
             now +
@@ -2575,6 +3195,7 @@ export class AssistanceService {
             this.budgetEntries.delete(id);
             throw error;
           }
+          this.emitResumedServerLimits(resumed);
           const previousQuota = this.network.get(network);
           const quota =
             previousQuota && previousQuota.expires > now
@@ -2611,7 +3232,7 @@ export class AssistanceService {
             () => {
               this.expireJob(id, job);
             },
-            Math.max(0, job.expires - Date.now()),
+            Math.max(0, job.expires - this.now()),
           );
           expiry.unref?.();
           this.running++;
@@ -2708,10 +3329,10 @@ export class AssistanceService {
     config: ProviderConfig,
     context: ContextDefinition[],
   ) {
-    const started = Date.now();
+    const started = this.now();
     let log: InferenceLog | undefined;
     const timeout = AbortSignal.timeout(
-      Math.max(1, Math.floor(job.deadline - Date.now())),
+      Math.max(1, Math.floor(job.deadline - this.now())),
     );
     const signal = AbortSignal.any([job.controller.signal, timeout]);
     try {
@@ -2757,17 +3378,17 @@ export class AssistanceService {
         if (log) job.error.log = log;
       }
     } finally {
-      if (log) log.duration_ms = Date.now() - started;
+      if (log) log.duration_ms = this.now() - started;
       if (!log?.answers) job.reserved = false;
       const terminalReadMs = this.terminalReadMs();
       job.readUntil = Math.min(
         job.expires,
-        Date.now() + terminalReadMs,
+        this.now() + terminalReadMs,
         job.deadline + terminalReadMs,
       );
       const discard = setTimeout(
         () => this.releaseRetained(job),
-        Math.max(0, job.readUntil - Date.now()),
+        Math.max(0, job.readUntil - this.now()),
       );
       discard.unref?.();
       this.running--;

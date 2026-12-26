@@ -15,7 +15,7 @@ export class SqliteAssistanceBudgetStore implements AssistanceBudgetStore {
   constructor(path: string) {
     this.database = new DatabaseSync(path);
     this.database.exec(
-      "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS assistance_budget(id INTEGER PRIMARY KEY CHECK(id=1), snapshot TEXT NOT NULL)",
+      "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA wal_autocheckpoint=64; CREATE TABLE IF NOT EXISTS assistance_budget(id INTEGER PRIMARY KEY CHECK(id=1), snapshot TEXT NOT NULL)",
     );
   }
   async load(): Promise<AssistanceBudgetSnapshot | null> {
@@ -72,5 +72,6 @@ export function nodeAssistance(
   return {
     budgetStore,
     provider,
+    reportLog: (entry) => console.warn(JSON.stringify(entry)),
   };
 }

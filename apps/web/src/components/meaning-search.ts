@@ -6,6 +6,7 @@ import {
   type RenderContext,
 } from "../app/router.ts";
 import {
+  RequestError,
   getCapabilities,
   getManifest,
   getPreferredView,
@@ -20,6 +21,7 @@ import {
   type SemanticResult,
 } from "../data/semantic-search.ts";
 import { button, describe, el, icon, link, p } from "../lib/dom.ts";
+import { retryTime } from "../lib/format.ts";
 import { richTextToText } from "../model/richtext.ts";
 import {
   eventId,
@@ -414,12 +416,21 @@ export async function meaningSearchGroup(
       } catch (error) {
         if (!live()) return;
         saved = null;
-        setStatus(`Meaning search failed. ${describe(error)}`);
-        const recovery = el("div");
-        appendReadRetry(recovery, error, context, app.announce);
-        recovery.append(
-          button("Try meaning search again", () => void run(true)),
-        );
+        const recovery = el("div", { class: "stack-s" });
+        if (error instanceof RequestError && error.status === 429) {
+          const line =
+            error.retryAt !== null
+              ? `Meaning search is not available until ${retryTime(error.retryAt)}.`
+              : `Meaning search is not available right now. ${describe(error)}`;
+          setStatus("", line);
+          recovery.append(p(line, "notice"));
+        } else {
+          setStatus(`Meaning search failed. ${describe(error)}`);
+          appendReadRetry(recovery, error, context, app.announce);
+          recovery.append(
+            button("Try meaning search again", () => void run(true)),
+          );
+        }
         provenance.before(recovery);
       } finally {
         if (live()) {

@@ -20,3 +20,40 @@ The table below lists every file and subdirectory in `JVC_DATA_DIR` and what los
 | `evaluation-cache/`          | Derived evaluated checkpoint state                                                | A longer next start                  |
 | `.node-data-lock`            | The active data lock. Never delete, copy over, or replace it while a process runs | Nothing                              |
 | `indexes.sqlite`             | Unused legacy search database. Delete it when the server is stopped               | Nothing                              |
+
+## What AI help can cost
+
+When `JVC_AI_ENABLED=enabled` is set, the server enforces five spending limits and one concurrency limit across all paid provider calls.
+Paid calls include editor AI assistance, query embeddings for meaning search, background index embeddings, and operator index runs.
+
+| Scope | Window | Default | Configuration variable |
+| --- | --- | --- | --- |
+| Whole server | Any 30 days | 100 USD | `JVC_AI_MONTHLY_BUDGET_USD` |
+| Whole server | Any 24 hours | 10 USD | `JVC_AI_DAILY_BUDGET_USD` |
+| Whole server | Any hour | 5 USD | `JVC_AI_HOURLY_BUDGET_USD` |
+| One client network | Any 24 hours | 2 USD | `JVC_AI_NETWORK_DAILY_BUDGET_USD` |
+| One client network | Any hour | 1 USD | `JVC_AI_NETWORK_HOURLY_BUDGET_USD` |
+| One client network | Running at the same time | 2 requests | Constant in the service |
+
+Server limits count active reservations in full together with settled costs.
+Network limits count what the network already holds in the window, so a large single request can still start on an unused network.
+When a limit is reached, only AI assistance and meaning search stop.
+The page tells the reader or author when AI features will return.
+Word search, dictionary reading, and record writes continue without change, and the editor works by hand.
+
+Set a separate spending limit for the API key in the provider console, under its API key or billing limit page.
+The server calculates costs from its configured prices, and the provider limit still stops spending if those prices do not match.
+
+Model and embedding prices are configuration variables (`JVC_AI_INPUT_PRICE`, `JVC_AI_OUTPUT_PRICE`, and `JVC_AI_EMBEDDING_INPUT_PRICE`).
+If you change the model or route, update its prices before you enable AI assistance.
+At the default prices, the largest request at the byte limits reserves 4.31 USD, below the 5 USD hourly server limit.
+If you raise the prices, raise `JVC_AI_HOURLY_BUDGET_USD` in proportion, or large requests fail as too large.
+When the largest byte-limit reservation exceeds the smallest server limit, startup logs `ai_limit_small`.
+
+If the provider response omits usage cost, the request keeps its full reservation (`0.38` to `4.31` USD at the default prices).
+A network then reaches its 1 USD hourly limit after one or two requests, and the log records `ai_budget` early.
+The server logs one `ai_budget` event with `"state":"reached"` when a server limit is reached and `"state":"resumed"` when calls resume.
+
+The server saves all charges in `assistance-spending.sqlite` inside `JVC_DATA_DIR`.
+The ledger keeps entries from the last 24 hours and one daily sum for each closed UTC day in the 30-day window.
+The 30-day count survives a restart or crash, so include `assistance-spending.sqlite` when you back up the data directory.

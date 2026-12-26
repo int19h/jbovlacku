@@ -303,7 +303,7 @@ export class DictionaryService {
         : {}),
     };
     this.assistance = new AssistanceService(
-      options.assistance ?? {},
+      { now: this.now, ...options.assistance },
       options.serverId,
       async (events) => {
         const state = await coordinator.load();
@@ -358,6 +358,7 @@ export class DictionaryService {
         Boolean(options.assistance?.provider?.embedding) &&
           options.assistance?.provider?.baseUrl ===
             "https://openrouter.ai/api/v1",
+        this.now,
       );
   }
   /** Replace lexical retrieval here when an available semantic route is disclosed. */
@@ -2212,7 +2213,17 @@ export class DictionaryService {
           error.status,
           error instanceof PatternError && error.code === "search_busy"
             ? { "Retry-After": "1" }
-            : {},
+            : (error instanceof AssistanceError ||
+                  error instanceof SemanticError) &&
+                typeof error.retryAfterMs === "number" &&
+                Number.isFinite(error.retryAfterMs) &&
+                error.retryAfterMs > 0
+              ? {
+                  "Retry-After": String(
+                    Math.max(1, Math.ceil(error.retryAfterMs / 1000)),
+                  ),
+                }
+              : {},
         );
       else {
         let detail: { code?: string; message?: string } = {};

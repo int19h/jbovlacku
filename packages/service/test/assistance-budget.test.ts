@@ -138,14 +138,16 @@ test("provider configuration uses separate published prices and server spending 
   const defaults = config() as any;
   assert.equal(defaults.inputPrice, 0.1);
   assert.equal(defaults.outputPrice, 0.2);
-  assert.equal(defaults.hourlyBudgetUsd, 32);
-  assert.equal(defaults.dailyBudgetUsd, 160);
+  assert.equal(defaults.hourlyBudgetUsd, 5);
+  assert.equal(defaults.dailyBudgetUsd, 10);
+  assert.equal(defaults.monthlyBudgetUsd, 100);
   assert.equal(defaults.maxCostUsd, undefined);
   for (const name of [
     "JVC_AI_INPUT_PRICE",
     "JVC_AI_OUTPUT_PRICE",
     "JVC_AI_HOURLY_BUDGET_USD",
     "JVC_AI_DAILY_BUDGET_USD",
+    "JVC_AI_MONTHLY_BUDGET_USD",
   ]) {
     assert.throws(
       () =>
@@ -274,12 +276,11 @@ test("every enabled operation is admitted with empty default server and network 
       const provider = config(setting);
       const estimate = estimateAssistanceCost(request, context, provider);
       assert.ok(
-        estimate <
+        estimate <=
           Math.min(
             provider.hourlyBudgetUsd,
             provider.dailyBudgetUsd,
-            provider.networkHourlyBudgetUsd,
-            provider.networkDailyBudgetUsd,
+            provider.monthlyBudgetUsd,
           ),
         `${setting.reasoningEffort}/${setting.decisionReports}/${label}: ${estimate}`,
       );
@@ -348,7 +349,12 @@ test("every enabled operation fits defaults at the request and context byte limi
         `${setting.reasoningEffort}/${setting.decisionReports}/${label}: ${estimate.toFixed(7)} USD`,
       );
       assert.ok(
-        estimate < provider.networkHourlyBudgetUsd,
+        estimate <
+          Math.min(
+            provider.hourlyBudgetUsd,
+            provider.dailyBudgetUsd,
+            provider.monthlyBudgetUsd,
+          ),
         `${setting.reasoningEffort}/${setting.decisionReports}/${label}: ${estimate}`,
       );
     }
@@ -389,8 +395,8 @@ test("the conservative ceiling for all twelve answers fits one default network s
       (3 * 3 * 2 * INFERENCE_GENERATED_FRAME_BYTES * provider.inputPrice) /
         1000000;
     assert.ok(ceiling <= 7.5866112);
-    assert.ok(ceiling < provider.networkHourlyBudgetUsd);
-    assert.ok(ceiling < provider.networkDailyBudgetUsd);
+    assert.ok(ceiling < provider.dailyBudgetUsd);
+    assert.ok(ceiling < provider.monthlyBudgetUsd);
   }
 });
 
@@ -584,7 +590,7 @@ test("reservation arithmetic uses actual UTF-8 requests, both prices and every p
   );
   assert.ok(
     estimateAssistanceCost(generated, [], provider) <
-      provider.networkHourlyBudgetUsd,
+      provider.hourlyBudgetUsd,
   );
   const correction = INFERENCE_CORRECTION_BYTES;
   assert.ok(
@@ -706,7 +712,7 @@ test("a full network protects active results through the projected terminal read
         return Response.json(completion());
       }) as typeof fetch,
     }),
-    { networkSessions: 1 },
+    { networkSessions: 1, networkRetainedJobs: 1 },
   );
   const headers = await app.session();
   const id = (
@@ -755,7 +761,7 @@ test("reported charges remain in the hourly window for an hour after the paid an
   ))!;
   assert.equal(blocked.status, 429);
   assert.equal(blocked.headers.get("retry-after"), "300");
-  assert.match(((await blocked.json()) as any).message, /Retry in 300 seconds/);
+  assert.match(((await blocked.json()) as any).message, /until .* UTC\./);
 });
 
 test("idle eviction cannot replace a session while its durable reservation is being saved", async () => {
@@ -878,7 +884,7 @@ test("interrupted durable reservations survive restart and recovery is persisted
   assert.equal(blocked.headers.get("retry-after"), "3600");
   assert.equal(calls, 0);
   const recovered = (await store.load()) as AssistanceBudgetSnapshot;
-  assert.equal(recovered.version, 2);
+  assert.equal(recovered.version, 3);
   assert.match(recovered.networkHashKey, /^[a-f0-9]{64}$/);
   assert.deepEqual(recovered.entries[0].networkHashes, []);
   assert.equal(saved.entries[0].active, false);

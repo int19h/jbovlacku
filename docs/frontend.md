@@ -2904,8 +2904,9 @@ The server publishes this retention limit in its assistance disclosure. It never
 
 After result disposal, GET returns HTTP 410 with `result_discarded`. The browser explains the disposal and offers another request.
 An oversized spending request returns `billing_request_too_large` without a retry time.
-A temporary spending limit uses `billing_limit` and an actual expiry time when the remaining charges are known.
-Pending provider costs use `billing_pending` without a promised retry time. The browser preserves these distinctions and the server wording.
+Temporary spending limits return HTTP 429 with `Retry-After` in whole seconds.
+Settled hourly and daily limits use `billing_limit`, the 30-day server limit uses `billing_monthly_limit`, active reservations use `billing_pending`, and two running requests from one network use `billing_network_busy`.
+The browser formats `Retry-After` as a local time or date and keeps the manual editor usable.
 
 Successful DELETE returns HTTP 200 with the current job response. A queued job becomes canceled. A running job becomes cancel_requested until execution stops.
 Completed, failed, and canceled jobs retain their state. Cancellation cannot retract an already transmitted provider request or its charges.

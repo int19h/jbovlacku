@@ -130,7 +130,7 @@ const rejectCode = (code: string) => (failure: any) =>
   failure instanceof AssistanceError && failure.code === code;
 const entries = (budget: ReturnType<typeof store>) => {
   const snapshot = budget.snapshot();
-  assert(snapshot?.version === 2);
+  assert(snapshot?.version === 3);
   return snapshot.entries;
 };
 
@@ -413,8 +413,8 @@ test("query admission shares IPv4, IPv6 /64, and IPv6 /48 spending identities", 
   ]) {
     const { service, budgetStore } = fixture(
       config({
-        networkHourlyBudgetUsd: quote * 1.5,
-        networkDailyBudgetUsd: quote * 1.5,
+        networkHourlyBudgetUsd: quote,
+        networkDailyBudgetUsd: quote,
         fetch: async () => Response.json(embedding(null)),
       }),
     );
@@ -640,7 +640,7 @@ test("restart keeps interrupted embedding reservations and permits supported lat
   await until(() => dispatched);
   const written = original.budgetStore.snapshot()!;
   assert.equal(written.entries[0].active, true);
-  assert(written.version === 2);
+  assert(written.version === 3);
   assert.equal(written.entries[0].costKnown, true);
   assert.equal(written.entries[0].settledUsd, 0);
   const budget = store(written);

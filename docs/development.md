@@ -621,7 +621,7 @@ Ordinary server and non-adaptive runs keep the 120-second total wait bound.
 The one-hour cap bounds the saved refusal, not the wait inside one command.
 After the deadline expires, fresh work and saved retry selections can proceed.
 Adaptive operator runs save definite 429 batches for automatic retry on a later run.
-They also select unsent local refusals: `billing_operator_limit` (cost ceiling), `billing_history_limit` (history), and `embedding_busy` (local slots).
+They also select unsent local refusals: `billing_operator_limit` (cost ceiling), `billing_monthly_limit` (server 30-day limit), `billing_history_limit` (history), and `embedding_busy` (local slots).
 A later run automatically resumes these saved selections.
 Other unselected earlier failed or ambiguous batches require `retry --batch` or `retry --all`.
 
@@ -736,10 +736,11 @@ The Node server accepts these variables:
 | `JVC_AI_EMBEDDING_MODEL`           | Embedding model. The adapter permits only `qwen/qwen3-embedding-8b`, which is the default.                                                                           |
 | `JVC_AI_EMBEDDING_PROVIDER_ROUTE`  | Validity check only. If set, accepts `nebius`, `siliconflow/fp8`, or `deepinfra/us`. An invalid value disables embedding. It does not select a request route.        |
 | `JVC_AI_EMBEDDING_INPUT_PRICE`     | Embedding input price in USD per million tokens. Defaults are 0.01 for Nebius/DeepInfra and 0.04 for SiliconFlow. An explicit value overrides those defaults.        |
-| `JVC_AI_HOURLY_BUDGET_USD`         | Server spending limit for the past hour. The default is 32 USD.                                                                                                      |
-| `JVC_AI_DAILY_BUDGET_USD`          | Server spending limit for the past day. The default is 160 USD.                                                                                                      |
-| `JVC_AI_NETWORK_HOURLY_BUDGET_USD` | Hourly allowance for each network. The default is one quarter of the configured server hourly limit.                                                                 |
-| `JVC_AI_NETWORK_DAILY_BUDGET_USD`  | Daily allowance for each network. The default is one quarter of the configured server daily limit.                                                                   |
+| `JVC_AI_HOURLY_BUDGET_USD`         | Server spending limit for the past hour. The default is 5 USD.                                                                                                       |
+| `JVC_AI_DAILY_BUDGET_USD`          | Server spending limit for the past 24 hours. The default is 10 USD.                                                                                                  |
+| `JVC_AI_MONTHLY_BUDGET_USD`        | Server spending limit for the past 30 days. The default is 100 USD.                                                                                                  |
+| `JVC_AI_NETWORK_HOURLY_BUDGET_USD` | Hourly allowance for each network. The default is 1 USD.                                                                                                             |
+| `JVC_AI_NETWORK_DAILY_BUDGET_USD`  | Daily allowance for each network. The default is 2 USD.                                                                                                              |
 | `JVC_AI_MAX_PRICE`                 | Maximum input and output price in USD per million tokens. The default is 10. The permitted range is 0.001 through 100.                                               |
 
 Operations are `type`, `lujvo`, `gismu-sources`, `cmavo-class`, `definition`, and `places-glosses`.
@@ -868,10 +869,11 @@ The independent raw response limit still stops unexpected larger responses. A di
 
 The operation determines which tasks remain. An absent initial frame includes the places task and up to sixteen generated places.
 An existing frame uses its actual place keys. The reservation includes mappings only when selected definitions supply component places.
-Before admission, every server and network allowance must cover existing charges plus the new reservation.
-The server defaults are 32 USD over the past hour and 160 USD over the past day.
-Each network receives one quarter of each configured server limit by default: 8 USD per hour and 40 USD per day.
-At least four separate network shares are needed to fill a server spending window.
+Before admission, every server allowance must cover existing charges and active reservations plus the new reservation.
+The server defaults are 5 USD over the past hour, 10 USD over the past 24 hours, and 100 USD over the past 30 days.
+Network allowances use fixed defaults of 1 USD per hour and 2 USD per 24 hours.
+A network limit counts only what that network already holds in the window, without adding the new reservation.
+At most two requests from one network can run at the same time. A third concurrent request returns HTTP 429 with `billing_network_busy`.
 IPv6 requests count against both their /64 and /48 allowances. One IPv4 address has one allowance.
 The durable ledger stores keyed SHA-256 hashes of these units. It stores no client address or prefix.
 A private random key remains stable across restarts. Legacy records with no network identity count against every network until their windows end.
@@ -886,21 +888,20 @@ ceiling = 4 × 6 × ((2,097,152 + 626,688) × 0.10 + 20,480 × 0.20) / 1,000,000
         = 7.5866112 USD
 ```
 
-The 8 USD hourly network share exceeds that ceiling by 0.4133888 USD. Its 40 USD daily share also covers every operation.
-
-Every enabled operation fits within the default network share at each effort, with reports enabled or disabled.
+Actual requests at the 262,144-byte body limit and 131,072-byte context limit reserve at most 4.31 USD at the default prices.
+Every enabled operation fits within the 5 USD server hourly default at each effort, with reports enabled or disabled.
 This includes a generated frame with glosses, hints, and mappings, and an explicit maximum override of 20,480.
 The exact reservation depends on the actual prompts, input, and tool schemas. Model prices remain separate from spending allowances.
-Smaller operator allowances can exclude operations from the advertised capabilities.
+Capability filtering uses the server allowances and `JVC_AI_MAX_COST_USD` only. Smaller server allowances can omit operations and log `ai_operations_omitted` at startup.
+If the largest byte-limit reservation exceeds the smallest server allowance, startup logs `ai_limit_small`.
 
-A request above any empty allowance or the optional per-job ceiling returns `billing_request_too_large` without `Retry-After`.
-Its message explains that waiting cannot help. Reduce the request or raise the named operator allowance.
-A temporary spending refusal returns HTTP 429. For settled charges, `billing_limit` includes the computed `Retry-After` seconds.
-The calculation projects each blocking record's expiry and chooses the earliest time that clears every exhausted allowance.
-An active job can still report a missing or larger cost. Such a refusal uses `billing_pending` without a promised retry time.
-The response explains that active work holds the allowance and that its final charge remains unknown.
-When no pending cost can alter the release, the service uses the actual reservation release or charge expiry.
-An active charge uses the job deadline as the latest possible answer time before its hourly or daily window starts.
+A request above any server allowance or `JVC_AI_MAX_COST_USD` returns `billing_request_too_large` without `Retry-After`.
+Its message explains that waiting cannot help. Make the request smaller or raise the server allowance.
+A temporary spending refusal returns HTTP 429 with `Retry-After` in whole seconds.
+The 30-day server limit returns `billing_monthly_limit`, and `Retry-After` waits until the oldest counted UTC day leaves the window.
+For settled hourly or daily charges, `billing_limit` uses the earliest expiry that clears every exhausted window.
+When active work holds an allowance, `billing_pending` sets `Retry-After` from the active deadline or the projected window expiry.
+The server logs one `ai_budget` event when a server limit is first reached in its window, and one when paid calls resume.
 The service never reduces `max_tokens` to spend a remainder. Accepted jobs finish even if reported costs exceed their reservations.
 
 Each reported turn cost replaces that turn's estimate when the job settles.
@@ -919,7 +920,8 @@ Reservations reach durable storage before any provider request.
 A restart keeps interrupted jobs' outstanding reservations until their spending windows expire.
 Recovery starts those windows at the later of the restart time and the stored job deadline.
 A legacy record without a deadline uses the restart time. The lost job cannot report its final cost.
-The ledger contains cost records, network hashes, and its private hash key. It contains no draft text or provider credential.
+The ledger keeps individual entries from the last 24 hours, daily sums for the last 30 closed UTC days, network hashes, and its private hash key.
+It contains no draft text or provider credential.
 An unreadable or unwritable ledger blocks new assistance jobs.
 The same ledger also controls host embedding calls through `AssistanceService.embed`.
 An embedding query uses the caller's network limits. Server index and probe batches use the server limits.
@@ -973,6 +975,7 @@ It uses the existing key file, provider route, prices, and durable spending ledg
 Operator request timeouts equal `JVC_AI_TIMEOUT_MS * ceil(inputs / 8)`, capped at 540,000 milliseconds.
 The count uses the actual request inputs. Server request timeouts keep their configured value.
 It bypasses `JVC_AI_CONCURRENCY`, server and network hourly/daily ceilings, and `JVC_AI_MAX_COST_USD` for its index batches.
+It still enforces the server 30-day ceiling `JVC_AI_MONTHLY_BUDGET_USD` and pauses with `billing_monthly_limit` when that limit is reached.
 These settings still apply to ordinary server requests and background work.
 No HTTP field selects the operator policy.
 
@@ -1073,8 +1076,8 @@ A full reservation returns HTTP 429. Saving or dismissing a result releases its 
 The browser sends the token in `X-CSRF-Token` for `POST /api/v1/assist` and `DELETE /api/v1/jobs/ID`.
 Private requests use the configured `JVC_PUBLIC_ORIGIN`, or the request origin by default.
 Extra origins permitted for public dictionary reads cannot use private jobs.
-Each session can start 12 jobs per hour. Each client network bucket can start 48 jobs per hour.
-One bucket holds at most eight sessions and one retained job. A failed job with no provider turn releases its retained slot.
+Each session can start 128 jobs per hour. Each client network bucket can start 256 jobs per hour.
+One bucket holds at most eight sessions and two retained jobs. A failed job with no provider turn releases its retained slot.
 A new visitor can replace the oldest idle session within a full bucket.
 A parsed request protects its session during context loading and admission. Running jobs and readable retained results also protect their sessions.
 The service limits body reads to ten seconds. A body that exceeds that time returns HTTP 408 with `request_timeout`.

@@ -316,8 +316,7 @@ test("custom empty spending allowances omit impossible operations without hiding
   for (const field of [
     "hourlyBudgetUsd",
     "dailyBudgetUsd",
-    "networkHourlyBudgetUsd",
-    "networkDailyBudgetUsd",
+    "monthlyBudgetUsd",
     "maxCostUsd",
   ] as const) {
     const provider = { ...defaults.provider, [field]: 0.000001 };
@@ -327,6 +326,22 @@ test("custom empty spending allowances omit impossible operations without hiding
       async () => [],
     );
     assert.deepEqual(app.capabilities(), [], field);
+  }
+  for (const field of [
+    "networkHourlyBudgetUsd",
+    "networkDailyBudgetUsd",
+  ] as const) {
+    const provider = { ...defaults.provider, [field]: 0.000001 };
+    const app = new AssistanceService(
+      { provider },
+      "session-test",
+      async () => [],
+    );
+    assert.deepEqual(
+      app.capabilities()[0].operations,
+      defaults.provider.operations,
+      field,
+    );
   }
   const provider = {
     ...defaults.provider,

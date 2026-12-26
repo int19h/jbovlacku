@@ -246,7 +246,7 @@ Earlier batches and charges remain intact. A spending refusal stops the job.
 The `--max-batches` bound includes every attempt across the retry rounds.
 SIGINT or SIGTERM cancels a backoff wait and stops further attempts.
 Adaptive operator runs save definite 429 batches for automatic retry on a later run.
-They also select unsent local refusals: `billing_operator_limit` (cost ceiling), `billing_history_limit` (history), and `embedding_busy` (local slots).
+They also select unsent local refusals: `billing_operator_limit` (cost ceiling), `billing_monthly_limit` (server 30-day limit), `billing_history_limit` (history), and `embedding_busy` (local slots).
 A later run automatically resumes these saved selections.
 Other unselected earlier failed or ambiguous batches require `retry --batch` or `retry --all`.
 

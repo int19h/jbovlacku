@@ -358,21 +358,31 @@ async function main() {
       const started = performance.now();
       const runStore = vectors;
       const references = await runStore.profileReferences(profileId(profile));
+      let stopMessage: string | undefined;
       const result = await new SemanticIndexer(vectors, assistance).run(id!, {
         concurrency,
         operator: true,
         route,
         beforeFirstBatch: async () => {
-          if (references.length && (await runStore.needsEmbedding(id!)))
-            await probeCompatibility(
-              runStore,
-              assistance!,
-              profileId(profile),
-              profile,
-              requestRoute!,
-              references,
-              stop.signal,
-            );
+          if (references.length && (await runStore.needsEmbedding(id!))) {
+            try {
+              await probeCompatibility(
+                runStore,
+                assistance!,
+                profileId(profile),
+                profile,
+                requestRoute!,
+                references,
+                stop.signal,
+              );
+            } catch (failure) {
+              if (failure instanceof Error) stopMessage ??= failure.message;
+              throw failure;
+            }
+          }
+        },
+        onFailure: (failure) => {
+          if (failure instanceof Error) stopMessage ??= failure.message;
         },
         batchSize,
         batchBytes,
@@ -393,6 +403,9 @@ async function main() {
       output({
         event: "run",
         ...result,
+        ...(result.generation.state !== "completed" && stopMessage
+          ? { message: stopMessage }
+          : {}),
         summary: await vectors.summary(id!),
         elapsed_ms: performance.now() - started,
       });

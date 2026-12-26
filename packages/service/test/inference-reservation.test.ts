@@ -271,23 +271,27 @@ test("generated frames reserve full response descriptions in later task requests
   assert.equal(result.log.answers, 3);
 });
 
-test("network spending configuration defaults to one quarter of each server limit and validates overrides", () => {
+test("network spending configuration uses fixed defaults and validates overrides", () => {
   const defaults = config() as any;
-  assert.equal(defaults.hourlyBudgetUsd, 32);
-  assert.equal(defaults.dailyBudgetUsd, 160);
-  assert.equal(defaults.networkHourlyBudgetUsd, 8);
-  assert.equal(defaults.networkDailyBudgetUsd, 40);
+  assert.equal(defaults.hourlyBudgetUsd, 5);
+  assert.equal(defaults.dailyBudgetUsd, 10);
+  assert.equal(defaults.monthlyBudgetUsd, 100);
+  assert.equal(defaults.networkHourlyBudgetUsd, 1);
+  assert.equal(defaults.networkDailyBudgetUsd, 2);
   const custom = providerConfig(
     {
       JVC_AI_ENABLED: "enabled",
       JVC_AI_HOURLY_BUDGET_USD: "8",
       JVC_AI_DAILY_BUDGET_USD: "30",
+      JVC_AI_MONTHLY_BUDGET_USD: "250",
     },
     async () => "disposable",
   ) as any;
-  assert.equal(custom.networkHourlyBudgetUsd, 2);
-  assert.equal(custom.networkDailyBudgetUsd, 7.5);
+  assert.equal(custom.monthlyBudgetUsd, 250);
+  assert.equal(custom.networkHourlyBudgetUsd, 1);
+  assert.equal(custom.networkDailyBudgetUsd, 2);
   for (const name of [
+    "JVC_AI_MONTHLY_BUDGET_USD",
     "JVC_AI_NETWORK_HOURLY_BUDGET_USD",
     "JVC_AI_NETWORK_DAILY_BUDGET_USD",
   ]) {
@@ -298,9 +302,11 @@ test("network spending configuration defaults to one quarter of each server limi
           async () => "disposable",
         ) as any
       )[
-        name.includes("HOURLY")
-          ? "networkHourlyBudgetUsd"
-          : "networkDailyBudgetUsd"
+        name.includes("MONTHLY")
+          ? "monthlyBudgetUsd"
+          : name.includes("HOURLY")
+            ? "networkHourlyBudgetUsd"
+            : "networkDailyBudgetUsd"
       ],
       0.25,
     );

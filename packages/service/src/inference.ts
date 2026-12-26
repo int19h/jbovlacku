@@ -164,6 +164,7 @@ export interface ProviderConfig {
   embeddingDisabledReason?: string;
   hourlyBudgetUsd: number;
   dailyBudgetUsd: number;
+  monthlyBudgetUsd: number;
   networkHourlyBudgetUsd: number;
   networkDailyBudgetUsd: number;
   onCost?: (reportedUsd: number | null, estimatedUsd: number) => Promise<void>;
@@ -277,6 +278,7 @@ type ProviderEnv = Partial<
     | "JVC_AI_EMBEDDING_INPUT_PRICE"
     | "JVC_AI_HOURLY_BUDGET_USD"
     | "JVC_AI_DAILY_BUDGET_USD"
+    | "JVC_AI_MONTHLY_BUDGET_USD"
     | "JVC_AI_NETWORK_HOURLY_BUDGET_USD"
     | "JVC_AI_NETWORK_DAILY_BUDGET_USD"
     | "JVC_AI_OPERATIONS",
@@ -361,15 +363,21 @@ export function providerConfig(
     };
   const hourlyBudgetUsd = number(
     "JVC_AI_HOURLY_BUDGET_USD",
-    32,
+    5,
     0.000001,
     10000,
   );
   const dailyBudgetUsd = number(
     "JVC_AI_DAILY_BUDGET_USD",
-    160,
+    10,
     0.000001,
     100000,
+  );
+  const monthlyBudgetUsd = number(
+    "JVC_AI_MONTHLY_BUDGET_USD",
+    100,
+    0.000001,
+    1000000,
   );
   return {
     baseUrl: baseUrl.replace(/\/$/, ""),
@@ -393,15 +401,16 @@ export function providerConfig(
     embeddingDisabledReason,
     hourlyBudgetUsd,
     dailyBudgetUsd,
+    monthlyBudgetUsd,
     networkHourlyBudgetUsd: number(
       "JVC_AI_NETWORK_HOURLY_BUDGET_USD",
-      hourlyBudgetUsd / 4,
+      1,
       0.00000025,
       10000,
     ),
     networkDailyBudgetUsd: number(
       "JVC_AI_NETWORK_DAILY_BUDGET_USD",
-      dailyBudgetUsd / 4,
+      2,
       0.00000025,
       100000,
     ),
