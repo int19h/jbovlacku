@@ -396,6 +396,22 @@ pub fn evaluate_context(evaluation: &Evaluation, context: &Context) -> ContextGr
     evaluate_context_with_limit(evaluation, context, MAX_CONTEXT_REFUSALS)
 }
 
+/// Construct the positive graph for one exact comparison context with extra
+/// target IDs (such as virtual definitions belonging to that context).
+pub fn evaluate_context_with_targets(
+    evaluation: &Evaluation,
+    context: &Context,
+    extra_targets: &BTreeSet<String>,
+) -> ContextGraph {
+    resolve_context_indexed::<ExactRows>(
+        evaluation,
+        context,
+        MAX_CONTEXT_REFUSALS,
+        None,
+        extra_targets,
+    )
+}
+
 /// Prepare float rows only. This operation does not rank the context.
 /// When `available` is false, `roots` can be empty despite nonempty `actors`.
 /// Consumers must require `available` before they use roots or rows for ranking.
@@ -1212,14 +1228,27 @@ impl ApproximateContextIndex {
             },
         )
     }
-    pub(crate) fn bound(
+    pub(crate) fn bound_with_targets(
         &self,
         evaluation: &Evaluation,
         context: &Context,
+        extra_targets: &BTreeSet<String>,
     ) -> jvc_core::Result<super::incremental::RankingContextBound> {
         let key = Self::target_key(context);
-        let targets = self.targets.get(&key).map_or(0, BTreeSet::len) as u64;
-        let judgments = self.judgments.get(&key).copied().unwrap_or(0);
+        let stored_targets = self.targets.get(&key);
+        let mut targets = stored_targets.map_or(0, BTreeSet::len) as u64;
+        let mut judgments = self.judgments.get(&key).copied().unwrap_or(0);
+        for id in extra_targets {
+            if stored_targets.is_some_and(|set| set.contains(id)) {
+                continue;
+            }
+            targets = targets.checked_add(1).ok_or_else(count_overflow)?;
+            if let Some(entries) = evaluation.judgments.get(id) {
+                judgments = judgments
+                    .checked_add(entries.len() as u64)
+                    .ok_or_else(count_overflow)?;
+            }
+        }
         let (rules, merged_squares) = self.merged_rules.counts(context)?;
         let shun = evaluation
             .overlay
@@ -1261,8 +1290,19 @@ impl ApproximateContextIndex {
                 .ok_or_else(count_overflow)?,
         })
     }
-    pub(crate) fn context(&self, evaluation: &Evaluation, context: &Context) -> ContextGraph<f64> {
-        resolve_context_indexed::<FloatRows>(evaluation, context, MAX_CONTEXT_REFUSALS, Some(self))
+    pub(crate) fn context_with_targets(
+        &self,
+        evaluation: &Evaluation,
+        context: &Context,
+        extra_targets: &BTreeSet<String>,
+    ) -> ContextGraph<f64> {
+        resolve_context_indexed::<FloatRows>(
+            evaluation,
+            context,
+            MAX_CONTEXT_REFUSALS,
+            Some(self),
+            extra_targets,
+        )
     }
 }
 
@@ -1271,7 +1311,7 @@ fn resolve_context<A: RowArithmetic>(
     context: &Context,
     max_refusals: usize,
 ) -> ContextGraph<A::Value> {
-    resolve_context_indexed::<A>(evaluation, context, max_refusals, None)
+    resolve_context_indexed::<A>(evaluation, context, max_refusals, None, &BTreeSet::new())
 }
 fn overlay_context_refused(evaluation: &Evaluation) -> bool {
     evaluation.reasons.contains("invalid_overlay")
@@ -1296,6 +1336,7 @@ fn resolve_context_indexed<A: RowArithmetic>(
     context: &Context,
     max_refusals: usize,
     index: Option<&ApproximateContextIndex>,
+    extra_targets: &BTreeSet<String>,
 ) -> ContextGraph<A::Value> {
     let calculation = evaluation
         .policy
@@ -1325,7 +1366,7 @@ fn resolve_context_indexed<A: RowArithmetic>(
         return refusal(evaluation.reasons.clone());
     }
     let mut actors = BTreeSet::new();
-    let targets = match index {
+    let mut targets: BTreeSet<&str> = match index {
         Some(index) => index
             .targets
             .get(&(
@@ -1345,6 +1386,7 @@ fn resolve_context_indexed<A: RowArithmetic>(
             .unwrap_or_default(),
         None => context_target_ids(evaluation.publications.values(), context),
     };
+    targets.extend(extra_targets.iter().map(String::as_str));
     let judgments = judgments_for_targets(targets.into_iter(), &evaluation.judgments);
     for values in judgments.values() {
         actors.extend(values.keys().cloned());

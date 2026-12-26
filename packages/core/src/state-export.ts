@@ -1,4 +1,4 @@
-export const STATE_EXPORT_VERSION = 2;
+export const STATE_EXPORT_VERSION = 3;
 
 export interface AccountKey {
   origin: string;
@@ -74,6 +74,8 @@ export interface Publication {
   imported: boolean;
   account: AccountKey | null;
   content_available: boolean;
+  conversions: ("se" | "te" | "ve" | "xe")[];
+  frame_reviewed: boolean;
   eligible: string;
   status: PublicationStatusValue;
   account_control: AccountKey | null;

@@ -491,9 +491,9 @@ async function ownChoices(
     (r) => r.subject === identity && r.value !== "clear",
   );
   // A private rule is the reader's own when its issuer is the reader's key
-  // or a key that the loaded calculation connects to it by a handover, as
-  // in the personal calculation. Other saved rules do not apply.
-  const continuity = app.personal.loadedContinuity;
+  // or a key that the ranking inputs connect to it by a handover. Other
+  // saved rules do not apply.
+  const continuity = app.ranker?.continuity ?? null;
   const actor = (key: string) => continuity?.actors[key] ?? key;
   const reader = app.session.identity;
   const ownRule = (issuer: string) =>
@@ -534,7 +534,7 @@ async function ownChoices(
   if (parts.length) sentences.push(`Your choices: ${parts.join("; ")}.`);
   if (others.length)
     sentences.push(
-      `Private rules saved under another key: ${others.join("; ")}. They apply only when the personal calculation connects that key to yours.`,
+      `Private rules saved under another key: ${others.join("; ")}. They apply only when the ranking inputs connect that key to yours.`,
     );
   if (beforeKey.length)
     sentences.push(

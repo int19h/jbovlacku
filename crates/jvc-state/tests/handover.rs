@@ -3196,7 +3196,7 @@ fn account_references_distinguish_origins_and_import_kinds() {
     fixture.view(vec![10, 11], vec![]);
     let result = evaluate_observed(&fixture.input);
     let export = serde_json::to_value(jvc_state::StateExport::new(&result)).unwrap();
-    assert_eq!(export["state_export_version"], 2);
+    assert_eq!(export["state_export_version"], 3);
     assert_eq!(export["accounts"].as_object().unwrap().len(), 3);
     assert_eq!(export["account_controls"].as_object().unwrap().len(), 3);
     for (id, expected, applied) in [

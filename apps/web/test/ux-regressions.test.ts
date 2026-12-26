@@ -1,13 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import {
-  acceptFirstSignature,
-  createIdentity,
-  fixture,
-  openWord,
-} from "./helpers.ts";
-
-const firstScore = (page: Page) =>
-  page.locator("article.definition").first().getByRole("img");
+import { fixture, openWord } from "./helpers.ts";
 
 type Hit = {
   word?: { spelling?: string };
@@ -58,16 +50,6 @@ async function routeImportedPreview(page: Page, edit?: (hit: Hit) => void) {
     }
     await route.fulfill({ response, json: body });
   });
-}
-
-async function choosePersonal(page: Page) {
-  await page.getByRole("link", { name: /^Trust:/ }).click();
-  await page
-    .getByRole("radio", { name: "Mine: site view + my choices" })
-    .check();
-  await expect(
-    page.getByRole("link", { name: "Trust: personal view" }),
-  ).toBeVisible();
 }
 
 test("server search rows show rafsi, attribution, date, and notes from the search response", async ({
@@ -216,71 +198,10 @@ test("the preview date bound keeps the date label the row reads", async ({
   );
 });
 
-test("a stale personal calculation is not presented as this page's calculation", async ({
+test("the unavailable note follows the latest ranking failure", async ({
   page,
 }) => {
-  await createIdentity(page);
-  await choosePersonal(page);
-  await openWord(page, "cukta");
-  const panel = page.getByRole("region", { name: "Personal view" });
-  await expect(panel).toContainText(
-    /Personal view calculated in this browser from \d+ verified records\./,
-  );
-  await expect(firstScore(page)).toHaveAttribute(
-    "aria-label",
-    /in your personal view$/,
-  );
-  // A new signed judgment moves the server to a newer snapshot.
-  await openWord(page, "vlacku");
-  await page
-    .locator("article.definition")
-    .first()
-    .getByRole("button", { name: "Endorse" })
-    .click();
-  await acceptFirstSignature(page);
-  await expect(page.getByRole("status")).toHaveText(
-    "Your endorsement is published.",
-  );
-  await page.evaluate(() => {
-    const anchor = document.createElement("a");
-    anchor.href = "/word/cukta?fresh=1";
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-  });
-  await expect(page).toHaveTitle("cukta · jbovlacku");
-  // Every part of the page now says the same thing: the ready calculation
-  // belongs to another snapshot, and this page has no personal scores.
-  await expect(
-    page.getByText(
-      /Personal scores are unavailable: The local calculation uses another snapshot or view/,
-    ),
-  ).toBeVisible();
-  await expect(panel).toContainText(
-    "Personal scores are unavailable for this snapshot.",
-  );
-  await expect(panel).not.toContainText(/verified records\./);
-  await expect(firstScore(page)).toHaveAttribute(
-    "aria-label",
-    "Score unavailable in the personal view",
-  );
-  await page
-    .getByRole("button", { name: "Recompute for this snapshot" })
-    .click();
-  await expect(firstScore(page)).toHaveAttribute(
-    "aria-label",
-    /in your personal view$/,
-  );
-  await expect(panel).toContainText(
-    /Personal view calculated in this browser from \d+ verified records\./,
-  );
-  await expect(panel).not.toContainText("for another snapshot");
-});
-
-test("the unavailable note follows the latest calculation failure", async ({
-  page,
-}) => {
-  await page.route("**/api/v1/inventory?*", (route) =>
+  await page.route("**/api/v1/ranking-base?*", (route) =>
     route.fulfill({ status: 500, body: "broken" }),
   );
   await page.goto("/trust");
@@ -288,65 +209,18 @@ test("the unavailable note follows the latest calculation failure", async ({
     .getByRole("radio", { name: "Mine: site view + my choices" })
     .check();
   await openWord(page, "cukta");
-  const panel = page.getByRole("region", { name: "Personal view" });
   const note = page.getByText(/Personal scores are unavailable:/);
-  await expect(note).toContainText("Request failed (500).");
-  // A retry that fails in a new way replaces the reason in both places.
-  await page.unroute("**/api/v1/inventory?*");
-  await page.route("**/api/v1/inventory?*", (route) => route.abort());
-  await panel.getByRole("button", { name: "Recompute from records" }).click();
-  await expect(panel).toContainText("No connection to the server.");
-  await expect(note).toContainText("No connection to the server.");
+  await expect(note).toContainText(
+    "The ranking base did not load. Request failed (500).",
+  );
+  // A retry that fails in a new way shows the new reason.
+  await page.unroute("**/api/v1/ranking-base?*");
+  await page.route("**/api/v1/ranking-base?*", (route) => route.abort());
+  await note.getByRole("button", { name: "Try again" }).click();
+  await expect(note).toContainText(
+    "The ranking base did not load. No connection to the server.",
+  );
   await expect(note).not.toContainText("Request failed (500).");
-});
-
-test("the recompute button keeps focus while the note follows the calculation", async ({
-  page,
-}) => {
-  await createIdentity(page);
-  await choosePersonal(page);
-  await openWord(page, "cukta");
-  const panel = page.getByRole("region", { name: "Personal view" });
-  await expect(panel).toContainText(
-    /Personal view calculated in this browser from \d+ verified records\./,
-  );
-  await openWord(page, "vlacku");
-  await page
-    .locator("article.definition")
-    .first()
-    .getByRole("button", { name: "Endorse" })
-    .click();
-  await acceptFirstSignature(page);
-  await expect(page.getByRole("status")).toHaveText(
-    "Your endorsement is published.",
-  );
-  await page.evaluate(() => {
-    const anchor = document.createElement("a");
-    anchor.href = "/word/cukta?fresh=1";
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-  });
-  await expect(page).toHaveTitle("cukta · jbovlacku");
-  const recompute = page.getByRole("button", {
-    name: "Recompute for this snapshot",
-  });
-  const note = page.getByText(/Personal scores are unavailable:/);
-  await expect(recompute).toBeVisible();
-  // Hold the inventory so the busy state lasts, then refuse it.
-  let release = () => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route("**/api/v1/inventory?*", async (route) => {
-    await held;
-    await route.abort();
-  });
-  await recompute.focus();
-  await page.keyboard.press("Enter");
-  await expect(note).toContainText("The local calculation is not ready yet.");
-  await expect(recompute).toBeFocused();
-  release();
-  await expect(note).toContainText("No connection to the server.");
-  await expect(recompute).toBeFocused();
 });
 
 test("focus stays on a row link when the signed record upgrades the attribution line", async ({
@@ -405,189 +279,4 @@ test("a malformed preview list takes the documented fallback", async ({
     .filter({ has: page.getByRole("link", { name: "cukta", exact: true }) });
   // The row reads the rafsi from the word's claims, as an older response does.
   await expect(cukta.locator(".rafsi")).toHaveText("cku");
-});
-
-test("score titles and the source line follow a cancelled recompute", async ({
-  page,
-}) => {
-  await createIdentity(page);
-  await choosePersonal(page);
-  await openWord(page, "cukta");
-  const panel = page.getByRole("region", { name: "Personal view" });
-  await expect(panel).toContainText(/verified records\./);
-  await openWord(page, "vlacku");
-  await page
-    .locator("article.definition")
-    .first()
-    .getByRole("button", { name: "Endorse" })
-    .click();
-  await acceptFirstSignature(page);
-  await expect(page.getByRole("status")).toHaveText(
-    "Your endorsement is published.",
-  );
-  await page.evaluate(() => {
-    const anchor = document.createElement("a");
-    anchor.href = "/word/cukta?fresh=1";
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-  });
-  await expect(page).toHaveTitle("cukta · jbovlacku");
-  const sourceLine = page.locator("details.word-source .body p", {
-    hasText: "The local calculation is for snapshot",
-  });
-  await expect(sourceLine).toHaveCount(1);
-  await expect(firstScore(page)).toHaveAttribute(
-    "title",
-    /The local calculation is for snapshot/,
-  );
-  // Hold the inventory so the recompute stays busy, then cancel it.
-  await page.route("**/api/v1/inventory?*", () => new Promise(() => {}));
-  await page
-    .getByRole("button", { name: "Recompute for this snapshot" })
-    .click();
-  await panel.getByRole("button", { name: "Cancel" }).click();
-  await expect(panel).toContainText("cancelled");
-  // No local calculation exists any more, so nothing on the page names one.
-  await expect(firstScore(page)).toHaveAttribute("title", /cancelled/);
-  await expect(sourceLine).toHaveCount(0);
-  await page.getByText("Score details").first().click();
-  await expect(
-    page.locator("details.judgment-details .body").first(),
-  ).toContainText("cancelled");
-});
-
-test("the note reconciles a status that changed during the own-history read", async ({
-  page,
-}) => {
-  await createIdentity(page);
-  await page.evaluate(async () => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    await new LocalStore().setPreferences({
-      viewMode: "personal",
-      myJudgmentsFirst: true,
-    });
-  });
-  let offline = false;
-  let release = () => {};
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  const heads = page.waitForRequest("**/api/v1/identity-heads/**");
-  await page.route("**/api/v1/identity-heads/**", async (route) => {
-    await gate;
-    await route.continue();
-  });
-  await page.route("**/api/v1/inventory?*", (route) =>
-    offline ? route.abort() : route.fulfill({ status: 500, body: "broken" }),
-  );
-  await page.goto("/word/cukta?lang=en");
-  const panel = page.getByRole("region", { name: "Personal view" });
-  const note = page.getByText(/^Personal scores are unavailable:/);
-  try {
-    await expect(panel).toContainText("Request failed (500).");
-    await heads;
-    offline = true;
-    await panel.getByRole("button", { name: "Recompute from records" }).click();
-    await expect(panel).toContainText("No connection to the server.");
-  } finally {
-    release();
-  }
-  await expect(note).toContainText("No connection to the server.");
-  await expect(note).not.toContainText("Request failed (500).");
-});
-
-test("a previous site calculation is not named as personal", async ({
-  page,
-}) => {
-  await createIdentity(page);
-  await openWord(page, "cukta");
-  await page.getByText("Source and scores", { exact: true }).click();
-  await page.getByText("Check the scores locally", { exact: true }).click();
-  await page.getByRole("button", { name: "Recompute from records" }).click();
-  await expect(
-    page.getByRole("region", { name: "Local calculation" }),
-  ).toContainText("Site view calculated in this browser");
-  await openWord(page, "vlacku");
-  await page
-    .locator("article.definition")
-    .first()
-    .getByRole("button", { name: "Endorse" })
-    .click();
-  await acceptFirstSignature(page);
-  await expect(page.getByRole("status")).toHaveText(
-    "Your endorsement is published.",
-  );
-  await choosePersonal(page);
-  // Record every text the personal panel shows on the fresh word page.
-  await page.evaluate(() => {
-    const lines: string[] = [];
-    (window as unknown as { panelLines: string[] }).panelLines = lines;
-    const read = () => {
-      const node = document.querySelector(
-        '[role="region"][aria-label="Personal view"] p',
-      );
-      if (node?.textContent && lines.at(-1) !== node.textContent)
-        lines.push(node.textContent);
-    };
-    new MutationObserver(read).observe(document.body, {
-      subtree: true,
-      childList: true,
-      characterData: true,
-    });
-    const anchor = document.createElement("a");
-    anchor.href = "/word/cukta?fresh=1";
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-  });
-  await expect(page.locator("article.definition").first()).toBeVisible();
-  const lines = await page.evaluate(
-    () => (window as unknown as { panelLines: string[] }).panelLines,
-  );
-  // The last completed calculation is the site calculation, so the panel
-  // names it as such until a personal calculation finishes.
-  expect(lines[0], JSON.stringify(lines)).toMatch(
-    /^Site view calculated in this browser from \d+ verified records for another snapshot\./,
-  );
-});
-
-test("open score details follow a retry that fails differently", async ({
-  page,
-}) => {
-  await page.goto("/preferences");
-  await page.evaluate(async () => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    await new LocalStore().setPreferences({ viewMode: "personal" });
-  });
-  let offline = false;
-  await page.route("**/api/v1/inventory?*", (route) =>
-    offline ? route.abort() : route.fulfill({ status: 500, body: "broken" }),
-  );
-  await page.goto("/word/cukta?lang=en");
-  const panel = page.getByRole("region", { name: "Personal view" });
-  const note = page.getByText(/^Personal scores are unavailable:/);
-  // One definition and one rafsi, each with its disclosure open.
-  const blocks = [
-    page.locator("article.definition").first(),
-    page.locator('[aria-labelledby="rafsi-h"] .definition').first(),
-  ].map((row) => row.locator("details.judgment-details").first());
-  for (const block of blocks) {
-    await block.locator("summary").click();
-    await expect(block.locator(".body")).toContainText("Request failed (500).");
-  }
-  offline = true;
-  await panel.getByRole("button", { name: "Recompute from records" }).click();
-  await expect(panel).toContainText("No connection to the server.");
-  await expect(note).toContainText("No connection to the server.");
-  for (const block of blocks) {
-    // The disclosure stays open, and its text gives the current reason.
-    await expect(block).toHaveAttribute("open", "");
-    const reason = block
-      .locator(".body p.small")
-      .filter({ hasText: "Your personal view" });
-    await expect(reason).toContainText("No connection to the server.");
-    await expect(reason).not.toContainText("Request failed (500).");
-    await expect(
-      block.getByRole("link", { name: "Open the Trust page" }),
-    ).toBeVisible();
-  }
 });

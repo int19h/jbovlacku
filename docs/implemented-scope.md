@@ -34,7 +34,9 @@ The draft model preserves these hints for review.
 Before a new signature, the author must replace retired tags with current standard or custom HTTPS tags, or remove them.
 Explicit alias replacement preserves the note, abstractor, and relation arity. After that action, identical tags and alternatives appear once.
 
-The shared core computes virtual place-conversion identifiers and converted definition content, while no page, endpoint, or judgment uses them yet.
+The shared core computes virtual place-conversion identifiers and converted definition content.
+The evaluator admits and counts judgments on virtual definitions, and word ranking accepts conversion groups.
+No service endpoint exposes virtual definitions yet, and no client can sign a judgment on one yet.
 
 ## Server and storage
 
@@ -190,7 +192,7 @@ Reads pinned to an earlier retained snapshot use that snapshot's state. Word pag
 The browser supports anonymous lookup, verified definition pages, encrypted key backups with a recovery test, and signed delivery with per-server receipts.
 Public identity pages show the signed profile, counts, and activity. Trust actions offer a private rule or a public signed record.
 Private trust and Ignore controls apply each addition or removal in one storage transaction, so concurrent unrelated choices remain saved.
-A private choice saves the profile name on screen. The Trust page and the personal score details show that name with the fingerprint, and do not ask the server for the name of a person because of a private choice. A private choice that the reader saves or removes while a record download runs starts that download again.
+A private choice saves the profile name on screen. The Trust page and the personal score details show that name with the fingerprint, and do not ask the server for the name of a person because of a private choice.
 The local key edits its public profile, with a signed preview of the name, biography, and HTTPS links under the format limits. A rafsi pair link opens the pair's word and rafsi from the local search packages.
 The browser keeps the key's own records that it fetched from a server, so later signatures read them locally. It handles at most 4,096 own events for each key and 64 concurrent branches. Above those limits it refuses to sign in this browser and says so. After a handover, the events of each earlier key have the same limit of their own.
 The Not delivered page lists waiting and stopped records. The header marker counts the same records, and stopped rows offer Resume and Save as file. “Save them as a file” holds every record without a saved acceptance from each recipient, also one whose first send still runs or that another window signed.
@@ -252,7 +254,7 @@ Stored completion or unconfirmable evidence keeps later loads quiet.
 If the evidence cannot be stored, a later page load can read the receipt again and show the notice again.
 HTTP 408 and 429 responses remain transient. Local marker failures do not relabel completed edits.
 Public profiles skip restoration for identities that are not current or retired local keys.
-Personal recomputation also waits for locally accepted records before it downloads the next snapshot.
+After the reader's own record is accepted, a fresh word read waits for that record in both views.
 These waits stop after fifteen seconds and preserve accepted delivery evidence for another refresh.
 A full-dictionary evaluation can outlast that wait. A refresh reuses the accepted record without another signature.
 
@@ -512,7 +514,7 @@ The empty shell announcement region stays available to assistive software. Fast 
 The inline assistance status also stays available while empty and announces a fast save.
 A failed assistance save uses one live status region. A result after navigation uses the shell status.
 The first-signature dialog shows storage errors inside the dialog and permits another attempt.
-Browser tests cover these outcomes, focus, saved off-state reloads, and receipt waits before personal recomputation.
+Browser tests cover these outcomes, focus, saved off-state reloads, and receipt waits on fresh word reads in both views.
 The assistance tests bind delayed capability responses to held requests and cover an older response that finishes during a newer hold.
 
 ### Server assistance
@@ -638,42 +640,28 @@ The float profile supports admission, row preparation, propagation, decisions, a
 Its [current limits](#f64-profile-limits) describe synchronous calls and owned tasks.
 The pages name the profile of each supported result and its route rule. An unknown profile leaves scores unavailable.
 Site calculation metadata uses the digest of canonical JSON null for its absent overlay. An explicit empty overlay keeps its own digest.
-The server also gives the public ranking inputs of a word and the ranking base of a snapshot and view. The core can rank a word from these two objects and a private overlay. The browser does not use them yet.
-The personal view downloads the snapshot records, authenticates each envelope and body once at sync, and ranks words locally with the private overlay.
+The server also gives version 2 public ranking inputs of a word and the version 2 ranking base of a snapshot and view.
+Version 2 omits empty arrays and false flags on the wire, and `GET /words/ID` passes no conversion groups yet.
+In the personal view, the browser requests `inputs=1` on score-bearing word reads from the home server and loads `/api/v1/ranking-base` on demand.
+It builds the version 2 overlay in memory from the saved private preferences and the current session identity.
 It adds the current identity with allocation 1 only when its continuity group has no allocation or private root change.
 Zero allocations and removals also prevent that addition. It applies private blocks and public shuns as local blocks.
-Sync has no total event-count or record-byte quota. It retains the per-record, per-body, and per-page bounds, and stops an inventory traversal as soon as its count passes the manifest count for that kind.
-The browser reads cached records in batches of 256. It commits each records page of at most 200 in one transaction.
-An interrupted sync reuses every committed record. The committed inventory defines the record set, and the worker skips stray records.
-A streaming digest compares the envelopes with the manifest. Sync does not retain the complete record text in memory.
-Storage-quota and out-of-memory failures, including WebAssembly memory-growth traps, produce distinct messages during sync and evaluation.
 
-Sync stores a versioned projection row with each record. Database version 6 clears legacy records and projections for a fresh sync.
-No legacy normalization write remains. Sync reads the latest inventory once and supplies that value to every page write.
-A small snapshot-ID key lets a write detect and refresh an outdated inventory copy. A bodyless write never replaces a record or row that already has a body.
-The row holds the complete evaluation projection in the compact arena's generic form. A store-wide producer value records which core build wrote the rows.
-The value is `mixed` when two builds wrote them. Sync records which `latest` snapshot (or none) it started from. Inventory commits carry the producer forward, abort with a retryable superseded error if another tab changed `latest` meanwhile, abort if any inventory record or import selection is missing from storage, and leave only the `latest` inventory object, the committed snapshot's projection metadata, and the records, projection rows, and import selections that the committed snapshot names. Every older inventory object, projection metadata entry, record, projection row, and import selection is deleted in the same transaction.
+A dedicated Web Worker loads WebAssembly at its first ranking and runs `PersonalRanker` over the base, the word inputs, and the overlay.
+`PersonalRanker` restores omitted version 2 defaults and refuses version 1 or unknown input versions.
+The page-side ranker keeps the two most recent bases and 64 recent word rankings in memory.
+The worker retains at most two `PersonalRanker` instances and frees an evicted instance.
+The ranker processes one worker job at a time and terminates the worker when an active page render aborts.
+The personal view writes nothing to IndexedDB, `localStorage`, or browser caches, and it sends no request when a private choice or key changes.
+A missing input, a missing base, or an unsupported input version leaves personal scores unavailable with an exact reason and offers the site view without substituting site scores.
+"Recompute from records" in the site view still uses the version 6 record and projection stores until the version 7 database upgrade deletes that path.
 
-The row digest covers every inventory row. For each row, the core hashes the record ID, the row length as an unsigned 64-bit little-endian integer, and the row bytes with SHA-256. The digest is the bytewise XOR of these hashes. Each addition or removal XORs the same per-row hash.
-
-Record and late-body writes, inventory commits, record deletion, and rebuilds maintain the stored digest for `latest`. A commit also removes pruned IDs in its delta, recomputes the row digest and count from the retained rows when re-committing the same snapshot or when rows are missing, and records an incremental advance descriptor when the committed snapshot is a bounded append to the previous `latest` snapshot. Advance writes no rows or metadata. It verifies the new snapshot's stored digest by XORing its added rows into the verified base digest before using the advance session.
-
-The digest detects accidental damage only. It is not a defense against a party who can write to this origin's storage. The client trusts that party.
-
-The worker reads rows in batches of 256 in one read-only transaction. That transaction also reads the `latest` inventory, live producer, snapshot metadata, and cached import selections. Both producer values must name the current build. The worker makes sure that the `latest` inventory and snapshot binding match. It skips stray row keys and compares the digest with exactly the inventory rows it read.
-
-A missing row triggers an atomic rebuild from the original records for the current `latest` snapshot. If `latest` changed or an original record is missing, that rebuild aborts without clearing rows. A row that is `missing` when the snapshot retains its body also triggers a rebuild. If the cached body is still absent, the rebuild reports the missing-body error. The rebuild authenticates every original again. It projects every cached body even when the current snapshot does not retain it. It writes fresh rows and metadata for `latest`, and then loads the rows.
-
-At load, the core changes a descriptor-bearing row to `missing` when the current snapshot does not retain that body. The page compares selection sets by hashing their content-hash list and sends only the database name, snapshot binding, and calculation options. It does not read or transfer the record set or the selection map; incremental advances inherit the base session's import selections.
-
-The browser receives a small summary with availability, reasons, selected view, and event count. Full and incremental loads include the actor map. If the base was available, an overlay reply omits that map, and the page keeps the base's map. If the new overlay refuses, that map still matches the records. A refused base holds no actors, so the overlay reply after a refused load includes the map. The browser does not export the full evaluation state or a state delta. The loaded session supplies continuity without a separate evaluation. A base with `resource_unavailable` always rebuilds. Otherwise, the session credits the old overlay's charge before it decides whether the new overlay fits. If it fits, applying a private overlay, removing it, or changing calculation mode repeats only the overlay validity and availability checks; if not, the session rebuilds with the new overlay. The record map and evaluation results are shared until an incremental update needs to change them. Applying an overlay keeps the session's update statistics.
-
-The calculator compares the previous inventory's digest, count, record order, and unretained body hashes. Every earlier ID must remain in the same relative order. Every previously retained body must stay retained. New IDs can occupy any inventory position, including records with new retained bodies.
-
-The calculator reads the live producer, the new snapshot's stored digest, and only the added rows in one read-only transaction. It reads the new records separately and sends their rows in inventory order. It requires the verified base digest plus the added-row delta to equal the stored new digest. A mismatch or a different producer build uses the full row load instead of advance. A removal, reorder, missing or mismatched previous inventory, or missing previous body metadata uses the full row load. The same fallback applies when a previously retained body is no longer retained. It also applies when a newly retained body is shared with an earlier unretained record. A retained hash that no added record carries, more than 64 added records, a missing added record or row, a changed view, or changed import selections also uses the full row load. Overlay and mode changes do not rebuild the graph except for the resource case above.
-
-A failed advance retries once with the full row load when `latest` is unchanged. When a sync is superseded by a newer commit in another tab, the calculator uses the new `latest` inventory without resyncing the older snapshot. If another tab cleared the cached inventory during the sync so no `latest` inventory remains, the calculator syncs once more against that empty `latest` state. When a load or advance fails because another tab committed a newer `latest` snapshot while it ran, the calculator re-reads `latest` and retries once with it. The worker is replaced when the failure was fatal or left no valid session. Fatal worker failures also clear the loaded session. Ordinary request errors keep a valid session. A same-key retry after an ordinary failure restores its ready status and sends no worker request. An empty delta under a different key uses the full row load.
-A cancelled or incomplete local calculation keeps personal scores unavailable and offers the site view. "Recompute from records" compares a local site-view calculation with the server scores.
+Under the phone condition (390 by 844 viewport, 6x CPU restriction on the page thread) over the 89,688-record, 31,667-word English snapshot, prototype first-word ranking took 0.35 to 1.03 seconds.
+Later words and private-choice changes took 9 to 32 milliseconds, with 35 to 56 MiB of renderer PSS growth and zero persistent storage.
+In that version 1 timing run, the base was 330 bytes and core word inputs had a 502-byte median and a 3,764-byte p99.
+With the 36-actor `run2` synthetic activity capture, the base was 34,258 bytes and version 1 word inputs had a 3,825-byte p99.
+First-word ranking there took 0.32 to 0.96 seconds, and later words took 28 to 284 milliseconds.
+In version 2 over the 31,667-word snapshot, the base stays 330 bytes and HTTP `ranking_inputs` has a 751-byte median and a 4,535-byte p99 (1,093-byte p99 gzipped).
 
 <a id="f64-profile-limits"></a>
 
@@ -742,6 +730,11 @@ They check sentences in the first-signature dialog, identity continuity, and Pub
 The [ranking measurements](../crates/jvc-rank/README.md) cover eleven synthetic scenarios in native Rust and WebAssembly.
 The weighted sixteen-actor case takes 8.119 seconds in WebAssembly despite zero completed expansion work.
 The expansion budget does not bound total CPU time. These measurements do not establish performance for real community graphs.
+Local ranking from public ranking inputs runs the same `jvc_rank::rank` function as the server's site view.
+Its time depends on the public trust graph rather than the size of the dictionary.
+Under the phone condition, synthetic dense graphs with 36 actors and 169 random rules take 21 to 36 seconds on a two-definition word.
+They take 532 to 538 seconds on a 29-definition word, with 119 to 142 MiB of renderer PSS.
+Slow rankings do not block public reads on the page, and the reader can switch to the site view.
 
 The state work budget counts logical units across layout, dependency setup, closure construction, lifecycle, registers, retention, accounts, certificates, and downstream passes. One unit stands for one record, one dependency edge, one propagated missing ID, one range a union copies, or one evaluator inner-loop step.
 The default work budget is `10,000,000 + 256 * records + 16 * predecessors + selection_ids`.
