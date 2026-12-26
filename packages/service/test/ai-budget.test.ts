@@ -2180,7 +2180,7 @@ test("9.3: a person at a full server reads that AI help is busy, and only a pers
   assert.equal(stranger.code, "billing_pending");
   assert.equal(
     stranger.message,
-    "AI help is busy for now on this server until 09:02 UTC.",
+    "AI help is busy for now on this server. Try again by 09:02 UTC or sooner.",
   );
   // A second session on the first network has no results of its own.
   const neighbor = await refusal(
@@ -2577,3 +2577,68 @@ for (const { name, spentUsd, pair, starts } of [
       gate.resolve();
     }
   });
+
+test("9.2: the room for another network is exactly the price of ordinary help with places", async (t) => {
+  const clock = Date.UTC(2026, 11, 22, 9, 0, 0);
+  t.mock.method(Date, "now", () => clock);
+  const gate = deferred();
+  const provider: ProviderConfig = {
+    ...providerConfig(
+      { JVC_AI_ENABLED: "enabled" },
+      async () => "disposable-d2-key",
+    )!,
+    fetch: (async () => {
+      await gate.promise;
+      return Response.json(definitionCompletion(0.01));
+    }) as typeof fetch,
+  };
+  const task = definitionRequest();
+  const quote = estimateAssistanceCost(task, [], provider);
+  // The reference is a root word with 4,096 characters of meaning and no other text.
+  const room = estimateAssistanceCost(
+    {
+      ...task,
+      operation: "places-glosses",
+      draft_revision: "a",
+      language: "aa",
+      meaning: "M".repeat(4096),
+      current: {
+        ...task.current,
+        word_type: null,
+        classification: null,
+        spelling: "",
+        text: [],
+      },
+    },
+    [],
+    provider,
+  );
+  const places = gismuPlacesRequestWithReservation(1.8, provider).request;
+  assert.ok(room >= estimateAssistanceCost(places, [], provider));
+  const boundary = quote + quote + room;
+  try {
+    for (const [hourlyBudgetUsd, secondStatus] of [
+      [boundary, 202],
+      [boundary - 0.000001, 429],
+    ]) {
+      const app = buildApp({ ...provider, hourlyBudgetUsd }, () => clock);
+      const start = async (
+        request: AssistRequest,
+        network: string,
+        headers: Record<string, string>,
+      ) => (await app.route("/assist", headers, request, network))!;
+      const network = "198.51.100.1";
+      const headers = await app.session(network);
+      assert.equal((await start(task, network, headers)).status, 202);
+      const second = await start(task, network, headers);
+      assert.equal(second.status, secondStatus);
+      if (secondStatus === 429)
+        assert.equal((await second.json()).code, "billing_network_busy");
+      const other = "203.0.113.2";
+      const help = await start(places, other, await app.session(other));
+      assert.equal(help.status, 202, await help.clone().text());
+    }
+  } finally {
+    gate.resolve();
+  }
+});

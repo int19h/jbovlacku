@@ -491,10 +491,11 @@ test("9.3: editor shows clear text and stays usable by hand for every AI budget 
     },
     {
       code: "billing_pending",
-      message: "AI help is busy for now on this server until 14:02 UTC.",
+      message:
+        "AI help is busy for now on this server. Try again by 14:02 UTC or sooner.",
       retryAfter: "60",
       expected:
-        /AI help is busy for now on this server until .+\. You can fill the fields in by hand\./,
+        /AI help is busy for now on this server\. Try again by .+ or sooner\. You can fill the fields in by hand\./,
     },
     {
       code: "billing_monthly_limit",

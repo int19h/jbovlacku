@@ -2587,7 +2587,7 @@ export class AssistanceService {
       : failures.some((item) => item.hasActive)
         ? [
             "billing_pending",
-            `AI help is busy for now on this server until ${time}.`,
+            `AI help is busy for now on this server. Try again by ${time} or sooner.`,
           ]
         : [
             "billing_limit",
@@ -2891,7 +2891,7 @@ export class AssistanceService {
         [until],
       );
     return this.retry(
-      `AI help is busy for now on this server until ${utcTimeText(until, now)}.`,
+      `AI help is busy for now on this server. Try again by ${utcTimeText(until, now)} or sooner.`,
       [until],
       "billing_pending",
     );
