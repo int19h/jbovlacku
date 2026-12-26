@@ -37,6 +37,8 @@ interface TrustOptions {
 export interface OwnChange {
   /** The targets of the judgments that this tab just saved. */
   judged?: ReadonlySet<string>;
+  /** The targets of the status choices that this tab just saved. */
+  restated?: ReadonlySet<string>;
 }
 interface OwnRead {
   history: Promise<OwnHistory | null>;
@@ -67,6 +69,10 @@ export class OwnState {
   subscribe(listener: (change: OwnChange) => void) {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+  /** Returns the authenticated history, or null when it cannot be read. */
+  history(): Promise<OwnHistory | null> {
+    return this.current((read) => read.history);
   }
   /** Returns the judgments, or null when no history can be read. */
   registers(): Promise<OwnRegisters | null> {
@@ -177,10 +183,10 @@ export class OwnState {
     if (this.cache?.onePage) this.cache = null;
   }
   /** Reads the history again, for a change of the saved records. */
-  invalidate(judged?: ReadonlySet<string>) {
+  invalidate(change: OwnChange = {}) {
     this.cache = null;
     for (const listener of [...this.listeners])
-      notifyListener(listener, { judged });
+      notifyListener(listener, change);
   }
 }
 export interface App {

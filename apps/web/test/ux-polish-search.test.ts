@@ -200,7 +200,7 @@ test("remote rows keep a server status of unavailable", async ({ page }) => {
   ).toContainText("status: unavailable");
   await expect(
     results.locator("article").filter({ hasText: "fixture-deprecated" }),
-  ).toContainText("status: deprecated");
+  ).toContainText("status: retired");
   await expect(results.getByText(/^status: /)).toHaveCount(2);
 });
 

@@ -1,9 +1,10 @@
 import type { RenderContext } from "../app/router.ts";
 import { append, button, el, p } from "../lib/dom.ts";
+import { onePress } from "../lib/double-press.ts";
 
 export interface ConfirmSheetOptions {
   title: string;
-  lines: string[];
+  lines: (string | HTMLElement)[];
   confirm: string;
   fallbackFocus: HTMLElement;
 }
@@ -14,7 +15,8 @@ let sheetCounter = 0;
  * Opens an in-app confirmation dialog and resolves true only when the reader
  * chooses the confirm button while the current page render stays live.
  * Repeated Enter keydown events are ignored so holding Enter on the opener
- * cannot also accept the dialog.
+ * cannot also accept the dialog. The mark gives a double click on the opener,
+ * or on a button of the dialog, the result of one click.
  */
 export function confirmSheet(
   context: RenderContext,
@@ -30,6 +32,7 @@ export function confirmSheet(
     const dialog = el("dialog", {
       class: "sheet",
       "aria-labelledby": titleId,
+      ...onePress,
     });
     const proceed = button(
       options.confirm,
@@ -47,7 +50,9 @@ export function confirmSheet(
       el(
         "div",
         { class: "stack small" },
-        ...options.lines.map((line) => p(line)),
+        ...options.lines.map((line) =>
+          typeof line === "string" ? p(line) : line,
+        ),
       ),
       el(
         "div",

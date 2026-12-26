@@ -619,7 +619,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     word.definitions.length &&
     word.definitions.every((d) => statusOf(d) === "deprecated")
   )
-    part.append(p("No active definitions in this snapshot.", "small"));
+    part.append(p("No active definitions in this view.", "small"));
   // A note that offers the score order after the reader has started
   // reading, and the list of definitions with their layer notes.
   const orderSlot = el("div", { class: "word-order-note" });
@@ -658,6 +658,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       status: statusOf(definition),
       revisions: allRecords,
       word,
+      context,
       onChange: refresh,
       // Score details show reviewers, which a first personal draw does not
       // know yet. The update adds them.
@@ -691,7 +692,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         (s) => rationalSign(s.net[0]) === 0 && rationalSign(s.net[1]) === 0,
       );
     const why = deprecated
-      ? "Deprecated definitions are not ranked against each other."
+      ? "Retired definitions are not ranked against each other."
       : `The pairwise comparisons do not put the definitions in this group in one order.${allZero ? " Every score in this group is zero." : ""}`;
     return p(
       `${plural(size, "alternative")} with unresolved order. ${why} ${myJudgmentsFirst ? "Your judgments appear first within this layer." : "Presentation order follows event IDs."}`,

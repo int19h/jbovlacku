@@ -488,6 +488,9 @@ If the action changed, the press does nothing. A press never acts on another rec
 The arrows show the signed choice in every state of its delivery. A line beside them describes the delivery of the current heads of that judgment. The line goes after every recipient accepted them. “Not delivered yet” means that a record needs only a send. If delivery is stopped, refused, not possible or not confirmed, the line says so and names the Not delivered page. The line comes from the delivery summary and follows each later outcome on the open page.
 A delivery outcome changes only this line. Only a history read changes the judgment that a page shows. A saved clear removes the obsolete Clear action.
 If the history for signing is incomplete, the app refuses the judgment. The app can sign from the history saved in this browser. An arrow for a target with no judgment in that history then signs the value of the arrow. The page shows that judgment as unknown before the press.
+A status choice for an own definition uses the same history, the same signing path and the same rules for saved history.
+The card shows a saved choice that the snapshot of the page does not contain yet. It never changes the public status, the score or the order for that choice, and it offers no second signature.
+The card also names an unfinished delivery of the latest own status record, with a link to the outbox. That line follows the outbox alone, so it stays when the home server already shows the choice and another server still lacks the record.
 A judgment never needs information about trusted people.
 An open Score details disclosure starts to follow history changes before its first read finishes.
 Score details uses the same known judgment as the arrows. Before signing a Clear or conflict choice, the signer checks that the approved register heads still match.
@@ -1483,6 +1486,19 @@ It does not offer automatic blessing of future edits. That feature needs a later
 An author can separately deprecate an old native definition. The preview explains that this makes its stored judgments inactive while deprecated.
 Restoration reactivates those judgments. It does not notify readers that everyone endorsed the content again.
 
+The full card on the word page and on the permanent definition page shows the status of a native definition. Every reader sees the state from the word answer.
+A conflict, a key handover in dispute, missing key history and a missing status each have their own sentence. A conflict and an uncertain state list their status records as links.
+“Retire” and “Restore” stand beside “Revise”. They need a readable body, native authority, and a selected key that acts for the controller at the snapshot and view of the page. That key has no retirement, compromise, suspension or successor.
+The authenticated own history must be complete. It must reach the publication through the accepted handovers of the key. The key that signed the publication stays visible.
+A card asks the home server about the selected key only if the card can belong to that key. Reading and ranking never wait for that answer.
+If the key could control the definition but a read failed, the card says so and offers “Refresh status”. Another reader sees no actions and no error.
+
+The latest own status records of the definition must match the public ones before the card offers the opposite status.
+When they conflict, the card offers both choices. One new record follows every branch that the author saw. Equal values on two branches are one choice.
+The confirmation shows the definition, its language, the record and the signing key. For a conflict it also shows each status record and its choice.
+The signer compares the status, the controller, the handover path and the own records again with the history that supplies the parents. When that history has another snapshot, the signer reads the word and the key again at that snapshot.
+If one of them changed, the app signs nothing, says so and asks for a new choice.
+
 Retire and restore controls appear for controlled native definitions and imported definitions authorized through a source-account link.
 Imported controls require the selected view to enable account_authority and require numeric source-author evidence. A username match never enables them.
 The preview identifies the exact publication, source account, controller period, and witnesses. The app signs import.status with that period's claim ID.
@@ -1499,8 +1515,8 @@ Imported bytes, attribution, and importer signatures remain unchanged. Restorati
 Publishing a native revision adds its author endorsement but inherits no other endorsements.
 
 For other authors, offer “Oppose” and “Propose a revision.” Neither action pretends to change another author's status.
-A word with only known deprecated definitions reads “No active definitions in this snapshot.”
-It never claims that every server considers the word deprecated.
+A word with only known deprecated definitions reads “No active definitions in this view.”
+The pages say “retired” for the record value `deprecated`. The word page never claims that every server considers the word retired.
 
 Rafsi claims appear in a separate section on the word page.
 “Assign a rafsi” asks for the spelling, rationale, and optional source references.
@@ -1790,6 +1806,8 @@ When that history read fails at the network level, times out, or answers 502, 50
 A 502, 503 or 504 answer keeps its status when its body is larger than the browser accepts, so the fallback also applies then.
 The explicit setting “Sign from history saved in this browser only” follows the same rule: it needs an own event for the key in this browser and a parent list that is not empty. Its message also says to clear the setting and publish with a connection.
 A key with no own event in this browser does not sign in either case. The page says that publishing needs a connection the first time this key publishes in this browser, and nothing is signed.
+A status choice signs from saved history only on a card that established control before the connection failed. A successor key also needs its saved handover proof.
+After the home server accepts a status record, the open card reads the page once more. A dialog that is open then stays, and the page does not refresh by itself. “Refresh status” reads the page and the own history again and never sends a record.
 The browser's online report is only a hint for explicit actions. Publish and “Try now” attempt delivery to eligible unfinished recipients even when the browser reports offline. Resume first saves any pending results for the record. If a save fails, Resume leaves the record stopped. On the Not delivered page, “Try now” of a record is not available while this tab works for that record. One manual action gives each unfinished group member at most one turn per recipient. A signature gives each recipient one first attempt, also for a handover, a recovery and a compromise notice. If that attempt fails, its saved outcome and its wait apply. An earlier failure can hold the recipients that still depend on it. Automatic retries wait until the browser reports a connection.
 While the browser reports offline, every attempt asks for the receipt before it sends. If that lookup fails at the network level and the browser still reports offline, the stored outcome stays. Its schedule also stays unless the response carried a later Retry-After. The same holds when the receipt names an envelope that the browser already needed to verify and the envelope read fails at the network level. After “Try now”, a refused record then stays refused.
 While the browser reports offline, the lookup for a record that was never sent only checks the connection. An error answer, or an answer without a usable receipt, lets the send go ahead. Only a valid receipt can show that the record was delivered.
@@ -2622,6 +2640,10 @@ The implementer must demonstrate these end-to-end cases before public release:
 53. A private choice keeps the name from the time of the choice. The Trust page shows it with the fingerprint and sends no request for it.
 54. A private Clear of the reader's narrow public trust exposes the reader's broader public ignore rule in the personal view, without a request.
 55. A person whom the reader ignores in public stays blocked in the personal view after a private Clear.
+56. Retire an own native definition from the word page and restore it from its permanent page, also with a successor key. Its revision keeps its own status.
+57. Settle a conflict between two devices with one status record that follows both branches. A status that arrives during the confirmation stops the signature.
+58. Keep one signed status record through a lost answer, a refusal, a reload and a slow evaluation. The card names the saved choice and the known result, and a refresh shows the real status. An unfinished delivery to another server stays named after the home server shows the choice.
+59. Double-click “Retire” where the confirmation opens under the pointer. The confirmation stays open and nothing is signed. A new click on the approval works once.
 
 The app must also measure cold package load, local search latency, signature latency, backup unlock time, and ranking cost on representative mobile devices.
 No target in this design constitutes a completed browser compatibility or accessibility audit.
