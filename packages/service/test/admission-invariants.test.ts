@@ -5,6 +5,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
+import { DatabaseSync } from "node:sqlite";
 import { before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -77,9 +78,10 @@ async function makeTempDir(prefix: string): Promise<string> {
 }
 
 interface SqlFaultHook {
-  failAtStatement?: number;
-  failCommit?: boolean;
-  failAfterCommit?: boolean;
+  /** The point inside applyAdmission where the next fault strikes. */
+  fail?: "metadata write" | "commit" | "after commit";
+  /** The tables that the failed transaction wrote before the fault. */
+  written?: string[];
   onBeforeApplyAdmission?: () => Promise<void>;
 }
 
@@ -91,59 +93,39 @@ function attachCoordinatorFaultHook(
   const origSql = internal.sql;
   const exec = origSql.exec.bind(origSql);
   const database = internal.database;
-  let depth = 0;
-  let statementCount = 0;
-  let armedAfterCommit = false;
+  // The service also loads and stages through transactions. Only the admission
+  // transaction can receive a fault.
+  let admitting = false;
+  let written: string[] = [];
+  const strike = (point: SqlFaultHook["fail"]) => {
+    if (!admitting || hook.fail !== point) return;
+    hook.fail = undefined;
+    hook.written = written;
+    throw new Error(`synthetic SQLite failure: ${point}`);
+  };
 
   internal.sql = {
     exec(text: string, ...bindings: unknown[]) {
-      if (depth > 0) {
-        statementCount++;
-        if (
-          hook.failAtStatement !== undefined &&
-          statementCount === hook.failAtStatement
-        ) {
-          hook.failAtStatement = undefined;
-          throw new Error("synthetic SQLite statement failure");
-        }
-      } else if (
-        armedAfterCommit &&
-        text.startsWith("SELECT hash FROM cached_snapshots")
-      ) {
-        armedAfterCommit = false;
-        throw new Error("synthetic post-commit SQLite failure");
-      }
+      if (text.startsWith("UPDATE metadata SET revision"))
+        strike("metadata write");
+      const table = /^(?:INSERT(?: OR IGNORE)? INTO|UPDATE) (\w+)/.exec(text);
+      if (table) written.push(table[1]);
       return exec(text, ...bindings);
     },
     transaction<T>(operation: () => T): T {
-      const armed =
-        hook.failAtStatement !== undefined ||
-        Boolean(hook.failCommit) ||
-        Boolean(hook.failAfterCommit);
       database.exec("BEGIN IMMEDIATE");
-      depth++;
-      statementCount = 0;
+      written = [];
+      let committed = false;
       try {
         const result = operation();
-        if (hook.failCommit && result !== false) {
-          hook.failCommit = false;
-          throw new Error("synthetic SQLite commit failure");
-        }
+        strike("commit");
         database.exec("COMMIT");
-        if (armed && hook.failAfterCommit && result === true) {
-          hook.failAfterCommit = false;
-          armedAfterCommit = true;
-        }
+        committed = true;
+        strike("after commit");
         return result;
       } catch (error) {
-        try {
-          database.exec("ROLLBACK");
-        } catch {
-          /* Already rolled back. */
-        }
+        if (!committed) database.exec("ROLLBACK");
         throw error;
-      } finally {
-        depth--;
       }
     },
   };
@@ -155,7 +137,13 @@ function attachCoordinatorFaultHook(
       hook.onBeforeApplyAdmission = undefined;
       await race();
     }
-    return origApplyAdmission(...args);
+    admitting = true;
+    try {
+      // The coordinator finishes its SQL work before it returns the promise.
+      return origApplyAdmission(...args);
+    } finally {
+      admitting = false;
+    }
   };
 }
 
@@ -408,23 +396,61 @@ test("7.6.9 kept structures agree with whole-dictionary rebuild across variants,
       { kind: "judgment.set", target: ev1.envelope.id, value: "bless" },
       null,
     );
-    faultHook.failAtStatement = 3;
-    await assert.rejects(
-      service.admit(utf8(JSON.stringify(abortedEv))),
-      /synthetic SQLite statement failure/,
+    const storedRows = () => {
+      const db = new DatabaseSync(join(dir, "coordinator.sqlite"));
+      try {
+        return Object.fromEntries(
+          db
+            .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+            .all()
+            .map(({ name }) => [
+              String(name),
+              db.prepare(`SELECT * FROM "${name}"`).all(),
+            ]),
+        );
+      } finally {
+        db.close();
+      }
+    };
+    const rowsBefore = storedRows();
+    const revisionBefore = (await coordinator.load()).revision;
+    assert.deepEqual(
+      rowsBefore.snapshot_version_state.map((row) => row.complete_revision),
+      [revisionBefore],
     );
-    assert.equal((await coordinator.load()).snapshot, beforeFailSnap);
-
-    faultHook.failCommit = true;
-    await assert.rejects(
-      service.admit(utf8(JSON.stringify(abortedEv))),
-      /synthetic SQLite commit failure/,
-    );
-    assert.equal((await coordinator.load()).snapshot, beforeFailSnap);
+    for (const fail of ["metadata write", "commit"] as const) {
+      const keptBefore = (service as any).keptAdmission;
+      faultHook.fail = fail;
+      await assert.rejects(
+        service.admit(utf8(JSON.stringify(abortedEv))),
+        new RegExp(`synthetic SQLite failure: ${fail}`),
+      );
+      // The fault struck after the rows of the admission were written.
+      for (const table of [
+        "snapshot_event_versions",
+        "cached_snapshot_chunks",
+        "snapshot_version_state",
+        "events",
+        "receipts",
+        ...(fail === "commit" ? ["metadata", "verified_records"] : []),
+      ])
+        assert.ok(
+          faultHook.written!.includes(table),
+          `${fail}: no write to ${table}`,
+        );
+      assert.deepEqual(storedRows(), rowsBefore, `${fail}: stored rows`);
+      assert.equal((await coordinator.load()).snapshot, beforeFailSnap);
+      assert.equal((service as any).keptAdmission, keptBefore);
+      assert.equal(keptBefore.contentKey, coordinator.contentKey);
+      assert.equal(keptBefore.snapshotEvents.has(abortedEv.envelope.id), false);
+    }
     assert.equal(
       (await service.admit(utf8(JSON.stringify(abortedEv)))).status,
       201,
     );
+    const retried = await coordinator.load();
+    assert.equal(retried.position, rowsBefore.receipts.length + 1);
+    assert.equal(retried.snapshot, buildReferenceSnapshot(retried).snapshot);
 
     // 7b. Error thrown AFTER SQLite COMMIT inside applyAdmission leaves committed state consistent and next write exact
     await service.flushMaterialization();
@@ -435,11 +461,12 @@ test("7.6.9 kept structures agree with whole-dictionary rebuild across variants,
       { kind: "judgment.set", target: ev1.envelope.id, value: "bless" },
       null,
     );
-    faultHook.failAfterCommit = true;
+    faultHook.fail = "after commit";
     await assert.rejects(
       service.admit(utf8(JSON.stringify(postCommitEv))),
-      /synthetic post-commit SQLite failure/,
+      /synthetic SQLite failure: after commit/,
     );
+    assert.ok(faultHook.written!.includes("metadata"));
     assert.ok((await coordinator.load()).events[postCommitEv.envelope.id]);
     const retryAfterPostCommit = await service.admit(
       utf8(JSON.stringify(postCommitEv)),
