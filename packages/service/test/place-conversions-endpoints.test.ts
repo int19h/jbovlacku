@@ -1523,7 +1523,10 @@ test("V1 and V2: GET /virtual-definitions covers every error and status row, omi
       parents: [],
       origin: "native",
     },
-    predicateBody(missingSoloWord, 3, { kind: "cmavo" }),
+    predicateBody(missingSoloWord, 3, {
+      kind: "cmavo",
+      text: "Second distinct sense of solo.",
+    }),
   );
   assert.equal(
     (await service.fetch(request("/events", secondSoloWithBody))).status,
@@ -1540,4 +1543,117 @@ test("V1 and V2: GET /virtual-definitions covers every error and status row, omi
   const { snapshot: _s1, ...restBefore } = soloBefore;
   const { snapshot: _s2, ...restAfter } = soloAfter;
   assert.deepEqual(restAfter, restBefore);
+});
+
+test("single pass over publications, 16-group bound, CORS Retry-After headers, and snapshot expiry hold on both routes", async () => {
+  // Build 17 eligible words sharing short rafsi "bri" to verify the 16-group bound.
+  const extraEvents: { envelope: any; body: any }[] = [];
+  let prev: string[] = [];
+  for (let i = 0; i < 17; i++) {
+    const vowel = "aeiou"[i % 5];
+    const cons = "bcdfgjklmnprstvxz"[i];
+    const sp = `bri${cons}${vowel}`;
+    const w = { language: "jbo" as const, spelling: sp };
+    const def = createEvent(
+      authorSeed,
+      prev,
+      (200 + i * 2).toString().padStart(32, "0"),
+      {
+        kind: "definition.publish",
+        word: wordId(w),
+        language: "en",
+        parents: [],
+        origin: "native",
+      },
+      predicateBody(sp, 2),
+    );
+    const claim = createEvent(
+      authorSeed,
+      [def.envelope.id],
+      (201 + i * 2).toString().padStart(32, "0"),
+      {
+        kind: "rafsi.publish",
+        word: wordId(w),
+        assignment: rafsiPairId(wordId(w), "bri"),
+        origin: "native",
+      },
+      { word: w, rafsi: "bri", rationale: [], sources: [], legacy: null },
+    );
+    prev = [claim.envelope.id];
+    extraEvents.push(def, claim);
+  }
+
+  const { service } = await createFixture({
+    loadReviewed: false,
+    extra: extraEvents,
+  });
+  service.options.corsOrigins = ["https://reader.example"];
+
+  // Warm package materialization first so the counter measures the word request itself.
+  assert.equal((await service.fetch(request("/manifest"))).status, 200);
+
+  // Instrument evaluation() once to count passes over evaluation.publications.
+  let publicationPasses = 0;
+  const origEval = (service as any).evaluation.bind(service);
+  (service as any).evaluation = async (...args: unknown[]) => {
+    const ev = await origEval(...args);
+    const pubs = new Proxy(ev.publications, {
+      ownKeys(target) {
+        publicationPasses++;
+        return Reflect.ownKeys(target);
+      },
+    });
+    return { ...ev, publications: pubs };
+  };
+
+  const selbriId = wordId({ language: "jbo", spelling: "selbri" });
+  publicationPasses = 0;
+  const wordRes = await service.fetch(
+    new Request(
+      `http://localhost/api/v1/words/${selbriId}?spelling=selbri&inputs=1`,
+      { headers: { origin: "https://reader.example" } },
+    ),
+  );
+  assert.equal(wordRes.status, 200);
+  assert.equal(publicationPasses, 1);
+  assert.equal(wordRes.headers.get("cache-control"), "no-store");
+  assert.equal(
+    wordRes.headers.get("access-control-allow-origin"),
+    "https://reader.example",
+  );
+  assert.match(
+    wordRes.headers.get("access-control-expose-headers") ?? "",
+    /Retry-After/,
+  );
+  const wordBody = await read(wordRes);
+  assert.equal(wordBody.ranking_inputs.groups.length, 16);
+  assert.equal(wordBody.virtuals.length, 16);
+
+  const firstRef = wordBody.virtuals[0];
+  const virtualRes = await service.fetch(
+    new Request(
+      `http://localhost/api/v1/virtual-definitions/${firstRef.id}?base=${firstRef.descriptor.base}&conversion=${firstRef.descriptor.conversion}&rule=${firstRef.descriptor.rule}`,
+      { headers: { origin: "https://reader.example" } },
+    ),
+  );
+  assert.equal(virtualRes.status, 200);
+  assert.equal(virtualRes.headers.get("cache-control"), "no-store");
+  assert.equal(
+    virtualRes.headers.get("access-control-allow-origin"),
+    "https://reader.example",
+  );
+  assert.match(
+    virtualRes.headers.get("access-control-expose-headers") ?? "",
+    /Retry-After/,
+  );
+
+  const expired = "sha256:" + "0".repeat(64);
+  for (const expiredPath of [
+    `/words/${selbriId}?spelling=selbri&snapshot=${expired}`,
+    `/virtual-definitions/${firstRef.id}?base=${firstRef.descriptor.base}&conversion=${firstRef.descriptor.conversion}&rule=${firstRef.descriptor.rule}&snapshot=${expired}`,
+  ]) {
+    const expRes = await service.fetch(request(expiredPath));
+    assert.equal(expRes.status, 410, expiredPath);
+    assert.equal((await read(expRes)).code, "snapshot_expired", expiredPath);
+  }
 });
