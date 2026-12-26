@@ -389,7 +389,7 @@ async function downloadEntries(
   const raw = await objectBytes(
     `/packages/${encodeURIComponent(language)}?snapshot=${encodeURIComponent(manifest.snapshot)}${version === 2 ? "&version=2" : ""}`,
     MANIFEST_BYTE_LIMIT,
-    { ...options, signal },
+    { ...options, cache: "no-store", signal },
   );
   await initializeCore();
   if (raw.length !== advertised.bytes || contentHash(raw) !== advertised.hash)

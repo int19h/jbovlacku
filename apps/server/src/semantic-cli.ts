@@ -32,8 +32,8 @@ import {
 } from "./semantic.ts";
 import {
   FileObjectStore,
+  FilePartStore,
   SqliteCoordinator,
-  SqliteIndexStore,
 } from "./storage.ts";
 import { nodeAssistance, SqliteAssistanceBudgetStore } from "./assistance.ts";
 import { NodeEvaluationRuntime } from "./evaluation.ts";
@@ -113,7 +113,6 @@ async function withSemanticService<T>(
   const coordinator = new SqliteCoordinator(
     join(directory, "coordinator.sqlite"),
   );
-  const index = new SqliteIndexStore(join(directory, "indexes.sqlite"), true);
   const core = await readFile(
     new URL(
       "../../../packages/core/generated/jvc_runtime_bg.wasm",
@@ -131,12 +130,10 @@ async function withSemanticService<T>(
     {
       serverId: "semantic-index-operator",
       policyUrl: "https://example.invalid/policy",
+      parts: new FilePartStore(join(directory, "package-parts")),
       selectedView: generation?.view ?? process.env.JVC_VIEW ?? loaded?.view,
       stateLimits:
-        traversal === undefined
-          ? undefined
-          : { traversal, claim_depth: 1024 },
-      index,
+        traversal === undefined ? undefined : { traversal, claim_depth: 1024 },
       evaluationRuntime: runtime,
       asyncMaterialization: true,
       checkpoints: new FileCheckpointStore(
@@ -152,7 +149,6 @@ async function withSemanticService<T>(
   } finally {
     await service.prepareEvaluationShutdown();
     await runtime.close();
-    index.close();
     coordinator.close();
   }
 }

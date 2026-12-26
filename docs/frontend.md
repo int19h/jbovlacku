@@ -821,6 +821,7 @@ The conversion offer reads “Use te vecnu” for either `te vecnu` or an unambi
 The author can inspect the conversion, edit the base places, or write a different meaning through the ordinary lujvo or Other path.
 The offer never asserts semantic equivalence from spelling alone. An unavailable analysis preserves the draft and explains its missing evidence.
 The author can continue with another definition of that word. An unavailable check says that the word could not be checked.
+An in-app dialog asks before the server check, and a failed server check offers a retry without another dialog.
 A local package only establishes presence or absence in its named language and snapshot.
 
 The author can use `___` for argument placeholders, but ordinary prose also works.
@@ -837,8 +838,10 @@ The “N placeholders found” message reports places, rather than placeholder o
 Before approval on the Places step, the author sees each part and the places that it uses.
 
 The nearby-definition panel uses its local lexical package by default. It does not inherit remote upload from the ordinary search setting.
-If the package is missing, offer a download or continue manually. No private draft uploads passively.
-An explicit remote lexical request requires disclosure and consent for the text sent.
+If the package is missing, or if a local check runs for five seconds without an answer, the panel offers a server search or continued manual editing. No private draft uploads passively.
+An explicit remote lexical request opens an in-app dialog that names the server, the definition language, and up to six query words.
+After consent, the panel sends one request for each word, pins the snapshot and view of the first answer, and ranks the combined results.
+Edits that keep the same words and language keep the results without new requests. A failed run offers a retry without another dialog.
 A “by meaning” choice enables the selected semantic-search profile after consent.
 The panel shows exact words, definitions, and languages beside each result.
 
@@ -2093,6 +2096,7 @@ Float results cannot enter the exact algorithm field below.
 AssistanceProfile contains exactly id, label, provider, model, operations, and disclosure.
 
 Its ID is an opaque configuration name. Operations lists the supported assist operations from section 16. Other values are display strings.
+In `Capabilities`, `features.semantic_search` and `embedding_profiles` state that meaning search is configured on this server with an active published generation for the server view and a compatible query provider. `GET /embedding-profiles` reports exact indexing coverage and `query_available`.
 Public capability metadata never contains provider credentials or private endpoint URLs.
 The following objects define required response fields. Optional values use null rather than omitted fields, except the fields marked with `?`, which appear only when the request asks for them or when the server supports them.
 
@@ -2392,6 +2396,8 @@ Requests omit `version` or select `version=3`. Other versions are unavailable fo
 Each part contains `hash`, `bytes`, and `count`. Its hash identifies a canonical JSON array of candidate rows.
 Each part holds at most 2,000 rows and 4 MiB uncompressed. Split larger data into additional parts.
 The manifest hash covers its canonical bytes. Compression remains outside the hashes.
+`GET /packages/LANGUAGE` sends `Cache-Control: no-store` because a manifest states which parts are available now, so the browser must not reuse a stored manifest.
+A part stays available for at least 60 minutes after the server last sent a manifest that names it. After that, the part request can return 404. The client then starts again from the manifest.
 These derived parts use their dedicated endpoint, rather than the 256 KiB event-body limit.
 There is no per-language total for parts, rows, or bytes: a valid package of any size downloads, and only the per-artifact bounds above reject a download.
 An optional client download quota can cap one download. It is off by default.
@@ -2627,7 +2633,7 @@ When no assistance capability is available, the app looks the same. The checkbox
 
 The server offers assistance when capabilities expose a generation operation or a query-available embedding profile.
 A generation operation requires `features.assistance` and an `assistance_profiles` entry that lists the operation.
-Meaning search requires `features.semantic_search` and a `query_available` embedding profile. A partial setup keeps the checkbox and exposes only available actions.
+`features.semantic_search` states that meaning search is set up on this server. Offering meaning search requires `features.semantic_search` together with a `query_available` embedding profile from `GET /embedding-profiles`. A partial setup keeps the checkbox and exposes only available actions.
 If neither capability is available, the checkbox gives way to “Not available on this server.”
 
 While assistance is off or meaning search is unavailable, the search page keeps its Lojban and definition groups.
