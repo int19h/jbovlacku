@@ -22,9 +22,11 @@ import {
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
+  composeSpelling,
   contentHash,
   createEvent,
   identityFromSeed,
+  isHttpsAddress,
   omitDefinitionDefaults,
   prepareAdmission,
   prepareSelection,
@@ -238,14 +240,14 @@ function validateManifest(value: unknown): SqlManifest {
     ].some((key) => typeof manifest[key] !== "string")
   )
     throw new Error("The SQL manifest text fields must contain strings.");
-  try {
-    const url = new URL(manifest.url);
-    if (!["https:", "file:"].includes(url.protocol)) throw new Error();
-  } catch {
+  // A file address stays archive metadata. An HTTPS address is signed as written.
+  if (
+    !isHttpsAddress(manifest.url) &&
+    !(/^file:/i.test(manifest.url) && URL.canParse(manifest.url))
+  )
     throw new Error(
       "The SQL manifest URL must identify an HTTPS or local file source.",
     );
-  }
   if (
     !Array.isArray(manifest.notes) ||
     manifest.notes.some((note: unknown) => typeof note !== "string")
@@ -744,7 +746,7 @@ function extract(
   const locator = `definitions/definitionid=${id}`;
   const source = {
     label: "Pinned Lensisku SQL snapshot",
-    url: manifest.url.startsWith("https://") ? manifest.url : null,
+    url: isHttpsAddress(manifest.url) ? manifest.url : null,
     event: null,
     locator,
   };
@@ -806,7 +808,10 @@ function extract(
     ...warnings.map((warning) => `Definition ${id}: ${warning}`),
   );
   const body: Row = {
-    word: { language: "jbo", spelling: spelling.normalize("NFC") },
+    word: {
+      language: "jbo",
+      spelling: sourceSpelling(() => composeSpelling(spelling)),
+    },
     language: definitionLanguage,
     text: converted.text,
     frame: converted.frame,
@@ -970,9 +975,10 @@ function migrateLanguageEvidence(db: DatabaseSync) {
     throw error;
   }
 }
-function sourceWordId(word: { language: "jbo"; spelling: string }): string {
+/** Run a core spelling rule. The core throws a string if it refuses the source text. */
+function sourceSpelling(rule: () => string): string {
   try {
-    return wordId(word);
+    return rule();
   } catch (error) {
     if (typeof error === "string")
       throw new SourceRowError(`Invalid source spelling: ${error}`);
@@ -1055,7 +1061,7 @@ function planDefinition(
     result.duplicates += rows.length - 1;
   }
   const { body, lexical } = extract(stage, rows[0], manifest, result);
-  sourceWordId(body.word);
+  sourceSpelling(() => wordId(body.word));
   const lexicalDigest = digest(lexical);
   const entry = journal
     .prepare("SELECT * FROM entries WHERE record=?")
@@ -1167,11 +1173,10 @@ function sign(
       body,
     ) as Carrier;
   } catch (error) {
-    if (typeof error === "string")
-      throw new SourceRowError(
-        `The extracted publication failed core validation: ${error}`,
-      );
-    throw error;
+    // The core throws a string for a bad header or size, and the facade throws for a bad body.
+    throw new SourceRowError(
+      `The extracted publication failed core validation: ${error instanceof Error ? error.message : error}`,
+    );
   }
   const prepared = prepareAdmission(utf8(canonical(carrier)));
   if (!prepared.action_valid || prepared.body_status !== "present")
@@ -1196,7 +1201,7 @@ function publishView(
       ["Attributed extraction from the pinned local SQL snapshot."],
     ],
     roots: [...options.roots].sort((a, b) =>
-      a.identity.localeCompare(b.identity),
+      a.identity < b.identity ? -1 : 1,
     ),
     rafsi_threshold: { numerator: 1, denominator: 1 },
     H: { numerator: 3, denominator: 1 },
@@ -1793,7 +1798,7 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
               options.seed,
               {
                 kind: "definition.publish",
-                word: sourceWordId(body.word),
+                word: wordId(body.word),
                 language: body.language,
                 parents: precedingContext(
                   journal,

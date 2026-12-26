@@ -40,6 +40,8 @@ The tests use the operating system's temporary directory by default. Set `JVC_TE
 Create an external file that contains a disposable seed as 64 lowercase hexadecimal digits. Create a roots file that contains the operator's explicit array of identity allocations, or `[]`. Keep the seed outside the output directory.
 
 The manifest names `source`, `url`, `retrieved_at`, `sha256`, `extraction`, `recipe`, and `unavailable_fields`. Use `extraction: "lensisku-list-fidelity-v3"` and `recipe: "lensisku-definitions-list-v1"`. The optional `expected_rows` field makes the row count mandatory.
+`source` must be a canonical HTTPS origin, and `url` must be a [signed HTTPS address](../../docs/format.md#3-bytes-identifiers-and-signatures) at that origin. The importer signs both values without a repair, so it refuses another form before it signs a record.
+It composes each source spelling with the Unicode tables of the format, and it never trims one. A spelling or rafsi that the format refuses leaves its row unresolved.
 
 For this local example, put the disposable seed and roots files in `.cache/import-input`.
 The output goes into a separate directory. These paths are examples, not capture provenance.
@@ -121,6 +123,7 @@ Rights remain unknown under this extraction.
 
 The SQL command accepts the pinned archive TOML manifest or an extraction manifest in JSON.
 It compares the source digest and byte length before extraction.
+The manifest `url` is a signed HTTPS address or a local `file:` URL. A `file:` URL stays in the archive, and the signed records name no address for it.
 The source archive retains the original manifest and a reference to the exact external dump.
 Keep the external dump available at that path. The proposal does not contain a copy of its source bytes.
 Use a distinct immutable file for each later SQL snapshot.

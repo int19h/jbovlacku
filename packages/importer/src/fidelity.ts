@@ -1,4 +1,9 @@
-import { rafsiPairId, wordId } from "../../core/src/index.ts";
+import {
+  rafsiPairId,
+  stripAcuteAccents,
+  validClaimRafsi,
+  wordId,
+} from "../../core/src/index.ts";
 import type { Carrier, Lexical } from "./index.ts";
 import { convertPlaces, explicitPlaceCount } from "./places.ts";
 
@@ -12,27 +17,20 @@ export function invalidSourceRafsi(lexical: Lexical): string | null {
   for (const field of ["official_rafsi", "experimental_rafsi"] as const) {
     const value = lexical[field];
     if (!("known" in value) || !Array.isArray(value.known)) continue;
-    for (const token of value.known as string[]) {
-      try {
-        if (
-          token.length === 0 ||
-          new TextEncoder().encode(token).length > 64 ||
-          token.normalize("NFC") !== token ||
-          /\p{Cc}|^\p{White_Space}|\p{White_Space}$/u.test(token)
-        )
-          throw new Error(
-            "Rafsi tokens require nonempty NFC text of at most 64 bytes, without controls or edge whitespace.",
-          );
-        if (token.normalize("NFD").includes("\u0301"))
-          throw new Error(
-            "Rafsi claims require a token without acute accents.",
-          );
-      } catch (error) {
-        return `Invalid ${field} token ${JSON.stringify(token)}: ${error instanceof Error ? error.message : String(error)} The source row remains unresolved.`;
-      }
-    }
+    for (const token of value.known as string[])
+      if (!validClaimRafsi(token))
+        return `Invalid ${field} token ${JSON.stringify(token)}: ${tokenProblem(token)} The source row remains unresolved.`;
   }
   return null;
+}
+/** A pair ID permits an accent and applies every other rule of a claim. */
+function tokenProblem(token: string): string {
+  try {
+    rafsiPairId(`jvw1:${"0".repeat(64)}`, token);
+    return "Rafsi claims require a token without acute accents.";
+  } catch {
+    return "Rafsi tokens require nonempty NFC text of at most 64 bytes, without controls, edge whitespace, or unassigned characters.";
+  }
 }
 
 export function originalField(original: Record<string, any>, key: string) {
@@ -97,10 +95,7 @@ export function importedRafsiClaims(
       const body = {
         word: {
           ...definition.body.word,
-          spelling: definition.body.word.spelling
-            .normalize("NFD")
-            .replaceAll("\u0301", "")
-            .normalize("NFC"),
+          spelling: stripAcuteAccents(definition.body.word.spelling),
         },
         rafsi,
         rationale: [
