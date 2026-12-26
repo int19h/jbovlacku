@@ -10,7 +10,7 @@ import { readFile } from "node:fs/promises";
 (globalThis as { window?: unknown }).window = globalThis;
 const core = await import("../../../../packages/core/src/index.ts");
 const { effectiveOverlay, overlayDigest, nullOverlayDigest } =
-  await import("../../src/data/personal.ts");
+  await import("../../src/data/overlay.ts");
 const { emptyOverlay } = await import("../../src/data/store.ts");
 const { routeNote, influenceText } =
   await import("../../src/model/reviewers.ts");

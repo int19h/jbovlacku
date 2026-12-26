@@ -1777,9 +1777,8 @@ test("an invalid version 2 package falls back to version 1 with a recorded reaso
   await page.getByRole("button", { name: "Download", exact: true }).click();
   const status = page.locator("#app > [role=status]");
   await expect(status).toContainText(
-    "This download saved version 1 because version 2 failed:",
+    /This download saved version 1 because version 2 failed:.*invalid/,
   );
-  await expect(status).toContainText("invalid");
   await expect(page.locator("main")).toContainText(
     "Version 1 was saved instead of version 2: The search package is invalid",
   );
@@ -1839,8 +1838,9 @@ test("a version 2 transport failure, server error, or cancel makes no version 1 
   await page.goto("/preferences");
   const status = page.locator("#app > [role=status]");
   await page.getByRole("button", { name: "Refresh English" }).click();
-  await expect(status).not.toContainText("refreshed");
-  await expect(status).not.toHaveText("");
+  await expect(status).toHaveText(
+    "The English package was not refreshed. This refresh changed nothing in this browser: No connection to the server.",
+  );
   expect(urls).toHaveLength(1);
   expect(new URL(urls[0]).searchParams.get("version")).toBe("2");
   expect(await cachedPackage(page)).toEqual(before);

@@ -8,6 +8,11 @@ export class DetailBudget {
   constructor(work = 1_000_000, entries = 20_000, bytes = 4_000_000) {
     this.limits = [work, entries, bytes].map(BigInt);
   }
+  /** Raises the work limit to cover linear input-inventory setup scans. */
+  allowWork(amount: number): void {
+    this.limits[0] += BigInt(amount);
+    if (this.limits[0] > U64_MAX) this.limits[0] = U64_MAX;
+  }
   private charge(index: number, amount: bigint, measure: string): void {
     this.counts[index] += amount;
     if (this.counts[index] > U64_MAX) this.counts[index] = U64_MAX;

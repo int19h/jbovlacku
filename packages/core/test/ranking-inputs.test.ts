@@ -311,13 +311,36 @@ test("personal ranker and session rank virtual conversion groups identically", a
     const inputs = session.rankingInputs(aliasWord, groups);
     assert.equal(inputs.version, 2);
     assert.equal(inputs.groups?.length, 1);
+    assert.equal("context_publications" in inputs.groups![0], false);
+    assert.equal("imported" in inputs.groups![0].publications[0], false);
+    assert.equal("missing_body" in inputs.groups![0].publications[0], false);
     assert.deepEqual(inputs.groups?.[0].publications[0].conversions, [
       "se",
       "te",
     ]);
     const expected = session.rankWord(aliasWord, 16, groups);
     const actual = ranker.rank(aliasWord, inputs, undefined, 16);
+    const explicitDefaults = ranker.rank(
+      aliasWord,
+      {
+        ...inputs,
+        groups: inputs.groups!.map((g) => ({
+          ...g,
+          context_publications: g.context_publications ?? [],
+          publications: g.publications.map((p) => ({
+            ...p,
+            imported: p.imported ?? false,
+            conversions: p.conversions ?? [],
+            frame_reviewed: p.frame_reviewed ?? false,
+            missing_body: p.missing_body ?? false,
+          })),
+        })),
+      },
+      undefined,
+      16,
+    );
     assert.deepEqual(actual, expected);
+    assert.deepEqual(explicitDefaults, expected);
     assert.deepEqual(actual.layers, [[vTarget]]);
   } finally {
     ranker.free();

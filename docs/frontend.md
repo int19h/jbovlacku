@@ -97,6 +97,7 @@ Before the client uses a record that such an answer names, it fetches and verifi
 A multi-page scan of another peer keeps the snapshot that its first page found.
 
 Local ranking for the personal view exists to keep private trust choices on the device. It is not a check of the home server.
+The home server supplies the public ranking inputs. The browser checks their shape and binding.
 The optional site-view comparison, “Recompute from records,” helps a reader inspect scores. A malicious home server can defeat it.
 
 A server has no home server, and it trusts no other server's evaluated state.
@@ -117,7 +118,8 @@ Races between tabs, workers, or concurrent requests over the same storage are or
 If a check fails on a derived or downloaded item, the program discards that item and gets it again.
 The browser downloads the item again. The server rebuilds the item from its original records.
 If a check fails on an item that exists only in that storage, the program keeps the item and reports the failure.
-Examples of such items are keys, drafts, private trust choices, and records that wait for delivery in the browser, and original records and receipts on the server.
+In the browser, examples are keys, drafts, private trust choices, and records that wait for delivery.
+On the server, examples are original records and receipts.
 Damage to the server's original records needs a restore from a trusted backup.
 
 A deliberate edit of browser storage can give wrong results only to the person who made it.
@@ -410,7 +412,7 @@ An unusable source leaves the draft available for manual editing.
 
 One static module worker validates and searches saved packages outside the main thread.
 Download hashing and entry checks retain their existing download path.
-It retains two prepared packages by distinct in-memory identity. Within one page session, repeated queries on a retained snapshot reuse its prepared index directly with no new full IndexedDB read and no structural comparison while that snapshot remains in the two-entry caches. A distinct fresh clone with the same durable revision shares that preparation only after content equality against the trusted snapshot succeeds within the request budget, checking row order, exact container prototypes, own array keys, holes, and worker fields. Comparison walks both copies per reference with no pair memo, charges only the cold path's per-row units (zero units for an empty package), and caps each row's walk at the cold path's per-row bound, so comparison and fallback stay within twice the cold path's work for the same input, including zero rows. Equal content with a different internal sharing pattern still counts as equal within that cap, and a hand-edited package with shared parts costs the same per-reference work as the cold path, so a small configured work limit can refuse it. An unequal copy, or a comparison that exceeds the per-row cap, declines reuse and takes the cold path to validate and prepare the package under a new in-memory identity. Only an exhausted request budget ends the request with a preparation-limit error.
+It retains two prepared packages by distinct in-memory identity. Within one page session, repeated queries on a retained snapshot reuse its prepared index directly with no new full IndexedDB read and no structural comparison while that snapshot remains in the two-entry caches. A distinct fresh clone with the same durable revision shares that preparation only after content equality against the trusted snapshot succeeds within the request budget, checking row order, exact container prototypes, own array keys, holes, and worker fields. Comparison walks both copies per reference with no pair memo. It charges only the cold path's per-row units, or zero units for an empty package. It caps each row's walk at 40 steps plus six times that row's cold-path units. Comparison and fallback stay within twice the cold path's work for the same input, including zero rows. Equal content with a different internal sharing pattern still counts as equal within that cap, and a hand-edited package with shared parts costs the same per-reference work as the cold path, so a small configured work limit can refuse it. An unequal copy, or a comparison that exceeds the per-row cap, declines reuse and takes the cold path to validate and prepare the package under a new in-memory identity. Only an exhausted request budget ends the request with a preparation-limit error.
 Page reload closes that worker and clears the session package cache. The first search after reload reads, transfers, validates, and prepares the saved package again, catching out-of-band storage edits made while an earlier page stayed open that fail validation.
 
 Nearby lookup in the meaning step and part lookup in the lujvo builder use the same worker and prepared index.
@@ -466,7 +468,9 @@ The optional [browser measurement](../apps/web/test/search-measure.test.ts) meas
 
 Within a class, use lexical relevance and stable word-ID order. Search ordering does not consume editorial scores.
 The word page uses the format's definition layers and attributed score calculations. Show alternative definitions instead of collapsing them into one word-level score.
-In the personal view, the word page shows its definitions before the local calculation finishes. When the calculation finishes, the page updates the existing definitions in place. It never rebuilds a definition, a judgment control, or a disclosure.
+In the personal view, the word page shows its definitions before the local ranking finishes. When the ranking finishes, the page updates the existing definitions in place. It never rebuilds a definition, a judgment control, or a disclosure. A personal result always belongs to the snapshot and view of the word content.
+
+The personal view on the word page and the definition page has three states: scores not ready, ranked, and personal scores unavailable. While scores are not ready, a note appears after 1 second and offers “Use the site view.” When personal scores are unavailable, a note appears at once with the reason and offers “Try again” and “Use the site view.” In the personal view, a search row and a rafsi card show their judgment control before the ranking ends. They update the score in place when the ranking finishes.
 The page applies the score order by itself only while the reader has not focused, selected, pressed, typed, or scrolled into the definitions since the page was shown. A reorder moves the existing nodes and never removes the focused one from the page.
 After reader input, the order stays, and the page offers “Show in score order”. While it is offered, every sentence on the page that describes the order of definitions describes the order on screen. That button applies the order and moves focus to the first definition. The definition shows a visible focus ring after a pointer or keyboard activation, until focus leaves it.
 While a judgment for a target is being signed or delivered, Endorse, Oppose and the actions in Score details for that target stay disabled.
@@ -487,7 +491,7 @@ If the history for signing is incomplete, the app refuses the judgment. The app 
 A judgment never needs information about trusted people.
 An open Score details disclosure starts to follow history changes before its first read finishes.
 Score details uses the same known judgment as the arrows. Before signing a Clear or conflict choice, the signer checks that the approved register heads still match.
-When scores arrive while focus is in the note about unavailable personal scores, the note stays until focus leaves it. Its text changes at once to “Personal scores for this snapshot are shown.” When the page then displays no score, for example because no definition loaded, the text is “The personal calculation for this snapshot finished.”
+When scores arrive while focus is in the note for personal scores that are not ready, the note stays until focus leaves it. Its text changes at once to “Personal scores are shown.” When the page then displays no score, for example because no definition loaded, the text is “The personal ranking finished.”
 Typo suggestions and rafsi decomposition are labeled suggestions, not silent spelling corrections.
 
 Each result uses a dense row with three content lines and a thin separator.
@@ -579,8 +583,8 @@ Reading language lists show names instead of raw tags, including Lojban, Klingon
 Language tabs show counts. Each block includes a permanent revision link, reviewer disclosure, place strip, and “Revise” action.
 A proposed revision includes a notice and “Compare.” A place strip without descriptions offers “Add descriptions.”
 After the definitions, offer “Add a definition,” “Add a translation,” and related word links.
-A closed Source and scores disclosure follows the word content. It contains snapshot and view IDs. In the site view it also contains the optional “Check the scores locally”, whose “Recompute from records” action compares a local site-view calculation with the server scores. The personal view has no such comparison, because its scores already come from the local calculation.
-Personal calculation controls and score-availability warnings remain visible without opaque identifiers. Detailed identifiers remain in the disclosure.
+A closed Source and scores disclosure follows the word content. It contains snapshot and view IDs. In the site view it also contains the optional “Check the scores locally”, whose “Recompute from records” action compares a local site-view calculation with the server scores. The personal view has no such comparison, because its scores already come from the local ranking.
+Personal score-availability warnings remain visible without opaque identifiers. Detailed identifiers remain in the disclosure.
 Source disclosures retain original text, Lensisku attribution, numeric account evidence when known, and the importer signer.
 No “official” badge appears. Organizations use ordinary identities and endorsements.
 The intended baseline curator uses an ordinary key and actual signed endorsements of baseline publications.
@@ -930,7 +934,8 @@ Unknown analysis shows its diagnostics and permits an experimental type.
 With a typed gismu or fu'ivla, type confirmation opens Places.
 A typed gismu shows nonblocking identical, final-vowel, and similar-consonant warnings beside confirmation, with links to every known conflicting word.
 Publish repeats that conflict review. Missing inventory coverage remains visible.
-An optional link opens the gismu builder for source-language evidence without replacing an equivalent typed spelling.
+An optional link opens the gismu builder at `/new/gismu?evidence=1&start=1` for source-language evidence without replacing an equivalent typed spelling.
+The `start=1` parameter sets the manual form and selection from the typed headword once and leaves the URL, so a reload keeps a later choice.
 Scoring uses the normalized form. The headword and its evidence binding keep the exact typed bytes.
 A different normalized candidate requires replacement confirmation.
 A typed lujvo opens the component builder. Cmavo, compound cmavo, letterals, cmevla, and other kinds open Form with the spelling filled in.
@@ -966,6 +971,8 @@ Fixed typed layout requires an exact construction under the selected evidence pr
 If a historical profile cannot construct that spelling, ordinary profile controls remain available.
 
 The fallback shows the current word's analyzed parts. Missing sources permit another analysis after a local package becomes available.
+Type, the lujvo builder, and the gismu generator read the saved search packages when they open.
+When another tab saves or removes a search package, the step never opens again by itself and instead shows a notice with the button “Use the current packages”.
 Repeated unresolved analysis preserves an ordinary profile that the author already chose.
 
 A spelling accepted from the ordinary builder keeps editable component rows when the builder reopens.
@@ -1587,7 +1594,7 @@ The personal view also applies the current user's effective public shuns as loca
 A narrower public heed or a public clear can lift such a block in its context. A private Trust rule does not cancel a block from the user's own public shun. A private Ignore is a separate block that stays until the user removes it, also after a public clear. The interface says both where it offers the private choice and on the Trust page.
 The reviewer list labels a block with the reasons that the calculation result supplies: `public_shun_block`, `private_block`, both, or a generic block when the result gives no reason. The client infers no reason from a different snapshot.
 The public preview tells a signed view that did not load apart from a loaded profile this client does not know. For a failed load it says that the route rule is unavailable and names the error. The preview of a private row on the Trust page sends no request. The preview of a private block or a saved private shun explains the route rule only for the view in use. If the page did not load that view, the preview gives the reason and says to open the Trust page again. The preview of a private trust rule gives no route rule, so it needs no such text. After Make public or Undo the status reports the first delivery outcome, as on the identity page. An accepted record says that others can build on it. An unfinished delivery says that the record is saved locally and points to Not delivered. A receipt never proves that the shown snapshot includes the record.
-A newly signed public trust choice changes a personal calculation only in a snapshot that holds it. After the signature the status says that the personal view includes it after delivery and a recompute for that snapshot. An older snapshot's scores do not claim to include it.
+A newly signed public trust choice changes a personal ranking only in a snapshot that holds it. After the signature, the status says that the personal view includes the choice after delivery, in each snapshot that holds it. An older snapshot's scores do not claim to include it.
 The public preview explains the effect of a shun under the calculation profile of the signed view in use. It does not claim that a public shun removes every influence of that person in every reader's view.
 The UI never labels an ordinary shun as an allegation of malice.
 
@@ -1598,6 +1605,7 @@ Reports do not automatically ban identities in the first release. A view publish
 A storage operator can separately refuse content under its published admission policy.
 
 The trust page provides “Mine: site view + my choices” and “Site view only” modes.
+The personal view asks the home server for the public ranking inputs of each word that the reader opens. It ranks the word in the browser with the reader's private choices. The server learns that the reader uses the personal view. It never receives a private choice.
 It lists “People I trust” and “People I ignore,” with explicit public or private labels and their scopes.
 “Make public” opens a deliberate signed preview. Undo of a public choice signs clear and retains its history.
 “Make public” on a private row sends no request before the reader confirms the preview.
@@ -1908,7 +1916,7 @@ Public reads need no account. Public event admission follows published quotas an
 | `GET /virtual-definitions/ID?base=E&conversion=C&rule=R&view=V&snapshot=S` | Resolve and compute an exact virtual target, its base status, and independent score. No stored event or body is returned for the virtual. |
 | `GET /identities/KEY?view=V&snapshot=S`                           | Effective profile claims, continuity state, and activity counts for one signing key.                                                                                                                                 |
 | `GET /identities/KEY/activity?view=V&snapshot=S&after=ID&limit=N` | Events signed by that key in event-ID order, with their interpretation and local receipt position.                                                                                                                   |
-| `GET /records?snapshot=S&after=ID&limit=N`                        | Snapshot records for local calculation: envelope, body, and body status, bounded by count and bytes. The limit ranges from 1 through 200.                                                                            |
+| `GET /records?snapshot=S&after=ID&limit=N`                        | Snapshot records: envelope, body, and body status, bounded by count and bytes.                                                                                                                                      |
 
 The `POST /search` body requires string fields `q` and `language`.
 Optional fields are `snapshot`, `view`, `after`, `retired`, `literal`, `group`, and `limit`.
@@ -2078,24 +2086,39 @@ Each rule has all its standing values. Rules are sorted by actor, subject, scope
 `eligible` and `status` use the values of the evaluation. `effective` states whether the receipt interpretation is `effective`.
 `imported` states whether the publication has origin `import`. `conversions` lists the permitted conversions of a valid definition body, and `frame_reviewed` states whether its frame is reviewed.
 `missing_body` is true and present only when a retained publication lacks its body.
-`groups` lists the conversion groups of the request, each with the publications of its base word.
-When `context_word` differs from the ranked word, `context_publications` lists the publications of `context_word`.
-Version 2 omits `groups`, `conversions`, `imported`, `frame_reviewed`, and `missing_body` when they are empty or false. A reader restores `[]` or `false` for each omitted field.
-`judgments` has an entry for each listed publication, rafsi assignment, or group virtual target that has judgments.
+`groups` lists the conversion groups of the request, each with the publications of its base word in ID order.
+When `context_word` differs from the ranked word, `context_publications` lists the publications of `context_word` in ID order.
+Version 2 omits `groups`, `context_publications`, `conversions`, `imported`, `frame_reviewed`, and `missing_body` when they are empty or false. A reader restores `[]` or `false` for each omitted field.
+`judgments` has an entry for each judged publication or rafsi assignment in `publications` or `context_publications`, and for each judged virtual target of `groups`.
 
 A base ID is `sha256:` plus the SHA-256 of the canonical JSON bytes of `base`. The ID changes only when a field of the base changes. A judgment, or a trust rule that names a word, changes none of these fields by itself.
+A publication can change the base because it can clear the reason `selection_publications_pending`, and the reasons belong to the base. A client compares the base IDs and assumes nothing about which records change a base.
 The `base` field of the word inputs names the ranking base of the same snapshot and view. A client must not combine word inputs with another base.
 `logical_inventory` has the same value as in the calculation of a word response.
 For the same snapshot, view, and overlay, a ranking from these two objects equals a ranking from the full evaluation.
 
 `ranking_inputs` is null when the server has no evaluation session for the snapshot and view, when the server cannot build the inputs, or when the object exceeds 4 MiB of JSON.
 Every other field of the word response is the same with and without `inputs=1`.
+A failed inputs call does not remove the site scores from the word response.
 Another `inputs` value returns HTTP 400 with code `inputs`.
 
 `GET /ranking-base` uses the current snapshot and the server's selected view when a parameter is absent.
 A malformed ID returns HTTP 400 with code `identifier`. An unusable view returns HTTP 404 or 422 with code `view_unavailable`, as for the word route.
 A snapshot that the server does not retain returns HTTP 410 with code `snapshot_expired`.
 HTTP 503 with code `resource_unavailable` means that the view cannot be evaluated, that no evaluation session exists, or that the base exceeds 16 MiB of JSON.
+
+A retained snapshot does not always have a live evaluation session. After the server evaluates a newer snapshot, it ends the session of the older one while the older snapshot remains readable. From then on, `GET /ranking-base` for the older snapshot returns HTTP 503 rather than HTTP 410. A word read pinned to the older snapshot returns `ranking_inputs: null` and no site scores.
+
+The browser uses a 20 MiB plus 4 KiB byte limit for `GET /words/WORD_ID` with `inputs=1`, and a 16 MiB plus 4 KiB limit for `GET /ranking-base`. Each personal-view request reveals only the public facts in this table:
+
+| Request | When | What the server learns |
+| --- | --- | --- |
+| `GET /words/WORD?snapshot=S&view=V&inputs=1` | The reader opens a word page, a definition page, a search row, or a rafsi card in the personal view. | The word, the view, and the snapshot, as in the site view, plus that this reader uses the personal view. |
+| `GET /ranking-base?snapshot=S&view=V` | A word response names a base ID that the browser does not hold in memory. | That this reader uses the personal view, and under which view. |
+| `GET /identities/KEY` for a reviewer of a definition | The reader opens “Score details.” | That the reader inspected the details of that definition. The reviewers are the public judges of the definition. |
+| Any other request | As in the site view. | The same as in the site view. |
+
+Adding, changing, or removing a private choice sends no request. Locking, unlocking, or switching the browser key sends no request.
 
 ### Response objects and pagination
 
@@ -2272,7 +2295,7 @@ The client authenticates listed lifecycle claims from their signed envelopes bef
 
 The records transport returns the committed envelope representation of the snapshot with its body when retained. Pages hold at most 200 records, and the encoded `items` bytes, as the response carries them before any transport compression, stay under 4 MiB. A page always holds at least one item, so one item can exceed that bound alone.
 `body_status` `missing` means that the snapshot never retained the body. `unavailable` means that the snapshot retained it and storage did not return it now. A client keeps the two apart: a missing body is a fact of the snapshot, and an unavailable one deserves another request.
-A client authenticates each envelope and body through the shared core as it stores the record. It authenticates them again only when it rebuilds its stored projection from the originals. A stored projection is valid when it comes from the same core interpretation and uses the bodies that the current snapshot retains. A later load from a valid stored projection counts as a complete local calculation. The client compares the complete set with the snapshot inventory before claiming that calculation.
+A client authenticates each envelope and body through the shared core as it stores the record.
 
 A candidate ID is a signed definition event ID or a `jvv1:` virtual ID. Word layers contain those candidate IDs only.
 Every returned virtual target has one `VirtualReference` in the same response. References sort by virtual ID without duplicates.
@@ -2583,6 +2606,8 @@ The implementer must demonstrate these end-to-end cases before public release:
 51. Return combined stored and virtual layers for an alias word. Keep its score contexts separate and recover aliases with the package's pinned morphology.
 52. Reconcile profile and search coverage through `SemanticCoverage`, including failed targets, shared vectors, and bases with indeterminate conversions.
 53. A private choice keeps the name from the time of the choice. The Trust page shows it with the fingerprint and sends no request for it.
+54. A private Clear of the reader's narrow public trust exposes the reader's broader public ignore rule in the personal view, without a request.
+55. A person whom the reader ignores in public stays blocked in the personal view after a private Clear.
 
 The app must also measure cold package load, local search latency, signature latency, backup unlock time, and ranking cost on representative mobile devices.
 No target in this design constitutes a completed browser compatibility or accessibility audit.

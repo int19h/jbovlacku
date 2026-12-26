@@ -211,7 +211,7 @@ test("a crash-remnant lock recovers, a live lock refuses, and a late init joins 
     assert.match(await cmd(["--server", url, "--state", a, "unlock"]), /lock cleared/);
     // A lock whose owner process is alive refuses. The owner record
     // carries the sleeper's real process start tick.
-    const sleeper = spawn("sleep", ["30"]);
+    const sleeper = spawn("sleep", ["300"]);
     try {
       const statText = await readFile(`/proc/${sleeper.pid}/stat`, "utf8");
       const ticks = Number(statText.slice(statText.lastIndexOf(")") + 2).split(" ")[19]);
@@ -305,7 +305,7 @@ test("many recoverers of one stale lock stay one writer, and a reused PID does n
     const heads = await (await fetch(`${url}/api/v1/identity-heads/${encodeURIComponent(identity)}?limit=200`)).json() as any;
     assert.equal(heads.heads.length, 1, JSON.stringify(heads));
     // A live PID with an old start time is a reused PID, not the owner.
-    const sleeper = spawn("sleep", ["30"]);
+    const sleeper = spawn("sleep", ["300"]);
     try {
       await writeFile(join(a, "lock"), JSON.stringify({ pid: sleeper.pid, started_at: new Date(0).toISOString() }));
       assert.match(await cmd(["--server", url, "--state", a, "define", "--word", "raceafter", "--text", "after pid reuse"]), /accepted/);
@@ -319,7 +319,7 @@ test("many recoverers of one stale lock stay one writer, and a reused PID does n
 test("a paused recoverer does not steal a lock won during its wait", async () => {
   const root = await rootOf();
   const s = await startServer(join(root, "data"), 8795);
-  const sleeper = spawn("sleep", ["60"]);
+  const sleeper = spawn("sleep", ["300"]);
   try {
     const url = "http://127.0.0.1:8795";
     const a = join(root, "a");
@@ -332,26 +332,48 @@ test("a paused recoverer does not steal a lock won during its wait", async () =>
     await writeFile(pauseFile, "pause");
     const w2 = spawn(tsx, [cli, "--server", url, "--state", a, "define", "--word", "pausedword", "--text", "paused writer"], { env: { ...process.env, SYNTHETIC_ACTIVITY_TEST_PAUSE: pauseFile } });
     let w2Out = ""; w2.stdout.on("data", (d) => (w2Out += d)); w2.stderr.on("data", (d) => (w2Out += d));
-    const w2Done = new Promise((r) => w2.on("exit", r));
-    await new Promise((r) => setTimeout(r, 2000));
-    // Writer one recovers the same lock and holds it.
-    const w1 = spawn(tsx, [cli, "--server", url, "--state", a, "define", "--word", "winnerword", "--text", "winning writer"]);
-    let w1Out = ""; w1.stdout.on("data", (d) => (w1Out += d)); w1.stderr.on("data", (d) => (w1Out += d));
-    const w1Done = new Promise((r) => w1.on("exit", r));
-    // Wait until writer one's token owns the lock, then release writer two.
-    let sawWinner = false;
-    for (let i = 0; i < 500; i++) {
-      try { const owner = JSON.parse(await readFile(join(a, "lock"), "utf8")); if (owner.token !== "stale-token") { sawWinner = true; break; } } catch {}
-      await new Promise((r) => setTimeout(r, 10));
+    const w2Done = new Promise<number>((r) => w2.on("exit", (code) => r(code ?? -1)));
+    let w2AtLock = false;
+    for (let i = 0; i < 3000 && !w2AtLock; i++) {
+      if (w2.exitCode !== null) break;
+      w2AtLock = (await readdir(a).catch(() => [] as string[])).some((n) => n.startsWith("lock.tmp-"));
+      if (!w2AtLock) await new Promise((r) => setTimeout(r, 20));
     }
-    assert.ok(sawWinner, "writer one never owned the lock");
-    await rm(pauseFile, { force: true });
-    const w1Code = await w1Done;
-    const w2Code = await w2Done;
+    assert.ok(w2AtLock, `paused writer never reached lock recovery: ${w2Out}`);
+    await new Promise((r) => setTimeout(r, 50));
+    // Hold writer one's post until writer two wakes and observes writer one's lock.
+    let markWinnerPost!: () => void;
+    const atWinnerPost = new Promise<void>((r) => { markWinnerPost = r; });
+    let releaseWinnerPost!: () => void;
+    const allowWinnerPost = new Promise<void>((r) => { releaseWinnerPost = r; });
+    const proxy = createServer(async (req, res) => {
+      const chunks: Buffer[] = []; for await (const c of req) chunks.push(c as Buffer);
+      if (req.method === "POST" && req.url === "/api/v1/events") { markWinnerPost(); await allowWinnerPost; }
+      const upstream = await fetch(`http://127.0.0.1:8795${req.url}`, { method: req.method, headers: { "content-type": "application/json" }, body: ["GET", "HEAD"].includes(req.method ?? "GET") ? undefined : Buffer.concat(chunks) });
+      res.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/json" });
+      res.end(Buffer.from(await upstream.arrayBuffer()));
+    });
+    await listenLocal(proxy, 8796);
+    let w1Out = "", w1Code = -1, w2Code = -1;
+    try {
+      const w1 = spawn(tsx, [cli, "--server", "http://127.0.0.1:8796", "--state", a, "define", "--word", "winnerword", "--text", "winning writer"]);
+      w1.stdout.on("data", (d) => (w1Out += d)); w1.stderr.on("data", (d) => (w1Out += d));
+      const w1Done = new Promise<number>((r) => w1.on("exit", (code) => r(code ?? -1)));
+      try {
+        await atWinnerPost;
+        const owner = JSON.parse(await readFile(join(a, "lock"), "utf8"));
+        assert.notEqual(owner.token, "stale-token", "writer one never owned the lock");
+        await rm(pauseFile, { force: true });
+        w2Code = await w2Done;
+      } finally {
+        releaseWinnerPost();
+      }
+      w1Code = await w1Done;
+    } finally { await new Promise<void>((r) => proxy.close(() => r())); }
     assert.equal(w1Code, 0, w1Out);
     assert.match(w1Out, /accepted/);
-    // Writer two either refused or wrote after writer one. Never both at once.
-    assert.ok(w2Code === 0 || w2Code === 3, w2Out);
+    // Writer two woke while writer one held the lock, so it refused without stealing.
+    assert.equal(w2Code, 3, w2Out);
     // No two events of this identity share one previous list.
     const activity = await (await fetch(`${url}/api/v1/identities/${encodeURIComponent(identity)}/activity?accepted=1&limit=1000`)).json() as any;
     const own = [];
@@ -455,10 +477,23 @@ test("an inventory that changes during the manifest wait is refused with no post
     const target = await startServer(join(root, "target"), 8796); servers.push(target);
     const pinManifest = await (await fetch("http://127.0.0.1:8796/api/v1/manifest")).json();
     const staleManifest = { ...pinManifest, snapshot: "sha256:" + "f".repeat(64) };
-    let manifestReads = 0;
+    const foreign = createEvent(new Uint8Array(32).fill(105), [], "3".repeat(32), { kind: "identity.merge" }, null);
+    let foreignAdmitted = false;
     const proxy = createServer(async (req, res) => {
       if (req.url === "/synthetic-disposable") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ disposable: true })); return; }
-      if (req.url === "/api/v1/manifest") { manifestReads++; res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(manifestReads < 6 ? staleManifest : pinManifest)); return; }
+      if (req.url === "/api/v1/manifest") {
+        if (!foreignAdmitted) {
+          foreignAdmitted = true;
+          const posted = await fetch("http://127.0.0.1:8796/api/v1/events", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(foreign) });
+          assert.ok(posted.ok, await posted.text());
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify(staleManifest));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(pinManifest));
+        return;
+      }
       const chunks: Buffer[] = []; for await (const c of req) chunks.push(c as Buffer);
       const upstream = await fetch(`http://127.0.0.1:8796${req.url}`, { method: req.method, headers: { "content-type": "application/json" }, body: ["GET", "HEAD"].includes(req.method ?? "GET") ? undefined : Buffer.concat(chunks) });
       res.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/json" });
@@ -466,14 +501,9 @@ test("an inventory that changes during the manifest wait is refused with no post
     });
     await listenLocal(proxy, 8797);
     try {
-      const restore = run(tsx, [cli, "--server", "http://127.0.0.1:8797", "restore", "--capture", cap], { timeout: 180000 }).then((r) => r.stdout + r.stderr).catch((e: any) => (e.stdout ?? "") + (e.stderr ?? ""));
-      // Land a foreign event on the target while the restore waits.
-      // Own parent, so this init does not reuse the source server's pin.
-      await new Promise((r) => setTimeout(r, 400));
-      const f = join(root, "wait-home", "id");
-      await cmd(["--server", "http://127.0.0.1:8796", "--state", f, "init"]);
-      await cmd(["--server", "http://127.0.0.1:8796", "--state", f, "define", "--word", "waitforeign", "--text", "lands during the wait"]);
-      assert.match(await restore, /refused: inventory changed while waiting for the manifest: events: server holds \d+ digest sha256:[0-9a-f]+, expected \d+ digest sha256:[0-9a-f]+/);
+      const restore = await cmdFail(["--server", "http://127.0.0.1:8797", "restore", "--capture", cap, "--wait-ms", "60000"]);
+      assert.match(restore, /refused: inventory changed while waiting for the manifest: events: server holds \d+ digest sha256:[0-9a-f]+, expected \d+ digest sha256:[0-9a-f]+/);
+      assert.ok(foreignAdmitted);
       const ids = ((await (await fetch("http://127.0.0.1:8796/api/v1/inventory?kind=events&limit=1000")).json()) as any).ids;
       assert.equal(ids.length, 1);
     } finally { await new Promise<void>((r) => proxy.close(() => r())); }
@@ -710,12 +740,13 @@ test("capture refuses when a writer admits after the first inventory page, and w
       const chunks: Buffer[] = []; for await (const c of req) chunks.push(c as Buffer);
       const upstream = await fetch(`http://127.0.0.1:8795${req.url}`, { method: req.method, headers: { "content-type": "application/json" }, body: ["GET", "HEAD"].includes(req.method ?? "GET") ? undefined : Buffer.concat(chunks) });
       const bytes = Buffer.from(await upstream.arrayBuffer());
-      res.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/json" });
-      res.end(bytes);
       if (!admitted && req.method === "GET" && req.url?.startsWith("/api/v1/inventory")) {
         admitted = true;
-        await fetch("http://127.0.0.1:8795/api/v1/events", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(late) });
+        const posted = await fetch("http://127.0.0.1:8795/api/v1/events", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(late) });
+        assert.ok(posted.ok, await posted.text());
       }
+      res.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/json" });
+      res.end(bytes);
     });
     await listenLocal(proxy, 8796);
     try {
@@ -771,13 +802,22 @@ test("a kit writer that starts during capture is refused, and the capture holds 
     await cmd(["--server", url, "--state", a, "init"]);
     await cmd(["--server", url, "--state", a, "define", "--word", "capone", "--text", "capture point one"]);
     await cmd(["--server", url, "--state", a, "define", "--word", "captwo", "--text", "capture point two"]);
-    // A slow proxy stretches the capture so a writer can start inside it.
+    // Hold capture's first inventory answer until the writer attempts its lock.
+    let markAtInventory!: () => void;
+    const atInventory = new Promise<void>((r) => { markAtInventory = r; });
+    let releaseCapture!: () => void;
+    const writerChecked = new Promise<void>((r) => { releaseCapture = r; });
+    let pausedOnce = false;
     const proxy = createServer(async (req, res) => {
       if (req.url === "/synthetic-disposable") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ disposable: true })); return; }
       const chunks: Buffer[] = []; for await (const c of req) chunks.push(c as Buffer);
       const upstream = await fetch(`http://127.0.0.1:8795${req.url}`, { method: req.method, headers: { "content-type": "application/json" }, body: ["GET", "HEAD"].includes(req.method ?? "GET") ? undefined : Buffer.concat(chunks) });
       const bytes = Buffer.from(await upstream.arrayBuffer());
-      await new Promise((r) => setTimeout(r, 600));
+      if (!pausedOnce && req.url?.startsWith("/api/v1/inventory")) {
+        pausedOnce = true;
+        markAtInventory();
+        await writerChecked;
+      }
       res.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/json" });
       res.end(bytes);
     });
@@ -786,11 +826,14 @@ test("a kit writer that starts during capture is refused, and the capture holds 
       const cap = join(root, "capture");
       const captureRun = run(tsx, [cli, "--server", "http://127.0.0.1:8796", "capture", "--state", a, "--out", cap], { timeout: 180000 })
         .then((r) => r.stdout + r.stderr).catch((e: any) => (e.stdout ?? "") + (e.stderr ?? ""));
-      // Wait until capture holds the state folder lock, then write.
-      let locked = false;
-      for (let i = 0; i < 500 && !locked; i++) { locked = existsSync(join(a, "lock")); if (!locked) await new Promise((r) => setTimeout(r, 10)); }
-      assert.ok(locked, "capture never took the write lock");
-      const writerOut = await cmdFail(["--server", url, "--state", a, "define", "--word", "capthree", "--text", "during capture"]);
+      let writerOut = "";
+      try {
+        await atInventory;
+        assert.ok(existsSync(join(a, "lock")), "capture never took the write lock");
+        writerOut = await cmdFail(["--server", url, "--state", a, "define", "--word", "capthree", "--text", "during capture"]);
+      } finally {
+        releaseCapture();
+      }
       assert.match(writerOut, /refused: another write is in progress for this state folder/);
       const captureOut = await captureRun;
       const m = captureOut.match(/captured (\d+) events snapshot=(\S+)/);
