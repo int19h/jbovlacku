@@ -31,6 +31,7 @@ import {
 } from "../../app/router.ts";
 import type { App } from "../../app/context.ts";
 import { draftToBody } from "../../model/draft.ts";
+import { cc0Notice } from "../../components/cc0-notice.ts";
 import { INVALID_PACKAGE_MESSAGE } from "../../data/saved-package.ts";
 import {
   savedInventory,
@@ -477,19 +478,7 @@ export async function publishPage(
       "Signed with your key, with your endorsement. Each configured server receives a public copy. This client cannot promise what each server stores.",
       "meta",
     ),
-    el(
-      "p",
-      { class: "small", style: "margin-top:10px" },
-      inlineProse(
-        "The license link is part of the contribution rights sentence.",
-        text("New definitions use "),
-        link("CC0 1.0", "https://creativecommons.org/publicdomain/zero/1.0/", {
-          rel: "noopener noreferrer",
-          target: "_blank",
-        }),
-        text(". By publishing, you release your contribution under CC0 1.0."),
-      ),
-    ),
+    cc0Notice(),
   );
   if (draft.revisedImport)
     panel.append(

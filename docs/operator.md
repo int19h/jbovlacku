@@ -88,6 +88,22 @@ The table below lists every file and subdirectory in `JVC_DATA_DIR` and what los
 | `.node-data-lock.owner`      | The role and process ID of the last process that took the lock, for the error message   | Nothing                              |
 | `indexes.sqlite`             | Unused legacy search database. Delete it when the server is stopped                     | Nothing                              |
 
+## Source code and policy links
+
+Jbovlacku software uses the GNU Affero General Public License, version 3 (`AGPL-3.0-only`).
+Section 13 applies when you modify the software and run the service for users over a network.
+You must give those users access to the Corresponding Source of the version that runs.
+
+By default, `JVC_SOURCE_URL` is `https://github.com/int19h/jbovlacku`.
+The server returns this address in `GET /api/v1/capabilities` as `source_url`.
+The About page links to it under Source and notices, and the page footer links to that section.
+If you run a modified version of Jbovlacku, set `JVC_SOURCE_URL` to the Corresponding Source for the running version.
+The server build does not embed a Git commit hash automatically.
+If you run an unmodified build from a specific commit or tag, you can set `JVC_SOURCE_URL` to that address.
+
+Set `JVC_POLICY_URL` to the page that states your server admission policy.
+Both `JVC_POLICY_URL` and `JVC_SOURCE_URL` require an absolute `https://` address without whitespace or embedded credentials, or startup fails.
+
 ## Problems
 
 If a server, loader, or operator command ends with `The data directory is in use by ROLE (process PID)`, stop the process that the message names first.

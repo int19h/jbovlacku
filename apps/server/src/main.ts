@@ -13,7 +13,9 @@ import {
 import { lockDataDirectory } from "../../../packages/importer/src/load-lock.ts";
 import { eventLoopTurn } from "../../../packages/service/src/event-loop.ts";
 import {
+  DEFAULT_SOURCE_URL,
   isEmbeddingRoute,
+  isPublicHttpsUrl,
   nodeAssistanceIdentityAvailable,
   providerConfig,
   type EmbeddingRoute,
@@ -101,6 +103,18 @@ const acceptedHosts = acceptedHostNames(
   publicOrigin,
   parseAllowedHosts(process.env.JVC_ALLOWED_HOSTS),
 );
+const policyUrl =
+  process.env.JVC_POLICY_URL ??
+  "https://example.invalid/jbovlacku-prototype-policy";
+if (!isPublicHttpsUrl(policyUrl))
+  throw new Error(
+    "JVC_POLICY_URL must be an absolute HTTPS URL without credentials.",
+  );
+const sourceUrl = process.env.JVC_SOURCE_URL ?? DEFAULT_SOURCE_URL;
+if (!isPublicHttpsUrl(sourceUrl))
+  throw new Error(
+    "JVC_SOURCE_URL must be an absolute HTTPS URL without credentials.",
+  );
 const identityAvailable = nodeAssistanceIdentityAvailable(
   listenHost,
   publicOrigin,
@@ -243,9 +257,8 @@ async function initializeService(
               claim_depth: 1024,
             },
       allowPrototypeBatch: process.env.JVC_PROTOTYPE_BATCH === "enabled",
-      policyUrl:
-        process.env.JVC_POLICY_URL ??
-        "https://example.invalid/jbovlacku-prototype-policy",
+      policyUrl,
+      sourceUrl,
       publicOrigin,
       corsOrigins,
     });

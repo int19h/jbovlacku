@@ -40,6 +40,8 @@ async function startHost(
     env: Record<string, string>;
     profile: typeof profile;
     semantic?: SemanticOptions;
+    policyUrl?: string;
+    sourceUrl?: string;
     vectorLimits: VectorLimits | undefined;
     listening: boolean;
     locked: boolean;
@@ -168,7 +170,11 @@ export class SqliteVectorStore extends Resource {
   close() { state.vectorsClosed = true; }
 }
 export class DictionaryService {
-  constructor(objects, coordinator, options) { state.semantic = options.semantic; }
+  constructor(objects, coordinator, options) {
+    state.semantic = options.semantic;
+    state.policyUrl = options.policyUrl;
+    state.sourceUrl = options.sourceUrl;
+  }
   async initialize() {}
 }
 export const createServer = () => ({
@@ -323,6 +329,55 @@ for (const name of [
         () => semanticVectorLimits({ [name]: value }),
         new RegExp(`${name} must be a positive safe integer`),
       );
+    });
+  }
+}
+
+test("Node host uses default source and policy URLs when omitted", async () => {
+  const result = await startHost("nebius", undefined, false);
+  assert.equal(result.error, undefined);
+  assert.equal(result.listening, true);
+  assert.equal(
+    result.policyUrl,
+    "https://example.invalid/jbovlacku-prototype-policy",
+  );
+  assert.equal(result.sourceUrl, "https://github.com/int19h/jbovlacku");
+});
+
+test("Node host passes configured JVC_SOURCE_URL and JVC_POLICY_URL to DictionaryService", async () => {
+  const result = await startHost("nebius", undefined, false, {
+    JVC_POLICY_URL: "https://policy.example.org/rules",
+    JVC_SOURCE_URL: "https://git.example.org/jbovlacku/tree/v0.1.0",
+  });
+  assert.equal(result.error, undefined);
+  assert.equal(result.listening, true);
+  assert.equal(result.policyUrl, "https://policy.example.org/rules");
+  assert.equal(
+    result.sourceUrl,
+    "https://git.example.org/jbovlacku/tree/v0.1.0",
+  );
+});
+
+for (const name of ["JVC_SOURCE_URL", "JVC_POLICY_URL"] as const) {
+  for (const invalid of [
+    "",
+    "http://git.example.org/jbovlacku",
+    "javascript:alert(1)",
+    "https:git.example.org/jbovlacku",
+    "/relative/path",
+    "https://token@git.example.org/jbovlacku",
+    " https://git.example.org/jbovlacku",
+  ]) {
+    test(`Node host rejects ${name}=${JSON.stringify(invalid)}`, async () => {
+      const result = await startHost("nebius", undefined, false, {
+        [name]: invalid,
+      });
+      assert.match(
+        String(result.error),
+        new RegExp(`${name} must be an absolute HTTPS URL without credentials`),
+      );
+      assert.equal(result.listening, false);
+      assert.equal(result.released, false);
     });
   }
 }
