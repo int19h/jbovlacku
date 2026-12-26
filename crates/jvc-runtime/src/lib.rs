@@ -28,6 +28,16 @@ fn fail(e: Error) -> JsValue {
 fn text(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap()
 }
+/// Grows the Wasm memory once, for the allocations that follow.
+/// The allocator keeps the freed space. A refusal returns false and changes nothing.
+#[wasm_bindgen]
+pub fn reserve_memory(bytes: usize) -> bool {
+    let mut space = Vec::<u8>::new();
+    let reserved = space.try_reserve_exact(bytes).is_ok();
+    // Without this barrier the compiler can remove the unused allocation.
+    std::hint::black_box(&mut space);
+    reserved
+}
 #[wasm_bindgen]
 pub fn runtime_canonicalize(bytes: &[u8]) -> std::result::Result<String, JsValue> {
     jvc_core::canonicalize_json(bytes).map(text).map_err(fail)

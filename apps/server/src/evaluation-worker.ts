@@ -4,8 +4,15 @@ import { initializeCore } from "../../../packages/core/src/index.ts";
 import {
   EvaluationSession,
   EvaluationSessionBuilder,
+  reserve_memory,
 } from "../../../packages/core/generated/jvc_runtime.js";
 import { encodeEvaluationRequest } from "../../../packages/core/src/evaluation-request.ts";
+
+/**
+ * Wasm memory otherwise grows in steps of 64 KiB, and each step can start a full
+ * JavaScript collection. Untouched pages use no real memory. See docs/development.md.
+ */
+export const RESERVED_BYTES = 1152 * 1024 * 1024;
 
 /** The optional hook belongs to fixture workers. Production supplies none. */
 export async function serveEvaluationWorker(beforeFinish?: () => void) {
@@ -28,6 +35,8 @@ export async function serveEvaluationWorker(beforeFinish?: () => void) {
   };
   try {
     await initializeCore(workerData.wasm);
+    // A refusal is no error. Memory then grows on demand.
+    reserve_memory(RESERVED_BYTES);
     port.postMessage({ id: 0 });
   } catch (error) {
     port.postMessage({ id: 0, error: String(error) });
