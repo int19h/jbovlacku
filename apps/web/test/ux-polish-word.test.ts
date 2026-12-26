@@ -1584,6 +1584,7 @@ test("Show in score order from the keyboard puts a visible focus ring on the fir
   await show.focus();
   await page.keyboard.press("Enter");
   await expect(show).toHaveCount(0);
+  await expect(page.locator("article.definition").first()).toBeFocused();
   const focused = await page.evaluate(() => {
     const node = document.activeElement as HTMLElement;
     const rect = node.getBoundingClientRect();
@@ -1759,6 +1760,7 @@ test("Show in score order by pointer puts a visible focus ring on the first defi
   const show = page.getByRole("button", { name: "Show in score order" });
   await show.click();
   await expect(show).toHaveCount(0);
+  await expect(page.locator("article.definition").first()).toBeFocused();
   const ring = () =>
     page.evaluate(() => {
       const first = document.querySelector("article.definition")!;

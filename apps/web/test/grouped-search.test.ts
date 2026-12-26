@@ -926,10 +926,12 @@ for (const empty of [false, true])
       await expect(definitions.locator(".count")).toHaveAccessibleName(
         "1 definition result.",
       );
-    } else await expect(definitions).toContainText("Synthetic expansion busy.");
-    expect(
-      await page.evaluate(() => document.activeElement === document.body),
-    ).toBe(false);
+    } else {
+      await expect(definitions).toContainText("Synthetic expansion busy.");
+      await expect(
+        definitions.getByRole("button", { name: "Retry reading", exact: true }),
+      ).toBeFocused();
+    }
     await expect(definitions.locator(":focus")).toHaveCount(1);
   });
 
