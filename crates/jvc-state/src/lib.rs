@@ -375,32 +375,15 @@ thread_local! {
     pub static RANKING_PASSES: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
-impl Receipt {
-    /// True when a publication without content is causally retained and only
-    /// lacks its body (as opposed to an invalid, unselected, or causally
-    /// excluded one).
-    pub fn lacks_body(&self) -> bool {
-        match self.interpretation {
-            Interpretation::Effective => {
-                self.body != "invalid" && !self.body.starts_with("invalid:")
-            }
-            Interpretation::Unavailable => {
-                self.body == "missing"
-                    && !self.reasons.iter().any(|reason| {
-                        matches!(
-                            reason.as_str(),
-                            "own_history_pending"
-                                | "outside_retained_history"
-                                | "cutoff_pending"
-                                | "incomplete_group"
-                                | "invalid_action"
-                        )
-                    })
-            }
-            _ => false,
-        }
-    }
-}
+/// The reasons that keep a publication out of the retained history. The service
+/// has the same list in `packages/service/src/conversions.ts`.
+const EXCLUDED_HISTORY: [&str; 5] = [
+    "own_history_pending",
+    "outside_retained_history",
+    "cutoff_pending",
+    "incomplete_group",
+    "invalid_action",
+];
 
 impl Evaluation {
     /// One walk over all publications. Ranking a word makes one such walk.
@@ -410,13 +393,28 @@ impl Evaluation {
         self.publications.values()
     }
 
-    /// True when `publication` has no content and its receipt `lacks_body`.
+    /// True when `publication` is causally retained and its body is missing
+    /// (as opposed to invalid, unselected, or causally excluded).
     pub fn base_has_missing_body(&self, publication: &Publication) -> bool {
-        !publication.content_available
-            && self
-                .receipts
-                .get(&publication.id)
-                .is_some_and(Receipt::lacks_body)
+        if publication.content_available {
+            return false;
+        }
+        let Some(receipt) = self.receipts.get(&publication.id) else {
+            return false;
+        };
+        match receipt.interpretation {
+            Interpretation::Effective => {
+                receipt.body != "invalid" && !receipt.body.starts_with("invalid:")
+            }
+            Interpretation::Unavailable => {
+                receipt.body == "missing"
+                    && !receipt
+                        .reasons
+                        .iter()
+                        .any(|reason| EXCLUDED_HISTORY.contains(&reason.as_str()))
+            }
+            _ => false,
+        }
     }
 
     /// Evaluates one base publication against a conversion group according to

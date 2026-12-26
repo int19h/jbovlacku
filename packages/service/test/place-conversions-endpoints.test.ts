@@ -18,6 +18,7 @@ import {
   type Conversion,
   type VirtualDescriptor,
 } from "../../core/src/index.ts";
+import { EXCLUDED_HISTORY } from "../src/conversions.ts";
 import { DictionaryService, type ServiceOptions } from "../src/service.ts";
 import type { EvaluationSession } from "../src/evaluation.ts";
 import {
@@ -991,6 +992,92 @@ test("W8: service virtual target list equals evaluator virtual target list acros
       );
     }
   }
+});
+
+test("the service and the core exclude the same history reasons", async () => {
+  const source = await readFile(
+    new URL("../../../crates/jvc-state/src/lib.rs", import.meta.url),
+    "utf8",
+  );
+  const list = /const EXCLUDED_HISTORY: \[&str; \d+\] = \[([^\]]*)\]/.exec(
+    source,
+  );
+  assert.ok(list, "the core has the list");
+  assert.deepEqual(
+    [...list[1]!.matchAll(/"([^"]*)"/g)].map((match) => match[1]).sort(),
+    [...EXCLUDED_HISTORY].sort(),
+  );
+});
+
+test("a word read serializes no receipt to find the virtual targets of a kept and a discarded group", async () => {
+  const seed = (n: number) => new Uint8Array(32).fill(n);
+  const absent = "jve1:" + "e".repeat(64);
+  // Each number of places gives another body, so no body here is known.
+  const withoutBody = (
+    n: number,
+    spelling: string,
+    places: number,
+    previous: string[] = [],
+  ) => ({
+    envelope: define(seed(n), String(n), spelling, places, {}, previous)
+      .envelope,
+    body: null,
+  });
+  const withBody = define(authorSeed, "a1", "Vecnu", 3);
+  const missing = withoutBody(55, "Vecnu", 4);
+  const { service, view } = await createFixture({
+    loadReviewed: false,
+    extra: [
+      withBody,
+      missing,
+      // An unknown predecessor excludes a definition from the history.
+      withoutBody(56, "Vecnu", 5, [absent]),
+      // No definition of this base word has content, so it gives no group.
+      withoutBody(57, "vecnu", 4),
+      withoutBody(58, "vecnu", 5, [absent]),
+    ],
+  });
+  let receipts = 0;
+  const readWord = async () => {
+    // `JSON.stringify` asks each object for `toJSON`, also inside another one.
+    Object.defineProperty(Object.prototype, "toJSON", {
+      configurable: true,
+      value(this: object) {
+        if ("interpretation" in this) receipts++;
+        return this;
+      },
+    });
+    try {
+      return await convertedWord(service, "se Vecnu");
+    } finally {
+      delete (Object.prototype as { toJSON?: unknown }).toJSON;
+    }
+  };
+  const targets = [withBody, missing]
+    .map((event) => virtualDefinitionId(descriptor(event.envelope.id, "se")))
+    .sort();
+  const ids = (word: any) => word.virtuals.map((virtual: any) => virtual.id);
+  const ranked = await readWord();
+  assert.equal(ranked.scores.length, 1);
+  assert.deepEqual(ids(ranked), targets);
+  assert.equal(ranked.unavailable_scores.length, 1);
+
+  const { sessions, retiredSessions } = service as unknown as {
+    sessions: Map<string, EvaluationSession>;
+    retiredSessions: Set<string>;
+  };
+  const sessionKey = `${ranked.snapshot}|${view.envelope.id}`;
+  const live = sessions.get(sessionKey)!;
+  sessions.delete(sessionKey);
+  retiredSessions.add(sessionKey);
+  try {
+    const unranked = await readWord();
+    assert.deepEqual(unranked.scores, []);
+    assert.deepEqual(ids(unranked), targets);
+  } finally {
+    live.free();
+  }
+  assert.equal(receipts, 0);
 });
 
 test("W9: ranking_inputs of an alias word ranks byte-identically in PersonalRanker to the response", async () => {

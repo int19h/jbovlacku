@@ -1,5 +1,4 @@
 import {
-  receiptLacksBody,
   stripAcuteAccents,
   validWordIdSpellings,
   virtualDefinitionId,
@@ -112,6 +111,14 @@ function baseCandidates(
   };
 }
 
+/** The same codes as `EXCLUDED_HISTORY` in `jvc-state`. */
+export const EXCLUDED_HISTORY: ReadonlySet<string> = new Set([
+  "own_history_pending",
+  "outside_retained_history",
+  "cutoff_pending",
+  "incomplete_group",
+  "invalid_action",
+]);
 /** The same targets as `Evaluation::virtual_candidate` in `jvc-state`. */
 function hasVirtual(
   evaluation: Evaluation,
@@ -119,11 +126,16 @@ function hasVirtual(
   conversion: Conversion,
 ): boolean {
   const receipt = evaluation.receipts[publication.id];
-  if (!receipt) return false;
-  return publication.content_available
-    ? receipt.interpretation === "effective" &&
-        publication.conversions.includes(conversion)
-    : receiptLacksBody(receipt);
+  if (publication.content_available)
+    return (
+      receipt?.interpretation === "effective" &&
+      publication.conversions.includes(conversion)
+    );
+  return (
+    receipt?.interpretation === "unavailable" &&
+    receipt.body === "missing" &&
+    !receipt.reasons.some((reason) => EXCLUDED_HISTORY.has(reason))
+  );
 }
 
 /**

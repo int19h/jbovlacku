@@ -49,12 +49,6 @@ pub fn virtual_definition_identifier(bytes: &[u8]) -> std::result::Result<String
     output(jvc_core::virtual_definition_id(&parse_json(bytes).map_err(fail)?).map_err(fail)?)
 }
 #[wasm_bindgen]
-pub fn receipt_lacks_body(bytes: &[u8]) -> std::result::Result<bool, JsValue> {
-    serde_json::from_slice::<jvc_state::Receipt>(bytes)
-        .map(|receipt| receipt.lacks_body())
-        .map_err(|e| fail(Error::new("receipt", e.to_string())))
-}
-#[wasm_bindgen]
 pub fn definition_applicable_conversions(bytes: &[u8]) -> std::result::Result<String, JsValue> {
     output(jvc_core::applicable_conversions(
         &parse_json(bytes).map_err(fail)?,
