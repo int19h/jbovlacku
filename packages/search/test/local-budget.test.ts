@@ -27,13 +27,6 @@ const glossEntry = (glossCount: number): LexicalEntry => ({
   plain_text: "x",
 });
 
-// A slow scan stands in for a very large retained package: the accept hook
-// busy-waits on every entry so the deadline has something to catch.
-const spinMs = (ms: number) => {
-  const end = Date.now() + ms;
-  while (Date.now() < end);
-};
-
 test("a tiny work budget refuses a scan that ordinary defaults accept", () => {
   const entries = Array.from({ length: 200 }, (_, index) => entry(`broda${index}`));
   const rows = selectMatches(entries, "broda").rows;
@@ -64,11 +57,13 @@ test("the default work budget accepts a large ordinary package scan", () => {
   assert.ok(work < SEARCH_LOCAL_WORK_LIMIT);
 });
 
-test("a short deadline refuses a slow scan that the default deadline accepts", () => {
+test("a short deadline refuses a slow scan that the default deadline accepts", (t) => {
   assert.ok(SEARCH_LOCAL_DEADLINE_MS >= 1_000);
+  let now = 1_000_000;
+  t.mock.method(Date, "now", () => now);
   const entries = Array.from({ length: 60 }, (_, index) => entry(`broda${index}`));
   const accept = () => {
-    spinMs(5);
+    now += 5;
     return true;
   };
   assert.throws(
@@ -79,7 +74,7 @@ test("a short deadline refuses a slow scan that the default deadline accepts", (
       /work or time limit/.test(error.message),
   );
   const { rows } = selectMatches(entries, "broda", undefined, accept);
-  assert.ok(rows.length > 0);
+  assert.equal(rows.length, 60);
 });
 
 test("a tiny preparation budget refuses indexing that ordinary defaults accept", () => {
