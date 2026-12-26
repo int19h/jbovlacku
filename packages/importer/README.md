@@ -247,6 +247,7 @@ That set holds one small token per retained body, not a copy of each event.
 The loader requires exclusive local access. It is not an online import endpoint.
 Source account management, cross-post marker reconciliation, and model-assisted place conversion remain outside this importer.
 
+
 ## Places, rafsi, and attribution
 
 Extraction versions `lensisku-list-fidelity-v3` and `lensisku-sql-fidelity-v3` use the `explicit-x-places-v8` conversion recipe.

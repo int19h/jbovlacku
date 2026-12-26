@@ -744,7 +744,7 @@ test("a stop signal in any step of a start ends the process before the next step
       steps = (await readFile(log, "utf8")).trim().split("\n");
       await server.killAndWait("SIGKILL");
     } else {
-      if (server.child.exitCode === null) await once(server.child, "exit");
+      await once(server.child, "close");
       code = server.child.exitCode;
       steps = (await readFile(log, "utf8")).trim().split("\n");
     }
