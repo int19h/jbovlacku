@@ -210,7 +210,7 @@ Exhaustion invalidates the whole analysis, including any earlier successful bran
 Analysis returns `unknown` with a resource diagnostic.
 Candidate recognition exhaustion makes builders return `BuilderError::ResourceLimit` and no partial result.
 
-A lujvo request accepts 2 through 64 components, 64 claims per component, and 20,000 inventory claims. A component or claimed rafsi accepts at most 128 bytes. A build permits at most 20,000 choice combinations and 2,000,000 recognition calls across candidate checks. A result window permits at most 512 candidates.
+A lujvo request accepts 2 through 64 components and 64 claims per component. The conflict inventory has no size limit, and setup work linear in the inventory is not counted against the conflict budget. A component or claimed rafsi accepts at most 128 bytes. A build permits at most 20,000 choice combinations and 2,000,000 recognition calls across candidate checks. A result window permits at most 512 candidates.
 
 Caller limits can reduce these ceilings. The public TypeScript score function returns an error above 128 bytes, before arithmetic.
 
@@ -222,9 +222,9 @@ The work limit can still stop long or repeatedly rejected forms before the windo
 The builder creates conflict details only for returned candidates. A complete result considers every combination for bonding and the byte limit.
 Its rejected list holds at most 64 entries. Parse failures come first, followed by examples of overlong spellings while space remains.
 
-A gismu request accepts 1 through 64 source rows. Each raw scoring input and native source word accepts at most 256 bytes. A normalized scoring input accepts at most 64 letters. A language identifier accepts at most 64 bytes. Each weight part accepts at most 64 decimal digits. Exact weight arithmetic permits at most 4096 bits in its shared denominator and total weight. The search permits at most 60,000,000 candidate-input-letter operations. Each inventory list permits at most 20,000 rows. Caller limits can reduce these ceilings.
+A gismu request accepts 1 through 64 source rows. Each raw scoring input and native source word accepts at most 256 bytes. A normalized scoring input accepts at most 64 letters. A language identifier accepts at most 64 bytes. Each weight part accepts at most 64 decimal digits. Exact weight arithmetic permits at most 4096 bits in its shared denominator and total weight. The search permits at most 60,000,000 candidate-input-letter operations. The root and claim inventory lists have no size limit, and setup work linear in those lists is not counted against the conflict budget. Caller limits can reduce the search ceiling.
 
-Each builder shares one conflict budget across its result. It permits 1,000,000 inventory scans and index references, 20,000 copied conflict rows, and 4,000,000 copied text bytes. Gismu budgets include both ranked candidates and the manual form. Preflight checks cover the later copy pass before that pass allocates conflict strings. A resource error returns no partial result and no incomplete conflict list.
+Each builder shares one conflict budget across its result. Beyond the linear setup scan of the supplied inventory, it permits 1,000,000 candidate conflict checks and index references, 20,000 copied conflict rows, and 4,000,000 copied text bytes. Gismu budgets include both ranked candidates and the manual form. Preflight checks cover the later copy pass before that pass allocates conflict strings. A resource error returns no partial result and no incomplete conflict list.
 
 Direct component analysis reports incomplete recognition when the recognizer reaches its work limit. It does not declare the spelling invalid from that incomplete result. The row reports `recognition_incomplete: true` and keeps its listed rafsi choices.
 

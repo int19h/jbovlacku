@@ -4,10 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import {
-  SqliteCoordinator,
-  SqliteIndexStore,
-} from "../../../apps/server/src/storage.ts";
+import { SqliteCoordinator } from "../../../apps/server/src/storage.ts";
 import {
   initializeCore,
   createEvent,
@@ -434,7 +431,7 @@ test("pinned previous-snapshot reads reuse cached results while another write co
       isAvailable: () => session.isAvailable?.() !== false,
       rankWord: (...args) => session.rankWord(...args),
       rankingBase: () => session.rankingBase(),
-      rankingInputs: (word) => session.rankingInputs(word),
+      rankingInputs: (...args) => session.rankingInputs(...args),
       checkpoint: (binding, resultsOnly) =>
         session.checkpoint(binding, resultsOnly),
       async fork(options) {
@@ -688,13 +685,12 @@ test("an old worker repair cannot retire a newer snapshot during publication", a
       return restoreHostEvaluationSession(bytes, binding, records);
     },
   };
-  service.options.index = {
-    async replace() {
-      publishing.resolve();
-      await publishGate.promise;
-    },
-    async publish() {},
-  } as any;
+  const origMark = coordinator.markMaterialized.bind(coordinator);
+  coordinator.markMaterialized = async (snapshot, position) => {
+    publishing.resolve();
+    await publishGate.promise;
+    return origMark(snapshot, position);
+  };
   await read(service, "/receipts/" + definition.envelope.id);
   try {
     await service.admitMany([
@@ -1045,15 +1041,14 @@ test("package publication keeps its session until a third evaluation can use a f
   await service.flushMaterialization();
   const gate = deferred();
   const entered = deferred();
-  const put = objects.put.bind(objects);
+  const origMark = coordinator.markMaterialized.bind(coordinator);
   const complete = coordinator.state.materialized_snapshot;
-  objects.put = async (hash, bytes) => {
-    const value = JSON.parse(new TextDecoder().decode(bytes));
-    if (value.parts && value.snapshot !== complete) {
+  coordinator.markMaterialized = async (snapshot, position) => {
+    if (snapshot !== complete) {
       entered.resolve();
       await gate.promise;
     }
-    await put(hash, bytes);
+    return origMark(snapshot, position);
   };
   try {
     const second = judgment(
@@ -1099,7 +1094,7 @@ test("package publication keeps its session until a third evaluation can use a f
     assert.ok(internals.evaluationCache.size <= 2);
   } finally {
     gate.resolve();
-    objects.put = put;
+    coordinator.markMaterialized = origMark;
     await service.flushMaterialization();
   }
 });
@@ -1147,14 +1142,13 @@ test("a public clear pins both configured slots until publication and then relea
   assert.equal(internals.evaluationCache.size, 2);
   const entered = deferred();
   const gate = deferred();
-  service.options.index = {
-    async replace() {},
-    async publish(snapshot) {
-      if (snapshot !== before) {
-        entered.resolve();
-        await gate.promise;
-      }
-    },
+  const origMark = coordinator.markMaterialized.bind(coordinator);
+  coordinator.markMaterialized = async (snapshot, position) => {
+    if (snapshot !== before) {
+      entered.resolve();
+      await gate.promise;
+    }
+    return origMark(snapshot, position);
   };
   const clear = createEvent(
     seed,
@@ -1227,11 +1221,10 @@ test("a failed publication releases its configured protection for a retained alt
   await service.admitMany([utf8(JSON.stringify(alternate))]);
   await service.flushMaterialization();
   const before = coordinator.state.snapshot!;
-  service.options.index = {
-    async replace() {},
-    async publish(snapshot) {
-      if (snapshot !== before) throw new Error("Publication failed.");
-    },
+  const origMark = coordinator.markMaterialized.bind(coordinator);
+  coordinator.markMaterialized = async (snapshot, position) => {
+    if (snapshot !== before) throw new Error("Publication failed.");
+    return origMark(snapshot, position);
   };
   const next = judgment(
     definition.envelope.id,
@@ -1293,9 +1286,10 @@ test("a failed publication releases its configured protection for a retained alt
   const latestKey = latest + "|" + service.options.selectedView;
   const entered = deferred();
   const gate = deferred();
-  service.options.index.publish = async () => {
+  coordinator.markMaterialized = async (snapshot, position) => {
     entered.resolve();
     await gate.promise;
+    return origMark(snapshot, position);
   };
   const rebuilding = internals.packages(await coordinator.getSnapshot(latest));
   try {
@@ -1987,14 +1981,7 @@ test("a write during cold evaluation replaces a missing staged index base", asyn
     materialized_snapshot: null,
     materialized_position: 0,
   };
-  const directory = await mkdtemp(join(tmpdir(), "jvc-cold-index-"));
-  const path = join(directory, "indexes.sqlite");
-  const index = new SqliteIndexStore(path, true);
-  const database = new DatabaseSync(path);
-  const service = new DictionaryService(objects, coordinator, {
-    ...options,
-    index,
-  });
+  const service = new DictionaryService(objects, coordinator, options);
   const gate = deferred();
   const entered = deferred();
   const original = (service as any).computeEvaluation.bind(service);
@@ -2020,10 +2007,6 @@ test("a write during cold evaluation replaces a missing staged index base", asyn
     await service.admitMany([utf8(JSON.stringify(entry))]);
     const latest = coordinator.state.snapshot!;
     assert.notEqual(latest, base);
-    assert.equal(
-      database.prepare("SELECT COUNT(*) AS n FROM search_snapshots").get()!.n,
-      0,
-    );
     gate.resolve();
     // Check the reads even when flush fails, to expose the persistent 503.
     let failure: unknown;
@@ -2054,29 +2037,9 @@ test("a write during cold evaluation replaces a missing staged index base", asyn
       "/account-control?origin=https://example.invalid&account=1",
     ])
       assert.equal((await read(service, route)).snapshot, latest);
-    assert.equal(
-      database.prepare("SELECT snapshot FROM search_current WHERE id=1").get()!
-        .snapshot,
-      latest,
-    );
-    assert.equal(
-      database
-        .prepare("SELECT COUNT(*) AS n FROM search_snapshots WHERE snapshot=?")
-        .get(base)!.n,
-      0,
-    );
-    assert.equal(
-      database
-        .prepare("SELECT COUNT(*) AS n FROM search_entries WHERE snapshot=?")
-        .get(latest)!.n,
-      1,
-    );
   } finally {
     gate.resolve();
     await service.flushMaterialization().catch(() => {});
-    database.close();
-    index.close();
-    await rm(directory, { recursive: true, force: true });
   }
 });
 
@@ -2119,8 +2082,8 @@ test("a failed background job keeps the old snapshot and a read retries it", asy
   );
 });
 
-test("a failed rebased manifest write keeps the previous publication and can retry", async () => {
-  const { service, objects, definition, profile } = await fixture();
+test("a failed rebased package part check keeps the previous publication and can retry", async () => {
+  const { service, definition, profile } = await fixture();
   const initial = await read(service, "/manifest");
   const entry = judgment(
     definition.envelope.id,
@@ -2128,16 +2091,15 @@ test("a failed rebased manifest write keeps the previous publication and can ret
     [profile.envelope.id],
     "bless",
   );
-  const put = objects.put.bind(objects);
+  const parts = (service as any).parts;
+  const size = parts.size.bind(parts);
   let fail = true;
-  objects.put = async (hash, bytes) => {
-    const value = JSON.parse(new TextDecoder().decode(bytes));
-    if (fail && value.parts && value.snapshot !== initial.snapshot)
-      throw new Error("Manifest write failed.");
-    await put(hash, bytes);
+  parts.size = async (hash: string) => {
+    if (fail) throw new Error("Part check failed.");
+    return size(hash);
   };
   await service.admitMany([utf8(JSON.stringify(entry))]);
-  await assert.rejects(service.flushMaterialization(), /Manifest write failed/);
+  await assert.rejects(service.flushMaterialization(), /Part check failed/);
   assert.equal((service as any).completed.snapshot.snapshot, initial.snapshot);
   fail = false;
   assert.equal((await read(service, "/manifest")).snapshot, initial.snapshot);
@@ -2216,7 +2178,7 @@ test("a stale receipt retry selects the latest accepted snapshot", async () => {
   assert.equal((await read(service, "/manifest")).snapshot, latest.snapshot);
 });
 
-test("historical package completion cannot regress a newer materialized index", async () => {
+test("historical package completion cannot regress a newer materialized snapshot", async () => {
   const { service, objects, coordinator, options, definition, profile } =
     await fixture();
   service.options.asyncMaterialization = false;
@@ -2234,25 +2196,9 @@ test("historical package completion cannot regress a newer materialized index", 
     "curse",
   );
   const later = await service.admitMany([utf8(JSON.stringify(second))]);
-  const rollback = coordinator.state.materialized_snapshot!;
-  const published: string[] = [];
-  let current = "";
-  const index = {
-    async replace(snapshot: string) {
-      published.push(snapshot);
-    },
-    async publish(snapshot: string, required?: readonly string[]) {
-      assert.ok(required);
-      assert.ok(required.includes(earlier.snapshot));
-      assert.ok(required.includes(later.snapshot));
-      assert.ok(required.includes(rollback));
-      current = snapshot;
-    },
-  };
   const separate: any = new DictionaryService(objects, coordinator, {
     ...options,
     asyncMaterialization: false,
-    index,
   });
   const gate = deferred();
   const original = separate.computeEvaluation.bind(separate);
@@ -2264,12 +2210,10 @@ test("historical package completion cannot regress a newer materialized index", 
     await coordinator.getSnapshot(earlier.snapshot),
   );
   await separate.packages(await coordinator.getSnapshot(later.snapshot));
-  assert.equal(current, later.snapshot);
+  assert.equal(coordinator.state.materialized_snapshot, later.snapshot);
   gate.resolve();
   await old;
-  assert.equal(current, later.snapshot);
   assert.equal(coordinator.state.materialized_snapshot, later.snapshot);
-  assert.ok(!published.includes(earlier.snapshot));
 });
 
 test("fallback publication rechecks the snapshot after loading full state", async () => {
@@ -2301,22 +2245,13 @@ test("fallback publication rechecks the snapshot after loading full state", asyn
     getSnapshotRevision: coordinator.getSnapshotRevision.bind(coordinator),
     compareAndSwap: coordinator.compareAndSwap.bind(coordinator),
   };
-  let indexSnapshot = completed;
-  const index = {
-    async replace() {},
-    async publish(snapshot: string) {
-      indexSnapshot = snapshot;
-    },
-  };
   const separate: any = new DictionaryService(objects, fallback, {
     ...options,
     asyncMaterialization: false,
-    index,
   });
   await separate.packages(await coordinator.getSnapshot(earlier.snapshot));
   assert.equal(coordinator.state.materialized_snapshot, completed);
   assert.equal(coordinator.state.materialized_position, 3);
-  assert.equal(indexSnapshot, completed);
   assert.equal(separate.completed, undefined);
 });
 
@@ -2374,45 +2309,6 @@ test("restart keeps an older complete checkpoint while accepted writes wait", as
     accepted.snapshot,
   );
   assert.equal(checkpoints.saved?.binding.snapshot, accepted.snapshot);
-});
-
-test("checkpoint startup restores index metadata and rejects publication failure", async () => {
-  const checkpoints = new MemoryCheckpoints();
-  const { objects, coordinator, options } = await fixture(checkpoints);
-  let staged = "";
-  let published = "";
-  const index = {
-    async replace() {},
-    async restore(snapshot: string, entries: unknown[]) {
-      assert.ok(entries.length);
-      staged = snapshot;
-    },
-    async publish(snapshot: string) {
-      assert.equal(staged, snapshot);
-      published = snapshot;
-    },
-  };
-  const restarted = new DictionaryService(objects, coordinator, {
-    ...options,
-    index,
-  });
-  await restarted.initialize();
-  assert.equal(published, checkpoints.saved?.binding.snapshot);
-  const failed = new DictionaryService(objects, coordinator, {
-    ...options,
-    index: {
-      ...index,
-      async publish() {
-        throw new Error("Index publication failed.");
-      },
-    },
-  });
-  await assert.rejects(failed.initialize(), /Index publication failed/);
-  assert.equal(
-    (await failed.fetch(new Request("http://localhost/api/health/ready")))
-      .status,
-    503,
-  );
 });
 
 test("package publication completes before checkpoint capture and flush cancels its timer", async () => {

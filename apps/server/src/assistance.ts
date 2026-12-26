@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import {
-  normalizeClientNetwork,
+  parseTrustedProxyRange,
   providerConfig,
 } from "../../../packages/service/src/inference.ts";
 import type {
@@ -41,9 +41,10 @@ export function trustedProxyAddresses(value: string): string[] {
     .split(",")
     .map((address) => address.trim())
     .filter(Boolean);
-  if (addresses.some((address) => !normalizeClientNetwork(address)))
+  const invalid = addresses.find((address) => !parseTrustedProxyRange(address));
+  if (invalid !== undefined)
     throw new Error(
-      "JVC_TRUSTED_PROXY_ADDRESSES must contain exact IP addresses.",
+      `Invalid JVC_TRUSTED_PROXY_ADDRESSES entry ${JSON.stringify(invalid)}. Use IP addresses or CIDR ranges such as 10.0.0.0/8 or fd00::/8.`,
     );
   return addresses;
 }

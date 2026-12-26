@@ -11,6 +11,32 @@ export interface ObjectStore {
   get(hash: string): Promise<Uint8Array | null>;
   put(hash: string, bytes: Uint8Array): Promise<void>;
 }
+export interface PartStore {
+  get(hash: string): Promise<Uint8Array | null>;
+  put(hash: string, bytes: Uint8Array): Promise<void>;
+  delete(hash: string): Promise<void>;
+  list(): Promise<string[]>;
+  size?(hash: string): Promise<number | null>;
+}
+export class MemoryPartStore implements PartStore {
+  private parts = new Map<string, Uint8Array>();
+  async get(hash: string): Promise<Uint8Array | null> {
+    const bytes = this.parts.get(hash);
+    return bytes ? bytes.slice() : null;
+  }
+  async put(hash: string, bytes: Uint8Array): Promise<void> {
+    this.parts.set(hash, bytes.slice());
+  }
+  async delete(hash: string): Promise<void> {
+    this.parts.delete(hash);
+  }
+  async list(): Promise<string[]> {
+    return [...this.parts.keys()].sort();
+  }
+  async size(hash: string): Promise<number | null> {
+    return this.parts.get(hash)?.byteLength ?? null;
+  }
+}
 export interface StoredEvent {
   envelope_hash: string;
   body_hash: string | null;

@@ -27,6 +27,12 @@ import {
 import { FileCheckpointStore } from "./checkpoint.ts";
 import { NodeEvaluationRuntime } from "./evaluation.ts";
 import {
+  acceptedHostNames,
+  parseAllowedHosts,
+  parseConfiguredOrigins,
+  parseOptionalConfiguredOrigin,
+} from "./host.ts";
+import {
   createLifecycleServer,
   type LifecycleService,
   type ServerLifecycleState,
@@ -38,8 +44,8 @@ import { shutdownHost } from "./shutdown.ts";
 import {
   durableDirectory,
   FileObjectStore,
+  FilePartStore,
   SqliteCoordinator,
-  SqliteIndexStore,
 } from "./storage.ts";
 
 const startupStartedAt = performance.now();
@@ -82,10 +88,18 @@ const clientIpHeader = (
 ).toLowerCase();
 if (!/^[a-z0-9-]+$/.test(clientIpHeader))
   throw new Error("Invalid JVC_CLIENT_IP_HEADER.");
-const publicOrigin = process.env.JVC_PUBLIC_ORIGIN;
-const corsOrigins = (process.env.JVC_CORS_ORIGINS ?? "")
-  .split(",")
-  .filter(Boolean);
+const publicOrigin = parseOptionalConfiguredOrigin(
+  "JVC_PUBLIC_ORIGIN",
+  process.env.JVC_PUBLIC_ORIGIN,
+);
+const corsOrigins = parseConfiguredOrigins(
+  "JVC_CORS_ORIGINS",
+  process.env.JVC_CORS_ORIGINS,
+);
+const acceptedHosts = acceptedHostNames(
+  publicOrigin,
+  parseAllowedHosts(process.env.JVC_ALLOWED_HOSTS),
+);
 const identityAvailable = nodeAssistanceIdentityAvailable(
   listenHost,
   publicOrigin,
@@ -116,7 +130,6 @@ const vectorLimits = semanticProfile ? semanticVectorLimits() : undefined;
 
 interface InitializedHost extends LifecycleService {
   service: DictionaryService;
-  index: SqliteIndexStore;
   coordinator: SqliteCoordinator;
   assistanceBudget: SqliteAssistanceBudgetStore | undefined;
   evaluationRuntime: NodeEvaluationRuntime;
@@ -129,7 +142,6 @@ interface InitializedHost extends LifecycleService {
 async function initializeService(
   release: () => Promise<void>,
 ): Promise<InitializedHost> {
-  let index: SqliteIndexStore | undefined;
   let coordinator: SqliteCoordinator | undefined;
   let assistanceBudget: SqliteAssistanceBudgetStore | undefined;
   let evaluationRuntime: NodeEvaluationRuntime | undefined;
@@ -147,13 +159,13 @@ async function initializeService(
     evaluationRuntime = new NodeEvaluationRuntime(coreBytes);
     patternScanner = new NodePatternScanner(coreBytes);
     const coreVersion = `${createHash("sha256").update(coreBytes).digest("hex")}:${coreCheckpointVersion()}:service-checkpoint-v1`;
-    index = new SqliteIndexStore(join(directory, "indexes.sqlite"), true);
     coordinator = new SqliteCoordinator(
       join(directory, "coordinator.sqlite"),
       snapshotLimit,
     );
     await coordinator.discardAbandonedVerifiedRecordStages();
     const objects = new FileObjectStore(join(directory, "objects"));
+    const parts = new FilePartStore(join(directory, "package-parts"));
     const loadedView = await readLoadedView(directory);
     if (loadedView) await checkLoadedView(loadedView, coordinator, objects);
     const traversal = stateTraversalLimit(
@@ -186,6 +198,7 @@ async function initializeService(
     }
     const service = new DictionaryService(objects, coordinator, {
       assistance,
+      parts,
       patternScanner: patternScanner.scan,
       semantic:
         vectors && scanner && semanticProfile
@@ -197,7 +210,6 @@ async function initializeService(
               scanner,
             }
           : undefined,
-      index,
       checkpoints: new FileCheckpointStore(
         join(directory, "evaluation-cache"),
         coordinator,
@@ -241,7 +253,6 @@ async function initializeService(
     return {
       fetch: (request, network) => service.fetch(request, network),
       service,
-      index,
       coordinator,
       assistanceBudget,
       evaluationRuntime,
@@ -256,7 +267,6 @@ async function initializeService(
     vectors?.close();
     await evaluationRuntime?.close();
     coordinator?.close();
-    index?.close();
     assistanceBudget?.close();
     await release();
     throw error;
@@ -276,8 +286,10 @@ const hostPromise = new Promise<InitializedHost>((res, rej) => {
 });
 const lifecycle = createLifecycleServer({
   assetsDir: assets,
+  acceptedHosts,
   clientIpHeader,
   trustedProxies,
+  proxyDiagnostic: process.env.JVC_PROXY_DIAGNOSTIC === "enabled",
   publicOrigin,
   corsOrigins,
   servicePromise: hostPromise,
@@ -305,7 +317,6 @@ if (outcome.status === "failed") {
 } else {
   const {
     service,
-    index,
     coordinator,
     assistanceBudget,
     evaluationRuntime,
@@ -334,13 +345,9 @@ if (outcome.status === "failed") {
           coordinator.close();
         } finally {
           try {
-            index.close();
+            assistanceBudget?.close();
           } finally {
-            try {
-              assistanceBudget?.close();
-            } finally {
-              await release();
-            }
+            await release();
           }
         }
       },

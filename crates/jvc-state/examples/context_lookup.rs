@@ -45,7 +45,7 @@ fn main() {
                 "source":null,"source_record":null,"account":null,"authority":"native",
                 "controller":null,"claim":null,"observations":[],"status_frontier":[],
                 "deciding_claim":null,"controller_candidates":[],"witness_contributions":{},
-                "missing":[],"content_available":true,"eligible":"eligible","status":"active","reasons":[]
+                "missing":[],"content_available":true,"conversions":0,"frame_reviewed":false,"eligible":"eligible","status":"active","reasons":[]
             })).unwrap();
             evaluation.publications.insert(id.clone(), publication);
             if i < judged {

@@ -8,7 +8,6 @@ import {
   type Route,
 } from "../app/router.ts";
 import type { App, TrustView } from "../app/context.ts";
-import { calculationPanel } from "../components/localview.ts";
 import { getManifest, getPreferredView, loadRecord } from "../data/api.ts";
 import { loadSiteView } from "../data/view.ts";
 import { eventId, type TrustScope, type ViewBody } from "../model/types.ts";
@@ -130,23 +129,10 @@ export async function trustPage(
     read = app.own.trust({ ask: true });
     void draw();
   };
-  main.append(
-    calculationPanel(app, {
-      mode: "personal",
-      context,
-      label: "Local calculation",
-      idleText:
-        "No local calculation yet. It starts when a page needs personal scores, or now with Recompute from records. Pages in the site view show this server's scores and need no local calculation.",
-      onRefresh: readAgain,
-    }),
-    explanation(),
-    rules,
-  );
+  main.append(explanation(), rules);
   onDisconnect(
     rules,
-    app.own.subscribe(({ delivered }) => {
-      if (!delivered) readAgain();
-    }),
+    app.own.subscribe(() => readAgain()),
     context.signal,
   );
   await draw();
@@ -179,12 +165,12 @@ async function ruleLists(
 ): Promise<Node[]> {
   const nodes: Node[] = [];
   const overlay = await app.store.overlay().catch(() => null);
-  const continuity = app.personal.loadedContinuity;
+  const continuity = app.ranker?.continuity ?? null;
   const actor = (key: string) => continuity?.actors[key] ?? key;
   if (continuity && overlay?.trust.some((rule) => rule.value !== "clear"))
     nodes.push(
       p(
-        `Private rule labels use personal calculation snapshot ${continuity.snapshot} and view ${continuity.view}.`,
+        `Private rule labels use the ranking inputs of snapshot ${continuity.snapshot} and view ${continuity.view}.`,
         "meta",
       ),
     );
@@ -231,12 +217,12 @@ async function ruleLists(
               const row = view.rows.find(
                 (row) => headIds(row).join() === headIds(drawn).join(),
               );
-              const results = await app.signer.publish(
+              const result = await app.signer.publish(
                 undoTrust(row ?? drawn, view),
               );
               const { publicClearOutcome } =
                 await import("../components/trustpanel.ts");
-              app.announce(publicClearOutcome(results));
+              app.announce(publicClearOutcome(result));
             },
           );
         } catch (error) {
@@ -302,8 +288,8 @@ async function ruleLists(
         : !/^ed25519:[0-9a-f]{64}$/.test(rule.issuer)
           ? "This rule has no valid issuer. Remove it or save a rule with your current key."
           : continuity
-            ? "This rule does not apply in the loaded personal calculation. Its snapshot does not connect the issuer to your key."
-            : "No personal calculation is loaded. This rule depends on accepted continuity in the next calculation snapshot."
+            ? "This rule does not apply. The ranking inputs of that snapshot do not connect its issuer to your key."
+            : "This browser holds no ranking inputs now. This rule applies only when the inputs connect its issuer to your key. Open a word in the personal view to see it."
       : "";
     const row = actsOn(el("div", { class: "row" }), [
       "private",
@@ -651,7 +637,7 @@ async function siteView(
 function explanation() {
   return disclosure("How the two views work", () => [
     p(
-      "The site view shows this server's scores for the signed view below. The personal view downloads the snapshot's records, verifies them in this browser, and applies your private choices from this browser. It adds your identity as a root with allocation 1 only if its continuity group has no allocation or private root change. A zero allocation or removal also prevents that addition.",
+      "The site view shows this server's scores for the signed view below. The personal view asks this server for the public ranking inputs of each word that you open. It ranks the word in this browser with your private choices. The server learns that you use the personal view. It never receives a private choice. It adds your identity as a root with allocation 1 only if its continuity group has no allocation or private root change. A zero allocation or removal also prevents that addition.",
       "small",
     ),
     p(
@@ -659,7 +645,7 @@ function explanation() {
       "small",
     ),
     p(
-      "When the local calculation cannot finish, word and search pages show unavailable scores instead of substituting site scores.",
+      "When the local ranking has no result, pages show unavailable scores and never show site scores in their place.",
       "small",
     ),
     p(
@@ -695,10 +681,10 @@ async function makePublic(
     async () => {
       if (!(await app.session.firstSignatureDisclosure())) return;
       try {
-        const results = await app.signer.publish([
+        const result = await app.signer.publish([
           { action: { kind: "trust.set", subject, scope, value }, body: null },
         ]);
-        app.announce(publicTrustOutcome(results));
+        app.announce(publicTrustOutcome(result));
       } catch (error) {
         app.announce(describe(error));
       }

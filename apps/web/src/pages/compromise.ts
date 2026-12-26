@@ -29,7 +29,7 @@ import {
   queueCompromise,
   signWith,
 } from "../data/lifecycle.ts";
-import { configuredPeers } from "./handover.ts";
+import { configuredPeers, saveAndDeliver } from "./handover.ts";
 import type { KeyBackup } from "../data/store.ts";
 import type { Envelope } from "../model/types.ts";
 
@@ -487,14 +487,10 @@ export async function compromisePage(
         kind: "identity.compromise",
         safe: approved.safe,
       });
-      await queueCompromise(
-        app.store,
-        outboxItem(transport, crypto.randomUUID(), 0, recipients),
-        approved.heads,
+      const notice = outboxItem(transport, crypto.randomUUID(), 0, recipients);
+      await saveAndDeliver(app, [notice.id], () =>
+        queueCompromise(app.store, notice, approved.heads),
       );
-      app.own.invalidate();
-      await app.delivery.invalidate();
-      void app.delivery.deliver(transport.envelope.id, true);
       navigate("/identity");
       app.announce(
         "The compromise notice is saved and uploading. Ordinary actions from this key are disabled.",

@@ -1,12 +1,52 @@
 /** Small DOM helpers. Every page builds elements through these functions. */
 export type Child = Node | string | null | undefined | false;
 
+function isMultilineField(target: EventTarget | null): boolean {
+  if (!target || typeof target !== "object") return false;
+  const element = target as Partial<HTMLElement>;
+  return element.tagName === "TEXTAREA" || element.isContentEditable === true;
+}
+
+/**
+ * Ignores repeated Enter presses inside a dialog so holding Enter on the
+ * control that opens the dialog cannot accept, close, submit, or insert into
+ * it. Holding Enter that starts inside a multiline editor still makes new
+ * lines.
+ */
+function guardDialogEnter(dialog: HTMLDialogElement): void {
+  let newlineTarget: EventTarget | null = null;
+  dialog.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key !== "Enter") {
+        if (event.key !== "Shift") newlineTarget = null;
+        return;
+      }
+      if (!event.repeat) {
+        newlineTarget = isMultilineField(event.target) ? event.target : null;
+        return;
+      }
+      if (newlineTarget && newlineTarget === event.target) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true,
+  );
+  dialog.addEventListener("focusout", () => {
+    newlineTarget = null;
+  });
+  dialog.addEventListener("close", () => {
+    newlineTarget = null;
+  });
+}
+
 export function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   attributes: Record<string, string | number | boolean | undefined> = {},
   ...children: Child[]
 ): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
+  if (tag === "dialog") guardDialogEnter(node as HTMLDialogElement);
   for (const [name, value] of Object.entries(attributes)) {
     if (value === undefined || value === false) continue;
     if (name === "class") node.className = String(value);
@@ -336,7 +376,4 @@ export function download(
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-export function describe(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
+export { describe } from "./format.ts";

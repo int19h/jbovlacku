@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { createServer, request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test, expect, type Page } from "@playwright/test";
 import { createIdentity, openWord } from "./helpers.ts";
 
@@ -965,4 +968,212 @@ test("a new saved value from another tab clears an earlier failed save", async (
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(note).toBeHidden();
   await other.close();
+});
+
+function canonicalBytes(value: unknown): Buffer {
+  const sort = (item: unknown): unknown =>
+    Array.isArray(item)
+      ? item.map(sort)
+      : item && typeof item === "object"
+        ? Object.fromEntries(
+            Object.keys(item as Record<string, unknown>)
+              .sort()
+              .map((key) => [key, sort((item as Record<string, unknown>)[key])]),
+          )
+        : item;
+  return Buffer.from(JSON.stringify(sort(value)));
+}
+
+function sha256Id(bytes: Buffer | string): string {
+  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+}
+
+test("refreshing after an upgrade at the same snapshot bypasses a cached immutable package list", async ({
+  page,
+}, testInfo) => {
+  const webOrigin = new URL(String(testInfo.project.use.baseURL));
+  const snapshot = sha256Id("same-snapshot");
+  const view = `jve1:${"0".repeat(64)}`;
+  const ids = [0, 1, 2]
+    .map((index) => `jve1:${sha256Id(String(index)).slice(7)}`)
+    .sort();
+  const buildPhase = (upgraded: boolean) => {
+    const store = new Map<string, Buffer>();
+    const packages: { bytes: number; hash: string; language: string }[] = [];
+    const package_versions: {
+      bytes: number;
+      hash: string;
+      language: string;
+      version: number;
+    }[] = [];
+    let sharedV2Part = "";
+    let addedV2Part = "";
+    for (const version of [1, 2] as const) {
+      const rows = ids.map((event, index) => ({
+        event,
+        word: { language: "jbo", spelling: ["cukta", "klama", "zdani"][index] },
+        language: "en",
+        glosses: [{ language: "en", text: `item ${index}`, sense: null }],
+        plain_text: `item ${index}`,
+        classification: { kind: "gismu", selmaho: [] },
+        body: null,
+        ...(version === 2
+          ? {
+              issuer: `ed25519:${"a".repeat(64)}`,
+              notes: false,
+              rafsi: [],
+              rafsi_complete: true,
+              attribution: null,
+              search_status: "active",
+            }
+          : {}),
+      }));
+      const slices = upgraded
+        ? [[rows[0]], [rows[1]], [rows[2]]]
+        : [[rows[0]], [rows[1], rows[2]]];
+      const parts = slices.map((slice) => {
+        const bytes = canonicalBytes(slice);
+        const hash = sha256Id(bytes);
+        store.set(`/package-parts/${hash}`, bytes);
+        return { bytes: bytes.length, count: slice.length, hash };
+      });
+      if (version === 2) {
+        sharedV2Part = `/api/v1/package-parts/${encodeURIComponent(parts[0].hash)}`;
+        if (upgraded)
+          addedV2Part = `/api/v1/package-parts/${encodeURIComponent(parts[1].hash)}`;
+      }
+      const pkg = canonicalBytes({
+        version,
+        language: "en",
+        parts,
+        snapshot,
+        ...(version === 2 ? { search_view: view } : {}),
+      });
+      store.set(`/packages/en/${version}`, pkg);
+      const descriptor = {
+        bytes: pkg.length,
+        hash: sha256Id(pkg),
+        language: "en",
+      };
+      if (version === 2) package_versions.push({ ...descriptor, version: 2 });
+      else packages.push(descriptor);
+    }
+    store.set(
+      "/manifest",
+      canonicalBytes({
+        snapshot,
+        view,
+        packages_available: true,
+        packages,
+        package_versions,
+      }),
+    );
+    store.set(
+      "/capabilities",
+      canonicalBytes({
+        server_id: "local-upgrade-test",
+        features: { semantic_search: false, assistance: false },
+        assistance_profiles: [],
+        embedding_profiles: [],
+      }),
+    );
+    return { store, sharedV2Part, addedV2Part };
+  };
+  const beforeUpgrade = buildPhase(false);
+  const afterUpgrade = buildPhase(true);
+  expect(beforeUpgrade.sharedV2Part).toBe(afterUpgrade.sharedV2Part);
+  const phases = [beforeUpgrade.store, afterUpgrade.store];
+  const seen: [string[], string[]] = [[], []];
+  let phase: 0 | 1 = 0;
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (url.pathname.startsWith("/api/v1/")) {
+      seen[phase].push(`${url.pathname}${url.search}`);
+      let key = decodeURIComponent(url.pathname.slice("/api/v1".length));
+      if (key === "/packages/en")
+        key += `/${url.searchParams.get("version") ?? "1"}`;
+      const body = phases[phase].get(key);
+      if (!body) {
+        res.writeHead(404, {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+        });
+        res.end("{}");
+        return;
+      }
+      const immutable =
+        key.startsWith("/package-parts/") ||
+        (phase === 0 && key.startsWith("/packages/"));
+      res.writeHead(200, {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": immutable
+          ? "public, max-age=31536000, immutable"
+          : "no-store",
+        etag: `"${sha256Id(body)}"`,
+      });
+      res.end(body);
+      return;
+    }
+    const upstream = httpRequest(
+      new URL(`${url.pathname}${url.search}`, webOrigin),
+      {
+        method: req.method,
+        headers: { ...req.headers, host: webOrigin.host },
+      },
+      (upstreamRes) => {
+        res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
+        upstreamRes.pipe(res);
+      },
+    );
+    upstream.on("error", () => {
+      if (!res.headersSent) res.writeHead(502);
+      res.end();
+    });
+    req.pipe(upstream);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const localOrigin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    await page.goto(`${localOrigin}/preferences`);
+    await page.getByLabel("Theme", { exact: true }).waitFor();
+    await page
+      .getByLabel("Download a package", { exact: true })
+      .selectOption("en");
+    await page.getByRole("button", { name: "Download", exact: true }).click();
+    const note = page.locator("[data-package-note=en]");
+    await expect(note).toHaveText(
+      "The English search package is saved in this browser.",
+    );
+    const row = page
+      .locator(".row", {
+        has: page.locator(
+          "[data-package-control=remove][data-package-language=en]",
+        ),
+      })
+      .locator("small");
+    const expectedDetail = `3 definitions · snapshot ${snapshot.slice(7, 19)}… · version 2`;
+    await expect(row).toHaveText(expectedDetail);
+    await expect(row).not.toContainText("version 1");
+
+    phase = 1;
+    await page.goto(`${localOrigin}/preferences`);
+    await page.getByLabel("Theme", { exact: true }).waitFor();
+    await page
+      .getByRole("button", { name: "Refresh English", exact: true })
+      .click();
+    await expect(note).toHaveText("The English package is refreshed.");
+    await expect(row).toHaveText(expectedDetail);
+    await expect(row).not.toContainText("version 1");
+
+    const v2ListPath = `/api/v1/packages/en?snapshot=${encodeURIComponent(snapshot)}&version=2`;
+    const v1ListPath = `/api/v1/packages/en?snapshot=${encodeURIComponent(snapshot)}`;
+    expect(seen[1]).toContain(v2ListPath);
+    expect(seen[1]).not.toContain(v1ListPath);
+    expect(seen[1]).toContain(afterUpgrade.addedV2Part);
+    expect(seen[1]).not.toContain(afterUpgrade.sharedV2Part);
+  } finally {
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    server.closeAllConnections();
+    await closed;
+  }
 });

@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
+  abortFetchPath,
   acceptFirstSignature,
   corePath,
   createIdentity,
@@ -30,6 +31,7 @@ test("a failed local write never reports a saved group and sends nothing", async
     await core.initializeCore();
     const { createKey } = await import(String("/src/data/keys.ts"));
     const { Signer } = await import(String("/src/app/actions.ts"));
+    const { DeliveryEngine } = await import(String("/src/data/delivery.ts"));
     const created = await createKey("storage failure");
     let calls = 0;
     const oldFetch = window.fetch;
@@ -58,7 +60,8 @@ test("a failed local write never reports a saved group and sends nothing", async
       touch() {},
       signingDisabled: async () => null,
     };
-    const signer = new Signer(session as any, {} as any, () => true);
+    const delivery = new DeliveryEngine(store as any);
+    const signer = new Signer(session as any, delivery, () => true);
     try {
       await signer.publish([
         {
@@ -74,7 +77,7 @@ test("a failed local write never reports a saved group and sends nothing", async
     } catch (error) {
       const offlineCalls = calls;
       // This probe uses the ordinary self peer, so a peer or offline bypass cannot hide a fetch.
-      const onlineSigner = new Signer(session as any, {} as any, () => false);
+      const onlineSigner = new Signer(session as any, delivery, () => false);
       await onlineSigner
         .publish([
           {
@@ -399,7 +402,8 @@ test("own-history has an overall deadline and respects caller cancellation", asy
   page,
 }) => {
   await page.goto("/");
-  const results = await page.evaluate(async () => {
+  const results = await page.evaluate(async (abortFetchPath) => {
+    const { rejectOnAbort } = await import(abortFetchPath);
     const { loadOwnHistory } = await import(String("/src/data/history.ts"));
     const peer = {
       id: "isolated",
@@ -429,13 +433,7 @@ test("own-history has an overall deadline and respects caller cancellation", asy
       if (!String(input).includes("/own-history-test/"))
         return oldFetch(input, options);
       requests++;
-      return new Promise((_, reject) =>
-        options!.signal!.addEventListener(
-          "abort",
-          () => reject(options!.signal!.reason),
-          { once: true },
-        ),
-      );
+      return rejectOnAbort(options?.signal);
     };
     const store = { get: async () => [], list: async () => [] };
     const errors: string[] = [];
@@ -486,7 +484,7 @@ test("own-history has an overall deadline and respects caller cancellation", asy
       window.fetch = oldFetch;
       AbortSignal.timeout = oldTimeout;
     }
-  });
+  }, abortFetchPath);
   expect(results.errors).toEqual([
     "Error:timeout",
     "AbortError",

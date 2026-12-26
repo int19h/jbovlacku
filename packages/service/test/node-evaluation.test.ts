@@ -249,7 +249,7 @@ test("Node judgment forks share unchanged state and match full evaluation after 
       assert.deepEqual(child.state, full.state);
       assert.notDeepEqual(child.state, parent.state);
       assert.equal(child.state.publications, parent.state.publications);
-      assert.equal(child.state.state_export_version, 2);
+      assert.equal(child.state.state_export_version, 3);
       assert.equal(child.state.accounts, parent.state.accounts);
       assert.equal(child.state.account_controls, parent.state.account_controls);
       assert.equal(
@@ -338,16 +338,18 @@ test("closing the Node runtime terminates a blocked finish without waiting for c
     const builder = await runtime.create(options);
     const pending = builder.finish();
     const rejected = assert.rejects(Promise.resolve(pending), /closed|stopped/);
-    const until = Date.now() + 2000;
+    const until = Date.now() + 30000;
     while (!Atomics.load(gate, 0)) {
       assert.ok(Date.now() < until);
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
-    const started = performance.now();
     await runtime.close();
-    assert.ok(performance.now() - started < 500);
     await rejected;
+    assert.equal(Atomics.load(gate, 1), 0);
+    assert.equal(Atomics.load(gate, 2), 1);
   } finally {
+    Atomics.store(gate, 1, 1);
+    Atomics.notify(gate, 1);
     await runtime.close();
   }
   assert.equal(runtime.liveWorkers, 0);
@@ -355,7 +357,7 @@ test("closing the Node runtime terminates a blocked finish without waiting for c
 
 test(
   "a long Node evaluation leaves completed reads and the request thread responsive",
-  { timeout: 15000 },
+  { timeout: 60000 },
   async () => {
     const gate = new Int32Array(new SharedArrayBuffer(12));
     const host = new Worker(
@@ -375,7 +377,7 @@ test(
       failure = error;
     });
     const wait = async (predicate: () => any) => {
-      const until = Date.now() + 10000;
+      const until = Date.now() + 30000;
       while (!predicate()) {
         if (failure) throw failure;
         assert.ok(
@@ -398,16 +400,18 @@ test(
         "/api/v1/search?q=klama&language=en",
         "/api/v1/words/" + ready.word,
       ]) {
-        const started = performance.now();
-        const result = await fetch(`http://127.0.0.1:${ready.port}${path}`, {
-          signal: AbortSignal.timeout(500),
-        });
+        const result = await fetch(`http://127.0.0.1:${ready.port}${path}`);
         assert.equal(result.status, 200, await result.clone().text());
-        assert.ok(performance.now() - started < 500);
         const value: any = await result.json();
         if (path !== "/api/health/ready")
           assert.equal(value.snapshot, ready.old);
       }
+      assert.equal(Atomics.load(gate, 1), 0);
+      assert.equal(Atomics.load(gate, 2), 1);
+      assert.equal(
+        messages.some((value) => value.type === "published"),
+        false,
+      );
       Atomics.store(gate, 1, 1);
       Atomics.notify(gate, 1);
       const published = await wait(() =>

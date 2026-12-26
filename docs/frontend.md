@@ -97,6 +97,7 @@ Before the client uses a record that such an answer names, it fetches and verifi
 A multi-page scan of another peer keeps the snapshot that its first page found.
 
 Local ranking for the personal view exists to keep private trust choices on the device. It is not a check of the home server.
+The home server supplies the public ranking inputs. The browser checks their shape and binding.
 The optional site-view comparison, “Recompute from records,” helps a reader inspect scores. A malicious home server can defeat it.
 
 A server has no home server, and it trusts no other server's evaluated state.
@@ -117,7 +118,8 @@ Races between tabs, workers, or concurrent requests over the same storage are or
 If a check fails on a derived or downloaded item, the program discards that item and gets it again.
 The browser downloads the item again. The server rebuilds the item from its original records.
 If a check fails on an item that exists only in that storage, the program keeps the item and reports the failure.
-Examples of such items are keys, drafts, private trust choices, and records that wait for delivery in the browser, and original records and receipts on the server.
+In the browser, examples are keys, drafts, private trust choices, and records that wait for delivery.
+On the server, examples are original records and receipts.
 Damage to the server's original records needs a restore from a trusted backup.
 
 A deliberate edit of browser storage can give wrong results only to the person who made it.
@@ -410,7 +412,7 @@ An unusable source leaves the draft available for manual editing.
 
 One static module worker validates and searches saved packages outside the main thread.
 Download hashing and entry checks retain their existing download path.
-It retains two prepared packages by distinct in-memory identity. Within one page session, repeated queries on a retained snapshot reuse its prepared index directly with no new full IndexedDB read and no structural comparison while that snapshot remains in the two-entry caches. A distinct fresh clone with the same durable revision shares that preparation only after content equality against the trusted snapshot succeeds within the request budget, checking row order, exact container prototypes, own array keys, holes, and worker fields. Comparison walks both copies per reference with no pair memo, charges only the cold path's per-row units (zero units for an empty package), and caps each row's walk at the cold path's per-row bound, so comparison and fallback stay within twice the cold path's work for the same input, including zero rows. Equal content with a different internal sharing pattern still counts as equal within that cap, and a hand-edited package with shared parts costs the same per-reference work as the cold path, so a small configured work limit can refuse it. An unequal copy, or a comparison that exceeds the per-row cap, declines reuse and takes the cold path to validate and prepare the package under a new in-memory identity. Only an exhausted request budget ends the request with a preparation-limit error.
+It retains two prepared packages by distinct in-memory identity. Within one page session, repeated queries on a retained snapshot reuse its prepared index directly with no new full IndexedDB read and no structural comparison while that snapshot remains in the two-entry caches. A distinct fresh clone with the same durable revision shares that preparation only after content equality against the trusted snapshot succeeds within the request budget, checking row order, exact container prototypes, own array keys, holes, and worker fields. Comparison walks both copies per reference with no pair memo. It charges only the cold path's per-row units, or zero units for an empty package. It caps each row's walk at 40 steps plus six times that row's cold-path units. Comparison and fallback stay within twice the cold path's work for the same input, including zero rows. Equal content with a different internal sharing pattern still counts as equal within that cap, and a hand-edited package with shared parts costs the same per-reference work as the cold path, so a small configured work limit can refuse it. An unequal copy, or a comparison that exceeds the per-row cap, declines reuse and takes the cold path to validate and prepare the package under a new in-memory identity. Only an exhausted request budget ends the request with a preparation-limit error.
 Page reload closes that worker and clears the session package cache. The first search after reload reads, transfers, validates, and prepares the saved package again, catching out-of-band storage edits made while an earlier page stayed open that fail validation.
 
 Nearby lookup in the meaning step and part lookup in the lujvo builder use the same worker and prepared index.
@@ -466,7 +468,9 @@ The optional [browser measurement](../apps/web/test/search-measure.test.ts) meas
 
 Within a class, use lexical relevance and stable word-ID order. Search ordering does not consume editorial scores.
 The word page uses the format's definition layers and attributed score calculations. Show alternative definitions instead of collapsing them into one word-level score.
-In the personal view, the word page shows its definitions before the local calculation finishes. When the calculation finishes, the page updates the existing definitions in place. It never rebuilds a definition, a judgment control, or a disclosure.
+In the personal view, the word page shows its definitions before the local ranking finishes. When the ranking finishes, the page updates the existing definitions in place. It never rebuilds a definition, a judgment control, or a disclosure. A personal result always belongs to the snapshot and view of the word content.
+
+The personal view on the word page and the definition page has three states: scores not ready, ranked, and personal scores unavailable. While scores are not ready, a note appears after 1 second and offers “Use the site view.” When personal scores are unavailable, a note appears at once with the reason and offers “Try again” and “Use the site view.” In the personal view, a search row and a rafsi card show their judgment control before the ranking ends. They update the score in place when the ranking finishes.
 The page applies the score order by itself only while the reader has not focused, selected, pressed, typed, or scrolled into the definitions since the page was shown. A reorder moves the existing nodes and never removes the focused one from the page.
 After reader input, the order stays, and the page offers “Show in score order”. While it is offered, every sentence on the page that describes the order of definitions describes the order on screen. That button applies the order and moves focus to the first definition. The definition shows a visible focus ring after a pointer or keyboard activation, until focus leaves it.
 While a judgment for a target is being signed or delivered, Endorse, Oppose and the actions in Score details for that target stay disabled.
@@ -481,12 +485,13 @@ A read that does not reach the whole history shows the choices that it holds and
 When the browser saves a signed record, every part of an open page that shows the reader's own choices reads again, for every action that signs. These parts are the arrows, Score details, the Trust page lists and the choices line of an identity page. A discarded record no longer shows.
 When such a part is drawn again, a button or a link whose action did not change stays on the page. This is also true when its row changes or moves to another list. The reader keeps the focus, and a press that already started on it works once.
 If the action changed, the press does nothing. A press never acts on another record that moved under the pointer.
-A pending judgment shows its choice and its unfinished delivery. The end of a delivery changes only the delivery label of that record. Only a history read changes the judgment that a page shows. A saved clear removes the obsolete Clear action.
+The arrows show the signed choice in every state of its delivery. A line beside them describes the delivery of the current heads of that judgment. The line goes after every recipient accepted them. “Not delivered yet” means that a record needs only a send. If delivery is stopped, refused, not possible or not confirmed, the line says so and names the Not delivered page. The line comes from the delivery summary and follows each later outcome on the open page.
+A delivery outcome changes only this line. Only a history read changes the judgment that a page shows. A saved clear removes the obsolete Clear action.
 If the history for signing is incomplete, the app refuses the judgment. The app can sign from the history saved in this browser. An arrow for a target with no judgment in that history then signs the value of the arrow. The page shows that judgment as unknown before the press.
 A judgment never needs information about trusted people.
 An open Score details disclosure starts to follow history changes before its first read finishes.
 Score details uses the same known judgment as the arrows. Before signing a Clear or conflict choice, the signer checks that the approved register heads still match.
-When scores arrive while focus is in the note about unavailable personal scores, the note stays until focus leaves it. Its text changes at once to “Personal scores for this snapshot are shown.” When the page then displays no score, for example because no definition loaded, the text is “The personal calculation for this snapshot finished.”
+When scores arrive while focus is in the note for personal scores that are not ready, the note stays until focus leaves it. Its text changes at once to “Personal scores are shown.” When the page then displays no score, for example because no definition loaded, the text is “The personal ranking finished.”
 Typo suggestions and rafsi decomposition are labeled suggestions, not silent spelling corrections.
 
 Each result uses a dense row with three content lines and a thin separator.
@@ -578,8 +583,8 @@ Reading language lists show names instead of raw tags, including Lojban, Klingon
 Language tabs show counts. Each block includes a permanent revision link, reviewer disclosure, place strip, and “Revise” action.
 A proposed revision includes a notice and “Compare.” A place strip without descriptions offers “Add descriptions.”
 After the definitions, offer “Add a definition,” “Add a translation,” and related word links.
-A closed Source and scores disclosure follows the word content. It contains snapshot and view IDs. In the site view it also contains the optional “Check the scores locally”, whose “Recompute from records” action compares a local site-view calculation with the server scores. The personal view has no such comparison, because its scores already come from the local calculation.
-Personal calculation controls and score-availability warnings remain visible without opaque identifiers. Detailed identifiers remain in the disclosure.
+A closed Source and scores disclosure follows the word content. It contains snapshot and view IDs. In the site view it also contains the optional “Check the scores locally”, whose “Recompute from records” action compares a local site-view calculation with the server scores. The personal view has no such comparison, because its scores already come from the local ranking.
+Personal score-availability warnings remain visible without opaque identifiers. Detailed identifiers remain in the disclosure.
 Source disclosures retain original text, Lensisku attribution, numeric account evidence when known, and the importer signer.
 No “official” badge appears. Organizations use ordinary identities and endorsements.
 The intended baseline curator uses an ordinary key and actual signed endorsements of baseline publications.
@@ -671,7 +676,12 @@ The page links related converted spellings without copying their stored definiti
 Conversion-shaped lujvo start with `sel`, `ter`, `vel`, or `xel` under the chosen morphology profile.
 Analysis must recover the first rafsi and the complete base with its joins. Removing three letters is insufficient.
 For example, `selbri` requires the assignment from `bri` to `bridi`.
-A compound base requires the remaining component sequence as a whole. Current automatic recognition excludes conversion chains, arbitrary phrases, and `zei` chains.
+A compound base requires the remaining component sequence as a whole.
+Recognition tests two candidates in order: the normalized tail after the first rafsi and its join, and the remaining parts rebuilt by profile bonding.
+A candidate counts only when the profile parses it back as a non-`zei` lujvo with the exact remaining part texts.
+Current automatic recognition excludes conversion chains and arbitrary phrases.
+A phrase whose base is a `zei` compound counts as one base word.
+Recognition excludes a `zei` compound that contains the conversion.
 The snapshot supplies the rafsi evidence. Missing evidence and parser limits produce an unavailable analysis, not a guessed base.
 Automatic spelling recognition is separate from the core's deterministic frame transformation. An exact descriptor can still identify an experimental base with an explicit predicate frame.
 When a short rafsi names several established bases, show their evidence in separate groups and offer an explicit base choice.
@@ -814,6 +824,7 @@ The conversion offer reads “Use te vecnu” for either `te vecnu` or an unambi
 The author can inspect the conversion, edit the base places, or write a different meaning through the ordinary lujvo or Other path.
 The offer never asserts semantic equivalence from spelling alone. An unavailable analysis preserves the draft and explains its missing evidence.
 The author can continue with another definition of that word. An unavailable check says that the word could not be checked.
+An in-app dialog asks before the server check, and a failed server check offers a retry without another dialog.
 A local package only establishes presence or absence in its named language and snapshot.
 
 The author can use `___` for argument placeholders, but ordinary prose also works.
@@ -830,8 +841,10 @@ The “N placeholders found” message reports places, rather than placeholder o
 Before approval on the Places step, the author sees each part and the places that it uses.
 
 The nearby-definition panel uses its local lexical package by default. It does not inherit remote upload from the ordinary search setting.
-If the package is missing, offer a download or continue manually. No private draft uploads passively.
-An explicit remote lexical request requires disclosure and consent for the text sent.
+If the package is missing, or if a local check runs for five seconds without an answer, the panel offers a server search or continued manual editing. No private draft uploads passively.
+An explicit remote lexical request opens an in-app dialog that names the server, the definition language, and up to six query words.
+After consent, the panel sends one request for each word, pins the snapshot and view of the first answer, and ranks the combined results.
+Edits that keep the same words and language keep the results without new requests. A failed run offers a retry without another dialog.
 A “by meaning” choice enables the selected semantic-search profile after consent.
 The panel shows exact words, definitions, and languages beside each result.
 
@@ -921,7 +934,8 @@ Unknown analysis shows its diagnostics and permits an experimental type.
 With a typed gismu or fu'ivla, type confirmation opens Places.
 A typed gismu shows nonblocking identical, final-vowel, and similar-consonant warnings beside confirmation, with links to every known conflicting word.
 Publish repeats that conflict review. Missing inventory coverage remains visible.
-An optional link opens the gismu builder for source-language evidence without replacing an equivalent typed spelling.
+An optional link opens the gismu builder at `/new/gismu?evidence=1&start=1` for source-language evidence without replacing an equivalent typed spelling.
+The `start=1` parameter sets the manual form and selection from the typed headword once and leaves the URL, so a reload keeps a later choice.
 Scoring uses the normalized form. The headword and its evidence binding keep the exact typed bytes.
 A different normalized candidate requires replacement confirmation.
 A typed lujvo opens the component builder. Cmavo, compound cmavo, letterals, cmevla, and other kinds open Form with the spelling filled in.
@@ -957,6 +971,8 @@ Fixed typed layout requires an exact construction under the selected evidence pr
 If a historical profile cannot construct that spelling, ordinary profile controls remain available.
 
 The fallback shows the current word's analyzed parts. Missing sources permit another analysis after a local package becomes available.
+Type, the lujvo builder, and the gismu generator read the saved search packages when they open.
+When another tab saves or removes a search package, the step never opens again by itself and instead shows a notice with the button “Use the current packages”.
 Repeated unresolved analysis preserves an ordinary profile that the author already chose.
 
 A spelling accepted from the ordinary builder keeps editable component rows when the builder reopens.
@@ -1406,7 +1422,9 @@ The app persists the whole intended group, complete immutable envelopes, bodies,
 It then sends those records in dependency order. Every record and peer has an independent receipt.
 This group does not form an atomic network transaction. Retry reuses the stored records, never replacement signatures.
 
-After a receipt confirms the definition envelope and its matching required body, navigate to the word page.
+The signing action holds this group's automatic delivery until its initial turns end. Then it reports on every record of the group from the rows that it read or saved.
+Before the report, it reads each unfinished record again, because another tab can have saved a receipt. It does not repeat a read or a save of the last turn.
+If a saved receipt confirms the definition envelope and its required body, navigate to the word page.
 Report unfinished outcomes separately.
 Accepted records with pending dependencies or index lag never appear as fully interpreted, published results.
 Index lag alone never triggers redelivery.
@@ -1576,7 +1594,7 @@ The personal view also applies the current user's effective public shuns as loca
 A narrower public heed or a public clear can lift such a block in its context. A private Trust rule does not cancel a block from the user's own public shun. A private Ignore is a separate block that stays until the user removes it, also after a public clear. The interface says both where it offers the private choice and on the Trust page.
 The reviewer list labels a block with the reasons that the calculation result supplies: `public_shun_block`, `private_block`, both, or a generic block when the result gives no reason. The client infers no reason from a different snapshot.
 The public preview tells a signed view that did not load apart from a loaded profile this client does not know. For a failed load it says that the route rule is unavailable and names the error. The preview of a private row on the Trust page sends no request. The preview of a private block or a saved private shun explains the route rule only for the view in use. If the page did not load that view, the preview gives the reason and says to open the Trust page again. The preview of a private trust rule gives no route rule, so it needs no such text. After Make public or Undo the status reports the first delivery outcome, as on the identity page. An accepted record says that others can build on it. An unfinished delivery says that the record is saved locally and points to Not delivered. A receipt never proves that the shown snapshot includes the record.
-A newly signed public trust choice changes a personal calculation only in a snapshot that holds it. After the signature the status says that the personal view includes it after delivery and a recompute for that snapshot. An older snapshot's scores do not claim to include it.
+A newly signed public trust choice changes a personal ranking only in a snapshot that holds it. After the signature, the status says that the personal view includes the choice after delivery, in each snapshot that holds it. An older snapshot's scores do not claim to include it.
 The public preview explains the effect of a shun under the calculation profile of the signed view in use. It does not claim that a public shun removes every influence of that person in every reader's view.
 The UI never labels an ordinary shun as an allegation of malice.
 
@@ -1587,6 +1605,7 @@ Reports do not automatically ban identities in the first release. A view publish
 A storage operator can separately refuse content under its published admission policy.
 
 The trust page provides “Mine: site view + my choices” and “Site view only” modes.
+The personal view asks the home server for the public ranking inputs of each word that the reader opens. It ranks the word in the browser with the reader's private choices. The server learns that the reader uses the personal view. It never receives a private choice.
 It lists “People I trust” and “People I ignore,” with explicit public or private labels and their scopes.
 “Make public” opens a deliberate signed preview. Undo of a public choice signs clear and retains its history.
 “Make public” on a private row sends no request before the reader confirms the preview.
@@ -1731,7 +1750,7 @@ The user approves the successor fingerprint before the app signs either event.
 After a successful handover, offer explicit migration of public heeds and root allocations. The user approves those actions separately.
 Explain that retired-key possession can still disrupt inherited references and contested status authority.
 The app signs the old-key transfer and the new-key acceptance locally, then stores both in the outbox before upload.
-Upload can be partial. The UI shows “Old key retired, acceptance waiting” until both events arrive at the selected peer.
+Upload can be partial. The headline names the state of each event, for example “Old key retired, acceptance waiting”, “acceptance unconfirmed”, “refused” or “stopped”, until both events arrive at the selected peer. A missing handover record is unavailable in this browser. A failed read shows a notice beside the last known state until a newer read succeeds.
 The banner follows delivery notifications as the state changes. It offers no manual re-check. Its “Not delivered” link leads to the outbox, where Try now and Resume retry delivery.
 
 It retains the new encrypted key and the acceptance event for retry.
@@ -1761,16 +1780,36 @@ When that history read fails at the network level, times out, or answers 502, 50
 A 502, 503 or 504 answer keeps its status when its body is larger than the browser accepts, so the fallback also applies then.
 The explicit setting “Sign from history saved in this browser only” follows the same rule: it needs an own event for the key in this browser and a parent list that is not empty. Its message also says to clear the setting and publish with a connection.
 A key with no own event in this browser does not sign in either case. The page says that publishing needs a connection the first time this key publishes in this browser, and nothing is signed.
-The browser's online report is only a hint for explicit actions. An explicit publish, “Try now” or Resume always attempts delivery, so a reachable server still receives the record when the browser reports offline. Automatic retries wait until the browser reports a connection.
-While the browser reports offline, every attempt asks for the receipt before it sends. If that lookup fails at the network level and the browser still reports offline, the record was not sent, so the stored outcome and retry schedule stay unchanged. After “Try now”, a refused record then stays refused.
+The browser's online report is only a hint for explicit actions. Publish and “Try now” attempt delivery to eligible unfinished recipients even when the browser reports offline. Resume first saves any pending results for the record. If a save fails, Resume leaves the record stopped. On the Not delivered page, “Try now” of a record is not available while this tab works for that record. One manual action gives each unfinished group member at most one turn per recipient. A signature gives each recipient one first attempt, also for a handover, a recovery and a compromise notice. If that attempt fails, its saved outcome and its wait apply. An earlier failure can hold the recipients that still depend on it. Automatic retries wait until the browser reports a connection.
+While the browser reports offline, every attempt asks for the receipt before it sends. If that lookup fails at the network level and the browser still reports offline, the stored outcome stays. Its schedule also stays unless the response carried a later Retry-After. The same holds when the receipt names an envelope that the browser already needed to verify and the envelope read fails at the network level. After “Try now”, a refused record then stays refused.
 While the browser reports offline, the lookup for a record that was never sent only checks the connection. An error answer, or an answer without a usable receipt, lets the send go ahead. Only a valid receipt can show that the record was delivered.
 For any other record, a lookup that gets an error answer other than 404 (not found) is not an answer about the record. It is retried after the backoff and never counts as a refusal.
-Every attempt has a random attempt ID. Before the send starts, the browser stores a send mark with that ID. A first send stays queued, so “Not delivered” does not list it while the browser reports online. The saved publication view says for that record that a send started and that its outcome is not confirmed yet. Any other outcome becomes unknown with an attempt due. If the page closes while the send is open, the next attempt in any tab asks for the receipt before it sends again.
-The transaction that stores the send mark also decides whether the attempt may send. It may not send when the record is accepted, or when another attempt stored an outcome or its own send mark after this attempt read the record. That attempt then sends nothing and stores nothing.
+Every attempt has a random attempt ID. Before the send starts, the browser stores a send mark with that ID. A first online send stays queued and shows neutral progress while the attempt runs. Before a send for a peer with a saved outcome, the browser records an unknown outcome with a retry due. A send mark without a saved result, for example after the page closed during the send, appears as unconfirmed. If the page closes while the send is open, the next attempt in any tab asks for the receipt before it sends again.
+Each delivery attempt has three request phases: the receipt lookup, the read of an envelope that a receipt names, and the send. Only the evidence of a phase decides what its failure means. A failed lookup or envelope read says nothing about whether the server took a send. A completed check that proves a missing body or a different envelope ends the old verification, and the next send is classified by its own answer. A refusal of that send pauses sends, and a lost answer makes the outcome unknown.
+If the browser cannot read an envelope named by a receipt, or the bytes it reads do not parse, match the named hash or verify, receipt verification stays pending and the record is not sent. A later 404, a receipt for another event, a receipt that names no envelope or no matching body hash, or a failed read cannot end that check. Only positive evidence about this record ends it: an acceptance, a refusal, a missing body, or an authenticated envelope that differs from the stored one. A confirmed missing body permits an identical retry. A receipt that names an envelope that does not match the stored record leaves delivery unknown and also permits an identical retry.
+When IndexedDB rejects the write of a computed result, the tab keeps that exact write in memory: the result, the attempt ID, and the stored state that its attempt read. It retries only that local transaction, with the original merge rules, for that record and recipient. The retry needs no connection and also runs while the record is stopped. Until the write commits, or a newer stored row supersedes it, that recipient gets no new request. Other recipients and other records continue. A validated acceptance is then complete: the browser sends no lookup and no second POST for it. An unknown result is saved as unknown. The next attempt then asks for the receipt first. An unreadable envelope is saved as a pending verification, and a later attempt resumes the check. A missing saved address is saved as unresolved, and the page offers export.
+A local retry never moves the network time inside the result. Repeated failed saves add no network attempts. After the write commits, the browser schedules from the saved row.
+Each recipient has its own next network time. A failure for one recipient never moves the time of another.
+A Retry-After deadline sets the earliest start of the next automatic attempt for its recipient. It does not interrupt the attempt that received it. If a 404 or a usable receipt carries the header, that attempt still makes the envelope read or the send that it needs. The browser sets the deadline when the headers arrive. Seconds count from that moment. An HTTP date gives an absolute time.
+The tab keeps the latest deadline it sees for that recipient, including when the body fails or a send mark cannot be saved. An invalid value uses ordinary backoff.
+The bundled service exposes Retry-After to allowed browser origins. Other cross-origin peers must expose Retry-After through `Access-Control-Expose-Headers` for the browser to use it.
+“Try now” and Resume can override a deadline for their own attempts. Within this tab, later automatic attempts still honor the server deadline.
+After a reload, automatic work follows the one saved next network time. A manual action can replace it because the new tab cannot identify an earlier server deadline in that time.
+Within this tab, “Try now”, Stop, Resume and Discard take their turns in call order for each record. “Try now”, Resume and Discard wait for an attempt that already runs for the record. Stop waits for earlier commands to start their work and for any automatic send mark to reach dispatch. An earlier explicit attempt can still send after Stop returns. While the record stays stopped, no new automatic send can start: an attempt that saved its send mark before the stop has already started its POST, and every later automatic attempt sees the stop flag. A failed Stop says that it did not take effect. “Try now” first retries each pending write once. If storage still fails, it says that a result still needs saving and continues with the other recipients. A saved refusal stays refused until the explicit attempt decides something. Stop writes only the stop flag, and local saves keep running. Resume first retries pending writes. If one still fails, Resume does not take effect and the stop stays. After they commit, Resume makes a refusal unknown, keeps an open verification and an acceptance, and makes other unfinished work due.
+Group order holds per recipient. An action first gives each unfinished predecessor its turn at that recipient. For that, it uses only rows that this tab read or saved during the action. The send-mark transaction reads the predecessors again.
+If another attempt services a predecessor, the child counts only its own recipient as served.
+Only a predecessor that has this recipient and has unfinished work there can hold the child. An unsaved acceptance releases that recipient.
+An unsaved result other than acceptance holds the child until it commits or a newer row supersedes it. A failed read of the predecessor also holds the child. The child keeps its own network time.
+One automatic pass runs at a time, and it sends one request at a time. A page change or a new connection during a pass starts no second pass. The end of the pass schedules the next one. Explicit actions and signing actions do not wait for a pass.
+The header marker, the outbox, the saved publication, the handover status and the line beside the judgment arrows draw from one delivery summary. They get the outbox rows and each later change from the engine, and they do not read the outbox on their own. A change that exists only in memory, for example a result that still needs saving, also reaches every open page at once. If the full read of the outbox fails, the pages keep the last known records with a notice. The browser retries that read by itself.
+A delivery state never changes what the controls of a record act on. So when the outbox, the saved publication or the handover status is drawn again, the buttons and links that it still offers stay on the page. The reader keeps the focus. A press that already started works once, and it acts on the newest state of its record. If the record finished during the press, its controls leave and the press does nothing.
+The summary separates a saved fact, a result that still needs saving, an open verification, an unknown outcome, a receipt check or a send in progress, a recipient that a running group action did not reach yet, and a missing row. The saved publication shows one progress status during the first delivery, until a member fails or its result still needs saving. During its own Try now, the status stays until the last turn. After a failure, an automatic attempt changes only the lines of the records. The status, the buttons and the links stay. The handover status announces only its headline and a failed read, and no step of an attempt. An unknown outcome counts as unconfirmed, because the server can hold the record. A stopped record with a result that still needs saving says so, and it promises no automatic request. A missing row or an empty recipient list never counts as delivered. Stop, Resume and Discard report a missing record if the command transaction finds it absent.
+The pending write does not survive a reload. After a reload the browser follows the saved row and its send mark. A record whose answer the tab could not save can then be sent once more with the identical bytes, or looked up again.
+The transaction that stores the send mark also decides whether the attempt can send. It grants no mark for a saved acceptance, a newer result or mark, or a current predecessor hold. The attempt sends nothing. It can still save evidence from its receipt read if the current row permits that merge.
 An attempt's outcome replaces the stored state only while its own send mark is stored, or when no other attempt stored an outcome or a send mark after it read the record. A valid receipt that shows acceptance always applies, and an accepted state always stays.
 Two tabs can still race in two narrow windows until one tab sends each record (issue #142). A newer tab's refusal can hide an older tab's acceptance after the older tab closes. A tab that pauses between its send mark and its send can send the record a second time. In both cases no signed work is lost, and every send carries the same signed bytes. If the outbox shows a refusal after the server accepted the record, “Try now” retrieves the receipt. After a duplicate send, the outbox already shows delivery.
 A timeout or a dropped connection during the send itself means delivery unknown, whatever the browser reports. A network failure while the browser reports online also means delivery unknown, and a refused record then becomes unknown with a new retry time.
-Resume clears the stop and schedules the next attempt whether or not the browser reports a connection. The record is sent when a server answers. Resume makes a refused outcome unknown, because it retries the record. Resume itself leaves every other outcome as it is, such as a header stored without its body. The attempt that follows applies the rules above.
+Resume clears the stop and local backoff, then attempts eligible delivery even if the browser reports offline. Resume makes a refused outcome unknown, because it retries the record. Resume itself leaves every other outcome as it is, such as a header stored without its body. The attempt that follows applies the rules above.
 
 It never discards a remembered own branch merely because a peer omits it.
 Device synchronization exchanges known history references and uploads pending events. A handover includes every known relevant device branch.
@@ -1786,10 +1825,11 @@ Internal delivery states distinguish signed and queued, accepted, accepted pendi
 Unsigned drafts remain separate local draft state.
 The page title is “Not delivered,” and its path remains `/outbox`.
 It shows waiting records after offline delivery, failure, refusal, or an unknown outcome, together with stopped records.
-An ordinary transient send does not create a header warning. Each waiting row states the last attempt and next retry.
+An ordinary transient send does not create a header warning. A first send stays off the page only while it runs or waits for its turn. After a failed step, or while an unsaved result of an earlier record holds it, the page lists the record. The header marker and the list always name the same records.
+Each waiting row states the last result, and then what happens now or next. A record that waits for an earlier record of its group says so.
 “Try now” follows the same receipt lookup and immutable retry rules.
-Each waiting row also offers “Stop retrying.” It stops future attempts to every still-unfinished selected peer for that record.
-The app retains signed bytes and receipts. The row stays with the status word “Stopped” in place of the next-retry sentence.
+Each waiting row also offers “Stop retrying.” It stops future automatic attempts to every still-unfinished selected peer for that record.
+The app retains signed bytes and receipts. The row stays with the status word “Stopped” in place of the next-retry sentence. A stopped row with a result that still needs saving also shows the next local save.
 Stopping does not retract a public record or guarantee that an in-flight request stopped.
 
 A stopped record stays on the Not delivered page with Resume and Save as file. Discard follows the dependency restriction below.
@@ -1810,7 +1850,7 @@ No new signature or silent recipient change occurs.
 
 Accepted dependency waits and index lag remain visible where they affect publication, without being mislabeled delivery failures.
 When no waiting or stopped records remain, remove the header marker. A direct visit to `/outbox` shows a short empty state.
-Keep delivered records and receipts after the page empties. “Save them as a file” exports waiting and stopped records with their bodies.
+Keep delivered records and receipts after the page empties. “Save them as a file” exports every record that this browser did not save as delivered, with its body. That can be more than the list shows, for example a record whose first send still runs. Both exports of the page read the saved records at the click, so they hold a record that another window signed. If that read fails, they use the records that the page knows.
 
 A timeout means delivery unknown. The client queries by ID before retrying and can safely resend identical bytes.
 Delivery completes only when the peer receipt confirms the submitted envelope and every required submitted body with matching hash.
@@ -1876,7 +1916,7 @@ Public reads need no account. Public event admission follows published quotas an
 | `GET /virtual-definitions/ID?base=E&conversion=C&rule=R&view=V&snapshot=S` | Resolve and compute an exact virtual target, its base status, and independent score. No stored event or body is returned for the virtual. |
 | `GET /identities/KEY?view=V&snapshot=S`                           | Effective profile claims, continuity state, and activity counts for one signing key.                                                                                                                                 |
 | `GET /identities/KEY/activity?view=V&snapshot=S&after=ID&limit=N` | Events signed by that key in event-ID order, with their interpretation and local receipt position.                                                                                                                   |
-| `GET /records?snapshot=S&after=ID&limit=N`                        | Snapshot records for local calculation: envelope, body, and body status, bounded by count and bytes. The limit ranges from 1 through 200.                                                                            |
+| `GET /records?snapshot=S&after=ID&limit=N`                        | Snapshot records: envelope, body, and body status, bounded by count and bytes.                                                                                                                                      |
 
 The `POST /search` body requires string fields `q` and `language`.
 Optional fields are `snapshot`, `view`, `after`, `retired`, `literal`, `group`, and `limit`.
@@ -1959,7 +1999,7 @@ Known history gaps suspend affected identities under the format rules. Exact ari
 A language package contains a hashed index, body references, and the snapshot ID. Compression is transport-level and outside content hashes.
 The browser makes sure that downloaded bytes match the package hashes before activating a cache version.
 A package manifest from one server does not prove network-wide completeness.
-The service can expose CORS to configured client origins without cookies. Never combine wildcard origins with credentialed requests.
+The service can expose CORS to configured client origins without cookies. It exposes Retry-After for those origins. Never combine wildcard origins with credentialed requests.
 
 A generic CORS proxy is not part of the baseline.
 
@@ -2004,7 +2044,7 @@ Neither request takes an overlay or any other private choice.
 ```text
 RankingBaseResponse = {snapshot: ID, view: event-ID, id: base-ID, base: RankingBase}
 RankingBase = {
-  version: 1, view: event-ID, available: boolean, reasons: [string],
+  version: 2, view: event-ID, available: boolean, reasons: [string],
   policy: {
     calculation: string, H: Ratio, alpha: Ratio, work: integer,
     roots: [{identity: identity-ID, q: Ratio}], excluded: [identity-ID]
@@ -2014,14 +2054,21 @@ RankingBase = {
   trust: [RankingRule]
 }
 WordInputs = {
-  version: 1, base: base-ID, logical_inventory: ID,
-  publications: [{
-    id: event-ID, kind: "definition.publish" | "rafsi.publish",
-    language: string | null, assignment: rafsi-pair-ID | null,
-    eligible: string, content_available: boolean, status: string, effective: boolean
+  version: 2, base: base-ID, logical_inventory: ID,
+  publications: [RankingPublication],
+  groups?: [{
+    base_word: word-ID, conversion: "se" | "te" | "ve" | "xe", context_word: word-ID,
+    publications: [RankingPublication], context_publications?: [RankingPublication]
   }],
-  judgments: {event-ID | rafsi-pair-ID: {identity-ID: "bless" | "curse" | "clear" | "conflicted"}},
+  judgments: {event-ID | rafsi-pair-ID | virtual-ID: {identity-ID: "bless" | "curse" | "clear" | "conflicted"}},
   trust: [RankingRule]
+}
+RankingPublication = {
+  id: event-ID, kind: "definition.publish" | "rafsi.publish",
+  language: string | null, assignment: rafsi-pair-ID | null,
+  eligible: string, content_available: boolean, status: string, effective: boolean,
+  imported?: boolean, conversions?: ["se" | "te" | "ve" | "xe"], frame_reviewed?: boolean,
+  missing_body?: boolean
 }
 RankingRule = {
   actor: identity-ID, subject: identity-ID,
@@ -2033,26 +2080,46 @@ Ratio = {numerator: integer, denominator: integer}
 The policy repeats the ranking fields of the selected view body. It is null when the server has no usable view policy.
 `key_actor` lists only the keys whose current identity differs from the key. A key that is not in the list is its own identity.
 `suspended` gives the causes for each suspended identity.
-The trust rules of the base have the word scope `*`. The trust rules of the word inputs name that word.
+The trust rules of the base have the word scope `*`. The trust rules of the word inputs name that word or a group `context_word`.
 Each rule has all its standing values. Rules are sorted by actor, subject, scope kind, scope word, and scope language.
 
 `publications` lists every known definition and rafsi publication of the word in ID order. It includes those that a ranking skips, because their judges also belong to the ranking context.
 `eligible` and `status` use the values of the evaluation. `effective` states whether the receipt interpretation is `effective`.
-`judgments` has an entry for each listed publication or rafsi assignment that has judgments.
+`imported` states whether the publication has origin `import`. `conversions` lists the permitted conversions of a valid definition body, and `frame_reviewed` states whether its frame is reviewed.
+`missing_body` is true and present only when a retained publication lacks its body.
+`groups` lists the conversion groups of the request, each with the publications of its base word in ID order.
+When `context_word` differs from the ranked word, `context_publications` lists the publications of `context_word` in ID order.
+Version 2 omits `groups`, `context_publications`, `conversions`, `imported`, `frame_reviewed`, and `missing_body` when they are empty or false. A reader restores `[]` or `false` for each omitted field.
+`judgments` has an entry for each judged publication or rafsi assignment in `publications` or `context_publications`, and for each judged virtual target of `groups`.
 
 A base ID is `sha256:` plus the SHA-256 of the canonical JSON bytes of `base`. The ID changes only when a field of the base changes. A judgment, or a trust rule that names a word, changes none of these fields by itself.
+A publication can change the base because it can clear the reason `selection_publications_pending`, and the reasons belong to the base. A client compares the base IDs and assumes nothing about which records change a base.
 The `base` field of the word inputs names the ranking base of the same snapshot and view. A client must not combine word inputs with another base.
 `logical_inventory` has the same value as in the calculation of a word response.
 For the same snapshot, view, and overlay, a ranking from these two objects equals a ranking from the full evaluation.
 
 `ranking_inputs` is null when the server has no evaluation session for the snapshot and view, when the server cannot build the inputs, or when the object exceeds 4 MiB of JSON.
 Every other field of the word response is the same with and without `inputs=1`.
+A failed inputs call does not remove the site scores from the word response.
 Another `inputs` value returns HTTP 400 with code `inputs`.
 
 `GET /ranking-base` uses the current snapshot and the server's selected view when a parameter is absent.
 A malformed ID returns HTTP 400 with code `identifier`. An unusable view returns HTTP 404 or 422 with code `view_unavailable`, as for the word route.
 A snapshot that the server does not retain returns HTTP 410 with code `snapshot_expired`.
 HTTP 503 with code `resource_unavailable` means that the view cannot be evaluated, that no evaluation session exists, or that the base exceeds 16 MiB of JSON.
+
+A retained snapshot does not always have a live evaluation session. After the server evaluates a newer snapshot, it ends the session of the older one while the older snapshot remains readable. From then on, `GET /ranking-base` for the older snapshot returns HTTP 503 rather than HTTP 410. A word read pinned to the older snapshot returns `ranking_inputs: null` and no site scores.
+
+The browser uses a 20 MiB plus 4 KiB byte limit for `GET /words/WORD_ID` with `inputs=1`, and a 16 MiB plus 4 KiB limit for `GET /ranking-base`. Each personal-view request reveals only the public facts in this table:
+
+| Request | When | What the server learns |
+| --- | --- | --- |
+| `GET /words/WORD?snapshot=S&view=V&inputs=1` | The reader opens a word page, a definition page, a search row, or a rafsi card in the personal view. | The word, the view, and the snapshot, as in the site view, plus that this reader uses the personal view. |
+| `GET /ranking-base?snapshot=S&view=V` | A word response names a base ID that the browser does not hold in memory. | That this reader uses the personal view, and under which view. |
+| `GET /identities/KEY` for a reviewer of a definition | The reader opens “Score details.” | That the reader inspected the details of that definition. The reviewers are the public judges of the definition. |
+| Any other request | As in the site view. | The same as in the site view. |
+
+Adding, changing, or removing a private choice sends no request. Locking, unlocking, or switching the browser key sends no request.
 
 ### Response objects and pagination
 
@@ -2064,6 +2131,7 @@ Float results cannot enter the exact algorithm field below.
 AssistanceProfile contains exactly id, label, provider, model, operations, and disclosure.
 
 Its ID is an opaque configuration name. Operations lists the supported assist operations from section 16. Other values are display strings.
+In `Capabilities`, `features.semantic_search` and `embedding_profiles` state that meaning search is configured on this server with an active published generation for the server view and a compatible query provider. `GET /embedding-profiles` reports exact indexing coverage and `query_available`.
 Public capability metadata never contains provider credentials or private endpoint URLs.
 The following objects define required response fields. Optional values use null rather than omitted fields, except the fields marked with `?`, which appear only when the request asks for them or when the server supports them.
 
@@ -2228,7 +2296,7 @@ The client authenticates listed lifecycle claims from their signed envelopes bef
 
 The records transport returns the committed envelope representation of the snapshot with its body when retained. Pages hold at most 200 records, and the encoded `items` bytes, as the response carries them before any transport compression, stay under 4 MiB. A page always holds at least one item, so one item can exceed that bound alone.
 `body_status` `missing` means that the snapshot never retained the body. `unavailable` means that the snapshot retained it and storage did not return it now. A client keeps the two apart: a missing body is a fact of the snapshot, and an unavailable one deserves another request.
-A client authenticates each envelope and body through the shared core as it stores the record. It authenticates them again only when it rebuilds its stored projection from the originals. A stored projection is valid when it comes from the same core interpretation and uses the bodies that the current snapshot retains. A later load from a valid stored projection counts as a complete local calculation. The client compares the complete set with the snapshot inventory before claiming that calculation.
+A client authenticates each envelope and body through the shared core as it stores the record.
 
 A candidate ID is a signed definition event ID or a `jvv1:` virtual ID. Word layers contain those candidate IDs only.
 Every returned virtual target has one `VirtualReference` in the same response. References sort by virtual ID without duplicates.
@@ -2363,6 +2431,8 @@ Requests omit `version` or select `version=3`. Other versions are unavailable fo
 Each part contains `hash`, `bytes`, and `count`. Its hash identifies a canonical JSON array of candidate rows.
 Each part holds at most 2,000 rows and 4 MiB uncompressed. Split larger data into additional parts.
 The manifest hash covers its canonical bytes. Compression remains outside the hashes.
+`GET /packages/LANGUAGE` sends `Cache-Control: no-store` because a manifest states which parts are available now, so the browser must not reuse a stored manifest.
+A part stays available for at least 60 minutes after the server last sent a manifest that names it. After that, the part request can return 404. The client then starts again from the manifest.
 These derived parts use their dedicated endpoint, rather than the 256 KiB event-body limit.
 There is no per-language total for parts, rows, or bytes: a valid package of any size downloads, and only the per-artifact bounds above reject a download.
 An optional client download quota can cap one download. It is off by default.
@@ -2537,6 +2607,8 @@ The implementer must demonstrate these end-to-end cases before public release:
 51. Return combined stored and virtual layers for an alias word. Keep its score contexts separate and recover aliases with the package's pinned morphology.
 52. Reconcile profile and search coverage through `SemanticCoverage`, including failed targets, shared vectors, and bases with indeterminate conversions.
 53. A private choice keeps the name from the time of the choice. The Trust page shows it with the fingerprint and sends no request for it.
+54. A private Clear of the reader's narrow public trust exposes the reader's broader public ignore rule in the personal view, without a request.
+55. A person whom the reader ignores in public stays blocked in the personal view after a private Clear.
 
 The app must also measure cold package load, local search latency, signature latency, backup unlock time, and ranking cost on representative mobile devices.
 No target in this design constitutes a completed browser compatibility or accessibility audit.
@@ -2598,7 +2670,7 @@ When no assistance capability is available, the app looks the same. The checkbox
 
 The server offers assistance when capabilities expose a generation operation or a query-available embedding profile.
 A generation operation requires `features.assistance` and an `assistance_profiles` entry that lists the operation.
-Meaning search requires `features.semantic_search` and a `query_available` embedding profile. A partial setup keeps the checkbox and exposes only available actions.
+`features.semantic_search` states that meaning search is set up on this server. Offering meaning search requires `features.semantic_search` together with a `query_available` embedding profile from `GET /embedding-profiles`. A partial setup keeps the checkbox and exposes only available actions.
 If neither capability is available, the checkbox gives way to “Not available on this server.”
 
 While assistance is off or meaning search is unavailable, the search page keeps its Lojban and definition groups.

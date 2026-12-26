@@ -215,3 +215,7 @@ export function languageName(tag: string): string {
   }
 }
 export { placeDisplay as placeGlyph } from "../model/place-glyphs.ts";
+/** The text of an error for the page. */
+export function describe(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

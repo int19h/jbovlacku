@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import {
+  abortFetchPath,
   corePath,
   createIdentity,
   establishOwnHistory,
@@ -942,8 +943,9 @@ test("object and package waits expire and oversized streams are cancelled", asyn
   page,
 }) => {
   await page.goto("/");
-  const result = await page.evaluate(async (corePath) => {
+  const result = await page.evaluate(async ([corePath, abortFetchPath]) => {
     const core = await import(corePath);
+    const { rejectOnAbort } = await import(abortFetchPath);
     await core.initializeCore();
     const { api, getEnvelope } = await import(String("/src/data/api.ts"));
     const { downloadPackage } = await import(String("/src/data/search.ts"));
@@ -1014,13 +1016,7 @@ test("object and package waits expire and oversized streams are cancelled", asyn
                 },
               }),
             );
-          return new Promise((_, reject) =>
-            options!.signal!.addEventListener(
-              "abort",
-              () => reject(options!.signal!.reason),
-              { once: true },
-            ),
-          );
+          return rejectOnAbort(options?.signal);
         };
         try {
           if (stage === "generic custom signal")
@@ -1064,7 +1060,7 @@ test("object and package waits expire and oversized streams are cancelled", asyn
       window.fetch = oldFetch;
       AbortSignal.timeout = oldTimeout;
     }
-  }, corePath);
+  }, [corePath, abortFetchPath]);
   // Timeouts surface as transport errors with kind "timeout", so delivery treats them as unknown outcomes.
   expect(result.outcomes.slice(0, 5)).toEqual(Array(5).fill("Error:timeout"));
   expect(result.outcomes.slice(5)).toEqual(
@@ -1781,9 +1777,8 @@ test("an invalid version 2 package falls back to version 1 with a recorded reaso
   await page.getByRole("button", { name: "Download", exact: true }).click();
   const status = page.locator("#app > [role=status]");
   await expect(status).toContainText(
-    "This download saved version 1 because version 2 failed:",
+    /This download saved version 1 because version 2 failed:.*invalid/,
   );
-  await expect(status).toContainText("invalid");
   await expect(page.locator("main")).toContainText(
     "Version 1 was saved instead of version 2: The search package is invalid",
   );
@@ -1843,8 +1838,9 @@ test("a version 2 transport failure, server error, or cancel makes no version 1 
   await page.goto("/preferences");
   const status = page.locator("#app > [role=status]");
   await page.getByRole("button", { name: "Refresh English" }).click();
-  await expect(status).not.toContainText("refreshed");
-  await expect(status).not.toHaveText("");
+  await expect(status).toHaveText(
+    "The English package was not refreshed. This refresh changed nothing in this browser: No connection to the server.",
+  );
   expect(urls).toHaveLength(1);
   expect(new URL(urls[0]).searchParams.get("version")).toBe("2");
   expect(await cachedPackage(page)).toEqual(before);

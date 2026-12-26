@@ -1,8 +1,27 @@
-import { createServer, type Server } from "node:http";
+import {
+  createServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
-import { nodeClientNetwork } from "../../../packages/service/src/inference.ts";
+import {
+  canonicalPeerAddress,
+  isAbortError,
+  nodeClientNetwork,
+} from "../../../packages/service/src/inference.ts";
+import {
+  headerString,
+  ifNoneMatchMatches,
+  isHealthProbe,
+  parseHostHeader,
+  parseRequestTarget,
+  proxyDiagnosticHeaders,
+  requestUrlBase,
+  staticEtag,
+} from "./host.ts";
 import { sendResponseBody } from "./response.ts";
 import { BROWSER_HEADERS } from "./security.ts";
 
@@ -16,8 +35,11 @@ export interface LifecycleServerOptions<
   T extends LifecycleService = LifecycleService,
 > {
   assetsDir: string;
+  /** The host names that the server answers for. The `listening` line shows them. */
+  acceptedHosts: readonly string[];
   clientIpHeader: string;
   trustedProxies: string[];
+  proxyDiagnostic?: boolean;
   publicOrigin?: string;
   corsOrigins: string[];
   servicePromise: Promise<T>;
@@ -77,13 +99,60 @@ export function createLifecycleServer<
   const startedAt = options.startedAtMs ?? performance.now();
   const log = options.log ?? ((line: string) => console.log(line));
   const logError = options.logError ?? ((line: string) => console.error(line));
+  const acceptedHosts = new Set(options.acceptedHosts);
   const activeRequests = new Set<Promise<void>>();
+  let proxyDiagnosticCount = 0;
+  let loggedClientAddressMissing = false;
   let currentState: ServerLifecycleState = "starting";
-  const getState = (): ServerLifecycleState => currentState;
+  const state = (): ServerLifecycleState => currentState;
   let readyService: T | undefined;
   let stopAcceptingPromise: Promise<void> | undefined;
 
+  /** Answers an API request that passed the checks of host and target. */
+  const answerWhileStarting = (
+    incoming: IncomingMessage,
+    outgoing: ServerResponse,
+    url: URL,
+  ): void => {
+    const origin = incoming.headers.origin;
+    const listed = origin !== undefined && options.corsOrigins.includes(origin);
+    const headers = {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      ...(listed
+        ? {
+            "access-control-allow-origin": origin,
+            "access-control-expose-headers": "Retry-After",
+            vary: "Origin",
+          }
+        : {}),
+    };
+    if (incoming.method === "GET" && url.pathname === "/api/health/live") {
+      incoming.resume();
+      const permitted =
+        !origin ||
+        listed ||
+        origin === url.origin ||
+        origin === options.publicOrigin;
+      outgoing.writeHead(permitted ? 200 : 403, headers);
+      outgoing.end(permitted ? '{"status":"live"}' : ORIGIN_BODY);
+      return;
+    }
+    const hasBody = incoming.method !== "GET" && incoming.method !== "HEAD";
+    if (hasBody) incoming.pause();
+    else incoming.resume();
+    outgoing.writeHead(503, {
+      ...headers,
+      "retry-after": "5",
+      ...(hasBody ? { connection: "close" } : {}),
+    });
+    outgoing.end(STARTING_BODY, () => {
+      if (hasBody) incoming.destroy();
+    });
+  };
+
   const server = createServer((incoming, outgoing) => {
+    outgoing.setHeader("x-content-type-options", "nosniff");
     outgoing.once("finish", () => {
       if (currentState === "stopping") server.closeIdleConnections();
     });
@@ -94,94 +163,195 @@ export function createLifecycleServer<
         outgoing.end("The service is stopping.");
         return;
       }
+      const cancellation = new AbortController();
+      const abortRequest = () => {
+        if (!outgoing.writableFinished) cancellation.abort();
+      };
+      incoming.once("aborted", abortRequest);
+      incoming.once("error", abortRequest);
+      outgoing.once("close", abortRequest);
       try {
-        const url = new URL(
-          incoming.url ?? "/",
-          `http://${incoming.headers.host ?? "localhost"}`,
+        const parsedHost = parseHostHeader(incoming.headers.host);
+        if (!parsedHost) {
+          incoming.resume();
+          outgoing.writeHead(400, {
+            "content-type": "text/plain; charset=utf-8",
+          });
+          outgoing.end("Bad request.");
+          return;
+        }
+        const healthProbe = isHealthProbe(incoming.method, incoming.url);
+        if (!healthProbe && !acceptedHosts.has(parsedHost.hostname)) {
+          incoming.resume();
+          outgoing.writeHead(421, {
+            "content-type": "text/plain; charset=utf-8",
+          });
+          outgoing.end("This server does not answer for this host name.");
+          return;
+        }
+        const base = requestUrlBase(parsedHost, options.publicOrigin);
+        const target = parseRequestTarget(incoming.url, base);
+        if (!target) {
+          incoming.resume();
+          outgoing.writeHead(400, {
+            "content-type": "text/plain; charset=utf-8",
+          });
+          outgoing.end("Bad request.");
+          return;
+        }
+        const remoteAddress = incoming.socket.remoteAddress ?? "";
+        const forwardedHeader = headerString(
+          incoming.headers[options.clientIpHeader],
         );
+        const clientNetwork = nodeClientNetwork(
+          remoteAddress,
+          forwardedHeader,
+          options.trustedProxies,
+        );
+        if (
+          !healthProbe &&
+          options.proxyDiagnostic &&
+          proxyDiagnosticCount < 5
+        ) {
+          proxyDiagnosticCount++;
+          log(
+            JSON.stringify({
+              event: "proxy_diagnostic",
+              peer: canonicalPeerAddress(remoteAddress),
+              headers: proxyDiagnosticHeaders(
+                incoming.headers,
+                options.clientIpHeader,
+              ),
+              client_network: clientNetwork,
+            }),
+          );
+        }
+        if (
+          !healthProbe &&
+          options.trustedProxies.length > 0 &&
+          clientNetwork === "" &&
+          !loggedClientAddressMissing
+        ) {
+          loggedClientAddressMissing = true;
+          log(JSON.stringify({ event: "client_address_missing" }));
+        }
+        const { url, decodedPathname } = target;
         if (!url.pathname.startsWith("/api/")) {
           for (const [name, value] of Object.entries(BROWSER_HEADERS))
             outgoing.setHeader(name, value);
-          let path = resolve(assets, `.${decodeURIComponent(url.pathname)}`);
+          if (incoming.method !== "GET" && incoming.method !== "HEAD") {
+            incoming.resume();
+            outgoing.writeHead(405, { allow: "GET, HEAD" });
+            outgoing.end();
+            return;
+          }
+          let path = resolve(assets, `.${decodedPathname}`);
           if (!path.startsWith(assets + "/") && path !== assets) {
             outgoing.writeHead(403);
             outgoing.end();
             return;
           }
+          const assetsSubdir = join(assets, "assets");
+          const requestedHashedAsset =
+            path === assetsSubdir || path.startsWith(assetsSubdir + "/");
+          let fileStat: Awaited<ReturnType<typeof stat>>;
           try {
-            if ((await stat(path)).isDirectory())
+            const initial = await stat(path);
+            if (initial.isDirectory()) {
               path = join(path, "index.html");
+              fileStat = await stat(path);
+            } else {
+              fileStat = initial;
+            }
           } catch {
+            if (requestedHashedAsset) {
+              outgoing.writeHead(404, {
+                "content-type": "text/plain; charset=utf-8",
+              });
+              outgoing.end(
+                incoming.method === "HEAD" ? undefined : "Not found.",
+              );
+              return;
+            }
             path = join(assets, "index.html");
+            try {
+              fileStat = await stat(path);
+            } catch {
+              outgoing.writeHead(404, {
+                "content-type": "text/plain; charset=utf-8",
+              });
+              outgoing.end(
+                incoming.method === "HEAD"
+                  ? undefined
+                  : "Browser assets are not built.",
+              );
+              return;
+            }
+          }
+          const immutableAsset = path.startsWith(assetsSubdir + "/");
+          let cacheHeaders: Record<string, string>;
+          if (immutableAsset) {
+            cacheHeaders = {
+              "cache-control": "public, max-age=31536000, immutable",
+            };
+          } else {
+            const etag = staticEtag(fileStat.size, fileStat.mtimeMs);
+            cacheHeaders = { "cache-control": "no-cache", etag };
+            if (
+              ifNoneMatchMatches(
+                headerString(incoming.headers["if-none-match"]),
+                etag,
+              )
+            ) {
+              outgoing.writeHead(304, cacheHeaders);
+              outgoing.end();
+              return;
+            }
+          }
+          const contentType = MIME[extname(path)] ?? "application/octet-stream";
+          if (incoming.method === "HEAD") {
+            outgoing.writeHead(200, {
+              "content-type": contentType,
+              ...cacheHeaders,
+            });
+            outgoing.end();
+            return;
           }
           try {
             const bytes = await readFile(path);
             outgoing.writeHead(200, {
-              "content-type": MIME[extname(path)] ?? "application/octet-stream",
+              "content-type": contentType,
+              ...cacheHeaders,
             });
             outgoing.end(bytes);
           } catch {
-            outgoing.writeHead(404);
-            outgoing.end("Browser assets are not built.");
+            outgoing.writeHead(404, {
+              "content-type": "text/plain; charset=utf-8",
+            });
+            outgoing.end("Not found.");
           }
           return;
         }
-
-        if (currentState === "starting" || !readyService) {
-          const origin =
-            typeof incoming.headers.origin === "string"
-              ? incoming.headers.origin
-              : undefined;
-          const corsHeaders: Record<string, string> =
-            origin && options.corsOrigins.includes(origin)
-              ? {
-                  "access-control-allow-origin": origin,
-                  vary: "Origin",
-                }
-              : {};
-          if (
-            incoming.method === "GET" &&
-            url.pathname === "/api/health/live"
-          ) {
-            incoming.resume();
-            if (
-              origin &&
-              origin !== url.origin &&
-              origin !== options.publicOrigin &&
-              !options.corsOrigins.includes(origin)
-            ) {
-              outgoing.writeHead(403, {
-                "content-type": "application/json; charset=utf-8",
-                "cache-control": "no-store",
-              });
-              outgoing.end(ORIGIN_BODY);
-              return;
-            }
-            outgoing.writeHead(200, {
-              "content-type": "application/json; charset=utf-8",
-              "cache-control": "no-store",
-              ...corsHeaders,
-            });
-            outgoing.end('{"status":"live"}');
-            return;
-          }
-          const hasBody =
-            incoming.method !== "GET" && incoming.method !== "HEAD";
-          if (hasBody) incoming.pause();
-          else incoming.resume();
-          outgoing.writeHead(503, {
+        if (incoming.method === "TRACE") {
+          incoming.resume();
+          outgoing.writeHead(405, {
             "content-type": "application/json; charset=utf-8",
             "cache-control": "no-store",
-            "retry-after": "5",
-            ...corsHeaders,
-            ...(hasBody ? { connection: "close" } : {}),
           });
-          outgoing.end(STARTING_BODY, () => {
-            if (hasBody) incoming.destroy();
-          });
+          outgoing.end(
+            JSON.stringify({
+              code: "method",
+              message: "Method is not supported.",
+              event: null,
+              field: null,
+            }),
+          );
           return;
         }
-
+        if (currentState === "starting" || !readyService) {
+          answerWhileStarting(incoming, outgoing, url);
+          return;
+        }
         const headers = new Headers();
         for (const [key, value] of Object.entries(incoming.headers)) {
           if (value !== undefined)
@@ -190,12 +360,8 @@ export function createLifecycleServer<
         const init: RequestInit & { duplex?: string } = {
           method: incoming.method,
           headers,
+          signal: cancellation.signal,
         };
-        const cancellation = new AbortController();
-        init.signal = cancellation.signal;
-        outgoing.once("close", () => {
-          if (!outgoing.writableFinished) cancellation.abort();
-        });
         let abandoned = false;
         if (incoming.method !== "GET" && incoming.method !== "HEAD") {
           const source = (
@@ -205,10 +371,15 @@ export function createLifecycleServer<
           ).getReader();
           init.body = new ReadableStream<Uint8Array>({
             async pull(controller) {
-              const value = await source.read();
-              if (abandoned) return;
-              if (value.done) controller.close();
-              else controller.enqueue(value.value);
+              try {
+                const value = await source.read();
+                if (abandoned) return;
+                if (value.done) controller.close();
+                else controller.enqueue(value.value);
+              } catch {
+                cancellation.abort();
+                throw cancellation.signal.reason;
+              }
             },
             cancel() {
               abandoned = true;
@@ -219,13 +390,9 @@ export function createLifecycleServer<
         }
         const response = await readyService.fetch(
           new Request(url, init),
-          nodeClientNetwork(
-            incoming.socket.remoteAddress ?? "",
-            headers.get(options.clientIpHeader),
-            options.trustedProxies,
-          ),
+          clientNetwork,
         );
-        if (abandoned || getState() === "stopping")
+        if (abandoned || state() === "stopping")
           response.headers.set("connection", "close");
         outgoing.writeHead(
           response.status,
@@ -236,6 +403,10 @@ export function createLifecycleServer<
           if (abandoned) incoming.destroy();
         });
       } catch (error) {
+        if (isAbortError(cancellation.signal, error)) {
+          outgoing.end();
+          return;
+        }
         logError(
           JSON.stringify({ code: "request_failed", message: String(error) }),
         );
@@ -312,6 +483,7 @@ export function createLifecycleServer<
             event: "listening",
             address: addr,
             ...(dataDirectory !== undefined ? { data: dataDirectory } : {}),
+            hosts: options.acceptedHosts,
           }),
         );
         const boundPort =
@@ -323,7 +495,7 @@ export function createLifecycleServer<
   return {
     server,
     activeRequests,
-    state: () => currentState,
+    state,
     settled,
     listen,
     stopAccepting,

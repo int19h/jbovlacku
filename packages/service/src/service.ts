@@ -1,3 +1,4 @@
+import { isAbortError } from "./inference.ts";
 import { BackgroundSemanticIndexer } from "./semantic/background.ts";
 import { languageTag } from "./language.ts";
 import { prepareAdmissionRecords } from "./admission-records.ts";
@@ -25,7 +26,6 @@ import {
   compactRecord,
   type StoredVerifiedRecord,
 } from "./verified-records.ts";
-import type { IndexStore } from "./index-store.ts";
 import type { EvaluationRuntime, EvaluationSession } from "./evaluation.ts";
 import {
   AssistanceService,
@@ -50,6 +50,7 @@ import {
 } from "./checkpoint.ts";
 import {
   buildPackages,
+  canonicalManifestBytes,
   hasPackageSearchView,
   preparePackageSearch,
   rebasePackages,
@@ -57,6 +58,7 @@ import {
   sameSearchDefinitions,
   type MaterializedPackages,
   type PackageRecord,
+  type PackageSplitLimits,
 } from "./packages.ts";
 import {
   canonicalize,
@@ -75,7 +77,9 @@ import {
   type EvaluationRequest,
 } from "../../core/src/index.ts";
 import {
+  MemoryPartStore,
   type ObjectStore,
+  type PartStore,
   type Coordinator,
   type State,
   type Snapshot,
@@ -147,7 +151,9 @@ export interface ServiceOptions {
   policyUrl: string;
   publicOrigin?: string;
   corsOrigins?: string[];
-  index?: IndexStore;
+  parts?: PartStore;
+  packageSplitLimits?: PackageSplitLimits;
+  now?: () => number;
   asyncMaterialization?: boolean;
   evaluationRuntime?: EvaluationRuntime;
   checkpoints?: CheckpointStore;
@@ -187,7 +193,13 @@ const PROFILE_CLAIM_BYTES = 1048576;
 /** Records transport page bounds. */
 const RECORD_PAGE_LIMIT = 200;
 const RECORD_PAGE_BYTES = 4194304;
+/** Package parts stay available for 60 minutes after their last reference. */
+const PART_RETENTION_MS = 60 * 60 * 1000;
 export class DictionaryService {
+  public parts: PartStore;
+  private partReferences = new Map<string, number>();
+  private cachedPackages = new Map<string, MaterializedPackages>();
+  private now: () => number;
   private assistance: AssistanceService;
   private semantic?: SemanticSearch;
   private backgroundSemantic?: BackgroundSemanticIndexer;
@@ -274,6 +286,23 @@ export class DictionaryService {
     public coordinator: Coordinator,
     public options: ServiceOptions,
   ) {
+    this.now = options.now ?? (() => Date.now());
+    const rawParts = options.parts ?? new MemoryPartStore();
+    this.parts = {
+      get: (hash) => rawParts.get(hash),
+      put: async (hash, bytes) => {
+        this.touchPart(hash);
+        await rawParts.put(hash, bytes);
+        this.touchPart(hash);
+      },
+      delete: async (hash) => {
+        await rawParts.delete(hash);
+      },
+      list: () => rawParts.list(),
+      ...(rawParts.size
+        ? { size: (hash: string) => rawParts.size!(hash) }
+        : {}),
+    };
     this.assistance = new AssistanceService(
       options.assistance ?? {},
       options.serverId,
@@ -541,7 +570,93 @@ export class DictionaryService {
   initialize(): Promise<void> {
     return (this.initialized ??= this.initializeCheckpoint());
   }
+  private touchPart(hash: string, at = this.now()) {
+    const previous = this.partReferences.get(hash);
+    if (previous === undefined || at >= previous)
+      this.partReferences.set(hash, at);
+  }
+  private touchPackageSet(pkgSet: MaterializedPackages, at = this.now()) {
+    for (const pkg of [
+      ...Object.values(pkgSet.packages),
+      ...Object.values(pkgSet.packages2),
+    ])
+      for (const part of pkg.manifest.parts) this.touchPart(part.hash, at);
+  }
+  private async hasAllPackageParts(
+    pkgSet: MaterializedPackages,
+  ): Promise<boolean> {
+    const checked = new Map<string, number>();
+    for (const pkg of [
+      ...Object.values(pkgSet.packages),
+      ...Object.values(pkgSet.packages2),
+    ])
+      for (const part of pkg.manifest.parts) checked.set(part.hash, part.bytes);
+    for (const [hash, expectedBytes] of checked) {
+      const actualBytes = this.parts.size
+        ? await this.parts.size(hash)
+        : ((await this.parts.get(hash))?.byteLength ?? null);
+      if (actualBytes !== expectedBytes) return false;
+    }
+    return true;
+  }
+  private rememberCachedPackages(
+    snapshotId: string,
+    pkgSet: MaterializedPackages,
+  ) {
+    if (this.packageCache.has(snapshotId)) {
+      this.cachedPackages.set(snapshotId, pkgSet);
+      this.touchPackageSet(pkgSet);
+    }
+  }
+  private deleteCachedPackages(snapshotId: string) {
+    this.packageCache.delete(snapshotId);
+    this.cachedPackages.delete(snapshotId);
+  }
+  async collectParts(): Promise<void> {
+    const now = this.now();
+    const protectedParts = new Set<string>();
+    for (const [snapshotId, pkgSet] of this.cachedPackages) {
+      if (!this.packageCache.has(snapshotId)) {
+        this.cachedPackages.delete(snapshotId);
+        continue;
+      }
+      for (const pkg of [
+        ...Object.values(pkgSet.packages),
+        ...Object.values(pkgSet.packages2),
+      ]) {
+        for (const part of pkg.manifest.parts) {
+          protectedParts.add(part.hash);
+          this.touchPart(part.hash, now);
+        }
+      }
+    }
+    const stored = await this.parts.list();
+    const storedSet = new Set(stored);
+    for (const hash of stored) {
+      if (protectedParts.has(hash)) continue;
+      const lastReferenced = this.partReferences.get(hash);
+      if (lastReferenced === undefined) {
+        this.partReferences.set(hash, now);
+        continue;
+      }
+      if (now - lastReferenced > PART_RETENTION_MS) {
+        await this.parts.delete(hash);
+        this.partReferences.delete(hash);
+        storedSet.delete(hash);
+      }
+    }
+    for (const [hash, lastReferenced] of this.partReferences) {
+      if (
+        !storedSet.has(hash) &&
+        !protectedParts.has(hash) &&
+        now - lastReferenced > PART_RETENTION_MS
+      )
+        this.partReferences.delete(hash);
+    }
+  }
   private async initializeCheckpoint() {
+    const startupAt = this.now();
+    for (const hash of await this.parts.list()) this.touchPart(hash, startupAt);
     const metadata = await this.metadata();
     const id = metadata.materialized_snapshot ?? metadata.snapshot;
     if (id && this.options.checkpoints && this.options.coreVersion) {
@@ -691,7 +806,8 @@ export class DictionaryService {
                 !sameEffectiveDefinitions(
                   payload.packages.effectiveDefinitions,
                   effectiveDefinitions,
-                )
+                ) ||
+                !(await this.hasAllPackageParts(payload.packages))
               )
                 payload.packages = await buildPackages(
                   snapshot,
@@ -703,6 +819,9 @@ export class DictionaryService {
                   undefined,
                   this.searchDefinitionStatuses(session.state),
                   this.options.selectedView ?? zeroView,
+                  this.parts,
+                  this.options.packageSplitLimits,
+                  (hash) => this.touchPart(hash),
                 );
             } catch (error) {
               session.free();
@@ -722,13 +841,6 @@ export class DictionaryService {
             binding.position === metadata.materialized_position;
           try {
             preparePackageSearch(payload.packages);
-            if (restoresMaterialized) {
-              await this.options.index?.restore?.(
-                recoveredId,
-                payload.packages.entries,
-              );
-              await this.options.index?.publish?.(recoveredId, [recoveredId]);
-            }
           } catch (error) {
             session.free();
             throw error;
@@ -738,6 +850,7 @@ export class DictionaryService {
           this.sessionSnapshots.set(key, snapshot);
           this.evaluationCache.set(key, Promise.resolve(session.state));
           this.packageCache.set(recoveredId, Promise.resolve(payload.packages));
+          this.rememberCachedPackages(recoveredId, payload.packages);
           if (restoresMaterialized)
             this.completed = { snapshot, position: binding.position };
           this.snapshotPositions.set(recoveredId, binding.position);
@@ -748,6 +861,11 @@ export class DictionaryService {
           );
         }
       }
+    }
+    try {
+      await this.collectParts();
+    } catch (error) {
+      this.options.reportError?.(error);
     }
     if (
       this.options.asyncMaterialization &&
@@ -997,17 +1115,6 @@ export class DictionaryService {
   private packageCache = new Map<string, Promise<MaterializedPackages>>();
   private inFlightPackages = new Set<string>();
   private failedPackageEvaluations = new Set<string>();
-  private requiredIndexSnapshots(...snapshots: (string | null | undefined)[]) {
-    return [
-      ...new Set(
-        [
-          ...this.inFlightPackages,
-          this.completed?.snapshot.snapshot,
-          ...snapshots,
-        ].filter((snapshot): snapshot is string => snapshot != null),
-      ),
-    ];
-  }
   private packageRecords = new Map<string, PackageRecord[]>();
   private prunePackageRecords() {
     const retained = new Set([
@@ -1046,7 +1153,7 @@ export class DictionaryService {
             "Materialized packages occupy the available cache slots.",
           ),
         );
-      this.packageCache.delete(evicted);
+      this.deleteCachedPackages(evicted);
       this.prunePackageRecords();
     }
     this.inFlightPackages.add(snapshot.snapshot);
@@ -1077,9 +1184,12 @@ export class DictionaryService {
           sameEffectiveDefinitions(
             previous.effectiveDefinitions,
             effectiveDefinitions,
-          )
-        )
-          return rebasePackages(previous, snapshot.snapshot, this.objects);
+          ) &&
+          (await this.hasAllPackageParts(previous))
+        ) {
+          this.touchPackageSet(previous);
+          return rebasePackages(previous, snapshot.snapshot);
+        }
         return buildPackages(
           snapshot,
           this.objects,
@@ -1090,113 +1200,71 @@ export class DictionaryService {
           undefined,
           this.searchDefinitionStatuses(evaluation),
           this.options.selectedView ?? zeroView,
+          this.parts,
+          this.options.packageSplitLimits,
+          (hash) => this.touchPart(hash),
         );
       })
       .then(async (built) => {
+        this.rememberCachedPackages(snapshot.snapshot, built);
         const publish = this.publication.then(async () => {
           if (this.evaluationStopping) return;
           const startingMetadata = await this.metadata();
           if (startingMetadata.snapshot !== snapshot.snapshot) return;
           let completed = false;
-          try {
-            if (this.options.index) {
-              const base = this.packageBases.get(snapshot.snapshot);
-              let reused = false;
-              if (
-                previous?.entries === built.entries &&
-                base &&
-                this.options.index.reuse
-              )
-                reused =
-                  (await this.options.index.reuse(
-                    base.snapshot,
-                    snapshot.snapshot,
-                  )) !== false;
-              if (!reused)
-                await this.options.index.replace(
-                  snapshot.snapshot,
-                  built.entries,
-                );
-              await this.options.index.publish?.(
+          for (let attempt = 0; attempt < 20; attempt++) {
+            const metadata = await this.metadata();
+            if (metadata.snapshot !== snapshot.snapshot) break;
+            let published =
+              metadata.materialized_snapshot === snapshot.snapshot;
+            if (!published && this.coordinator.markMaterialized)
+              published = await this.coordinator.markMaterialized(
                 snapshot.snapshot,
-                this.requiredIndexSnapshots(
-                  startingMetadata.materialized_snapshot,
-                ),
+                metadata.position,
+              );
+            else if (!published) {
+              const state = await this.coordinator.load();
+              if (state.snapshot !== snapshot.snapshot) break;
+              const next = {
+                ...state,
+                revision: state.revision + 1,
+                materialized_position: state.position,
+                materialized_snapshot: snapshot.snapshot,
+              };
+              published = await this.coordinator.compareAndSwap(
+                state.revision,
+                next,
+                undefined,
+                [],
               );
             }
-            for (let attempt = 0; attempt < 20; attempt++) {
-              const metadata = await this.metadata();
-              if (metadata.snapshot !== snapshot.snapshot) break;
-              let published =
-                metadata.materialized_snapshot === snapshot.snapshot;
-              if (!published && this.coordinator.markMaterialized)
-                published = await this.coordinator.markMaterialized(
-                  snapshot.snapshot,
-                  metadata.position,
-                );
-              else if (!published) {
-                const state = await this.coordinator.load();
-                if (state.snapshot !== snapshot.snapshot) break;
-                const next = {
-                  ...state,
-                  revision: state.revision + 1,
-                  materialized_position: state.position,
-                  materialized_snapshot: snapshot.snapshot,
-                };
-                published = await this.coordinator.compareAndSwap(
-                  state.revision,
-                  next,
-                  undefined,
-                  [],
-                );
+            if (published) {
+              this.completed = { snapshot, position: metadata.position };
+              this.snapshotPositions.set(snapshot.snapshot, metadata.position);
+              completed = true;
+              try {
+                this.saveCheckpoint(snapshot, metadata.position, built);
+              } catch (error) {
+                this.options.reportError?.(error);
               }
-              if (published) {
-                this.completed = { snapshot, position: metadata.position };
-                this.snapshotPositions.set(
-                  snapshot.snapshot,
-                  metadata.position,
-                );
-                completed = true;
-                try {
-                  this.saveCheckpoint(snapshot, metadata.position, built);
-                } catch (error) {
-                  this.options.reportError?.(error);
-                }
-                this.retireSupersededSessions();
-                break;
+              this.retireSupersededSessions();
+              try {
+                await this.collectParts();
+              } catch (error) {
+                this.options.reportError?.(error);
               }
-            }
-            if (
-              !completed &&
-              (await this.metadata()).snapshot === snapshot.snapshot
-            )
-              throw new ApiError(
-                503,
-                "busy",
-                "Materialization publication is busy.",
-              );
-          } finally {
-            const previousSnapshot =
-              this.completed?.snapshot.snapshot ??
-              startingMetadata.materialized_snapshot;
-            if (!completed && previousSnapshot && this.options.index) {
-              if (this.options.index.publish)
-                await this.options.index.publish(
-                  previousSnapshot,
-                  this.requiredIndexSnapshots(
-                    startingMetadata.materialized_snapshot,
-                  ),
-                );
-              else {
-                const old = await this.packageCache.get(previousSnapshot);
-                if (old)
-                  await this.options.index.replace(
-                    previousSnapshot,
-                    old.entries,
-                  );
-              }
+              break;
             }
           }
+          if (
+            !completed &&
+            (await this.metadata()).snapshot === snapshot.snapshot
+          )
+            throw new ApiError(
+              503,
+              "busy",
+              "Materialization publication is busy.",
+            );
         });
         this.publication = publish.catch(() => {});
         await publish;
@@ -1211,7 +1279,7 @@ export class DictionaryService {
       () => {
         this.inFlightPackages.delete(snapshot.snapshot);
         if (this.packageCache.get(snapshot.snapshot) === pending) {
-          this.packageCache.delete(snapshot.snapshot);
+          this.deleteCachedPackages(snapshot.snapshot);
           // A failed publication no longer protects its unpublished result.
           // Ordinary eviction still waits for active session calls to finish.
           if (
@@ -2084,24 +2152,42 @@ export class DictionaryService {
     if (!reader)
       throw new ApiError(400, "transport", "Request body is missing.");
     const abort = () => {
-      void reader.cancel(signal?.reason).catch(() => {});
+      void reader
+        .cancel(signal?.aborted ? signal.reason : request.signal.reason)
+        .catch(() => {});
     };
+    request.signal.addEventListener("abort", abort, { once: true });
     signal?.addEventListener("abort", abort, { once: true });
     const chunks: Uint8Array[] = [];
     let length = 0;
     try {
-      if (signal?.aborted) abort();
-      signal?.throwIfAborted();
+      if (signal?.aborted) {
+        abort();
+        throw signal.reason;
+      }
+      if (request.signal.aborted) {
+        abort();
+        throw request.signal.reason;
+      }
       for (;;) {
-        const { done, value } = await reader.read();
-        signal?.throwIfAborted();
+        let done: boolean;
+        let value: Uint8Array | undefined;
+        try {
+          ({ done, value } = await reader.read());
+        } catch (error) {
+          if (signal?.aborted) throw signal.reason;
+          if (request.signal.aborted) throw request.signal.reason;
+          throw error;
+        }
+        if (signal?.aborted) throw signal.reason;
+        if (request.signal.aborted) throw request.signal.reason;
         if (done) break;
-        length += value.length;
+        length += value!.length;
         if (length > max) {
           void reader.cancel().catch(() => {});
           throw new ApiError(413, "size", "Request exceeds the byte limit.");
         }
-        chunks.push(value);
+        chunks.push(value!);
       }
       const result = new Uint8Array(length);
       let offset = 0;
@@ -2111,6 +2197,7 @@ export class DictionaryService {
       }
       return result;
     } finally {
+      request.signal.removeEventListener("abort", abort);
       signal?.removeEventListener("abort", abort);
       reader.releaseLock();
     }
@@ -2147,6 +2234,16 @@ export class DictionaryService {
             ? { "Retry-After": "1" }
             : {},
         );
+      else if (isAbortError(request.signal, error))
+        response = json(
+          {
+            code: "request_canceled",
+            message: "The request was canceled.",
+            event: null,
+            field: null,
+          },
+          499,
+        );
       else {
         let detail: { code?: string; message?: string } = {};
         try {
@@ -2178,9 +2275,17 @@ export class DictionaryService {
       await request.body.cancel().catch(() => {});
     if (origin && (this.options.corsOrigins ?? []).includes(origin)) {
       response.headers.set("access-control-allow-origin", origin);
+      response.headers.append("access-control-expose-headers", "Retry-After");
       response.headers.set("vary", "Origin");
     }
     return response;
+  }
+  private decodePath(value: string): string {
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      throw new ApiError(400, "path", "Request path encoding is invalid.");
+    }
   }
   private async route(request: Request, network: string): Promise<Response> {
     const url = new URL(request.url);
@@ -2215,7 +2320,12 @@ export class DictionaryService {
         16 * 1024 * 1024,
         "application/x-ndjson",
       );
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      let text: string;
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        throw new ApiError(400, "transport", "Batch must contain valid UTF-8.");
+      }
       const lines = text.endsWith("\n")
         ? text.slice(0, -1).split("\n")
         : text.split("\n");
@@ -2247,7 +2357,8 @@ export class DictionaryService {
           ),
         );
       } catch (error) {
-        if (error instanceof ApiError) throw error;
+        if (error instanceof ApiError || isAbortError(request.signal, error))
+          throw error;
         throw new ApiError(
           400,
           "transport",
@@ -2290,29 +2401,19 @@ export class DictionaryService {
           "semantic_unavailable",
           "Meaning search is unavailable on this server.",
         );
-      try {
-        return json(
-          await this.semantic.search(
-            context,
-            {
-              query: fields.query,
-              language,
-              profile: fields.profile,
-              limit: Number(fields.limit),
-            },
-            network,
-            request.signal,
-          ),
-        );
-      } catch (error) {
-        if (request.signal.aborted)
-          throw new ApiError(
-            499,
-            "semantic_canceled",
-            "The search was canceled.",
-          );
-        throw error;
-      }
+      return json(
+        await this.semantic.search(
+          context,
+          {
+            query: fields.query,
+            language,
+            profile: fields.profile,
+            limit: Number(fields.limit),
+          },
+          network,
+          request.signal,
+        ),
+      );
     }
     if (request.method === "POST" && path === "/events")
       return this.admit(await this.requestBytes(request));
@@ -2374,7 +2475,8 @@ export class DictionaryService {
           ),
         );
       } catch (error) {
-        if (error instanceof ApiError) throw error;
+        if (error instanceof ApiError || isAbortError(request.signal, error))
+          throw error;
         throw new ApiError(
           400,
           "transport",
@@ -2440,14 +2542,11 @@ export class DictionaryService {
       });
     }
     if (path === "/capabilities") {
-      let profiles: Awaited<ReturnType<SemanticSearch["profiles"]>> = [];
+      let embeddingProfiles: string[] = [];
       try {
         if (this.semantic)
-          profiles = await this.semantic.profiles(
-            await this.semanticContext(
-              null,
-              this.options.selectedView ?? zeroView,
-            ),
+          embeddingProfiles = await this.semantic.configuredProfiles(
+            this.options.selectedView ?? zeroView,
           );
       } catch {
         // Optional meaning search must not hide independent host capabilities.
@@ -2467,13 +2566,13 @@ export class DictionaryService {
           "identity.profile",
         ],
         features: {
-          semantic_search: profiles.some((profile) => profile.query_available),
+          semantic_search: embeddingProfiles.length > 0,
           assistance: this.assistance.capabilities().length > 0,
           account_observation: false,
           lensisku_bridge: false,
           derived_exchange: false,
         },
-        embedding_profiles: profiles.map((profile) => profile.id),
+        embedding_profiles: embeddingProfiles,
         assistance_profiles: this.assistance.capabilities(),
         git_mirror: null,
         account_witness_service: null,
@@ -2555,12 +2654,12 @@ export class DictionaryService {
       });
     }
     if (path.startsWith("/receipts/")) {
-      const id = decodeURIComponent(path.slice(10));
+      const id = this.decodePath(path.slice(10));
       this.identifier(id, "jve1:");
       return json(await this.receipt(id));
     }
     if (path.startsWith("/events/")) {
-      const id = decodeURIComponent(path.slice(8));
+      const id = this.decodePath(path.slice(8));
       this.identifier(id, "jve1:");
       const snapshot = await this.snapshot(url.searchParams.get("snapshot"));
       const event = snapshot.events[id];
@@ -2570,7 +2669,7 @@ export class DictionaryService {
     }
     for (const prefix of ["/bodies/", "/import-selections/"])
       if (path.startsWith(prefix)) {
-        const hash = decodeURIComponent(path.slice(prefix.length));
+        const hash = this.decodePath(path.slice(prefix.length));
         this.identifier(hash, "sha256:");
         const snapshot = await this.snapshot(url.searchParams.get("snapshot"));
         const inventory =
@@ -2580,7 +2679,7 @@ export class DictionaryService {
         return this.objectResponse(hash);
       }
     if (path.startsWith("/identity-heads/")) {
-      const identity = decodeURIComponent(path.slice(16));
+      const identity = this.decodePath(path.slice(16));
       this.identifier(identity, "ed25519:");
       const snapshot = await this.snapshot(url.searchParams.get("snapshot"));
       const own = Object.entries(snapshot.events).filter(
@@ -2602,7 +2701,7 @@ export class DictionaryService {
       });
     }
     if (path.startsWith("/packages/")) {
-      const language = this.language(decodeURIComponent(path.slice(10)));
+      const language = this.language(this.decodePath(path.slice(10)));
       const snapshot = await this.interpretedSnapshot(
         url.searchParams.get("snapshot"),
       );
@@ -2616,28 +2715,29 @@ export class DictionaryService {
       ];
       if (!pkg)
         throw new ApiError(404, "missing", "Language package is unavailable.");
-      return this.objectResponse(pkg.hash);
+      for (const part of pkg.manifest.parts) this.touchPart(part.hash);
+      const manifestBytes = canonicalManifestBytes(pkg.manifest);
+      return new Response(manifestBytes as BodyInit, {
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          etag: `"${pkg.hash}"`,
+          "cache-control": "no-store",
+        },
+      });
     }
     if (path.startsWith("/package-parts/")) {
-      const hash = decodeURIComponent(path.slice(15));
+      const hash = this.decodePath(path.slice(15));
       this.identifier(hash, "sha256:");
-      const bytes = await this.objects.get(hash);
+      const bytes = await this.parts.get(hash);
       if (!bytes)
         throw new ApiError(404, "missing", "Search part is unavailable.");
-      const part = JSON.parse(canonicalize(bytes));
-      if (
-        !Array.isArray(part) ||
-        part.length > 2000 ||
-        bytes.length > 4194304 ||
-        part.some(
-          (item) =>
-            !item ||
-            typeof item.event !== "string" ||
-            typeof item.plain_text !== "string",
-        )
-      )
-        throw new ApiError(404, "missing", "Search part is unavailable.");
-      return this.objectResponse(hash);
+      return new Response(bytes as BodyInit, {
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          etag: `"${hash}"`,
+          "cache-control": "public, max-age=31536000, immutable",
+        },
+      });
     }
     if (path === "/search") {
       const query = url.searchParams.get("q");
@@ -2756,7 +2856,7 @@ export class DictionaryService {
       });
     }
     if (path.startsWith("/words/")) {
-      const id = decodeURIComponent(path.slice(7));
+      const id = this.decodePath(path.slice(7));
       this.identifier(id, "jvw1:");
       const snapshot = await this.interpretedSnapshot(
         url.searchParams.get("snapshot"),
@@ -2978,7 +3078,7 @@ export class DictionaryService {
       });
     }
     if (path.startsWith("/identities/")) {
-      const rest = decodeURIComponent(path.slice(12));
+      const rest = this.decodePath(path.slice(12));
       const parts = rest.split("/");
       const [identity, section] = parts;
       this.identifier(identity, "ed25519:");

@@ -1,8 +1,9 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 export const corePath = `/@fs${resolve("packages/core/src/browser.ts")}`;
+export const abortFetchPath = `/@fs${resolve("packages/service/test/fixtures/abort-fetch.ts")}`;
 export interface Fixture {
   origin: string;
   /** The server's selected view: the two-root view under the bounds profile. */
@@ -226,4 +227,120 @@ export async function transferFixture(
       .toBe(true);
   }
   return data;
+}
+
+/**
+ * Creates the successor key on the handover page and passes its backup test.
+ * Returns the identity of the new key.
+ */
+export async function createSuccessor(page: Page) {
+  await page.getByLabel("New passphrase for the new key").fill(PASSPHRASE);
+  await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Create the new key" }).click();
+  await page
+    .getByRole("button", { name: "Download the new key's backup" })
+    .click();
+  const download = await downloadPromise;
+  const path = await download.path();
+  const fingerprint = (
+    await page
+      .getByRole("region", { name: "New key" })
+      .locator(".fingerprint")
+      .innerText()
+  ).replace(/\s+/g, "");
+  await page.getByLabel("Backup file").setInputFiles(path!);
+  await page.getByLabel("Its passphrase").fill(PASSPHRASE);
+  await page.getByRole("button", { name: "Test the backup" }).click();
+  await expect(page.locator("main").getByRole("status").last()).toContainText(
+    "recovers the new key",
+  );
+  return "ed25519:" + fingerprint.replace(/^ed25519/, "");
+}
+
+/** Installs a failing page subscriber on the next saved lifecycle change. */
+export async function failLifecycleListener(
+  page: Page,
+  source: "identity" | "history" | "delivery",
+) {
+  await page.evaluate(async (source) => {
+    const target =
+      source === "identity"
+        ? (await import(String("/src/app/session.ts"))).Session.prototype
+        : source === "history"
+          ? (await import(String("/src/app/context.ts"))).OwnState.prototype
+          : (await import(String("/src/data/delivery.ts"))).DeliveryEngine
+              .prototype;
+    const method = {
+      identity: "adoptSuccessor",
+      history: "invalidate",
+      delivery: "holdAutomatic",
+    }[source];
+    const original = target[method];
+    target[method] = function (...args: unknown[]) {
+      target[method] = original;
+      this.subscribe(() => {
+        document.documentElement.dataset.failedSubscriber = source;
+        throw new Error("The page could not draw.");
+      });
+      return original.apply(this, args);
+    };
+  }, source);
+}
+
+/** Holds one request that matches, or only its answer, until the release. */
+export async function hold(
+  page: Page,
+  url: string,
+  { after = 0, answer = false } = {},
+) {
+  let release!: () => void;
+  let start!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const seen = new Promise<void>((resolve) => (start = resolve));
+  let count = 0;
+  await page.route(url, async (route) => {
+    if (count++ !== after) return route.fallback();
+    const response = answer ? await route.fetch() : undefined;
+    start();
+    await gate;
+    await (response ? route.fulfill({ response }) : route.continue()).catch(
+      () => {},
+    );
+  });
+  return { seen, release };
+}
+
+export const presses = ["mouse", "Space"] as const;
+export const finger = "a finger" as const;
+/** Only Chromium lets a test hold a finger on the screen. */
+export type Press = (typeof presses)[number] | typeof finger;
+/** Puts a finger on a point. The result lifts it. */
+export async function touch(page: Page, point: { x: number; y: number }) {
+  const browser = await page.context().newCDPSession(page);
+  const send = (type: "touchStart" | "touchEnd") =>
+    browser.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: type === "touchStart" ? [point] : [],
+    });
+  await send("touchStart");
+  return () => send("touchEnd");
+}
+export async function center(control: Locator) {
+  const box = (await control.boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+/** Starts a press on a control. The result ends the press. */
+export async function press(page: Page, control: Locator, how: Press) {
+  await control.scrollIntoViewIfNeeded();
+  if (how === "Space") {
+    await control.focus();
+    await page.keyboard.down("Space");
+    return () => page.keyboard.up("Space");
+  }
+  const point = await center(control);
+  if (how === finger) return touch(page, point);
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  return () => page.mouse.up();
 }

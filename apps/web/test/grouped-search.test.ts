@@ -548,6 +548,9 @@ test("measure a warm query with all three full groups outside the search worker"
     for (const name of ["Lojban words", "Definitions", "Similar in meaning"])
       await expect(group(page, name).locator("article")).toHaveCount(20);
     await expect(meaning.locator("article .judgment")).toHaveCount(20);
+    await expect(
+      meaning.locator("article .judgment .score:not(.unavailable)"),
+    ).toHaveCount(20);
     await expect(meaning.locator("article .identity-link")).toHaveCount(20);
     await expect(
       meaning
@@ -567,12 +570,10 @@ test("measure a warm query with all three full groups outside the search worker"
     await page.reload();
     await settle();
     await page.evaluate(async () => {
-      const { PersonalCalculator } = await import(
-        String("/src/data/personal.ts")
-      );
-      const original = PersonalCalculator.prototype.rankWord;
+      const { Ranker } = await import(String("/src/data/ranker.ts"));
+      const original = Ranker.prototype.rank;
       (window as any).rankMeasurement = { called: 0, completed: 0, failed: 0 };
-      PersonalCalculator.prototype.rankWord = async function (...args: any[]) {
+      Ranker.prototype.rank = async function (...args: any[]) {
         const counts = (window as any).rankMeasurement;
         counts.called++;
         try {
@@ -925,10 +926,12 @@ for (const empty of [false, true])
       await expect(definitions.locator(".count")).toHaveAccessibleName(
         "1 definition result.",
       );
-    } else await expect(definitions).toContainText("Synthetic expansion busy.");
-    expect(
-      await page.evaluate(() => document.activeElement === document.body),
-    ).toBe(false);
+    } else {
+      await expect(definitions).toContainText("Synthetic expansion busy.");
+      await expect(
+        definitions.getByRole("button", { name: "Retry reading", exact: true }),
+      ).toBeFocused();
+    }
     await expect(definitions.locator(":focus")).toHaveCount(1);
   });
 

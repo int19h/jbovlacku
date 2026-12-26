@@ -275,11 +275,11 @@ export class NodeEvaluationRuntime implements EvaluationRuntime {
     return {
       state,
       isAvailable: () => connection.isAvailable(),
-      rankWord: (word, reviewers) =>
-        connection.request("rank", { word, reviewers }),
+      rankWord: (word, reviewers, groups) =>
+        connection.request("rank", { word, reviewers, groups }),
       rankingBase: () => connection.request<string>("rankingBase"),
-      rankingInputs: (word) =>
-        connection.request<WordInputs>("rankingInputs", word),
+      rankingInputs: (word, groups) =>
+        connection.request<WordInputs>("rankingInputs", { word, groups }),
       checkpoint: (binding, resultsOnly = false) =>
         connection.request<Uint8Array>(
           resultsOnly ? "resultCheckpoint" : "checkpoint",

@@ -1,4 +1,5 @@
 /** Shared application services handed to every page. */
+import { notifyListener } from "../lib/notify.ts";
 import type { LocalStore } from "../data/store.ts";
 import type { DeliveryEngine } from "../data/delivery.ts";
 import type { Session } from "./session.ts";
@@ -32,12 +33,10 @@ interface TrustOptions {
   /** Keys with their person, from an answer that the caller already holds. */
   hints?: readonly (readonly [key: string, person: string])[];
 }
-/** What a listener learns when the own history or its delivery changed. */
+/** What a listener learns when the own history changed. */
 export interface OwnChange {
   /** The targets of the judgments that this tab just saved. */
   judged?: ReadonlySet<string>;
-  /** Records whose delivery attempt ended. The history itself did not change. */
-  delivered?: readonly string[];
 }
 interface OwnRead {
   history: Promise<OwnHistory | null>;
@@ -177,22 +176,17 @@ export class OwnState {
   navigated() {
     if (this.cache?.onePage) this.cache = null;
   }
-  notify(change: OwnChange) {
-    for (const listener of [...this.listeners]) {
-      try {
-        listener(change);
-      } catch {}
-    }
-  }
   /** Reads the history again, for a change of the saved records. */
   invalidate(judged?: ReadonlySet<string>) {
     this.cache = null;
-    this.notify({ judged });
+    for (const listener of [...this.listeners])
+      notifyListener(listener, { judged });
   }
 }
 export interface App {
   store: LocalStore;
   personal: import("../data/personal.ts").PersonalCalculator;
+  ranker: import("../data/ranker.ts").Ranker;
   session: Session;
   delivery: DeliveryEngine;
   signer: Signer;

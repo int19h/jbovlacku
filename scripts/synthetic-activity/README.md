@@ -219,7 +219,7 @@ next write adds it.
 | Revise definition | `define --word smokeword --text "x1 is revised" --parents jve1:...` |
 | Publish rafsi claim | `rafsi --word smokeword --rafsi smo` |
 | Judge definition | `judge --target jve1:... --value bless` |
-| Judge virtual | `judge --base jve1:... --conversion te --value bless` (refused by the current product, see below) |
+| Judge virtual | `judge --base jve1:... --conversion te --value bless` |
 | Judge rafsi pair | `judge --target jvr1:... --value curse` |
 | Clear judgment | `judge --target jve1:... --value clear` |
 | Trust | `trust --subject ed25519:... --value heed --scope-kind "*" --scope-word "*" --scope-language "*"` |
@@ -289,13 +289,9 @@ command again.
 
 ### Virtual judgments
 
-The format allows a judgment on a virtual target. The current
-product refuses it. The validator accepts only `jve1:` and
-`jvr1:` judgment targets, and it does not accept the `virtual`
-field. The tool builds the format form, and the write is refused
-with `refused: Draft does not satisfy version 1 action and body
-rules.` Do not treat the virtual judge command as working until
-the product accepts it.
+`judge --base` builds a `judgment.set` action with a `jvv1:` target and a `virtual` descriptor for `place-conversion-v1`.
+`--conversion` must be `se`, `te`, `ve`, or `xe`, and defaults to `te`.
+The server admits the record and resolves its receipt against the base definition, while read endpoints do not display virtual definitions yet.
 
 ## Actions not included
 

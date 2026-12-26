@@ -219,7 +219,7 @@ test("reading language lists show names and hide the test tag", async ({
           layers: [],
           calculation: null,
           unavailable_scores: ids,
-          status_version: 2,
+          status_version: 3,
           statuses: statusFixtures(ids),
         },
       }),
@@ -281,17 +281,11 @@ test("personal word status stays visible without snapshot identifiers", async ({
     page.getByRole("link", { name: "Trust: personal view", exact: true }),
   ).toBeVisible();
   await page.goto("/word/cukta?lang=en");
-  const panel = page.getByRole("region", {
-    name: "Personal view",
-    exact: true,
-  });
-  await expect(panel).toContainText(
-    /Personal view calculated in this browser from \d+ verified records/,
-    { timeout: 60000 },
-  );
-  await expect(panel).not.toContainText(/snapshot [0-9a-f]{12}/);
   await expect(
-    panel.getByRole("button", { name: "Recompute from records", exact: true }),
+    page
+      .locator("article.definition")
+      .first()
+      .getByRole("img", { name: /in your personal view$/ }),
   ).toBeVisible();
   const source = page.locator("details.word-source");
   await expect(source.getByText(/^Snapshot /)).toBeHidden();

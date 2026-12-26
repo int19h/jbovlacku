@@ -66,8 +66,15 @@ import type {
   SearchHit,
   WordResponse,
 } from "../model/types.ts";
-import { calculationPanel, viewScores } from "../components/localview.ts";
-import { judgmentControl } from "../components/judgment.ts";
+import {
+  PERSONAL_NOT_READY_REASON,
+  viewScores,
+  wantsRankingInputs,
+} from "../components/localview.ts";
+import {
+  judgmentControl,
+  updateJudgmentControl,
+} from "../components/judgment.ts";
 import {
   attribution,
   identityLink,
@@ -157,6 +164,7 @@ export async function searchPage(
   app: App,
 ) {
   const { main } = context;
+  const personal = wantsRankingInputs(app);
   const query = route.params.get("q") ?? "";
   const language =
     route.params.get("lang") ??
@@ -193,20 +201,7 @@ export async function searchPage(
   // replace it with their own "Searching…" status once they render.
   const searching = p("Searching…", "meta");
   if (query) results.append(searching);
-  main.append(countLine);
-  // In the personal view the rows score from the local calculation. Its
-  // state and its refresh action stay visible beside the results.
-  if (app.session.preferences.viewMode === "personal")
-    main.append(
-      calculationPanel(app, {
-        mode: "personal",
-        context,
-        label: "Personal view",
-        onRefresh: () =>
-          navigate(location.pathname + location.search, { replace: true }),
-      }),
-    );
-  main.append(results, missing);
+  main.append(countLine, results, missing);
   // Language options come from the manifest and the cached packages.
   const languages = new Set<string>([language, "en"]);
   const packageKeys = app.session.storageAvailable
@@ -340,12 +335,20 @@ export async function searchPage(
       }
     if (missingEvidence || differentView)
       results.before(
-        p(
-          differentView
-            ? "Known-word ordering evidence in this package covers the server view. It cannot establish known words in your chosen view. Definitions comes first. Remote search can use your chosen view."
-            : "Known-word ordering is unavailable for this package. Download a new package in Settings. Definitions comes first.",
-          "notice",
-        ),
+        differentView
+          ? p(
+              "Known-word ordering evidence in this package covers the server view. It cannot establish known words in your chosen view. Definitions comes first. Remote search can use your chosen view.",
+              "notice",
+            )
+          : el(
+              "p",
+              { class: "notice" },
+              text(
+                "Known-word ordering is unavailable for this package. Download a new package in ",
+              ),
+              link("Settings", routes.preferences),
+              text(". Definitions comes first."),
+            ),
       );
   }
 
@@ -364,16 +367,31 @@ export async function searchPage(
     searching.remove();
     count.textContent = "Type a word or a meaning to search.";
     if (app.session.preferences.searchMode === "local" && !cached) {
-      const note = p(
+      const note =
         packageProblem === "invalid"
-          ? `The saved search package for ${languageName(language)} is invalid. Searches use this server.`
+          ? p(
+              `The saved search package for ${languageName(language)} is invalid. Searches use this server.`,
+              "small",
+            )
           : packageProblem === "unreadable"
-            ? `The saved search package for ${languageName(language)} could not be read. Searches use this server.`
+            ? p(
+                `The saved search package for ${languageName(language)} could not be read. Searches use this server.`,
+                "small",
+              )
             : packageProblem === "storage"
-              ? "Browser storage is unavailable. Searches use this server."
-              : `No downloaded search package for ${languageName(language)}. Searches use this server until one is downloaded in Settings.`,
-        "small",
-      );
+              ? p(
+                  "Browser storage is unavailable. Searches use this server.",
+                  "small",
+                )
+              : el(
+                  "p",
+                  { class: "small" },
+                  text(
+                    `No downloaded search package for ${languageName(language)}. Searches use this server until one is downloaded in `,
+                  ),
+                  link("Settings", routes.preferences),
+                  text("."),
+                );
       results.append(note);
     } else if (cached)
       provenanceBody.append(
@@ -516,6 +534,7 @@ export async function searchPage(
           language,
           cached ? null : { snapshot, view: view! },
           context,
+          personal,
         ),
       );
     }
@@ -695,12 +714,15 @@ export async function searchPage(
     group.failed = true;
     const notice = el("div", { class: "read-error", tabindex: "-1" });
     notice.append(
-      p(
-        error instanceof TransportError && !cached
-          ? `${error.message} Download a search package in Settings to search without a connection.`
-          : describe(error),
-        "notice",
-      ),
+      error instanceof TransportError && !cached
+        ? el(
+            "p",
+            { class: "notice" },
+            text(`${error.message} Download a search package in `),
+            link("Settings", routes.preferences),
+            text(" to search without a connection."),
+          )
+        : p(describe(error), "notice"),
     );
     appendReadRetry(notice, error, context, app.announce);
     group.rows.append(notice);
@@ -910,7 +932,8 @@ export async function searchPage(
       cached || !snapshot || !view ? null : { snapshot, view },
       app,
       context,
-      (hit, source) => hitRow(app, hit, query, language, source, context),
+      (hit, source) =>
+        hitRow(app, hit, query, language, source, context, personal),
       {
         busy: () => expanding,
         changed: announceMeaning,
@@ -942,6 +965,7 @@ function hitRow(
   language: string,
   remote: { snapshot: string; view: string } | null,
   context: RenderContext,
+  personal: boolean,
 ): HTMLElement {
   const row = el("article", { class: "hit" });
   const line1 = el("div", { class: "line1" });
@@ -1070,27 +1094,61 @@ function hitRow(
           snapshot: remote.snapshot,
           view: remote.view,
           signal: context.signal,
+          inputs: personal,
         });
       } catch {}
       if (!context.live()) return;
-      const view = word ? await viewScores(app, hit.word_id, word) : null;
-      if (!context.live()) return;
-      const score = view?.scores.find((s) => s.target === previewId) ?? null;
-      const unavailable =
-        !view ||
-        view.calculation === null ||
-        view.unavailable_scores.includes(previewId) ||
-        !score;
-      const judgmentOptions = {
-        score,
-        unavailable,
-        personal: view?.personal,
-        reason: view?.reason ?? undefined,
-        calculation: view?.calculation,
-      };
-      controlSlot.replaceChildren(
-        judgmentControl(app, target, judgmentOptions),
-      );
+      if (!word) {
+        controlSlot.replaceChildren(
+          judgmentControl(app, target, { score: null, unavailable: true }),
+        );
+      } else if (personal) {
+        const control = judgmentControl(app, target, {
+          score: null,
+          unavailable: true,
+          personal: true,
+          reason: PERSONAL_NOT_READY_REASON,
+        });
+        controlSlot.replaceChildren(control);
+        void viewScores(app, hit.word_id, word, {
+          personal: true,
+          signal: context.signal,
+          pinned: true,
+        }).then((view) => {
+          if (!context.live() || !control.isConnected) return;
+          const score =
+            view.scores.find((s) => s.target === previewId) ?? null;
+          const unavailable =
+            view.calculation === null ||
+            view.unavailable_scores.includes(previewId) ||
+            !score;
+          updateJudgmentControl(control, {
+            score,
+            unavailable,
+            personal: true,
+            reason: view.reason ?? undefined,
+            calculation: view.calculation,
+          });
+        });
+      } else {
+        const view = await viewScores(app, hit.word_id, word, {
+          personal: false,
+        });
+        if (!context.live()) return;
+        const score = view.scores.find((s) => s.target === previewId) ?? null;
+        const unavailable =
+          view.calculation === null ||
+          view.unavailable_scores.includes(previewId) ||
+          !score;
+        controlSlot.replaceChildren(
+          judgmentControl(app, target, {
+            score,
+            unavailable,
+            personal: false,
+            calculation: view.calculation,
+          }),
+        );
+      }
       if (word?.assignments.length && preview?.rafsi === undefined) {
         void loadRafsiSpellings(word, remote.snapshot, context).then(
           (spellings) => {

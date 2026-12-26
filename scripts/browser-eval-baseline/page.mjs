@@ -5,8 +5,8 @@ import {
   projectRecord,
   utf8,
 } from "../../packages/core/src/browser.ts";
-import * as personal from "../../apps/web/src/data/personal.ts";
-const { PersonalCalculator, effectiveOverlay } = personal;
+import { PersonalCalculator } from "../../apps/web/src/data/personal.ts";
+import { effectiveOverlay } from "../../apps/web/src/data/overlay.ts";
 import { LocalStore, emptyOverlay } from "../../apps/web/src/data/store.ts";
 import { setPreferredView } from "../../apps/web/src/data/api.ts";
 import { seedProduct } from "./seed.mjs";

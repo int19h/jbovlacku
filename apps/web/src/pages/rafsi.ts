@@ -3,6 +3,7 @@
  * known assignments of a rafsi across words from this server's version 2
  * search package. `/claim/<word>` signs a claim with its pair blessing.
  */
+import { announce } from "../data/delivery-summary.ts";
 import {
   rafsiPairId,
   stripAcuteAccents,
@@ -37,8 +38,12 @@ import {
 import { getWord, loadRecord } from "../data/api.ts";
 import type { PackageEntryV2, RafsiBody } from "../model/types.ts";
 import { identityLink } from "../components/attribution.ts";
-import { viewScores } from "../components/localview.ts";
-import { judgmentControl, scoreDetails } from "../components/judgment.ts";
+import {
+  PERSONAL_NOT_READY_REASON,
+  viewScores,
+  wantsRankingInputs,
+} from "../components/localview.ts";
+import { scoreSlot } from "../components/judgment.ts";
 import { renderRichText } from "../model/richtext.ts";
 import { editorLoadError } from "../components/editor-load-error.ts";
 import {
@@ -217,6 +222,7 @@ async function pairCard(
   context: RenderContext,
   w: { spelling: string; language: string },
   rafsi: string,
+  personal: boolean,
 ): Promise<HTMLElement> {
   const id = deriveWordId({ language: "jbo", spelling: w.spelling });
   const pair = rafsiPairId(id, rafsi);
@@ -236,12 +242,13 @@ async function pairCard(
     ),
   );
   try {
-    const word = await getWord(id, { signal: context.signal });
+    const word = await getWord(id, {
+      signal: context.signal,
+      inputs: personal,
+    });
     if (!context.live()) return card;
     const assignment = word.assignments.find((a) => a.id === pair);
-    const view = await viewScores(app, id, word);
-    if (!context.live()) return card;
-    const score = view.scores.find((s) => s.target === pair) ?? null;
+    const eligible = Boolean(assignment && assignment.status === "eligible");
     const byline = el("div", { class: "byline" });
     byline.append(
       text(
@@ -258,24 +265,69 @@ async function pairCard(
       describe: (value: string) =>
         `${value === "bless" ? "Endorsing" : value === "curse" ? "Opposing" : "Clearing your judgment on"} rafsi ${rafsi} for ${w.spelling}`,
     };
-    const options = {
-      score,
-      unavailable:
-        !assignment ||
-        assignment.status !== "eligible" ||
-        view.unavailable_scores.includes(pair) ||
-        !score,
-      personal: view.personal,
-      reason: view.reason ?? undefined,
-      calculation: view.calculation,
-      large: true,
-      // The card joins the document after the claim records load.
-      signal: context.signal,
-    };
-    byline.append(
-      judgmentControl(app, target, options),
-      scoreDetails(app, target, options),
-    );
+    if (personal) {
+      const live = { reason: PERSONAL_NOT_READY_REASON as string | undefined };
+      const slot = scoreSlot(
+        app,
+        target,
+        {
+          score: null,
+          unavailable: true,
+          personal: true,
+          get reason() {
+            return live.reason;
+          },
+          calculation: null,
+          large: true,
+          // The card joins the document after the claim records load.
+          signal: context.signal,
+        },
+        byline,
+        true,
+      );
+      void viewScores(app, id, word, {
+        personal: true,
+        signal: context.signal,
+      }).then(
+        (view) => {
+          if (!context.live()) return;
+          const score = view.scores.find((s) => s.target === pair) ?? null;
+          live.reason = view.reason ?? undefined;
+          slot.update({
+            score,
+            unavailable:
+              !eligible ||
+              view.calculation === null ||
+              view.unavailable_scores.includes(pair) ||
+              !score,
+            calculation: view.calculation,
+          });
+        },
+      );
+    } else {
+      const view = await viewScores(app, id, word, { personal: false });
+      if (!context.live()) return card;
+      const score = view.scores.find((s) => s.target === pair) ?? null;
+      scoreSlot(
+        app,
+        target,
+        {
+          score,
+          unavailable:
+            !eligible ||
+            view.calculation === null ||
+            view.unavailable_scores.includes(pair) ||
+            !score,
+          personal: false,
+          calculation: view.calculation,
+          large: true,
+          // The card joins the document after the claim records load.
+          signal: context.signal,
+        },
+        byline,
+        false,
+      );
+    }
     card.append(byline);
     for (const claim of assignment?.claims ?? []) {
       if (!context.live()) return card;
@@ -318,6 +370,7 @@ export async function rafsiPage(
 ) {
   const { main } = context;
   main.className = "surface-word";
+  const personal = wantsRankingInputs(app);
   // The cap is decided on the raw spelling before anything normalizes it:
   // normalization can shrink the input (padded patterns) or expand it.
   const raw = route.segments[1] ?? "";
@@ -418,7 +471,7 @@ export async function rafsiPage(
     while (shown < Math.min(limit, words.length)) {
       if (!context.live()) return;
       const word = words[shown];
-      const card = await pairCard(app, context, word, word.rafsi);
+      const card = await pairCard(app, context, word, word.rafsi, personal);
       if (!context.live()) return;
       cards.append(card);
       shown++;
@@ -622,7 +675,7 @@ export async function claimPage(
                   legacy: null,
                 };
                 const requests = navigationCount();
-                const results = await app.signer.publish([
+                const result = await app.signer.publish([
                   {
                     action: {
                       kind: "rafsi.publish",
@@ -641,18 +694,15 @@ export async function claimPage(
                     body: null,
                   },
                 ]);
-                const done = results.every((item) =>
-                  Object.values(item.peers).every(
-                    (peer) => peer.state === "accepted",
-                  ),
-                );
                 // The word page opens only if the reader did not go elsewhere.
                 if (navigationCount() === requests)
                   navigate(`${routes.word(spelling)}?fresh=1`);
                 app.announce(
-                  done
-                    ? `Published the claim ${value} for ${spelling} with your endorsement.`
-                    : "The claim is signed and saved here. Delivery is not finished. See Not delivered.",
+                  announce.signed(
+                    result,
+                    `Published the claim ${value} for ${spelling} with your endorsement.`,
+                    "The claim is signed and saved here. Delivery is not finished. See Not delivered.",
+                  ),
                 );
               },
             );
@@ -744,6 +794,7 @@ export async function rafsiPairPage(
 ) {
   const { main } = context;
   main.className = "surface-word";
+  const personal = wantsRankingInputs(app);
   const pair = (route.segments[1] ?? "").trim();
   if (!/^jvr1:[0-9a-f]{64}$/.test(pair)) {
     if (coreReady && !(await coreReady)) return;
@@ -796,7 +847,7 @@ export async function rafsiPairPage(
       }),
     ),
   );
-  const card = await pairCard(app, context, found, found.rafsi);
+  const card = await pairCard(app, context, found, found.rafsi, personal);
   if (context.live())
     main.append(card, el("p", { class: "fingerprint", text: pair }));
 }

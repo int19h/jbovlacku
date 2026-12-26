@@ -59,7 +59,7 @@ fn concentrated_account_export_sizes_grow_with_records() {
         let (_, request, ids) = concentrated_input(n, false);
         let bytes = serde_json::to_vec(&request).unwrap();
         let state = jvc_runtime::evaluate_bytes(&bytes).unwrap();
-        assert_eq!(state["state_export_version"], 2);
+        assert_eq!(state["state_export_version"], 3);
         let controls = state["account_controls"].as_object().unwrap();
         assert_eq!(controls.len(), 1);
         let account = &controls[&format!("{ORIGIN}#41")];
@@ -146,7 +146,7 @@ fn account_export_keeps_a_reference_through_restores_and_judgment_deltas() {
     let bytes = serde_json::to_vec(&input).unwrap();
     let parent = jvc_runtime::EvaluationSession::new(&bytes).unwrap();
     let state = jvc_runtime::evaluate_bytes(&bytes).unwrap();
-    assert_eq!(state["state_export_version"], 2);
+    assert_eq!(state["state_export_version"], 3);
     let records = fixture
         .events
         .iter()
@@ -237,7 +237,7 @@ fn direct_evaluation_serialization_uses_shared_account_rows() {
         assert_eq!(original.observations.len(), 1);
     }
     let state = serde_json::to_value(&evaluation).unwrap();
-    assert_eq!(state["state_export_version"], 2);
+    assert_eq!(state["state_export_version"], 3);
     assert_eq!(state["account_controls"].as_object().unwrap().len(), 1);
     let evidence = &state["account_controls"][format!("{ORIGIN}#41")];
     assert_eq!(

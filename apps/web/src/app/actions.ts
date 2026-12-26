@@ -10,7 +10,11 @@ import {
 } from "../../../../packages/core/src/browser.ts";
 import { forgetWord, RequestError, TransportError } from "../data/api.ts";
 import { loadOwnHistory, type OwnHistory } from "../data/history.ts";
-import { freshPeer, type DeliveryEngine } from "../data/delivery.ts";
+import {
+  freshPeer,
+  type DeliveryEngine,
+  type GroupAction,
+} from "../data/delivery.ts";
 import { LIFECYCLE_KINDS } from "../data/lifecycle.ts";
 import {
   describeTransport,
@@ -21,6 +25,7 @@ import {
   type Publication,
   type SavedRecipient,
 } from "../data/store.ts";
+import type { ActionResult } from "../data/delivery-summary.ts";
 import type { OwnState } from "./context.ts";
 import type { Session } from "./session.ts";
 import type { Transport } from "../model/types.ts";
@@ -38,13 +43,15 @@ export interface SignedGroup {
   group: string;
   items: OutboxItem[];
   ids: string[];
+  /** The delivery of the group. The caller runs it, then releases it. */
+  action: GroupAction;
 }
 export class Signer {
   constructor(
     private session: Session,
     private delivery: DeliveryEngine,
     private offlineSigning: () => boolean,
-    private own?: Pick<OwnState, "invalidate" | "notify">,
+    private own?: Pick<OwnState, "invalidate">,
   ) {}
   /** True when this browser already holds at least one own event for the key. */
   private async hasLocalHistory(identity: string): Promise<boolean> {
@@ -201,6 +208,8 @@ export class Signer {
     }
     const signedLabels = labelIndex(signed);
     for (const item of signed) item.label = resolvedLabel(item, signedLabels);
+    // The turns of the group exist before a reader can see its records.
+    const action = this.delivery.holdAutomatic(ids);
     try {
       await session.store.queueGroup(
         signed,
@@ -208,37 +217,34 @@ export class Signer {
         checked ? history.storedHeads : undefined,
       );
     } catch (error) {
+      action.release();
       if (checked) this.own?.invalidate();
       throw error;
     }
     // The commit is the boundary. A failure after it never reports an unsaved group.
     // From here on every page shows the new records, also while delivery is open.
+    action.saved(signed);
     this.own?.invalidate(judged);
-    try {
-      await this.delivery.invalidate();
-    } catch {}
     session.touch();
-    return { group, items: signed, ids };
+    return { group, items: signed, ids, action };
   }
-  /** Signs, persists, then dispatches the group in order. Returns the stored items after the first attempt. */
+  /**
+   * Signs, persists, then dispatches the group in order. Reports on every
+   * record after the last one had its turn. The group is saved then, so no
+   * later error rejects. The records stay in the outbox, where the retry loop
+   * continues, and the caller does not offer to sign the same change again.
+   */
   async publish(
     items: GroupItem[],
     peerIds: string[] = this.session.preferences.peers.map((peer) => peer.id),
-  ): Promise<OutboxItem[]> {
-    const signed = await this.sign(items, peerIds);
-    const results: OutboxItem[] = [];
+  ): Promise<ActionResult> {
+    const { ids, action } = await this.sign(items, peerIds);
     try {
-      for (const item of signed.items) {
-        const delivered = await this.delivery.deliver(item.id, true);
-        results.push(delivered ?? item);
-        const action = item.label;
-        void action;
-      }
+      return await this.delivery.deliverGroup(ids, action);
     } finally {
-      this.own?.notify({ delivered: signed.ids });
+      action.release();
+      for (const item of items)
+        if (typeof item.action.word === "string") forgetWord(item.action.word);
     }
-    for (const item of items)
-      if (typeof item.action.word === "string") forgetWord(item.action.word);
-    return results;
   }
 }

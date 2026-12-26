@@ -16,6 +16,7 @@ fn setup(f: &Fixture) -> (EvaluationSession, WordResultRequest) {
             owner_session: descriptor.owner_session.clone(),
             descriptor_binding: descriptor.binding.clone(),
             word: f.word.clone(),
+            groups: Vec::new(),
         })
         .unwrap();
     (

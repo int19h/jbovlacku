@@ -24,7 +24,7 @@ import {
   type RegisterState,
 } from "../data/history.ts";
 import type { OutboxItem } from "../data/store.ts";
-import { deliveryAccepted, isActive } from "../data/delivery.ts";
+import { announce, judgmentLabel } from "../data/delivery-summary.ts";
 import { getEnvelope, getWord } from "../data/api.ts";
 import { identityLink } from "./attribution.ts";
 import { savedIdentityLink, savedNames } from "./saved-name.ts";
@@ -47,9 +47,9 @@ export interface JudgmentOptions {
   score: ScoreRecord | null | undefined;
   /** Unavailable means the server could not compute the score. */
   unavailable: boolean;
-  /** True when the score comes from the local personal calculation. */
+  /** True when the score comes from the local personal ranking. */
   personal?: boolean;
-  /** Why no score is shown in the personal view, when the local calculation has none. */
+  /** Why no score is shown in the personal view, when the local ranking has none. */
   reason?: string;
   /** Deprecated or other status, when known. */
   status?: string;
@@ -75,14 +75,6 @@ async function ownValue(
       ? { known: true, value: null, conflicted: false, events: [] }
       : unknownRegister)
   );
-}
-/** The saved record of the shown judgment that still needs delivery. */
-async function undelivered(app: App, state: RegisterState<JudgmentValue>) {
-  if (!state.known || state.conflicted) return undefined;
-  const items = await Promise.all(
-    state.events.map((id) => app.store.get<OutboxItem>("outbox", id)),
-  );
-  return items.find((item) => item && isActive(item));
 }
 /**
  * Targets with a judgment action in flight. A control for such a target
@@ -120,7 +112,7 @@ async function signJudgment(
     setBusy(target.id, true);
     const { value } = choice;
     try {
-      const results = await app.signer.publish([
+      const result = await app.signer.publish([
         {
           action: { kind: "judgment.set", target: target.id, value },
           body: null,
@@ -150,15 +142,17 @@ async function signJudgment(
         },
       ]);
       app.announce(
-        deliveryAccepted(results)
-          ? value === "clear"
+        announce.signed(
+          result,
+          value === "clear"
             ? "arrow" in choice
               ? "Your judgment is cleared."
               : "Your judgment is cleared. The earlier public record stays in history."
             : value === "bless"
               ? "Your endorsement is published."
-              : "Your opposition is published."
-          : "Your judgment is signed and saved here. Delivery is not finished. See Not delivered.",
+              : "Your opposition is published.",
+          "Your judgment is signed and saved here. Delivery is not finished. See Not delivered.",
+        ),
       );
       options.onChange?.();
     } catch (error) {
@@ -252,34 +246,34 @@ export function judgmentControl(
       "Browser storage is unavailable, so judgments cannot be signed or kept.";
   }
   group.append(endorse, score, oppose);
-  const ownNote = el("span", { class: "meta own-judgment" });
-  wrapper.append(group, ownNote);
+  const delivery = el("span");
+  const ownNote = el("span");
+  wrapper.append(
+    group,
+    el("span", { class: "meta own-judgment" }, delivery, text(" "), ownNote),
+  );
   let displayed: RegisterState<JudgmentValue> = unknownRegister;
+  let label = "";
+  // The delivery of the shown judgment. Each delivery news draws this alone.
+  const paintDelivery = () => {
+    const { events, value } = displayed.known
+      ? displayed
+      : { events: [], value: null };
+    const next = judgmentLabel(app.delivery.unfinished(events));
+    endorse.classList.toggle("pending", !!next && value === "bless");
+    oppose.classList.toggle("pending", !!next && value === "curse");
+    if (next === label) return;
+    label = next;
+    redraw(delivery, [text(label)]);
+  };
   const paintOwn = (
     state: RegisterState<JudgmentValue>,
-    pending: OutboxItem | undefined,
     branches: HTMLElement | undefined,
   ) => {
     displayed = state;
-    for (const node of [endorse, oppose]) {
-      node.removeAttribute("aria-pressed");
-      node.classList.remove("pending");
-      node.removeAttribute("aria-describedby");
-    }
+    for (const node of [endorse, oppose]) node.removeAttribute("aria-pressed");
+    paintDelivery();
     const note: Node[] = [];
-    if (pending) {
-      const value = JSON.parse(pending.transport).envelope.header.action.value;
-      const node =
-        value === "bless" ? endorse : value === "curse" ? oppose : null;
-      node?.classList.add("pending");
-      note.push(
-        text(
-          value === "clear"
-            ? "Your clear is not delivered yet"
-            : `Your ${value === "bless" ? "endorsement" : "opposition"} is not delivered yet`,
-        ),
-      );
-    }
     if (!state.known) {
       if (app.session.identity)
         note.push(text("Your judgment is unknown here"));
@@ -293,19 +287,8 @@ export function judgmentControl(
     redraw(ownNote, note);
   };
   let reads = 0;
-  let painted = 0;
   let released = false;
-  const applyOwn = async ({ judged, delivered }: OwnChange = {}) => {
-    // The end of a delivery changes only the label of the records it sent. A
-    // draw in progress can already have the older label, so it starts again.
-    if (
-      delivered &&
-      painted === reads &&
-      !(
-        displayed.known && displayed.events.some((id) => delivered.includes(id))
-      )
-    )
-      return;
+  const applyOwn = async ({ judged }: OwnChange = {}) => {
     const read = ++reads;
     if (judged?.has(target.id)) {
       outdated = true;
@@ -317,29 +300,28 @@ export function judgmentControl(
     try {
       const state = await ownValue(app, target.id);
       if (!current()) return;
-      const pending = await undelivered(app, state);
-      if (!current()) return;
       const branches =
-        !pending && state.known && state.conflicted
+        state.known && state.conflicted
           ? await conflictBranches(app, state.events)
           : undefined;
-      if (current()) paintOwn(state, pending, branches);
+      if (current()) paintOwn(state, branches);
     } catch (error) {
       if (current()) redraw(ownNote, [text(describe(error))]);
     }
     if (current()) {
-      painted = read;
       outdated = false;
       syncDisabled();
     }
   };
   const unsubscribe = app.own.subscribe((change) => void applyOwn(change));
+  const unfollow = app.delivery.follow(paintDelivery);
   busyListeners.add(syncDisabled);
   onDisconnect(
     wrapper,
     () => {
       released = true;
       unsubscribe();
+      unfollow();
       busyListeners.delete(syncDisabled);
     },
     options.signal,
@@ -398,7 +380,7 @@ export function scoreSlot(
 }
 /** The explanation of an unavailable personal score, for one reason. */
 export function personalReasonText(reason: string | undefined): string {
-  return `Your personal view applies private choices from this browser. ${reason ?? "The local calculation has no score for this item."} No numeric score is assumed. The site view scores are available after switching the view on the Trust page.`;
+  return `Your personal view applies private choices from this browser. ${reason ?? "The local ranking has no score for this item."} No numeric score is assumed. The site view scores are available after switching the view on the Trust page.`;
 }
 /** The reviewer disclosure. It states the aggregate evidence of the calculation. */
 export function scoreDetails(
@@ -510,14 +492,15 @@ export function scoreDetails(
       body.append(slot);
       void (async () => {
         try {
-          const detailed = score.reviewers
-            ? score
-            : (
-                await getWord(target.word!, {
-                  reviewers: true,
-                  snapshot: options.calculation?.inventory,
-                })
-              ).scores.find((s) => s.target === target.id);
+          const detailed =
+            options.personal || score.reviewers
+              ? score
+              : (
+                  await getWord(target.word!, {
+                    reviewers: true,
+                    snapshot: options.calculation?.inventory,
+                  })
+                ).scores.find((s) => s.target === target.id);
           // The personal trust graph names people from private choices. A
           // request for their names would reveal those choices.
           const names = options.personal
@@ -555,6 +538,12 @@ export function scoreDetails(
           const tbody = el("tbody");
           // The reader's own key is named "you", not by its fingerprint.
           const self = app.session.identity;
+          const continuity = options.personal
+            ? (app.ranker?.continuity ?? null)
+            : null;
+          const actor = (key: string) => continuity?.actors[key] ?? key;
+          const isReader = (identity: string) =>
+            Boolean(self && actor(identity) === actor(self));
           const person = (identity: string, start = false) =>
             identityLink(
               identity,
@@ -563,8 +552,10 @@ export function scoreDetails(
           let savedShown = false;
           const truster = (identity: string) => {
             if (!names) return person(identity);
+            if (isReader(identity))
+              return savedIdentityLink(identity, identity, null);
             const saved = names.get(identity);
-            if (saved && identity !== self) savedShown = true;
+            if (saved) savedShown = true;
             return savedIdentityLink(identity, self ?? null, saved);
           };
           for (const reviewer of reviewers) {
@@ -661,7 +652,15 @@ export function scoreDetails(
               ),
             );
           const you = app.session.identity;
-          if (you && !reviewers.some((r) => r.identity === you))
+          const readerListed = Boolean(
+            you &&
+            reviewers.some((r) =>
+              options.personal
+                ? actor(r.identity) === actor(you)
+                : r.identity === you,
+            ),
+          );
+          if (you && detailed.reviewers_complete && !readerListed)
             slot.append(p("You: not in this view yet.", "meta"));
           slot.append(
             p(
@@ -681,7 +680,7 @@ export function scoreDetails(
         "p",
         { class: "meta" },
         options.personal
-          ? "The score adds the weight of each reviewer in your personal view, calculated in this browser from the downloaded records. "
+          ? "The score adds the weight of each reviewer in your personal view. This browser calculated it from this server's public ranking inputs and your private choices. "
           : "The score adds the weight of each reviewer in the site view. ",
         el("a", { href: "/trust", text: "Trust page" }),
         ".",
@@ -768,8 +767,7 @@ function renderOwnActions(
     for (const node of slot.querySelectorAll("button"))
       node.disabled = !app.session.storageAvailable || busy.has(target.id);
   };
-  const draw = async ({ judged, delivered }: OwnChange = {}) => {
-    if (delivered) return;
+  const draw = async ({ judged }: OwnChange = {}) => {
     const read = ++reads;
     const identity = app.session.identity;
     const current = () =>

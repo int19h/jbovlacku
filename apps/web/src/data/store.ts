@@ -106,6 +106,8 @@ export interface PeerDelivery {
   sendAttempt?: string;
   /** When the POST of `sendAttempt` started. */
   sendStarted?: number;
+  /** The receipt named an envelope that the browser could not read yet. */
+  verifyReceipt?: true;
 }
 /** The exact draft revision that a group publishes. */
 export interface Publication {
@@ -371,8 +373,7 @@ function selectAddedInventoryIds(
 function idbRequest<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () =>
-      reject(request.transaction?.error ?? request.error);
+    request.onerror = () => reject(request.transaction?.error ?? request.error);
   });
 }
 interface ProjectionSnapshotMeta {
@@ -390,6 +391,37 @@ export class LocalStore {
     string,
     { revision: string; value: unknown }
   >();
+  private packageChannel: BroadcastChannel | null = null;
+  private readonly packageListeners = new Set<() => void>();
+  private notifyPackagesChanged(): void {
+    if (typeof BroadcastChannel === "undefined") return;
+    if (this.packageChannel) {
+      this.packageChannel.postMessage(this.name);
+      return;
+    }
+    const channel = new BroadcastChannel("jbovlacku-packages");
+    channel.postMessage(this.name);
+    channel.close();
+  }
+  /** Subscribes to package writes and removals committed by other tabs. */
+  onPackagesChanged(listener: () => void): () => void {
+    if (typeof BroadcastChannel === "undefined") return () => {};
+    this.packageListeners.add(listener);
+    if (!this.packageChannel) {
+      this.packageChannel = new BroadcastChannel("jbovlacku-packages");
+      this.packageChannel.addEventListener("message", (event) => {
+        if (event.data !== this.name) return;
+        for (const callback of [...this.packageListeners]) callback();
+      });
+    }
+    return () => {
+      this.packageListeners.delete(listener);
+      if (!this.packageListeners.size && this.packageChannel) {
+        this.packageChannel.close();
+        this.packageChannel = null;
+      }
+    };
+  }
   constructor(readonly name = "jbovlacku-browser-v1") {
     this.database = new Promise((resolve, reject) => {
       const request = indexedDB.open(name, 6);
@@ -657,7 +689,10 @@ export class LocalStore {
         };
       } else save();
       tx.oncomplete = () => {
-        if (store === "packages" && saved) this.packageCache.delete(id);
+        if (store === "packages" && saved) {
+          this.packageCache.delete(id);
+          this.notifyPackagesChanged();
+        }
         resolve(saved);
       };
       tx.onabort = () =>
@@ -829,26 +864,50 @@ export class LocalStore {
    */
   async mergeOutbox(
     id: string,
-    mutate: (current: OutboxItem) => OutboxItem,
+    mutate: (current: OutboxItem, group: OutboxItem[]) => OutboxItem,
+    predecessors: readonly string[] = [],
   ): Promise<OutboxItem | undefined> {
     const db = await this.database;
     return new Promise((resolve, reject) => {
       const tx = db.transaction("outbox", "readwrite");
       const outbox = tx.objectStore("outbox");
       const request = outbox.get(id);
+      const rows = predecessors.map((id) => outbox.get(id));
+      let remaining = rows.length + 1;
       let result: OutboxItem | undefined;
-      request.onsuccess = () => {
+      let failure: unknown;
+      const merge = () => {
+        if (--remaining) return;
         const current = request.result as OutboxItem | undefined;
         if (!current) return;
-        result = mutate(current);
-        // A mutation that returns the same object changes nothing, so
-        // nothing is written.
-        if (result !== current) outbox.put(result, id);
+        try {
+          const group = rows
+            .map((row) => row.result as OutboxItem | undefined)
+            .filter(
+              (row): row is OutboxItem =>
+                !!row &&
+                row.group === current.group &&
+                row.order < current.order,
+            );
+          result = mutate(current, group);
+          // The same object means that the transaction changes nothing.
+          if (result !== current) outbox.put(result, id);
+        } catch (error) {
+          failure = error;
+          try {
+            tx.abort();
+          } catch {
+            reject(error);
+          }
+        }
       };
+      request.onsuccess = merge;
+      for (const row of rows) row.onsuccess = merge;
       tx.oncomplete = () => resolve(result);
       tx.onabort = () =>
         reject(
-          tx.error ??
+          failure ??
+            tx.error ??
             new Error("Local storage did not save the delivery outcome."),
         );
       tx.onerror = () => {};
@@ -874,8 +933,12 @@ export class LocalStore {
         try {
           const records = items.result as OutboxItem[];
           const item = records.find((record) => record.id === id);
-          if (!item) return;
+          if (!item)
+            throw new Error(
+              "This record is no longer in this browser's outbox.",
+            );
           if (
+            Object.values(item.peers).length > 0 &&
             Object.values(item.peers).every((peer) => peer.state === "accepted")
           )
             throw new Error(
@@ -1286,7 +1349,10 @@ export class LocalStore {
       if (store === "packages")
         tx.objectStore("packageRevisions").put(revision, id);
       tx.oncomplete = () => {
-        if (store === "packages") this.packageCache.delete(id);
+        if (store === "packages") {
+          this.packageCache.delete(id);
+          this.notifyPackagesChanged();
+        }
         resolve();
       };
       tx.onabort = () =>
@@ -2292,17 +2358,30 @@ export function describeTransport(transport: Transport): OutboxLabel {
 export function labelIndex(items: OutboxItem[]): Map<string, string> {
   const index = new Map<string, string>();
   for (const item of items)
-    if (!item.label.subject.startsWith("jve1:")) index.set(item.id, item.label.subject);
+    if (!item.label.subject.startsWith("jve1:"))
+      index.set(item.id, item.label.subject);
   return index;
 }
+/** Signed records and their bodies as JSON lines, for export. */
+export const exportLines = (items: OutboxItem[]) =>
+  items.map(({ transport }) => `${transport}\n`).join("");
 /** Label with a record-ID subject replaced by the target record's word, when that record is in the same list. */
-export function resolvedLabel(item: OutboxItem, source: OutboxItem[] | Map<string, string>): OutboxLabel {
+export function resolvedLabel(
+  item: OutboxItem,
+  source: OutboxItem[] | Map<string, string>,
+): OutboxLabel {
   if (!item.label.subject.startsWith("jve1:")) return item.label;
   try {
-    const action = (JSON.parse(item.transport) as Transport).envelope.header.action as unknown as Record<string, unknown>;
+    const action = (JSON.parse(item.transport) as Transport).envelope.header
+      .action as unknown as Record<string, unknown>;
     const target = typeof action.target === "string" ? action.target : null;
     if (!target) return item.label;
-    const subject = source instanceof Map ? source.get(target) : labelIndex(source).get(target);
+    const subject =
+      source instanceof Map
+        ? source.get(target)
+        : labelIndex(source).get(target);
     return subject ? { ...item.label, subject } : item.label;
-  } catch { return item.label; }
+  } catch {
+    return item.label;
+  }
 }

@@ -1,7 +1,7 @@
 import { richHasContent, richHasVisibleText } from "../model/rich-values.ts";
 import { editorLoadError } from "../components/editor-load-error.ts";
 /** Public identity: fingerprint, profile when known, trust actions, and this server's evidence. */
-import { deliveryAccepted } from "../data/delivery.ts";
+import { announce } from "../data/delivery-summary.ts";
 import {
   el,
   p,
@@ -355,9 +355,7 @@ export async function personPage(
   };
   onDisconnect(
     choices,
-    app.own.subscribe(({ delivered }) => {
-      if (!delivered) void drawChoices();
-    }),
+    app.own.subscribe(() => void drawChoices()),
     context.signal,
   );
   await drawChoices();
@@ -492,9 +490,9 @@ async function ownChoices(
     (r) => r.subject === identity && r.value !== "clear",
   );
   // A private rule is the reader's own when its issuer is the reader's key
-  // or a key that the loaded calculation connects to it by a handover, as
-  // in the personal calculation. Other saved rules do not apply.
-  const continuity = app.personal.loadedContinuity;
+  // or a key that the ranking inputs connect to it by a handover. Other
+  // saved rules do not apply.
+  const continuity = app.ranker?.continuity ?? null;
   const actor = (key: string) => continuity?.actors[key] ?? key;
   const reader = app.session.identity;
   const ownRule = (issuer: string) =>
@@ -535,7 +533,7 @@ async function ownChoices(
   if (parts.length) sentences.push(`Your choices: ${parts.join("; ")}.`);
   if (others.length)
     sentences.push(
-      `Private rules saved under another key: ${others.join("; ")}. They apply only when the personal calculation connects that key to yours.`,
+      `Private rules saved under another key: ${others.join("; ")}. They apply only when the ranking inputs connect that key to yours.`,
     );
   if (beforeKey.length)
     sentences.push(
@@ -820,19 +818,16 @@ async function profileEditor(
             "Publishing your profile",
             async () => {
               if (!(await app.session.firstSignatureDisclosure())) return;
-              const results = await app.signer.publish([
+              const result = await app.signer.publish([
                 { action: { kind: "identity.profile" }, body },
               ]);
               forgetProfile(identity);
-              const done = results.every((item) =>
-                Object.values(item.peers).every(
-                  (peer) => peer.state === "accepted",
-                ),
-              );
               app.announce(
-                done
-                  ? "The profile is signed and published."
-                  : "The profile is signed and saved here. Delivery is not finished. See Not delivered.",
+                announce.signed(
+                  result,
+                  "The profile is signed and published.",
+                  "The profile is signed and saved here. Delivery is not finished. See Not delivered.",
+                ),
               );
               onSigned();
             },
@@ -955,7 +950,7 @@ async function reportDialog(app: App, subject: string, opener: HTMLElement) {
           async () => {
             if (!(await app.session.firstSignatureDisclosure())) return;
             try {
-              const results = await app.signer.publish([
+              const result = await app.signer.publish([
                 {
                   action: {
                     kind: "report.set",
@@ -967,9 +962,11 @@ async function reportDialog(app: App, subject: string, opener: HTMLElement) {
                 },
               ]);
               app.announce(
-                deliveryAccepted(results)
-                  ? "The report is signed and published as an allegation."
-                  : "The report is signed and saved here as an allegation. Delivery is not finished. See Not delivered.",
+                announce.signed(
+                  result,
+                  "The report is signed and published as an allegation.",
+                  "The report is signed and saved here as an allegation. Delivery is not finished. See Not delivered.",
+                ),
               );
             } catch (error) {
               app.announce(describe(error));

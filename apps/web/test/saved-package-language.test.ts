@@ -293,11 +293,14 @@ test("nearby defers its package label until the current language passes", async 
   await expect(nearby).not.toContainText("from the downloaded package");
   await expect(
     nearby.getByRole("button", { name: "allow server search" }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await page
     .getByRole("textbox", { name: "Meaning", exact: true })
     .fill("livre");
   await expect(nearby).toContainText("saved package is invalid");
+  await expect(
+    nearby.getByRole("button", { name: "allow server search" }),
+  ).toBeVisible();
   await page.getByLabel("Language", { exact: true }).selectOption("fr");
   await expect(nearby).toContainText("from the downloaded package");
 });
@@ -324,18 +327,18 @@ test("nearby consent does not announce a server search during local validation",
     if (request.method() === "POST" && request.url().includes("/api/v1/search"))
       requests++;
   });
-  page.on("dialog", (dialog) => dialog.accept());
   await page.goto("/new/meaning?lang=en");
   const nearby = page.getByRole("region", { name: "Close in meaning" });
   await page
     .getByRole("textbox", { name: "Meaning", exact: true })
     .fill("book");
   await page.waitForFunction(() => (globalThis as any).heldNearby.length > 0);
-  await nearby
-    .getByRole("button", { name: /^(allow server search|search this server)$/ })
-    .click();
-  await page.waitForFunction(() => (globalThis as any).heldNearby.length >= 2);
+  await page.waitForTimeout(2000);
+  await expect(
+    nearby.getByRole("button", { name: "allow server search" }),
+  ).toHaveCount(0);
   await expect(nearby).not.toContainText("searching this server");
+  expect(requests).toBe(0);
   await page.evaluate(() => {
     const held = (globalThis as any).heldNearby as (() => void)[];
     held.splice(0).forEach((release) => release());
@@ -364,16 +367,22 @@ test("nearby announces server search only while its request is pending", async (
       },
     });
   });
-  page.on("dialog", (dialog) => dialog.accept());
   await page.goto("/new/meaning?lang=en");
   const nearby = page.getByRole("region", { name: "Close in meaning" });
   await page
     .getByRole("textbox", { name: "Meaning", exact: true })
     .fill("book");
+  await expect(
+    nearby.getByRole("button", { name: "allow server search" }),
+  ).toBeVisible();
   const request = page.waitForRequest(
     (req) => req.method() === "POST" && req.url().endsWith("/api/v1/search"),
   );
   await nearby.getByRole("button", { name: "allow server search" }).click();
+  await page
+    .getByRole("dialog", { name: "Search this server?" })
+    .getByRole("button", { name: "Search", exact: true })
+    .click();
   try {
     await request;
     await expect(nearby).toContainText("searching this server");
@@ -730,8 +739,11 @@ test("Meaning nearby uses the server after consent when local worker startup fai
   await expect(nearby).toContainText("Local search could not start");
   expect(serverCalls).toBe(0);
 
-  page.once("dialog", (dialog) => dialog.accept());
   await nearby.getByRole("button", { name: "allow server search" }).click();
+  await page
+    .getByRole("dialog", { name: "Search this server?" })
+    .getByRole("button", { name: "Search", exact: true })
+    .click();
   await expect(nearby).toContainText("No close definitions found on");
   expect(serverCalls).toBe(1);
 });
@@ -829,8 +841,11 @@ test("Meaning nearby keeps overlong queries local when no local package is usabl
   // Even after granting consent for a valid first word ("book"), appending an
   // overlong second word still stays local and sends no new server request.
   await meaningBox.fill("book");
-  page.once("dialog", (dialog) => dialog.accept());
   await nearby.getByRole("button", { name: "allow server search" }).click();
+  await page
+    .getByRole("dialog", { name: "Search this server?" })
+    .getByRole("button", { name: "Search", exact: true })
+    .click();
   await expect(nearby).toContainText("No close definitions found on");
   expect(serverCalls).toBe(1);
 

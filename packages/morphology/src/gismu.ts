@@ -336,10 +336,15 @@ class Scorer {
       : rational(value, this.denominator);
   }
 }
-/** The search completes or throws. The window limits only the returned rows. */
+/**
+ * Scores and ranks gismu candidates. The search completes or throws, and the
+ * window limits only the returned rows. When `detailBudget` is omitted, the
+ * default budget adds the linear inventory setup bound. A passed budget is
+ * used as given.
+ */
 export function generateGismu(
   request: GismuRequest,
-  detailBudget = new DetailBudget(),
+  detailBudget?: DetailBudget,
 ): GismuResult {
   const languages = resolveLanguages(request.sources);
   let denominatorLcm = 1n;
@@ -358,7 +363,17 @@ export function generateGismu(
     requireLimit("weight arithmetic bits", bits(part), 4096);
   const roots = request.inventory?.gismu ?? [],
     claims = request.inventory?.claims ?? [];
-  requireLimit("inventory rows", Math.max(roots.length, claims.length), 20_000);
+  const budget = detailBudget ?? new DetailBudget();
+  if (!detailBudget) {
+    // ConflictIndex charges 1 scan unit per entry in roots, then for each
+    // 5-byte entry: 1 identical insertion, 4 other vowels when chars[4] is a
+    // vowel (or at most 2 similar consonants when chars[4] is a consonant),
+    // and at most 2 similar consonants at each of chars[0..3] (SIMILAR maps
+    // every consonant into at most 2 proposed consonants). The maximum per
+    // root is 1 + 1 + max(4 + 4 * 2, 0 + 5 * 2) = 14 (12 for a 3-consonant
+    // gismu). Grouping claims charges 1 scan unit per claim.
+    budget.allowWork(14 * roots.length + claims.length);
+  }
   const window = Math.min(request.window ?? 32, 512);
   const inventory = generateInventory(request.candidates, languages);
   const letters = languages.reduce(
@@ -380,8 +395,8 @@ export function generateGismu(
     ranks.push(
       i > 0 && scored[i].sum === scored[i - 1].sum ? ranks[i - 1] : i + 1,
     );
-  const conflicts = new ConflictIndex(roots, detailBudget);
-  detailBudget.scan(claims.length);
+  const conflicts = new ConflictIndex(roots, budget);
+  budget.scan(claims.length);
   const claimsByRafsi = new Map<string, RafsiInventoryClaim[]>();
   for (const claim of claims) {
     const entries = claimsByRafsi.get(claim.rafsi) ?? [];
@@ -393,13 +408,13 @@ export function generateGismu(
     rank: number | null,
   ): GismuCandidate => {
     const shortRafsi = possibleShortRafsi(form);
-    conflicts.preflight(form, detailBudget);
+    conflicts.preflight(form, budget);
     for (const rafsi of shortRafsi) {
       const entries = claimsByRafsi.get(rafsi);
       if (!entries) continue;
-      detailBudget.scan(entries.length * 2);
+      budget.scan(entries.length * 2);
       for (const claim of entries)
-        detailBudget.detail([rafsi, claim.word, claim.spelling, claim.pair]);
+        budget.detail([rafsi, claim.word, claim.spelling, claim.pair]);
     }
     return {
       form,
