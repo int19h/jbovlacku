@@ -7,6 +7,7 @@ import {
   cp,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   stat,
@@ -19,11 +20,13 @@ import { join, resolve } from "node:path";
 import {
   createEvent,
   initializeCore,
+  wordId,
 } from "../../../packages/core/src/index.ts";
 import { lockDataDirectory } from "../../../packages/importer/src/load-lock.ts";
 import { DictionaryService } from "../../../packages/service/src/service.ts";
+import { createLifecycleServer } from "../src/lifecycle.ts";
 import type { ObjectStore } from "../../../packages/service/src/storage.ts";
-import { SqliteCoordinator } from "../src/storage.ts";
+import { FileObjectStore, SqliteCoordinator } from "../src/storage.ts";
 
 const root = resolve(import.meta.dirname, "../../..");
 const testRoot = resolve(
@@ -171,11 +174,12 @@ function spawnServerProcess(
   dataDir: string,
   assetsDir: string,
   extraEnv: Record<string, string | undefined> = {},
-  built = false,
+  preload: string[] = [],
 ) {
-  const args = built
-    ? [join(root, "apps/server/dist/main.js")]
-    : ["--import", "tsx", join(root, "apps/server/src/main.ts")];
+  const args = [
+    ...["tsx", ...preload].flatMap((module) => ["--import", module]),
+    join(root, "apps/server/src/main.ts"),
+  ];
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOST: "127.0.0.1",
@@ -185,6 +189,7 @@ function spawnServerProcess(
   };
   for (const key of [
     "JVC_PUBLIC_ORIGIN",
+    "JVC_ALLOWED_HOSTS",
     "JVC_CORS_ORIGINS",
     "JVC_VIEW",
     "JVC_SEMANTIC_PROFILE",
@@ -354,11 +359,32 @@ test("4.6.2 SIGTERM during startup exits 0 within 2s and both SIGTERM and SIGKIL
       `Expected SIGTERM after listening <= 2000ms, took ${termStop.elapsedMs}ms`,
     );
 
-    const second = track(spawnServerProcess(dataDir, assetsDir));
+    const second = track(
+      spawnServerProcess(dataDir, assetsDir, {
+        JVC_PUBLIC_ORIGIN: "https://dict.example",
+        JVC_ALLOWED_HOSTS: "10.0.2.2",
+      }),
+    );
     const secondListening = await second.waitForJsonEvent("listening");
     await waitUntilReadyHttp(secondListening.address.port);
     const readyEvent = await second.waitForJsonEvent("ready");
     assert.equal(typeof readyEvent.startup_ms, "number");
+    const lines = second
+      .stdout()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(
+      lines.map((line) => line.event),
+      ["listening", "ready"],
+    );
+    assert.deepEqual(lines[0].hosts, [
+      "localhost",
+      "127.0.0.1",
+      "[::1]",
+      "dict.example",
+      "10.0.2.2",
+    ]);
     await second.killAndWait("SIGTERM");
 
     // Part C: send SIGKILL as soon as listening appears, then restart to ready.
@@ -398,6 +424,7 @@ test("4.6.3 injected unresolved service promise serves live, 503 starting withou
     const errorLogs: any[] = [];
     const lifecycle = lifecycleMod.createLifecycleServer({
       assetsDir,
+      acceptedHosts: ["127.0.0.1"],
       clientIpHeader: "x-real-ip",
       trustedProxies: [],
       publicOrigin: "https://dict.example",
@@ -517,6 +544,300 @@ test("4.6.3 injected unresolved service promise serves live, 503 starting withou
   }
 });
 
+test("a start refuses the same requests as the ready server, with the same answer and headers", async () => {
+  const work = await mkdtemp(join(testRoot, "lifecycle-refusals-"));
+  const assetsDir = await createAssetsFixture(work);
+  await mkdir(join(assetsDir, "assets"));
+  await writeFile(join(assetsDir, "assets", "app-1.js"), "export {};\n");
+  const coordinator = new SqliteCoordinator(":memory:");
+  let resolveService!: (service: DictionaryService) => void;
+  const settings = {
+    publicOrigin: "https://dict.example",
+    corsOrigins: ["https://reader.example"],
+  };
+  const lifecycle = createLifecycleServer({
+    ...settings,
+    assetsDir,
+    acceptedHosts: ["127.0.0.1", "dict.example"],
+    clientIpHeader: "x-real-ip",
+    trustedProxies: [],
+    servicePromise: new Promise<DictionaryService>((res) => {
+      resolveService = res;
+    }),
+    log: () => {},
+  });
+  try {
+    const port = await lifecycle.listen(0, "127.0.0.1", work);
+    const host = "dict.example";
+    const json = { "content-type": "application/json" };
+    // The third value is the status in both states.
+    const same: [string, Parameters<typeof sendHttp>[1], number][] = [
+      ["bad host", { path: "/api/v1/manifest", headers: { host: "a b" } }, 400],
+      [
+        "bad host, live",
+        { path: "/api/health/live", headers: { host: "a b" } },
+        400,
+      ],
+      ["bad host, page", { path: "/", headers: { host: "a b" } }, 400],
+      [
+        "other host",
+        { path: "/api/v1/manifest", headers: { host: "evil.example" } },
+        421,
+      ],
+      [
+        "other host, page",
+        { path: "/", headers: { host: "evil.example" } },
+        421,
+      ],
+      [
+        "other host, write",
+        {
+          method: "POST",
+          path: "/api/v1/events",
+          headers: { host: "evil.example", ...json },
+          body: "{}",
+        },
+        421,
+      ],
+      ["bad encoding", { path: "/api/v1/words/%", headers: { host } }, 400],
+      ["bad encoding, page", { path: "/%", headers: { host } }, 400],
+      [
+        "absolute target",
+        { path: "http://dict.example/api/v1/manifest", headers: { host } },
+        400,
+      ],
+      [
+        "asterisk target",
+        { method: "OPTIONS", path: "*", headers: { host } },
+        400,
+      ],
+      [
+        "trace",
+        { method: "TRACE", path: "/api/v1/manifest", headers: { host } },
+        405,
+      ],
+      [
+        "write to a page",
+        { method: "POST", path: "/", headers: { host }, body: "x" },
+        405,
+      ],
+      ["page", { path: "/", headers: { host } }, 200],
+      ["page, HEAD", { method: "HEAD", path: "/", headers: { host } }, 200],
+      ["asset", { path: "/assets/app-1.js", headers: { host } }, 200],
+      ["missing asset", { path: "/assets/app-2.js", headers: { host } }, 404],
+      [
+        "live",
+        { path: "/api/health/live", headers: { host: "10.1.2.3" } },
+        200,
+      ],
+      [
+        "live, listed origin",
+        {
+          path: "/api/health/live",
+          headers: { host, origin: "https://reader.example" },
+        },
+        200,
+      ],
+      [
+        "live, other origin",
+        {
+          path: "/api/health/live",
+          headers: { host, origin: "https://evil.example" },
+        },
+        403,
+      ],
+    ];
+    const ask = async () => {
+      const answers = new Map<string, HttpResult>();
+      for (const [name, request, status] of same) {
+        const answer = await sendHttp(port, request);
+        assert.equal(answer.status, status, `${name} (${lifecycle.state()})`);
+        assert.equal(answer.headers["x-content-type-options"], "nosniff", name);
+        delete answer.headers.date;
+        // The service sends a stream. The start knows the length.
+        delete answer.headers["content-length"];
+        delete answer.headers["transfer-encoding"];
+        answers.set(name, answer);
+      }
+      return answers;
+    };
+    const starting = await ask();
+    const refused = await sendHttp(port, {
+      path: "/api/v1/manifest",
+      headers: { host, origin: "https://reader.example" },
+    });
+    assert.equal(refused.status, 503);
+    assert.equal(JSON.parse(refused.body).code, "starting");
+    assert.equal(refused.headers["x-content-type-options"], "nosniff");
+
+    const service = new DictionaryService(
+      new FileObjectStore(join(work, "objects")),
+      coordinator,
+      {
+        ...settings,
+        serverId: "refusals",
+        policyUrl: "https://example.invalid/",
+      },
+    );
+    await service.initialize();
+    resolveService(service);
+    await lifecycle.settled;
+    const ready = await ask();
+    for (const [name, answer] of starting)
+      assert.deepEqual(answer, ready.get(name), name);
+    const accepted = await sendHttp(port, {
+      path: "/api/v1/manifest",
+      headers: { host, origin: "https://reader.example" },
+    });
+    assert.equal(accepted.status, 200);
+    for (const name of [
+      "access-control-allow-origin",
+      "access-control-expose-headers",
+      "vary",
+      "x-content-type-options",
+    ])
+      assert.equal(refused.headers[name], accepted.headers[name], name);
+  } finally {
+    await lifecycle.stopAccepting();
+    coordinator.close();
+    await rm(work, { recursive: true, force: true });
+  }
+});
+
+test("a stop signal in any step of a start ends the process before the next step", async () => {
+  const work = await mkdtemp(join(testRoot, "stop-steps-"));
+  const assetsDir = await createAssetsFixture(work);
+  const source = join(work, "source");
+  const running: ReturnType<typeof spawnServerProcess>[] = [];
+  const start = (
+    dataDir: string,
+    environment: Record<string, string> = {},
+    preload: string[] = [],
+  ) => {
+    const server = spawnServerProcess(dataDir, assetsDir, environment, preload);
+    running.push(server);
+    return server;
+  };
+  const preload = [
+    new URL("./fixtures/startup-steps-preload.ts", import.meta.url).href,
+  ];
+  let runs = 0;
+  /** Starts a copy of the directory and returns the steps of the start. */
+  const stepsOf = async (directory: string, stopStep?: number) => {
+    const copy = join(work, `run-${runs++}`);
+    await cp(directory, copy, { recursive: true });
+    const log = `${copy}.log`;
+    await writeFile(log, "");
+    const server = start(
+      copy,
+      {
+        JVC_SEMANTIC_INDEXING: "enabled",
+        JVC_TEST_STEP_LOG: log,
+        JVC_TEST_STOP_STEP: String(stopStep ?? 0),
+      },
+      preload,
+    );
+    let code: number | null = null;
+    let steps: string[];
+    if (stopStep === undefined) {
+      await server.waitForJsonEvent("ready");
+      steps = (await readFile(log, "utf8")).trim().split("\n");
+      await server.killAndWait("SIGKILL");
+    } else {
+      if (server.child.exitCode === null) await once(server.child, "exit");
+      code = server.child.exitCode;
+      steps = (await readFile(log, "utf8")).trim().split("\n");
+    }
+    return { steps, code, ready: server.stdout().includes('"ready"') };
+  };
+  try {
+    const first = start(source);
+    const { address } = await first.waitForJsonEvent("listening");
+    await first.waitForJsonEvent("ready");
+    const word = { language: "jbo" as const, spelling: "jbovlacku" };
+    const event = createEvent(
+      new Uint8Array(32).fill(72),
+      [],
+      "e".repeat(32),
+      {
+        kind: "definition.publish",
+        word: wordId(word),
+        language: "en",
+        parents: [],
+        origin: "native",
+      },
+      {
+        word,
+        language: "en",
+        text: [["x1 is a dictionary of Lojban."]],
+        frame: null,
+        operands: [],
+        glosses: [{ language: "en", text: "dictionary", sense: null }],
+        notes: [],
+        etymology: { text: [], formation: null, compound: null },
+        examples: [],
+        classification: { kind: "lujvo", selmaho: [] },
+        labels: [],
+        sources: [],
+        license: {
+          expression: "CC0-1.0",
+          url: "https://creativecommons.org/publicdomain/zero/1.0/",
+          attribution: "",
+        },
+        legacy: null,
+      },
+    );
+    const accepted = await sendHttp(address.port, {
+      method: "POST",
+      path: "/api/v1/events",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(event),
+    });
+    assert.equal(accepted.status, 201, accepted.body);
+    // An orderly stop saves the evaluation for the next start.
+    assert.equal((await first.killAndWait("SIGTERM")).code, 0, first.stderr());
+    const cache = join(source, "evaluation-cache");
+    assert.equal((await readdir(cache)).length, 1);
+
+    // The operator page names everything that the server left behind.
+    const page = await readFile(join(root, "docs/operator.md"), "utf8");
+    for (const name of await readdir(source))
+      assert.ok(
+        page.includes(`| \`${name.replace(/-(wal|shm|journal)$/, "")}`) ||
+          page.includes(`| \`${name}/\``),
+        `docs/operator.md does not name ${name}.`,
+      );
+
+    const cold = join(work, "cold");
+    await cp(source, cold, { recursive: true });
+    await rm(join(cold, "evaluation-cache"), { recursive: true });
+    await rm(join(cold, "package-parts"), { recursive: true });
+    for (const [directory, last] of [
+      [source, "startSemanticIndexing"],
+      [cold, "queueMaterialization"],
+    ] as const) {
+      const all = (await stepsOf(directory)).steps;
+      const end = all.findIndex((step) => step.endsWith(` ${last}`));
+      assert.notEqual(end, -1, all.join(", "));
+      const results = await Promise.all(
+        all.slice(0, end).map((_, index) => stepsOf(directory, index + 1)),
+      );
+      for (const [index, { steps, code, ready }] of results.entries()) {
+        assert.deepEqual(steps, all.slice(0, index + 1));
+        assert.equal(code, 0);
+        assert.equal(ready, false);
+      }
+      // The last step only starts background work. The start does not finish.
+      const { code, ready } = await stepsOf(directory, end + 1);
+      assert.equal(code, 0);
+      assert.equal(ready, false);
+    }
+  } finally {
+    for (const server of running) await server.killAndWait("SIGKILL");
+    await rm(work, { recursive: true, force: true });
+  }
+});
+
 test("4.6.4 injected rejected service promise logs startup_failed, closes listener, and sets exit status 1", async () => {
   const work = await mkdtemp(join(testRoot, "lifecycle-failed-"));
   const assetsDir = await createAssetsFixture(work);
@@ -530,6 +851,7 @@ test("4.6.4 injected rejected service promise logs startup_failed, closes listen
     let recordedExitCode: number | undefined;
     const lifecycle = lifecycleMod.createLifecycleServer({
       assetsDir,
+      acceptedHosts: ["127.0.0.1"],
       clientIpHeader: "x-real-ip",
       trustedProxies: [],
       corsOrigins: [],
@@ -689,7 +1011,7 @@ test("4.6.5 lockDataDirectory enforces mutual exclusion across in-process connec
   }
 });
 
-test("4.6.6 a copy of a data directory whose original is locked starts cleanly", async () => {
+test("4.6.6 a copy of a data directory whose original is locked starts, also with the lock directory of an older server", async () => {
   const work = await mkdtemp(join(testRoot, "lock-copy-"));
   const originalDir = join(work, "original");
   const copiedDir = join(work, "copied");
@@ -699,11 +1021,18 @@ test("4.6.6 a copy of a data directory whose original is locked starts cleanly",
   try {
     releaseOriginal = await lockDataDirectory(originalDir, "live-original");
     await cp(originalDir, copiedDir, { recursive: true });
+    const olderLock = join(copiedDir, ".node-data-lock");
+    await mkdir(olderLock);
+    await writeFile(
+      join(olderLock, "owner.json"),
+      JSON.stringify({ token: "older", pid: process.pid, role: "node-server" }),
+    );
 
     copiedServer = spawnServerProcess(copiedDir, assetsDir);
     const listening = await copiedServer.waitForJsonEvent("listening");
     await waitUntilReadyHttp(listening.address.port);
     await copiedServer.waitForJsonEvent("ready");
+    assert.deepEqual(await readdir(olderLock), ["owner.json"]);
   } finally {
     if (copiedServer) await copiedServer.killAndWait("SIGTERM");
     await releaseOriginal?.();
@@ -745,6 +1074,7 @@ test("4.5 contributor DeliveryEngine keeps record in outbox on 503 starting and 
     });
     const lifecycle = lifecycleMod.createLifecycleServer({
       assetsDir,
+      acceptedHosts: ["127.0.0.1"],
       clientIpHeader: "x-real-ip",
       trustedProxies: [],
       corsOrigins: [],
@@ -795,8 +1125,8 @@ test("4.5 contributor DeliveryEngine keeps record in outbox on 503 starting and 
     };
 
     const engine = new DeliveryEngine(store);
-    const afterStarting = await engine.deliver(item.id, true);
-    assert.ok(afterStarting);
+    await engine.tryNow(item.id);
+    const afterStarting = outbox.get(item.id);
     assert.equal(afterStarting.peers.self.state, "unknown");
     assert.equal(afterStarting.peers.self.failure, "server");
     assert.match(
@@ -828,8 +1158,8 @@ test("4.5 contributor DeliveryEngine keeps record in outbox on 503 starting and 
     resolveService(service);
     await lifecycle.settled;
 
-    const afterReady = await engine.deliver(item.id, true);
-    assert.ok(afterReady);
+    await engine.tryNow(item.id);
+    const afterReady = outbox.get(item.id);
     assert.equal(afterReady.peers.self.state, "accepted");
   } finally {
     await closeServer?.().catch(() => {});

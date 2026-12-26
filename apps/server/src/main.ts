@@ -11,6 +11,7 @@ import {
   stateTraversalLimit,
 } from "../../../packages/importer/src/load-config.ts";
 import { lockDataDirectory } from "../../../packages/importer/src/load-lock.ts";
+import { eventLoopTurn } from "../../../packages/service/src/event-loop.ts";
 import {
   isEmbeddingRoute,
   nodeAssistanceIdentityAvailable,
@@ -163,6 +164,7 @@ async function initializeService(
       join(directory, "coordinator.sqlite"),
       snapshotLimit,
     );
+    await eventLoopTurn();
     await coordinator.discardAbandonedVerifiedRecordStages();
     const objects = new FileObjectStore(join(directory, "objects"));
     const parts = new FilePartStore(join(directory, "package-parts"));
@@ -247,9 +249,14 @@ async function initializeService(
       publicOrigin,
       corsOrigins,
     });
+    // A stop signal that arrived in a long step ends the process here, before
+    // the start goes on or finishes.
+    await eventLoopTurn();
     await service.initialize();
+    await eventLoopTurn();
     if (process.env.JVC_SEMANTIC_INDEXING === "enabled")
       service.startSemanticIndexing();
+    await eventLoopTurn();
     return {
       fetch: (request, network) => service.fetch(request, network),
       service,
