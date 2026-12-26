@@ -95,7 +95,7 @@ async function ledger(path: string) {
   const budget = new SqliteAssistanceBudgetStore(path);
   try {
     const snapshot = (await budget.load())!;
-    assert.equal(snapshot.version, 2);
+    assert.equal(snapshot.version, 3);
     return snapshot;
   } finally {
     budget.close();

@@ -524,7 +524,7 @@ The private attempt log offers Markdown and JSON export. Signed publications omi
 The Node server offers operator-controlled assistance, off by default, with server-held keys and bounded private jobs.
 It reserves costs before admission and enforces server and network spending limits that survive a restart.
 IPv6 limits also count /48 prefixes. The Node server stores spending ledgers in SQLite.
-The host service also admits bounded embedding batches through the same spending ledger and execution slots.
+The host service also admits bounded embedding batches through the same spending ledger, with places of their own beside the AI tasks.
 Caller cancellation during embedding admission prevents dispatch and removes any unsent reservation.
 Its provider adapter pins `qwen/qwen3-embedding-8b` to an explicitly selected compatible route through OpenRouter, with fallback and redirects disabled.
 Fresh profiles default to Nebius. A declared Nebius/SiliconFlow compatibility set preserves existing Nebius profile IDs and vectors.
@@ -533,7 +533,7 @@ Compatibility probes follow the request route under the unchanged 0.0005 toleran
 DeepInfra remains a separate fresh-profile choice, with measured repeat differences that exceed that tolerance.
 Invalid embedding configuration disables embedding alone and preserves generation.
 Interrupted operations retain unknown-cost charges after restart. Errors after reservation carry their operation IDs.
-Completed operator batches with known costs share hourly ledger rows, while recent diagnostics retain their individual charges.
+Completed operator batches with known costs share hourly ledger rows, and so do the completed meaning searches of each network, while recent diagnostics retain their individual charges.
 Mocked capacity tests cover two 59,129-input index runs, 8,192 assistance history rows, and a subsequent generation job.
 Mocked tests cover provider validation, caller departure, unknown charges, deadlines, and interrupted reservations after restart.
 The host can create fresh application profiles and derive bounded `definition-json-v1` and `literal-query-v1` inputs.
