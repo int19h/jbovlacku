@@ -912,15 +912,16 @@ export class DictionaryService {
           const publicSnapshot = await this.coordinator.getSnapshot(
             pinned.snapshot,
           );
+          await eventLoopTurn();
           const base =
             publicSnapshot ??
             (await this.coordinator.getCheckpointSnapshot?.(pinned.snapshot));
+          await eventLoopTurn();
           if (
             base &&
             base.snapshot === pinned.snapshot &&
             base.logical_inventory === pinned.logical_inventory
           ) {
-            await eventLoopTurn();
             const current = (await this.current()).snapshot;
             const bodies = new Set(current.bodies);
             const selections = new Set(current.import_selections);
@@ -1307,6 +1308,7 @@ export class DictionaryService {
       const state = await this.coordinator.load();
       await eventLoopTurn();
       this.ensureKeptState(state);
+      await eventLoopTurn();
     });
   }
   private ensureKeptState(state: State): KeptAdmissionState {
@@ -1358,6 +1360,7 @@ export class DictionaryService {
     return kept;
   }
   private async stageSnapshot(
+    kept: KeptAdmissionState,
     prevState: State,
     changedEvents: Record<string, StoredEvent>,
     nextSelections: string[],
@@ -1368,7 +1371,6 @@ export class DictionaryService {
     commit: () => void;
     rollback: () => void;
   }> {
-    const kept = this.ensureKeptState(prevState);
     const undo: (() => void)[] = [];
     const bodyDeltas = new Map<string, number>();
     let nextSnapshotEvents = kept.snapshotEvents;
@@ -1734,12 +1736,16 @@ export class DictionaryService {
         if ((await this.metadata()).revision !== metadata.revision) continue;
       }
       const publishInitial = async () => {
+        await eventLoopTurn();
         const state = await this.coordinator.load();
         await eventLoopTurn();
+        const kept = this.ensureKeptState(state);
+        await eventLoopTurn();
         const next = { ...state, revision: state.revision + 1 };
-        const staged = await this.stageSnapshot(state, state.events, state.selections, []);
+        const staged = await this.stageSnapshot(kept, state, state.events, state.selections, []);
         let committed = false;
         try {
+          await eventLoopTurn();
           if (state.snapshot && state.snapshot !== staged.snapshot.snapshot)
             throw new ApiError(
               503,
@@ -2468,6 +2474,7 @@ export class DictionaryService {
             semanticProjections,
           );
         const staged = await this.stageSnapshot(
+          kept,
           state,
           changedRecord,
           state.selections,
@@ -2856,8 +2863,8 @@ export class DictionaryService {
       return this.withAdmissionLock(async () => {
         for (let attempt = 0; attempt < 20; attempt++) {
           const state = await this.coordinator.load();
+          const kept = this.ensureKeptState(state);
           if (state.selections.includes(selection.hash)) {
-            this.ensureKeptState(state);
             return json({ hash: selection.hash, bytes: selection.bytes, count: selection.count });
           }
           const next = {
@@ -2865,7 +2872,7 @@ export class DictionaryService {
             revision: state.revision + 1,
             selections: [...state.selections, selection.hash],
           };
-          const staged = await this.stageSnapshot(state, {}, next.selections, []);
+          const staged = await this.stageSnapshot(kept, state, {}, next.selections, []);
           let committed = false;
           try {
             next.snapshot = staged.snapshot.snapshot;

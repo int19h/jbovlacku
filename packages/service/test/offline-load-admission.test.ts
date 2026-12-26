@@ -1141,16 +1141,18 @@ test("Sequence 6: the server listens at each start on a directory of an earlier 
         await new Promise((done) => setTimeout(done, 300));
       } else {
         let out = "";
+        const event = signalAt === "request" ? '"ready"' : '"listening"';
         const port = await new Promise<number>((resolve, reject) => {
           child.stdout.on("data", (chunk) => {
             out += String(chunk);
             const line = out
               .split("\n")
               .find((entry) => entry.includes('"listening"'));
-            if (line) resolve(JSON.parse(line).address.port);
+            if (line && out.includes(event))
+              resolve(JSON.parse(line).address.port);
           });
           void exited.then(() =>
-            reject(new Error("The server never listened.")),
+            reject(new Error(`The server never logged ${event}.`)),
           );
         });
         if (signalAt === "request")
