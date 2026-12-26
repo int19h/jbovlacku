@@ -248,6 +248,12 @@ for (const dialog of ["Link a word", "Web link", "Insert code", "Edit link"]) {
     await expect(invoker).toBeFocused();
     await settle(page);
     await evidence(page, field, info, "N1-after-dialog-close", { dialog });
+    // One read, not a wait: a redraw in the settled frames must not drop focus.
+    expect(
+      await invoker.evaluateAll((nodes) =>
+        nodes.some((node) => node === document.activeElement),
+      ),
+    ).toBe(true);
   });
 }
 
