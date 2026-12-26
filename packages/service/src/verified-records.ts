@@ -139,75 +139,18 @@ export async function retainVerifiedRecords(
     for (const record of records)
       localStore(coordinator).set(verifiedRecordKey(record), record);
 }
-export type EventBindingLookup =
-  | Record<string, Pick<StoredEvent, "envelope_hash" | "body_hash">>
-  | {
-      get(
-        id: string,
-      ): Pick<StoredEvent, "envelope_hash" | "body_hash"> | undefined;
-    };
+export interface EventBindingLookup {
+  get(
+    id: string,
+  ): Pick<StoredEvent, "envelope_hash" | "body_hash"> | undefined;
+}
 function lookupEventBinding(
   events: EventBindingLookup,
   id: string,
 ): Pick<StoredEvent, "envelope_hash" | "body_hash"> {
-  const event =
-    typeof (events as { get?: unknown }).get === "function"
-      ? (
-          events as {
-            get(
-              key: string,
-            ): Pick<StoredEvent, "envelope_hash" | "body_hash"> | undefined;
-          }
-        ).get(id)
-      : (
-          events as Record<
-            string,
-            Pick<StoredEvent, "envelope_hash" | "body_hash">
-          >
-        )[id];
+  const event = events.get(id);
   if (!event) throw new Error(`Missing event binding for ${id}.`);
   return event;
-}
-/** Build rows before the record transaction, including shared and late body mappings. */
-export async function prepareVerifiedRecords(
-  objects: ObjectStore,
-  events: EventBindingLookup,
-  ids: Iterable<string>,
-  prepared: Map<string, StoredVerifiedRecord> = new Map(),
-): Promise<StoredVerifiedRecord[]> {
-  const result: StoredVerifiedRecord[] = [];
-  for await (const { result: record } of orderedPrefetch(
-    [...ids],
-    async (id) => {
-      const event = lookupEventBinding(events, id);
-      const binding = {
-        id,
-        envelope_hash: event.envelope_hash,
-        body_hash: event.body_hash,
-        version: hostRecordVersion(),
-      };
-      const cached = prepared.get(verifiedRecordKey(binding));
-      if (cached) return cached;
-      const loaded = await readRecordBytes(
-        objects,
-        event.envelope_hash,
-        event.body_hash,
-      );
-      if (!loaded.envelope)
-        throw new Error("Admitted envelope bytes are unavailable.");
-      if (loaded.body.status === "rejected") throw loaded.body.reason;
-      if (event.body_hash !== null && !loaded.body.value)
-        throw new Error("Admitted body bytes are unavailable.");
-      return projectVerifiedRecord(
-        id,
-        event,
-        loaded.envelope,
-        loaded.body.value ?? undefined,
-      );
-    },
-  ))
-    result.push(record);
-  return result;
 }
 export function compactRecord(
   record: StoredVerifiedRecord,
@@ -251,7 +194,7 @@ export async function backfillVerifiedRecords(
   for await (const _ of streamVerifiedRecords(
     coordinator,
     objects,
-    state.events,
+    { get: (id) => state.events[id] },
     Object.keys(state.events),
   )) {
     /* Drain bounded batches. */

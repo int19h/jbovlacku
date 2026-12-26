@@ -49,7 +49,7 @@ function service(scanner: PatternScanner) {
   }) as any;
   internal.interpretedSnapshot = async () => ({
     snapshot: "sha256:" + "a".repeat(64),
-    events: SnapshotEvents.EMPTY,
+    events: SnapshotEvents.fromRecord({}),
   });
   internal.requireView = async () => {};
   internal.packages = async () => ({ entries: [], searchRafsi: {} });

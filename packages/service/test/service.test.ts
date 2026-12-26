@@ -1217,7 +1217,7 @@ test("cached wrapper chunks preserve a non-BMP character at the chunk boundary a
       bodies: { count: 0, hash: emptyHash },
       import_selections: { count: 0, hash: emptyHash },
     },
-    events: SnapshotEvents.EMPTY,
+    events: SnapshotEvents.fromRecord({}),
     bodies: [],
     import_selections: [],
     padding: "",

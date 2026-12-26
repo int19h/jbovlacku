@@ -528,9 +528,13 @@ test("older checkpoint recovery rejects incompatible context and damaged or abse
         );
         const chosen = String(overrides.selectedView ?? f.options.selectedView);
         const expected = evaluate({
-          events: [...snapshot!.events.values()].map((event) =>
-            new TextDecoder().decode(f.bytes.get(event.envelope_hash)!),
-          ),
+          events: snapshot!.events
+            .sortedIds()
+            .map((id) =>
+              new TextDecoder().decode(
+                f.bytes.get(snapshot!.events.get(id)!.envelope_hash)!,
+              ),
+            ),
           bodies: Object.fromEntries(
             [...snapshot!.events.entries()]
               .filter(([, event]) => event.body_hash !== null)

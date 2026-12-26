@@ -1,4 +1,5 @@
-import { SnapshotEvents, type Snapshot } from "./storage.ts";
+import { freezeValue, SnapshotEvents, type Snapshot } from "./storage.ts";
+export { freezeValue };
 
 // These private rows contain verified headers and derived inventory data.
 // Protocol hashes and signed canonical bytes are computed before this serializer.
@@ -50,24 +51,6 @@ export function serializeSnapshotCache(snapshot: Snapshot): string {
   if (Object.isFrozen(snapshot) && Object.isFrozen(snapshot.events))
     serializedSnapshots.set(snapshot, value);
   return value;
-}
-
-export function freezeValue<T>(value: T): T {
-  if (
-    !value ||
-    typeof value !== "object" ||
-    value instanceof SnapshotEvents ||
-    Object.isFrozen(value)
-  )
-    return value;
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) freezeValue(value[i]);
-  } else {
-    for (const key in value)
-      if (Object.hasOwn(value, key))
-        freezeValue((value as Record<string, unknown>)[key]);
-  }
-  return Object.freeze(value);
 }
 
 export function freezeSnapshotCache(snapshot: Snapshot): void {

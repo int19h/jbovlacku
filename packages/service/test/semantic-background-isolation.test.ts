@@ -1091,7 +1091,10 @@ test("basic generation and public profile reads do no hold scans with 59125 park
     },
   );
   const context = {
-    snapshot: { snapshot: job.snapshot, events: SnapshotEvents.EMPTY },
+    snapshot: {
+      snapshot: job.snapshot,
+      events: SnapshotEvents.fromRecord({}),
+    },
     evaluation: {
       available: true,
       selected_view: job.view,

@@ -18,12 +18,14 @@ import {
 } from "../../core/src/index.ts";
 import { DictionaryService } from "../src/service.ts";
 import { MemoryCoordinator } from "./fixtures/memory-coordinator.ts";
+import { buildReferenceSnapshot } from "./fixtures/reference-admission.ts";
 import type {
   EvaluationBuilder,
   EvaluationSession,
 } from "../src/evaluation.ts";
 import {
   emptyState,
+  SnapshotEvents,
   type State,
   type Snapshot,
   type ObjectStore,
@@ -1872,10 +1874,14 @@ test("an asynchronous removal error frees its acquired builder", async () => {
   const events = { ...coordinator.state.events };
   delete events[profile.envelope.id];
   try {
-    const snapshot = await internals.buildSnapshot({
+    const ref = buildReferenceSnapshot({
       ...coordinator.state,
       events,
     });
+    const snapshot: Snapshot = {
+      ...ref,
+      events: SnapshotEvents.fromRecord(ref.events),
+    };
     await assert.rejects(
       internals.computeEvaluation(snapshot),
       /Injected removal failure/,

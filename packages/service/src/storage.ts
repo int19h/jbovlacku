@@ -132,15 +132,20 @@ const EMPTY_EVENT_BUCKET: Readonly<Record<string, SnapshotEvent>> =
   Object.freeze({});
 const sortedEventIds = new WeakMap<SnapshotEvents, readonly string[]>();
 
-function freezeTree<T>(value: T): T {
-  if (!value || typeof value !== "object" || Object.isFrozen(value))
+export function freezeValue<T>(value: T): T {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    value instanceof SnapshotEvents ||
+    Object.isFrozen(value)
+  )
     return value;
   if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) freezeTree(value[i]);
+    for (let i = 0; i < value.length; i++) freezeValue(value[i]);
   } else {
     for (const key in value)
       if (Object.hasOwn(value, key))
-        freezeTree((value as Record<string, unknown>)[key]);
+        freezeValue((value as Record<string, unknown>)[key]);
   }
   return Object.freeze(value);
 }
@@ -180,11 +185,6 @@ function setBucketEntry(
 }
 
 export class SnapshotEvents {
-  static readonly EMPTY = new SnapshotEvents(
-    Array.from({ length: SNAPSHOT_EVENT_BUCKETS }, () => EMPTY_EVENT_BUCKET),
-    0,
-    [],
-  );
   readonly buckets: readonly Readonly<Record<string, SnapshotEvent>>[];
   readonly size: number;
 
@@ -215,7 +215,7 @@ export class SnapshotEvents {
     for (const [id, raw] of entries) {
       const idx = eventBucket(id);
       const bucket = (mutable[idx] ??= {});
-      setBucketEntry(bucket, id, freezeTree(raw));
+      setBucketEntry(bucket, id, freezeValue(raw));
       ids.push(id);
     }
     const buckets = Array.from({ length: SNAPSHOT_EVENT_BUCKETS }, (_, i) =>
@@ -244,7 +244,7 @@ export class SnapshotEvents {
       const { position: _p, ...rep } = events[id];
       const idx = eventBucket(id);
       const bucket = (mutable[idx] ??= {});
-      setBucketEntry(bucket, id, freezeTree(rep));
+      setBucketEntry(bucket, id, freezeValue(rep));
     }
     const buckets = Array.from({ length: SNAPSHOT_EVENT_BUCKETS }, (_, i) =>
       mutable[i] ? Object.freeze(mutable[i]!) : EMPTY_EVENT_BUCKET,
@@ -284,14 +284,6 @@ export class SnapshotEvents {
     }
   }
 
-  *values(): IterableIterator<SnapshotEvent> {
-    for (let i = 0; i < SNAPSHOT_EVENT_BUCKETS; i++) {
-      const b = this.buckets[i];
-      if (b === EMPTY_EVENT_BUCKET) continue;
-      for (const id in b) if (Object.hasOwn(b, id)) yield b[id];
-    }
-  }
-
   [Symbol.iterator](): IterableIterator<[string, SnapshotEvent]> {
     return this.entries();
   }
@@ -310,7 +302,7 @@ export class SnapshotEvents {
       const idx = eventBucket(id);
       let list = grouped.get(idx);
       if (!list) grouped.set(idx, (list = []));
-      list.push([id, freezeTree(raw)]);
+      list.push([id, freezeValue(raw)]);
     }
     if (!grouped.size) return this;
     const nextBuckets = this.buckets.slice();

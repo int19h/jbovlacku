@@ -203,38 +203,6 @@ class KeptByteList {
     private buf: Uint8Array,
     private len: number,
   ) {}
-  static createJsonIds(sortedIds: readonly string[]): KeptByteList {
-    const count = sortedIds.length;
-    if (!count) {
-      const buf = new Uint8Array(64);
-      buf[0] = 0x5b;
-      buf[1] = 0x5d;
-      return new KeptByteList(true, [], new Int32Array(64), new Int32Array(64), buf, 2);
-    }
-    let allAscii = true;
-    let totalBytes = 1;
-    for (let i = 0; i < count; i++) {
-      if (!isSimpleAscii(sortedIds[i])) {
-        allAscii = false;
-        break;
-      }
-      totalBytes += sortedIds[i].length + 3;
-    }
-    if (!allAscii) return KeptByteList.create(true, sortedIds, jsonEntryString);
-    const cap = count + Math.max(64, count >>> 3);
-    const offsets = new Int32Array(cap);
-    const lengths = new Int32Array(cap);
-    const buf = new Uint8Array(totalBytes + Math.max(256, totalBytes >>> 3));
-    const { written } = textEncoder.encodeInto(`["${sortedIds.join('","')}"]`, buf);
-    let pos = 1;
-    for (let i = 0; i < count; i++) {
-      const L = sortedIds[i].length + 3;
-      offsets[i] = pos;
-      lengths[i] = L;
-      pos += L;
-    }
-    return new KeptByteList(true, [...sortedIds], offsets, lengths, buf, written);
-  }
   static create(isJson: boolean, sortedIds: readonly string[], encodeText: (id: string) => string): KeptByteList {
     const count = sortedIds.length;
     if (isJson && !count) {
@@ -1327,8 +1295,8 @@ export class DictionaryService {
       }
     }
     const sortedBodies = Object.freeze(sorted([...bodyCounts.keys()]));
-    const eventIdsJson = KeptByteList.createJsonIds(ids);
-    const bodiesJson = KeptByteList.createJsonIds(sortedBodies);
+    const eventIdsJson = KeptByteList.create(true, ids, jsonEntryString);
+    const bodiesJson = KeptByteList.create(true, sortedBodies, jsonEntryString);
     const kept: KeptAdmissionState = {
       contentKey: this.coordinator.contentKey,
       envelopes,
@@ -1474,15 +1442,6 @@ export class DictionaryService {
     } catch (error) {
       rollback();
       throw error;
-    }
-  }
-  private async buildSnapshot(state: State): Promise<Snapshot> {
-    const previous = this.keptAdmission;
-    try {
-      this.keptAdmission = undefined;
-      return (await this.stageSnapshot(state, state.events, state.selections, [])).snapshot;
-    } finally {
-      this.keptAdmission = previous;
     }
   }
   private packageCache = new Map<string, Promise<MaterializedPackages>>();
