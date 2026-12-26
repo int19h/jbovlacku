@@ -861,8 +861,8 @@ export class DictionaryService {
         let recovered:
           | {
               session: EvaluationSession;
-              packages: MaterializedPackages;
-              prebuiltEnvelopes?: KeptByteList;
+              payload: ServiceCheckpoint;
+              startupEnvelopes: Map<string, string>;
             }
           | undefined;
         try {
@@ -889,23 +889,7 @@ export class DictionaryService {
             const snapshotIds = snapshot.events.sortedIds();
             const records: string[] = [];
             const packageRecords: PackageRecord[] = [];
-            const buildStartupEnvelopes =
-              this.options.asyncMaterialization &&
-              !this.keptAdmission &&
-              metadata.snapshot === recoveredId;
-            const envCap =
-              snapshotIds.length + Math.max(64, snapshotIds.length >>> 3);
-            const envOffsets = buildStartupEnvelopes
-              ? new Int32Array(envCap)
-              : undefined;
-            const envLengths = buildStartupEnvelopes
-              ? new Int32Array(envCap)
-              : undefined;
-            let envBuf: Uint8Array | undefined = buildStartupEnvelopes
-              ? new Uint8Array(Math.max(256, snapshotIds.length * 420))
-              : undefined;
-            let envPos = 0;
-            let envIdx = 0;
+            const startupEnvelopes = new Map<string, string>();
             for await (const {
               value: id,
               result: record,
@@ -916,20 +900,11 @@ export class DictionaryService {
               snapshotIds,
             )) {
               const ev = snapshot.events.get(id)!;
-              if (envBuf && envOffsets && envLengths) {
-                const line = canonicalStoredEnvelope(id, ev) + "\n";
-                const maxBytes = line.length * 3;
-                if (envPos + maxBytes > envBuf.byteLength)
-                  envBuf = growBuffer(envBuf, envPos + maxBytes);
-                const { written } = textEncoder.encodeInto(
-                  line,
-                  envBuf.subarray(envPos),
+              if (this.options.asyncMaterialization)
+                startupEnvelopes.set(
+                  ev.envelope_hash,
+                  canonicalStoredEnvelope(id, ev),
                 );
-                envOffsets[envIdx] = envPos;
-                envLengths[envIdx] = written;
-                envPos += written;
-                envIdx++;
-              }
               records.push(record.compact);
               const content = compactRecord(record).package;
               if (content)
@@ -939,17 +914,6 @@ export class DictionaryService {
                   missing: false,
                 });
             }
-            const prebuiltEnvelopes =
-              envBuf && envOffsets && envLengths
-                ? new KeptByteList(
-                    false,
-                    [...snapshotIds],
-                    envOffsets,
-                    envLengths,
-                    envBuf,
-                    envPos,
-                  )
-                : undefined;
             const session = await (this.options.evaluationRuntime
               ? this.options.evaluationRuntime.restore(
                   payload.core,
@@ -961,32 +925,30 @@ export class DictionaryService {
                   JSON.stringify(binding),
                   records,
                 ));
-            records.length = 0;
-            let packages = payload.packages;
             try {
               const effectiveDefinitions = this.packageDefinitionIds(
                 session.state,
               );
               if (
-                !packages.searchRafsi ||
-                !packages.searchMeta ||
-                !packages.searchRafsiClaims ||
+                !payload.packages.searchRafsi ||
+                !payload.packages.searchMeta ||
+                !payload.packages.searchRafsiClaims ||
                 !hasPackageSearchView(
-                  packages,
+                  payload.packages,
                   this.options.selectedView ?? zeroView,
                 ) ||
-                packages.searchView !==
+                payload.packages.searchView !==
                   (this.options.selectedView ?? zeroView) ||
                 !sameSearchDefinitions(
-                  packages.searchDefinitions,
+                  payload.packages.searchDefinitions,
                   this.searchDefinitionStatuses(session.state),
                 ) ||
                 !sameEffectiveDefinitions(
-                  packages.effectiveDefinitions,
+                  payload.packages.effectiveDefinitions,
                   effectiveDefinitions,
                 )
               )
-                packages = await buildPackages(
+                payload.packages = await buildPackages(
                   snapshot,
                   this.objects,
                   packageRecords,
@@ -1002,23 +964,23 @@ export class DictionaryService {
               throw error;
             }
             this.packageRecords.set(recoveredId, packageRecords);
-            recovered = { session, packages, prebuiltEnvelopes };
+            recovered = { session, payload, startupEnvelopes };
           }
         } catch (error) {
           this.options.reportError?.(error);
         }
         if (recovered) {
-          const { session, packages, prebuiltEnvelopes } = recovered;
+          const { session, payload, startupEnvelopes } = recovered;
           const restoresMaterialized =
             publiclyRetained &&
             recoveredId === metadata.materialized_snapshot &&
             binding.position === metadata.materialized_position;
           try {
-            preparePackageSearch(packages);
+            preparePackageSearch(payload.packages);
             if (restoresMaterialized) {
               await this.options.index?.restore?.(
                 recoveredId,
-                packages.entries,
+                payload.packages.entries,
               );
               await this.options.index?.publish?.(recoveredId, [recoveredId]);
             }
@@ -1030,7 +992,7 @@ export class DictionaryService {
           this.sessions.set(key, session);
           this.sessionSnapshots.set(key, snapshot);
           this.evaluationCache.set(key, Promise.resolve(session.state));
-          this.packageCache.set(recoveredId, Promise.resolve(packages));
+          this.packageCache.set(recoveredId, Promise.resolve(payload.packages));
           if (restoresMaterialized)
             this.completed = { snapshot, position: binding.position };
           this.snapshotPositions.set(recoveredId, binding.position);
@@ -1043,10 +1005,8 @@ export class DictionaryService {
             const loaded = await this.coordinator.load();
             this.ensureKeptState(
               loaded,
-              undefined,
-              loaded.snapshot === snapshot.snapshot
-                ? { snapshot, envelopes: prebuiltEnvelopes }
-                : undefined,
+              startupEnvelopes,
+              loaded.snapshot === snapshot.snapshot ? { snapshot } : undefined,
             );
           }
         }
@@ -1280,7 +1240,7 @@ export class DictionaryService {
   private ensureKeptState(
     state: State,
     known?: Map<string, string>,
-    matching?: { snapshot: Snapshot; envelopes?: KeptByteList },
+    matching?: { snapshot: Snapshot },
   ): { kept: KeptAdmissionState; builtLines: number } {
     const cur = this.keptAdmission;
     const cKey = this.coordinatorContentKey();
@@ -1293,15 +1253,12 @@ export class DictionaryService {
     const ids = matched
       ? matched.snapshot.events.sortedIds()
       : sorted(Object.keys(state.events));
-    const envelopes =
-      matched?.envelopes ??
-      KeptByteList.create(false, ids, (id) => {
-        const ev = state.events[id];
-        return (
-          (known?.get(ev.envelope_hash) ?? canonicalStoredEnvelope(id, ev)) +
-          "\n"
-        );
-      });
+    const envelopes = KeptByteList.create(false, ids, (id) => {
+      const ev = state.events[id];
+      return (
+        (known?.get(ev.envelope_hash) ?? canonicalStoredEnvelope(id, ev)) + "\n"
+      );
+    });
     const bodyCounts = new Map<string, number>();
     const retainedBodySizes = new Map<string, number>();
     const missingBodyEvents = new Map<string, Set<string>>();
