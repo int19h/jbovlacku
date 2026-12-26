@@ -643,6 +643,9 @@ details.disclosure > .body {
 .definition-status > * {
   margin-top: 8px;
 }
+.judgment-details .retired-note {
+  margin-bottom: 8px;
+}
 .definition .tools {
   margin-top: 10px;
   display: flex;

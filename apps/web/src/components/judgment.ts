@@ -419,7 +419,7 @@ export function scoreDetails(
       body.append(
         p(
           "This definition is retired. Its stored judgments do not count while it is retired.",
-          "small",
+          "small retired-note",
         ),
       );
     if (options.personal && !score) {

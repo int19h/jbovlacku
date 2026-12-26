@@ -221,7 +221,9 @@ export function definitionStatus(
     );
   if (
     status?.frontier.length &&
-    (status.state === "conflicted" || status.state === "uncertain")
+    (status.state === "conflicted" ||
+      status.state === "uncertain" ||
+      status.authority === "uncertain")
   ) {
     paintBranches();
     notes.append(disclosure("Status records", () => branches));

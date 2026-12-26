@@ -242,7 +242,8 @@ Source and History remain named disclosures. Source exposes original Lensisku te
 Each block includes “Revise.” A native definition that the selected key controls also has “Retire” or “Restore” there, as quiet buttons.
 The public status follows the byline in small text. The author's own status messages stand above these tools, in small text, with “Refresh status” when the page can be behind.
 Retire and Restore open the shared confirmation sheet. It lists the definition, language, record and signing key as text, and long IDs wrap at 360px.
-After the confirmation, focus moves to the author's status messages and stays there through the refresh. After a cancel, it returns to the button.
+After the confirmation, focus moves to the definition and stays there through the refresh. After a cancel, it returns to the button.
+The second click of a double click on a confirmation sheet does nothing on the page below it.
 Lower-ranked definitions retain the same block layout with secondary text.
 After the last definition, offer “Add a definition,” “Add a translation,” and See also links.
 Rafsi claims retain their separate pair judgments, status, conflicts, and rationale.
