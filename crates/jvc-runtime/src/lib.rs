@@ -134,77 +134,6 @@ fn prepare(bytes: &[u8]) -> Result<Value> {
 pub fn content_hash(bytes: &[u8]) -> String {
     jvc_core::hash_id("sha256:", b"", bytes)
 }
-fn try_canonical_selection(bytes: &[u8]) -> Option<Result<usize>> {
-    if bytes == b"[]" {
-        return Some(Ok(0));
-    }
-    if bytes.len() < 2 || bytes[0] != b'[' || bytes[bytes.len() - 1] != b']' {
-        return None;
-    }
-    let inner = &bytes[1..bytes.len() - 1];
-    if inner.len() % 72 != 71 {
-        return None;
-    }
-    let count = (inner.len() + 1) / 72;
-    let mut prev: Option<&str> = None;
-    for i in 0..count {
-        if i > 0 && inner[i * 72 - 1] != b',' {
-            return None;
-        }
-        let item = &inner[i * 72..i * 72 + 71];
-        if item[0] != b'"' || item[70] != b'"' {
-            return None;
-        }
-        let Ok(id) = std::str::from_utf8(&item[1..70]) else {
-            return None;
-        };
-        if !jvc_core::valid_id(id, "jve1:") || prev.is_some_and(|p| p >= id) {
-            return None;
-        }
-        prev = Some(id);
-    }
-    Some(Ok(count))
-}
-fn stream_canonical_selection(bytes: &[u8]) -> std::result::Result<String, ()> {
-    struct SelectionVisitor;
-    impl<'de> serde::de::Visitor<'de> for SelectionVisitor {
-        type Value = String;
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("an identifier array")
-        }
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(
-            self,
-            mut seq: A,
-        ) -> std::result::Result<String, A::Error> {
-            let mut canonical = String::new();
-            canonical.push('[');
-            let mut prev: Option<String> = None;
-            let mut count = 0usize;
-            while let Some(id) = seq.next_element::<String>()? {
-                count += 1;
-                if !jvc_core::valid_id(&id, "jve1:")
-                    || prev.as_deref().is_some_and(|p| p >= id.as_str())
-                {
-                    return Err(serde::de::Error::custom("invalid identifier"));
-                }
-                if count > 1 {
-                    canonical.push(',');
-                }
-                canonical.push('"');
-                canonical.push_str(&id);
-                canonical.push('"');
-                prev = Some(id);
-            }
-            canonical.push(']');
-            Ok(canonical)
-        }
-    }
-    use serde::Deserializer as _;
-    let mut d = serde_json::Deserializer::from_slice(bytes);
-    let canonical = d.deserialize_seq(SelectionVisitor).map_err(|_| ())?;
-    d.end().map_err(|_| ())?;
-    Ok(canonical)
-}
 fn validate_selection_ids(bytes: &[u8]) -> Result<Vec<String>> {
     if bytes.len() > 16 * 1024 * 1024 {
         return Err(Error::new(
@@ -235,50 +164,6 @@ fn format_canonical_ids(ids: &[String]) -> String {
     }
     canonical.push(']');
     canonical
-}
-#[wasm_bindgen]
-pub struct PreparedSelection {
-    hash: String,
-    canonical: Option<String>,
-}
-#[wasm_bindgen]
-impl PreparedSelection {
-    pub fn hash(&self) -> String {
-        self.hash.clone()
-    }
-    pub fn canonical(&self) -> Option<String> {
-        self.canonical.clone()
-    }
-}
-#[wasm_bindgen]
-pub fn prepare_selection_canonical(
-    bytes: &[u8],
-) -> std::result::Result<PreparedSelection, JsValue> {
-    if bytes.len() > 16 * 1024 * 1024 {
-        return Err(fail(Error::new(
-            "selection_size",
-            "import selection exceeds 16 MiB",
-        )));
-    }
-    if let Some(result) = try_canonical_selection(bytes) {
-        result.map_err(fail)?;
-        return Ok(PreparedSelection {
-            hash: content_hash(bytes),
-            canonical: None,
-        });
-    }
-    if let Ok(canonical) = stream_canonical_selection(bytes) {
-        return Ok(PreparedSelection {
-            hash: content_hash(canonical.as_bytes()),
-            canonical: Some(canonical),
-        });
-    }
-    let ids = validate_selection_ids(bytes).map_err(fail)?;
-    let canonical = format_canonical_ids(&ids);
-    Ok(PreparedSelection {
-        hash: content_hash(canonical.as_bytes()),
-        canonical: Some(canonical),
-    })
 }
 #[wasm_bindgen]
 pub fn prepare_selection(bytes: &[u8]) -> std::result::Result<String, JsValue> {
@@ -944,9 +829,7 @@ pub struct EvaluationSessionBuilder {
     base: Option<jvc_state::EvaluatedState>,
     removed: Vec<String>,
     base_identity: Option<String>,
-    retained_bodies: Option<Vec<[u8; 32]>>,
     has_import_selections: bool,
-    inherited_import_selections: bool,
 }
 #[wasm_bindgen]
 pub fn evaluation_checkpoint_version() -> String {
@@ -1251,148 +1134,6 @@ fn decode_host_semantic_record(bytes: &[u8]) -> Result<HostSemanticRecord> {
     Ok(record)
 }
 
-#[wasm_bindgen]
-pub struct ProjectedRecord {
-    envelope: String,
-    body_status: String,
-    row: Vec<u8>,
-}
-
-#[wasm_bindgen]
-impl ProjectedRecord {
-    pub fn envelope(&self) -> String {
-        self.envelope.clone()
-    }
-    pub fn body_status(&self) -> String {
-        self.body_status.clone()
-    }
-    pub fn row(&self) -> Vec<u8> {
-        self.row.clone()
-    }
-}
-
-#[wasm_bindgen]
-#[derive(Default)]
-pub struct RecordProjector {
-    verifier: jvc_core::EnvelopeVerifier,
-}
-
-#[wasm_bindgen]
-impl RecordProjector {
-    #[wasm_bindgen(constructor)]
-    pub fn new() -> Self {
-        Self::default()
-    }
-    pub fn project(
-        &mut self,
-        envelope: &[u8],
-        body: Option<Vec<u8>>,
-    ) -> std::result::Result<ProjectedRecord, JsValue> {
-        project_with_verifier(&mut self.verifier, envelope, body)
-    }
-}
-
-fn project_with_verifier(
-    verifier: &mut jvc_core::EnvelopeVerifier,
-    envelope: &[u8],
-    body: Option<Vec<u8>>,
-) -> std::result::Result<ProjectedRecord, JsValue> {
-    let event = verifier.verify(envelope).map_err(fail)?;
-    let availability = jvc_core::inspect_body(&event, body.as_deref());
-    let body_status = match &availability {
-        jvc_core::BodyAvailability::Absent => "none",
-        jvc_core::BodyAvailability::Missing => "missing",
-        jvc_core::BodyAvailability::Valid { .. } => "present",
-        jvc_core::BodyAvailability::Invalid { .. } => "invalid",
-    }
-    .into();
-    let row = jvc_state::ProjectionRow::from_availability(&event, availability)
-        .encode()
-        .map_err(fail)?;
-    Ok(ProjectedRecord {
-        envelope: String::from_utf8(event.canonical_envelope().map_err(fail)?).unwrap(),
-        body_status,
-        row,
-    })
-}
-
-#[wasm_bindgen]
-pub fn project_record(
-    envelope: &[u8],
-    body: Option<Vec<u8>>,
-) -> std::result::Result<ProjectedRecord, JsValue> {
-    project_with_verifier(&mut jvc_core::EnvelopeVerifier::default(), envelope, body)
-}
-
-#[wasm_bindgen]
-pub fn max_incremental_records() -> usize {
-    jvc_state::MAX_INCREMENTAL_RECORDS
-}
-
-/// Streaming SHA-256 digest prefixed with "sha256:".
-#[wasm_bindgen]
-pub struct ContentDigest {
-    hash: sha2::Sha256,
-}
-
-#[wasm_bindgen]
-impl ContentDigest {
-    #[wasm_bindgen(constructor)]
-    pub fn new() -> Self {
-        use sha2::Digest;
-        Self {
-            hash: sha2::Sha256::new(),
-        }
-    }
-    pub fn update(&mut self, bytes: &[u8]) {
-        use sha2::Digest;
-        self.hash.update(bytes);
-    }
-    pub fn finish(self) -> String {
-        use sha2::Digest;
-        format!("sha256:{}", hex::encode(self.hash.finalize()))
-    }
-}
-
-impl Default for ContentDigest {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// XOR of SHA-256(record ID, little-endian u64 row length, row bytes) per row.
-#[wasm_bindgen]
-pub struct ProjectionDigest {
-    digest: [u8; 32],
-}
-
-#[wasm_bindgen]
-impl ProjectionDigest {
-    #[wasm_bindgen(constructor)]
-    pub fn new() -> Self {
-        Self { digest: [0; 32] }
-    }
-    pub fn update(&mut self, id: &str, row: &[u8]) {
-        use sha2::Digest;
-        let mut hash = sha2::Sha256::new();
-        hash.update(id.as_bytes());
-        hash.update((row.len() as u64).to_le_bytes());
-        hash.update(row);
-        for (target, contribution) in self.digest.iter_mut().zip(hash.finalize()) {
-            *target ^= contribution;
-        }
-    }
-    pub fn finish(self) -> String {
-        format!("sha256:{}", hex::encode(self.digest))
-    }
-}
-
-impl Default for ProjectionDigest {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 fn add_original_record(
     builder: &mut EvaluationSessionBuilder,
     envelope: &[u8],
@@ -1446,43 +1187,8 @@ impl EvaluationSessionBuilder {
             base: None,
             removed: Vec::new(),
             base_identity: None,
-            retained_bodies: None,
             has_import_selections,
-            inherited_import_selections: false,
         })
-    }
-    pub fn clear_import_selections(&mut self) {
-        self.prepared.clear_import_selections();
-        self.has_import_selections = true;
-        self.inherited_import_selections = false;
-    }
-    pub fn set_import_selection(
-        &mut self,
-        hash: &str,
-        canonical: &str,
-    ) -> std::result::Result<(), JsValue> {
-        let bytes = canonical.as_bytes();
-        let ids = if let Some(Ok(count)) = try_canonical_selection(bytes) {
-            let mut ids = Vec::with_capacity(count);
-            if count > 0 {
-                let inner = &bytes[1..bytes.len() - 1];
-                for i in 0..count {
-                    let item = &inner[i * 72..i * 72 + 71];
-                    ids.push(std::str::from_utf8(&item[1..70]).unwrap().to_owned());
-                }
-            }
-            ids
-        } else {
-            serde_json::from_value(parse_json(bytes).map_err(fail)?)
-                .map_err(|e| fail(Error::new("evaluation", e.to_string())))?
-        };
-        if self.inherited_import_selections {
-            self.prepared.clear_import_selections();
-            self.inherited_import_selections = false;
-        }
-        self.has_import_selections = true;
-        self.prepared.insert_import_selection(hash.to_owned(), ids);
-        Ok(())
     }
     pub fn add_record(
         &mut self,
@@ -1504,65 +1210,6 @@ impl EvaluationSessionBuilder {
             expected_id.as_deref(),
         )
     }
-    pub fn set_retained_bodies(&mut self, hashes: &[u8]) -> std::result::Result<(), JsValue> {
-        if hashes.len() % 32 != 0
-            || hashes
-                .chunks_exact(32)
-                .zip(hashes.chunks_exact(32).skip(1))
-                .any(|(left, right)| left >= right)
-        {
-            return Err(JsValue::from_str(
-                "Retained body hashes are not packed, sorted, and unique.",
-            ));
-        }
-        self.retained_bodies = Some(
-            hashes
-                .chunks_exact(32)
-                .map(|chunk| chunk.try_into().unwrap())
-                .collect(),
-        );
-        Ok(())
-    }
-    pub fn add_projection_row(
-        &mut self,
-        bytes: &[u8],
-        expected_id: Option<String>,
-        body_retained: Option<bool>,
-    ) -> std::result::Result<(), JsValue> {
-        let mut row = jvc_state::ProjectionRow::decode(bytes).map_err(fail)?;
-        let retained = body_retained.unwrap_or_else(|| {
-            self.retained_bodies.as_ref().is_none_or(|hashes| {
-                row.body_hash().is_none_or(|hash| {
-                    let Ok(hash) = hex::decode(&hash["sha256:".len()..]) else {
-                        return false;
-                    };
-                    let Ok(hash) = <[u8; 32]>::try_from(hash) else {
-                        return false;
-                    };
-                    hashes.binary_search(&hash).is_ok()
-                })
-            })
-        });
-        if (body_retained.is_some() || self.retained_bodies.is_some())
-            && retained
-            && row.body_is_missing()
-        {
-            return Err(JsValue::from_str(
-                "A projection body is retained by the snapshot but missing.",
-            ));
-        }
-        row.apply_body_retention(retained);
-        if expected_id
-            .as_deref()
-            .is_some_and(|expected| expected != row.id())
-        {
-            return Err(JsValue::from_str(
-                "Projection row event ID does not match its key.",
-            ));
-        }
-        self.prepared.add_projection_row(row);
-        Ok(())
-    }
     /// The host must obtain this record from its private admission store.
     pub fn add_host_verified_record(
         &mut self,
@@ -1579,12 +1226,9 @@ impl EvaluationSessionBuilder {
             base,
             removed,
             base_identity,
-            retained_bodies,
             has_import_selections: _,
-            inherited_import_selections: _,
         } = self;
         drop(verifier);
-        drop(retained_bodies);
         EvaluationSession {
             identity: session_identity(),
             preparation: Default::default(),
@@ -1620,7 +1264,6 @@ impl EvaluationSession {
         let mut builder = EvaluationSessionBuilder::new(options)?;
         if !builder.has_import_selections {
             builder.prepared.inherit_import_selections(&self.state);
-            builder.inherited_import_selections = true;
         }
         builder.base = Some(self.state.clone());
         builder.base_identity = Some(self.identity.clone());

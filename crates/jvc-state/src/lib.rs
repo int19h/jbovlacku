@@ -9,7 +9,6 @@ pub use export::{ExportPublications, STATE_EXPORT_VERSION, StateExport};
 mod graph;
 mod incremental;
 mod policy;
-mod projection;
 mod ranking_inputs;
 pub use ancestors::{ANCESTRY_CAP_BASE, ANCESTRY_CAP_PER_RECORD, ancestry_cap};
 pub use api::{
@@ -26,7 +25,6 @@ pub use incremental::{
     CHECKPOINT_VERSION, EvaluatedState, JudgmentChanges, MAX_INCREMENTAL_RECORDS,
     RankingContextBound, UpdateStatistics,
 };
-pub use projection::{PROJECTION_ROW_VERSION, ProjectionRow};
 pub use ranking_inputs::{RankingBase, WordInputs};
 
 use jvc_core::{BodyAvailability, VerifiedEnvelope, inspect_body, validate_action};
@@ -181,23 +179,6 @@ impl PreparedEvaluationInput {
             return;
         }
         self.add_projection_node(record.node);
-    }
-    /// The browser authenticates this row at sync or during a complete rebuild.
-    pub fn add_projection_row(&mut self, row: ProjectionRow) {
-        if self.nodes.contains_key(row.id()) {
-            return;
-        }
-        self.add_projection_node(row.node);
-    }
-    pub fn clear_import_selections(&mut self) {
-        self.import_selections = Default::default();
-        self.validated_selections = Default::default();
-    }
-    pub fn insert_import_selection(&mut self, hash: String, ids: Vec<String>) {
-        std::rc::Rc::make_mut(&mut self.validated_selections)
-            .get_mut()
-            .remove(&hash);
-        std::rc::Rc::make_mut(&mut self.import_selections).insert(hash, ids);
     }
     pub fn inherit_import_selections(&mut self, base: &EvaluatedState) {
         self.import_selections = base.shared_import_selections().clone();
