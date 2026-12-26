@@ -66,8 +66,15 @@ import type {
   SearchHit,
   WordResponse,
 } from "../model/types.ts";
-import { calculationPanel, viewScores } from "../components/localview.ts";
-import { judgmentControl } from "../components/judgment.ts";
+import {
+  PERSONAL_NOT_READY_REASON,
+  viewScores,
+  wantsRankingInputs,
+} from "../components/localview.ts";
+import {
+  judgmentControl,
+  updateJudgmentControl,
+} from "../components/judgment.ts";
 import {
   attribution,
   identityLink,
@@ -157,6 +164,7 @@ export async function searchPage(
   app: App,
 ) {
   const { main } = context;
+  const personal = wantsRankingInputs(app);
   const query = route.params.get("q") ?? "";
   const language =
     route.params.get("lang") ??
@@ -193,20 +201,7 @@ export async function searchPage(
   // replace it with their own "Searching…" status once they render.
   const searching = p("Searching…", "meta");
   if (query) results.append(searching);
-  main.append(countLine);
-  // In the personal view the rows score from the local calculation. Its
-  // state and its refresh action stay visible beside the results.
-  if (app.session.preferences.viewMode === "personal")
-    main.append(
-      calculationPanel(app, {
-        mode: "personal",
-        context,
-        label: "Personal view",
-        onRefresh: () =>
-          navigate(location.pathname + location.search, { replace: true }),
-      }),
-    );
-  main.append(results, missing);
+  main.append(countLine, results, missing);
   // Language options come from the manifest and the cached packages.
   const languages = new Set<string>([language, "en"]);
   const packageKeys = app.session.storageAvailable
@@ -539,6 +534,7 @@ export async function searchPage(
           language,
           cached ? null : { snapshot, view: view! },
           context,
+          personal,
         ),
       );
     }
@@ -936,7 +932,8 @@ export async function searchPage(
       cached || !snapshot || !view ? null : { snapshot, view },
       app,
       context,
-      (hit, source) => hitRow(app, hit, query, language, source, context),
+      (hit, source) =>
+        hitRow(app, hit, query, language, source, context, personal),
       {
         busy: () => expanding,
         changed: announceMeaning,
@@ -968,6 +965,7 @@ function hitRow(
   language: string,
   remote: { snapshot: string; view: string } | null,
   context: RenderContext,
+  personal: boolean,
 ): HTMLElement {
   const row = el("article", { class: "hit" });
   const line1 = el("div", { class: "line1" });
@@ -1096,27 +1094,61 @@ function hitRow(
           snapshot: remote.snapshot,
           view: remote.view,
           signal: context.signal,
+          inputs: personal,
         });
       } catch {}
       if (!context.live()) return;
-      const view = word ? await viewScores(app, hit.word_id, word) : null;
-      if (!context.live()) return;
-      const score = view?.scores.find((s) => s.target === previewId) ?? null;
-      const unavailable =
-        !view ||
-        view.calculation === null ||
-        view.unavailable_scores.includes(previewId) ||
-        !score;
-      const judgmentOptions = {
-        score,
-        unavailable,
-        personal: view?.personal,
-        reason: view?.reason ?? undefined,
-        calculation: view?.calculation,
-      };
-      controlSlot.replaceChildren(
-        judgmentControl(app, target, judgmentOptions),
-      );
+      if (!word) {
+        controlSlot.replaceChildren(
+          judgmentControl(app, target, { score: null, unavailable: true }),
+        );
+      } else if (personal) {
+        const control = judgmentControl(app, target, {
+          score: null,
+          unavailable: true,
+          personal: true,
+          reason: PERSONAL_NOT_READY_REASON,
+        });
+        controlSlot.replaceChildren(control);
+        void viewScores(app, hit.word_id, word, {
+          personal: true,
+          signal: context.signal,
+          pinned: true,
+        }).then((view) => {
+          if (!context.live() || !control.isConnected) return;
+          const score =
+            view.scores.find((s) => s.target === previewId) ?? null;
+          const unavailable =
+            view.calculation === null ||
+            view.unavailable_scores.includes(previewId) ||
+            !score;
+          updateJudgmentControl(control, {
+            score,
+            unavailable,
+            personal: true,
+            reason: view.reason ?? undefined,
+            calculation: view.calculation,
+          });
+        });
+      } else {
+        const view = await viewScores(app, hit.word_id, word, {
+          personal: false,
+        });
+        if (!context.live()) return;
+        const score = view.scores.find((s) => s.target === previewId) ?? null;
+        const unavailable =
+          view.calculation === null ||
+          view.unavailable_scores.includes(previewId) ||
+          !score;
+        controlSlot.replaceChildren(
+          judgmentControl(app, target, {
+            score,
+            unavailable,
+            personal: false,
+            calculation: view.calculation,
+          }),
+        );
+      }
       if (word?.assignments.length && preview?.rafsi === undefined) {
         void loadRafsiSpellings(word, remote.snapshot, context).then(
           (spellings) => {

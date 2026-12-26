@@ -17,7 +17,7 @@ The browser app covers reading, contributing, and personal ranking:
 - Word pages that show every definition under the selected view, with revision comparisons, source evidence, rafsi pairs, and reviewer details. The judgment arrows sign the action that they show. If own history changes that action, the browser asks the reader to try again.
 - Local keys with encrypted backups, signed delivery with per-server receipts, and flows that hand a key over to a successor or mark it as compromised. If the browser cannot save a delivery result, the open tab keeps that exact result and retries only the local save. Within this tab, that recipient gets no new request until the save commits or a newer saved row supersedes the result. A validated acceptance needs no further POST to that recipient. Within this tab, automatic delivery honors Retry-After that the browser can read.
 - A guided authoring wizard and a full editor with accessible rich-text fields, a lujvo builder, and a gismu generator.
-- A personal view that verifies the snapshot records in a Web Worker and ranks words locally with the reader's private trust choices.
+- A personal view that ranks words in a Web Worker from the server's public ranking inputs and the reader's private trust choices.
 
 The app checks every saved row before it uses a package for results or names it as a search source. A row with a different definition language, a malformed list, or claims beyond the saved package limits makes the package invalid.
 
