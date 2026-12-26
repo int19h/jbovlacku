@@ -2318,7 +2318,7 @@ In a search response, virtual references and candidate fields are required in th
 A virtual lookup requires its complete descriptor in the query. The server makes sure that it hashes to the requested ID.
 A malformed or mismatched descriptor returns HTTP 400. A deterministically invalid base or permutation returns HTTP 422 with `invalid_virtual`.
 An unavailable virtual returns a null score and calculation, with its unavailable status and at least one reason. A conflicted base gives the reason `conflicted`, and an unselected import gives `not_selected`. Its word is null only if the snapshot has no body for the base.
-A null score has one of two meanings in a virtual lookup. With eligibility `unavailable`, the virtual has no score in this snapshot and view. With another eligibility, the server has no ranking of the word now, for example because its evaluation session ended. The calculation is null in that case too, and a client can ask again later.
+A null score has two meanings in a virtual lookup. With eligibility `unavailable`, the virtual has no score in this snapshot and view. With another eligibility, the server has no score to give now: it has no evaluation session for the snapshot and view, or the calculation did not complete within its limits. A client can ask again later, and it never shows such a null as a zero. The calculation is null too if no part of the ranking completed.
 A view that the server cannot evaluate returns HTTP 503 with code `resource_unavailable`, as for a word read.
 The client authenticates the base through the event and body endpoints before calling the local core or signing a judgment.
 `/events` and `/bodies` remain immutable-object routes. They never return a fabricated virtual envelope or body.
