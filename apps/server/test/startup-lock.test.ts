@@ -830,13 +830,19 @@ test("a stop signal in a recorded step of a start ends the process before the ne
         0,
       );
     db.close();
-    for (const [directory, last] of [
-      [source, "startSemanticIndexing"],
-      [cold, "queueMaterialization"],
-      [earlier, "queueMaterialization"],
+    // The build for one record with a body has seven parts. A deleted turn
+    // makes the recorded list shorter.
+    for (const [directory, last, parts] of [
+      [source, "startSemanticIndexing", 7],
+      [cold, "queueMaterialization", 0],
+      [earlier, "queueMaterialization", 7],
     ] as const) {
       const all = (await stepsOf(directory)).steps;
       t.diagnostic(all.join(", "));
+      assert.ok(
+        all.filter((step) => step.endsWith(" buildKeptState")).length >= parts,
+        all.join(", "),
+      );
       const end = all.findIndex((step) => step.endsWith(` ${last}`));
       assert.notEqual(end, -1, all.join(", "));
       const results = await Promise.all(
