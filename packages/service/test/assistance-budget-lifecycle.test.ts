@@ -170,7 +170,10 @@ test("one network gets half the hourly and daily budget and leaves another netwo
       "192.0.2.1",
     ))!;
     assert.equal(response.status, 429, period);
-    assert.equal(((await response.json()) as any).code, "billing_limit");
+    assert.equal(
+      ((await response.json()) as any).code,
+      "billing_network_limit",
+    );
     await accepted(app, "192.0.2.2");
   }
 });
@@ -203,7 +206,7 @@ test("IPv6 retained capacity and spending count both the /64 and the /48", async
     "2001:db8:1:2::/64",
   ))!;
   assert.equal(blocked.status, 429);
-  assert.equal(((await blocked.json()) as any).code, "billing_limit");
+  assert.equal(((await blocked.json()) as any).code, "billing_network_limit");
   await accepted(spend, "2001:db8:2:1::/64");
 });
 

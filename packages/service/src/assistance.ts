@@ -2580,37 +2580,24 @@ export class AssistanceService {
         429,
         { "retry-after": String(seconds) },
       );
-    if (failures.some((item) => item.hasActive)) {
-      const serverScoped = failures.some(
-        (item) => item.kind === "server" || item.kind === "monthly",
-      );
-      return json(
-        errorShape(
-          "billing_pending",
-          serverScoped
-            ? `AI help is busy for now on this server until ${utcTimeText(finalReleaseAt, now)}.`
-            : `AI help is not available for you until ${utcTimeText(finalReleaseAt, now)}.`,
-        ),
-        429,
-        { "retry-after": String(seconds) },
-      );
-    }
-    const serverScoped = failures.some(
-      (item) =>
-        item.kind === "server" ||
-        item.kind === "monthly" ||
-        item.kind === "history",
-    );
-    return json(
-      errorShape(
-        "billing_limit",
-        serverScoped
-          ? `AI help is used up for now on this server until ${utcTimeText(finalReleaseAt, now)}.`
-          : `AI help is not available for you until ${utcTimeText(finalReleaseAt, now)}.`,
-      ),
-      429,
-      { "retry-after": String(seconds) },
-    );
+    const time = utcTimeText(finalReleaseAt, now);
+    const [code, message] = failures.every((item) => item.kind === "network")
+      ? [
+          "billing_network_limit",
+          `AI help is not available for you until ${time}.`,
+        ]
+      : failures.some((item) => item.hasActive)
+        ? [
+            "billing_pending",
+            `AI help is busy for now on this server until ${time}.`,
+          ]
+        : [
+            "billing_limit",
+            `AI help is used up for now on this server until ${time}.`,
+          ];
+    return json(errorShape(code, message), 429, {
+      "retry-after": String(seconds),
+    });
   }
   /** Successful operator batches share a conservative charge row for each hour. */
   private compactOperatorCosts() {
@@ -2895,7 +2882,7 @@ export class AssistanceService {
       return this.retry(
         `AI help is not available for you until ${utcTimeText(until, now)}.`,
         [until],
-        "billing_limit",
+        "billing_network_limit",
       );
     // Only a session with finished results can free a place by itself.
     if (

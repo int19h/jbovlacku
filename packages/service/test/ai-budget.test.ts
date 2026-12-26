@@ -999,7 +999,7 @@ test("9.6.6a: 50 sequential 0.01 USD requests in an hour succeed for one network
   assert.equal(blocked.status, 429);
   assert.equal(
     ((await blocked.json()) as { code: string }).code,
-    "billing_limit",
+    "billing_network_limit",
   );
   assert.ok(Number(blocked.headers.get("retry-after")) > 3600);
 
@@ -2215,8 +2215,10 @@ test("9.3: the hourly number of tasks of one network names the time and no earli
   ))!;
   assert.equal(refused.status, 429);
   assert.equal(refused.headers.get("retry-after"), "3600");
-  assert.equal(
-    ((await refused.json()) as { message: string }).message,
-    "AI help is not available for you until 10:00 UTC.",
-  );
+  assert.deepEqual(await refused.json(), {
+    code: "billing_network_limit",
+    message: "AI help is not available for you until 10:00 UTC.",
+    event: null,
+    field: null,
+  });
 });

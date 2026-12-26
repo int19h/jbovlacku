@@ -452,8 +452,8 @@ test("9.3: editor shows clear text and stays usable by hand for every AI budget 
     expected: RegExp;
   }[] = [
     {
-      code: "billing_limit",
-      message: "AI help is not available for you until 14:30 UTC.",
+      code: "billing_network_limit",
+      message: "The server can word this in any way.",
       retryAfter: "1800",
       expected:
         /AI help is not available for you until .+\. You can fill the fields in by hand\./,
@@ -465,6 +465,21 @@ test("9.3: editor shows clear text and stays usable by hand for every AI budget 
       retryAfter: "45",
       expected:
         /Another AI task from your network still runs\. Try again after .+\. You can fill the fields in by hand\./,
+    },
+    {
+      code: "billing_limit",
+      message: "The server can word this in any way.",
+      retryAfter: "1800",
+      expected:
+        /AI help is used up for now on this server until .+\. You can fill the fields in by hand\./,
+    },
+    {
+      code: "quota",
+      message:
+        "The private inference quota is exhausted. Save or dismiss earlier results, then try again.",
+      retryAfter: "100",
+      expected:
+        /The private inference quota is exhausted\. Save or dismiss earlier results, then try again\. You can fill the fields in by hand\./,
     },
     {
       code: "billing_pending",

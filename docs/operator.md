@@ -51,6 +51,7 @@ Model and embedding prices are configuration variables (`JVC_AI_INPUT_PRICE`, `J
 If you change the model or route, update its prices before you enable AI assistance.
 At the default prices, the largest request at the byte limits reserves 4.31 USD, below the 5 USD hourly server limit.
 If you raise the prices, raise `JVC_AI_HOURLY_BUDGET_USD` in proportion, or large requests fail as too large.
+From about 2.3 times the default prices, the largest request also passes the 10 USD limit for 24 hours, so raise `JVC_AI_DAILY_BUDGET_USD` too.
 When the largest byte-limit reservation exceeds the smallest server limit, startup logs `ai_limit_small`.
 
 Each call tells the provider to refuse a price above the configured one.

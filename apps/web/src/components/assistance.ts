@@ -1285,20 +1285,12 @@ export function assistanceAction(
           message = `AI help is used up for this month on this server until ${retryDate(retryAt)}.`;
         else if (value.code === "billing_network_busy")
           message = `Another AI task from your network still runs. Try again after ${retryTime(retryAt)}.`;
-        else if (
-          value.code === "billing_limit" ||
-          value.code === "billing_pending"
-        ) {
-          if (
-            typeof value.message === "string" &&
-            value.message.startsWith("AI help is not available for you")
-          )
-            message = `AI help is not available for you until ${retryTime(retryAt)}.`;
-          else if (value.code === "billing_pending")
-            message = `AI help is busy for now on this server until ${retryTime(retryAt)}.`;
-          else
-            message = `AI help is used up for now on this server until ${retryTime(retryAt)}.`;
-        }
+        else if (value.code === "billing_network_limit")
+          message = `AI help is not available for you until ${retryTime(retryAt)}.`;
+        else if (value.code === "billing_pending")
+          message = `AI help is busy for now on this server until ${retryTime(retryAt)}.`;
+        else if (value.code === "billing_limit")
+          message = `AI help is used up for now on this server until ${retryTime(retryAt)}.`;
       }
       throw Object.assign(new Error(message), {
         code: value.code,

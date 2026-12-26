@@ -421,7 +421,7 @@ test("query admission shares IPv4, IPv6 /64, and IPv6 /48 spending identities", 
     await service.embed(input, query(first));
     await assert.rejects(
       service.embed(input, query(second)),
-      rejectCode("billing_limit"),
+      rejectCode("billing_network_limit"),
     );
     assert.equal(entries(budgetStore).length, 1);
     await service.embed(input, query("203.0.113.7"));
