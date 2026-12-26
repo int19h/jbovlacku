@@ -487,6 +487,16 @@ test("N9 [F]: pressing Search moves focus to #similar-h and never drops focus to
     await page.evaluate(() => {
       const steps: string[] = [];
       (globalThis as any).__n9FocusSteps = steps;
+      const look = () => {
+        if (
+          document.activeElement === document.body &&
+          steps[steps.length - 1] !== "BODY"
+        ) {
+          steps.push("BODY");
+        }
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
       document.addEventListener("focusin", (event) => {
         const el = event.target as HTMLElement | null;
         if (!el) return;
@@ -502,9 +512,6 @@ test("N9 [F]: pressing Search moves focus to #similar-h and never drops focus to
   const similarHeading = page.locator("#similar-h");
   await expect(page.locator("dialog")).toHaveCount(0);
   await expect(similarHeading).toBeFocused();
-  const focusSteps = await page.evaluate(
-    () => ((globalThis as any).__n9FocusSteps as string[] | undefined) ?? [],
-  );
   releaseFirst();
   if (nativeDialogs === 0) {
     await expect(
@@ -516,12 +523,13 @@ test("N9 [F]: pressing Search moves focus to #similar-h and never drops focus to
   const activeAfterRun = await page.evaluate(() => ({
     tag: document.activeElement?.tagName ?? null,
     id: document.activeElement?.id ?? null,
+    steps: ((globalThis as any).__n9FocusSteps as string[] | undefined) ?? [],
   }));
 
   expect(activeAfterRun.tag).not.toBe("BODY");
   expect(activeAfterRun.id).toBe("similar-h");
   expect(nativeDialogs).toBe(0);
-  expect(focusSteps).toEqual(["similar-h"]);
+  expect(activeAfterRun.steps).toEqual(["similar-h"]);
 });
 
 test("N10: navigating back while the nearby dialog is open removes the dialog, sends zero requests, and keeps focus off body", async ({

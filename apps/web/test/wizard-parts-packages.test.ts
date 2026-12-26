@@ -1260,6 +1260,7 @@ test("P20 [F]: uncommitted values in all four change-only fields survive a packa
     exact: true,
   });
   await expect(btn1).toBeVisible({ timeout: 3000 });
+  await tab1.waitForTimeout(450);
   await expect(otherRafsi).toHaveValue("san, sa'e", { timeout: 1500 });
   await expect(otherRafsi).toBeFocused();
   await btn1.evaluate((el: HTMLElement) => el.click());
@@ -1295,6 +1296,7 @@ test("P20 [F]: uncommitted values in all four change-only fields survive a packa
     exact: true,
   });
   await expect(btn2).toBeVisible({ timeout: 3000 });
+  await tab1.waitForTimeout(450);
   await expect(otherSource).toHaveValue("cukta", { timeout: 1500 });
   await expect(otherSource).toBeFocused();
   await btn2.evaluate((el: HTMLElement) => el.click());
@@ -1347,6 +1349,7 @@ test("P20 [F]: uncommitted values in all four change-only fields survive a packa
     exact: true,
   });
   await expect(btn3).toBeVisible({ timeout: 3000 });
+  await tab1.waitForTimeout(450);
   await expect(langTag).toHaveValue("fr", { timeout: 1500 });
   await expect(langTag).toBeFocused();
   await btn3.evaluate((el: HTMLElement) => el.click());
@@ -1401,6 +1404,7 @@ test("P20 [F]: uncommitted values in all four change-only fields survive a packa
     exact: true,
   });
   await expect(btn4).toBeVisible({ timeout: 3000 });
+  await tab1.waitForTimeout(450);
   await expect(weightNum).toHaveValue("27", { timeout: 1500 });
   await expect(weightNum).toBeFocused();
   await btn4.evaluate((el: HTMLElement) => el.click());
