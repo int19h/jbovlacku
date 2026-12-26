@@ -583,11 +583,19 @@ test("account rows that the evaluator cannot write fail", async (t) => {
       { ...base, controller_candidates: [claim, other] },
     ],
     [
-      "controlled with a witness that claims the controller without observations",
+      "controlled with a first witness that claims the controller without observations",
       {
         ...base,
         contributions: [group(1, [claim], []), second],
         current_observations: [obs("c")],
+      },
+    ],
+    [
+      "controlled with a second witness that claims the controller without observations",
+      {
+        ...base,
+        contributions: [first, group(2, [claim], [])],
+        current_observations: [obs("a")],
       },
     ],
     [
