@@ -346,6 +346,56 @@ test("9.6.5: meaning search at a reached budget limit shows word results and the
       definitions.getByRole("link", { name: "cukta", exact: true }),
     ).toBeVisible();
 
+    // Every refusal keeps the button, and a short one says that the search is busy.
+    const again = meaning.getByRole("button", {
+      name: "Try meaning search again",
+      exact: true,
+    });
+    await expect(again).toBeVisible();
+    let refusal: { code: string; seconds: string } | null = null;
+    let attempts = 0;
+    await page.route("**/api/v1/search/semantic", async (route) => {
+      attempts++;
+      if (!refusal) return route.fallback();
+      await route.fulfill({
+        status: 429,
+        headers: { "retry-after": refusal.seconds },
+        json: {
+          code: refusal.code,
+          message: "The server refuses the search.",
+          event: null,
+          field: null,
+        },
+      });
+    });
+    for (const [code, seconds, text] of [
+      ["embedding_busy", "90", /Meaning search is busy\. Try again soon\./],
+      [
+        "billing_network_busy",
+        "90",
+        /Meaning search is busy\. Try again soon\./,
+      ],
+      ["billing_pending", "90", /Meaning search is busy\. Try again soon\./],
+      ["billing_limit", "3000", /Meaning search is not available until /],
+      ["embedding_rate_limited", "5", /Meaning search is not available until /],
+    ] as const) {
+      refusal = { code, seconds };
+      const before = attempts;
+      await again.click();
+      await expect.poll(() => attempts).toBe(before + 1);
+      await expect(meaning).toContainText(text);
+      await expect(again).toBeVisible();
+    }
+    // A place is free again, although the latest possible time has not passed.
+    refusal = null;
+    provider.monthlyBudgetUsd = 200;
+    await again.click();
+    await expect(
+      meaning.getByRole("link", { name: "cukta", exact: true }),
+    ).toBeVisible();
+    await expect(again).toHaveCount(0);
+    provider.monthlyBudgetUsd = 100;
+
     // 2. Editor at the reached limit: shows the limit notice with date and remains usable by hand.
     await page.goto("/new");
     await page

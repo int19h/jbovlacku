@@ -95,6 +95,11 @@ function savedMeaning(query: string, language: string): SavedMeaning | null {
   return saved;
 }
 
+const busyCodes = new Set([
+  "embedding_busy",
+  "billing_network_busy",
+  "billing_pending",
+]);
 /** Meaning search has its own inline consent and never blocks lexical results. */
 export async function meaningSearchGroup(
   host: HTMLElement,
@@ -417,20 +422,23 @@ export async function meaningSearchGroup(
         if (!live()) return;
         saved = null;
         const recovery = el("div", { class: "stack-s" });
-        if (error instanceof RequestError && error.status === 429) {
-          const line =
-            error.retryAt !== null
-              ? `Meaning search is not available until ${retryTime(error.retryAt)}.`
-              : `Meaning search is not available right now. ${describe(error)}`;
+        if (
+          error instanceof RequestError &&
+          error.status === 429 &&
+          error.retryAt !== null
+        ) {
+          const time = retryTime(error.retryAt);
+          // These codes name the latest possible time. A place is often free much earlier.
+          const line = busyCodes.has(error.code ?? "")
+            ? `Meaning search is busy. Try again soon. It is available again by ${time} at the latest.`
+            : `Meaning search is not available until ${time}.`;
           setStatus("", line);
           recovery.append(p(line, "notice"));
-        } else {
-          setStatus(`Meaning search failed. ${describe(error)}`);
-          appendReadRetry(recovery, error, context, app.announce);
-          recovery.append(
-            button("Try meaning search again", () => void run(true)),
-          );
-        }
+        } else setStatus(`Meaning search failed. ${describe(error)}`);
+        appendReadRetry(recovery, error, context, app.announce);
+        recovery.append(
+          button("Try meaning search again", () => void run(true)),
+        );
         provenance.before(recovery);
       } finally {
         if (live()) {
