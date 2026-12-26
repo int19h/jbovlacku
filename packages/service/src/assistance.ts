@@ -810,29 +810,30 @@ export function estimateAssistanceCost(
     0,
   );
 }
+const smallestRequest = (operation: Operation): AssistRequest => ({
+  operation,
+  draft_revision: "a",
+  language: "aa",
+  meaning: "a",
+  current: {
+    word_type: null,
+    classification: null,
+    spelling: "",
+    text: [],
+    frame: null,
+    glosses: [],
+    formation: null,
+    compound: null,
+  },
+  context: [],
+  profile: "default",
+});
 /** Use the smallest draft shapes that each operation accepts. */
 export function minimumAssistanceCost(
   config: ProviderConfig,
   operation: Operation,
 ): number {
-  const request: AssistRequest = {
-    operation,
-    draft_revision: "a",
-    language: "aa",
-    meaning: "a",
-    current: {
-      word_type: null,
-      classification: null,
-      spelling: "",
-      text: [],
-      frame: null,
-      glosses: [],
-      formation: null,
-      compound: null,
-    },
-    context: [],
-    profile: "default",
-  };
+  const request = smallestRequest(operation);
   if (operation === "cmavo-class")
     request.current.classification = { kind: "cmavo", selmaho: [] };
   if (operation === "places-glosses")
@@ -852,6 +853,15 @@ export function minimumAssistanceCost(
         }),
     );
   }
+  return estimateAssistanceCost(request, [], config);
+}
+/**
+ * The reservation of help with places for an ordinary root word. The second task of
+ * one network must leave this amount free in the server's hour for other networks.
+ */
+function ordinaryPlacesCost(config: ProviderConfig): number {
+  const request = smallestRequest("places-glosses");
+  request.meaning = "M".repeat(4096);
   return estimateAssistanceCost(request, [], config);
 }
 function smallestServerLimitUsd(config: ProviderConfig): number {
@@ -1459,7 +1469,6 @@ interface Job {
   networkUnits: string[];
   readUntil: number;
   budgetId: string;
-  costReports: number;
   owner: string;
   network: string;
   deadline: number;
@@ -2406,6 +2415,14 @@ export class AssistanceService {
       }),
     );
   }
+  /** The amount that the server holds in a window, with the full reservations. */
+  private held(now: number, window: number): number {
+    let total = 0;
+    for (const entry of this.budgetEntries.values())
+      if (entry.active || entry.at + window > now)
+        total += Math.max(entry.reservedUsd, entry.settledUsd);
+    return total;
+  }
   private spendingLimit(
     estimate: number,
     config: ProviderConfig,
@@ -2426,25 +2443,18 @@ export class AssistanceService {
       kind: "server" | "monthly" | "network" | "history";
       releaseAt: number;
       hasActive: boolean;
-      heldByActiveOnly: boolean;
     };
     const failures: Failure[] = [];
+    let monthUsedUp = false;
     for (const [limitName, window, limit] of [
       ["hourly", 3600000, config.hourlyBudgetUsd],
       ["daily", 86400000, config.dailyBudgetUsd],
     ] as const) {
+      let total = this.held(now, window);
+      if (total + estimate <= limit) continue;
       const entries = [...this.budgetEntries.values()].filter(
         (entry) => entry.active || entry.at + window > now,
       );
-      let total = entries.reduce(
-        (sum, entry) => sum + Math.max(entry.reservedUsd, entry.settledUsd),
-        0,
-      );
-      if (total + estimate <= limit) continue;
-      const afterDeadlineTotal = entries.reduce((sum, entry) => {
-        const charged = Math.max(entry.reservedUsd, entry.settledUsd);
-        return sum + (entry.active ? entry.settledUsd : charged);
-      }, 0);
       const hasActive = entries.some((entry) => {
         const job = this.jobs.get(entry.id);
         return entry.active && (!job || this.activeJob(job));
@@ -2478,7 +2488,6 @@ export class AssistanceService {
         kind: "server",
         releaseAt,
         hasActive,
-        heldByActiveOnly: afterDeadlineTotal + estimate <= limit,
       });
     }
     const monthlyBudget = config.monthlyBudgetUsd ?? 100;
@@ -2493,13 +2502,12 @@ export class AssistanceService {
           break;
         }
       }
+      monthUsedUp = monthly.afterDeadlineTotal + estimate > monthlyBudget;
       this.recordServerLimitReached("monthly", releaseAt, estimate, now);
       failures.push({
         kind: "monthly",
         releaseAt,
         hasActive: monthly.hasActive,
-        heldByActiveOnly:
-          monthly.afterDeadlineTotal + estimate <= monthlyBudget,
       });
     }
     for (const hash of networkHashes) {
@@ -2543,7 +2551,6 @@ export class AssistanceService {
           kind: "network",
           releaseAt,
           hasActive,
-          heldByActiveOnly: false,
         });
       }
     }
@@ -2558,14 +2565,11 @@ export class AssistanceService {
           ),
         ),
         hasActive: false,
-        heldByActiveOnly: false,
       });
     if (!failures.length) return null;
     const finalReleaseAt = Math.max(...failures.map((item) => item.releaseAt));
     const seconds = Math.max(1, Math.ceil((finalReleaseAt - now) / 1000));
-    if (
-      failures.some((item) => item.kind === "monthly" && !item.heldByActiveOnly)
-    )
+    if (monthUsedUp)
       return json(
         errorShape(
           "billing_monthly_limit",
@@ -3094,43 +3098,30 @@ export class AssistanceService {
           // One lock covers durable spending, quotas, retained slots and execution slots.
           const units = this.networkUnits(network);
           const now = this.now();
-          const activeJobs = [...this.jobs.values()].filter((job) =>
-            this.activeJob(job),
-          );
-          const activeDeadlines: number[] = [];
-          for (const unit of units) {
-            const matching = activeJobs.filter((job) =>
-              job.networkUnits.includes(unit),
-            );
-            if (matching.length >= MAX_NETWORK_CONCURRENT_REQUESTS) {
-              const sorted = matching
-                .map((job) => job.deadline)
-                .sort((a, b) => a - b);
-              activeDeadlines.push(
-                sorted[matching.length - MAX_NETWORK_CONCURRENT_REQUESTS],
-              );
-            }
-          }
-          if (activeDeadlines.length) {
-            const busyUntil = Math.max(...activeDeadlines);
-            return this.retry(
-              `Another AI task from your network still runs. Try again after ${utcTimeText(busyUntil, now)}.`,
-              [busyUntil],
+          const networkBusy = (until: number) =>
+            this.retry(
+              `Another AI task from your network still runs. Try again after ${utcTimeText(until, now)}.`,
+              [until],
               "billing_network_busy",
             );
-          }
-          const limited = this.admissionLimit(owner, session, network, config);
-          if (limited) return limited;
           const hashes = await this.networkHashes(units);
           const busyUntil = this.networkBusyDeadline(hashes);
-          if (busyUntil !== null)
-            return this.retry(
-              `Another AI task from your network still runs. Try again after ${utcTimeText(busyUntil, now)}.`,
-              [busyUntil],
-              "billing_network_busy",
-            );
+          if (busyUntil !== null) return networkBusy(busyUntil);
+          const limited = this.admissionLimit(owner, session, network, config);
+          if (limited) return limited;
           const spending = this.spendingLimit(estimate, config, hashes);
           if (spending) return spending;
+          const own = [...this.jobs.values()].find(
+            (job) =>
+              this.activeJob(job) &&
+              job.networkUnits.some((unit) => units.includes(unit)),
+          );
+          if (
+            own &&
+            this.held(now, 3600000) + estimate + ordinaryPlacesCost(config) >
+              config.hourlyBudgetUsd
+          )
+            return networkBusy(own.deadline);
           const resumed = this.resumedServerLimits(config, now);
           const id = crypto.randomUUID();
           const deadline =
@@ -3177,7 +3168,6 @@ export class AssistanceService {
             networkUnits: units,
             readUntil: Infinity,
             budgetId: id,
-            costReports: 0,
             owner,
             network,
             deadline,
@@ -3208,10 +3198,8 @@ export class AssistanceService {
             input,
             {
               ...config,
-              onCost: async (reported, estimated) => {
-                job.costReports++;
-                await this.settleCost(id, reported, estimated);
-              },
+              onCost: (reported, estimated) =>
+                this.settleCost(id, reported, estimated),
             },
             context,
           );
@@ -3366,9 +3354,8 @@ export class AssistanceService {
           entry.active = false;
           // Each sent answer already counts its cost or its worst case.
           // The part for answers that were never sent is free again.
-          if (job.costReports === (log?.answers ?? 0)) entry.reservedUsd = 0;
-          if (entry.settledUsd === 0 && entry.reservedUsd === 0)
-            this.budgetEntries.delete(job.budgetId);
+          entry.reservedUsd = 0;
+          if (entry.settledUsd === 0) this.budgetEntries.delete(job.budgetId);
           await this.saveBudget();
         });
       } catch {

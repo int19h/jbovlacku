@@ -2470,3 +2470,110 @@ test("9.2: with the default values two large tasks of one author and help with p
     gate.resolve();
   }
 });
+
+for (const { name, spentUsd, pair, starts } of [
+  {
+    name: "two large tasks on an empty hour",
+    spentUsd: 0,
+    pair: ["large", "large"],
+    starts: true,
+  },
+  {
+    name: "a request at the byte limits and a large task",
+    spentUsd: 0,
+    pair: ["largest", "large"],
+    starts: false,
+  },
+  {
+    name: "two tasks for places in an hour with 3 USD spent",
+    spentUsd: 3,
+    pair: ["places", "places"],
+    starts: false,
+  },
+] as const)
+  test(`9.2: the second task of one network leaves room for help with places of another network: ${name}`, async (t) => {
+    const clock = Date.UTC(2026, 11, 22, 9, 0, 0);
+    t.mock.method(Date, "now", () => clock);
+    const gate = deferred();
+    const provider: ProviderConfig = {
+      ...providerConfig(
+        { JVC_AI_ENABLED: "enabled" },
+        async () => "disposable-d2-key",
+      )!,
+      fetch: (async (url) => {
+        if (String(url).endsWith("/embeddings")) return queryVector();
+        await gate.promise;
+        return Response.json(definitionCompletion(0.01));
+      }) as typeof fetch,
+    };
+    const largest = byteLimitCompoundRequest();
+    const requests = {
+      largest: largest.request,
+      large: gismuPlacesRequestWithReservation(2.52, provider).request,
+      places: gismuPlacesRequestWithReservation(1.8, provider).request,
+    };
+    const app = buildApp(
+      provider,
+      () => clock,
+      {
+        budgetStore: {
+          load: async () => ({
+            version: 3 as const,
+            networkHashKey: "ab".repeat(32),
+            entries: spentUsd
+              ? [
+                  {
+                    id: "earlier",
+                    at: clock - 60000,
+                    reservedUsd: 0,
+                    settledUsd: spentUsd,
+                    active: false,
+                    networkHashes: ["cd".repeat(32)],
+                    deadline: clock - 60000,
+                    costKnown: true,
+                  },
+                ]
+              : [],
+            days: [],
+          }),
+          save: async () => {},
+        },
+      },
+      largest.context,
+    );
+    const network = "198.51.100.1";
+    const headers = await app.session(network);
+    const start = async (
+      kind: keyof typeof requests,
+      from: string,
+      session: Record<string, string>,
+    ) => (await app.route("/assist", session, requests[kind], from))!;
+    try {
+      const first = await start(pair[0], network, headers);
+      assert.equal(first.status, 202, await first.clone().text());
+      const second = await start(pair[1], network, headers);
+      if (starts) assert.equal(second.status, 202, await second.clone().text());
+      else {
+        assert.equal(second.status, 429);
+        assert.equal(second.headers.get("retry-after"), "120");
+        assert.deepEqual(await second.json(), {
+          code: "billing_network_busy",
+          message:
+            "Another AI task from your network still runs. Try again after 09:02 UTC.",
+          event: null,
+          field: null,
+        });
+        // The rule is for a second task. A meaning search beside the first one runs.
+        const found = await app.service.embed(
+          [new TextEncoder().encode("travel")],
+          { kind: "query", network, route: "nebius" },
+        );
+        assert.equal(found.vectors.length, 1);
+      }
+      const other = "203.0.113.2";
+      const places = await start("places", other, await app.session(other));
+      assert.equal(places.status, 202, await places.clone().text());
+    } finally {
+      gate.resolve();
+    }
+  });
