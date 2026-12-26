@@ -43,6 +43,7 @@ import {
   hintForChoice,
   kindChoices,
   retiredTagMeaning,
+  signedTags,
   replaceRetiredHintTag,
   editorText,
   editorToRichText,
@@ -89,6 +90,8 @@ import {
 import { renderLegacyDraft } from "./meaning.ts";
 import { emptyRequest, openRequest, revisionRequest } from "./request.ts";
 import { describeArity } from "../../components/definition.ts";
+import { showSignedAddress } from "../../components/signed-addresses.ts";
+import { signedAddress } from "../../model/address.ts";
 
 type RetainedRichField = (
   owner: object,
@@ -195,7 +198,7 @@ function hintEditor(
   const emit = () => {
     const cleaned = alternatives
       .map((a) => ({
-        tags: [...new Set(a.tags.map((t) => t.trim()).filter(Boolean))].sort(),
+        tags: signedTags(a.tags),
         abstractor: a.abstractor?.trim() || null,
         relation_arity: a.relation_arity,
       }))
@@ -276,6 +279,12 @@ function hintEditor(
         emit();
         renderRetiredNotices();
       });
+      showSignedAddress(tags.input, (typed) =>
+        typed
+          .split(",")
+          .map((tag) => signedAddress(tag) ?? tag)
+          .join(","),
+      );
       const abstractor = field(`Abstractor for alternative ${index + 1}`, {
         options: [
           { value: "", label: "none" },
@@ -1856,6 +1865,7 @@ export async function placesPage(
           source.url = url.input.value.trim() || null;
           saver.touch();
         });
+        showSignedAddress(url.input);
         const event = field(`Source ${i + 1} record`, {
           value: source.event ?? "",
           wrapperClass: "",

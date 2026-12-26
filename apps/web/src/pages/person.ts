@@ -25,6 +25,17 @@ import {
   forgetProfile,
 } from "../components/attribution.ts";
 import { countNodes, renderRichText } from "../model/richtext.ts";
+import {
+  ADDRESS_RULE,
+  signedAddress,
+  signedAddresses,
+} from "../model/address.ts";
+import { recordProblem } from "../model/record-check.ts";
+import {
+  showSignedAddress,
+  signedAddressList,
+} from "../components/signed-addresses.ts";
+import { authorText } from "../../../../packages/core/src/browser.ts";
 import { routes, type RenderContext, type Route } from "../app/router.ts";
 import type { App } from "../app/context.ts";
 import {
@@ -702,6 +713,12 @@ async function profileEditor(
     value: (current?.links ?? []).join("\n"),
     hint: `One HTTPS address per line, at most ${PROFILE_LIMITS.links}.`,
   });
+  showSignedAddress(links.input, (typed) =>
+    typed
+      .split("\n")
+      .map((line) => signedAddress(line) ?? line)
+      .join("\n"),
+  );
   const problems = el("ul", {
     class: "notice small",
     style: "margin:8px 0;padding-left:20px",
@@ -728,7 +745,7 @@ async function profileEditor(
   /** Builds the body, or lists every problem. */
   const build = (): { body: ProfileBody | null; errors: string[] } => {
     const errors: string[] = [];
-    const nameValue = name.input.value.trim().normalize("NFC");
+    const nameValue = authorText(name.input.value);
     if ([...nameValue].length > PROFILE_LIMITS.name)
       errors.push(
         `The name has ${[...nameValue].length} characters. The limit is ${PROFILE_LIMITS.name}.`,
@@ -750,20 +767,23 @@ async function profileEditor(
       errors.push(
         `There are ${linkValues.length} links. The limit is ${PROFILE_LIMITS.links}.`,
       );
-    for (const value of linkValues) {
-      let ok = false;
-      try {
-        ok =
-          new URL(value).protocol === "https:" && value.startsWith("https://");
-      } catch {}
-      if (!ok) errors.push(`"${value}" is not an absolute HTTPS address.`);
-    }
-    return {
-      body: errors.length
-        ? null
-        : { name: nameValue, bio: bioRich, links: linkValues },
-      errors,
+    for (const value of linkValues)
+      if (signedAddress(value) === null)
+        errors.push(
+          `"${value}" is not an absolute HTTPS address. ${ADDRESS_RULE}`,
+        );
+    if (errors.length) return { body: null, errors };
+    const body = {
+      name: nameValue,
+      bio: signedAddresses(bioRich),
+      links: linkValues.map((value) => signedAddress(value)!),
     };
+    const problem = recordProblem(
+      { kind: "identity.profile" },
+      body,
+      "biography",
+    );
+    return problem ? { body: null, errors: [problem] } : { body, errors };
   };
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -805,6 +825,7 @@ async function profileEditor(
         text(` · ${fingerprintText(identity)}`, "fingerprint"),
       ),
       line,
+      signedAddressList(body.bio) ?? "",
       p(
         "This is a public signed claim with retained history. Signing replaces your current profile for readers. It does not remove earlier claims. The name never establishes authority. The fingerprint does.",
         "meta",
@@ -930,13 +951,26 @@ async function reportDialog(app: App, subject: string, opener: HTMLElement) {
       reason.input.focus();
       return;
     }
+    const action = {
+      kind: "report.set",
+      subject,
+      category: category.value,
+      value: "report",
+    };
+    const body = { text: signedAddresses(explanation) };
+    const problem = recordProblem(action, body, "explanation");
+    if (problem) {
+      app.announce(problem);
+      return;
+    }
     const preview = el(
       "div",
       { class: "stack small", style: "margin-top:12px" },
       p(
         `Public report about ${fingerprintText(subject)}: ${categories.find(([v]) => v === category.value)?.[1]}.`,
       ),
-      renderRichText(explanation, { placeHref: null }),
+      renderRichText(body.text, { placeHref: null }),
+      signedAddressList(body) ?? "",
       p(
         "Signed with your key. It does not ban anyone. It stays in history after a later clear.",
       ),
@@ -953,17 +987,7 @@ async function reportDialog(app: App, subject: string, opener: HTMLElement) {
           async () => {
             if (!(await app.session.firstSignatureDisclosure())) return;
             try {
-              const result = await app.signer.publish([
-                {
-                  action: {
-                    kind: "report.set",
-                    subject,
-                    category: category.value,
-                    value: "report",
-                  },
-                  body: { text: explanation },
-                },
-              ]);
+              const result = await app.signer.publish([{ action, body }]);
               app.announce(
                 announce.signed(
                   result,

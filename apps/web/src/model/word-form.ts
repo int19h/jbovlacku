@@ -1,6 +1,7 @@
 /** Pure word-form feedback shared by authoring screens and draft checks. */
 import {
   analyzeWord,
+  authorSpelling,
   morphologyProfile,
   stripAcuteAccents,
   type MorphologyProfile,
@@ -11,7 +12,7 @@ export function detectWord(
   spelling: string,
   profile: MorphologyProfile = "extended-v4",
 ) {
-  const word = spelling.trim().normalize("NFC");
+  const word = authorSpelling(spelling);
   const analysis = analyzeWord(profile, word);
   if (
     profile === "extended" &&
@@ -52,10 +53,11 @@ export function setExperimental(draft: { labels: string[] }, enabled: boolean) {
   if (enabled) draft.labels.push("experimental");
 }
 export function wordFormProfile(draft: WordFormDraft): MorphologyProfile {
-  const spelling = draft.spelling.trim().normalize("NFC");
+  const spelling = authorSpelling(draft.spelling);
   if (
     draft.compound &&
-    draft.evidenceForm?.trim().normalize("NFC") === spelling
+    draft.evidenceForm != null &&
+    authorSpelling(draft.evidenceForm) === spelling
   )
     return morphologyProfile(draft.compound.morphology);
   const saved = draft.lujvo?.restoredEvidenceHistory?.find(

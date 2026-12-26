@@ -7,18 +7,30 @@ import { circledPlace } from "./place-glyphs.ts";
  * apart from the editable definition prose and preserves every structured field.
  */
 import {
+  authorSpelling,
   canonicalize,
-  contentHash,
-  identityFromSeed,
-  inspectBody,
+  compareUtf8,
   interpretDefinition,
-  omitDefinitionDefaults,
-  signHeader,
-  utf8,
-  validateAction,
-  wordId,
+  isHttpsAddress,
+  isLanguageTag as language,
   stripAcuteAccents,
+  utf8,
+  wordId,
 } from "../../../../packages/core/src/browser.ts";
+import {
+  ADDRESS_RULE,
+  refusedAddresses,
+  signedAddress,
+  signedAddresses,
+  urlTarget,
+} from "./address.ts";
+import {
+  checkRecord,
+  invalidUnicode,
+  rafsiClaim,
+  rafsiProblem,
+  recordProblem,
+} from "./record-check.ts";
 import {
   CIRCLED,
   countNodes,
@@ -27,6 +39,7 @@ import {
   textToRichText,
 } from "./richtext.ts";
 import { wordFormFeedback, detectWord } from "./word-form.ts";
+import { coreErrorText } from "../lib/core-error.ts";
 import { placeGlyph } from "../lib/format.ts";
 import { cloneAssistance } from "./assistance.ts";
 import {
@@ -692,11 +705,6 @@ const TOKEN = new RegExp(
 );
 const unescape = (value: string, code = false) =>
   value.replace(code ? /\\([\\`])/gu : /\\([\\\]|`])/gu, "$1");
-/** Remove only characters that URL parsing ignores before reading the address. */
-const urlTarget = (value: string) =>
-  value
-    .replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/gu, "")
-    .replace(/[\t\n\r]/gu, "");
 /** Use the existing URL syntax for a stored address without its two slashes. */
 function editorUrl(value: string): string {
   if (/^https?:\/\//iu.test(value)) return value;
@@ -766,7 +774,7 @@ export function editorToRichText(
       if (/^https?:\/\//iu.test(url.trim()))
         nodes.push({ url, label: label === undefined ? url : unescape(label) });
       else {
-        const spelling = raw.trim().normalize("NFC");
+        const spelling = authorSpelling(raw);
         nodes.push({
           word: { language: "jbo", spelling },
           label: label === undefined ? spelling : unescape(label),
@@ -1214,13 +1222,6 @@ interface RichField {
   value: RichText;
   local: boolean;
 }
-/** A Unicode regex matches lone surrogates without matching valid pairs. */
-function invalidUnicode(value: unknown): boolean {
-  if (typeof value === "string") return /[\ud800-\udfff]/u.test(value);
-  if (value && typeof value === "object")
-    return Object.values(value).some(invalidUnicode);
-  return false;
-}
 /** Checks the nodes of one rich text field against the format rules. */
 function richProblems(
   entry: RichField,
@@ -1281,20 +1282,14 @@ function richProblems(
             if (advice) report(`${entry.label}: ${advice}`, false, false);
           } catch {
             report(
-              `${entry.label} has an invalid word link. Use a spelling of at most 256 UTF-8 bytes, without controls or edge spaces.`,
+              `${entry.label} has an invalid word link. Use a spelling of at most 256 UTF-8 bytes, without controls, edge spaces, or unassigned characters.`,
             );
           }
         }
-      } else if ("url" in node) {
-        let https = false;
-        try {
-          https = new URL(node.url).protocol === "https:";
-        } catch {}
-        if (!https)
-          report(
-            `${entry.label} links "${node.url}", which is not an HTTPS URL.`,
-          );
-      }
+      } else if ("url" in node && signedAddress(node.url) === null)
+        report(
+          `${entry.label} links "${node.url}", which is not a valid address. ${ADDRESS_RULE}`,
+        );
     }
 }
 const KNOWN_TAGS = new Set([
@@ -1347,7 +1342,7 @@ export function replaceRetiredHintTag(hint: TypeHint, tag: string): TypeHint {
             value === tag ? replacement : value,
           ),
         ),
-      ].sort(),
+      ].sort(compareUtf8),
     }))
     .filter((alternative) => {
       const key = alternativeKey(alternative);
@@ -1371,6 +1366,16 @@ const ABSTRACTORS = new Set([
   "za'i",
   "zu'o",
 ]);
+/** The tags to sign: trimmed, each custom tag in its signed form, in UTF-8 order. */
+export const signedTags = (tags: string[]): string[] =>
+  [
+    ...new Set(
+      tags
+        .map((tag) => tag.trim())
+        .filter(Boolean)
+        .map((tag) => signedAddress(tag) ?? tag),
+    ),
+  ].sort(compareUtf8);
 /** Checks a custom type hint against the format rules and returns the cleaned hint. */
 function hintProblems(
   hint: TypeHint,
@@ -1380,7 +1385,7 @@ function hintProblems(
   parentHint?: TypeHint | null,
 ): TypeHint {
   const alternatives = hint.alternatives.map((a) => ({
-    tags: [...new Set(a.tags.map((t) => t.trim()).filter(Boolean))].sort(),
+    tags: signedTags(a.tags),
     abstractor: a.abstractor?.trim() || null,
     relation_arity: a.relation_arity,
   }));
@@ -1420,10 +1425,10 @@ function hintProblems(
           message: `${label} keeps the retired tag "${tag}". ${retiredTagMeaning(tag)} ${change}${fromParent ? " The original signed body stays valid." : ""}`,
           blocking: true,
         });
-      } else if (!KNOWN_TAGS.has(tag) && !/^https:\/\/[^\s/]+/u.test(tag))
+      } else if (!KNOWN_TAGS.has(tag) && !isHttpsAddress(tag))
         problems.push({
           field,
-          message: `${label} uses the tag "${tag}". A tag is one of the named kinds or an HTTPS URL.`,
+          message: `${label} uses the tag "${tag}". A tag is one of the named kinds or an HTTPS URL. ${ADDRESS_RULE}`,
           blocking: true,
         });
     if (a.abstractor && !ABSTRACTORS.has(a.abstractor))
@@ -1435,7 +1440,6 @@ function hintProblems(
   }
   return { alternatives, note: hint.note };
 }
-const language = (tag: string) => /^[a-z]{1,8}(?:-[a-z0-9]{1,8})*$/.test(tag);
 function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
   if (draft.frameMode === "none") return null;
   const seen = new Set<number>();
@@ -1553,7 +1557,7 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
     const derivation = place.derivations
       .filter((d) => d.word.trim() || d.definition || countNodes(d.explanation))
       .flatMap((d, i) => {
-        const word = d.word.trim().normalize("NFC");
+        const word = authorSpelling(d.word);
         const which = `${label}'s derivation ${i + 1}`;
         if (!word)
           problems.push({
@@ -1737,8 +1741,7 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
 export const FORMATION_EVIDENCE = "formation evidence";
 /**
  * Checks the finished body with the shared core, exactly as admission will.
- * A disposable key signs a throwaway header, so no real key or history is
- * involved. The core's reason names the rule, not the field.
+ * The core's reason names the rule, not the field.
  */
 export function coreProblems(
   body: DefinitionBody,
@@ -1748,37 +1751,27 @@ export function coreProblems(
 ): DraftProblem[] {
   try {
     assertFiniteDraftNumbers(body);
-    const canonical = utf8(
-      canonicalize(utf8(JSON.stringify(omitDefinitionDefaults(body)))),
-    );
-    const seed = crypto.getRandomValues(new Uint8Array(32));
-    const header = {
-      version: 1 as const,
-      issuer: identityFromSeed(seed),
-      previous: [],
-      nonce: "0".repeat(32),
-      action: {
+    const check = checkRecord(
+      {
         kind: "definition.publish",
         word: id,
         language: body.language,
         parents: [...parents].sort(),
         origin,
       },
-      content: { hash: contentHash(canonical), bytes: canonical.length },
-    };
-    const envelope = utf8(JSON.stringify(signHeader(seed, header)));
+      body,
+    );
     const problems: DraftProblem[] = [];
-    if (!validateAction(envelope))
+    if (!check.action)
       problems.push({
         field: "body",
         message: "The format rules reject the action header for this word.",
         blocking: true,
       });
-    const result = inspectBody(envelope, canonical);
-    if (result.availability !== "valid")
+    if (check.body !== null)
       problems.push({
         field: "body",
-        message: `The format rules reject the body: ${result.reason ?? result.availability}.`,
+        message: `The format rules reject the body: ${check.body}.`,
         blocking: true,
       });
     return problems;
@@ -1788,7 +1781,7 @@ export function coreProblems(
         field: "body",
         message: invalidUnicode(body)
           ? "The definition contains an invalid Unicode character. Replace that character before publishing."
-          : `The shared core could not check the body: ${error instanceof Error ? error.message : String(error)}.`,
+          : `The shared core could not check the body: ${coreErrorText(error)}.`,
         blocking: true,
       },
     ];
@@ -1890,7 +1883,7 @@ export function draftToBody(input: Draft): {
       });
   }
   const rich: RichField[] = [];
-  const spelling = draft.spelling.trim().normalize("NFC");
+  const spelling = authorSpelling(draft.spelling);
   if (!spelling)
     problems.push({
       field: "spelling",
@@ -2111,10 +2104,10 @@ export function draftToBody(input: Draft): {
       locator: s.locator?.trim() ? s.locator : null,
     }));
   for (const source of sources) {
-    if (source.url && !/^https:\/\/[^\s/]+/u.test(source.url))
+    if (source.url && signedAddress(source.url) === null)
       problems.push({
         field: "sources",
-        message: `Source link "${source.url}" must use HTTPS.`,
+        message: `Source link "${source.url}" is not a valid address. ${ADDRESS_RULE}`,
         blocking: true,
       });
     if (source.event && !/^jve1:[0-9a-f]{64}$/.test(source.event))
@@ -2149,20 +2142,33 @@ export function draftToBody(input: Draft): {
         "Places are filled in but the structure is unspecified. Choose a structure or the places are not published.",
       blocking: false,
     });
+  const claimWord = wordId({ language: "jbo", spelling: "a" });
   draft.rafsiClaims.forEach((claim, index) => {
-    const rafsi = claim.rafsi.trim().normalize("NFC");
-    if (!rafsi)
-      problems.push({
+    const label = `Rafsi claim ${index + 1}`;
+    const refuse = (message: string) =>
+      problems.push({ field: "rafsi", message, blocking: true });
+    const rafsi = authorSpelling(claim.rafsi);
+    if (!rafsi) return refuse("A rafsi claim needs a spelling.");
+    const refused = rafsiProblem(claimWord, rafsi);
+    if (refused) return refuse(`${label} ${refused}`);
+    const known = problems.length;
+    const rationale = richValue(claim.rationale);
+    richProblems(
+      {
         field: "rafsi",
-        message: "A rafsi claim needs a spelling.",
-        blocking: true,
-      });
-    else if (stripAcuteAccents(rafsi) !== rafsi)
-      problems.push({
-        field: "rafsi",
-        message: `Rafsi claim ${index + 1} requires a spelling without acute accents.`,
-        blocking: true,
-      });
+        key: richFieldKey(claim, "rationale", false),
+        label: `${label}'s rationale`,
+        value: rationale,
+        local: false,
+      },
+      new Set(),
+      problems,
+    );
+    if (problems.slice(known).some((problem) => problem.blocking)) return;
+    // The headword has its own problem, so this check uses a word that is always valid.
+    const { action, body } = rafsiClaim(claimWord, "a", rafsi, rationale);
+    const record = recordProblem(action, body, "rationale");
+    if (record) refuse(`${label}: ${record}`);
   });
   // Formation evidence describes one exact form. Another spelling needs new evidence.
   if (
@@ -2199,6 +2205,16 @@ export function draftToBody(input: Draft): {
           });
       }
     });
+  for (const [field, label, evidence] of [
+    ["formation", "The generation evidence", formation],
+    ["etymology", "The compound evidence", draft.compound],
+  ] as const)
+    for (const address of refusedAddresses(evidence))
+      problems.push({
+        field,
+        message: `${label} links "${address}", which is not a valid address. ${ADDRESS_RULE}`,
+        blocking: true,
+      });
   if (!draft.kind || !spelling) return { body: null, problems, wordId: null };
   const glosses: Gloss[] = draft.glosses
     .filter((g) => g.text.trim())
@@ -2216,7 +2232,7 @@ export function draftToBody(input: Draft): {
         sense: g.sense.trim() ? g.sense : null,
       };
     });
-  const body: DefinitionBody = {
+  const body: DefinitionBody = signedAddresses({
     word: { language: "jbo", spelling },
     language: draft.language,
     text,
@@ -2238,7 +2254,7 @@ export function draftToBody(input: Draft): {
     sources,
     license: { ...CC0_LICENSE },
     legacy: null,
-  };
+  });
   let id: string | null = null;
   try {
     id = wordId(body.word);
@@ -2247,9 +2263,7 @@ export function draftToBody(input: Draft): {
       field: "spelling",
       message: invalidUnicode(spelling)
         ? "The spelling contains an invalid Unicode character. Replace that character before publishing."
-        : error instanceof Error
-          ? error.message
-          : "The spelling is not a valid word.",
+        : `The spelling is not a valid word: ${coreErrorText(error)}.`,
       blocking: true,
     });
   }

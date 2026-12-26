@@ -206,6 +206,7 @@ The app provides these addressable routes:
 | `/preferences`              | Settings, in groups: Languages, Assistance, Search, Appearance, Servers, and Your data.                                                    |
 
 Every route preserves browser back and forward behavior. Query changes use replace-state while typing, then a stable navigation state when selected.
+A word address can also contain an encoded spelling instead of the word ID. The shared core composes that spelling to NFC and does not trim it. The host's own Unicode tables take no part.
 Links to a publication always retain its exact event ID. A default word link does not pretend to pin a particular revision.
 
 ## 4. Search and reading
@@ -403,7 +404,7 @@ For lists without a format cap (`entries` and `selmaho`), and for capped lists w
 After that list-shape pass succeeds, the worker and client transfer charge per-row content work to the request budget, checking each row's own field shapes before charging that row and metering uncapped `selmaho` lists and attribution date maps, while direct readers apply the same row rules without a request budget.
 
 In a version 2 package, all rows for one canonical word ID can list up to 64 distinct rafsi.
-Each rafsi can use up to 128 UTF-8 bytes and must have no lone surrogate.
+Each rafsi must fit a signed claim: a valid plain spelling of at most 64 UTF-8 bytes.
 The app counts the exact strings during row validation.
 The lujvo builder also checks the 128-byte component spelling limit before it saves a source.
 A longer dictionary spelling remains eligible for search.
@@ -815,7 +816,8 @@ The first step asks for a freeform definition and its language. A headword is op
 The select keeps focus when the field appears. Hidden custom text never overrides a selected language.
 While Other has no custom text, the saved language and its review state stay unchanged.
 The optional “Lojban word” field keeps a spelling that the author already chose.
-The app normalizes the spelling to NFC and uses the format's plain spelling for word identity.
+The shared core trims the format's edge white space, composes the spelling to NFC with the format's Unicode tables, and derives the plain spelling for word identity. The host's own Unicode tables take no part.
+The core refuses a character that Unicode 16.0.0 does not assign. The form then names the character and blocks signing.
 It analyses that plain form locally with `analyzeWord`. Analysis lowercases input, while the draft keeps the entered display spelling.
 Acute stress marks are permitted only on cmevla, including name components of a `zei` lujvo.
 An acute on a recognized nonname or a misplaced acute blocks signing, including an experimental classification.
@@ -883,7 +885,7 @@ The lexical fallback uses up to six distinct query words. It removes whole-token
 It ranks words by matching query count, then summed search positions, then stable word ID.
 Each query scans the dictionary once with the same match tiers and order as ordinary lexical search.
 
-Up to three current definitions of the trimmed, NFC-normalized typed spelling come first.
+Up to three current definitions of the prepared typed spelling come first.
 They follow ordinary editorial layers when available. Within one layer, exact gloss matches count three, gloss prefixes two, and definition-text matches one.
 The sum over query words decides relevance. Equal relevance uses full target-ID order across signed and virtual hits.
 
@@ -1216,7 +1218,12 @@ Operand changes refresh every retained editor's insertion controls.
 Toolbar keyboard guidance is available to screen readers through its accessible description.
 The full `___` and `__N__` hint appears once under the definition, rather than under every rich field.
 A toolbar insertion appends when the field never received focus.
-Web links require HTTPS addresses that [URL parsing](https://url.spec.whatwg.org/#concept-basic-url-parser) accepts.
+A web link, source, license, profile link, or custom type tag needs a [signed HTTPS address](format.md#3-bytes-identifiers-and-signatures).
+The form keeps a valid address exactly as typed. It converts any other typed address with the [URL parser](https://url.spec.whatwg.org/#concept-basic-url-parser) of the browser, and then replaces each character outside the format's grammar with its UTF-8 percent encoding.
+For example, `https://e/a b` becomes `https://e/a%20b`.
+The form never removes a user name or password. It refuses an address that holds them, and it refuses an address that no conversion makes valid.
+Each field shows the converted address, and the preview lists every web address that the record will hold. The signature covers exactly those addresses.
+If an address has no valid form, the form names the field and blocks signing. A restored draft goes through the same check.
 
 The editor preserves adjacent saved nodes, empty labels, paragraph boundaries, and every unchanged field.
 Typing and line or paragraph insertion across nodes preserve the type and link target of each unselected suffix.

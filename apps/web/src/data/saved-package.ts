@@ -1,5 +1,7 @@
 /** The shared read rules for saved search packages. */
 import {
+  rafsiPairId,
+  validClaimRafsi,
   validWordIdSpellings,
   wordId,
   wordIdSpellings,
@@ -420,8 +422,17 @@ export function fitsComponentSpelling(spelling: string): boolean {
   return true;
 }
 
+/** Package rafsi come from claims, so they follow the claim rule. */
 export function validPackageRafsi(value: unknown): value is string {
-  return typeof value === "string" && fitsComponentSpelling(value);
+  return typeof value === "string" && validClaimRafsi(value);
+}
+/** The pair of a word and a rafsi, or null if no claim can name that rafsi. */
+export function rafsiPair(word: string, rafsi: string): string | null {
+  try {
+    return rafsiPairId(word, rafsi);
+  } catch {
+    return null;
+  }
 }
 
 /** Count exact claims for an entire language package. */

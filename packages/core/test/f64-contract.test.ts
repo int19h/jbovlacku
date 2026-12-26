@@ -23,7 +23,7 @@ before(async () => {
   );
 });
 
-test("float schema admission invalidates old projection and checkpoint bindings", async () => {
+test("a schema admission change invalidates old projection and checkpoint bindings", async () => {
   const rows: { name: string; envelope: string; body: string }[] = JSON.parse(
     await readFile(
       new URL(
@@ -33,8 +33,8 @@ test("float schema admission invalidates old projection and checkpoint bindings"
       "utf8",
     ),
   );
-  assert.equal(hostRecordVersion(), 9);
-  assert.equal(semanticProjectionVersion(), 5);
+  assert.equal(hostRecordVersion(), 10);
+  assert.equal(semanticProjectionVersion(), 6);
   assert.equal(coreCheckpointVersion(), "jvc-evaluation-checkpoint-v14");
   for (const row of rows.filter((row) =>
     row.name.startsWith("f64-contract-"),
@@ -48,10 +48,15 @@ test("float schema admission invalidates old projection and checkpoint bindings"
     const expected = row.name === "f64-contract-0" ? "present" : "invalid";
     assert.equal(compact.body_status, expected);
     assert.equal(semantic.body_status, expected);
-    compact.version = 8;
-    semantic.version = 4;
-    assert.throws(() => checkHostVerifiedRecord(JSON.stringify(compact)));
-    assert.throws(() => checkHostSemanticRecord(JSON.stringify(semantic)));
+    for (const [host, projection] of [
+      [8, 4],
+      [9, 5],
+    ]) {
+      compact.version = host;
+      semantic.version = projection;
+      assert.throws(() => checkHostVerifiedRecord(JSON.stringify(compact)));
+      assert.throws(() => checkHostSemanticRecord(JSON.stringify(semantic)));
+    }
   }
 });
 
