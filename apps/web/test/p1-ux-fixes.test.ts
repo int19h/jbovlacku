@@ -567,6 +567,48 @@ test("a request without another draft opens at once and Add a word continues it"
   expect(await storage(page)).toEqual(before);
 });
 
+test("a link finds a draft by its word with the spelling rules of the core", async ({
+  page,
+}) => {
+  // The browser neither trims U+0085 nor, with older tables, composes the last pair.
+  const typed = " \u0085ba\u0301\u{105d2}\u0307 ";
+  const word = "b\u00e1\u{105c9}";
+  const visit = (spelling: string) =>
+    page.goto(`/new/meaning?word=${encodeURIComponent(spelling)}&lang=en`);
+  for (const [stored, asked] of [
+    [typed, word],
+    [word, typed],
+    ["  cukta ", "cukta"],
+    ["cukta", "  cukta "],
+  ]) {
+    await storeDraft(page, { spelling: stored, meaning: "A saved work" });
+    const before = await storage(page);
+    await visit(asked);
+    await expect(meaningField(page)).toHaveValue("A saved work");
+    await expect(page).toHaveURL(/\/new\/meaning$/);
+    expect(await storage(page)).toEqual(before);
+  }
+  // The core keeps U+FEFF, which the browser would trim. This is another word.
+  await visit("\ufeffcukta");
+  await expect(
+    button(page, "Continue my draft for ‘cukta’ (en)"),
+  ).toBeVisible();
+  // The choice names and stores the prepared spelling.
+  await visit(typed);
+  await button(
+    page,
+    `Keep my draft and start a definition for ‘${word}’ (en)`,
+  ).click();
+  await expect(wordField(page)).toHaveValue(word);
+  expect((await storage(page)).current.spelling).toBe(word);
+  await meaningField(page).fill("Another work");
+  await expect(saved(page)).toBeVisible();
+  await visit("cukta");
+  await expect(
+    button(page, `Continue my draft for ‘${word}’ (en)`),
+  ).toBeVisible();
+});
+
 test("the same parent continues its revision with the edits", async ({
   page,
 }) => {
