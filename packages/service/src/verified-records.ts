@@ -139,10 +139,39 @@ export async function retainVerifiedRecords(
     for (const record of records)
       localStore(coordinator).set(verifiedRecordKey(record), record);
 }
+export type EventBindingLookup =
+  | Record<string, Pick<StoredEvent, "envelope_hash" | "body_hash">>
+  | {
+      get(
+        id: string,
+      ): Pick<StoredEvent, "envelope_hash" | "body_hash"> | undefined;
+    };
+function lookupEventBinding(
+  events: EventBindingLookup,
+  id: string,
+): Pick<StoredEvent, "envelope_hash" | "body_hash"> {
+  const event =
+    typeof (events as { get?: unknown }).get === "function"
+      ? (
+          events as {
+            get(
+              key: string,
+            ): Pick<StoredEvent, "envelope_hash" | "body_hash"> | undefined;
+          }
+        ).get(id)
+      : (
+          events as Record<
+            string,
+            Pick<StoredEvent, "envelope_hash" | "body_hash">
+          >
+        )[id];
+  if (!event) throw new Error(`Missing event binding for ${id}.`);
+  return event;
+}
 /** Build rows before the record transaction, including shared and late body mappings. */
 export async function prepareVerifiedRecords(
   objects: ObjectStore,
-  events: Record<string, Pick<StoredEvent, "envelope_hash" | "body_hash">>,
+  events: EventBindingLookup,
   ids: Iterable<string>,
   prepared: Map<string, StoredVerifiedRecord> = new Map(),
 ): Promise<StoredVerifiedRecord[]> {
@@ -150,7 +179,7 @@ export async function prepareVerifiedRecords(
   for await (const { result: record } of orderedPrefetch(
     [...ids],
     async (id) => {
-      const event = events[id];
+      const event = lookupEventBinding(events, id);
       const binding = {
         id,
         envelope_hash: event.envelope_hash,
@@ -189,13 +218,19 @@ export function compactRecord(
 export async function* streamVerifiedRecords(
   coordinator: Coordinator,
   objects: ObjectStore,
-  events: Record<string, Pick<StoredEvent, "envelope_hash" | "body_hash">>,
+  events: EventBindingLookup,
   ids: Iterable<string>,
 ) {
   const pending: StoredVerifiedRecord[] = [];
   try {
     for await (const item of orderedPrefetch(ids, (id) =>
-      readVerifiedRecord(coordinator, objects, id, events[id], pending),
+      readVerifiedRecord(
+        coordinator,
+        objects,
+        id,
+        lookupEventBinding(events, id),
+        pending,
+      ),
     )) {
       while (pending.length >= 256)
         await retainVerifiedRecords(coordinator, pending.splice(0, 256));

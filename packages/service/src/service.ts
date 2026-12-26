@@ -1,7 +1,6 @@
 import { BackgroundSemanticIndexer } from "./semantic/background.ts";
 import { languageTag } from "./language.ts";
 import { prepareAdmissionRecords } from "./admission-records.ts";
-import { freezeValue } from "./snapshot-cache.ts";
 import { eligibleSemanticSource } from "./semantic/source.ts";
 import type { EmbeddingProfile } from "./semantic/types.ts";
 import { SemanticError } from "./semantic/types.ts";
@@ -76,6 +75,8 @@ import {
   type EvaluationRequest,
 } from "../../core/src/index.ts";
 import {
+  SnapshotEvents,
+  type SnapshotEvent,
   type ObjectStore,
   type Coordinator,
   type State,
@@ -130,7 +131,7 @@ const json = (
   headers: HeadersInit = {},
 ): Response => jsonResponse(JSON.stringify(value), status, headers);
 const ACCOUNT_CONTROL_RESPONSE_BYTES = 16 * 1024 * 1024;
-const sorted = (values: string[]) => [...values].sort();
+const sorted = (values: readonly string[]) => [...values].sort();
 const compareBytes = (a: number[], b: number[]): number => {
   for (let i = 0; i < Math.min(a.length, b.length); i++) {
     if (a[i] !== b[i]) return a[i] - b[i];
@@ -176,13 +177,17 @@ function growInt32(arr: Int32Array, needed: number): Int32Array {
   next.set(arr);
   return next;
 }
-function jsonEntryString(value: string): string {
+function isSimpleAscii(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
     const c = value.charCodeAt(i);
-    if (c < 0x20 || c > 0x7e || c === 0x22 || c === 0x5c)
-      return canonicalize(utf8(JSON.stringify(value))) + ",";
+    if (c < 0x20 || c > 0x7e || c === 0x22 || c === 0x5c) return false;
   }
-  return `"${value}",`;
+  return true;
+}
+function jsonEntryString(value: string): string {
+  return isSimpleAscii(value)
+    ? `"${value}",`
+    : canonicalize(utf8(JSON.stringify(value))) + ",";
 }
 function jsonEntryBytes(value: string): Uint8Array {
   return textEncoder.encode(jsonEntryString(value));
@@ -196,7 +201,39 @@ class KeptByteList {
     private buf: Uint8Array,
     private len: number,
   ) {}
-  static create(isJson: boolean, sortedIds: string[], encodeText: (id: string) => string): KeptByteList {
+  static createJsonIds(sortedIds: readonly string[]): KeptByteList {
+    const count = sortedIds.length;
+    if (!count) {
+      const buf = new Uint8Array(64);
+      buf[0] = 0x5b;
+      buf[1] = 0x5d;
+      return new KeptByteList(true, [], new Int32Array(64), new Int32Array(64), buf, 2);
+    }
+    let allAscii = true;
+    let totalBytes = 1;
+    for (let i = 0; i < count; i++) {
+      if (!isSimpleAscii(sortedIds[i])) {
+        allAscii = false;
+        break;
+      }
+      totalBytes += sortedIds[i].length + 3;
+    }
+    if (!allAscii) return KeptByteList.create(true, sortedIds, jsonEntryString);
+    const cap = count + Math.max(64, count >>> 3);
+    const offsets = new Int32Array(cap);
+    const lengths = new Int32Array(cap);
+    const buf = new Uint8Array(totalBytes + Math.max(256, totalBytes >>> 3));
+    const { written } = textEncoder.encodeInto(`["${sortedIds.join('","')}"]`, buf);
+    let pos = 1;
+    for (let i = 0; i < count; i++) {
+      const L = sortedIds[i].length + 3;
+      offsets[i] = pos;
+      lengths[i] = L;
+      pos += L;
+    }
+    return new KeptByteList(true, [...sortedIds], offsets, lengths, buf, written);
+  }
+  static create(isJson: boolean, sortedIds: readonly string[], encodeText: (id: string) => string): KeptByteList {
     const count = sortedIds.length;
     if (isJson && !count) {
       const buf = new Uint8Array(64);
@@ -326,7 +363,7 @@ interface KeptAdmissionState {
   bodyCounts: Map<string, number>;
   retainedBodySizes: Map<string, number>;
   missingBodyEvents: Map<string, Set<string>>;
-  snapshotEvents: Record<string, Omit<StoredEvent, "position">>;
+  snapshotEvents: SnapshotEvents;
   inventoryScratch: Uint8Array;
 }
 export interface AdmissionInvariantContext {
@@ -800,9 +837,9 @@ export class DictionaryService {
             const bodies = new Set(current.bodies);
             const selections = new Set(current.import_selections);
             if (
-              Object.keys(base.events).every(
-                (event) => current.events[event] !== undefined,
-              ) &&
+              base.events
+                .sortedIds()
+                .every((event) => current.events.has(event)) &&
               base.bodies.every((body) => bodies.has(body)) &&
               base.import_selections.every((selection) =>
                 selections.has(selection),
@@ -824,8 +861,8 @@ export class DictionaryService {
         let recovered:
           | {
               session: EvaluationSession;
-              payload: ServiceCheckpoint;
-              startupEnvelopes: Map<string, string>;
+              packages: MaterializedPackages;
+              prebuiltEnvelopes?: KeptByteList;
             }
           | undefined;
         try {
@@ -849,9 +886,26 @@ export class DictionaryService {
                 throw new Error(
                   "The checkpoint packages name another snapshot.",
                 );
+            const snapshotIds = snapshot.events.sortedIds();
             const records: string[] = [];
             const packageRecords: PackageRecord[] = [];
-            const startupEnvelopes = new Map<string, string>();
+            const buildStartupEnvelopes =
+              this.options.asyncMaterialization &&
+              !this.keptAdmission &&
+              metadata.snapshot === recoveredId;
+            const envCap =
+              snapshotIds.length + Math.max(64, snapshotIds.length >>> 3);
+            const envOffsets = buildStartupEnvelopes
+              ? new Int32Array(envCap)
+              : undefined;
+            const envLengths = buildStartupEnvelopes
+              ? new Int32Array(envCap)
+              : undefined;
+            let envBuf: Uint8Array | undefined = buildStartupEnvelopes
+              ? new Uint8Array(Math.max(256, snapshotIds.length * 420))
+              : undefined;
+            let envPos = 0;
+            let envIdx = 0;
             for await (const {
               value: id,
               result: record,
@@ -859,22 +913,43 @@ export class DictionaryService {
               this.coordinator,
               this.objects,
               snapshot.events,
-              Object.keys(snapshot.events).sort(),
+              snapshotIds,
             )) {
-              if (this.options.asyncMaterialization)
-                startupEnvelopes.set(
-                  snapshot.events[id].envelope_hash,
-                  canonicalStoredEnvelope(id, snapshot.events[id]),
+              const ev = snapshot.events.get(id)!;
+              if (envBuf && envOffsets && envLengths) {
+                const line = canonicalStoredEnvelope(id, ev) + "\n";
+                const maxBytes = line.length * 3;
+                if (envPos + maxBytes > envBuf.byteLength)
+                  envBuf = growBuffer(envBuf, envPos + maxBytes);
+                const { written } = textEncoder.encodeInto(
+                  line,
+                  envBuf.subarray(envPos),
                 );
+                envOffsets[envIdx] = envPos;
+                envLengths[envIdx] = written;
+                envPos += written;
+                envIdx++;
+              }
               records.push(record.compact);
               const content = compactRecord(record).package;
               if (content)
                 packageRecords.push({
                   ...content,
-                  envelope_hash: snapshot.events[id].envelope_hash,
+                  envelope_hash: ev.envelope_hash,
                   missing: false,
                 });
             }
+            const prebuiltEnvelopes =
+              envBuf && envOffsets && envLengths
+                ? new KeptByteList(
+                    false,
+                    [...snapshotIds],
+                    envOffsets,
+                    envLengths,
+                    envBuf,
+                    envPos,
+                  )
+                : undefined;
             const session = await (this.options.evaluationRuntime
               ? this.options.evaluationRuntime.restore(
                   payload.core,
@@ -886,30 +961,32 @@ export class DictionaryService {
                   JSON.stringify(binding),
                   records,
                 ));
+            records.length = 0;
+            let packages = payload.packages;
             try {
               const effectiveDefinitions = this.packageDefinitionIds(
                 session.state,
               );
               if (
-                !payload.packages.searchRafsi ||
-                !payload.packages.searchMeta ||
-                !payload.packages.searchRafsiClaims ||
+                !packages.searchRafsi ||
+                !packages.searchMeta ||
+                !packages.searchRafsiClaims ||
                 !hasPackageSearchView(
-                  payload.packages,
+                  packages,
                   this.options.selectedView ?? zeroView,
                 ) ||
-                payload.packages.searchView !==
+                packages.searchView !==
                   (this.options.selectedView ?? zeroView) ||
                 !sameSearchDefinitions(
-                  payload.packages.searchDefinitions,
+                  packages.searchDefinitions,
                   this.searchDefinitionStatuses(session.state),
                 ) ||
                 !sameEffectiveDefinitions(
-                  payload.packages.effectiveDefinitions,
+                  packages.effectiveDefinitions,
                   effectiveDefinitions,
                 )
               )
-                payload.packages = await buildPackages(
+                packages = await buildPackages(
                   snapshot,
                   this.objects,
                   packageRecords,
@@ -925,23 +1002,23 @@ export class DictionaryService {
               throw error;
             }
             this.packageRecords.set(recoveredId, packageRecords);
-            recovered = { session, payload, startupEnvelopes };
+            recovered = { session, packages, prebuiltEnvelopes };
           }
         } catch (error) {
           this.options.reportError?.(error);
         }
         if (recovered) {
-          const { session, payload, startupEnvelopes } = recovered;
+          const { session, packages, prebuiltEnvelopes } = recovered;
           const restoresMaterialized =
             publiclyRetained &&
             recoveredId === metadata.materialized_snapshot &&
             binding.position === metadata.materialized_position;
           try {
-            preparePackageSearch(payload.packages);
+            preparePackageSearch(packages);
             if (restoresMaterialized) {
               await this.options.index?.restore?.(
                 recoveredId,
-                payload.packages.entries,
+                packages.entries,
               );
               await this.options.index?.publish?.(recoveredId, [recoveredId]);
             }
@@ -953,7 +1030,7 @@ export class DictionaryService {
           this.sessions.set(key, session);
           this.sessionSnapshots.set(key, snapshot);
           this.evaluationCache.set(key, Promise.resolve(session.state));
-          this.packageCache.set(recoveredId, Promise.resolve(payload.packages));
+          this.packageCache.set(recoveredId, Promise.resolve(packages));
           if (restoresMaterialized)
             this.completed = { snapshot, position: binding.position };
           this.snapshotPositions.set(recoveredId, binding.position);
@@ -966,8 +1043,10 @@ export class DictionaryService {
             const loaded = await this.coordinator.load();
             this.ensureKeptState(
               loaded,
-              startupEnvelopes,
-              loaded.snapshot === snapshot.snapshot ? snapshot.events : undefined,
+              undefined,
+              loaded.snapshot === snapshot.snapshot
+                ? { snapshot, envelopes: prebuiltEnvelopes }
+                : undefined,
             );
           }
         }
@@ -1201,31 +1280,36 @@ export class DictionaryService {
   private ensureKeptState(
     state: State,
     known?: Map<string, string>,
-    frozenEvents?: Record<string, Omit<StoredEvent, "position">>,
+    matching?: { snapshot: Snapshot; envelopes?: KeptByteList },
   ): { kept: KeptAdmissionState; builtLines: number } {
     const cur = this.keptAdmission;
     const cKey = this.coordinatorContentKey();
     if (cur && (cKey ? cur.contentKey === cKey : cur.revision === state.revision))
       return { kept: cur, builtLines: 0 };
-    const ids = sorted(Object.keys(state.events));
-    const envelopes = KeptByteList.create(false, ids, (id) => {
-      const ev = state.events[id];
-      return (known?.get(ev.envelope_hash) ?? canonicalStoredEnvelope(id, ev)) + "\n";
-    });
+    const matched =
+      matching && state.snapshot === matching.snapshot.snapshot
+        ? matching
+        : undefined;
+    const ids = matched
+      ? matched.snapshot.events.sortedIds()
+      : sorted(Object.keys(state.events));
+    const envelopes =
+      matched?.envelopes ??
+      KeptByteList.create(false, ids, (id) => {
+        const ev = state.events[id];
+        return (
+          (known?.get(ev.envelope_hash) ?? canonicalStoredEnvelope(id, ev)) +
+          "\n"
+        );
+      });
     const bodyCounts = new Map<string, number>();
     const retainedBodySizes = new Map<string, number>();
     const missingBodyEvents = new Map<string, Set<string>>();
-    let snapshotEvents: Record<string, Omit<StoredEvent, "position">>;
-    if (frozenEvents && Object.isFrozen(frozenEvents)) snapshotEvents = frozenEvents;
-    else {
-      snapshotEvents = {};
-      for (const id of ids) {
-        const { position: _p, ...rep } = state.events[id];
-        snapshotEvents[id] = freezeValue(rep);
-      }
-      Object.freeze(snapshotEvents);
-    }
-    for (const id of ids) {
+    const snapshotEvents = matched
+      ? matched.snapshot.events
+      : SnapshotEvents.fromStateEvents(state.events, ids);
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
       const ev = state.events[id];
       if (ev.body_hash !== null) {
         bodyCounts.set(ev.body_hash, (bodyCounts.get(ev.body_hash) ?? 0) + 1);
@@ -1241,21 +1325,25 @@ export class DictionaryService {
         set.add(id);
       }
     }
-    const sortedBodies = sorted([...bodyCounts.keys()]);
-    const eventIdsJson = KeptByteList.create(true, ids, jsonEntryString);
-    const bodiesJson = KeptByteList.create(true, sortedBodies, jsonEntryString);
+    const sortedBodies = matched
+      ? Object.isFrozen(matched.snapshot.bodies)
+        ? matched.snapshot.bodies
+        : Object.freeze([...matched.snapshot.bodies])
+      : Object.freeze(sorted([...bodyCounts.keys()]));
+    const eventIdsJson = KeptByteList.createJsonIds(ids);
+    const bodiesJson = KeptByteList.createJsonIds(sortedBodies);
     const kept: KeptAdmissionState = {
       revision: state.revision,
       contentKey: cKey,
       envelopes,
       eventIdsJson,
       bodiesJson,
-      bodiesFrozen: Object.freeze(sortedBodies),
+      bodiesFrozen: sortedBodies,
       bodyCounts,
       retainedBodySizes,
       missingBodyEvents,
       snapshotEvents,
-      inventoryScratch: new Uint8Array(bodiesJson.bytes().byteLength + eventIdsJson.bytes().byteLength + 128),
+      inventoryScratch: new Uint8Array(0),
     };
     this.keptAdmission = kept;
     return { kept, builtLines: ids.length };
@@ -1282,11 +1370,11 @@ export class DictionaryService {
     };
     try {
       if (changedIds.length > 0) {
-        nextSnapshotEvents = { ...kept.snapshotEvents };
+        const eventChanges: [string, SnapshotEvent][] = [];
         for (const id of changedIds) {
           const prev = prevState.events[id], next = changedEvents[id];
           const { position: _p, ...rep } = next;
-          nextSnapshotEvents[id] = freezeValue(rep);
+          eventChanges.push([id, rep]);
           if (!prev || prev.envelope_hash !== next.envelope_hash) {
             const line = known?.get(next.envelope_hash) ?? canonicalStoredEnvelope(id, next);
             envelopeLinesJoined++;
@@ -1299,7 +1387,7 @@ export class DictionaryService {
             if (nb !== null) bodyDeltas.set(nb, (bodyDeltas.get(nb) ?? 0) + 1);
           }
         }
-        Object.freeze(nextSnapshotEvents);
+        nextSnapshotEvents = kept.snapshotEvents.withChanges(eventChanges);
         for (const [bh, delta] of bodyDeltas) {
           const oldCount = kept.bodyCounts.get(bh) ?? 0, newCount = oldCount + delta;
           if (oldCount === 0 && newCount > 0) {
@@ -1756,7 +1844,7 @@ export class DictionaryService {
       throw new ApiError(400, "identifier", "Identifier is invalid.");
   }
   private async requireView(snapshot: Snapshot, view: string): Promise<void> {
-    const event = snapshot.events[view];
+    const event = snapshot.events.get(view);
     if (!event || event.header.action.kind !== "view.publish")
       throw new ApiError(
         404,
@@ -1859,7 +1947,7 @@ export class DictionaryService {
                 this.coordinator,
                 this.objects,
                 snapshot.events,
-                Object.keys(snapshot.events).sort(),
+                snapshot.events.sortedIds(),
               ))
                 records.push(record.compact);
               const session = await (this.options.evaluationRuntime
@@ -2103,12 +2191,12 @@ export class DictionaryService {
       const hint = this.snapshotDeltas.get(snapshot.snapshot);
       const exactHint = baseSnapshot && hint?.base === baseSnapshot.snapshot;
       if (baseSnapshot && !exactHint)
-        for (const id of Object.keys(baseSnapshot.events))
-          if (!snapshot.events[id]) {
+        for (const id of baseSnapshot.events.sortedIds())
+          if (!snapshot.events.has(id)) {
             await builder.removeRecord(id);
             if (
               ["definition.publish", "rafsi.publish"].includes(
-                String(baseSnapshot.events[id].header.action.kind),
+                String(baseSnapshot.events.get(id)!.header.action.kind),
               )
             ) {
               const records = mutableRecords();
@@ -2119,9 +2207,9 @@ export class DictionaryService {
           }
       const changedIds = exactHint
         ? sorted(hint.changed)
-        : sorted(Object.keys(snapshot.events)).filter((id) => {
-            const previous = baseSnapshot?.events[id];
-            const next = snapshot.events[id];
+        : snapshot.events.sortedIds().filter((id) => {
+            const previous = baseSnapshot?.events.get(id);
+            const next = snapshot.events.get(id)!;
             return (
               !previous ||
               previous.envelope_hash !== next.envelope_hash ||
@@ -2138,7 +2226,7 @@ export class DictionaryService {
         snapshot.events,
         changedIds,
       )) {
-        const event = snapshot.events[id];
+        const event = snapshot.events.get(id)!;
         coldEnvelopes?.set(
           event.envelope_hash,
           canonicalStoredEnvelope(id, event),
@@ -2147,7 +2235,7 @@ export class DictionaryService {
         if (
           record ||
           ["definition.publish", "rafsi.publish"].includes(
-            String(baseSnapshot?.events[id]?.header.action.kind),
+            String(baseSnapshot?.events.get(id)?.header.action.kind),
           )
         ) {
           const records = mutableRecords();
@@ -2191,7 +2279,9 @@ export class DictionaryService {
               this.ensureKeptState(
                 loaded,
                 coldEnvelopes,
-                loaded.snapshot === snapshot.snapshot ? snapshot.events : undefined,
+                loaded.snapshot === snapshot.snapshot
+                  ? { snapshot }
+                  : undefined,
               );
             }
           });
@@ -2208,7 +2298,7 @@ export class DictionaryService {
     acceptedPosition?: number,
   ) {
     snapshot ??= (await this.current()).snapshot;
-    const event = snapshot.events[id];
+    const event = snapshot.events.get(id);
     if (!event) throw new ApiError(404, "missing", "Event is unavailable.", id);
     let derived: Evaluation["receipts"][string] | undefined;
     let reasons = ["evaluation_unavailable"];
@@ -2223,7 +2313,7 @@ export class DictionaryService {
         complete?.snapshot.snapshot +
         "|" +
         (this.options.selectedView ?? zeroView);
-      const previous = complete?.snapshot.events[id];
+      const previous = complete?.snapshot.events.get(id);
       if (
         previous?.envelope_hash === event.envelope_hash &&
         previous?.body_hash === event.body_hash
@@ -3002,7 +3092,7 @@ export class DictionaryService {
         throw new ApiError(400, "kind", "Inventory kind is invalid.");
       const ids =
         kind === "events"
-          ? sorted(Object.keys(snapshot.events))
+          ? snapshot.events.sortedIds()
           : kind === "bodies"
             ? snapshot.bodies
             : snapshot.import_selections;
@@ -3044,7 +3134,7 @@ export class DictionaryService {
       const id = decodeURIComponent(path.slice(8));
       this.identifier(id, "jve1:");
       const snapshot = await this.snapshot(url.searchParams.get("snapshot"));
-      const event = snapshot.events[id];
+      const event = snapshot.events.get(id);
       if (!event)
         throw new ApiError(404, "missing", "Event is unavailable.", id);
       return this.objectResponse(event.envelope_hash);
@@ -3064,7 +3154,7 @@ export class DictionaryService {
       const identity = decodeURIComponent(path.slice(16));
       this.identifier(identity, "ed25519:");
       const snapshot = await this.snapshot(url.searchParams.get("snapshot"));
-      const own = Object.entries(snapshot.events).filter(
+      const own = [...snapshot.events.entries()].filter(
         ([, e]) => e.header.issuer === identity,
       );
       const parents = new Set(own.flatMap(([, e]) => e.header.previous));
@@ -3404,9 +3494,9 @@ export class DictionaryService {
       const after = url.searchParams.get("after");
       if (after !== null) this.identifier(after, "jve1:");
       const limit = this.limit(url, RECORD_PAGE_LIMIT);
-      const ids = sorted(Object.keys(snapshot.events)).filter(
-        (id) => after === null || id > after,
-      );
+      const ids = snapshot.events
+        .sortedIds()
+        .filter((id) => after === null || id > after);
       const items: unknown[] = [];
       let bytes = 2;
       const byteLimit = this.bound("recordBytes", RECORD_PAGE_BYTES);
@@ -3416,7 +3506,7 @@ export class DictionaryService {
           truncated = true;
           break;
         }
-        const event = snapshot.events[id];
+        const event = snapshot.events.get(id)!;
         const envelope = await this.objects.get(event.envelope_hash);
         if (!envelope)
           throw new ApiError(
@@ -3482,7 +3572,7 @@ export class DictionaryService {
         await this.requireView(snapshot, view);
       }
       const own = sorted(
-        Object.entries(snapshot.events)
+        [...snapshot.events.entries()]
           .filter(([, e]) => e.header.issuer === identity)
           .map(([id]) => id),
       );
@@ -3508,7 +3598,7 @@ export class DictionaryService {
           identity,
           items: page.map((id) => ({
             id,
-            action: snapshot.events[id].header.action,
+            action: snapshot.events.get(id)!.header.action,
             interpretation: evaluation?.available
               ? (evaluation.receipts[id]?.interpretation ?? "unavailable")
               : "unavailable",
@@ -3553,7 +3643,7 @@ export class DictionaryService {
       let claimBytes = 0;
       const claimLimit = this.bound("profileClaims", PROFILE_CLAIM_LIMIT);
       for (const head of heads.slice(0, claimLimit)) {
-        const event = snapshot.events[head];
+        const event = snapshot.events.get(head);
         const bytes = event?.body_hash
           ? await this.objects.get(event.body_hash)
           : null;
@@ -3597,7 +3687,7 @@ export class DictionaryService {
         other: 0,
       };
       for (const id of own) {
-        const kind = snapshot.events[id].header.action.kind;
+        const kind = snapshot.events.get(id)!.header.action.kind;
         if (kind === "definition.publish") counts.definitions++;
         else if (kind === "rafsi.publish") counts.rafsi++;
         else if (kind === "judgment.set") counts.judgments++;

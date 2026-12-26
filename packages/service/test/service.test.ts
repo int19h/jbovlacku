@@ -13,6 +13,7 @@ import {
   type Header,
 } from "../../core/src/index.ts";
 import { DictionaryService } from "../src/service.ts";
+import { SnapshotEvents } from "../src/storage.ts";
 import {
   FileObjectStore,
   SqliteCoordinator,
@@ -741,8 +742,8 @@ test("compact evaluation releases failed work and retries stored records", async
   );
   const state = await coordinator.load();
   const snapshot = (await coordinator.getSnapshot(state.snapshot!))!;
-  const lastId = Object.keys(snapshot.events).sort().at(-1)!;
-  const failedHash = snapshot.events[lastId].envelope_hash;
+  const lastId = snapshot.events.sortedIds().at(-1)!;
+  const failedHash = snapshot.events.get(lastId)!.envelope_hash;
   let fail = true;
   const getCompact = coordinator.getVerifiedRecord.bind(coordinator);
   coordinator.getVerifiedRecord = async (binding) => {
@@ -810,11 +811,11 @@ test("package builds share work, bound concurrent snapshots, and release failed 
     snapshots.push(await coordinator.getSnapshot(receipt.snapshot));
   }
   const firstHash =
-    snapshots[0].events[Object.keys(snapshots[0].events)[0]].envelope_hash;
-  const added = Object.keys(snapshots[2].events).find(
-    (id) => !snapshots[1].events[id],
-  )!;
-  const failureHash = snapshots[2].events[added].envelope_hash;
+    snapshots[0].events.get(snapshots[0].events.sortedIds()[0])!.envelope_hash;
+  const added = snapshots[2].events
+    .sortedIds()
+    .find((id: string) => !snapshots[1].events.has(id))!;
+  const failureHash = snapshots[2].events.get(added)!.envelope_hash;
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -1194,7 +1195,7 @@ test("cached wrapper chunks preserve a non-BMP character at the chunk boundary a
       bodies: { count: 0, hash: emptyHash },
       import_selections: { count: 0, hash: emptyHash },
     },
-    events: {},
+    events: SnapshotEvents.EMPTY,
     bodies: [],
     import_selections: [],
     padding: "",

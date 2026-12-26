@@ -94,9 +94,210 @@ export interface Snapshot {
   snapshot: string;
   logical_inventory: string;
   manifest: FormatManifest;
-  events: Record<string, Omit<StoredEvent, "position">>;
+  events: SnapshotEvents;
   bodies: string[];
   import_selections: string[];
+}
+export type SnapshotEvent = Omit<StoredEvent, "position">;
+
+const SNAPSHOT_EVENT_BUCKETS = 256;
+const EMPTY_EVENT_BUCKET: Readonly<Record<string, SnapshotEvent>> =
+  Object.freeze({});
+const sortedEventIds = new WeakMap<SnapshotEvents, readonly string[]>();
+
+function freezeTree<T>(value: T): T {
+  if (!value || typeof value !== "object" || Object.isFrozen(value))
+    return value;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) freezeTree(value[i]);
+  } else {
+    for (const key in value)
+      if (Object.hasOwn(value, key))
+        freezeTree((value as Record<string, unknown>)[key]);
+  }
+  return Object.freeze(value);
+}
+
+function hexNibble(code: number): number {
+  return code >= 0x30 && code <= 0x39
+    ? code - 0x30
+    : code >= 0x61 && code <= 0x66
+      ? code - 0x61 + 10
+      : -1;
+}
+
+function eventBucket(id: string): number {
+  if (id.length >= 7 && id.startsWith("jve1:")) {
+    const hi = hexNibble(id.charCodeAt(5));
+    const lo = hexNibble(id.charCodeAt(6));
+    if (hi >= 0 && lo >= 0) return (hi << 4) | lo;
+  }
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) & 0xff;
+  return h;
+}
+
+function setBucketEntry(
+  bucket: Record<string, SnapshotEvent>,
+  id: string,
+  event: SnapshotEvent,
+) {
+  if (id === "__proto__")
+    Object.defineProperty(bucket, id, {
+      value: event,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  else bucket[id] = event;
+}
+
+export class SnapshotEvents {
+  static readonly EMPTY = new SnapshotEvents(
+    Array.from({ length: SNAPSHOT_EVENT_BUCKETS }, () => EMPTY_EVENT_BUCKET),
+    0,
+    [],
+  );
+  readonly buckets: readonly Readonly<Record<string, SnapshotEvent>>[];
+  readonly size: number;
+
+  private constructor(
+    buckets: readonly Readonly<Record<string, SnapshotEvent>>[],
+    size: number,
+    preSortedIds?: readonly string[],
+  ) {
+    this.buckets = Object.freeze(buckets);
+    this.size = size;
+    if (preSortedIds)
+      sortedEventIds.set(
+        this,
+        Object.isFrozen(preSortedIds)
+          ? preSortedIds
+          : Object.freeze([...preSortedIds]),
+      );
+    Object.freeze(this);
+  }
+
+  static fromSortedEntries(
+    entries: Iterable<readonly [string, SnapshotEvent]>,
+  ): SnapshotEvents {
+    const mutable: (Record<string, SnapshotEvent> | undefined)[] = new Array(
+      SNAPSHOT_EVENT_BUCKETS,
+    );
+    const ids: string[] = [];
+    for (const [id, raw] of entries) {
+      const idx = eventBucket(id);
+      const bucket = (mutable[idx] ??= {});
+      setBucketEntry(bucket, id, freezeTree(raw));
+      ids.push(id);
+    }
+    const buckets = Array.from({ length: SNAPSHOT_EVENT_BUCKETS }, (_, i) =>
+      mutable[i] ? Object.freeze(mutable[i]!) : EMPTY_EVENT_BUCKET,
+    );
+    return new SnapshotEvents(buckets, ids.length, Object.freeze(ids));
+  }
+
+  static fromRecord(record: Record<string, SnapshotEvent>): SnapshotEvents {
+    const ids = Object.keys(record).sort();
+    return SnapshotEvents.fromSortedEntries(
+      ids.map((id) => [id, record[id]] as const),
+    );
+  }
+
+  static fromStateEvents(
+    events: Record<string, StoredEvent>,
+    preSortedIds?: readonly string[],
+  ): SnapshotEvents {
+    const ids = preSortedIds ?? Object.keys(events).sort();
+    const mutable: (Record<string, SnapshotEvent> | undefined)[] = new Array(
+      SNAPSHOT_EVENT_BUCKETS,
+    );
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      const { position: _p, ...rep } = events[id];
+      const idx = eventBucket(id);
+      const bucket = (mutable[idx] ??= {});
+      setBucketEntry(bucket, id, freezeTree(rep));
+    }
+    const buckets = Array.from({ length: SNAPSHOT_EVENT_BUCKETS }, (_, i) =>
+      mutable[i] ? Object.freeze(mutable[i]!) : EMPTY_EVENT_BUCKET,
+    );
+    return new SnapshotEvents(buckets, ids.length, ids);
+  }
+
+  get(id: string): SnapshotEvent | undefined {
+    const b = this.buckets[eventBucket(id)];
+    return Object.hasOwn(b, id) ? b[id] : undefined;
+  }
+
+  has(id: string): boolean {
+    return Object.hasOwn(this.buckets[eventBucket(id)], id);
+  }
+
+  sortedIds(): readonly string[] {
+    let cached = sortedEventIds.get(this);
+    if (!cached) {
+      const ids: string[] = [];
+      for (let i = 0; i < SNAPSHOT_EVENT_BUCKETS; i++) {
+        const b = this.buckets[i];
+        if (b !== EMPTY_EVENT_BUCKET) ids.push(...Object.keys(b));
+      }
+      ids.sort();
+      cached = Object.freeze(ids);
+      sortedEventIds.set(this, cached);
+    }
+    return cached;
+  }
+
+  *entries(): IterableIterator<[string, SnapshotEvent]> {
+    for (let i = 0; i < SNAPSHOT_EVENT_BUCKETS; i++) {
+      const b = this.buckets[i];
+      if (b === EMPTY_EVENT_BUCKET) continue;
+      for (const id in b) if (Object.hasOwn(b, id)) yield [id, b[id]];
+    }
+  }
+
+  *values(): IterableIterator<SnapshotEvent> {
+    for (let i = 0; i < SNAPSHOT_EVENT_BUCKETS; i++) {
+      const b = this.buckets[i];
+      if (b === EMPTY_EVENT_BUCKET) continue;
+      for (const id in b) if (Object.hasOwn(b, id)) yield b[id];
+    }
+  }
+
+  [Symbol.iterator](): IterableIterator<[string, SnapshotEvent]> {
+    return this.entries();
+  }
+
+  toJSON(): Record<string, SnapshotEvent> {
+    const out: Record<string, SnapshotEvent> = {};
+    for (const id of this.sortedIds()) out[id] = this.get(id)!;
+    return out;
+  }
+
+  withChanges(
+    changes: Iterable<readonly [string, SnapshotEvent]>,
+  ): SnapshotEvents {
+    const grouped = new Map<number, [string, SnapshotEvent][]>();
+    for (const [id, raw] of changes) {
+      const idx = eventBucket(id);
+      let list = grouped.get(idx);
+      if (!list) grouped.set(idx, (list = []));
+      list.push([id, freezeTree(raw)]);
+    }
+    if (!grouped.size) return this;
+    const nextBuckets = this.buckets.slice();
+    let nextSize = this.size;
+    for (const [idx, list] of grouped) {
+      const copy: Record<string, SnapshotEvent> = { ...nextBuckets[idx] };
+      for (const [id, ev] of list) {
+        if (!Object.hasOwn(copy, id)) nextSize++;
+        setBucketEntry(copy, id, ev);
+      }
+      nextBuckets[idx] = Object.freeze(copy);
+    }
+    return new SnapshotEvents(nextBuckets, nextSize);
+  }
 }
 export interface FormatManifest {
   version: 1;

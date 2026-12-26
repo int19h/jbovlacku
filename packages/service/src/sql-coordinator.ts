@@ -13,6 +13,8 @@ import {
 } from "./snapshot-cache.ts";
 import {
   emptyState,
+  SnapshotEvents,
+  type SnapshotEvent,
   type State,
   type StateMetadata,
   type StoredEvent,
@@ -218,14 +220,13 @@ export class SqlRowsCoordinator {
       String(this.sql.exec("SELECT state FROM metadata WHERE id=1")[0].state),
     ) as StateMetadata;
   }
-  private save(state: State, changedIds?: string[]) {
-    const previous =
-      this.loaded?.revision === this.currentRevision()
-        ? this.loaded
-        : undefined;
-    const ids = changedIds ?? Object.keys(state.events);
+  private writeChangedEvents(
+    previous: State | undefined,
+    events: Record<string, StoredEvent>,
+    ids: readonly string[],
+  ) {
     for (const id of ids) {
-      const event = state.events[id];
+      const event = events[id];
       if (!event)
         throw new Error("A changed event is missing from the next state.");
       if (previous?.events[id] === event) continue;
@@ -240,6 +241,17 @@ export class SqlRowsCoordinator {
           value,
         );
     }
+  }
+  private save(state: State, changedIds?: string[]) {
+    const previous =
+      this.loaded?.revision === this.currentRevision()
+        ? this.loaded
+        : undefined;
+    this.writeChangedEvents(
+      previous,
+      state.events,
+      changedIds ?? Object.keys(state.events),
+    );
     const oldPosition =
       previous?.position ??
       Number(
@@ -328,34 +340,35 @@ export class SqlRowsCoordinator {
     return this.decodeSnapshot(text);
   }
   private decodeSnapshot(text: string): Snapshot {
-    const parsed = JSON.parse(text) as Snapshot | SnapshotRow;
+    const parsed = JSON.parse(text) as
+      | (Omit<Snapshot, "events"> & { events: Record<string, SnapshotEvent> })
+      | SnapshotRow;
     let snapshot: Snapshot;
     if ("cache_schema" in parsed) {
-      const events = Object.fromEntries(
-        this.sql
-          .exec(
-            "SELECT event,value FROM snapshot_event_versions WHERE start_revision<=? AND (end_revision IS NULL OR end_revision>?) ORDER BY event",
-            parsed.event_revision,
-            parsed.event_revision,
-          )
-          .map((row) => [String(row.event), JSON.parse(String(row.value))]),
+      const rows = this.sql.exec(
+        "SELECT event,value FROM snapshot_event_versions WHERE start_revision<=? AND (end_revision IS NULL OR end_revision>?) ORDER BY event",
+        parsed.event_revision,
+        parsed.event_revision,
       );
-      const bodies = Array.isArray(parsed.value.bodies)
-        ? parsed.value.bodies
-        : [
-            ...new Set(
-              Object.values(events)
-                .map((event) => event.body_hash)
-                .filter((hash): hash is string => hash !== null),
-            ),
-          ].sort();
+      const hasBodies = Array.isArray(parsed.value.bodies);
+      const bodySet = hasBodies ? undefined : new Set<string>();
+      const entries: [string, SnapshotEvent][] = new Array(rows.length);
+      for (let i = 0; i < rows.length; i++) {
+        const id = String(rows[i].event);
+        const ev = JSON.parse(String(rows[i].value)) as SnapshotEvent;
+        entries[i] = [id, ev];
+        if (bodySet && ev.body_hash !== null) bodySet.add(ev.body_hash);
+      }
       snapshot = {
         ...parsed.value,
-        events,
-        bodies,
+        events: SnapshotEvents.fromSortedEntries(entries),
+        bodies: hasBodies ? parsed.value.bodies! : [...bodySet!].sort(),
       };
     } else {
-      snapshot = parsed;
+      snapshot = {
+        ...parsed,
+        events: SnapshotEvents.fromRecord(parsed.events),
+      };
     }
     this.rememberSnapshot(snapshot);
     return snapshot;
@@ -480,9 +493,9 @@ export class SqlRowsCoordinator {
         .length > 0;
     // A first normalized wrapper establishes the full baseline. Later wrappers add changed records only.
     const ids =
-      existing && changedIds ? changedIds : Object.keys(snapshot.events);
+      existing && changedIds ? changedIds : snapshot.events.sortedIds();
     for (const id of ids) {
-      const event = snapshot.events[id];
+      const event = snapshot.events.get(id);
       if (!event)
         throw new Error("A changed event is missing from the snapshot.");
       const value = JSON.stringify(event);
@@ -613,22 +626,11 @@ export class SqlRowsCoordinator {
         throw new Error("Snapshot pointer does not match cached bytes.");
       this.cacheSnapshot(snapshot, metadata.revision, changedIds);
       expiredIds.push(...this.expireSnapshots(metadata.materialized_snapshot));
-      const previous =
-        this.loaded?.revision === revision ? this.loaded : undefined;
-      for (const id of changedIds) {
-        const event = changedEvents[id];
-        if (previous?.events[id] === event) continue;
-        const value = JSON.stringify(event);
-        const old = previous?.events[id]
-          ? JSON.stringify(previous.events[id])
-          : this.sql.exec("SELECT value FROM events WHERE id=?", id)[0]?.value;
-        if (old !== value)
-          this.sql.exec(
-            "INSERT INTO events VALUES(?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
-            id,
-            value,
-          );
-      }
+      this.writeChangedEvents(
+        this.loaded?.revision === revision ? this.loaded : undefined,
+        changedEvents,
+        changedIds,
+      );
       for (const receipt of appendedJournal)
         this.sql.exec(
           "INSERT OR IGNORE INTO receipts VALUES(?,?)",

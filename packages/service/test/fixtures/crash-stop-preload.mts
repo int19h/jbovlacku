@@ -89,11 +89,13 @@ if (isMainThread && stopPoint && targetId) {
 
   if (stopPoint === "after_201") {
     const proto = DictionaryService.prototype as unknown as {
-      queueMaterialization: (snapshot: { events: Record<string, unknown> }) => void;
+      queueMaterialization: (snapshot: {
+        events?: { has?: (id: string) => boolean };
+      }) => void;
     };
     const origQueue = proto.queueMaterialization;
     proto.queueMaterialization = function (snapshot) {
-      if (snapshot?.events?.[targetId]) return;
+      if (snapshot?.events?.has?.(targetId)) return;
       return origQueue.call(this, snapshot);
     };
   }

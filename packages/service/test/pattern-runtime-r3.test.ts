@@ -7,6 +7,7 @@ import { initializeCore } from "../../core/src/index.ts";
 import { NodePatternScanner } from "../../../apps/server/src/pattern-search.ts";
 import type { PatternScanner } from "../../search/src/pattern-scan.ts";
 import { DictionaryService } from "../src/service.ts";
+import { SnapshotEvents } from "../src/storage.ts";
 let wasm: Uint8Array;
 before(async () => {
   wasm = await readFile(
@@ -48,7 +49,7 @@ function service(scanner: PatternScanner) {
   }) as any;
   internal.interpretedSnapshot = async () => ({
     snapshot: "sha256:" + "a".repeat(64),
-    events: {},
+    events: SnapshotEvents.EMPTY,
   });
   internal.requireView = async () => {};
   internal.packages = async () => ({ entries: [], searchRafsi: {} });

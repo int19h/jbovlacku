@@ -8,7 +8,13 @@ import {
   canonicalStoredEnvelope,
   type AdmissionInvariantContext,
 } from "../../src/service.ts";
-import type { Snapshot, State, StoredEvent } from "../../src/storage.ts";
+import {
+  SnapshotEvents,
+  type Snapshot,
+  type SnapshotEvent,
+  type State,
+  type StoredEvent,
+} from "../../src/storage.ts";
 
 const sorted = (values: string[]) => [...values].sort();
 
@@ -20,7 +26,9 @@ function referenceHashJson(value: unknown): string {
  * Whole-dictionary reference snapshot construction from main (9b738f29),
  * kept strictly as a test helper for test 7.6.9.
  */
-export function buildReferenceSnapshot(state: State): Snapshot {
+export function buildReferenceSnapshot(
+  state: State,
+): Omit<Snapshot, "events"> & { events: Record<string, SnapshotEvent> } {
   const ids = sorted(Object.keys(state.events));
   let lines = "";
   for (const id of ids) {
@@ -124,14 +132,30 @@ export function checkAdmissionInvariants(context: AdmissionInvariantContext): vo
       reference.import_selections,
       "7.6.9 import_selections mismatch against whole-dictionary build",
     );
+    assert.equal(
+      snapshot.events instanceof SnapshotEvents,
+      true,
+      "7.6.9 snapshot.events must be a SnapshotEvents instance",
+    );
+    const refIds = Object.keys(reference.events).sort();
+    assert.equal(
+      snapshot.events.size,
+      refIds.length,
+      "7.6.9 snapshot.events.size mismatch against whole-dictionary build",
+    );
     assert.deepEqual(
-      Object.keys(snapshot.events).sort(),
-      Object.keys(reference.events).sort(),
+      snapshot.events.sortedIds(),
+      refIds,
       "7.6.9 event keys mismatch against whole-dictionary build",
     );
     for (const id of context.checkedEventIds) {
+      assert.equal(
+        snapshot.events.has(id),
+        true,
+        `7.6.9 snapshot.events.has(${id}) must hold`,
+      );
       assert.deepEqual(
-        snapshot.events[id],
+        snapshot.events.get(id),
         reference.events[id],
         `7.6.9 event representation mismatch on ${id}`,
       );

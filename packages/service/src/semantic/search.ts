@@ -39,7 +39,7 @@ export interface SearchContext {
 /** Share the current evaluation bindings with host diagnostics. */
 export function expectedAssociations(context: SearchContext) {
   return eligibleEvents(context).map((id) => {
-    const event = context.snapshot.events[id];
+    const event = context.snapshot.events.get(id);
     const publication = context.evaluation.publications[id];
     if (!event?.body_hash || !publication.language) throw unavailable();
     return {
@@ -411,14 +411,17 @@ export class SemanticSearch {
             limit: request.limit,
             eligible,
             network,
-            bindings: eligible.map((event) => ({
-              event,
-              envelope: context.snapshot.events[event].envelope_hash,
-              body: context.snapshot.events[event].body_hash!,
-              word: context.evaluation.publications[event].word,
-              language: context.evaluation.publications[event].language!,
-              extraction_version: semanticProjectionVersion(),
-            })),
+            bindings: eligible.map((event) => {
+              const retained = context.snapshot.events.get(event)!;
+              return {
+                event,
+                envelope: retained.envelope_hash,
+                body: retained.body_hash!,
+                word: context.evaluation.publications[event].word,
+                language: context.evaluation.publications[event].language!,
+                extraction_version: semanticProjectionVersion(),
+              };
+            }),
             distinctWords: selection.distinctWords,
           },
           signal,

@@ -7,6 +7,7 @@ import test from "node:test";
 import { SqlRowsCoordinator } from "../src/sql-coordinator.ts";
 import {
   emptyState,
+  SnapshotEvents,
   type Snapshot,
   type State,
   type StoredEvent,
@@ -39,12 +40,7 @@ function snapshot(state: State, n: number): Snapshot {
       bodies: { count: 0, hash: hash(2) },
       import_selections: { count: 0, hash: hash(3) },
     },
-    events: Object.fromEntries(
-      Object.entries(state.events).map(([id, { position, ...value }]) => [
-        id,
-        value,
-      ]),
-    ),
+    events: SnapshotEvents.fromStateEvents(state.events),
     bodies: Object.values(state.events).flatMap((value) =>
       value.body_hash ? [value.body_hash] : [],
     ),
@@ -171,13 +167,15 @@ test("SQL saves only changed events and new receipts and retains exact historica
       1,
     );
     assert.equal(
-      (await f.coordinator.getSnapshot(first.wrapper.snapshot))!.events.a
-        .body_hash,
+      (await f.coordinator.getSnapshot(first.wrapper.snapshot))!.events.get(
+        "a",
+      )!.body_hash,
       hash(101),
     );
     assert.deepEqual(
-      (await f.coordinator.getSnapshot(second.wrapper.snapshot))!.events.a
-        .signature,
+      (await f.coordinator.getSnapshot(second.wrapper.snapshot))!.events.get(
+        "a",
+      )!.signature,
       [7],
     );
     const reopened = new SqlRowsCoordinator(f.connection, 3);
@@ -192,7 +190,7 @@ test("SQL saves only changed events and new receipts and retains exact historica
     const cached = await reopened.getSnapshot(first.wrapper.snapshot);
     assert.equal(cached, await reopened.getSnapshot(first.wrapper.snapshot));
     assert.throws(() => {
-      cached!.events.a.signature[0] = 99;
+      cached!.events.get("a")!.signature[0] = 99;
     }, TypeError);
     assert.equal(
       (await reopened.loadMetadata()).snapshot,
@@ -542,7 +540,9 @@ test("metadata publication does not promote an older coordinator event cache", a
     );
     assert.equal((await f.coordinator.load()).events.b.envelope_hash, hash(2));
     assert.equal(
-      (await f.coordinator.getSnapshot(first.wrapper.snapshot))!.events.b,
+      (await f.coordinator.getSnapshot(first.wrapper.snapshot))!.events.get(
+        "b",
+      ),
       undefined,
     );
   } finally {

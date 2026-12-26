@@ -984,21 +984,18 @@ test("an offline reload updates normalized snapshot mappings before restart", as
   const restarted = stores(f.directory);
   try {
     const snapshot = await restarted.coordinator.getSnapshot(after.snapshot!);
+    assert.equal(snapshot!.events.size, Object.keys(after.events).length);
     assert.equal(
-      Object.keys(snapshot!.events).length,
-      Object.keys(after.events).length,
-    );
-    assert.equal(
-      snapshot!.events[profile.envelope.id].body_hash,
+      snapshot!.events.get(profile.envelope.id)!.body_hash,
       profile.envelope.header.content!.hash,
     );
-    assert.ok(snapshot!.events[extra.envelope.id]);
+    assert.ok(snapshot!.events.get(extra.envelope.id));
     for (const id of [profile.envelope.id, extra.envelope.id])
       assert.ok(
         await restarted.coordinator.getVerifiedRecord({
           id,
-          envelope_hash: snapshot!.events[id].envelope_hash,
-          body_hash: snapshot!.events[id].body_hash,
+          envelope_hash: snapshot!.events.get(id)!.envelope_hash,
+          body_hash: snapshot!.events.get(id)!.body_hash,
           version: hostRecordVersion(),
         }),
       );

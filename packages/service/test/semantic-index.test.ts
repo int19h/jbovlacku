@@ -696,7 +696,7 @@ test("private source paging uses evaluator eligibility and exact record bindings
     (row: any) => row.body && row.name === "native-definition",
   );
   const records = new Map<string, ReturnType<typeof projectSemanticRecord>>();
-  const snapshot = { snapshot: hash(9000), events: {} } as Snapshot;
+  const eventBindings: Record<string, any> = {};
   const evaluation = {
     available: true,
     selected_view: hash(9001, "jve1:"),
@@ -712,7 +712,7 @@ test("private source paging uses evaluator eligibility and exact record bindings
       header: envelope.header,
       signature: [],
     };
-    snapshot.events[envelope.id] = binding;
+    eventBindings[envelope.id] = binding;
     records.set(
       envelope.id,
       projectSemanticRecord(
@@ -737,6 +737,11 @@ test("private source paging uses evaluator eligibility and exact record bindings
       reasons: [],
     };
   }
+  const { SnapshotEvents } = await import("../src/storage.ts");
+  const snapshot = {
+    snapshot: hash(9000),
+    events: SnapshotEvents.fromRecord(eventBindings),
+  } as Snapshot;
   let retained = true;
   const coordinator: Coordinator = {
     async load() {
