@@ -400,9 +400,9 @@ const freshPeer = () => ({
   },
 });
 
-test("account rows that the evaluator cannot write fail", () => {
+test("account rows that the evaluator cannot write fail", async (t) => {
   const base = controlledRow();
-  const [first, second] = base.contributions;
+  const [first] = base.contributions;
   const cases: [string, Record<string, unknown>][] = [
     // Selected observations exist only for a controller.
     [
@@ -432,8 +432,12 @@ test("account rows that the evaluator cannot write fail", () => {
     ],
     // Candidate counts for each state.
     [
-      "controlled without a candidate",
-      { ...base, controller_candidates: [], chain: [] },
+      "controlled with two candidates",
+      {
+        ...base,
+        controller_candidates: [claim, other],
+        contributions: [first, group(2, [other], [obs("c")])],
+      },
     ],
     [
       "disputed with one candidate",
@@ -461,15 +465,22 @@ test("account rows that the evaluator cannot write fail", () => {
     ],
     [
       "candidate that no group claims",
-      { ...base, controller_candidates: [claim, other] },
+      { ...base, controller_candidates: [other], chain: [other] },
     ],
     // A group's claims come from its own observations.
     [
       "claim without observations",
       {
-        ...base,
-        contributions: [group(1, [claim], []), second],
-        current_observations: [obs("c")],
+        state: "unclaimed",
+        controller_candidates: [claim],
+        contributions: [group(1, [claim], []), group(2, [], [])],
+      },
+    ],
+    [
+      "observation without a claim",
+      {
+        state: "unclaimed",
+        contributions: [group(1, [], [obs("a")])],
       },
     ],
     // Each observation belongs to one witness.
@@ -488,20 +499,12 @@ test("account rows that the evaluator cannot write fail", () => {
     ],
     // A controller needs every group to claim it alone.
     [
-      "controlled with an empty group",
+      "controlled with two claims in one group",
       {
         ...base,
-        contributions: [first, group(2, [], [])],
-        current_observations: [obs("a")],
+        controller_candidates: [claim, other],
+        contributions: [first, group(2, [claim, other], [obs("c"), obs("e")])],
       },
-    ],
-    [
-      "controlled with another period",
-      { ...base, contributions: [first, group(2, [other], [obs("c")])] },
-    ],
-    [
-      "controlled without groups",
-      { ...base, contributions: [], current_observations: [] },
     ],
     // The controller belongs to the chain.
     ["controller outside the chain", { ...base, chain: [] }],
@@ -523,7 +526,9 @@ test("account rows that the evaluator cannot write fail", () => {
     ],
   ];
   for (const [name, row] of cases)
-    assert.throws(() => checkRow(row), /invalid account evidence/, name);
+    await t.test(name, () =>
+      assert.throws(() => checkRow(row), /invalid account evidence/, name),
+    );
 });
 
 test("account and word reads keep the pin that they sent", async () => {
