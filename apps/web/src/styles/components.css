@@ -640,6 +640,9 @@ details.disclosure > .body {
   margin-left: auto;
   font-size: 13px;
 }
+.definition-status > * {
+  margin-top: 8px;
+}
 .definition .tools {
   margin-top: 10px;
   display: flex;

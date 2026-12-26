@@ -415,6 +415,13 @@ export function scoreDetails(
     const ownActions = el("div", { class: "small" });
     body.append(ownActions);
     renderOwnActions(app, target, options, ownActions);
+    if (options.status === "deprecated")
+      body.append(
+        p(
+          "This definition is retired. Its stored judgments do not count while it is retired.",
+          "small",
+        ),
+      );
     if (options.personal && !score) {
       const reason = p(personalReasonText(options.reason), "small");
       // A page that follows the calculation status updates this text in

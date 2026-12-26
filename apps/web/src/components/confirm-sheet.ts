@@ -3,12 +3,20 @@ import { append, button, el, p } from "../lib/dom.ts";
 
 export interface ConfirmSheetOptions {
   title: string;
-  lines: string[];
+  lines: (string | HTMLElement)[];
   confirm: string;
   fallbackFocus: HTMLElement;
 }
 
 let sheetCounter = 0;
+
+/** The second click of a double click does nothing on the page below. */
+const ignoreRepeat = (event: MouseEvent) => {
+  if (event.detail < 2) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+};
+const repeats = ["mousedown", "click"] as const;
 
 /**
  * Opens an in-app confirmation dialog and resolves true only when the reader
@@ -47,7 +55,9 @@ export function confirmSheet(
       el(
         "div",
         { class: "stack small" },
-        ...options.lines.map((line) => p(line)),
+        ...options.lines.map((line) =>
+          typeof line === "string" ? p(line) : line,
+        ),
       ),
       el(
         "div",
@@ -62,6 +72,12 @@ export function confirmSheet(
       settled = true;
       context.signal.removeEventListener("abort", onAbort);
       dialog.remove();
+      for (const type of repeats)
+        document.addEventListener(type, ignoreRepeat, true);
+      setTimeout(() => {
+        for (const type of repeats)
+          document.removeEventListener(type, ignoreRepeat, true);
+      }, 500);
       if (!aborted) {
         if (!accepted && opener?.isConnected) opener.focus();
         else if (options.fallbackFocus.isConnected)

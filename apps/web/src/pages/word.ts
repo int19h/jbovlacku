@@ -653,6 +653,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       status: statusOf(definition),
       revisions: allRecords,
       word,
+      context,
       onChange: refresh,
       // Score details show reviewers, which a first personal draw does not
       // know yet. The update adds them.

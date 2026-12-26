@@ -34,7 +34,7 @@ export interface GroupItem {
   action: Record<string, unknown> & { kind: string };
   body: unknown | null;
   /** Checks the approved action against the history that supplies the parents. */
-  checkHistory?: (history: OwnHistory) => void;
+  checkHistory?: (history: OwnHistory) => void | Promise<void>;
   /** Fills references to earlier items of the group, by index. */
   dependsOn?: (ids: string[]) => Record<string, unknown>;
   label?: Partial<OutboxLabel>;
@@ -143,22 +143,28 @@ export class Signer {
       }
     const learnedRestriction = await session.signingDisabled(identity);
     if (learnedRestriction) throw new Error(learnedRestriction);
-    if (
-      session.workingKey !== signingKey ||
-      session.backup?.identity !== identity
-    )
-      throw new Error("Unlock this identity again before signing.");
+    const requireKey = () => {
+      if (
+        session.workingKey !== signingKey ||
+        session.backup?.identity !== identity
+      )
+        throw new Error("Unlock this identity again before signing.");
+    };
+    requireKey();
     try {
-      for (const item of items) item.checkHistory?.(history);
+      for (const item of items) await item.checkHistory?.(history);
     } catch (error) {
       this.own?.invalidate();
       throw error;
     }
+    // A check can read from the server, and the key can change meanwhile.
+    requireKey();
     let previous = history.frontier;
     const group = crypto.randomUUID();
     const signed: OutboxItem[] = [];
     const ids: string[] = [];
     const judged = new Set<string>();
+    const restated = new Set<string>();
     for (const [order, item] of items.entries()) {
       const nonce = Array.from(
         crypto.getRandomValues(new Uint8Array(16)),
@@ -204,6 +210,8 @@ export class Signer {
       ids.push(transport.envelope.id);
       if (action.kind === "judgment.set")
         judged.add(String((action as Record<string, unknown>).target));
+      if (action.kind === "status.set")
+        restated.add(String((action as Record<string, unknown>).target));
       previous = [transport.envelope.id];
     }
     const signedLabels = labelIndex(signed);
@@ -224,7 +232,7 @@ export class Signer {
     // The commit is the boundary. A failure after it never reports an unsaved group.
     // From here on every page shows the new records, also while delivery is open.
     action.saved(signed);
-    this.own?.invalidate(judged);
+    this.own?.invalidate({ judged, restated });
     session.touch();
     return { group, items: signed, ids, action };
   }
