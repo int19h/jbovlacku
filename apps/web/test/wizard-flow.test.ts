@@ -794,9 +794,8 @@ test("Places Back and saved draft continuation return to the matching builder", 
     page.getByRole("link", { name: "Back", exact: true }),
   ).toHaveAttribute("href", "/new/lujvo");
   await open(page, "/new/meaning?word=broda");
-  await expect(
-    page.getByRole("link", { name: "Continue the saved draft", exact: true }),
-  ).toHaveAttribute("href", "/new/lujvo");
+  await page.getByRole("button", { name: /^Continue my draft for / }).click();
+  await expect(page).toHaveURL(/\/new\/lujvo$/);
 });
 
 test("both builders label cut rafsi inventories as unknown coverage", async ({

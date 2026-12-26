@@ -975,10 +975,17 @@ test("P16 [F]: a conflicted ?resume=saved:<uuid> step keeps the current draft wi
   });
 
   await tab1.goto(`/new/lujvo?resume=${encodeURIComponent(savedKey)}`);
+  await expect(tab1.locator("main")).toContainText(
+    "The current draft changed before the saved draft opened.",
+  );
+  expect(tab1.url()).toContain("resume=");
+  await tab1
+    .getByRole("link", { name: "Open the current draft", exact: true })
+    .click();
   const components = tab1.getByRole("list", { name: "Components" });
   await expect(components.locator("li.part")).toHaveCount(1);
   await expect(components.locator("li.part").first()).toContainText("sance");
-  expect(tab1.url()).toContain("resume=");
+  await expect(tab1).toHaveURL(/\/new\/lujvo$/);
 
   const addInput = tab1.getByLabel("Add a part", { exact: true });
   await addInput.fill("broda");
@@ -994,7 +1001,6 @@ test("P16 [F]: a conflicted ?resume=saved:<uuid> step keeps the current draft wi
     exact: true,
   });
   await expect(useBtn).toBeVisible({ timeout: 3000 });
-  expect(tab1.url()).toContain("resume=");
 
   await useBtn.click();
   await expect(tab1).toHaveURL(/\/new\/lujvo$/);

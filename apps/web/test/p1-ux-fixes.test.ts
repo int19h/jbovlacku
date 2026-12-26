@@ -1,6 +1,7 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import {
   acceptFirstSignature,
+  center,
   corePath,
   createIdentity,
   finger,
@@ -12,6 +13,7 @@ import { appendRichText } from "./rich-helpers.ts";
 
 test.use({ actionTimeout: 15000 });
 
+const KEEP = "Keep both copies";
 const NOTES = "I copied these notes before choosing a spelling.";
 const saved = (page: Page) =>
   page.locator("main").getByRole("status").getByText("Saved in this browser");
@@ -23,8 +25,10 @@ const wordField = (page: Page) =>
   page.getByRole("textbox", { name: "Lojban word", exact: true });
 const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
-const continueLink = (page: Page) =>
-  page.getByRole("link", { name: "Continue the saved draft", exact: true });
+const continueButton = (page: Page) =>
+  page.getByRole("button", { name: /^Continue my draft for / });
+const startButton = (page: Page) =>
+  page.getByRole("button", { name: /^Keep my draft and start / });
 const returnLink = (page: Page) =>
   page.getByRole("link", { name: "Return to the saved draft", exact: true });
 
@@ -85,6 +89,59 @@ async function editElsewhere(page: Page, meaning: string) {
   }, meaning);
   await other.close();
 }
+/** Aborts each later write of the current draft, after the writes before it. */
+async function failDraftWrites(page: Page) {
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      const request = put.call(this, value, key);
+      if (this.name === "drafts" && key === "current") this.transaction.abort();
+      return request;
+    };
+    (window as any).__repair = () => {
+      IDBObjectStore.prototype.put = put;
+    };
+  });
+}
+/** Fails each later read of the current draft. */
+async function failDraftReads(page: Page) {
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const get = LocalStore.prototype.get;
+    LocalStore.prototype.get = async function (...args: any[]) {
+      if (args[0] === "drafts" && args[1] === "current")
+        throw new Error("Injected read failure.");
+      return get.apply(this, args);
+    };
+    (window as any).__repair = () => {
+      LocalStore.prototype.get = get;
+    };
+  });
+}
+/** Leaves one saved draft for sance and no current draft. */
+async function storeSavedRow(page: Page) {
+  await page.goto("/about");
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { newDraft } = await import(String("/src/model/draft.ts"));
+    const store = new LocalStore();
+    const first = await store.switchDraft(
+      null,
+      newDraft({ spelling: "sance", meaning: "An unrelated saved sense." }),
+    );
+    const next = await store.switchDraft(first.revision, newDraft());
+    await store.deleteDraft("current", { revision: next.revision });
+  });
+}
+/** Starts and saves a definition of its own in another tab. */
+async function startElsewhere(page: Page, href: string, meaning: string) {
+  const other = await page.context().newPage();
+  await other.goto(href);
+  await startButton(other).click();
+  await meaningField(other).fill(meaning);
+  await expect(saved(other)).toBeVisible();
+  return other;
+}
 /** Follows a link inside the app, so scripts injected into the page stay. */
 async function follow(page: Page, href: string) {
   await page.evaluate((href) => {
@@ -99,7 +156,15 @@ const revise = (event: string) =>
   `/new/editor?revise=${encodeURIComponent(event)}`;
 /** Removes the revision fields that every switch or save renews. */
 const authored = (draft: any) => {
-  const { revision, updatedAt, savedDrafts, revisionNotice, ...rest } = draft;
+  const {
+    revision,
+    updatedAt,
+    savedDrafts,
+    revisionNotice,
+    untouched,
+    ...rest
+  } = draft;
+  void untouched;
   void revision;
   void updatedAt;
   void savedDrafts;
@@ -111,14 +176,13 @@ for (const viewport of [
   { width: 1280, height: 900 },
   { width: 390, height: 844 },
 ])
-  for (const [name, asked, start] of [
+  for (const [name, start] of [
     [
       "Add a definition",
-      "a definition for ‘cukta’ (en)",
-      "Start this definition",
+      "Keep my draft and start a definition for ‘cukta’ (en)",
     ],
-    ["Add a translation", "a translation of ‘cukta’", "Start this translation"],
-    ["Revise", "a revision of this definition", "Start this revision"],
+    ["Add a translation", "Keep my draft and start a translation of ‘cukta’"],
+    ["Revise", "Keep my draft and start a revision of the linked definition"],
   ] as const) {
     test(`${name} keeps a draft with only etymology at ${viewport.width} px`, async ({
       page,
@@ -144,8 +208,16 @@ for (const viewport of [
       };
       await open();
       await expect(page.locator("main")).toContainText(
-        `This browser has a draft for a new word. You can return to it after you start ${asked}.`,
+        "Both choices keep your saved draft in this browser.",
       );
+      await expect(button(page, start)).toBeVisible();
+      const original = page.getByRole("link", {
+        name: "View the original definition",
+        exact: true,
+      });
+      if (name === "Revise")
+        await expect(original).toHaveAttribute("href", /^\/definition\//);
+      else await expect(original).toHaveCount(0);
       expect(
         await page.evaluate(
           () =>
@@ -158,7 +230,7 @@ for (const viewport of [
       await expect(page).toHaveTitle("cukta · jbovlacku");
       expect(await storage(page)).toEqual(before);
       await open();
-      await continueLink(page).click();
+      await button(page, "Continue my draft for a new word (en)").click();
       await expect(page).toHaveURL(/\/new\/meaning$/);
       await expect(meaningField(page)).toHaveValue("");
       expect(await storage(page)).toEqual(before);
@@ -195,7 +267,12 @@ for (const viewport of [
       };
       await check();
       await page.reload();
-      const started = await check();
+      await check();
+      // An edit makes the new draft the author's own, so Return keeps it too.
+      if (name === "Revise") await page.getByLabel("Labels").fill("checked");
+      else await meaningField(page).fill("A new sense.");
+      await expect(saved(page)).toBeVisible();
+      const started = (await storage(page)).current;
       // Return and return again recover both drafts.
       await returnLink(page).click();
       await expect(page).toHaveURL(/\/new\/meaning$/);
@@ -213,32 +290,6 @@ for (const viewport of [
     });
   }
 
-test("the form shows the word of the link after a draft without edits", async ({
-  page,
-}) => {
-  await page.goto("/");
-  await openWord(page, "vlacku");
-  await page
-    .getByRole("link", { name: "Add a definition", exact: true })
-    .click();
-  await expect(wordField(page)).toHaveValue("vlacku");
-  await page.goBack();
-  await openWord(page, "cukta");
-  await page
-    .getByRole("link", { name: "Add a definition", exact: true })
-    .click();
-  await expect(page.locator("main")).toContainText(
-    "This browser has a draft for ‘vlacku’ (en). You can return to it after you start a definition for ‘cukta’ (en).",
-  );
-  await button(page, "Start this definition").click();
-  await expect(wordField(page)).toHaveValue("cukta");
-  const state = await storage(page);
-  expect(state.saved.map((draft) => draft.spelling)).toEqual(["vlacku"]);
-  // Back leaves the wizard. It does not ask the answered question again.
-  await page.goBack();
-  await expect(page).toHaveTitle("cukta · jbovlacku");
-});
-
 test("Add it in the search asks for its meaning", async ({ page }) => {
   await storeDraft(page, { spelling: "cukta" });
   const search = page.getByLabel("Search words and meanings");
@@ -246,13 +297,23 @@ test("Add it in the search asks for its meaning", async ({ page }) => {
   await search.press("Enter");
   await page.getByRole("link", { name: "Add it", exact: true }).click();
   await expect(page.locator("main")).toContainText(
-    "This browser has a draft for ‘cukta’ (en). You can return to it after you start a definition for ‘small blue bird’ (en).",
+    "Both choices keep your saved draft in this browser.",
   );
-  await button(page, "Start this definition").click();
+  await expect(continueButton(page)).toHaveText(
+    "Continue my draft for ‘cukta’ (en)",
+  );
+  await button(
+    page,
+    "Keep my draft and start a definition for the meaning ‘small blue bird’ (en)",
+  ).click();
   await expect(meaningField(page)).toHaveValue("small blue bird");
   await expect(wordField(page)).toHaveValue("");
   await page.reload();
   await expect(meaningField(page)).toHaveValue("small blue bird");
+  // An edit that the author takes back keeps the same meaning.
+  await meaningField(page).fill("small blue birds");
+  await meaningField(page).fill("small blue bird");
+  await expect(saved(page)).toBeVisible();
   const first = await storage(page);
   expect(first.saved.map((draft) => draft.spelling)).toEqual(["cukta"]);
   // The same meaning continues. Another meaning or a word asks.
@@ -265,8 +326,8 @@ test("Add it in the search asks for its meaning", async ({ page }) => {
     "word=cukta",
   ]) {
     await page.goto(`/new/meaning?${query}`);
-    await expect(page.locator("main")).toContainText(
-      "This browser has a draft for a new word.",
+    await expect(continueButton(page)).toHaveText(
+      "Continue my draft for a new word (en)",
     );
   }
   expect(await storage(page)).toEqual(first);
@@ -278,28 +339,33 @@ test("another language and another parent of the same word ask first", async ({
   const { cukta1, cukta2 } = fixture().definitions;
   await storeDraft(page, { spelling: "cukta", meaning: "An English sense." });
   await page.goto("/new/meaning?word=cukta&lang=fr");
-  await expect(page.locator("main")).toContainText(
-    "This browser has a draft for ‘cukta’ (en). You can return to it after you start a definition for ‘cukta’ (fr).",
+  await expect(continueButton(page)).toHaveText(
+    "Continue my draft for ‘cukta’ (en)",
   );
-  await button(page, "Start this definition").click();
+  await button(
+    page,
+    "Keep my draft and start a definition for ‘cukta’ (fr)",
+  ).click();
   await expect
     .poll(async () => (await storage(page)).current.language)
     .toBe("fr");
-  await expect(meaningField(page)).toHaveValue("");
+  await meaningField(page).fill("A French sense.");
+  await expect(saved(page)).toBeVisible();
   // A definition without a parent is not the requested revision.
   await page.goto(revise(cukta1));
-  await button(page, "Start this revision").click();
+  await startButton(page).click();
   await expect
     .poll(async () => (await storage(page)).current.parents)
     .toEqual([cukta1]);
+  await page.getByLabel("Labels").fill("checked");
+  await expect(saved(page)).toBeVisible();
   await page.goto(revise(cukta2));
-  await expect(page.locator("main")).toContainText(
-    "This browser has a draft for ‘cukta’ (en). You can return to it after you start a revision of this definition.",
-  );
-  await button(page, "Start this revision").click();
+  await startButton(page).click();
   await expect
     .poll(async () => (await storage(page)).current.parents)
     .toEqual([cukta2]);
+  await page.getByLabel("Labels").fill("checked");
+  await expect(saved(page)).toBeVisible();
   // A revision is not an ordinary new definition of its word.
   await page.goto("/new/meaning?word=cukta&lang=en");
   await expect(question(page)).toBeVisible();
@@ -336,13 +402,11 @@ for (const path of [
     await expect(question(page)).toBeVisible();
     await editElsewhere(page, "The newer meaning.");
     const before = await storage(page);
-    await page.getByRole("button", { name: /^Start this/ }).click();
+    await startButton(page).click();
     await expect(page.locator("main").getByRole("status")).toHaveText(
       "The draft changed in another tab. Check it before starting.",
     );
-    await expect(page.getByRole("button", { name: /^Start this/ })).toHaveCount(
-      0,
-    );
+    await expect(startButton(page)).toHaveCount(0);
     expect(await storage(page)).toEqual(before);
     await expect(button(page, "Check the draft")).toBeFocused();
     await button(page, "Check the draft").click();
@@ -350,7 +414,7 @@ for (const path of [
     expect(await storage(page)).toEqual(before);
     // Back still has the request, now against the newer draft.
     await page.goBack();
-    await page.getByRole("button", { name: /^Start this/ }).click();
+    await startButton(page).click();
     await expect(returnLink(page)).toBeVisible();
     const after = await storage(page);
     expect(after.current.spelling).toBe("cukta");
@@ -367,7 +431,7 @@ test("a draft that another tab discarded lets the request open", async ({
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().delete("drafts", "current");
   });
-  await button(page, "Start this definition").click();
+  await startButton(page).click();
   await button(page, "Check the draft").click();
   await expect(wordField(page)).toHaveValue("cukta");
   expect((await storage(page)).saved).toEqual([]);
@@ -383,16 +447,18 @@ test("a draft from an earlier version keeps its choice and the requested revisio
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("drafts", "current", legacy);
   }, legacy);
-  await page.goto(revise(parent));
-  await expect(
-    page.getByRole("heading", { name: "An older draft is saved" }),
-  ).toBeVisible();
+  for (const path of ["/new/editor", revise(parent)]) {
+    await page.goto(path);
+    await expect(
+      page.getByRole("heading", { name: "An older draft is saved" }),
+    ).toBeVisible();
+  }
   expect((await storage(page)).current).toEqual(legacy);
   await button(page, "Convert it into a new draft").click();
-  await expect(page.locator("main")).toContainText(
-    "This browser has a draft for ‘brodu’ (en). You can return to it after you start a revision of this definition.",
+  await expect(continueButton(page)).toHaveText(
+    "Continue my draft for ‘brodu’ (en)",
   );
-  await button(page, "Start this revision").click();
+  await startButton(page).click();
   await expect(page.getByLabel("Headword")).toHaveValue("cukta");
   const state = await storage(page);
   expect(state.current.parents).toEqual([parent]);
@@ -406,24 +472,13 @@ test("a failed switch writes nothing and can be tried again", async ({
   const before = await storage(page);
   await follow(page, "/new/meaning?word=cukta&lang=en");
   await expect(question(page)).toBeVisible();
-  // The last write of the transaction aborts it, after the other two writes.
-  await page.evaluate(() => {
-    const put = IDBObjectStore.prototype.put;
-    IDBObjectStore.prototype.put = function (value, key) {
-      const request = put.call(this, value, key);
-      if (this.name === "drafts" && key === "current") this.transaction.abort();
-      return request;
-    };
-    (window as any).__repair = () => {
-      IDBObjectStore.prototype.put = put;
-    };
-  });
-  await button(page, "Start this definition").click();
+  await failDraftWrites(page);
+  await startButton(page).click();
   const status = page.locator("main").getByRole("status");
   await expect(status).toHaveText(
     "The new draft could not be opened. Local storage did not switch drafts.",
   );
-  await expect(continueLink(page)).toBeVisible();
+  await expect(continueButton(page)).toBeVisible();
   expect(await storage(page)).toEqual(before);
   await button(page, "Try again").click();
   await expect(button(page, "Try again")).toBeEnabled();
@@ -453,7 +508,7 @@ test("a failed read of the current draft never counts as no draft", async ({
   });
   await follow(page, "/new/meaning?word=cukta&lang=en");
   await expect(page.locator("main")).toContainText(
-    "The new draft could not be opened. Injected read failure.",
+    "The saved draft could not be opened. Injected read failure.",
   );
   expect(await storage(page)).toEqual(before);
   await button(page, "Try again").click();
@@ -473,7 +528,7 @@ for (const draft of [true, false])
     const url = `**/api/v1/events/${encodeURIComponent(parent)}*`;
     await page.route(url, (route) => route.abort("failed"));
     await page.goto(revise(parent));
-    if (draft) await button(page, "Start this revision").click();
+    if (draft) await startButton(page).click();
     await expect(page.locator("main")).toContainText(
       "The new draft could not be opened.",
     );
@@ -506,9 +561,9 @@ test("a request without another draft opens at once and Add a word continues it"
   expect(await storage(page)).toEqual(before);
   // A translation is a separate definition of the same word.
   await page.goto("/new/meaning?word=cukta&translate=1");
-  await expect(page.locator("main")).toContainText(
-    "This browser has a draft for ‘cukta’ (en). You can return to it after you start a translation of ‘cukta’.",
-  );
+  await expect(
+    button(page, "Keep my draft and start a translation of ‘cukta’"),
+  ).toBeVisible();
   expect(await storage(page)).toEqual(before);
 });
 
@@ -524,6 +579,524 @@ test("the same parent continues its revision with the edits", async ({
   await page.goto(revise(parent));
   await expect(page.getByLabel("Labels")).toHaveValue("checked");
   expect(await storage(page)).toEqual(before);
+});
+
+for (const [name, href, laterEdit] of [
+  ["another word", "/new/meaning?word=cukta&lang=en", false],
+  ["the same word", "/new/meaning?word=vlacku&translate=1", false],
+  ["a newer edit", "/new/meaning?word=cukta&lang=en", true],
+] as const)
+  test(`a conflict between two tabs keeps both drafts: ${name}`, async ({
+    page,
+  }) => {
+    await page.goto("/new/meaning?word=vlacku&lang=en");
+    await meaningField(page).fill("A saved work");
+    await expect(saved(page)).toBeVisible();
+    const other = await startElsewhere(page, href, "B unique work");
+    if (!laterEdit) await other.close();
+    await meaningField(page).fill("A changed after B");
+    const status = page.locator("main").getByRole("status").last();
+    await expect(status).toContainText(
+      "Not saved: The draft changed in another tab.",
+    );
+    let theirs = "B unique work";
+    if (laterEdit) {
+      theirs = "B later work";
+      await meaningField(other).fill(theirs);
+      await expect(saved(other)).toBeVisible();
+      await other.close();
+      const before = await storage(page);
+      await button(page, KEEP).click();
+      await expect(status).toContainText(
+        "Not saved: The draft changed in another tab.",
+      );
+      expect(await storage(page)).toEqual(before);
+    }
+    // A failed write also changes nothing and keeps the choice.
+    const before = await storage(page);
+    await failDraftWrites(page);
+    await button(page, KEEP).click();
+    await expect(status).toContainText("Local storage did not switch drafts.");
+    expect(await storage(page)).toEqual(before);
+    await page.evaluate(() => (window as any).__repair());
+    await button(page, KEEP).click();
+    await expect(status).toHaveText("Saved in this browser");
+    await meaningField(page).fill("A changed again");
+    await expect(saved(page)).toBeVisible();
+    for (const reload of [false, true]) {
+      if (reload) await page.reload();
+      await expect(meaningField(page)).toHaveValue("A changed again");
+      await expect(
+        page.getByRole("link", { name: /^(Open|Return to the) saved draft/ }),
+      ).toHaveCount(2);
+      const state = await storage(page);
+      expect(state.current.meaning).toBe("A changed again");
+      expect(state.saved.map((draft) => draft.meaning)).toEqual([
+        "A saved work",
+        theirs,
+      ]);
+    }
+    await returnLink(page).click();
+    await expect(meaningField(page)).toHaveValue(theirs);
+  });
+
+for (const removed of [false, true])
+  test(`Continue names a draft that another tab ${removed ? "removed" : "replaced"}`, async ({
+    page,
+  }) => {
+    await storeDraft(page, { spelling: "vlacku", meaning: "A saved work" });
+    await page.goto("/new/meaning?word=sance&lang=en");
+    await expect(question(page)).toBeVisible();
+    if (removed)
+      await page.evaluate(async () => {
+        const { LocalStore } = await import(String("/src/data/store.ts"));
+        await new LocalStore().delete("drafts", "current");
+      });
+    else
+      await (
+        await startElsewhere(
+          page,
+          "/new/meaning?word=cukta&lang=en",
+          "B unique work",
+        )
+      ).close();
+    const before = await storage(page);
+    await continueButton(page).click();
+    await expect(page.locator("main").getByRole("status")).toHaveText(
+      "The draft changed in another tab. Check it before continuing.",
+    );
+    expect(await storage(page)).toEqual(before);
+    await button(page, "Check the draft").click();
+    // Without a current draft, the request itself opens.
+    await expect(wordField(page)).toHaveValue(removed ? "sance" : "cukta");
+    await expect(meaningField(page)).toHaveValue(
+      removed ? "" : "B unique work",
+    );
+    if (!removed) expect(await storage(page)).toEqual(before);
+  });
+
+test("Return names a saved draft that another tab already opened", async ({
+  page,
+}) => {
+  await storeDraft(page, { spelling: "vlacku", meaning: "A saved work" });
+  await page.goto("/new/meaning?word=cukta&lang=en");
+  await startButton(page).click();
+  await meaningField(page).fill("Work on cukta");
+  await expect(saved(page)).toBeVisible();
+  const other = await page.context().newPage();
+  await other.goto("/new/meaning");
+  await returnLink(other).click();
+  await expect(meaningField(other)).toHaveValue("A saved work");
+  await other.close();
+  await (
+    await startElsewhere(page, "/new/meaning?word=sance", "B unique work")
+  ).close();
+  const before = await storage(page);
+  await returnLink(page).click();
+  await expect(page.locator("main")).toContainText(
+    "That saved draft is no longer available at this link.",
+  );
+  await expect(page).toHaveURL(/\?resume=/);
+  await expect(page.getByRole("textbox", { name: "Meaning" })).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: /^(Open|Return to the) saved draft/ }),
+  ).toHaveCount(2);
+  expect(await storage(page)).toEqual(before);
+  await page
+    .getByRole("link", { name: "Open the current draft", exact: true })
+    .click();
+  await expect(meaningField(page)).toHaveValue("B unique work");
+  expect(await storage(page)).toEqual(before);
+});
+
+test("two quick presses on Return open the saved draft once", async ({
+  page,
+}) => {
+  await storeDraft(page, { spelling: "vlacku", meaning: "A saved work" });
+  await page.goto("/new/meaning?word=cukta&lang=en");
+  await startButton(page).click();
+  await meaningField(page).fill("Work on cukta");
+  await expect(saved(page)).toBeVisible();
+  await returnLink(page).dblclick();
+  await expect(meaningField(page)).toHaveValue("A saved work");
+  await expect(page).toHaveURL(/\/new\/meaning$/);
+  expect((await storage(page)).saved.map((draft) => draft.meaning)).toEqual([
+    "Work on cukta",
+  ]);
+});
+
+/** Presses the middle of a control twice, as a quick mouse or finger does. */
+async function pressTwice(page: Page, control: Locator, how: string) {
+  if (how === "mouse") return control.dblclick();
+  await control.scrollIntoViewIfNeeded();
+  const { x, y } = await center(control);
+  await Promise.all([page.touchscreen.tap(x, y), page.touchscreen.tap(x, y)]);
+}
+test.describe("a double press on a control that opens a draft", () => {
+  test.use({ hasTouch: true });
+  const link = (page: Page, name: string) =>
+    page.getByRole("link", { name, exact: true });
+  /** Prepares a page and returns the control and the draft that one press opens. */
+  const controls: Record<
+    string,
+    (page: Page) => Promise<[Locator, meaning: string, saved: string[]]>
+  > = {
+    Return: async (page) => {
+      await storeSavedRow(page);
+      await page.goto("/new/meaning?word=cukta&lang=en");
+      await meaningField(page).fill("Work on cukta");
+      await expect(saved(page)).toBeVisible();
+      return [returnLink(page), "An unrelated saved sense.", ["Work on cukta"]];
+    },
+    Continue: async (page) => {
+      await storeDraft(page, { spelling: "vlacku", meaning: "A saved work" });
+      await page.goto("/new/meaning?word=cukta&lang=en");
+      return [continueButton(page), "A saved work", []];
+    },
+    Start: async (page) => {
+      await storeDraft(page, { spelling: "vlacku", meaning: "A saved work" });
+      await page.goto("/new/meaning?meaning=small%20bird&lang=en");
+      return [startButton(page), "small bird", ["A saved work"]];
+    },
+    "Start a new definition": async (page) => {
+      await storeSavedRow(page);
+      await page.goto("/new/meaning");
+      return [
+        button(page, "Start a new definition"),
+        "",
+        ["An unrelated saved sense."],
+      ];
+    },
+    "Try again": async (page) => {
+      await storeDraft(page, { spelling: "vlacku", meaning: "A saved work" });
+      await follow(page, "/new/meaning?meaning=small%20bird&lang=en");
+      await expect(question(page)).toBeVisible();
+      await failDraftWrites(page);
+      await startButton(page).click();
+      await expect(button(page, "Try again")).toBeEnabled();
+      await page.evaluate(() => (window as any).__repair());
+      return [button(page, "Try again"), "small bird", ["A saved work"]];
+    },
+    "Check the draft": async (page) => {
+      await storeDraft(page, { spelling: "vlacku", meaning: "A saved work" });
+      await page.goto("/new/meaning?word=cukta&lang=en");
+      await expect(question(page)).toBeVisible();
+      await editElsewhere(page, "The newer meaning.");
+      await continueButton(page).click();
+      return [button(page, "Check the draft"), "The newer meaning.", []];
+    },
+    "Open the current draft": async (page) => {
+      await storeSavedRow(page);
+      await page.goto("/new/meaning?word=cukta&lang=en");
+      await meaningField(page).fill("Work on cukta");
+      await expect(saved(page)).toBeVisible();
+      await page.goto(`/new/meaning?resume=saved:${"0".repeat(36)}`);
+      return [
+        link(page, "Open the current draft"),
+        "Work on cukta",
+        ["An unrelated saved sense."],
+      ];
+    },
+    "Keep both copies": async (page) => {
+      await page.goto("/new/meaning?word=vlacku&lang=en");
+      await meaningField(page).fill("A saved work");
+      await expect(saved(page)).toBeVisible();
+      await editElsewhere(page, "B unique work");
+      await meaningField(page).fill("A changed after B");
+      return [button(page, KEEP), "A changed after B", ["B unique work"]];
+    },
+    "Convert it into a new draft": async (page) => {
+      await page.goto("/about");
+      await page.evaluate(async () => {
+        const { LocalStore } = await import(String("/src/data/store.ts"));
+        await new LocalStore().put("drafts", "current", {
+          word: "brodu",
+          language: "en",
+          text: "An older sense.",
+        });
+      });
+      await page.goto("/new/meaning");
+      return [
+        button(page, "Convert it into a new draft"),
+        "An older sense.",
+        [],
+      ];
+    },
+  };
+  for (const [name, prepare] of Object.entries(controls))
+    for (const how of ["mouse", "finger"])
+      test(`${name} with a ${how} does the same as one press`, async ({
+        page,
+      }) => {
+        let downloads = 0;
+        page.on("download", () => downloads++);
+        const [control, meaning, others] = await prepare(page);
+        await expect(control).toBeVisible();
+        await pressTwice(page, control, how);
+        await expect(control).toHaveCount(name === "Return" ? 1 : 0);
+        await expect(meaningField(page)).toHaveValue(meaning);
+        // A second press that acted would show its result by now.
+        await page.waitForTimeout(700);
+        await expect(page).toHaveURL(/\/new\/meaning$/);
+        await expect(meaningField(page)).toHaveValue(meaning);
+        const state = await storage(page);
+        expect(state.current.meaning).toBe(meaning);
+        expect(state.saved.map((draft) => draft.meaning)).toEqual(others);
+        expect(downloads).toBe(0);
+      });
+
+  test("the second press of a slower double-click on Return does not go back", async ({
+    page,
+  }) => {
+    const [control, meaning, others] = await controls.Return(page);
+    const { x, y } = await center(control);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.up();
+    // The new link for the other draft is now under the pointer.
+    await expect(meaningField(page)).toHaveValue(meaning);
+    expect(await center(returnLink(page))).toEqual({ x, y });
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    await page.waitForTimeout(700);
+    await expect(meaningField(page)).toHaveValue(meaning);
+    const state = await storage(page);
+    expect(state.saved.map((draft) => draft.meaning)).toEqual(others);
+  });
+
+  test("a second press that follows a link from another page starts nothing", async ({
+    page,
+  }) => {
+    await storeDraft(page, { spelling: "vlacku", meaning: "A saved work" });
+    await page.goto("/new/meaning?word=cukta&lang=en");
+    const { x, y } = await center(startButton(page));
+    const before = await storage(page);
+    await page.goto("/about");
+    // A link of an ordinary page at the place where Start appears next.
+    await page.evaluate(
+      ({ x, y }) => {
+        const anchor = document.createElement("a");
+        anchor.href = "/new/meaning?word=cukta&lang=en";
+        anchor.textContent = "Add a definition";
+        anchor.style.cssText = `position:fixed;z-index:9;left:${x - 5}px;top:${y - 5}px`;
+        anchor.addEventListener("click", () =>
+          setTimeout(() => anchor.remove()),
+        );
+        document.body.append(anchor);
+      },
+      { x, y },
+    );
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(startButton(page)).toBeVisible();
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    await page.waitForTimeout(700);
+    await expect(question(page)).toBeVisible();
+    expect(await storage(page)).toEqual(before);
+    // A separate press works.
+    await startButton(page).click();
+    await expect(wordField(page)).toHaveValue("cukta");
+  });
+
+  for (const how of ["mouse", "finger", "keyboard"])
+    test(`a second press on Return with the ${how}, made on purpose, returns again`, async ({
+      page,
+    }) => {
+      const [control, meaning] = await controls.Return(page);
+      for (const expected of [meaning, "Work on cukta"]) {
+        if (how === "keyboard") await control.press("Enter");
+        else if (how === "mouse") await control.click();
+        else await control.tap();
+        await expect(meaningField(page)).toHaveValue(expected);
+        // Only a finger needs a moment, because a browser may not count taps.
+        if (how === "finger") await page.waitForTimeout(600);
+      }
+    });
+});
+
+for (const [name, stored, href, fail, message] of [
+  ["Return", "both", "resume", failDraftWrites, "saved"],
+  ["a wizard step", "both", "/new/type", failDraftReads, "saved"],
+  ["Add a word with a draft", "both", "/new/meaning", failDraftReads, "saved"],
+  ["Add a word", "none", "/new/meaning", failDraftWrites, "new"],
+  ["the full editor", "none", "/new/editor", failDraftWrites, "new"],
+  ["the saved list", "saved", "/new/meaning", failDraftWrites, "new"],
+  ["Continue", "both", "/new/meaning?word=brode", failDraftReads, "saved"],
+] as const)
+  test(`a failure to open a draft from ${name} never looks like no draft`, async ({
+    page,
+  }) => {
+    if (stored === "none") await page.goto("/about");
+    else await storeSavedRow(page);
+    if (stored === "both") {
+      await page.evaluate(async () => {
+        const { LocalStore } = await import(String("/src/data/store.ts"));
+        const { newDraft } = await import(String("/src/model/draft.ts"));
+        await new LocalStore().put(
+          "drafts",
+          "current",
+          newDraft({ spelling: "vlacku", meaning: "A saved work" }),
+        );
+      });
+    }
+    const before = await storage(page);
+    const target =
+      href === "resume"
+        ? `/new/meaning?resume=${encodeURIComponent(before.index[0].key)}`
+        : href;
+    if (name !== "Continue") await fail(page);
+    await follow(page, target);
+    if (name === "the saved list")
+      await button(page, "Start a new definition").click();
+    if (name === "Continue") {
+      await expect(question(page)).toBeVisible();
+      await fail(page);
+      await continueButton(page).click();
+    }
+    await expect(page.locator("main")).toContainText(
+      `The ${message} draft could not be opened. `,
+    );
+    expect(page.url().endsWith(target)).toBe(true);
+    expect(await storage(page)).toEqual(before);
+    await expect(
+      page.getByRole("link", { name: "Open the current draft", exact: true }),
+    ).toHaveCount(name === "Return" ? 1 : 0);
+    await page.evaluate(() => (window as any).__repair());
+    await button(page, "Try again").click();
+    if (name === "a wizard step")
+      await expect(
+        page.getByRole("heading", { name: "What kind of word?", exact: true }),
+      ).toBeVisible();
+    else if (name === "the full editor")
+      await expect(page.getByLabel("Headword")).toHaveValue("");
+    else
+      await expect(meaningField(page)).toHaveValue(
+        name === "Return"
+          ? "An unrelated saved sense."
+          : stored === "both"
+            ? "A saved work"
+            : "",
+      );
+    const after = await storage(page);
+    if (name === "Return")
+      expect(after.saved.map((draft) => draft.meaning)).toEqual([
+        "A saved work",
+      ]);
+    else expect(after.saved).toEqual(before.saved);
+    if (stored === "both" && name !== "Return")
+      expect(after.current.meaning).toBe("A saved work");
+  });
+
+for (const name of ["a word", "plain Add a word", "Revise"] as const)
+  test(`a draft from ${name} that nobody changed gives way without a question`, async ({
+    page,
+  }) => {
+    await storeSavedRow(page);
+    const unrelated = await storage(page);
+    if (name === "Revise") {
+      await page.goto(revise(fixture().definitions.cukta2));
+      await expect(page.locator("main")).toContainText(
+        "This draft copies every field of the parent definition.",
+      );
+    } else {
+      await page.goto(
+        name === "a word" ? "/new/meaning?word=vlacku&lang=en" : "/new/meaning",
+      );
+      if (name === "plain Add a word")
+        await button(page, "Start a new definition").click();
+      await expect(meaningField(page)).toHaveValue("");
+      // The steps save their own detection. That is not an edit by the author.
+      await button(page, "New word").click();
+      await expect(
+        page.getByRole("heading", { name: "What kind of word?", exact: true }),
+      ).toBeVisible();
+      for (const path of ["/new/form", "/new/gismu"]) {
+        await page.goto(path);
+        await expect(saved(page)).toBeVisible();
+      }
+      await page.goto("/new/editor");
+      await expect(page.getByLabel("Headword")).toBeVisible();
+    }
+    await expect
+      .poll(async () => "revisionNotice" in (await storage(page)).current)
+      .toBe(false);
+    await openWord(page, "cukta");
+    const open = () =>
+      page.getByRole("link", { name: "Add a definition", exact: true }).click();
+    await open();
+    for (const reload of [false, true]) {
+      if (reload) await page.reload();
+      await expect(wordField(page)).toHaveValue("cukta");
+      await expect(page).toHaveURL(/\/new\/meaning$/);
+      const state = await storage(page);
+      expect(state.current.spelling).toBe("cukta");
+      expect(state.saved).toEqual(unrelated.saved);
+    }
+    // The untouched draft leaves no row when the author returns either.
+    await returnLink(page).click();
+    await expect(wordField(page)).toHaveValue("sance");
+    expect((await storage(page)).saved).toEqual([]);
+  });
+
+test("an edit that the author takes back still protects the draft", async ({
+  page,
+}) => {
+  await page.goto("/new/meaning?word=vlacku&lang=en");
+  await expect(wordField(page)).toHaveValue("vlacku");
+  const { revision } = (await storage(page)).current;
+  await meaningField(page).evaluate((field: HTMLTextAreaElement) => {
+    for (const value of ["x", ""]) {
+      field.value = value;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+  await expect
+    .poll(async () => (await storage(page)).current.revision)
+    .not.toBe(revision);
+  await page.reload();
+  await expect(wordField(page)).toHaveValue("vlacku");
+  const before = await storage(page);
+  await page.goto("/new/meaning?word=cukta&lang=en");
+  await continueButton(page).click();
+  await expect(wordField(page)).toHaveValue("vlacku");
+  expect(await storage(page)).toEqual(before);
+  await page.goto("/new/meaning?word=cukta&lang=en");
+  await startButton(page).click();
+  await expect(wordField(page)).toHaveValue("cukta");
+  expect((await storage(page)).saved).toEqual([before.current]);
+});
+
+test("an edit in another tab protects an untouched draft while the parent loads", async ({
+  page,
+}) => {
+  const parent = fixture().definitions.cukta1;
+  await page.goto("/new/meaning?word=vlacku&lang=en");
+  await expect(wordField(page)).toHaveValue("vlacku");
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let asked!: () => void;
+  const requested = new Promise<void>((resolve) => (asked = resolve));
+  await page.route(
+    `**/api/v1/events/${encodeURIComponent(parent)}*`,
+    async (route) => {
+      asked();
+      await held;
+      await route.continue();
+    },
+  );
+  await follow(page, revise(parent));
+  await requested;
+  await editElsewhere(page, "B unique work");
+  const before = await storage(page);
+  release();
+  await expect(page.locator("main").getByRole("status")).toHaveText(
+    "The draft changed in another tab. Check it before starting.",
+  );
+  expect(await storage(page)).toEqual(before);
+  await button(page, "Check the draft").click();
+  await expect(meaningField(page)).toHaveValue("B unique work");
 });
 
 test("the note about a missing package stays true beside a server result", async ({

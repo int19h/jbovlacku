@@ -34,7 +34,7 @@ export async function formPage(route: Route, context: RenderContext, app: App) {
   }
   const saver = new DraftSaver(app, draft);
   if (draft.kind) confirmKindChange(draft, draft.kind);
-  saver.touch();
+  saver.autosave();
   main.append(stepBar(draft, 3));
   const kind = draft.kind;
   const section = el("section", {
@@ -189,6 +189,7 @@ export async function formPage(route: Route, context: RenderContext, app: App) {
       action: async () => {
         if (!draft.spelling.trim()) return;
         useManualForm(draft);
+        saver.touch();
         if (!(await saver.flush())) return;
         navigate("/new/places");
       },

@@ -118,7 +118,7 @@ export async function gismuPage(
     navigate("/new/type", { replace: true });
     return;
   }
-  saver.touch();
+  saver.autosave();
   const existingBuilder = draft.gismu;
   const state = (draft.gismu ??= newGismuState());
   const url = new URL(location.href);
@@ -143,11 +143,11 @@ export async function gismuPage(
       draft.formation.sources,
       draft.retainedWordIpaNullSources ?? [],
     );
-    saver.touch();
+    saver.autosave();
   } else if (state.preset === null && !state.rows.length && !existingBuilder) {
     state.preset = presets[0].id;
     state.rows = presetRows(presets[0], []);
-    saver.touch();
+    saver.autosave();
   }
   const notice = packageChangeNotice(app, context, saver);
   const saved = await savedPackages(app.store);
@@ -451,7 +451,7 @@ export async function gismuPage(
       if (kept.length !== draft.ai.records.length) {
         draft.ai.records = kept;
         retainAssistance(draft);
-        saver.touch();
+        saver.autosave();
       }
     }
     detailRows.clear();
@@ -1397,6 +1397,7 @@ export async function gismuPage(
           selectGismuSpelling(draft, selectedSpelling, formation, evidenceOnly);
         } else return;
         draft.step = Math.max(draft.step, 4) as Draft["step"];
+        saver.touch();
         if (!(await saver.flush())) return;
         navigate("/new/places");
       },

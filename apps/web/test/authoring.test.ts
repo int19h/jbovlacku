@@ -1469,9 +1469,17 @@ test("a delayed automatic save never replaces newer content from another tab, an
     await (await import("node:fs/promises")).readFile(file!, "utf8"),
   );
   expect(content.meaning).toBe("First text, edited here.");
-  // An explicit choice replaces the stored draft with this copy.
-  await page.getByRole("button", { name: "keep this copy" }).click();
+  // An explicit choice makes this copy current and keeps the other version.
+  await page.getByRole("button", { name: "Keep both copies" }).click();
   await expect(status).toHaveText("Saved in this browser");
+  expect(
+    await page.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const store = new LocalStore();
+      const [entry, ...others] = await store.savedDrafts();
+      return [(await store.get("drafts", entry.key)).meaning, others.length];
+    }),
+  ).toEqual(["Text from another tab.", 0]);
   const kept = await storedMeaning();
   expect(kept.meaning).toBe("First text, edited here.");
   expect(kept.revision).not.toBe(newer);
@@ -1623,7 +1631,7 @@ test("a conflicting save keeps the editor on navigation and keeps its feedback w
     "Not saved: The draft changed in another tab.",
   );
   await expect(
-    page.getByRole("button", { name: "keep this copy", exact: true }),
+    page.getByRole("button", { name: "Keep both copies", exact: true }),
   ).toHaveCount(1);
   expect(await storedDraft(page)).toEqual({
     meaning: "Another tab.",
@@ -1642,9 +1650,9 @@ test("a conflicting save keeps the editor on navigation and keeps its feedback w
   await page.goBack();
   await expect(box).toHaveValue("My next edit.");
   await expect(page).toHaveURL(/\/new\/meaning$/);
-  // Keeping this copy saves it, and the link then works.
+  // Keeping both copies saves this one, and the link then works.
   await page
-    .getByRole("button", { name: "keep this copy", exact: true })
+    .getByRole("button", { name: "Keep both copies", exact: true })
     .click();
   await expect(status).toHaveText("Saved in this browser");
   expect((await storedDraft(page))?.meaning).toBe("My next edit.");

@@ -856,11 +856,15 @@ export class LocalStore {
       tx.onerror = () => {};
     });
   }
-  /** Switch drafts and their saved links in one transaction. A resume consumes its row. */
+  /**
+   * Switch drafts and their saved links in one transaction. A resume consumes its row.
+   * The outgoing draft becomes a saved row, unless its author never changed it.
+   */
   async switchDraft(
     currentRevision: string | null,
     replacement: Draft | { resume: string },
     signal?: AbortSignal,
+    keepUntouched = false,
   ): Promise<Draft> {
     if (
       "resume" in replacement &&
@@ -904,7 +908,11 @@ export class LocalStore {
           next = structuredClone(
             consumed ? (resumed!.result as Draft) : (replacement as Draft),
           );
-          const savedKey = previous ? `saved:${crypto.randomUUID()}` : null;
+          const savedKey =
+            previous && (keepUntouched || !previous.untouched)
+              ? `saved:${crypto.randomUUID()}`
+              : null;
+          delete previous?.untouched;
           index.entries = [
             ...index.entries.filter((entry) => entry.key !== consumed),
             ...(previous && savedKey

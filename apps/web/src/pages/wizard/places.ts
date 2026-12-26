@@ -84,11 +84,10 @@ import {
   DraftSaver,
   loadDraft,
   pendingLegacyDraft,
-  startDraft,
   stepBar,
 } from "./common.ts";
 import { renderLegacyDraft } from "./meaning.ts";
-import { openRequest, requestFailed, revisionRequest } from "./request.ts";
+import { emptyRequest, openRequest, revisionRequest } from "./request.ts";
 import { describeArity } from "../../components/definition.ts";
 
 type RetainedRichField = (
@@ -441,41 +440,22 @@ export async function placesPage(
   }
   const reviseId = route.params.get("revise");
   const request = reviseId ? revisionRequest(reviseId) : null;
-  let draft: Draft | null;
-  try {
-    draft = await loadDraft(app, {
-      signal: context.signal,
-      throwOnReadError: request !== null,
-    });
-  } catch (error) {
-    if (request) requestFailed(app, context, request, error);
+  let draft = await loadDraft(app, { signal: context.signal });
+  if (!context.live()) return;
+  const legacy = draft ? null : pendingLegacyDraft();
+  if (legacy && (full || request)) {
+    renderLegacyDraft(app, main, route, legacy);
     return;
   }
-  if (!context.live()) return;
-  if (request) {
-    const legacy = draft ? null : pendingLegacyDraft();
-    if (legacy) {
-      renderLegacyDraft(app, main, route, legacy);
-      return;
-    }
-    draft = await openRequest(app, context, request, draft);
-    if (!draft) return;
-  }
-  if (!draft) {
-    if (full)
-      draft = await startDraft(
-        app,
-        {
-          step: 4,
-          language: app.session.preferences.definitionLanguage,
-        },
-        "absent",
-      );
-    else {
-      navigate("/new/meaning", { replace: true });
-      return;
-    }
-  }
+  if (request || (full && !draft))
+    draft = await openRequest(
+      app,
+      context,
+      request ?? emptyRequest(app, 4),
+      draft,
+    );
+  else if (!draft) navigate("/new/meaning", { replace: true });
+  if (!draft) return;
   const saver = new DraftSaver(app, draft);
   if (
     !draft.definitionInitialized &&
@@ -495,13 +475,13 @@ export async function placesPage(
     }
     draft.definitionInitialized = true;
     draft.numberingApproved = false;
-    saver.touch();
+    saver.autosave();
   }
   main.append(stepBar(draft, 4));
   if (draft.revisionNotice) {
     const changes = draft.revisionNotice;
     delete draft.revisionNotice;
-    saver.touch();
+    saver.autosave();
     main.append(
       p(
         changes.length
@@ -614,7 +594,7 @@ export async function placesPage(
           draft.autoDetectedKind = detected;
           kind.input.value = detected;
           kindTag.textContent = `${kindLabel(detected)} · ${draft.language}`;
-          saver.touch();
+          saver.autosave();
         }
       }
     };

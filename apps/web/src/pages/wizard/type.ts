@@ -121,7 +121,7 @@ export async function typePage(
       draft.review = [...new Set([...draft.review, "word type"])];
     }
     draft.detectionFor = spelling;
-    saver.touch();
+    saver.autosave();
   }
   if (
     detected &&
@@ -129,7 +129,7 @@ export async function typePage(
     draft.review.includes("word type")
   ) {
     draft.review = draft.review.filter((field) => field !== "word type");
-    saver.touch();
+    saver.autosave();
   }
   const labelFor = () =>
     spelling && (draft.kind === "gismu" || draft.kind === "fuhivla")

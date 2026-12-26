@@ -111,11 +111,9 @@ export async function publishPage(
   };
   let draft;
   try {
-    draft = await loadDraft(app, {
-      throwOnReadError: true,
-      signal: context.signal,
-    });
-  } catch {
+    draft = await loadDraft(app, { signal: context.signal });
+  } catch (error) {
+    if (_route.params.has("resume")) throw error;
     readFailure();
     return;
   }

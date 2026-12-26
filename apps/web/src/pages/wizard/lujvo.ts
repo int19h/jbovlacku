@@ -122,7 +122,7 @@ export async function lujvoPage(
     navigate("/new/type", { replace: true });
     return;
   }
-  saver.touch();
+  saver.autosave();
   const notice = packageChangeNotice(app, context, saver);
   const saved = await savedPackages(app.store);
   if (!context.live()) return;
@@ -157,7 +157,7 @@ export async function lujvoPage(
   let state;
   try {
     state = prepareLujvoBuilder(draft, cached);
-    saver.touch();
+    saver.autosave();
   } catch (error) {
     main.append(p(String(error), "notice"));
     return;
@@ -1344,6 +1344,7 @@ export async function lujvoPage(
     )
       return;
     selectLujvoCandidate(draft, result, candidate, withMetadata);
+    saver.touch();
     if (!(await saver.flush())) return;
     navigate("/new/places");
   };

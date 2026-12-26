@@ -4286,7 +4286,10 @@ for (const path of ["replacement", "discard", "ordinary revise"] as const) {
     if (path === "replacement") {
       await page.goto("/new/meaning?word=brode");
       await page
-        .getByRole("button", { name: "Start this definition", exact: true })
+        .getByRole("button", {
+          name: /^Keep my draft and start a definition for ‘brode’/,
+          exact: true,
+        })
         .click();
       await expect
         .poll(async () => (await stored(page)).spelling)
@@ -4316,7 +4319,10 @@ for (const path of ["replacement", "discard", "ordinary revise"] as const) {
         .filter({ hasText: /^Revise$/ })
         .click();
       await page
-        .getByRole("button", { name: "Start this revision", exact: true })
+        .getByRole("button", {
+          name: /^Keep my draft and start a revision/,
+          exact: true,
+        })
         .click();
       await expect
         .poll(async () => (await stored(page)).parents[0])
@@ -4347,7 +4353,8 @@ for (const path of ["replacement", "discard", "ordinary revise"] as const) {
         ),
       };
     });
-    expect(state.rows).toHaveLength(path === "discard" ? 0 : 2);
+    // The replacement had no edits, so leaving it saves no row.
+    expect(state.rows).toHaveLength(path === "discard" ? 0 : 1);
     expect(state.index.map((entry: any) => entry.key).sort()).toEqual(
       state.rows.sort(),
     );

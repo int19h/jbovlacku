@@ -1470,12 +1470,25 @@ The link also continues a current draft that already is the requested one:
 - A meaning needs a draft without a parent or a spelling, with exactly the same meaning and language.
 
 “Add a translation” always asks for a separate definition, because the link does not know the target language.
-For every other current draft, the page says “A draft is already saved” and offers to continue it or to start the requested one. It never judges whether the saved draft contains work.
+A draft that a link or “Add a word” created, and that its author never changed, gives way without a question and leaves no saved row.
+The first edit ends this for good, also an edit that the author takes back. Moving between steps and automatic detection are not edits.
+A converted or restored draft, or an older draft without this private mark, always counts as the author's work.
+For every other current draft, the page says “A draft is already saved” and offers “Continue my draft for …” or “Keep my draft and start …”.
+Each answer names its word, meaning, or language. For a revision, the page also links to the original definition.
 Continuing, or leaving with Back, writes nothing.
 Starting prepares the complete new draft first, with the parent body for a revision. One transaction then saves the current draft, the index, and the new draft.
-The switch names the revision that the page showed. A newer edit from another tab stops it, and the page offers that draft for a check.
-A failed read, parent load, or save changes no stored draft and offers another try.
+Both answers name the revision that the page showed. A newer edit or a removal in another tab stops them, and the page offers “Check the draft”.
 After the start, the address no longer contains the request, so a reload cannot repeat it. The new draft shows “Return to the saved draft”.
+
+A saved-draft link opens exactly the draft that it names. If another tab already opened that draft, the page says that it is no longer available at this link.
+The page then shows the present list and “Open the current draft”. It never opens another draft instead.
+A failed read or write never looks like an absent draft. The page says which draft could not be opened and offers “Try again”.
+The address and all stored drafts stay as they were. If a current draft can be read, the page also offers to open it.
+
+If a save finds a newer draft from another tab, the editor keeps its own copy on the page and offers “Keep both copies”.
+That choice makes this copy current and moves the other version to the saved drafts in one transaction. Another newer edit stops it and asks again.
+If the other tab published or discarded the draft, “keep this copy” saves this copy as the current draft.
+A double-click or a quick double tap on a control that opens a draft has the result of one press. A separate second press and the keyboard are not limited.
 
 ## 6. Revisions, retirement, and rafsi
 

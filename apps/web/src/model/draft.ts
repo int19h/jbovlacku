@@ -215,6 +215,11 @@ export interface Draft {
   savedDrafts?: { key: string; label: string }[];
   /** The ordinary revision notice waits until the editor first shows it. */
   revisionNotice?: string[];
+  /**
+   * Set while the author never changed a draft that a link or Add a word made.
+   * Another request can then replace it. The first edit removes it for good.
+   */
+  untouched?: true;
   /** Private suggestions, logs, and undo records. These fields never enter a signed body. */
   ai?: import("./assistance.ts").AssistanceData;
   version: 2;

@@ -264,8 +264,9 @@ The best match offers “Add a definition” and “Revise this one.” Other ma
 The author can continue despite every match. The bottom action area shows “Saved in this browser” and “New word.”
 
 A link for another word, meaning, or revision opens the page “A draft is already saved” instead of the form.
-One sentence names the saved draft and the requested one. “Continue the saved draft” is the primary action. The other action is “Start this definition”, “Start this translation”, or “Start this revision”.
-A failed start keeps “Continue the saved draft” and offers “Try again”. A change in another tab offers only “Check the draft”.
+One sentence says that both choices keep the saved draft. “Continue my draft for ‘vlacku’ (en)” is the primary action.
+The other action is “Keep my draft and start a definition for ‘cukta’ (en)”, or the same words for a meaning, a translation, or a revision. Each label is clear without the sentence, and long labels wrap.
+A failed action offers “Try again” beside the other one. A change in another tab offers only “Check the draft”.
 
 Underscores remain draft placeholders until the author approves their numbering.
 The original meaning remains separate from later editable definition prose.
