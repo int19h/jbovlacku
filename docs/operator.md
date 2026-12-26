@@ -36,7 +36,8 @@ Paid calls include editor AI assistance, query embeddings for meaning search, ba
 | One client network | Running at the same time | 2 requests | Constant in the service |
 
 Network limits count what a network already spent, including the settled answers of its running requests, while the server limits also count the full reservation of each running request.
-So one author can run two large requests at the same time on an unused network.
+So one author on an unused network can run help with places twice at the same time.
+Two of the largest requests together do not fit into the 5 USD hourly server limit, so the second one waits until the first ends, for at most two minutes.
 When a limit is reached, only AI assistance and meaning search stop.
 The page tells the reader or author when AI features will return.
 Word search, dictionary reading, and record writes continue without change, and the editor works by hand.
