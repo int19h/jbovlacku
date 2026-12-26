@@ -36,7 +36,8 @@ Explicit alias replacement preserves the note, abstractor, and relation arity. A
 
 The shared core computes virtual place-conversion identifiers and converted definition content.
 The evaluator admits and counts judgments on virtual definitions, and word ranking accepts conversion groups.
-No service endpoint exposes virtual definitions yet, and no client can sign a judgment on one yet.
+`GET /words/ID?spelling=FORM` serves converted virtual candidates with combined ranking, and `GET /virtual-definitions/ID` resolves exact virtual descriptors.
+Word requests without `spelling` omit virtuals, and no browser page displays virtual definitions or signs a judgment on one yet.
 
 ## Server and storage
 
@@ -640,7 +641,7 @@ Its [current limits](#f64-profile-limits) describe synchronous calls and owned t
 The pages name the profile of each supported result and its route rule. An unknown profile leaves scores unavailable.
 Site calculation metadata uses the digest of canonical JSON null for its absent overlay. An explicit empty overlay keeps its own digest.
 The server also gives version 2 public ranking inputs of a word and the version 2 ranking base of a snapshot and view.
-Version 2 omits empty arrays and false flags on the wire, and `GET /words/ID` passes no conversion groups yet.
+Version 2 omits empty arrays and false flags on the wire, and `GET /words/ID?spelling=FORM` includes conversion groups when the word has converted candidates.
 In the personal view, the browser requests `inputs=1` on score-bearing word reads from the home server and loads `/api/v1/ranking-base` on demand.
 It builds the version 2 overlay in memory from the saved private preferences and the current session identity.
 It adds the current identity with allocation 1 only when its continuity group has no allocation or private root change.
