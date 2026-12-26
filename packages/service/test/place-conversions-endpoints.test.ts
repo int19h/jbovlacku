@@ -188,6 +188,92 @@ function importedPredicateEvent(
   );
 }
 
+const lojban = (spelling: string) => wordId({ language: "jbo", spelling });
+
+function define(
+  seed: Uint8Array,
+  nonce: string,
+  spelling: string,
+  places: number,
+  options: Parameters<typeof predicateBody>[2] = {},
+  previous: string[] = [],
+) {
+  return createEvent(
+    seed,
+    previous,
+    nonce.repeat(16),
+    {
+      kind: "definition.publish",
+      word: lojban(spelling),
+      language: "en",
+      parents: [],
+      origin: "native",
+    },
+    predicateBody(spelling, places, options),
+  );
+}
+
+const convertedWord = async (
+  service: DictionaryService,
+  spelling: string,
+  query = "",
+) => {
+  const response = await service.fetch(
+    request(
+      `/words/${lojban(spelling)}?spelling=${encodeURIComponent(spelling)}${query}`,
+    ),
+  );
+  assert.equal(response.status, 200, spelling);
+  return read(response);
+};
+
+const virtualRead = async (
+  service: DictionaryService,
+  base: string,
+  conversion: Conversion,
+) => {
+  const id = virtualDefinitionId(descriptor(base, conversion));
+  const response = await service.fetch(
+    request(
+      `/virtual-definitions/${id}?base=${base}&conversion=${conversion}&rule=place-conversion-v1`,
+    ),
+  );
+  assert.equal(response.status, 200, base);
+  return read(response);
+};
+
+/** The base and the ranking context of each conversion group. */
+const groupWords = (word: any) =>
+  word.ranking_inputs.groups.map((group: any) => [
+    group.base_word,
+    group.context_word,
+  ]);
+
+/** The reviewed `bajra`, and a stored definition of its alias `terbajra`. */
+async function aliasFixture() {
+  const stored = define(authorSeed, "21", "terbajra", 3, { kind: "lujvo" });
+  const base = reviewedCarriers.find((c) => c.body.word.spelling === "bajra")!
+    .envelope.id;
+  return {
+    ...(await createFixture({ extra: [stored] })),
+    stored: stored.envelope.id,
+    base,
+    virtual: virtualDefinitionId(descriptor(base, "te")),
+  };
+}
+
+/** One word ID with a definition that has a body and one that does not. */
+const plainZei = "djan zei ctuca";
+const accentedZei = "dj\u00e1n zei ctuca";
+const zeiPair = () => ({
+  withBody: define(authorSeed, "31", plainZei, 3, { kind: "lujvo" }),
+  missingBody: {
+    envelope: define(secondAuthorSeed, "32", accentedZei, 3, { kind: "lujvo" })
+      .envelope,
+    body: null,
+  },
+});
+
 async function createFixture(
   options: {
     loadReviewed?: boolean;
@@ -425,45 +511,19 @@ test("W2 and W3: canonical and alias converted words share virtual IDs and byte-
 });
 
 test("W4: alias word combines stored and virtual candidates, and virtual judgment leaves base page score unchanged", async () => {
-  const aliasWord = { language: "jbo" as const, spelling: "terbajra" };
-  const storedAlias = createEvent(
-    authorSeed,
-    [],
-    "21".repeat(16),
-    {
-      kind: "definition.publish",
-      word: wordId(aliasWord),
-      language: "en",
-      parents: [],
-      origin: "native",
-    },
-    predicateBody("terbajra", 3, { kind: "lujvo" }),
-  );
-  const { service, heedAuthor } = await createFixture({ extra: [storedAlias] });
-  const baseBajra = reviewedCarriers.find(
-    (c) => c.body.word.spelling === "bajra",
-  )!;
-  const baseWordId = wordId({ language: "jbo", spelling: "bajra" });
+  const { service, heedAuthor, stored, base, virtual } = await aliasFixture();
   const baseBefore = await read(
-    await service.fetch(request(`/words/${baseWordId}`)),
+    await service.fetch(request(`/words/${lojban("bajra")}`)),
   );
 
-  const aliasId = wordId(aliasWord);
-  const before = await read(
-    await service.fetch(request(`/words/${aliasId}?spelling=terbajra`)),
-  );
-  assert.deepEqual(before.definitions, [storedAlias.envelope.id]);
-  const virtualId = virtualDefinitionId(
-    descriptor(baseBajra.envelope.id, "te"),
-  );
+  const before = await convertedWord(service, "terbajra");
+  assert.deepEqual(before.definitions, [stored]);
   assert.deepEqual(
     before.virtuals.map((v: any) => v.id),
-    [virtualId],
+    [virtual],
   );
-  assert.deepEqual(
-    new Set(before.layers.flat()),
-    new Set([storedAlias.envelope.id, virtualId]),
-  );
+  // Without judgments, neither of the two is above the other.
+  assert.deepEqual(before.layers, [[stored, virtual].sort()]);
 
   const blessVirtual = createEvent(
     rootSeed,
@@ -471,324 +531,194 @@ test("W4: alias word combines stored and virtual candidates, and virtual judgmen
     "22".repeat(16),
     {
       kind: "judgment.set",
-      target: virtualId,
+      target: virtual,
       value: "bless",
-      virtual: descriptor(baseBajra.envelope.id, "te"),
+      virtual: descriptor(base, "te"),
     },
     null,
   );
-  const postRes = await service.fetch(request("/events", blessVirtual));
-  assert.equal(postRes.status, 201);
-
-  const after = await read(
-    await service.fetch(request(`/words/${aliasId}?spelling=terbajra`)),
+  assert.equal(
+    (await service.fetch(request("/events", blessVirtual))).status,
+    201,
   );
-  assert.deepEqual(after.layers, [[virtualId], [storedAlias.envelope.id]]);
+  const after = await convertedWord(service, "terbajra");
+  assert.deepEqual(after.layers, [[virtual], [stored]]);
 
   const baseAfter = await read(
-    await service.fetch(request(`/words/${baseWordId}`)),
+    await service.fetch(request(`/words/${lojban("bajra")}`)),
   );
   assert.deepEqual(baseAfter.scores, baseBefore.scores);
 });
 
-test("W5: base-state table rows (active, deprecated, conflicted, missing body, not selected) and accent-preserving missing body", async () => {
-  // Use base word "djan zei ctuca" / "dján zei ctuca" (same wordId).
-  const plainZei = "djan zei ctuca";
-  const accentedZei = "dj\u00e1n zei ctuca";
-  const zeiWordId = wordId({ language: "jbo", spelling: plainZei });
-  assert.equal(wordId({ language: "jbo", spelling: accentedZei }), zeiWordId);
-
-  const activeDef = createEvent(
-    authorSeed,
+test("W5: every base state gives its status and reasons on both routes, and a missing body keeps the accents apart", async () => {
+  assert.equal(lojban(accentedZei), lojban(plainZei));
+  const { withBody, missingBody } = zeiPair();
+  const seed = (n: number) => new Uint8Array(32).fill(n);
+  const zei = (n: number, nonce: string, previous: string[] = []) =>
+    define(seed(n), nonce, plainZei, 3, { kind: "lujvo" }, previous);
+  const setStatus = (n: number, nonce: string, target: string, value: string) =>
+    createEvent(
+      seed(n),
+      [target],
+      nonce.repeat(16),
+      { kind: "status.set", target, value },
+      null,
+    );
+  const absent = "jve1:" + "e".repeat(64);
+  const deprecated = zei(55, "33");
+  const conflicted = zei(56, "35");
+  // One record with an unknown predecessor makes its issuer uncertain.
+  const uncertain = zei(57, "3a");
+  const pending = zei(57, "3b", [absent]);
+  // A definition beside the transfer of its key is outside the history.
+  const outside = zei(58, "3c");
+  const transfer = createEvent(
+    seed(58),
     [],
-    "31".repeat(16),
-    {
-      kind: "definition.publish",
-      word: zeiWordId,
-      language: "en",
-      parents: [],
-      origin: "native",
-    },
-    predicateBody(plainZei, 3, { kind: "lujvo" }),
-  );
-  const missingBodyDef = createEvent(
-    secondAuthorSeed,
-    [],
-    "32".repeat(16),
-    {
-      kind: "definition.publish",
-      word: zeiWordId,
-      language: "en",
-      parents: [],
-      origin: "native",
-    },
-    predicateBody(accentedZei, 3, { kind: "lujvo" }),
-  );
-
-  const depSeed = new Uint8Array(32).fill(55);
-  const deprecatedDef = createEvent(
-    depSeed,
-    [],
-    "33".repeat(16),
-    {
-      kind: "definition.publish",
-      word: zeiWordId,
-      language: "en",
-      parents: [],
-      origin: "native",
-    },
-    predicateBody(plainZei, 3, { kind: "lujvo", text: "Deprecated sense." }),
-  );
-  const deprecateStatus = createEvent(
-    depSeed,
-    [deprecatedDef.envelope.id],
-    "34".repeat(16),
-    {
-      kind: "status.set",
-      target: deprecatedDef.envelope.id,
-      value: "deprecated",
-    },
+    "3d".repeat(16),
+    { kind: "identity.transfer", successor: identityFromSeed(seed(59)) },
     null,
   );
-
-  const confSeed = new Uint8Array(32).fill(56);
-  const conflictedDef = createEvent(
-    confSeed,
-    [],
-    "35".repeat(16),
-    {
-      kind: "definition.publish",
-      word: zeiWordId,
-      language: "en",
-      parents: [],
-      origin: "native",
-    },
-    predicateBody(plainZei, 3, { kind: "lujvo", text: "Conflicted sense." }),
-  );
-  const confStatusA = createEvent(
-    confSeed,
-    [conflictedDef.envelope.id],
-    "36".repeat(16),
-    {
-      kind: "status.set",
-      target: conflictedDef.envelope.id,
-      value: "active",
-    },
-    null,
-  );
-  const confStatusB = createEvent(
-    confSeed,
-    [conflictedDef.envelope.id],
-    "37".repeat(16),
-    {
-      kind: "status.set",
-      target: conflictedDef.envelope.id,
-      value: "deprecated",
-    },
-    null,
-  );
-
-  const unselectedDef = importedPredicateEvent(
-    importerSeed,
-    "38".repeat(16),
-    plainZei,
-    3,
-    501,
-  );
-
-  // Also a separate word whose ONLY definition has no body -> no group.
-  const onlyMissingWord = "bob zei ctuca";
-  const onlyMissingDef = createEvent(
-    authorSeed,
-    [activeDef.envelope.id],
-    "39".repeat(16),
-    {
-      kind: "definition.publish",
-      word: wordId({ language: "jbo", spelling: onlyMissingWord }),
-      language: "en",
-      parents: [],
-      origin: "native",
-    },
-    predicateBody(onlyMissingWord, 3, { kind: "lujvo" }),
-  );
+  const imported = (n: number, nonce: string, record: number) =>
+    importedPredicateEvent(seed(n), nonce.repeat(16), plainZei, 3, record);
+  const unselected = imported(54, "38", 501);
+  const unresolved = imported(60, "3e", 502);
+  // The alias of the word has a stored definition too.
+  const stored = define(authorSeed, "3f", "te djan zei ctuca", 3, {}, [
+    withBody.envelope.id,
+  ]);
+  const onlyMissing = define(secondAuthorSeed, "39", "bob zei ctuca", 3, {}, [
+    missingBody.envelope.id,
+  ]);
 
   const { service, view } = await createFixture({
     loadReviewed: false,
+    importSets: [
+      {
+        importer: identityFromSeed(seed(60)),
+        selection: "sha256:" + "d".repeat(64),
+        source: "https://lensisku.invalid",
+      },
+    ],
     extra: [
-      activeDef,
-      { envelope: missingBodyDef.envelope, body: null },
-      deprecatedDef,
-      deprecateStatus,
-      conflictedDef,
-      confStatusA,
-      confStatusB,
-      unselectedDef,
-      { envelope: onlyMissingDef.envelope, body: null },
+      withBody,
+      missingBody,
+      deprecated,
+      setStatus(55, "34", deprecated.envelope.id, "deprecated"),
+      conflicted,
+      setStatus(56, "36", conflicted.envelope.id, "active"),
+      setStatus(56, "37", conflicted.envelope.id, "deprecated"),
+      uncertain,
+      pending,
+      outside,
+      transfer,
+      unselected,
+      unresolved,
+      stored,
+      { envelope: onlyMissing.envelope, body: null },
     ],
   });
 
-  const vActive = virtualDefinitionId(descriptor(activeDef.envelope.id, "te"));
-  const vMissing = virtualDefinitionId(
-    descriptor(missingBodyDef.envelope.id, "te"),
-  );
-  const vDeprecated = virtualDefinitionId(
-    descriptor(deprecatedDef.envelope.id, "te"),
-  );
-  const vConflicted = virtualDefinitionId(
-    descriptor(conflictedDef.envelope.id, "te"),
-  );
-  const vUnselected = virtualDefinitionId(
-    descriptor(unselectedDef.envelope.id, "te"),
-  );
-
-  const targetId = wordId({ language: "jbo", spelling: "te djan zei ctuca" });
-  const plainRes = await read(
-    await service.fetch(
-      request(
-        `/words/${targetId}?spelling=${encodeURIComponent("te djan zei ctuca")}`,
-      ),
-    ),
-  );
-  const expectedVirtualIds = [
-    vActive,
-    vMissing,
-    vDeprecated,
-    vConflicted,
-  ].sort();
-  assert.deepEqual(
-    plainRes.virtuals.map((v: any) => v.id),
-    expectedVirtualIds,
-  );
-  assert.deepEqual(
-    plainRes.virtual_statuses.map((s: any) => s.id),
-    expectedVirtualIds,
-  );
-  assert.equal(plainRes.definitions.includes(vUnselected), false);
-  assert.equal(
-    plainRes.virtuals.some((v: any) => v.id === vUnselected),
-    false,
-  );
-  assert.equal(
-    plainRes.scores.some((s: any) => s.target === vUnselected),
-    false,
-  );
-  assert.equal(plainRes.unavailable_scores.includes(vUnselected), false);
-
-  assert.deepEqual(plainRes.layers, [[vActive], [vDeprecated]]);
-  assert.deepEqual(
-    plainRes.scores.map((s: any) => [s.target, s.status]),
-    [
-      [vActive, "active"],
-      [vDeprecated, "deprecated"],
-    ].sort((a, b) => (a[0] < b[0] ? -1 : 1)),
-  );
-  assert.deepEqual(plainRes.unavailable_scores, [vMissing, vConflicted].sort());
-
-  const byRef = Object.fromEntries(
-    plainRes.virtuals.map((v: any) => [v.id, v]),
-  );
-  const byStatus = Object.fromEntries(
-    plainRes.virtual_statuses.map((s: any) => [s.id, s]),
-  );
-
-  assert.deepEqual(byRef[vActive].word, {
-    language: "jbo",
-    spelling: "te djan zei ctuca",
-  });
-  assert.deepEqual(byRef[vActive].base_word, {
-    language: "jbo",
-    spelling: "djan zei ctuca",
-  });
-  assert.equal(byStatus[vActive].eligibility, "eligible");
-
-  assert.equal(byStatus[vDeprecated].eligibility, "inactive");
-  assert.equal(byStatus[vDeprecated].base_status.state, "deprecated");
-
-  assert.equal(byStatus[vConflicted].eligibility, "unavailable");
-  assert.equal(byStatus[vConflicted].base_status.state, "conflicted");
-
-  // Missing body rule: word and base_word are both null, base_body is header.content.hash.
-  assert.equal(byRef[vMissing].word, null);
-  assert.equal(byRef[vMissing].base_word, null);
-  assert.equal(
-    byRef[vMissing].base_body,
-    missingBodyDef.envelope.header.content!.hash,
-  );
-  assert.equal(byStatus[vMissing].eligibility, "unavailable");
-  assert.ok(byStatus[vMissing].reasons.includes("body_unavailable"));
-  assert.equal(byStatus[vMissing].base_status.state, "active");
-
-  // The virtual route gives the same word and status for each of them.
-  for (const reference of plainRes.virtuals) {
-    const { base, conversion, rule } = reference.descriptor;
-    const direct = await read(
-      await service.fetch(
-        request(
-          `/virtual-definitions/${reference.id}?base=${base}&conversion=${conversion}&rule=${rule}`,
-        ),
-      ),
-    );
-    assert.deepEqual(direct.word, reference.word);
-    assert.equal(direct.base_body, reference.base_body);
-    assert.deepEqual(direct.status, byStatus[reference.id]);
+  const te = (event: { envelope: { id: string } }) =>
+    virtualDefinitionId(descriptor(event.envelope.id, "te"));
+  const word = await convertedWord(service, "te djan zei ctuca");
+  const unavailable = [missingBody, conflicted, uncertain, unresolved]
+    .map(te)
+    .sort();
+  const listed = [te(withBody), te(deprecated), ...unavailable].sort();
+  assert.deepEqual(word.definitions, [stored.envelope.id]);
+  for (const list of [word.virtuals, word.virtual_statuses])
     assert.deepEqual(
+      list.map((item: any) => item.id),
+      listed,
+    );
+  assert.deepEqual(word.unavailable_scores, unavailable);
+  assert.deepEqual(word.layers, [
+    [stored.envelope.id, te(withBody)].sort(),
+    [te(deprecated)],
+  ]);
+  assert.deepEqual(
+    word.scores.map((s: any) => s.target).sort(),
+    word.layers.flat().sort(),
+  );
+
+  // Each state, its reason, and whether the word response lists it.
+  const wordObject = (spelling: string) => ({ language: "jbo", spelling });
+  for (const [event, state, eligibility, reason] of [
+    [withBody, "active", "eligible", null],
+    [deprecated, "deprecated", "inactive", null],
+    [conflicted, "conflicted", "unavailable", "conflicted"],
+    [missingBody, "active", "unavailable", "body_unavailable"],
+    [uncertain, "uncertain", "unavailable", "incomplete_group"],
+    [pending, "uncertain", "unavailable", "own_history_pending"],
+    [outside, "active", "unavailable", "outside_retained_history"],
+    [unselected, "active", "unavailable", "not_selected"],
+    [unresolved, "active", "unavailable", "import_selection_unavailable"],
+  ] as const) {
+    const direct = await virtualRead(service, event.envelope.id, "te");
+    assert.equal(direct.status.base_status.state, state, String(reason));
+    assert.equal(direct.status.eligibility, eligibility, String(reason));
+    if (reason === null) assert.deepEqual(direct.status.reasons, []);
+    else assert.ok(direct.status.reasons.includes(reason), reason);
+    assert.equal(direct.score === null, eligibility === "unavailable");
+    assert.equal(direct.calculation === null, eligibility === "unavailable");
+    assert.equal(direct.base_body, event.envelope.header.content!.hash);
+    const missing = event === missingBody;
+    assert.deepEqual(
+      direct.word,
+      missing ? null : wordObject("te djan zei ctuca"),
+    );
+    const at = listed.indexOf(direct.id);
+    if (at < 0) continue;
+    // The word route gives the same word, status and score.
+    const reference = word.virtuals[at];
+    assert.deepEqual(reference.word, direct.word);
+    assert.deepEqual(
+      reference.base_word,
+      missing ? null : wordObject(plainZei),
+    );
+    assert.equal(reference.base_body, direct.base_body);
+    assert.deepEqual(word.virtual_statuses[at], direct.status);
+    assert.deepEqual(
+      word.scores.find((s: any) => s.target === direct.id) ?? null,
       direct.score,
-      plainRes.scores.find((s: any) => s.target === reference.id) ?? null,
     );
   }
 
-  // Request with accented "te dján zei ctuca" gives identical references.
-  const accentedRes = await read(
-    await service.fetch(
-      request(
-        `/words/${targetId}?spelling=${encodeURIComponent("te dj\u00e1n zei ctuca")}`,
-      ),
-    ),
-  );
-  assert.deepEqual(accentedRes.virtuals, plainRes.virtuals);
-  assert.deepEqual(accentedRes.virtual_statuses, plainRes.virtual_statuses);
+  // The accented spelling gives the same references.
+  const accented = await convertedWord(service, "te dj\u00e1n zei ctuca");
+  assert.deepEqual(accented.virtuals, word.virtuals);
+  assert.deepEqual(accented.virtual_statuses, word.virtual_statuses);
 
-  // Base word with ONLY a missing-body definition creates no group.
-  const onlyMissingTargetId = wordId({
-    language: "jbo",
-    spelling: "te bob zei ctuca",
-  });
-  const onlyMissingRes = await read(
-    await service.fetch(
-      request(
-        `/words/${onlyMissingTargetId}?spelling=${encodeURIComponent("te bob zei ctuca")}`,
-      ),
-    ),
-  );
-  assert.deepEqual(onlyMissingRes.virtuals, []);
-  assert.deepEqual(onlyMissingRes.virtual_statuses, []);
-  assert.deepEqual(onlyMissingRes.unavailable_scores, []);
+  // A base word whose definitions all lack their bodies gives no group.
+  const none = await convertedWord(service, "te bob zei ctuca");
+  assert.deepEqual(none.virtuals, []);
+  assert.deepEqual(none.virtual_statuses, []);
+  assert.deepEqual(none.unavailable_scores, []);
 
-  // Fallback without ranking session puts every virtual and stored target in unavailable_scores.
-  const sessions = (
-    service as unknown as {
-      sessions: Map<string, EvaluationSession>;
-      retiredSessions: Set<string>;
-    }
-  ).sessions;
-  const retired = (service as unknown as { retiredSessions: Set<string> })
-    .retiredSessions;
-  const sessionKey = `${plainRes.snapshot}|${view.envelope.id}`;
+  // Without a session, every stored and virtual target is unavailable.
+  const { sessions, retiredSessions } = service as unknown as {
+    sessions: Map<string, EvaluationSession>;
+    retiredSessions: Set<string>;
+  };
+  const sessionKey = `${word.snapshot}|${view.envelope.id}`;
   const live = sessions.get(sessionKey)!;
   sessions.delete(sessionKey);
-  retired.add(sessionKey);
+  retiredSessions.add(sessionKey);
   try {
-    const fallback = await read(
-      await service.fetch(
-        request(
-          `/words/${targetId}?spelling=${encodeURIComponent("te djan zei ctuca")}`,
-        ),
-      ),
+    const fallback = await convertedWord(
+      service,
+      "te djan zei ctuca",
+      "&inputs=1",
     );
     assert.equal(fallback.calculation, null);
+    assert.equal(fallback.ranking_inputs, null);
     assert.deepEqual(fallback.scores, []);
     assert.deepEqual(fallback.layers, []);
-    assert.deepEqual(fallback.unavailable_scores, expectedVirtualIds);
+    assert.deepEqual(
+      fallback.unavailable_scores,
+      [stored.envelope.id, ...listed].sort(),
+    );
   } finally {
     live.free();
   }
@@ -847,6 +777,15 @@ test("W6: short-rafsi lujvo resolves eligible claims, skips deprecated claims, a
   );
   assert.deepEqual(afterDeprecate.virtuals, []);
   assert.equal(afterDeprecate.ranking_inputs.groups, undefined);
+  // A read that names the earlier snapshot still uses the claims of that one.
+  assert.deepEqual(
+    await convertedWord(
+      service,
+      "selbri",
+      `&inputs=1&snapshot=${single.snapshot}`,
+    ),
+    single,
+  );
 
   // Restore bridi's claim and add a second eligible word "brito" with claim "bri".
   const restoreClaim = createEvent(
@@ -971,37 +910,9 @@ test("W7: chains and null conversion spellings return stored answers without err
 });
 
 test("W8: service virtual target list equals evaluator virtual target list across all fixture words and W5 definitions", async () => {
-  const plainZei = "djan zei ctuca";
-  const accentedZei = "dj\u00e1n zei ctuca";
-  const zeiWordId = wordId({ language: "jbo", spelling: plainZei });
-  const zeiWithBody = createEvent(
-    authorSeed,
-    [],
-    "61".repeat(16),
-    {
-      kind: "definition.publish",
-      word: zeiWordId,
-      language: "en",
-      parents: [],
-      origin: "native",
-    },
-    predicateBody(plainZei, 3, { kind: "lujvo" }),
-  );
-  const zeiMissingBody = createEvent(
-    secondAuthorSeed,
-    [],
-    "62".repeat(16),
-    {
-      kind: "definition.publish",
-      word: zeiWordId,
-      language: "en",
-      parents: [],
-      origin: "native",
-    },
-    predicateBody(accentedZei, 3, { kind: "lujvo" }),
-  );
+  const { withBody, missingBody } = zeiPair();
   const { service, view } = await createFixture({
-    extra: [zeiWithBody, { envelope: zeiMissingBody.envelope, body: null }],
+    extra: [withBody, missingBody],
   });
 
   const baseSpellings = [
@@ -1059,9 +970,7 @@ test("W8: service virtual target list equals evaluator virtual target list acros
       ) {
         assert.deepEqual(serviceTargets, []);
         assert.deepEqual(evaluatorTargets, [
-          virtualDefinitionId(
-            descriptor(zeiMissingBody.envelope.id, conversion),
-          ),
+          virtualDefinitionId(descriptor(missingBody.envelope.id, conversion)),
         ]);
         continue;
       }
@@ -1075,29 +984,8 @@ test("W8: service virtual target list equals evaluator virtual target list acros
 });
 
 test("W9: ranking_inputs of an alias word ranks byte-identically in PersonalRanker to the response", async () => {
-  const aliasWord = { language: "jbo" as const, spelling: "terbajra" };
-  const aliasId = wordId(aliasWord);
-  const canonicalId = wordId({ language: "jbo", spelling: "te bajra" });
-  const storedAlias = createEvent(
-    authorSeed,
-    [],
-    "71".repeat(16),
-    {
-      kind: "definition.publish",
-      word: aliasId,
-      language: "en",
-      parents: [],
-      origin: "native",
-    },
-    predicateBody("terbajra", 3, { kind: "lujvo" }),
-  );
-  const { service, heedAuthor } = await createFixture({ extra: [storedAlias] });
-  const baseBajra = reviewedCarriers.find(
-    (c) => c.body.word.spelling === "bajra",
-  )!;
-  const virtualId = virtualDefinitionId(
-    descriptor(baseBajra.envelope.id, "te"),
-  );
+  const { service, heedAuthor, stored, base, virtual } = await aliasFixture();
+  const canonicalId = lojban("te bajra");
   const contextRule = createEvent(
     rootSeed,
     [heedAuthor.envelope.id],
@@ -1116,19 +1004,19 @@ test("W9: ranking_inputs of an alias word ranks byte-identically in PersonalRank
     "73".repeat(16),
     {
       kind: "judgment.set",
-      target: virtualId,
+      target: virtual,
       value: "bless",
-      virtual: descriptor(baseBajra.envelope.id, "te"),
+      virtual: descriptor(base, "te"),
     },
     null,
   );
   const storedBless = createEvent(
     authorSeed,
-    [storedAlias.envelope.id],
+    [stored],
     "74".repeat(16),
     {
       kind: "judgment.set",
-      target: storedAlias.envelope.id,
+      target: stored,
       value: "bless",
     },
     null,
@@ -1137,17 +1025,27 @@ test("W9: ranking_inputs of an alias word ranks byte-identically in PersonalRank
     assert.equal((await service.fetch(request("/events", ev))).status, 201);
   }
 
-  const wordRes = await read(
-    await service.fetch(
-      request(`/words/${aliasId}?spelling=terbajra&inputs=1&reviewers=1`),
-    ),
+  const wordRes = await convertedWord(
+    service,
+    "terbajra",
+    "&inputs=1&reviewers=1",
   );
-  assert.equal(wordRes.ranking_inputs.groups?.length, 1);
-  assert.ok(wordRes.layers.flat().includes(virtualId));
+  // The trust rule holds for `te bajra` only, so the score depends on it.
+  assert.deepEqual(groupWords(wordRes), [[lojban("bajra"), canonicalId]]);
+  const net = { numerator: "3", denominator: "2" };
+  assert.deepEqual(wordRes.scores.find((s: any) => s.target === virtual).net, [
+    net,
+    net,
+  ]);
   const baseRes = await read(await service.fetch(request("/ranking-base")));
   const ranker = createPersonalRanker(baseRes.base);
   try {
-    const local = ranker.rank(aliasId, wordRes.ranking_inputs, undefined, 64);
+    const local = ranker.rank(
+      lojban("terbajra"),
+      wordRes.ranking_inputs,
+      undefined,
+      64,
+    );
     assert.equal(JSON.stringify(local.scores), JSON.stringify(wordRes.scores));
     assert.equal(JSON.stringify(local.layers), JSON.stringify(wordRes.layers));
     assert.equal(
@@ -1167,31 +1065,13 @@ test("W9: ranking_inputs of an alias word ranks byte-identically in PersonalRank
 
 test("W10 and W11: exact base spelling preservation for Vecnu, vecnu., and coexistence with vecnu", async () => {
   // W10a: only Vecnu exists.
-  const capVecnuDef = createEvent(
-    authorSeed,
-    [],
-    "81".repeat(16),
-    {
-      kind: "definition.publish",
-      word: wordId({ language: "jbo", spelling: "Vecnu" }),
-      language: "en",
-      parents: [],
-      origin: "native",
-    },
-    predicateBody("Vecnu", 3),
-  );
+  const capVecnuDef = define(authorSeed, "81", "Vecnu", 3);
   const w10a = await createFixture({
     loadReviewed: false,
     extra: [capVecnuDef],
   });
   const seCapId = wordId({ language: "jbo", spelling: "se Vecnu" });
-  const resCap = await read(
-    await w10a.service.fetch(
-      request(
-        `/words/${seCapId}?spelling=${encodeURIComponent("se Vecnu")}&inputs=1`,
-      ),
-    ),
-  );
+  const resCap = await convertedWord(w10a.service, "se Vecnu", "&inputs=1");
   assert.equal(resCap.virtuals.length, 1);
   assert.deepEqual(resCap.virtuals[0].word, {
     language: "jbo",
@@ -1205,31 +1085,13 @@ test("W10 and W11: exact base spelling preservation for Vecnu, vecnu., and coexi
   assert.equal(resCap.ranking_inputs.groups[0].context_word, seCapId);
 
   // W10b: only vecnu. exists.
-  const dotVecnuDef = createEvent(
-    authorSeed,
-    [],
-    "82".repeat(16),
-    {
-      kind: "definition.publish",
-      word: wordId({ language: "jbo", spelling: "vecnu." }),
-      language: "en",
-      parents: [],
-      origin: "native",
-    },
-    predicateBody("vecnu.", 3),
-  );
+  const dotVecnuDef = define(authorSeed, "82", "vecnu.", 3);
   const w10b = await createFixture({
     loadReviewed: false,
     extra: [dotVecnuDef],
   });
   const seDotId = wordId({ language: "jbo", spelling: "se vecnu." });
-  const resDot = await read(
-    await w10b.service.fetch(
-      request(
-        `/words/${seDotId}?spelling=${encodeURIComponent("se vecnu.")}&inputs=1`,
-      ),
-    ),
-  );
+  const resDot = await convertedWord(w10b.service, "se vecnu.", "&inputs=1");
   assert.equal(resDot.virtuals.length, 1);
   assert.deepEqual(resDot.virtuals[0].word, {
     language: "jbo",
@@ -1242,31 +1104,18 @@ test("W10 and W11: exact base spelling preservation for Vecnu, vecnu., and coexi
   assert.equal(resDot.ranking_inputs.groups[0].context_word, seDotId);
 
   // W11: both Vecnu and vecnu exist.
-  const lowVecnuDef = createEvent(
-    secondAuthorSeed,
-    [],
-    "83".repeat(16),
-    {
-      kind: "definition.publish",
-      word: wordId({ language: "jbo", spelling: "vecnu" }),
-      language: "en",
-      parents: [],
-      origin: "native",
-    },
-    predicateBody("vecnu", 3),
-  );
+  const lowVecnuDef = define(secondAuthorSeed, "83", "vecnu", 3);
   assert.equal(
     (await w10a.service.fetch(request("/events", lowVecnuDef))).status,
     201,
   );
-  const bothCap = await read(
-    await w10a.service.fetch(
-      request(
-        `/words/${seCapId}?spelling=${encodeURIComponent("se Vecnu")}&inputs=1`,
-      ),
-    ),
+  const bothCap = await convertedWord(w10a.service, "se Vecnu", "&inputs=1");
+  assert.deepEqual(
+    groupWords(bothCap),
+    ["Vecnu", "vecnu"]
+      .map((base) => [lojban(base), lojban(`se ${base}`)])
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
   );
-  assert.equal(bothCap.ranking_inputs.groups.length, 2);
   assert.equal(bothCap.virtuals.length, 2);
   const spellingsByBase = Object.fromEntries(
     bothCap.virtuals.map((v: any) => [
@@ -1283,14 +1132,7 @@ test("W10 and W11: exact base spelling preservation for Vecnu, vecnu., and coexi
     "vecnu",
   ]);
 
-  const seLowId = wordId({ language: "jbo", spelling: "se vecnu" });
-  const onlyLow = await read(
-    await w10a.service.fetch(
-      request(
-        `/words/${seLowId}?spelling=${encodeURIComponent("se vecnu")}&inputs=1`,
-      ),
-    ),
-  );
+  const onlyLow = await convertedWord(w10a.service, "se vecnu", "&inputs=1");
   assert.equal(onlyLow.ranking_inputs.groups.length, 1);
   assert.deepEqual(
     onlyLow.virtuals.map((v: any) => v.descriptor.base),
@@ -1657,7 +1499,15 @@ test("single pass over publications, 16-group bound, CORS Retry-After headers, a
     /Retry-After/,
   );
   const wordBody = await read(wordRes);
-  assert.equal(wordBody.ranking_inputs.groups.length, 16);
+  // The first 16 of the 17 words, by word ID.
+  assert.deepEqual(
+    wordBody.ranking_inputs.groups.map((group: any) => group.base_word),
+    extraEvents
+      .filter((event) => event.envelope.header.action.kind === "rafsi.publish")
+      .map((event) => event.envelope.header.action.word)
+      .sort()
+      .slice(0, 16),
+  );
   assert.equal(wordBody.virtuals.length, 16);
 
   const firstRef = wordBody.virtuals[0];

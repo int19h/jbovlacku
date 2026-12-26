@@ -183,7 +183,9 @@ export function virtualTarget(
         ...new Set([
           ...publication.reasons,
           ...(effective ? [] : (receipt?.reasons ?? [])),
+          // The evaluation has no reason of its own for these two states.
           ...(publication.eligible === "not_selected" ? ["not_selected"] : []),
+          ...(publication.status === "conflicted" ? ["conflicted"] : []),
         ]),
       ].sort(),
     },
