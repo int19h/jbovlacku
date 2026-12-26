@@ -70,7 +70,7 @@ function makeBase(
   roots: string[] = [],
 ): RankingBaseData {
   return {
-    version: 1,
+    version: 2,
     view: viewId,
     available: true,
     reasons: [],
@@ -111,7 +111,7 @@ function makeWordResponse(
       "inputs" in options
         ? options.inputs
         : {
-            version: 1,
+            version: 2,
             base: baseId,
             logical_inventory: options.logicalInventory ?? hash("9"),
             publications: [],
@@ -1011,7 +1011,7 @@ test("U11: getWord adds inputs=1 for the home peer only with separate cache entr
     extra: Record<string, unknown> = {},
   ) => {
     const template = {
-      status_version: 2,
+      status_version: 3,
       snapshot: hash("1"),
       view: event("a"),
       calculation: null,
@@ -1399,27 +1399,56 @@ test("U12: the worker keeps two base rankers and frees the third, and a core err
         },
       ],
     };
+    let serveBaseV1 = false;
+    const baseV1Id = hash("6");
     const ranker = new Ranker(
       { overlay: async () => structuredClone(savedOverlay) },
       { identity: me },
-      async ({ snapshot, view }) => ({
-        id: baseId,
-        snapshot,
-        view,
-        base: parsedBase,
-      }),
+      async ({ snapshot, view }) =>
+        serveBaseV1
+          ? {
+              id: baseV1Id,
+              snapshot,
+              view,
+              base: { ...parsedBase, version: 1 },
+            }
+          : {
+              id: baseId,
+              snapshot,
+              view,
+              base: parsedBase,
+            },
       bridgePort,
     );
 
-    // Core refuses an unsupported version (browser makes no check of version) -> F6.
+    // Core refuses version 1 and unknown future versions (browser makes no check of version) -> F6.
+    for (const badVersion of [1, 3]) {
+      await assert.rejects(
+        ranker.rank(realWordId, {
+          snapshot: snap,
+          view: viewEvent.envelope.id,
+          ranking_inputs: {
+            ...wordInputs,
+            version: badVersion,
+            base: baseId,
+            logical_inventory: logicalInv,
+          },
+        }),
+        (error: unknown) =>
+          error instanceof RankerError &&
+          error.code === "F6" &&
+          error.message ===
+            "The local ranking failed: ranking input version is unsupported",
+      );
+    }
+    serveBaseV1 = true;
     await assert.rejects(
       ranker.rank(realWordId, {
         snapshot: snap,
         view: viewEvent.envelope.id,
         ranking_inputs: {
           ...wordInputs,
-          version: 2,
-          base: baseId,
+          base: baseV1Id,
           logical_inventory: logicalInv,
         },
       }),
@@ -1429,8 +1458,15 @@ test("U12: the worker keeps two base rankers and frees the third, and a core err
         error.message ===
           "The local ranking failed: ranking input version is unsupported",
     );
+    serveBaseV1 = false;
     assert.equal(realWorkerStarts, 1);
     assert.equal(realWorkerTerminates, 0);
+
+    // Version 2 omits default fields on the wire and ranks identically to explicit defaults.
+    assert.equal(wordInputs.version, 2);
+    assert.equal("groups" in wordInputs, false);
+    assert.equal("imported" in wordInputs.publications[0], false);
+    assert.equal("missing_body" in wordInputs.publications[0], false);
 
     // The same worker stays usable and produces the exact full-session ranking.
     const ranked = await ranker.rank(realWordId, {
@@ -1442,6 +1478,25 @@ test("U12: the worker keeps two base rankers and frees the third, and a core err
         logical_inventory: logicalInv,
       },
     });
+    const rankedWithExplicitDefaults = await ranker.rank(realWordId, {
+      snapshot: hash("5"),
+      view: viewEvent.envelope.id,
+      ranking_inputs: {
+        ...wordInputs,
+        groups: [],
+        publications: wordInputs.publications.map((pub) => ({
+          ...pub,
+          imported: pub.imported ?? false,
+          conversions: pub.conversions ?? [],
+          frame_reviewed: pub.frame_reviewed ?? false,
+          missing_body: pub.missing_body ?? false,
+        })),
+        base: baseId,
+        logical_inventory: logicalInv,
+      },
+    });
+    assert.deepEqual(rankedWithExplicitDefaults.scores, ranked.scores);
+    assert.deepEqual(rankedWithExplicitDefaults.layers, ranked.layers);
     assert.equal(realWorkerStarts, 1);
     assert.equal(realWorkerTerminates, 0);
 

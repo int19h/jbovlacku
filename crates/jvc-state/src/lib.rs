@@ -27,12 +27,12 @@ pub use incremental::{
     RankingContextBound, UpdateStatistics,
 };
 pub use projection::{PROJECTION_ROW_VERSION, ProjectionRow};
-pub use ranking_inputs::{RankingBase, WordInputs};
+pub use ranking_inputs::{RankingBase, RankingGroup, RankingPublication, WordInputs};
 
 use jvc_core::{BodyAvailability, VerifiedEnvelope, inspect_body, validate_action};
 pub use policy::{
     Context, ContextGraph, PositiveEdge, RankingIndexCounts, SetupMeter, evaluate_context,
-    prepare_approximate_context,
+    evaluate_context_with_targets, prepare_approximate_context,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -320,6 +320,162 @@ pub enum Eligibility {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct ConversionGroup {
+    pub base_word: String,
+    pub conversion: String,
+    pub context_word: String,
+}
+
+pub const MAX_CONVERSION_GROUPS: usize = 16;
+
+pub fn validate_conversion_groups(groups: &[ConversionGroup]) -> jvc_core::Result<()> {
+    if groups.len() > MAX_CONVERSION_GROUPS {
+        return Err(jvc_core::Error::new(
+            "resource_unavailable",
+            "conversion group limit exceeded",
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for group in groups {
+        if !jvc_core::valid_id(&group.base_word, "jvw1:")
+            || !jvc_core::valid_id(&group.context_word, "jvw1:")
+        {
+            return Err(jvc_core::Error::new("word", "word identifier is invalid"));
+        }
+        if jvc_core::conversion_bit(&group.conversion).is_none() {
+            return Err(jvc_core::Error::new(
+                "conversion",
+                "conversion must be se, te, ve, or xe",
+            ));
+        }
+        if !seen.insert((group.base_word.as_str(), group.conversion.as_str())) {
+            return Err(jvc_core::Error::new(
+                "conversion",
+                "duplicate conversion group",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VirtualCandidateStatus {
+    Active,
+    Deprecated,
+    Unavailable,
+}
+
+impl VirtualCandidateStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Deprecated => "deprecated",
+            Self::Unavailable => "unavailable",
+        }
+    }
+    pub fn is_eligible_layer_candidate(self) -> bool {
+        matches!(self, Self::Active | Self::Deprecated)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VirtualCandidate {
+    pub id: String,
+    pub context: Context,
+    pub status: VirtualCandidateStatus,
+    pub frame_reviewed: bool,
+    pub reasons: BTreeSet<String>,
+}
+
+impl Evaluation {
+    /// True when `publication` is causally retained and its body is missing
+    /// (as opposed to invalid, unselected, or causally excluded).
+    pub fn base_has_missing_body(&self, publication: &Publication) -> bool {
+        if publication.content_available {
+            return false;
+        }
+        let Some(receipt) = self.receipts.get(&publication.id) else {
+            return false;
+        };
+        match receipt.interpretation {
+            Interpretation::Effective => {
+                receipt.body != "invalid" && !receipt.body.starts_with("invalid:")
+            }
+            Interpretation::Unavailable => {
+                receipt.body == "missing"
+                    && !receipt.reasons.iter().any(|reason| {
+                        matches!(
+                            reason.as_str(),
+                            "own_history_pending"
+                                | "outside_retained_history"
+                                | "cutoff_pending"
+                                | "incomplete_group"
+                                | "invalid_action"
+                        )
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    /// Evaluates one base publication against a conversion group according to
+    /// the base-state table of `docs/format.md`.
+    pub fn virtual_candidate(
+        &self,
+        group: &ConversionGroup,
+        publication: &Publication,
+    ) -> Option<VirtualCandidate> {
+        if publication.kind != "definition.publish"
+            || publication.eligible == Eligibility::NotSelected
+        {
+            return None;
+        }
+        let bit = jvc_core::conversion_bit(&group.conversion)?;
+        let mut reasons = publication.reasons.clone();
+        let status = if publication.content_available {
+            if !self
+                .receipts
+                .get(&publication.id)
+                .is_some_and(|r| r.interpretation == Interpretation::Effective)
+            {
+                return None;
+            }
+            if (publication.conversions & bit) == 0 {
+                return None;
+            }
+            if publication.eligible == Eligibility::Eligible && publication.status == Status::Active
+            {
+                VirtualCandidateStatus::Active
+            } else if publication.eligible == Eligibility::Eligible
+                && publication.status == Status::Deprecated
+            {
+                VirtualCandidateStatus::Deprecated
+            } else {
+                VirtualCandidateStatus::Unavailable
+            }
+        } else if self.base_has_missing_body(publication) {
+            reasons.insert("body_unavailable".into());
+            VirtualCandidateStatus::Unavailable
+        } else {
+            return None;
+        };
+        let id = jvc_core::virtual_definition_id_parts(&publication.id, &group.conversion).ok()?;
+        Some(VirtualCandidate {
+            id,
+            context: Context {
+                kind: "definition".into(),
+                word: group.context_word.clone(),
+                language: publication.language.clone(),
+            },
+            status,
+            frame_reviewed: publication.frame_reviewed,
+            reasons,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct AccountKey {
     pub origin: String,
     pub account: u64,
@@ -371,6 +527,8 @@ pub struct Publication {
     pub witness_contributions: Contributions,
     pub missing: BTreeSet<String>,
     pub content_available: bool,
+    pub conversions: u8,
+    pub frame_reviewed: bool,
     pub eligible: Eligibility,
     pub status: Status,
     pub reasons: BTreeSet<String>,
@@ -557,6 +715,8 @@ struct CheckpointPublication<'a> {
     controller_candidates: &'a BTreeSet<String>,
     missing: &'a BTreeSet<String>,
     content_available: &'a bool,
+    conversions: &'a u8,
+    frame_reviewed: &'a bool,
     eligible: &'a Eligibility,
     status: &'a Status,
     reasons: &'a BTreeSet<String>,
@@ -587,6 +747,8 @@ impl<'a> From<&'a Publication> for CheckpointPublication<'a> {
             witness_contributions: _,
             missing,
             content_available,
+            conversions,
+            frame_reviewed,
             eligible,
             status,
             reasons,
@@ -612,6 +774,8 @@ impl<'a> From<&'a Publication> for CheckpointPublication<'a> {
             controller_candidates,
             missing,
             content_available,
+            conversions,
+            frame_reviewed,
             eligible,
             status,
             reasons,
@@ -1118,6 +1282,8 @@ fn publications_for(
                 witness_contributions: Contributions::default(),
                 missing: BTreeSet::new(),
                 content_available: body.is_some(),
+                conversions: node.conversions,
+                frame_reviewed: node.frame_reviewed,
                 eligible,
                 status: if imported && body.is_none() {
                     reasons.insert("source_attribution_unavailable".into());
@@ -1848,6 +2014,43 @@ fn bridge_source_index(
     index
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VirtualJudgmentTarget {
+    Pending,
+    Invalid,
+    ValidWithConversion,
+    MissingBody,
+}
+
+pub(crate) fn virtual_judgment_target(
+    action: ValueView<'_>,
+    nodes: &BTreeMap<String, graph::Node>,
+) -> VirtualJudgmentTarget {
+    let virtual_obj = action.index("virtual");
+    let base_field = virtual_obj.index("base");
+    let Some(base_id) = base_field.as_str() else {
+        return VirtualJudgmentTarget::Invalid;
+    };
+    let Some(bit) = virtual_obj
+        .index("conversion")
+        .as_str()
+        .and_then(jvc_core::conversion_bit)
+    else {
+        return VirtualJudgmentTarget::Invalid;
+    };
+    let Some(base) = nodes.get(base_id) else {
+        return VirtualJudgmentTarget::Pending;
+    };
+    if !base.semantic || base.kind != "definition.publish" {
+        return VirtualJudgmentTarget::Invalid;
+    }
+    match base.body_label.as_str() {
+        "valid" if (base.conversions & bit) != 0 => VirtualJudgmentTarget::ValidWithConversion,
+        "missing" => VirtualJudgmentTarget::MissingBody,
+        _ => VirtualJudgmentTarget::Invalid,
+    }
+}
+
 fn action_targets(graph: &graph::Graph, result: &mut Evaluation) {
     action_targets_for(graph, result, None);
 }
@@ -1908,6 +2111,13 @@ fn action_targets_for(graph: &graph::Graph, result: &mut Evaluation, only: Optio
                 .get_or_insert_with(|| assignment_index(&result.publications))
                 .get(target);
             pending = matched.is_none();
+        } else if node.kind == "judgment.set" && target.starts_with("jvv1:") {
+            match virtual_judgment_target(node.action.view(), &graph.nodes) {
+                VirtualJudgmentTarget::Pending => pending = true,
+                VirtualJudgmentTarget::Invalid => invalid = true,
+                VirtualJudgmentTarget::ValidWithConversion | VirtualJudgmentTarget::MissingBody => {
+                }
+            }
         } else {
             match graph.nodes.get(target) {
                 None => pending = true,

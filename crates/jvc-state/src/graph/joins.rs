@@ -562,6 +562,8 @@ mod tests {
             body_hash: None,
             body: None,
             body_label: "absent".into(),
+            conversions: 0,
+            frame_reviewed: false,
         }
     }
 

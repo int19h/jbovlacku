@@ -13,6 +13,7 @@ fn lookup_publication(
             "lineage":{},"imported":false,"source":null,"source_record":null,"account":null,"authority":"native",
             "controller":null,"claim":null,"observations":[],"status_frontier":[],"deciding_claim":null,
             "controller_candidates":[],"witness_contributions":{},"missing":[],"content_available":false,
+            "conversions":0,"frame_reviewed":false,
             "eligible":"not_selected","status":"unavailable","reasons":["synthetic unavailable publication"]
         })).unwrap()
 }

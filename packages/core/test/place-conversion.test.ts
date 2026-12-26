@@ -395,8 +395,7 @@ test("T12: WebAssembly survives non-body inputs without panicking", () => {
   assert.equal(valid.word.spelling, "se dunda");
 });
 
-test("T13: judgment.set targeting jvv1 remains action_valid false until slice 3", () => {
-  // Slice 3 inverts this test when judgment.set schema and state evaluation change together.
+test("T13: judgment.set targeting jvv1 is action_valid true with matching descriptor", () => {
   const seed = new Uint8Array(32).fill(19);
   const descriptor: VirtualDescriptor = {
     base: `jve1:${"0".repeat(64)}`,
@@ -418,9 +417,9 @@ test("T13: judgment.set targeting jvv1 remains action_valid false until slice 3"
     content: null,
   };
   const envelope = signHeader(seed, header);
-  assert.equal(validateAction(utf8(JSON.stringify(envelope))), false);
+  assert.equal(validateAction(utf8(JSON.stringify(envelope))), true);
   const prepared = prepareAdmission(
     utf8(JSON.stringify({ envelope, body: null })),
   );
-  assert.equal(prepared.action_valid, false);
+  assert.equal(prepared.action_valid, true);
 });

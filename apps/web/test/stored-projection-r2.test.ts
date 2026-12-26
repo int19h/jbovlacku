@@ -483,38 +483,111 @@ test("a decodable row change is caught on the first load of a new page", async (
   page,
 }) => {
   await page.goto("/");
-  const stored = await page.evaluate(async (corePath) => {
-    const core = await import(corePath);
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const { syncRecords, loadSelections } = await import(
-      String("/src/data/records.ts")
-    );
-    await core.initializeCore();
-    const store = new LocalStore(
-      `first-load-${crypto.randomUUID()}`,
-    ) as BrowserStore;
-    try {
-      const inventory = await syncRecords(store);
-      const options = {
-        selected_view: inventory.view,
-        import_selections: await loadSelections(store, inventory),
-      };
-      for (const id of inventory.events) {
-        const row = await store.get<Uint8Array>("projections", id);
-        if (!row || row[65] !== 0 || row[66] === 255) continue;
-        const changed = new Uint8Array(row);
-        changed[67] ^= 1;
-        const decoder = core.createEvaluationSession(options);
-        decoder.addProjectionRow(changed, id);
-        decoder.free();
-        await store.put("projections", id, changed);
+  const cukta1 = fixture().definitions.cukta1;
+  const stored = await page.evaluate(
+    async ({ corePath, cukta1 }) => {
+      const core = await import(corePath);
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const { syncRecords, loadSelections } = await import(
+        String("/src/data/records.ts")
+      );
+      await core.initializeCore();
+      const store = new LocalStore(
+        `first-load-${crypto.randomUUID()}`,
+      ) as BrowserStore;
+      try {
+        const baseInventory = await syncRecords(store);
+        const cuktaStored = await store.get<{ body: string }>(
+          "records",
+          cukta1,
+        );
+        const canonicalBody = cuktaStored!.body;
+        const defBody = JSON.parse(canonicalBody);
+        const addedIds: string[] = [];
+        const addedBodies: string[] = [];
+        for (let i = 0; i < 8; i++) {
+          const keySeed = crypto.getRandomValues(new Uint8Array(32));
+          const nonce = Array.from(
+            crypto.getRandomValues(new Uint8Array(16)),
+            (b) => b.toString(16).padStart(2, "0"),
+          ).join("");
+          const isDef = i % 2 === 0;
+          const created = isDef
+            ? core.createEvent(
+                keySeed,
+                [],
+                nonce,
+                {
+                  kind: "definition.publish",
+                  word: core.wordId(defBody.word),
+                  language: "en",
+                  parents: [],
+                  origin: "native",
+                },
+                defBody,
+              )
+            : core.createEvent(
+                keySeed,
+                [],
+                nonce,
+                { kind: "identity.merge" },
+                null,
+              );
+          const envelopeText = JSON.stringify(created.envelope);
+          const bodyHash = created.envelope.header.content?.hash ?? null;
+          const projected = isDef
+            ? core.projectRecord(
+                core.utf8(envelopeText),
+                core.utf8(canonicalBody),
+              )
+            : core.projectRecord(core.utf8(envelopeText));
+          const stored = {
+            id: created.envelope.id,
+            envelope: projected.envelope,
+            body: isDef ? canonicalBody : null,
+            bodyStatus: isDef ? "present" : "none",
+            bodyHash,
+          };
+          await store.putProjectedRecord(stored, projected.row);
+          addedIds.push(created.envelope.id);
+          if (bodyHash) addedBodies.push(bodyHash);
+        }
+        const inventory = {
+          ...baseInventory,
+          snapshot: "sha256:" + "e".repeat(64),
+          logical_inventory: "sha256:" + "e".repeat(64),
+          events: [...baseInventory.events, ...addedIds].sort(),
+          bodies: [
+            ...new Set([...baseInventory.bodies, ...addedBodies]),
+          ].sort(),
+        };
+        await store.commitInventory(inventory);
+        const options = {
+          selected_view: inventory.view,
+          import_selections: await loadSelections(store, inventory),
+        };
+        for (const id of inventory.events) {
+          const row = await store.get<Uint8Array>("projections", id);
+          if (!row) throw new Error(`Missing projection row for ${id}.`);
+          const changed = new Uint8Array(row);
+          changed[33] ^= 1;
+          const decoder = core.createEvaluationSession(options);
+          decoder.addProjectionRow(changed, id);
+          decoder.free();
+        }
+        const targetId = [...addedIds].sort()[0];
+        const targetRow = await store.get<Uint8Array>("projections", targetId);
+        if (!targetRow) throw new Error("No suitable projection row.");
+        const changed = new Uint8Array(targetRow);
+        changed[33] ^= 1;
+        await store.put("projections", targetId, changed);
         return { database: store.name, inventory, options };
+      } finally {
+        (await store.database).close();
       }
-      throw new Error("No suitable projection row.");
-    } finally {
-      (await store.database).close();
-    }
-  }, corePath);
+    },
+    { corePath, cukta1 },
+  );
   await page.reload();
   const results = await page.evaluate(
     async ({ corePath, stored }) => {
