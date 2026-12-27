@@ -413,14 +413,16 @@ Only complete selected claims whose action names that same word decide the pair.
 Valid native publications remain candidates in every view. Source selections restrict only imports.
 View exclusions remove influence, not publication content or an author's control over native publication status.
 The word gate considers every definition language admitted by the selected view. A display-language filter never changes that gate.
-If every eligible definition is deprecated, the pair is inactive only when import eligibility for that word is resolved.
+The pair has two gates, a claim gate and a definition gate. Both gates open make the pair eligible. One gate certainly closed makes the pair inactive, whatever the other gate says. Every other combination is unknown.
+
+The claim gate is certainly closed when at least one matching claim is known and every known matching claim is completely resolved as deprecated. A missing claim body or an uncertain claim status leaves the claim gate open.
+
+The definition gate is certainly closed when every eligible definition of the word is deprecated, import eligibility for that word is resolved, and no missing or conflicted definition status remains. An empty list of known definitions does not close the definition gate.
 
 A missing import-selection artifact can contain definitions for any word. It prevents an all-deprecated conclusion without an independently active eligible definition.
-Missing selected publications with unknown word IDs have the same effect. Known word IDs restrict that uncertainty to their words. If no complete active claim exists, the pair is inactive or unknown.
+Missing selected publications with unknown word IDs have the same effect. Known word IDs restrict that uncertainty to their words.
 
-In this no-active-claim case, inactivity requires every known matching claim to be completely resolved as deprecated. Missing claims or uncertain status make it unknown.
-Without an active eligible definition, missing or conflicted definition status makes the pair unknown unless the all-deprecated rule applies.
-No known eligible definition also makes the pair unknown. Unknown pairs cannot receive an automatic assignment.
+Unknown pairs cannot receive an automatic assignment.
 Eligibility never suppresses evaluation of a competing pair's potential score bounds under section 8.
 
 Deprecating one claim withdraws that signer's assertion. Other active claims for the pair remain.
