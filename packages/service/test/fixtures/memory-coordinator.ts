@@ -6,9 +6,22 @@ import {
   type Snapshot,
   type Coordinator,
 } from "../../src/storage.ts";
+import {
+  isSubmissionAction,
+  parseSubmissionMember,
+  submissionMember,
+  SubmissionMemberError,
+  type SubmissionFact,
+  type SubmissionMember,
+  type SubmissionRow,
+} from "../../src/submissions.ts";
+
+export type { SubmissionRow };
 
 export class MemoryCoordinator implements Coordinator {
   contentKey = Symbol();
+  submissionRows: SubmissionRow[] = [];
+  private nextSubmission = 1;
   constructor(public state: State = emptyState()) {}
   snapshots = new Map<string, Snapshot>();
   snapshotRevisions = new Map<string, number>();
@@ -69,8 +82,17 @@ export class MemoryCoordinator implements Coordinator {
     changedEvents: Record<string, StoredEvent>,
     appendedJournal: readonly { position: number; id: string }[],
     snapshot: Snapshot,
+    _verified?: unknown,
+    _semantic?: unknown,
+    submissions: readonly SubmissionFact[] = [],
   ) {
     if (this.state.revision !== revision) return null;
+    const seen = new Set(this.submissionRows.map((row) => row.event));
+    for (const row of submissions) {
+      if (seen.has(row.event))
+        throw new Error("UNIQUE constraint failed: submissions.event");
+      seen.add(row.event);
+    }
     this.state = {
       ...this.state,
       ...metadata,
@@ -84,7 +106,36 @@ export class MemoryCoordinator implements Coordinator {
     this.contentKey = Symbol();
     this.snapshots.set(snapshot.snapshot, snapshot);
     this.snapshotRevisions.set(snapshot.snapshot, metadata.revision);
+    for (const row of submissions)
+      this.submissionRows.push({ ...row, number: this.nextSubmission++ });
     return this.state;
+  }
+  async readSubmissions(below: number | null, limit: number): Promise<SubmissionRow[]> {
+    return this.submissionRows
+      .filter((row) => below === null || row.number < below)
+      .sort((left, right) => right.number - left.number)
+      .slice(0, limit)
+      .map((row) => ({ ...row }));
+  }
+  async exportSubmissions(): Promise<SubmissionMember> {
+    return submissionMember(
+      [...this.submissionRows]
+        .sort((left, right) => left.number - right.number)
+        .map((row) => ({ ...row })),
+    );
+  }
+  async restoreSubmissions(member: SubmissionMember): Promise<void> {
+    const rows = parseSubmissionMember(member);
+    if (this.submissionRows.length > 0) throw new SubmissionMemberError();
+    for (const row of rows) {
+      const stored = this.state.events[row.event];
+      if (!stored) throw new SubmissionMemberError();
+      if (!isSubmissionAction(stored.header, true))
+        throw new SubmissionMemberError();
+    }
+    this.submissionRows = rows.map((row) => ({ ...row }));
+    this.nextSubmission =
+      rows.reduce((max, row) => Math.max(max, row.number), 0) + 1;
   }
   async markMaterialized(snapshot: string, position: number) {
     if (this.state.snapshot !== snapshot || this.state.position !== position)

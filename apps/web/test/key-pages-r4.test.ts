@@ -57,7 +57,7 @@ async function plant(
         };
       };
       const definition = (text: string, previous: string[]) => {
-        const word = { language: "jbo" as const, spelling: "cukta" };
+        const word = { language: "jbo" as const, spelling: "r4votek" };
         return sign(
           previous,
           {

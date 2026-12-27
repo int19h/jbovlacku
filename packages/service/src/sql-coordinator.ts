@@ -26,6 +26,18 @@ import {
   hostRecordVersion,
   semanticProjectionVersion,
 } from "../../core/src/index.ts";
+import {
+  RECENT_HEAD_SQL,
+  RECENT_RANGE_SQL,
+  SUBMISSION_EXPORT_SQL,
+  isSubmissionAction,
+  parseSubmissionMember,
+  submissionMember,
+  SubmissionMemberError,
+  type SubmissionFact,
+  type SubmissionMember,
+  type SubmissionRow,
+} from "./submissions.ts";
 interface SnapshotRow {
   event_revision: number;
   value: Omit<Snapshot, "events" | "bodies">;
@@ -88,6 +100,9 @@ export class SqlRowsCoordinator {
     );
     sql.exec(
       "CREATE TABLE IF NOT EXISTS receipts (position INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL)",
+    );
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS submissions (number INTEGER PRIMARY KEY, event TEXT NOT NULL UNIQUE, admitted_at INTEGER NOT NULL, server TEXT NOT NULL)",
     );
     sql.exec("CREATE TABLE IF NOT EXISTS selections (hash TEXT PRIMARY KEY)");
     sql.exec(
@@ -751,6 +766,7 @@ export class SqlRowsCoordinator {
     snapshot: Snapshot,
     verifiedRecords: StoredVerifiedRecord[],
     semanticRecords: StoredSemanticRecord[],
+    submissions: readonly SubmissionFact[] = [],
   ): Promise<State | null> {
     const changedIds = Object.keys(changedEvents);
     const expiredIds: string[] = [];
@@ -778,6 +794,14 @@ export class SqlRowsCoordinator {
             receipt.position,
             receipt.id,
           );
+        for (const row of submissions) {
+          this.sql.exec(
+            "INSERT INTO submissions(event, admitted_at, server) VALUES(?,?,?)",
+            row.event,
+            row.admitted_at,
+            row.server,
+          );
+        }
         this.sql.exec(
           "UPDATE metadata SET revision=?,state=? WHERE id=1",
           metadata.revision,
@@ -821,6 +845,59 @@ export class SqlRowsCoordinator {
       return this.loaded;
     }
     return this.load();
+  }
+  async readSubmissions(below: number | null, limit: number): Promise<SubmissionRow[]> {
+    const rows =
+      below === null
+        ? this.sql.exec(RECENT_HEAD_SQL, limit)
+        : this.sql.exec(RECENT_RANGE_SQL, below, limit);
+    return rows.map((row) => ({
+      number: Number(row.number),
+      event: String(row.event),
+      admitted_at: Number(row.admitted_at),
+      server: String(row.server),
+    }));
+  }
+  async exportSubmissions(): Promise<SubmissionMember> {
+    const rows = this.sql.readTransaction(() =>
+      this.sql.exec(SUBMISSION_EXPORT_SQL).map((row) => ({
+        number: Number(row.number),
+        event: String(row.event),
+        admitted_at: Number(row.admitted_at),
+        server: String(row.server),
+      })),
+    );
+    return submissionMember(rows);
+  }
+  async restoreSubmissions(member: SubmissionMember): Promise<void> {
+    const rows = parseSubmissionMember(member);
+    this.sql.transaction(() => {
+      if (this.sql.exec("SELECT number FROM submissions LIMIT 1").length > 0)
+        throw new SubmissionMemberError();
+      for (const row of rows) {
+        const stored = this.sql.exec(
+          "SELECT value FROM events WHERE id=?",
+          row.event,
+        )[0];
+        if (!stored) throw new SubmissionMemberError();
+        let header: { action?: Record<string, unknown> };
+        try {
+          header = JSON.parse(String(stored.value)).header;
+        } catch {
+          throw new SubmissionMemberError();
+        }
+        // The stored header has no validity bit. This reads the saved action fields.
+        if (!header || !isSubmissionAction(header, true))
+          throw new SubmissionMemberError();
+        this.sql.exec(
+          "INSERT INTO submissions(number, event, admitted_at, server) VALUES(?,?,?,?)",
+          row.number,
+          row.event,
+          row.admitted_at,
+          row.server,
+        );
+      }
+    });
   }
   async markMaterialized(snapshot: string, position: number): Promise<boolean> {
     let updated: StateMetadata | undefined;
