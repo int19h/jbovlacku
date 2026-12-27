@@ -1,0 +1,555 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { wordId } from "../../../packages/core/src/index.ts";
+import { fixture } from "./helpers.ts";
+import { Signatory, startCore } from "./retire-rig.ts";
+
+const HEX = (n: number) => n.toString(16).padStart(64, "0");
+const EVENT = (n: number) => `jve1:${HEX(n)}`;
+const CURSOR = (n: number) => `${HEX(n)}.${n}`;
+const SNAPSHOT = `sha256:${HEX(1)}`;
+const VIEW = `jve1:${HEX(2)}`;
+const ISSUER = `ed25519:${HEX(3)}`;
+const SEEN = Date.UTC(2026, 2, 15, 13, 4, 5, 6);
+
+test.beforeAll(async ({ request }) => {
+  await startCore();
+  const present = await request.get("/api/v1/recent");
+  if (present.ok()) {
+    const body = await present.json();
+    if (
+      Array.isArray(body.items) &&
+      body.items.some((item: { spelling?: string }) => item.spelling === "dján")
+    )
+      return;
+  }
+  const author = new Signatory();
+  const word = { language: "jbo" as const, spelling: "dján" };
+  const signed = author.sign(
+    {
+      kind: "definition.publish",
+      word: wordId(word),
+      language: "en",
+      parents: [],
+      origin: "native",
+    },
+    {
+      word,
+      language: "en",
+      text: [["A name."]],
+      frame: null,
+      operands: [],
+      glosses: [{ language: "en", text: "A name.", sense: null }],
+      notes: [],
+      etymology: { text: [], formation: null, compound: null },
+      examples: [],
+      classification: { kind: "cmevla", selmaho: [] },
+      labels: [],
+      sources: [],
+      license: {
+        expression: "CC0-1.0",
+        url: null,
+        attribution: "Synthetic fixture",
+      },
+      legacy: null,
+    },
+  );
+  const response = await request.post("/api/v1/events", { data: signed });
+  expect(response.ok(), await response.text()).toBe(true);
+  await expect
+    .poll(
+      async () => {
+        const recent = await request.get("/api/v1/recent");
+        if (!recent.ok()) return false;
+        const body = await recent.json();
+        return (
+          Array.isArray(body.items) &&
+          body.items.some((item: { spelling?: string }) => item.spelling === "dján")
+        );
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
+});
+
+function item(
+  n: number,
+  patch: Record<string, unknown> = {},
+) {
+  return {
+    event: EVENT(n),
+    kind: "definition",
+    spelling: `word${n}`,
+    language: "en",
+    rafsi: null,
+    issuer: ISSUER,
+    status: "active",
+    admitted_at: SEEN,
+    server: "browser-test",
+    ...patch,
+  };
+}
+
+function pageBody(
+  items: Record<string, unknown>[],
+  next: string | null,
+  patch: Record<string, unknown> = {},
+) {
+  return { snapshot: SNAPSHOT, view: VIEW, items, next, ...patch };
+}
+
+async function shot(page: Page, name: string) {
+  const dir = process.env.JVC_RECENT_SHOTS;
+  if (!dir) return;
+  mkdirSync(dir, { recursive: true });
+  const project = test.info().project.name;
+  await page.screenshot({
+    path: join(dir, `${project}-${name}.png`),
+    fullPage: true,
+  });
+}
+
+async function fitsWidth(page: Page) {
+  return page.evaluate(
+    () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+  );
+}
+
+test("B10 links the list from the footer and from empty search", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("footer .footer-inner a")).toHaveText([
+    "Trust: site view",
+    "Recent",
+    "Settings",
+    "About",
+    "Source",
+  ]);
+  await expect(page.getByText("Type a word or a meaning to search.")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Recent submissions", exact: true }),
+  ).toHaveAttribute("href", "/recent");
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().put("packages", "en", {
+      snapshot: "sha256:" + "a".repeat(64),
+      entries: [],
+    });
+  });
+  await page.goto("/");
+  await expect(page.getByText(/No downloaded search package/)).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: "Recent submissions", exact: true }),
+  ).toBeVisible();
+  await page.goto("/search?q=klama&lang=en");
+  await expect(page.getByRole("heading", { name: "Search: klama" })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Recent submissions", exact: true }),
+  ).toHaveCount(0);
+  await page.goto("/recent");
+  await expect(
+    page.getByRole("heading", { name: "Recent submissions", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "This list shows new definitions, revisions and rafsi claims in all languages. The newest arrivals appear first.",
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "Seen shows when this server first accepted the record. The list does not use a date from the author. Bulk loads do not appear here.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByText("New submissions can take time to appear.")).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "Include retired results" }),
+  ).not.toBeChecked();
+  await page.goto("/recent/more");
+  await expect(page.getByRole("heading", { name: "Page unavailable" })).toBeVisible();
+  await page.goto("/review");
+  await expect(page.getByRole("heading", { name: "Review queue" })).toBeVisible();
+  await expect(page.getByText("This server has no review queue.")).toBeVisible();
+});
+
+test("B10 shows real arrivals with dates, claim links and no key fetch", async ({
+  page,
+}) => {
+  const identities: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/identities")) identities.push(request.url());
+  });
+  await expect
+    .poll(
+      async () => {
+        const recent = await page.request.get("/api/v1/recent");
+        if (!recent.ok()) return false;
+        const body = await recent.json();
+        return (
+          Array.isArray(body.items) &&
+          body.items.some((item: { spelling?: string }) => item.spelling === "dján")
+        );
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
+  await page.goto("/recent");
+  const data = fixture();
+  await expect(page.getByText(/Seen \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/).first()).toBeVisible();
+  await page.getByText("Receipt details").first().click();
+  await expect(
+    page.getByText(
+      /Received by browser-test at \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} UTC\./,
+    ).first(),
+  ).toBeVisible();
+  await expect(
+    page.locator(
+      `a[href="/definition/${encodeURIComponent(data.definitions.cuktaRev)}"]`,
+    ),
+  ).toHaveText("Revision");
+  await expect(
+    page.locator(`a[href="/definition/${encodeURIComponent(data.claim)}"]`),
+  ).toHaveText("Rafsi claim");
+  await expect(page.locator('a[href="/rafsi/cku"]')).toBeVisible();
+  await expect(page.locator('a[href="/word/cukta"]')).toBeVisible();
+  await expect(page.locator('a[href="/word/cukta?lang=en"]').first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "dján" }).first()).toHaveAttribute(
+    "href",
+    `/word/${encodeURIComponent("dján")}?lang=en`,
+  );
+  await expect(page.getByText("ckusro")).toHaveCount(0);
+  await expect(page.getByText("Signed by").first()).toBeVisible();
+  await expect(page.locator("a.identity-link").first()).toHaveAttribute(
+    "href",
+    /\/identity\/ed25519/,
+  );
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(identities).toEqual([]);
+});
+
+test("B10 renders every row kind, wraps a narrow screen and records the page", async ({
+  page,
+}) => {
+  const markup = "<img src=x onerror=alert(1)>";
+  const long = "x".repeat(80);
+  await page.route("**/api/v1/recent*", (route) =>
+    route.fulfill({
+      json: pageBody([
+        item(1, { spelling: "dján", language: "en" }),
+        item(2, { kind: "revision", spelling: long }),
+        item(3, {
+          kind: "rafsi",
+          spelling: "cukta",
+          language: null,
+          rafsi: "cku",
+        }),
+        item(4, { spelling: "oldword", status: "deprecated" }),
+        item(5, { spelling: "clash", status: "conflicted" }),
+        item(6, { spelling: "unsure", status: "uncertain" }),
+        item(7, { spelling: "gone", status: "unavailable" }),
+        item(8, { spelling: markup, server: "node α" }),
+      ], null),
+    }),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/recent");
+  await expect(page.getByRole("link", { name: "New definition" }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Revision", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Rafsi claim", exact: true })).toBeVisible();
+  await expect(page.getByText("Retired", { exact: true })).toBeVisible();
+  await expect(page.getByText("Status conflict", { exact: true })).toBeVisible();
+  await expect(page.getByText("Status uncertain", { exact: true })).toBeVisible();
+  await expect(page.getByText("Status unavailable", { exact: true })).toBeVisible();
+  await expect(page.getByText("Seen 2026-03-15 13:04 UTC").first()).toBeVisible();
+  await expect(page.locator("article", { hasText: "dján" })).not.toContainText("Retired");
+  await expect(page.locator("main")).toContainText(markup);
+  await expect(page.locator("main img")).toHaveCount(0);
+  await page.locator("article", { hasText: markup }).getByText("Receipt details").click();
+  await expect(page.getByText(/Received by node α at 2026-03-15 13:04:05\.006 UTC\./)).toBeVisible();
+  await shot(page, "mixed-390x844");
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await shot(page, "mixed-1360x900");
+  await page.setViewportSize({ width: 360, height: 740 });
+  expect(await fitsWidth(page)).toBe(true);
+});
+
+test("B10 records an empty list and a failed load", async ({ page }) => {
+  await page.route("**/api/v1/recent*", (route) =>
+    route.fulfill({ json: pageBody([], null) }),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/recent");
+  await expect(page.getByText("No submissions match this filter.")).toBeVisible();
+  await expect(page.getByText("Could not load recent submissions. Try again.")).toHaveCount(0);
+  await shot(page, "empty-390x844");
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await shot(page, "empty-1360x900");
+  await page.unroute("**/api/v1/recent*");
+  await page.route("**/api/v1/recent*", (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({
+        code: "storage_unavailable",
+        message: "Retained body is unavailable.",
+        event: EVENT(9),
+      }),
+    }),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/recent");
+  await expect(page.getByText("Could not load recent submissions. Try again.")).toBeVisible();
+  await expect(page.getByText("Retained body is unavailable.")).toHaveCount(0);
+  await expect(page.getByText("No submissions match this filter.")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await shot(page, "failure-390x844");
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await shot(page, "failure-1360x900");
+});
+
+test("B10 keyboard, Back and Forward restore the retired filter", async ({ page }) => {
+  await page.goto("/recent");
+  const box = page.getByRole("checkbox", { name: "Include retired results" });
+  await box.focus();
+  const retired = page.waitForRequest(
+    (request) =>
+      request.url().includes("/api/v1/recent") && request.url().includes("retired=1"),
+  );
+  await page.keyboard.press("Space");
+  await retired;
+  await expect(page).toHaveURL(/\/recent\?retired=1$/);
+  await expect(box).toBeChecked();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/recent$/);
+  await expect(box).not.toBeChecked();
+  await page.goForward();
+  await expect(page).toHaveURL(/\/recent\?retired=1$/);
+  await expect(box).toBeChecked();
+});
+
+test("B11 a delayed page does not land after the filter changes", async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/v1/recent*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get("retired") === "1") {
+      await route.fulfill({
+        json: pageBody([item(2, { kind: "revision", spelling: "revword" })], null),
+      });
+      return;
+    }
+    await held;
+    try {
+      await route.fulfill({
+        json: pageBody([item(1, { spelling: "newword" })], null),
+      });
+    } catch {
+      // The page left this request behind.
+    }
+  });
+  await page.goto("/recent");
+  await expect(page.getByText("Loading recent submissions…")).toBeVisible();
+  await page.getByRole("checkbox", { name: "Include retired results" }).click();
+  await expect(page.getByRole("link", { name: "Revision", exact: true })).toBeVisible();
+  release();
+  await expect(page.getByText("newword")).toHaveCount(0);
+  await expect(page.getByText("revword")).toBeVisible();
+});
+
+test("B11 a failed continuation keeps the rows and the same retry", async ({ page }) => {
+  let older = 0;
+  await page.route("**/api/v1/recent*", async (route) => {
+    const url = new URL(route.request().url());
+    if (!url.searchParams.get("after")) {
+      await route.fulfill({ json: pageBody([item(1)], CURSOR(40)) });
+      return;
+    }
+    older += 1;
+    if (older === 1) {
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ code: "resource_unavailable", message: "boom" }),
+      });
+      return;
+    }
+    await route.fulfill({ json: pageBody([item(2)], null) });
+  });
+  await page.goto("/recent");
+  await expect(page.getByText("word1")).toBeVisible();
+  await page.getByRole("button", { name: "Show older submissions" }).click();
+  await expect(page.getByText("Could not load older submissions. Try again.")).toBeVisible();
+  await expect(page.getByText("No submissions match this filter.")).toHaveCount(0);
+  await expect(page.getByText("boom")).toHaveCount(0);
+  await expect(page.getByText("word1")).toBeVisible();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("word2")).toBeVisible();
+  await expect(page.getByText("word1")).toBeVisible();
+  await expect(page.getByText("End of the list.")).toBeVisible();
+  expect(older).toBe(2);
+});
+
+test("B11 a bad page, a repeated cursor and an empty part do not loop", async ({
+  page,
+}) => {
+  const after: string[] = [];
+  let phase = 0;
+  await page.route("**/api/v1/recent*", async (route) => {
+    const url = new URL(route.request().url());
+    const cursor = url.searchParams.get("after");
+    if (!cursor) {
+      await route.fulfill({ json: pageBody([item(1)], CURSOR(40)) });
+      return;
+    }
+    after.push(cursor);
+    phase += 1;
+    if (phase === 1) {
+      await route.fulfill({
+        json: pageBody([{ event: "not-an-event" }], null),
+      });
+      return;
+    }
+    if (phase === 2) {
+      await route.fulfill({ json: pageBody([item(2)], CURSOR(40)) });
+      return;
+    }
+    if (phase === 3) {
+      await route.fulfill({ json: pageBody([], CURSOR(30)) });
+      return;
+    }
+    await route.fulfill({ json: pageBody([item(3)], null) });
+  });
+  await page.goto("/recent");
+  await expect(page.getByText("word1")).toBeVisible();
+  await page.getByRole("button", { name: "Show older submissions" }).click();
+  await expect(page.getByText("Could not load older submissions. Try again.")).toBeVisible();
+  await expect(page.getByText("word2")).toHaveCount(0);
+  await page.waitForTimeout(400);
+  expect(after).toEqual([CURSOR(40)]);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("Could not load older submissions. Try again.")).toBeVisible();
+  await expect(page.getByText("word2")).toHaveCount(0);
+  expect(after).toEqual([CURSOR(40), CURSOR(40)]);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(
+    page.getByText("No matching submissions in this part of the list."),
+  ).toBeVisible();
+  await expect(page.getByText("No submissions match this filter.")).toHaveCount(0);
+  await page.waitForTimeout(400);
+  expect(after).toEqual([CURSOR(40), CURSOR(40), CURSOR(40)]);
+  await page.getByRole("button", { name: "Show older submissions" }).click();
+  await expect(page.getByText("word3")).toBeVisible();
+  await expect(page.getByText("word1")).toBeVisible();
+  expect(after.filter((value) => value === CURSOR(30))).toEqual([CURSOR(30)]);
+});
+
+test("B11 an expired snapshot clears the old rows", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/v1/recent*", async (route) => {
+    const url = new URL(route.request().url());
+    calls += 1;
+    if (url.searchParams.get("after")) {
+      await route.fulfill({
+        status: 410,
+        contentType: "application/json",
+        body: JSON.stringify({
+          code: "snapshot_expired",
+          message: "The snapshot expired.",
+        }),
+      });
+      return;
+    }
+    const spelling = calls === 1 ? "word1" : "fresh";
+    await route.fulfill({
+      json: pageBody([item(calls, { spelling })], calls === 1 ? CURSOR(40) : null),
+    });
+  });
+  await page.goto("/recent");
+  await expect(page.getByText("word1")).toBeVisible();
+  await page.getByRole("button", { name: "Show older submissions" }).click();
+  await expect(
+    page.getByText("The list changed. Refresh to see the latest submissions."),
+  ).toBeVisible();
+  await expect(page.getByText("The snapshot expired.")).toHaveCount(0);
+  await expect(page.getByText("word1")).toHaveCount(0);
+  await page.getByRole("status").getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByRole("link", { name: "fresh", exact: true })).toBeVisible();
+  await expect(page.getByText("word1")).toHaveCount(0);
+});
+
+test("B11 a later snapshot does not mix with the open list", async ({ page }) => {
+  await page.route("**/api/v1/recent*", async (route) => {
+    const url = new URL(route.request().url());
+    if (!url.searchParams.get("after")) {
+      await route.fulfill({ json: pageBody([item(1)], CURSOR(40)) });
+      return;
+    }
+    await route.fulfill({
+      json: pageBody([item(2, { spelling: "other" })], null, {
+        snapshot: `sha256:${HEX(9)}`,
+      }),
+    });
+  });
+  await page.goto("/recent");
+  await expect(page.getByText("word1")).toBeVisible();
+  await page.getByRole("button", { name: "Show older submissions" }).click();
+  await expect(
+    page.getByText("The list changed. Refresh to see the latest submissions."),
+  ).toBeVisible();
+  await expect(page.getByText("word1")).toHaveCount(0);
+  await expect(page.getByText("other")).toHaveCount(0);
+});
+
+test("B11 lost connectivity keeps the rows", async ({ page }) => {
+  await page.route("**/api/v1/recent*", async (route) => {
+    const url = new URL(route.request().url());
+    const online = await page.evaluate(() => navigator.onLine).catch(() => false);
+    if (!online) {
+      await route.abort("internetdisconnected");
+      return;
+    }
+    if (!url.searchParams.get("after")) {
+      await route.fulfill({ json: pageBody([item(1)], CURSOR(40)) });
+      return;
+    }
+    await route.fulfill({ json: pageBody([item(2)], null) });
+  });
+  await page.goto("/recent");
+  await expect(page.getByText("word1")).toBeVisible();
+  await page.context().setOffline(true);
+  await page.getByRole("button", { name: "Show older submissions" }).click();
+  await expect(page.getByText("Could not load older submissions. Try again.")).toBeVisible();
+  await expect(page.getByText("word1")).toBeVisible();
+  await expect(page.getByText("word2")).toHaveCount(0);
+  await page.context().setOffline(false);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("word2")).toBeVisible();
+  await expect(page.getByText("word1")).toBeVisible();
+});
+
+test("B11 a double press loads older submissions once", async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let older = 0;
+  await page.route("**/api/v1/recent*", async (route) => {
+    const url = new URL(route.request().url());
+    if (!url.searchParams.get("after")) {
+      await route.fulfill({ json: pageBody([item(1)], CURSOR(40)) });
+      return;
+    }
+    older += 1;
+    await held;
+    await route.fulfill({ json: pageBody([item(2)], null) });
+  });
+  await page.goto("/recent");
+  const button = page.getByRole("button", { name: "Show older submissions" });
+  await expect(button).toBeVisible();
+  await button.dblclick();
+  await expect.poll(() => older).toBe(1);
+  release();
+  await expect(page.getByText("word2")).toBeVisible();
+  expect(older).toBe(1);
+});
