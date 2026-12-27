@@ -42,7 +42,8 @@ import {
   savedRowReader,
   savedSpellingChecks,
 } from "../data/saved-package.ts";
-import { getWord, loadRecord } from "../data/api.ts";
+import { forgetWord, getWord, loadRecord } from "../data/api.ts";
+import { createApproval, type ApprovalFacts } from "../lib/approval.ts";
 import type { PackageEntryV2, RafsiBody } from "../model/types.ts";
 import { identityLink } from "../components/attribution.ts";
 import {
@@ -584,9 +585,35 @@ export async function claimPage(
   );
   main.append(form);
   const previewBox = el("div");
-  main.append(previewBox);
+  const approval = createApproval();
+  let generation = 0;
+  const changed = el("p", {
+    class: "notice",
+    text: "Changed. Preview again.",
+  });
+  changed.hidden = true;
+  main.append(changed, previewBox);
+  // Any edit ends the lookup and the preview, including one that restores the old spelling.
+  form.addEventListener("input", () => {
+    const showing =
+      previewBox.childElementCount > 0 ||
+      competition.childElementCount > 0 ||
+      !changed.hidden;
+    generation += 1;
+    approval.advance();
+    approval.cancel();
+    previewBox.replaceChildren();
+    competition.replaceChildren();
+    form.inert = false;
+    submit.disabled = false;
+    if (app.session.pending?.description.startsWith("Claiming "))
+      app.session.pending = null;
+    changed.hidden = !showing;
+  });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    const seen = generation;
+    changed.hidden = true;
     previewBox.replaceChildren();
     const value = authorSpelling(rafsi.input.value);
     if (!value) return;
@@ -601,6 +628,7 @@ export async function claimPage(
       app.announce(problem);
       return;
     }
+    if (seen !== generation) return;
     submit.disabled = true;
     competition.replaceChildren(p("Checking retained claims…", "meta"));
     try {
@@ -610,7 +638,7 @@ export async function claimPage(
       const others = lookup.filter(
         (w) => deriveWordId({ language: "jbo", spelling: w.spelling }) !== id,
       );
-      if (!context.live()) return;
+      if (seen !== generation || !context.live()) return;
       competition.replaceChildren();
       if (lookup.invalid)
         competition.append(p(INVALID_PACKAGE_MESSAGE, "notice"));
@@ -671,24 +699,59 @@ export async function claimPage(
       const go = button(
         "Sign and publish the claim",
         async () => {
+          const facts = (): ApprovalFacts => ({
+            live: form.isConnected,
+            ready: true,
+            approved: preview.isConnected,
+          });
+          const started = approval.begin(facts());
+          if (!started) return;
+          const seenSign = generation;
           go.disabled = true;
-          try {
-            await app.session.requireUnlocked(
-              `Claiming ${value} for ${spelling}`,
-              async () => {
-                if (!(await app.session.firstSignatureDisclosure())) return;
-                const requests = navigationCount();
-                const result = await app.signer.publish([
-                  claim,
-                  {
-                    action: {
-                      kind: "judgment.set",
-                      target: pair,
-                      value: "bless",
-                    },
-                    body: null,
+          const review = () => {
+            if (seenSign !== generation || !approval.owns(started))
+              throw new Error("Review the changes before signing.");
+            // Key creation leaves this page. The pending action signs this pair.
+            if (!form.isConnected) return;
+            if (!approval.freeze(facts(), started))
+              throw new Error("Review the changes before signing.");
+            form.inert = true;
+          };
+          const finish = () => {
+            form.inert = false;
+            approval.end(started);
+            if (seenSign === generation && go.isConnected) go.disabled = false;
+          };
+          const run = async () => {
+            try {
+              if (seenSign !== generation || !approval.owns(started)) {
+                app.announce("Review the changes before signing.");
+                return;
+              }
+              if (!(await app.session.firstSignatureDisclosure())) return;
+              if (seenSign !== generation || !approval.owns(started)) {
+                app.announce("Review the changes before signing.");
+                return;
+              }
+              const requests = navigationCount();
+              const signed = await app.signer.sign([
+                { ...claim, confirm: review },
+                {
+                  action: {
+                    kind: "judgment.set",
+                    target: pair,
+                    value: "bless",
                   },
-                ]);
+                  body: null,
+                },
+              ]);
+              form.inert = false;
+              try {
+                const result = await app.delivery.deliverGroup(
+                  signed.ids,
+                  signed.action,
+                );
+                if (seenSign !== generation) return;
                 // The word page opens only if the reader did not go elsewhere.
                 if (navigationCount() === requests)
                   navigate(`${routes.word(spelling)}?fresh=1`);
@@ -699,12 +762,31 @@ export async function claimPage(
                     "The claim is signed and saved here. Delivery is not finished. See Not delivered.",
                   ),
                 );
-              },
+              } finally {
+                signed.action.release();
+                if (typeof claim.action.word === "string")
+                  forgetWord(claim.action.word);
+              }
+            } catch (error) {
+              form.inert = false;
+              const replaced =
+                seenSign !== generation &&
+                !approval.owns(started) &&
+                !approval.idle();
+              if (!replaced) app.announce(describe(error));
+            } finally {
+              finish();
+            }
+          };
+          try {
+            await app.session.requireUnlocked(
+              `Claiming ${value} for ${spelling} and endorsing that pair`,
+              run,
             );
-          } catch (error) {
-            app.announce(describe(error));
           } finally {
-            go.disabled = false;
+            // A missing key resumes this same run later. Ending it here would
+            // drop the reviewed pair before that signature.
+            if (app.session.pending?.run !== run) finish();
           }
         },
         { class: "btn btn-primary" },
@@ -712,9 +794,10 @@ export async function claimPage(
       preview.append(el("div", { class: "actions" }, go));
       previewBox.append(preview);
     } catch (error) {
+      if (seen !== generation || !context.live()) return;
       competition.replaceChildren(p(describe(error), "notice"));
     } finally {
-      submit.disabled = false;
+      if (seen === generation) submit.disabled = false;
     }
   });
 }

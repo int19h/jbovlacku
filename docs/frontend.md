@@ -1631,6 +1631,8 @@ After Refresh, focus the connected heading on success or the error notice on fai
 
 “Edit public profile” opens name, biography, and HTTPS link fields for the current identity.
 Its preview states that this is a public signed claim with retained history and shows the shared CC0 1.0 notice before signing.
+An edit of the name, the biography, or a link clears the profile preview. The editor says “Changed. Preview again.” The same rule applies to a rafsi spelling during claim lookup. A signature uses the preview that is still on the page. After the last history check, and before the first signature, the signer runs one more check. When the preview changed, the page says “Review the changes before signing.” and signs nothing.
+A claim that waits for a new key names the rafsi, the word, and the endorsement of that pair. Reloading the page drops that wait.
 The full fingerprint appears on the local and public identity pages.
 Elsewhere, each identity name links to its public page, and the link title contains its fingerprint.
 Authority previews provide that fingerprint link so that a display name alone never establishes authority.
@@ -2815,6 +2817,7 @@ Provider output and retrieved definitions remain untrusted data. They cannot exe
 Suggestions include model, provider, prompt-recipe version, and optional usage information.
 The app validates each proposal against the permitted task fields and the current draft revision before showing an apply action.
 If the draft changed meanwhile, show a stale suggestion comparison. Never overwrite newer edits automatically.
+An edit after a suggestion comparison, including an edit that returns the old text, asks for a new comparison. The panel says “The draft changed. Compare again.” The checkbox, Use this, and Add stay off until that comparison. Saving the draft without an edit leaves the comparison valid.
 
 An undo record survives draft reload and mode changes.
 
