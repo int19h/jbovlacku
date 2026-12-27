@@ -84,7 +84,6 @@ for (const view of ["site", "personal"] as const)
       await expect(
         page.getByRole("heading", { name: "About jbovlacku", exact: true }),
       ).toBeVisible();
-      await quiet(page);
       await openInApp(page, `/word/${spelling}`);
     }
     await action(entry, "Retire").click();
