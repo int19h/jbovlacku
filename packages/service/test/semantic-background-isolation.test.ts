@@ -133,6 +133,7 @@ async function fixture(
     assistance,
     source: async () => source,
     probe: async () => {},
+    needed: undefined as undefined | (() => Promise<boolean>),
     report: (error: unknown) => {
       reports.push(error);
     },
