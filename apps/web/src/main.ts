@@ -31,6 +31,7 @@ import { trustPage } from "./pages/trust.ts";
 import { handoverPage } from "./pages/handover.ts";
 import { compromisePage } from "./pages/compromise.ts";
 import { claimPage, rafsiPage, rafsiPairPage } from "./pages/rafsi.ts";
+import { recentPage } from "./pages/recent.ts";
 import {
   commitDraftNavigation,
   guardDraftNavigation,
@@ -191,6 +192,7 @@ async function start() {
     rafsi: rafsiPage,
     "rafsi-pair": rafsiPairPage,
     claim: claimPage,
+    recent: recentPage,
     review: unavailable("Review queue", "This server has no review queue."),
   };
   let revision = 0;
@@ -291,6 +293,7 @@ async function start() {
           "about",
           "trust",
           "review",
+          "recent",
         ].includes(head)
       )
         page = undefined;

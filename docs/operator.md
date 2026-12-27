@@ -11,6 +11,11 @@ The server validates origin, host, and proxy values at startup and exits on inva
 When you want the default of an optional variable, leave it unset.
 An empty value has the same effect as an unset variable only for `JVC_PUBLIC_ORIGIN`, `JVC_ALLOWED_HOSTS`, `JVC_CORS_ORIGINS`, `JVC_TRUSTED_PROXY_ADDRESSES`, and `JVC_PROXY_DIAGNOSTIC`.
 An empty `JVC_CLIENT_IP_HEADER` stops the start.
+An empty `JVC_SERVER_ID` also stops the start.
+`JVC_SERVER_ID` is 1 to 128 characters.
+Each character is an ASCII character from `!` through `~`.
+The name has no space.
+The server checks the name before it accepts records.
 
 | Variable                          | Value for a public server                                                                          | Reason                                                                                                       |
 | --------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -27,7 +32,7 @@ An empty `JVC_CLIENT_IP_HEADER` stops the start.
 | `JVC_WRITE_LIMIT_DAY`             | Records per day for the same two scopes. The default is `500`. Use `off` to disable this window    | Both windows accept a whole number from 1 through 100000, or `off`. An invalid value stops the start         |
 | `JVC_STORAGE_QUOTA_BYTES`         | Unset. When set, a positive whole number of bytes                                                  | Limits the accepted inventory only. It is not a promise of free disk space                                   |
 | `JVC_PROTOTYPE_BATCH`             | Unset on a public server                                                                           | `enabled` opens the batch and selection routes. They take no rate slot. Never enable them on a public server |
-| `JVC_SERVER_ID`, `JVC_POLICY_URL` | The server name used in cursors, and the URL of the operator policy                                | Shown to readers on the About page                                                                           |
+| `JVC_SERVER_ID`, `JVC_POLICY_URL` | The server name, and the URL of the operator policy                                                | The name is shown on receipts and on the About page                                                          |
 
 ## Proxy and TLS
 
@@ -91,7 +96,7 @@ The table below lists every file and subdirectory in `JVC_DATA_DIR` and what los
 
 | Path                         | Content                                                                                 | Result of loss                        |
 | ---------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------- |
-| `coordinator.sqlite`         | Accepted records, their order, receipts, and derived snapshot rows                      | Loss of the dictionary                |
+| `coordinator.sqlite`         | Accepted records, their order, receipts, the submission list, and derived snapshot rows | Loss of the dictionary                |
 | `objects/`                   | Signed envelopes, bodies, and import selections                                         | Loss of the dictionary                |
 | `loaded-view.json`           | The selected view and the work budget that the loader recorded                          | Must be configured again by hand      |
 | `local-policy.json`          | The local write policy: the write state and the refused signing keys                    | The policy is lost at the next start  |
@@ -102,6 +107,15 @@ The table below lists every file and subdirectory in `JVC_DATA_DIR` and what los
 | `.node-data-lock.sqlite`     | The lock on this directory. Never delete, copy over, or replace it while a process runs | Nothing                               |
 | `.node-data-lock.owner`      | The role and process ID of the last process that took the lock, for the error message   | Nothing                               |
 | `indexes.sqlite`             | Unused legacy search database. Delete it when the server is stopped                     | Nothing                               |
+
+`coordinator.sqlite` also holds the table `submissions`.
+That table starts empty in this release.
+The server does not fill it from older receipts.
+Each row stores the server clock at first acceptance. It does not store an author date.
+When text is withheld, this release does not delete the row.
+A restore keeps each saved number and server id.
+The next submission sorts above the highest restored number.
+A new server id applies only to rows accepted after the restore.
 
 An index in `semantic-vectors.sqlite` without layout version 1 stays unchanged.
 The server starts. Meaning search stays off. Word pages, exact search, and publication continue.

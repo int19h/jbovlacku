@@ -32,6 +32,18 @@ export function sqliteConnection(
         throw error;
       }
     },
+    /** A deferred read snapshot. The first statement fixes the cut. */
+    readTransaction<T>(operation: () => T): T {
+      database.exec("BEGIN");
+      try {
+        const result = operation();
+        database.exec("COMMIT");
+        return result;
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
   };
 }
 export type SqliteConnection = ReturnType<typeof sqliteConnection>;

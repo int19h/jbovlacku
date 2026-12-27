@@ -231,6 +231,7 @@ export const routes = {
   outbox: "/outbox",
   preferences: "/preferences",
   about: "/about",
+  recent: "/recent",
   source: "/about#source",
   add: "/new/meaning",
   revise: (id: string) => `/new/editor?revise=${encodeURIComponent(id)}`,
