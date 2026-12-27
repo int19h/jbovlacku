@@ -11,10 +11,7 @@ import {
   qwenRequestRoute,
 } from "../../../packages/service/src/semantic/profile.ts";
 import type { SemanticOptions } from "../../../packages/service/src/semantic/search.ts";
-import {
-  DEFAULT_VECTOR_LIMITS,
-  type VectorLimits,
-} from "../../../packages/service/src/semantic/sql-vector-store.ts";
+import type { VectorLimits } from "../../../packages/service/src/semantic/sql-vector-store.ts";
 import { semanticVectorLimits } from "../src/semantic.ts";
 
 before(async () => {
@@ -159,11 +156,18 @@ export class NodeVectorScanner extends Resource {}
 export class FileObjectStore extends Resource {}
 export class FilePartStore extends Resource {}
 export class FileCheckpointStore extends Resource {}
-export const semanticVectorLimits = () => ({
-  associations: Number(state.env.JVC_SEMANTIC_STORE_ASSOCIATIONS ?? 300000),
-  vectors: Number(state.env.JVC_SEMANTIC_STORE_VECTORS ?? 100000),
-  bytes: Number(state.env.JVC_SEMANTIC_STORE_BYTES ?? 2147483648),
-});
+export const semanticVectorLimits = () => {
+  const limits = {};
+  for (const [name, key] of [
+    ["JVC_SEMANTIC_STORE_ASSOCIATIONS", "associations"],
+    ["JVC_SEMANTIC_STORE_VECTORS", "vectors"],
+    ["JVC_SEMANTIC_STORE_BYTES", "bytes"],
+  ]) {
+    if (state.env[name] === undefined) continue;
+    limits[key] = Number(state.env[name]);
+  }
+  return limits;
+};
 export class UnsupportedVectorStoreError extends Error {
   constructor(message) {
     super(message);
@@ -346,8 +350,11 @@ test("Node host keeps semantic search disabled without a profile or route", asyn
   assert.deepEqual(result.lookups, []);
 });
 
-test("semantic-store quotas keep their defaults when omitted", () => {
-  assert.deepEqual(semanticVectorLimits({}), DEFAULT_VECTOR_LIMITS);
+test("semantic-store quotas stay off when omitted", async () => {
+  assert.deepEqual(semanticVectorLimits({}), {});
+  const result = await startHost("nebius", undefined, true);
+  assert.equal(result.error, undefined);
+  assert.deepEqual(result.vectorLimits, {});
 });
 
 test("Node host passes configured semantic-store quotas to the store", async () => {
