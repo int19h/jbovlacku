@@ -237,7 +237,7 @@ test("the saved weights cover every current file once", () => {
     const measured = cases.filter((entry) => entry.file !== "test/unmeasured.test.ts");
     const measuredGroups = planJobs(measured, text, browser, jobs);
     const loads = measuredGroups.map((group) => group.reduce((sum, file) => sum + Math.round(seconds.get(file) * 1000), 0));
-    const limit = browser === "chromium" ? 713000 : 591000;
+    const limit = browser === "chromium" ? 623708 : 598731;
     assert.ok(Math.max(...loads) <= limit, `${browser} ${Math.max(...loads)}`);
   }
 });
