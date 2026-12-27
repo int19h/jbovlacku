@@ -1,13 +1,11 @@
 import { DatabaseSync } from "node:sqlite";
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import {
   canonicalize,
   contentHash,
-  createEvent,
   identityFromSeed,
   initializeCore,
   signHeader,
@@ -26,16 +24,21 @@ import { DictionaryService } from "../src/service.ts";
 import { FileObjectStore, SqliteCoordinator } from "../../../apps/server/src/storage.ts";
 import { FileCheckpointStore } from "../../../apps/server/src/checkpoint.ts";
 import { MemoryPartStore } from "../src/storage.ts";
+import { type SubmissionRow } from "./fixtures/memory-coordinator.ts";
 import {
-  MemoryCoordinator,
-  type SubmissionRow,
-} from "./fixtures/memory-coordinator.ts";
+  definitionBody,
+  directory,
+  openRecent,
+  submissionRows as rows,
+  viewBody,
+  Writer,
+} from "./fixtures/recent-harness.ts";
 
 const SERVER = "recent-node";
 const RANGE_SQL =
   "SELECT number, event, admitted_at, server FROM submissions WHERE number < ? ORDER BY number DESC LIMIT ?";
 const HEAD_SQL =
-  "SELECT number, event, admitted_at, server FROM submissions WHERE number < 9223372036854775807 ORDER BY number DESC LIMIT ?";
+  "SELECT number, event, admitted_at, server FROM submissions WHERE number > 0 ORDER BY number DESC LIMIT ?";
 
 before(async () =>
   initializeCore(
@@ -45,187 +48,12 @@ before(async () =>
   ),
 );
 
-interface Opened {
-  dir: string;
-  path: string;
-  coordinator: SqliteCoordinator;
-  objects: FileObjectStore;
-  service: DictionaryService;
-}
-
-async function directory(name: string): Promise<string> {
-  const parent = process.env.JVC_TEST_ROOT ?? tmpdir();
-  await mkdir(parent, { recursive: true });
-  return mkdtemp(join(parent, name));
-}
-
 function openService(
   dir: string,
   now: () => number,
   extra: Record<string, unknown> = {},
-): Opened {
-  const path = join(dir, "coordinator.sqlite");
-  const coordinator = new SqliteCoordinator(path);
-  const objects = new FileObjectStore(join(dir, "objects"));
-  const service = new DictionaryService(objects, coordinator, {
-    serverId: SERVER,
-    policyUrl: "https://example.invalid/policy",
-    now,
-    ...extra,
-  });
-  return { dir, path, coordinator, objects, service };
-}
-
-function rows(path: string): SubmissionRow[] {
-  const db = new DatabaseSync(path);
-  db.exec("PRAGMA busy_timeout=5000");
-  try {
-    return db
-      .prepare(
-        "SELECT number, event, admitted_at, server FROM submissions ORDER BY number",
-      )
-      .all()
-      .map((row) => ({
-        number: Number(row.number),
-        event: String(row.event),
-        admitted_at: Number(row.admitted_at),
-        server: String(row.server),
-      }));
-  } finally {
-    db.close();
-  }
-}
-
-function definitionBody(spelling: string, text: string, kind = "fuhivla") {
-  const word = { language: "jbo" as const, spelling };
-  return {
-    word,
-    body: {
-      word,
-      language: "en",
-      text: [[text]],
-      frame: null,
-      operands: [],
-      glosses: [{ language: "en", text, sense: null }],
-      notes: [],
-      etymology: { text: [], formation: null, compound: null },
-      examples: [],
-      classification: { kind, selmaho: [] },
-      labels: [],
-      sources: [],
-      license: {
-        expression: "CC0-1.0",
-        url: null,
-        attribution: "Synthetic fixture",
-      },
-      legacy: null,
-    },
-  };
-}
-
-function viewBody(root: Uint8Array, excluded: { identity: string; evidence: string[] }[] = []) {
-  return {
-    name: "Recent view",
-    description: [],
-    roots: [
-      {
-        identity: identityFromSeed(root),
-        q: { numerator: 1, denominator: 1 },
-      },
-    ],
-    rafsi_threshold: { numerator: 1, denominator: 1 },
-    H: { numerator: 3, denominator: 1 },
-    alpha: { numerator: 1, denominator: 2 },
-    excluded,
-    calculation: "simple-routes-bounds-v1",
-    work: 1000,
-    import_sets: [],
-    account_witnesses: [],
-    account_authority: false,
-    notes: [],
-  };
-}
-
-function assignmentId(word: string, rafsi: string): string {
-  const pair = { word, rafsi };
-  return (
-    "jvr1:" +
-    contentHash(
-      utf8("jbovlacku-rafsi-v1\n" + canonicalize(utf8(JSON.stringify(pair)))),
-    ).slice(7)
-  );
-}
-
-class Writer {
-  private nonce = 1;
-  private heads = new Map<string, string[]>();
-  constructor(private clock: { value: number }) {}
-  sign(
-    key: Uint8Array,
-    action: Record<string, unknown>,
-    body: unknown = null,
-    previous?: string[],
-  ) {
-    const issuer = identityFromSeed(key);
-    const event = createEvent(
-      key,
-      previous ?? this.heads.get(issuer) ?? [],
-      (this.nonce++).toString(16).padStart(32, "0"),
-      action,
-      body,
-    );
-    if (previous === undefined) this.heads.set(issuer, [event.envelope.id]);
-    return event;
-  }
-  define(key: Uint8Array, spelling: string, text: string, parents: string[] = [], kind = "fuhivla") {
-    const drafted = definitionBody(spelling, text, kind);
-    return this.sign(
-      key,
-      {
-        kind: "definition.publish",
-        word: wordId(drafted.word),
-        language: "en",
-        parents,
-        origin: "native",
-      },
-      drafted.body,
-    );
-  }
-  claim(key: Uint8Array, spelling: string, rafsi: string) {
-    const word = { language: "jbo" as const, spelling };
-    const assignment = assignmentId(wordId(word), rafsi);
-    return {
-      assignment,
-      event: this.sign(
-        key,
-        {
-          kind: "rafsi.publish",
-          word: wordId(word),
-          assignment,
-          origin: "native",
-        },
-        { word, rafsi, rationale: [], sources: [], legacy: null },
-      ),
-    };
-  }
-  async post(
-    service: DictionaryService,
-    record: unknown,
-    at = this.clock.value,
-    status = 201,
-  ) {
-    this.clock.value = at;
-    const response = await service.fetch(
-      new Request("http://localhost/api/v1/events", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(record),
-      }),
-    );
-    const payload = (await response.json()) as { admission?: string; id?: string };
-    assert.equal(response.status, status, JSON.stringify(payload));
-    return payload;
-  }
+) {
+  return openRecent(dir, now, { extra });
 }
 
 async function readRecent(service: DictionaryService, query = "") {
@@ -237,30 +65,7 @@ async function readRecent(service: DictionaryService, query = "") {
 }
 
 function cursorNumber(cursor: string): number {
-  return Number(cursor.split(".")[1]);
-}
-
-function bindingDigest(
-  snapshot: string,
-  view: string,
-  retired: boolean,
-  number: number,
-): string {
-  return contentHash(
-    utf8(
-      canonicalize(
-        utf8(
-          JSON.stringify({
-            route: "recent-v1",
-            snapshot,
-            view,
-            retired,
-            number,
-          }),
-        ),
-      ),
-    ),
-  ).slice(7);
+  return Number(cursor);
 }
 
 test("B1 B3 B12 a reader sees kinds only after the retained body is valid", async (context) => {
@@ -282,7 +87,8 @@ test("B1 B3 B12 a reader sees kinds only after the retained body is valid", asyn
   assert.equal(bare.response.status, 200);
   assert.deepEqual(bare.payload.items, []);
   assert.equal(bare.payload.next, null);
-  assert.equal(bare.payload.view, view.envelope.id);
+  assert.equal(Object.hasOwn(bare.payload, "snapshot"), false);
+  assert.equal(Object.hasOwn(bare.payload, "view"), false);
 
   const hidden = writer.define(author, "jbovlackuhiddenaa", "hidden place");
   const newer = writer.define(author, "jbovlackuneweraa", "newer place");
@@ -307,7 +113,7 @@ test("B1 B3 B12 a reader sees kinds only after the retained body is valid", asyn
   assert.equal(stored.find((row) => row.event === hidden.envelope.id)?.number, 1);
   assert.equal(stored.find((row) => row.event === newer.envelope.id)?.number, 2);
 
-  const sharedWord = definitionBody("jbovlackusharedaa", "shared place");
+  const sharedWord = definitionBody("jbovlackusharedaa", "shared place", "fuhivla");
   const sharedAction = {
     kind: "definition.publish",
     word: wordId(sharedWord.word),
@@ -379,12 +185,12 @@ test("B1 B3 B12 a reader sees kinds only after the retained body is valid", asyn
     author,
     {
       kind: "definition.publish",
-      word: wordId(definitionBody("jbovlackuparentaa", "child place").word),
+      word: wordId(definitionBody("jbovlackuparentaa", "child place", "fuhivla").word),
       language: "en",
       parents: [parent.envelope.id],
       origin: "native",
     },
-    definitionBody("jbovlackuparentaa", "child place").body,
+    definitionBody("jbovlackuparentaa", "child place", "fuhivla").body,
     [parent.envelope.id],
   );
   await writer.post(service, child, 16_000);
@@ -641,10 +447,7 @@ test("B5 pages stop at 20 visible or 100 examined rows and reject a bad cursor",
     if (next === null) break;
     const number = cursorNumber(next);
     examined.push(number);
-    assert.equal(
-      next,
-      `${bindingDigest(String(result.payload.snapshot), String(result.payload.view), false, number)}.${number}`,
-    );
+    assert.equal(next, String(number));
     cursor = next;
   }
   assert.deepEqual(seen, expected);
@@ -666,24 +469,28 @@ test("B5 pages stop at 20 visible or 100 examined rows and reject a bad cursor",
     assert.equal(result.payload.code, code, query);
     assert.equal(Object.hasOwn(result.payload, "items"), false, query);
   };
-  await bad("?retired=1&retired=1", 400, "query");
-  await bad(`?after=${cursor}&after=${cursor}`, 400, "query");
-  await bad("?limit=1", 400, "query");
-  await bad("?retired=2", 400, "retired");
-  await bad("?retired=0", 400, "retired");
-  await bad("?retired=", 400, "retired");
   await bad("?after=ABCDEF.1", 400, "bad_cursor");
   await bad("?after=abc.1", 400, "bad_cursor");
-  await bad(`?after=${"f".repeat(64)}.${"9".repeat(17)}`, 400, "bad_cursor");
+  await bad("?after=0", 400, "bad_cursor");
+  await bad("?after=01", 400, "bad_cursor");
+  await bad(`?after=${"9".repeat(17)}`, 400, "bad_cursor");
+  const ignored = await readRecent(service, "?limit=1&retired=0&utm_source=share");
+  assert.equal(ignored.response.status, 200, JSON.stringify(ignored.payload));
+  assert.equal(Object.hasOwn(ignored.payload, "items"), true);
   const good = await readRecent(service);
   const goodCursor = String(good.payload.next);
-  await bad(`?retired=1&after=${goodCursor}`, 409, "recent_changed");
   const added = writer.define(author, spelling(900), "later text");
   await writer.post(service, added, 40_000);
-  await bad(`?after=${goodCursor}`, 409, "recent_changed");
+  const continued = await readRecent(service, `?after=${goodCursor}`);
+  assert.equal(continued.response.status, 200, JSON.stringify(continued.payload));
+  assert.equal(
+    (continued.payload.items as { event: string }[]).some(
+      (item) => item.event === added.envelope.id,
+    ),
+    false,
+  );
   const refreshed = await readRecent(service);
   assert.equal(refreshed.response.status, 200);
-  assert.equal(Object.hasOwn(refreshed.payload, "items"), true);
   assert.equal(
     (refreshed.payload.items as { event: string }[])[0].event,
     added.envelope.id,
@@ -881,7 +688,6 @@ test("B14 the recent read uses the primary key and stays inside the page bounds"
   db.exec("BEGIN");
   for (let number = 1; number <= 20_000; number += 1)
     insert.run(number, `jve1:${number.toString(16).padStart(64, "0")}`, number, "hidden-row");
-  db.prepare("UPDATE submission_seq SET next=? WHERE id=1").run(20_001);
   db.exec("COMMIT");
   db.close();
   const coordinator = new SqliteCoordinator(opened.path);
@@ -969,39 +775,56 @@ test("B14 the recent read uses the primary key and stays inside the page bounds"
   const first = await measure("", "first-page");
   assert.equal((first.payload.items as { event: string }[])[0].event, extra.envelope.id);
   assert.equal((first.payload.items as unknown[]).length, 20);
-  const hiddenNumber = 20_001;
-  const hiddenCursor = `${bindingDigest(String(first.payload.snapshot), String(first.payload.view), false, hiddenNumber)}.${hiddenNumber}`;
-  const hidden = await measure(`?after=${hiddenCursor}`, "hidden-window");
+  const hidden = await measure("?after=20001", "hidden-window");
   assert.equal((hidden.payload.items as unknown[]).length, 0);
   assert.notEqual(hidden.payload.next, null);
-  const tailCursor = `${bindingDigest(String(first.payload.snapshot), String(first.payload.view), false, 101)}.101`;
-  const tail = await measure(`?after=${tailCursor}`, "tail");
+  const tail = await measure("?after=101", "tail");
   assert.equal(tail.payload.next, null);
   assert.equal((tail.payload.items as unknown[]).length, 0);
 });
 
-test("the memory log serves one recent page", async (context) => {
-  const dir = await directory("jvc-recent-mem-");
+test("a new record between the first page and older does not repeat or skip", async (context) => {
+  const dir = await directory("jvc-recent-arrive-");
   context.after(() => rm(dir, { recursive: true, force: true }));
-  const clock = { value: 5 };
-  const coordinator = new MemoryCoordinator();
-  const service = new DictionaryService(new FileObjectStore(join(dir, "objects")), coordinator, {
-    serverId: SERVER,
-    policyUrl: "https://example.invalid/policy",
-    now: () => clock.value,
-  });
-  const author = new Uint8Array(32).fill(91);
-  const root = new Uint8Array(32).fill(92);
+  const clock = { value: 80_000 };
+  const { coordinator, service } = openService(dir, () => clock.value);
+  context.after(() => coordinator.close());
+  const author = new Uint8Array(32).fill(84);
+  const root = new Uint8Array(32).fill(85);
   const writer = new Writer(clock);
   const view = writer.sign(root, { kind: "view.publish", parents: [] }, viewBody(root));
   (service.options as { selectedView?: string }).selectedView = view.envelope.id;
-  await writer.post(service, view, 5);
+  await writer.post(service, view, 80_000);
   const probe = await readRecent(service);
   assert.equal(probe.response.status, 200, JSON.stringify(probe.payload));
-  const event = writer.define(author, "jbovlackumemoryaa", "memory place");
-  await writer.post(service, event, 6);
-  const page = await readRecent(service);
-  assert.equal(page.response.status, 200, JSON.stringify(page.payload));
-  assert.equal((page.payload.items as { event: string }[])[0].event, event.envelope.id);
-  assert.equal(coordinator.submissionRows[0].number, 1);
+  const ids: string[] = [];
+  for (let index = 0; index < 21; index += 1) {
+    const event = writer.define(
+      author,
+      `jbovlackuarr${index.toString(36).padStart(2, "0")}`,
+      `place ${index}`,
+    );
+    await writer.post(service, event, 81_000 + index);
+    ids.push(event.envelope.id);
+  }
+  const first = await readRecent(service);
+  assert.equal(first.response.status, 200, JSON.stringify(first.payload));
+  const firstIds = (first.payload.items as { event: string }[]).map((item) => item.event);
+  assert.equal(firstIds.length, 20);
+  const cursor = String(first.payload.next);
+  assert.notEqual(cursor, "null");
+  const added = writer.define(author, "jbovlackuarrlate", "late place");
+  await writer.post(service, added, 82_000);
+  const older = await readRecent(service, `?after=${encodeURIComponent(cursor)}`);
+  assert.equal(older.response.status, 200, JSON.stringify(older.payload));
+  assert.equal(older.payload.code, undefined);
+  const olderIds = (older.payload.items as { event: string }[]).map((item) => item.event);
+  assert.equal(olderIds.includes(added.envelope.id), false);
+  assert.equal(olderIds.some((id) => firstIds.includes(id)), false);
+  assert.deepEqual([...firstIds, ...olderIds], [...ids].reverse());
+  const again = await readRecent(service);
+  assert.equal(
+    (again.payload.items as { event: string }[])[0].event,
+    added.envelope.id,
+  );
 });

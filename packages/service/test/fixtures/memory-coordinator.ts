@@ -126,13 +126,12 @@ export class MemoryCoordinator implements Coordinator {
   }
   async restoreSubmissions(member: SubmissionMember): Promise<void> {
     const rows = parseSubmissionMember(member);
-    if (this.nextSubmission !== 1 || this.submissionRows.length > 0)
-      throw new SubmissionMemberError("occupied");
+    if (this.submissionRows.length > 0) throw new SubmissionMemberError();
     for (const row of rows) {
       const stored = this.state.events[row.event];
-      if (!stored) throw new SubmissionMemberError("dangling");
+      if (!stored) throw new SubmissionMemberError();
       if (!isSubmissionAction(stored.header, true))
-        throw new SubmissionMemberError("action");
+        throw new SubmissionMemberError();
     }
     this.submissionRows = rows.map((row) => ({ ...row }));
     this.nextSubmission =

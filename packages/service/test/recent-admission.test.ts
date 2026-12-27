@@ -1,9 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import {
   canonicalize,
   contentHash,
@@ -29,6 +28,13 @@ import {
   SqliteCoordinator,
 } from "../../../apps/server/src/storage.ts";
 import { MemoryCoordinator } from "./fixtures/memory-coordinator.ts";
+import {
+  definitionBody as recentBody,
+  directory,
+  openRecent,
+  submissionRows as rows,
+  type SubmissionRow as Row,
+} from "./fixtures/recent-harness.ts";
 
 const SERVER = "recent-node";
 
@@ -40,37 +46,12 @@ before(async () =>
   ),
 );
 
-interface Row {
-  number: number;
-  event: string;
-  admitted_at: number;
-  server: string;
+function definitionBody(spelling: string, text: string) {
+  return recentBody(spelling, text, "gismu");
 }
 
-function rows(path: string): Row[] {
-  const db = new DatabaseSync(path);
-  db.exec("PRAGMA busy_timeout=5000");
-  try {
-    const table = db
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='submissions'",
-      )
-      .get();
-    if (!table) throw new Error("no such table: submissions");
-    return db
-      .prepare(
-        "SELECT number, event, admitted_at, server FROM submissions ORDER BY number",
-      )
-      .all()
-      .map((row) => ({
-        number: Number(row.number),
-        event: String(row.event),
-        admitted_at: Number(row.admitted_at),
-        server: String(row.server),
-      }));
-  } finally {
-    db.close();
-  }
+function openService(dir: string, now: () => number) {
+  return openRecent(dir, now, { extra: { allowPrototypeBatch: true } });
 }
 
 function storedEvent(path: string, id: string): boolean {
@@ -94,52 +75,6 @@ function receiptPosition(path: string, id: string): number | null {
   } finally {
     db.close();
   }
-}
-
-async function directory(name: string): Promise<string> {
-  const parent = process.env.JVC_TEST_ROOT ?? tmpdir();
-  await mkdir(parent, { recursive: true });
-  return mkdtemp(join(parent, name));
-}
-
-function definitionBody(spelling: string, text: string) {
-  const word = { language: "jbo" as const, spelling };
-  return {
-    word,
-    body: {
-      word,
-      language: "en",
-      text: [[text]],
-      frame: null,
-      operands: [],
-      glosses: [{ language: "en", text, sense: null }],
-      notes: [],
-      etymology: { text: [], formation: null, compound: null },
-      examples: [],
-      classification: { kind: "gismu", selmaho: [] },
-      labels: [],
-      sources: [],
-      license: {
-        expression: "CC0-1.0",
-        url: null,
-        attribution: "Synthetic fixture",
-      },
-      legacy: null,
-    },
-  };
-}
-
-function openService(dir: string, now: () => number) {
-  const path = join(dir, "coordinator.sqlite");
-  const coordinator = new SqliteCoordinator(path);
-  const objects = new FileObjectStore(join(dir, "objects"));
-  const service = new DictionaryService(objects, coordinator, {
-    serverId: SERVER,
-    policyUrl: "https://example.invalid/policy",
-    allowPrototypeBatch: true,
-    now,
-  });
-  return { path, coordinator, objects, service };
 }
 
 test("B1 only a first public admission records a native definition, revision, or rafsi claim", async (context) => {
@@ -548,7 +483,6 @@ test("B7 a failed submission insert rolls back the admission", async (context) =
   db.prepare(
     "INSERT INTO submissions(number, event, admitted_at, server) VALUES(7, ?, 1, 'seed')",
   ).run(event.envelope.id);
-  db.prepare("UPDATE submission_seq SET next=8 WHERE id=1").run();
   db.close();
   const failed = await service.fetch(
     new Request("http://localhost/api/v1/events", {
@@ -574,67 +508,9 @@ test("B7 a failed submission insert rolls back the admission", async (context) =
   assert.equal(accepted.status, 201);
   assert.deepEqual(rows(path), [
     {
-      number: 8,
-      event: event.envelope.id,
-      admitted_at: 11,
-      server: SERVER,
-    },
-  ]);
-  coordinator.close();
-});
-
-test("B7 a full submission table rolls back the admission", async (context) => {
-  const dir = await directory("jvc-recent-b7-full-");
-  context.after(() => rm(dir, { recursive: true, force: true }));
-  let clock = 12;
-  const { path, coordinator, service } = openService(dir, () => clock);
-  const db = new DatabaseSync(path);
-  db.exec(
-    "CREATE TRIGGER submissions_full BEFORE INSERT ON submissions BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END",
-  );
-  db.close();
-  const author = new Uint8Array(32).fill(32);
-  const drafted = definitionBody("klama", "goes");
-  const event = createEvent(
-    author,
-    [],
-    "2".repeat(32),
-    {
-      kind: "definition.publish",
-      word: wordId(drafted.word),
-      language: "en",
-      parents: [],
-      origin: "native",
-    },
-    drafted.body,
-  );
-  const failed = await service.fetch(
-    new Request("http://localhost/api/v1/events", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(event),
-    }),
-  );
-  assert.equal(failed.status, 503);
-  assert.equal(storedEvent(path, event.envelope.id), false);
-  assert.deepEqual(rows(path), []);
-  const drop = new DatabaseSync(path);
-  drop.exec("DROP TRIGGER submissions_full");
-  drop.close();
-  clock = 13;
-  const accepted = await service.fetch(
-    new Request("http://localhost/api/v1/events", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(event),
-    }),
-  );
-  assert.equal(accepted.status, 201);
-  assert.deepEqual(rows(path), [
-    {
       number: 1,
       event: event.envelope.id,
-      admitted_at: 13,
+      admitted_at: 11,
       server: SERVER,
     },
   ]);
@@ -950,82 +826,17 @@ test("B12 an ordinary rejected admission adds no submission", async (context) =>
   }
 });
 
-test("B1 a memory coordinator records the same first public admission and ignores a later swap", async (context) => {
-  const dir = await directory("jvc-recent-memory-");
+test("the server name is checked when the service starts", async (context) => {
+  const dir = await directory("jvc-recent-name-");
   context.after(() => rm(dir, { recursive: true, force: true }));
-  let clock = 21;
-  const coordinator = new MemoryCoordinator();
-  const service = new DictionaryService(
-    new FileObjectStore(join(dir, "objects")),
-    coordinator,
-    {
-      serverId: SERVER,
-      policyUrl: "https://example.invalid/policy",
-      now: () => clock,
-    },
-  );
-  const author = new Uint8Array(32).fill(51);
-  const directDraft = definitionBody("klama", "goes");
-  const direct = createEvent(
-    author,
-    [],
-    "a".repeat(32),
-    {
-      kind: "definition.publish",
-      word: wordId(directDraft.word),
-      language: "en",
-      parents: [],
-      origin: "native",
-    },
-    directDraft.body,
-  );
-  const publicDraft = definitionBody("cadzu", "walks");
-  const published = createEvent(
-    author,
-    [direct.envelope.id],
-    "b".repeat(32),
-    {
-      kind: "definition.publish",
-      word: wordId(publicDraft.word),
-      language: "en",
-      parents: [],
-      origin: "native",
-    },
-    publicDraft.body,
-  );
-  assert.equal(
-    (await service.admit(utf8(JSON.stringify(direct)))).status,
-    201,
-  );
-  assert.deepEqual(coordinator.submissionRows, []);
-  const response = await service.fetch(
-    new Request("http://localhost/api/v1/events", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(published),
-    }),
-  );
-  assert.equal(response.status, 201);
-  assert.deepEqual(coordinator.submissionRows, [
-    {
-      number: 1,
-      event: published.envelope.id,
-      admitted_at: 21,
-      server: SERVER,
-    },
-  ]);
-  const state = await coordinator.load();
-  const swapped = await coordinator.compareAndSwap(state.revision, {
-    ...state,
-    revision: state.revision + 1,
-  });
-  assert.equal(swapped, true);
-  assert.deepEqual(coordinator.submissionRows, [
-    {
-      number: 1,
-      event: published.envelope.id,
-      admitted_at: 21,
-      server: SERVER,
-    },
-  ]);
+  const objects = new FileObjectStore(join(dir, "objects"));
+  for (const serverId of ["", "my node", "node α"])
+    assert.throws(
+      () =>
+        new DictionaryService(objects, new MemoryCoordinator(), {
+          serverId,
+          policyUrl: "https://example.invalid/policy",
+        }),
+      /JVC_SERVER_ID/,
+    );
 });

@@ -11,6 +11,11 @@ The server validates origin, host, and proxy values at startup and exits on inva
 When you want the default of an optional variable, leave it unset.
 An empty value has the same effect as an unset variable only for `JVC_PUBLIC_ORIGIN`, `JVC_ALLOWED_HOSTS`, `JVC_CORS_ORIGINS`, `JVC_TRUSTED_PROXY_ADDRESSES`, and `JVC_PROXY_DIAGNOSTIC`.
 An empty `JVC_CLIENT_IP_HEADER` stops the start.
+An empty `JVC_SERVER_ID` also stops the start.
+`JVC_SERVER_ID` is 1 to 128 characters.
+Each character is an ASCII character from `!` through `~`.
+The name has no space.
+The server checks the name before it accepts records.
 
 | Variable                          | Value for a public server                                                                          | Reason                                                                                                       |
 | --------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -23,7 +28,7 @@ An empty `JVC_CLIENT_IP_HEADER` stops the start.
 | `JVC_CLIENT_IP_HEADER`            | The header that the proxy sets for the client IP address. The default is `x-real-ip`               | See the proxy setup steps below                                                                              |
 | `JVC_PROXY_DIAGNOSTIC`            | Unset. Set `enabled` only during proxy setup                                                       | Its log lines record client IP addresses                                                                     |
 | `JVC_DATA_DIR`                    | A directory on the persistent disk                                                                 | Holds accepted records, SQLite databases, and caches                                                         |
-| `JVC_SERVER_ID`, `JVC_POLICY_URL` | The server name used in cursors, and the URL of the operator policy                                | Shown to readers on the About page                                                                           |
+| `JVC_SERVER_ID`, `JVC_POLICY_URL` | The server name, and the URL of the operator policy                                                | The name is shown on receipts and on the About page                                                          |
 
 ## Proxy and TLS
 
@@ -93,8 +98,9 @@ The table below lists every file and subdirectory in `JVC_DATA_DIR` and what los
 | `.node-data-lock.owner`      | The role and process ID of the last process that took the lock, for the error message   | Nothing                               |
 | `indexes.sqlite`             | Unused legacy search database. Delete it when the server is stopped                     | Nothing                               |
 
-`coordinator.sqlite` also holds the tables `submissions` and `submission_seq`.
-Those tables start empty in this release. The server does not fill them from older receipts.
+`coordinator.sqlite` also holds the table `submissions`.
+That table starts empty in this release.
+The server does not fill it from older receipts.
 Each row stores the server clock at first acceptance. It does not store an author date.
 When text is withheld, this release does not delete the row.
 A restore keeps each saved number and server id.

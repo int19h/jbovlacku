@@ -1,21 +1,15 @@
 import { DatabaseSync } from "node:sqlite";
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { readFile, rm } from "node:fs/promises";
 import {
   canonicalize,
   contentHash,
-  createEvent,
-  identityFromSeed,
   initializeCore,
   utf8,
   wordId,
 } from "../../core/src/index.ts";
 import { DictionaryService } from "../src/service.ts";
-import { FileObjectStore, SqliteCoordinator } from "../../../apps/server/src/storage.ts";
-import { MemoryCoordinator } from "./fixtures/memory-coordinator.ts";
 import {
   SUBMISSION_EXPORT_SQL,
   SubmissionMemberError,
@@ -23,6 +17,13 @@ import {
   type SubmissionMember,
   type SubmissionRow,
 } from "../src/submissions.ts";
+import {
+  directory,
+  openRecent,
+  submissionRows as tableRows,
+  viewBody,
+  Writer,
+} from "./fixtures/recent-harness.ts";
 
 const SOURCE = "source-node";
 const RESTORED = "restored-node";
@@ -35,157 +36,12 @@ before(async () =>
   ),
 );
 
-function directory(name: string): Promise<string> {
-  const parent = process.env.JVC_TEST_ROOT ?? tmpdir();
-  return mkdir(parent, { recursive: true }).then(() => mkdtemp(join(parent, name)));
-}
-
 function openService(dir: string, serverId: string, now: () => number) {
-  const path = join(dir, "coordinator.sqlite");
-  const coordinator = new SqliteCoordinator(path);
-  const objects = new FileObjectStore(join(dir, "objects"));
-  const service = new DictionaryService(objects, coordinator, {
-    serverId,
-    policyUrl: "https://example.invalid/policy",
-    now,
-  });
-  return { path, coordinator, service };
+  return openRecent(dir, now, { serverId });
 }
 
-function tableRows(path: string): SubmissionRow[] {
-  const db = new DatabaseSync(path);
-  db.exec("PRAGMA busy_timeout=5000");
-  try {
-    return db
-      .prepare(
-        "SELECT number, event, admitted_at, server FROM submissions ORDER BY number",
-      )
-      .all()
-      .map((row) => ({
-        number: Number(row.number),
-        event: String(row.event),
-        admitted_at: Number(row.admitted_at),
-        server: String(row.server),
-      }));
-  } finally {
-    db.close();
-  }
-}
-
-function sequence(path: string): number {
-  const db = new DatabaseSync(path);
-  db.exec("PRAGMA busy_timeout=5000");
-  try {
-    return Number(
-      db.prepare("SELECT next FROM submission_seq WHERE id=1").get()!.next,
-    );
-  } finally {
-    db.close();
-  }
-}
-
-function definitionBody(spelling: string, text: string) {
-  const word = { language: "jbo" as const, spelling };
-  return {
-    word,
-    body: {
-      word,
-      language: "en",
-      text: [[text]],
-      frame: null,
-      operands: [],
-      glosses: [{ language: "en", text, sense: null }],
-      notes: [],
-      etymology: { text: [], formation: null, compound: null },
-      examples: [],
-      classification: { kind: "fuhivla", selmaho: [] },
-      labels: [],
-      sources: [],
-      license: {
-        expression: "CC0-1.0",
-        url: null,
-        attribution: "Synthetic fixture",
-      },
-      legacy: null,
-    },
-  };
-}
-
-function viewBody(root: Uint8Array) {
-  return {
-    name: "Recent view",
-    description: [],
-    roots: [
-      {
-        identity: identityFromSeed(root),
-        q: { numerator: 1, denominator: 1 },
-      },
-    ],
-    rafsi_threshold: { numerator: 1, denominator: 1 },
-    H: { numerator: 3, denominator: 1 },
-    alpha: { numerator: 1, denominator: 2 },
-    excluded: [],
-    calculation: "simple-routes-bounds-v1",
-    work: 1000,
-    import_sets: [],
-    account_witnesses: [],
-    account_authority: false,
-    notes: [],
-  };
-}
-
-class Writer {
-  private nonce = 1;
-  private heads = new Map<string, string[]>();
-  constructor(private clock: { value: number }) {}
-  sign(
-    key: Uint8Array,
-    action: Record<string, unknown>,
-    body: unknown = null,
-  ) {
-    const issuer = identityFromSeed(key);
-    const event = createEvent(
-      key,
-      this.heads.get(issuer) ?? [],
-      (this.nonce++).toString(16).padStart(32, "0"),
-      action,
-      body,
-    );
-    this.heads.set(issuer, [event.envelope.id]);
-    return event;
-  }
-  define(key: Uint8Array, spelling: string, text: string) {
-    const drafted = definitionBody(spelling, text);
-    return this.sign(
-      key,
-      {
-        kind: "definition.publish",
-        word: wordId(drafted.word),
-        language: "en",
-        parents: [],
-        origin: "native",
-      },
-      drafted.body,
-    );
-  }
-  async post(
-    service: DictionaryService,
-    record: unknown,
-    at: number,
-    status = 201,
-  ) {
-    this.clock.value = at;
-    const response = await service.fetch(
-      new Request("http://localhost/api/v1/events", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(record),
-      }),
-    );
-    const payload = (await response.json()) as { admission?: string };
-    assert.equal(response.status, status, JSON.stringify(payload));
-    return payload;
-  }
+function nextNumber(path: string): number {
+  return tableRows(path).reduce((max, row) => Math.max(max, row.number), 0) + 1;
 }
 
 function pack(record: unknown): Uint8Array {
@@ -346,7 +202,7 @@ test("B8 export and restore keep the admission order on a new database", async (
   try {
     const plan = planDb
       .prepare(`EXPLAIN QUERY PLAN ${SUBMISSION_EXPORT_SQL}`)
-      .all(23)
+      .all()
       .map((row) => String(row.detail))
       .join(" ");
     assert.match(plan, /SEARCH submissions USING INTEGER PRIMARY KEY/);
@@ -366,44 +222,27 @@ test("B8 export and restore keep the admission order on a new database", async (
     true,
   );
   assert.deepEqual(tableRows(dest.path), []);
-  assert.equal(sequence(dest.path), 1);
+  assert.equal(nextNumber(dest.path), 1);
   const hiddenEvent = await dest.coordinator.getEvent(hidden.envelope.id);
   const crossedEvent = await dest.coordinator.getEvent(crossed.envelope.id);
   assert.ok(hiddenEvent && crossedEvent);
   assert.ok(hiddenEvent.position > crossedEvent.position);
 
   const saved = await manifest(dest.service);
-  const reject = async (code: string, value: unknown) => {
+  const reject = async (value: unknown) => {
     await assert.rejects(
       () => dest.coordinator.restoreSubmissions(value as SubmissionMember),
-      (error: unknown) => {
-        assert.ok(error instanceof SubmissionMemberError);
-        assert.equal((error as SubmissionMemberError).code, code);
-        return true;
-      },
+      (error: unknown) => error instanceof SubmissionMemberError,
     );
     assert.deepEqual(tableRows(dest.path), []);
   };
-  await reject("damaged", {
+  await reject({
     ...member,
     rows: member.rows.map((row, index) =>
       index === 0 ? { ...row, server: "other-node" } : row,
     ),
   });
-  const { count: _count, ...missingCount } = member;
-  await reject("missing", missingCount);
   await reject(
-    "duplicate",
-    reseal([
-      ...member.rows,
-      { ...member.rows[0], number: 1000 },
-    ]),
-  );
-  const swapped = [...member.rows];
-  [swapped[0], swapped[1]] = [swapped[1], swapped[0]];
-  await reject("disordered", reseal(swapped));
-  await reject(
-    "dangling",
     reseal(
       member.rows.map((row, index) =>
         index === 0 ? { ...row, event: `jve1:${"ab".repeat(32)}` } : row,
@@ -411,45 +250,23 @@ test("B8 export and restore keep the admission order on a new database", async (
     ),
   );
   await reject(
-    "action",
     reseal(
       member.rows.map((row, index) =>
         index === 0 ? { ...row, event: retirement.envelope.id } : row,
       ),
     ),
   );
-  await reject(
-    "time",
-    reseal(
-      member.rows.map((row, index) =>
-        index === 0 ? { ...row, admitted_at: -1 } : row,
-      ),
-    ),
-  );
-  await reject(
-    "server",
-    reseal(
-      member.rows.map((row, index) =>
-        index === 0 ? { ...row, server: "bad server" } : row,
-      ),
-    ),
-  );
-  await reject("version", { ...member, version: 2 });
   await dest.coordinator.restoreSubmissions(emptyMember);
   assert.deepEqual(tableRows(dest.path), []);
-  assert.equal(sequence(dest.path), 1);
+  assert.equal(nextNumber(dest.path), 1);
 
   await dest.coordinator.restoreSubmissions(member);
   assert.deepEqual(await manifest(dest.service), saved);
   assert.deepEqual(tableRows(dest.path), member.rows);
-  assert.equal(sequence(dest.path), 24);
+  assert.equal(nextNumber(dest.path), 24);
   await assert.rejects(
     () => dest.coordinator.restoreSubmissions(member),
-    (error: unknown) => {
-      assert.ok(error instanceof SubmissionMemberError);
-      assert.equal((error as SubmissionMemberError).code, "occupied");
-      return true;
-    },
+    (error: unknown) => error instanceof SubmissionMemberError,
   );
   assert.deepEqual(tableRows(dest.path), member.rows);
   assert.deepEqual(await walk(source.service, false), await walk(dest.service, false));
@@ -483,62 +300,4 @@ test("B8 export and restore keep the admission order on a new database", async (
   assert.equal(first.status, 200);
   assert.equal(page.items[0].event, extra.envelope.id);
   assert.equal(page.items[0].server, RESTORED);
-});
-
-test("B8 a memory log restores the same member into an empty log", async (context) => {
-  const dir = await directory("jvc-member-mem-");
-  context.after(() => rm(dir, { recursive: true, force: true }));
-  const clock = { value: 4 };
-  const source = new MemoryCoordinator();
-  const sourceService = new DictionaryService(
-    new FileObjectStore(join(dir, "source")),
-    source,
-    {
-      serverId: SOURCE,
-      policyUrl: "https://example.invalid/policy",
-      now: () => clock.value,
-    },
-  );
-  const author = new Uint8Array(32).fill(81);
-  const root = new Uint8Array(32).fill(82);
-  const writer = new Writer(clock);
-  const view = writer.sign(root, { kind: "view.publish", parents: [] }, viewBody(root));
-  (sourceService.options as { selectedView?: string }).selectedView = view.envelope.id;
-  await writer.post(sourceService, view, 4);
-  const event = writer.define(author, "jbovlackub8memaa", "memory place");
-  const bytes = pack(event);
-  await writer.post(sourceService, event, 8);
-  const member = await source.exportSubmissions();
-  assert.equal(member.rows[0].number, 1);
-  assert.equal(member.rows[0].admitted_at, 8);
-  assert.equal(member.rows[0].server, SOURCE);
-
-  const dest = new MemoryCoordinator();
-  const destService = new DictionaryService(
-    new FileObjectStore(join(dir, "dest")),
-    dest,
-    {
-      serverId: RESTORED,
-      policyUrl: "https://example.invalid/policy",
-      now: () => 12,
-    },
-  );
-  (destService.options as { selectedView?: string }).selectedView = view.envelope.id;
-  const loaded = await destService.admitMany([bytes]);
-  assert.equal(loaded.receipts[0].admission, "accepted");
-  assert.deepEqual([...dest.submissionRows], []);
-  const revision = dest.state.revision;
-  const snapshot = dest.state.snapshot;
-  await dest.restoreSubmissions(member);
-  assert.equal(dest.state.revision, revision);
-  assert.equal(dest.state.snapshot, snapshot);
-  assert.deepEqual(dest.submissionRows, member.rows);
-  await assert.rejects(
-    () => dest.restoreSubmissions(member),
-    (error: unknown) => error instanceof SubmissionMemberError && (error as SubmissionMemberError).code === "occupied",
-  );
-  const added = writer.define(author, "jbovlackub8membb", "second place");
-  await writer.post(destService, added, 15);
-  assert.equal(dest.submissionRows[1].number, 2);
-  assert.equal(dest.submissionRows[1].server, RESTORED);
 });

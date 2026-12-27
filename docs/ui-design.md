@@ -235,6 +235,8 @@ Long spellings wrap. The page fits a screen 360px wide.
 On a phone, the same column stays. The controls wrap onto the next line.
 The reader presses `Show older submissions` to load the next part.
 The page does not load that part by itself.
+The page keeps its place.
+Focus moves to the first new row.
 
 ## Word screen
 

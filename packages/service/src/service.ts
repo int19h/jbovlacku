@@ -9,9 +9,9 @@ import { prepareAdmissionRecords } from "./admission-records.ts";
 import {
   collectRecent,
   isSubmissionAction,
-  recentBinding,
   recentItem,
   recentRequest,
+  SERVER_NAME,
   submissionVisible,
   RetainedBodyError,
   type SubmissionFact,
@@ -513,6 +513,10 @@ export class DictionaryService {
     public coordinator: Coordinator,
     public options: ServiceOptions,
   ) {
+    if (!SERVER_NAME.test(options.serverId))
+      throw new Error(
+        "JVC_SERVER_ID must be 1 to 128 characters from ASCII ! through ~.",
+      );
     if (!isPublicHttpsUrl(options.policyUrl))
       throw new Error(
         "policyUrl must be an absolute HTTPS URL without credentials.",
@@ -2787,12 +2791,6 @@ export class DictionaryService {
     const view = this.options.selectedView ?? zeroView;
     this.identifier(view, "jve1:");
     await this.requireView(snapshot, view);
-    const digest = (number: number) =>
-      this.hashJson(
-        recentBinding(snapshot.snapshot, view, parsed.retired, number),
-      ).slice(7);
-    if (parsed.cursor && parsed.cursor.digest !== digest(parsed.cursor.number))
-      throw new ApiError(409, "recent_changed", "The recent list changed.");
     const evaluation = await this.evaluation(snapshot, view);
     if (!evaluation.available)
       throw new ApiError(
@@ -2805,7 +2803,7 @@ export class DictionaryService {
     try {
       collected = await collectRecent(
         read,
-        parsed.cursor?.number ?? null,
+        parsed.after,
         (row) => {
           const event = snapshot.events.get(row.event);
           return submissionVisible(
@@ -2840,13 +2838,8 @@ export class DictionaryService {
       throw error;
     }
     return json({
-      snapshot: snapshot.snapshot,
-      view,
       items: collected.items,
-      next:
-        collected.next === null
-          ? null
-          : `${digest(collected.next)}.${collected.next}`,
+      next: collected.next === null ? null : String(collected.next),
     });
   }
   private async route(request: Request, network: string): Promise<Response> {

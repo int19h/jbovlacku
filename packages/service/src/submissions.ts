@@ -21,12 +21,13 @@ export const RECENT_EXAMINE = 100;
 export const RECENT_RANGE_SQL =
   "SELECT number, event, admitted_at, server FROM submissions WHERE number < ? ORDER BY number DESC LIMIT ?";
 export const RECENT_HEAD_SQL =
-  "SELECT number, event, admitted_at, server FROM submissions WHERE number < 9223372036854775807 ORDER BY number DESC LIMIT ?";
-/** Rows at or below a captured list number, in admission order. */
+  "SELECT number, event, admitted_at, server FROM submissions WHERE number > 0 ORDER BY number DESC LIMIT ?";
+/** Every stored row, in admission order. A bare sort scans this table. */
 export const SUBMISSION_EXPORT_SQL =
-  "SELECT number, event, admitted_at, server FROM submissions WHERE number <= ? ORDER BY number ASC";
+  "SELECT number, event, admitted_at, server FROM submissions WHERE number > 0 ORDER BY number ASC";
 
-const SERVER_ID = /^[\x21-\x7e]{1,128}$/;
+/** Printable ASCII, 1 to 128 characters, with no space. */
+export const SERVER_NAME = /^[\x21-\x7e]{1,128}$/;
 const EVENT_ID = /^jve1:[0-9a-f]{64}$/;
 
 const RETIRED_STATUS = new Set([
@@ -42,64 +43,29 @@ export class RetainedBodyError extends Error {
   }
 }
 
-/** Fields the route accepts. Repeated and unknown names fail before the cursor. */
+/** The list number, when `after` is present. Unknown names are ignored. */
 export function recentRequest(params: URLSearchParams):
-  | {
-      ok: true;
-      retired: boolean;
-      cursor: { digest: string; number: number } | null;
-    }
+  | { ok: true; retired: boolean; after: number | null }
   | { ok: false; status: number; code: string; message: string } {
-  const keys = [...params.keys()];
-  if (keys.length !== new Set(keys).size)
-    return {
-      ok: false,
-      status: 400,
-      code: "query",
-      message: "The recent list accepts each parameter once.",
-    };
-  for (const key of keys)
-    if (key !== "retired" && key !== "after")
-      return {
-        ok: false,
-        status: 400,
-        code: "query",
-        message: "The recent list accepts only retired and after.",
-      };
-  const retiredFlag = params.get("retired");
-  if (retiredFlag !== null && retiredFlag !== "1")
-    return {
-      ok: false,
-      status: 400,
-      code: "retired",
-      message: "retired must be 1 when present.",
-    };
+  const retired = params.get("retired") === "1";
   const after = params.get("after");
-  if (after === null) return { ok: true, retired: retiredFlag === "1", cursor: null };
-  const match = /^([0-9a-f]{64})\.([1-9][0-9]*)$/.exec(after);
-  const number = match ? Number(match[2]) : Number.NaN;
-  if (!match || !Number.isSafeInteger(number) || String(number) !== match[2])
+  if (after === null) return { ok: true, retired, after: null };
+  if (!/^[1-9][0-9]*$/.test(after))
     return {
       ok: false,
       status: 400,
       code: "bad_cursor",
       message: "Recent cursor is invalid.",
     };
-  return {
-    ok: true,
-    retired: retiredFlag === "1",
-    cursor: { digest: match[1], number },
-  };
-}
-
-/** Cursor binding. The digest covers the route, snapshot, view, filter and list number. */
-export function recentBinding(
-  snapshot: string,
-  view: string,
-  retired: boolean,
-  number: number,
-) {
-  return { route: "recent-v1", snapshot, view, retired, number };
+  const number = Number(after);
+  if (!Number.isSafeInteger(number))
+    return {
+      ok: false,
+      status: 400,
+      code: "bad_cursor",
+      message: "Recent cursor is invalid.",
+    };
+  return { ok: true, retired, after: number };
 }
 
 /** Whether this completed snapshot shows the row. The check does not read a body. */
@@ -247,40 +213,8 @@ export interface SubmissionMember {
 }
 
 export class SubmissionMemberError extends Error {
-  constructor(
-    readonly code:
-      | "version"
-      | "missing"
-      | "damaged"
-      | "duplicate"
-      | "disordered"
-      | "dangling"
-      | "action"
-      | "time"
-      | "server"
-      | "occupied",
-  ) {
-    super(
-      code === "occupied"
-        ? "The submission log is not empty."
-        : code === "dangling"
-          ? "A submission event is not in the restored set."
-          : code === "action"
-            ? "A submission event is not a qualifying action."
-            : code === "damaged"
-              ? "The submission member digest does not match."
-              : code === "time"
-                ? "A submission time is not valid."
-                : code === "server"
-                  ? "A submission server is not valid."
-                  : code === "duplicate"
-                    ? "The submission member repeats a number or an event."
-                    : code === "disordered"
-                      ? "Submission numbers are not in increasing order."
-                      : code === "version"
-                        ? "The submission member version is not supported."
-                        : "The submission member is missing a field.",
-    );
+  constructor() {
+    super("The submission member cannot be restored.");
   }
 }
 
@@ -310,63 +244,55 @@ export function submissionDigest(rows: readonly SubmissionRow[]): string {
   );
 }
 
-function memberError(code: SubmissionMemberError["code"]): never {
-  throw new SubmissionMemberError(code);
-}
-
-function parseRow(value: unknown): SubmissionRow {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    memberError("missing");
-  const row = value as Record<string, unknown>;
-  if (Object.keys(row).sort().join(",") !== "admitted_at,event,number,server")
-    memberError("missing");
-  if (
-    !Number.isSafeInteger(row.number) ||
-    typeof row.event !== "string" ||
-    !Number.isSafeInteger(row.admitted_at) ||
-    typeof row.server !== "string"
-  )
-    memberError("missing");
-  return copyRow(row as unknown as SubmissionRow);
-}
-
-function assertRows(rows: readonly SubmissionRow[]) {
-  const events = new Set<string>();
-  const numbers = new Set<number>();
-  let previous = 0;
-  for (const row of rows) {
-    if (row.number < 1 || !EVENT_ID.test(row.event)) memberError("missing");
-    if (row.admitted_at < 0) memberError("time");
-    if (!SERVER_ID.test(row.server)) memberError("server");
-    if (numbers.has(row.number) || events.has(row.event)) memberError("duplicate");
-    if (row.number <= previous) memberError("disordered");
-    numbers.add(row.number);
-    events.add(row.event);
-    previous = row.number;
-  }
+function badMember(): never {
+  throw new SubmissionMemberError();
 }
 
 /** Check the member. Return the rows in stored order. */
 export function parseSubmissionMember(value: unknown): SubmissionRow[] {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    memberError("missing");
+  if (!value || typeof value !== "object" || Array.isArray(value)) badMember();
   const member = value as Record<string, unknown>;
-  if (Object.keys(member).sort().join(",") !== "count,digest,rows,version")
-    memberError("missing");
-  if (member.version !== 1) memberError("version");
-  if (!Array.isArray(member.rows) || member.count !== member.rows.length)
-    memberError("missing");
-  const rows = member.rows.map(parseRow);
+  if (
+    Object.keys(member).sort().join(",") !== "count,digest,rows,version" ||
+    member.version !== 1 ||
+    !Array.isArray(member.rows) ||
+    member.count !== member.rows.length
+  )
+    badMember();
+  const rows: SubmissionRow[] = [];
+  const events = new Set<string>();
+  let previous = 0;
+  for (const entry of member.rows) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) badMember();
+    const row = entry as Record<string, unknown>;
+    if (Object.keys(row).sort().join(",") !== "admitted_at,event,number,server")
+      badMember();
+    if (
+      typeof row.number !== "number" ||
+      !Number.isSafeInteger(row.number) ||
+      row.number < 1 ||
+      row.number <= previous ||
+      typeof row.event !== "string" ||
+      !EVENT_ID.test(row.event) ||
+      events.has(row.event) ||
+      typeof row.admitted_at !== "number" ||
+      !Number.isSafeInteger(row.admitted_at) ||
+      row.admitted_at < 0 ||
+      typeof row.server !== "string"
+    )
+      badMember();
+    previous = row.number;
+    events.add(row.event);
+    rows.push(copyRow(row as unknown as SubmissionRow));
+  }
   if (typeof member.digest !== "string" || member.digest !== submissionDigest(rows))
-    memberError("damaged");
-  assertRows(rows);
+    badMember();
   return rows;
 }
 
-/** Build a member from rows that already passed the same checks. */
+/** Build a member from stored rows. */
 export function submissionMember(rows: readonly SubmissionRow[]): SubmissionMember {
   const copy = rows.map(copyRow);
-  assertRows(copy);
   return {
     version: 1,
     count: copy.length,

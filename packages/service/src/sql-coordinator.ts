@@ -78,10 +78,6 @@ export class SqlRowsCoordinator {
     sql.exec(
       "CREATE TABLE IF NOT EXISTS submissions (number INTEGER PRIMARY KEY, event TEXT NOT NULL UNIQUE, admitted_at INTEGER NOT NULL, server TEXT NOT NULL)",
     );
-    sql.exec(
-      "CREATE TABLE IF NOT EXISTS submission_seq (id INTEGER PRIMARY KEY CHECK (id=1), next INTEGER NOT NULL)",
-    );
-    sql.exec("INSERT OR IGNORE INTO submission_seq VALUES(1,1)");
     sql.exec("CREATE TABLE IF NOT EXISTS selections (hash TEXT PRIMARY KEY)");
     sql.exec(
       "CREATE TABLE IF NOT EXISTS cached_snapshots (hash TEXT PRIMARY KEY, revision INTEGER NOT NULL)",
@@ -723,12 +719,11 @@ export class SqlRowsCoordinator {
           );
         for (const row of submissions) {
           this.sql.exec(
-            "INSERT INTO submissions(number, event, admitted_at, server) VALUES((SELECT next FROM submission_seq WHERE id=1),?,?,?)",
+            "INSERT INTO submissions(event, admitted_at, server) VALUES(?,?,?)",
             row.event,
             row.admitted_at,
             row.server,
           );
-          this.sql.exec("UPDATE submission_seq SET next=next+1 WHERE id=1");
         }
         this.sql.exec(
           "UPDATE metadata SET revision=?,state=? WHERE id=1",
@@ -787,55 +782,36 @@ export class SqlRowsCoordinator {
     }));
   }
   async exportSubmissions(): Promise<SubmissionMember> {
-    const rows = this.sql.readTransaction(() => {
-      const next = Number(
-        this.sql.exec("SELECT next FROM submission_seq WHERE id=1")[0].next,
-      );
-      const boundary = next - 1;
-      if (!Number.isSafeInteger(boundary) || boundary < 0)
-        throw new SubmissionMemberError("damaged");
-      const stray = this.sql.exec(
-        "SELECT number FROM submissions WHERE number > ? LIMIT 1",
-        boundary,
-      );
-      if (stray.length > 0) throw new SubmissionMemberError("damaged");
-      if (boundary === 0) return [];
-      return this.sql.exec(SUBMISSION_EXPORT_SQL, boundary).map((row) => ({
+    const rows = this.sql.readTransaction(() =>
+      this.sql.exec(SUBMISSION_EXPORT_SQL).map((row) => ({
         number: Number(row.number),
         event: String(row.event),
         admitted_at: Number(row.admitted_at),
         server: String(row.server),
-      }));
-    });
+      })),
+    );
     return submissionMember(rows);
   }
   async restoreSubmissions(member: SubmissionMember): Promise<void> {
     const rows = parseSubmissionMember(member);
     this.sql.transaction(() => {
-      const next = Number(
-        this.sql.exec("SELECT next FROM submission_seq WHERE id=1")[0].next,
-      );
-      if (
-        next !== 1 ||
-        this.sql.exec("SELECT number FROM submissions LIMIT 1").length > 0
-      )
-        throw new SubmissionMemberError("occupied");
-      let max = 0;
+      if (this.sql.exec("SELECT number FROM submissions LIMIT 1").length > 0)
+        throw new SubmissionMemberError();
       for (const row of rows) {
         const stored = this.sql.exec(
           "SELECT value FROM events WHERE id=?",
           row.event,
         )[0];
-        if (!stored) throw new SubmissionMemberError("dangling");
+        if (!stored) throw new SubmissionMemberError();
         let header: { action?: Record<string, unknown> };
         try {
           header = JSON.parse(String(stored.value)).header;
         } catch {
-          throw new SubmissionMemberError("dangling");
+          throw new SubmissionMemberError();
         }
         // The stored header has no validity bit. This reads the saved action fields.
         if (!header || !isSubmissionAction(header, true))
-          throw new SubmissionMemberError("action");
+          throw new SubmissionMemberError();
         this.sql.exec(
           "INSERT INTO submissions(number, event, admitted_at, server) VALUES(?,?,?,?)",
           row.number,
@@ -843,10 +819,7 @@ export class SqlRowsCoordinator {
           row.admitted_at,
           row.server,
         );
-        if (row.number > max) max = row.number;
       }
-      if (max > 0)
-        this.sql.exec("UPDATE submission_seq SET next=? WHERE id=1", max + 1);
     });
   }
   async markMaterialized(snapshot: string, position: number): Promise<boolean> {

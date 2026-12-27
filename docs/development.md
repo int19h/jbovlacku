@@ -674,15 +674,17 @@ The [semantic index guide](semantic-search.md#handle-provider-rate-limits) descr
 
 ## Recent submissions
 
-The coordinator keeps the list in `submissions` and `submission_seq` inside `coordinator.sqlite`.
-A new database creates both tables empty.
-The server does not fill them from older receipts.
+The coordinator keeps the list in `submissions` inside `coordinator.sqlite`.
+A new database creates that table empty.
+The server does not fill it from older receipts.
 `submissions` stores `number`, `event`, `admitted_at`, and `server`.
 `number` is the primary key and the arrival order.
+SQLite assigns the next number when a row omits it.
 `event` is unique.
 `admitted_at` is the server clock as UTC epoch milliseconds.
 `server` is the id of the server that accepted the row.
-`submission_seq` has one row. Its `next` field is the next list number.
+The server checks `JVC_SERVER_ID` before it accepts records.
+The name is 1 to 128 characters from ASCII `!` through `~`.
 Only `POST /api/v1/events` adds a row, and only on the first admission of a qualifying native definition or rafsi claim.
 The insert uses the same transaction as the receipt.
 If the insert fails, the admission fails and the receipt is not kept.
@@ -692,9 +694,11 @@ A read uses the completed snapshot.
 It does not scan the event table or the dictionary.
 The first page and each later page use an index range on `number`.
 One page shows at most 20 matches and examines at most 100 rows.
+`after` is the list number of the last row the previous page examined.
+The response does not name the snapshot or the view.
+A new row that arrives between pages does not repeat or skip an older row.
 Export reads with `SUBMISSION_EXPORT_SQL` inside one deferred read transaction.
-The statement selects `number`, `event`, `admitted_at`, and `server` from `submissions` where `number` is at or below a bound, in increasing order.
-The bound is one less than `submission_seq.next`.
+The statement selects `number`, `event`, `admitted_at`, and `server` from `submissions` in increasing order.
 A backup cut must run that statement inside its own transaction.
 `exportSubmissions` starts a separate transaction. It cannot join a wider cut.
 The member fields are `version`, `count`, `digest`, and `rows`.
@@ -702,8 +706,8 @@ The member fields are `version`, `count`, `digest`, and `rows`.
 `digest` is the content hash of the canonical JSON of `version`, `count`, and `rows`.
 The `digest` field is outside that JSON.
 Each row keeps its number, event id, arrival time, and server id.
-A server id in a member is printable ASCII, from 1 to 128 characters, with no space.
 Restore writes into an empty list only.
+A damaged member, a list that is not empty, or a missing event stops the restore.
 It keeps the saved numbers and server ids.
 The next new row uses a number above the restored maximum.
 Restore does not change the dictionary manifest.
