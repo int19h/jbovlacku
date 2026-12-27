@@ -22,6 +22,7 @@ import {
   languageName,
   plural,
   rationalSign,
+  shortEvent,
 } from "../lib/format.ts";
 import { nullOnSpellingRefusal } from "../lib/core-error.ts";
 import {
@@ -36,11 +37,15 @@ import {
   loadDefinition,
   loadEnvelope,
   loadRecord,
+  releaseRecord,
+  clearRecordCache,
+  bodyReadError,
   RequestError,
   hasPendingMaterialization,
   MaterializationPendingError,
   type LoadedRecord,
 } from "../data/api.ts";
+import { snapshotExpired } from "../data/history.ts";
 import {
   wordIdValid,
   type DefinitionBody,
@@ -49,6 +54,7 @@ import {
 } from "../model/types.ts";
 import {
   definitionBlock,
+  refreshRevisionLinks,
   updateDefinitionScore,
 } from "../components/definition.ts";
 import {
@@ -200,8 +206,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     if (!context.live()) return;
     stopReading();
     pendingNotice?.remove();
-    main.append(p(describe(error), "notice"));
     if (error instanceof MaterializationPendingError) {
+      main.append(p(describe(error), "notice"));
       main.append(
         button(
           "Refresh the word",
@@ -215,19 +221,17 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       );
       return;
     }
+    main.append(p("Could not load this word.", "notice"));
+    main.append(p(describe(error), "small"));
     if (appendReadRetry(main, error, context, app.announce)) return;
-    if (spellingHint)
-      main.append(
-        p(
-          "No definitions are available for this spelling on this server.",
-          "small",
-        ),
-        link(
-          "Add a definition",
-          `${routes.add}?word=${encodeURIComponent(spellingHint)}`,
-          { class: "btn" },
-        ),
-      );
+    main.append(
+      button("Retry reading", () => {
+        if (!context.live() || context.signal.aborted) return;
+        const url = new URL(location.href);
+        url.searchParams.set("fresh", "1");
+        navigate(url.pathname + url.search, { replace: true });
+      }),
+    );
     return;
   }
   if (!context.live()) return;
@@ -306,6 +310,11 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   // signed language matches the page, or when the page asks for every language.
   const records = new Map<string, LoadedRecord<DefinitionBody>>();
   const failures = new Map<string, string>();
+  const failureCause = new Map<string, unknown>();
+  const attempts = new Map<string, number>();
+  // A retry that is still waiting. A late copy of the first failure must
+  // not turn its button back on.
+  const retrying = new Set<string>();
   const headerLanguage = new Map<string, string>();
   const revisions: LoadedRecord<DefinitionBody>[] = [];
   let active = requestedLanguage;
@@ -467,6 +476,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       },
       (error) => {
         failures.set(definition, describe(error));
+        failureCause.set(definition, error);
         afterShell(() => placeFailure(definition, describe(error)));
       },
     );
@@ -520,6 +530,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       },
       (error) => {
         failures.set(definition, describe(error));
+        failureCause.set(definition, error);
         afterShell(() => placeFailure(definition, describe(error)));
       },
     );
@@ -531,6 +542,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
           afterShell(() => showClaim(entry, index));
         },
         (error) => {
+          failureCause.set(claimId, error);
           afterShell(() =>
             showClaimFailure(entry, index, describe(error)),
           );
@@ -842,17 +854,73 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     // know yet. The update adds them.
     deferScoreDetails: personal,
   });
-  const unavailableSlot = (definition: string, reason: string) => {
-    const slot = el(
-      "div",
-      { class: "definition" },
-      p(
-        `Definition ${definition.slice(0, 20)}… is unavailable: ${reason}`,
-        "notice",
-      ),
+  const snapshotGone = (error: unknown) =>
+    snapshotExpired(error) ||
+    (error instanceof RequestError &&
+      error.status === 404 &&
+      error.code === "missing");
+  // Disabling the focused control drops focus. Park it on the place that
+  // stays, so the card that replaces that place can take it.
+  const parkFocus = (control: HTMLButtonElement) => {
+    if (document.activeElement !== control) return;
+    const slot = control.closest(".definition, .claim-source");
+    if (!(slot instanceof HTMLElement)) return;
+    slot.tabIndex = -1;
+    slot.focus();
+  };
+  const retryDefinition = (
+    definition: string,
+    control: HTMLButtonElement,
+  ) => {
+    if (!context.live()) return;
+    parkFocus(control);
+    control.disabled = true;
+    if (snapshotGone(failureCause.get(definition))) {
+      clearRecordCache();
+      rerender();
+      return;
+    }
+    retrying.add(definition);
+    releaseRecord(definition, word.snapshot);
+    records.delete(definition);
+    bodyStarted.delete(definition);
+    const generation = (attempts.get(definition) ?? 0) + 1;
+    attempts.set(definition, generation);
+    bodyStarted.add(definition);
+    void loadDefinition(definition, word.snapshot).then(
+      (record) => {
+        retrying.delete(definition);
+        if (!context.live() || attempts.get(definition) !== generation) return;
+        records.set(definition, record);
+        const at = revisions.findIndex(
+          (item) => item.envelope.id === definition,
+        );
+        if (at >= 0) revisions[at] = record;
+        else revisions.push(record);
+        afterShell(() => placeRecord(definition));
+      },
+      (error) => {
+        retrying.delete(definition);
+        if (!context.live() || attempts.get(definition) !== generation) return;
+        failures.set(definition, describe(error));
+        failureCause.set(definition, error);
+        bodyStarted.delete(definition);
+        afterShell(() => placeFailure(definition, describe(error)));
+      },
     );
+  };
+  const unavailableSlot = (definition: string, reason: string) => {
+    const slot = el("div", { class: "definition" });
     slot.dataset.key = definition;
     slot.dataset.state = "failed";
+    let retry!: HTMLButtonElement;
+    retry = button("Retry reading", () => retryDefinition(definition, retry));
+    slot.append(
+      p("Could not load this definition.", "notice"),
+      p(shortEvent(definition), "meta"),
+      p(reason, "small"),
+      retry,
+    );
     return slot;
   };
   const placeholder = (definition: string) => {
@@ -1065,31 +1133,48 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     }
     syncSummaries();
     syncRelated();
+    syncRevisionLinks();
     if (visible.has(definition)) arrange(shown);
+  };
+  const syncRevisionLinks = () => {
+    for (const [, block] of blocks) {
+      if (block.dataset.state !== "ready") continue;
+      const record = records.get(block.dataset.key ?? "");
+      if (!record?.body) continue;
+      refreshRevisionLinks(block, record, revisions, word.snapshot);
+    }
   };
   placeRecord = (definition: string) => {
     const record = records.get(definition);
     if (!record) return;
     const previous = blocks.get(definition);
     if (previous?.dataset.state === "ready") return;
-    install(
-      definition,
-      previous,
-      record.body
-        ? cardFor(definition, record)
-        : unavailableSlot(
-            definition,
-            record.bodyError ?? "This signed header has no available body.",
-          ),
-    );
+    if (!record.body) {
+      failureCause.set(
+        definition,
+        bodyReadError(record) ??
+          new Error(record.bodyError ?? "The body is unavailable."),
+      );
+      placeFailure(
+        definition,
+        record.bodyError ?? "This signed header has no available body.",
+      );
+      return;
+    }
+    install(definition, previous, cardFor(definition, record));
   };
   placeFailure = (definition: string, reason: string) => {
     const previous = blocks.get(definition);
-    if (
-      previous?.dataset.state === "ready" ||
-      previous?.dataset.state === "failed"
-    )
+    if (previous?.dataset.state === "ready") return;
+    if (previous?.dataset.state === "failed") {
+      const reasonNode = previous.querySelector(":scope > p.small");
+      if (reasonNode) reasonNode.textContent = reason;
+      if (!retrying.has(definition)) {
+        const control = previous.querySelector("button");
+        if (control instanceof HTMLButtonElement) control.disabled = false;
+      }
       return;
+    }
     install(definition, previous, unavailableSlot(definition, reason));
   };
   noteHeader = () => {
@@ -1104,6 +1189,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       `${routes.add}?word=${encodeURIComponent(spelling)}&lang=${encodeURIComponent(addLanguage())}`,
     );
     showCurrentTab();
+    syncRevisionLinks();
     arrange(shown);
   };
   const claimName = (entry: (typeof claims)[number]) =>
@@ -1134,10 +1220,76 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       link(rafsi, routes.rafsi(rafsi), { lang: "jbo", class: "rafsi" }),
     );
   };
+  const retryClaim = (claimId: string, control: HTMLButtonElement) => {
+    const found = claims
+      .flatMap((entry) =>
+        entry.ids.map((id, index) => ({ entry, id, index })),
+      )
+      .find((item) => item.id === claimId);
+    if (!found || !context.live()) return;
+    parkFocus(control);
+    control.disabled = true;
+    if (snapshotGone(failureCause.get(claimId))) {
+      clearRecordCache();
+      rerender();
+      return;
+    }
+    retrying.add(claimId);
+    releaseRecord(claimId, word.snapshot);
+    found.entry.claims[found.index] = null;
+    found.entry.failed.delete(found.index);
+    const generation = (attempts.get(claimId) ?? 0) + 1;
+    attempts.set(claimId, generation);
+    void loadRecord<RafsiBody>(claimId, word.snapshot).then(
+      (record) => {
+        retrying.delete(claimId);
+        if (!context.live() || attempts.get(claimId) !== generation) return;
+        found.entry.claims[found.index] = record;
+        afterShell(() => showClaim(found.entry, found.index));
+      },
+      (error) => {
+        retrying.delete(claimId);
+        if (!context.live() || attempts.get(claimId) !== generation) return;
+        failureCause.set(claimId, error);
+        afterShell(() =>
+          showClaimFailure(found.entry, found.index, describe(error)),
+        );
+      },
+    );
+  };
+  const fillClaimFailure = (
+    row: HTMLElement,
+    claimId: string,
+    reason: string,
+  ) => {
+    let retry!: HTMLButtonElement;
+    retry = button("Retry reading", () => retryClaim(claimId, retry));
+    row.replaceChildren(
+      p("Could not load this claim.", "notice"),
+      p(shortEvent(claimId), "meta"),
+      p(reason, "small"),
+      retry,
+    );
+    row.dataset.state = "failed";
+  };
   showClaim = (entry, index) => {
     const claim = entry.claims[index];
     const row = entry.rows[index];
-    if (!claim || !row || row.dataset.state === "ready") {
+    if (!claim || !row) return;
+    if (!claim.body) {
+      failureCause.set(
+        claim.envelope.id,
+        bodyReadError(claim) ??
+          new Error(claim.bodyError ?? "The body is unavailable."),
+      );
+      showClaimFailure(
+        entry,
+        index,
+        claim.bodyError ?? "The body is unavailable.",
+      );
+      return;
+    }
+    if (row.dataset.state === "ready") {
       showRafsiName(entry);
       return;
     }
@@ -1146,21 +1298,13 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   };
   showClaimFailure = (entry, index, reason) => {
     entry.failed.add(index);
+    const claimId = entry.ids[index] ?? "";
     const row = entry.rows[index];
-    if (
-      row &&
-      row.dataset.state !== "ready" &&
-      row.dataset.state !== "failed"
-    ) {
-      const claimId = entry.ids[index] ?? "";
-      row.replaceChildren(
-        p(`Claim ${claimId.slice(0, 20)}… is unavailable: ${reason}`, "notice"),
-      );
-      row.dataset.state = "failed";
-    }
+    if (row && row.dataset.state !== "ready" && !retrying.has(claimId))
+      fillClaimFailure(row, claimId, reason);
     const pending = entry.ids.some(
       (_claimId, claimIndex) =>
-        !entry.claims[claimIndex] && !entry.failed.has(claimIndex),
+        !entry.claims[claimIndex]?.body && !entry.failed.has(claimIndex),
     );
     if (!pending && !claimName(entry))
       entry.line.textContent = "unidentified claim";
@@ -1170,6 +1314,12 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   for (const definition of word.definitions) {
     const record = records.get(definition);
     const failure = failures.get(definition);
+    if (record && !record.body && !failureCause.has(definition))
+      failureCause.set(
+        definition,
+        bodyReadError(record) ??
+          new Error(record.bodyError ?? "The body is unavailable."),
+      );
     blocks.set(
       definition,
       record?.body
@@ -1253,8 +1403,21 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
           class: "small claim-source",
           style: "margin-top:8px",
         });
-        if (claim) fillClaimRow(row, claim);
-        else row.append(text("Loading…"));
+        const claimId = entry.ids[index] ?? "";
+        if (claim?.body) fillClaimRow(row, claim);
+        else if (claim) {
+          failureCause.set(
+            claimId,
+            bodyReadError(claim) ??
+              new Error(claim.bodyError ?? "The body is unavailable."),
+          );
+          entry.failed.add(index);
+          fillClaimFailure(
+            row,
+            claimId,
+            claim.bodyError ?? "The body is unavailable.",
+          );
+        } else row.append(text("Loading…"));
         entry.rows[index] = row;
         card.append(row);
       });
@@ -1365,5 +1528,4 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       });
     });
   void disclosure;
-  void RequestError;
 }

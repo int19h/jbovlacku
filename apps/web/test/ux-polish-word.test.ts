@@ -1142,7 +1142,9 @@ test("a lujvo with a definition that did not load makes no claim about its compo
     (route) => route.fulfill({ status: 404, body: "missing" }),
   );
   await page.goto("/word/jbobautest");
-  await expect(page.getByText(/is unavailable:/)).toBeVisible();
+  await expect(
+    page.getByText("Could not load this definition.", { exact: true }),
+  ).toBeVisible();
   await expect(page.locator("article.definition")).toHaveCount(2);
   // The line says nothing at all, in either wording.
   await expect(page.locator(".composition-line")).toBeHidden();
@@ -1691,7 +1693,12 @@ test("a press that starts while the definitions load holds back the reorder", as
   await page.goto("/word/cukta");
   const copy = page.getByRole("button", { name: "Copy cukta" });
   await expect(copy).toBeVisible();
-  await expect(page.locator("article.definition")).toHaveCount(0);
+  // The other definitions can be on the page. The held one is not.
+  await expect(
+    page.locator(
+      `article.definition[data-key="${f.definitions.cukta1}"]`,
+    ),
+  ).toHaveCount(0);
   await copy.hover();
   await page.mouse.down();
   let before: (string | undefined)[] = [];
@@ -1740,9 +1747,9 @@ test("a word whose definitions all fail to load shows only the failure notices",
   });
   await page.goto("/word/cukta");
   await expect.poll(() => definitions.has(f.definitions.cukta1)).toBe(true);
-  await expect(page.getByText(/^Definition .* is unavailable:/)).toHaveCount(
-    definitions.size,
-  );
+  await expect(
+    page.getByText("Could not load this definition.", { exact: true }),
+  ).toHaveCount(definitions.size);
   const list = page.locator(".definition-list");
   // Each failure stays in its own place in the list. No definition card is shown.
   await expect(list.locator(":scope > .definition")).toHaveCount(

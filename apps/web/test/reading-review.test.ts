@@ -12,11 +12,11 @@ test("word language tabs keep failed definitions visible", async ({ page }) => {
     route.abort("failed"),
   );
   await page.goto("/word/cukta?lang=en");
-  await expect(
-    page.getByText(
-      new RegExp(`Definition ${id.slice(0, 20)}.* is unavailable`),
-    ),
-  ).toBeVisible();
+  const shortId = `${id.slice(0, 13)}…`;
+  const failed = page.locator(".definition").filter({
+    hasText: "Could not load this definition.",
+  });
+  await expect(failed).toContainText(shortId);
   await expect(
     page
       .getByRole("navigation", { name: "Definition language" })
@@ -24,10 +24,10 @@ test("word language tabs keep failed definitions visible", async ({ page }) => {
   ).toHaveAttribute("aria-current", "true");
   await page.getByRole("link", { name: /^All/ }).click();
   await expect(
-    page.getByText(
-      new RegExp(`Definition ${id.slice(0, 20)}.* is unavailable`),
-    ),
-  ).toBeVisible();
+    page.locator(".definition").filter({
+      hasText: "Could not load this definition.",
+    }),
+  ).toContainText(shortId);
 });
 
 test("imported author links use HTTPS evidence and Source fallback opens its disclosure", async ({

@@ -15,7 +15,7 @@ const definitionRecord = `(seed, index, word, language, patch) => {
     (index + 11).toString(16).padStart(2, "0").repeat(16),
     { kind: "definition.publish", word: core.wordId(word), language, parents: patch.parents ?? [], origin: "native" },
     {
-      word, language, text: patch.text ?? [["Definition " + index]], frame: null, operands: [], glosses: [], notes: [],
+      word, language, text: patch.text ?? [["Definition " + index]], frame: null, operands: [], glosses: [], notes: patch.notes ?? [],
       etymology: patch.etymology ?? { text: [], formation: null, compound: null }, examples: [],
       classification: { kind: patch.kind ?? "gismu", selmaho: [] }, labels: [], sources: [],
       license: { expression: "CC0-1.0", url: null, attribution: "Disposable fixture" }, legacy: null,
@@ -470,6 +470,467 @@ test("the page keeps the ranked order for ties, a retirement and an own judgment
         .locator(".byline a[href^='/definition/']")
         .evaluateAll((links) => links.map((link) => link.getAttribute("href"))),
     ).toEqual([ids[1], ids[2], ids[0], ids[3], ids[4]].map(href));
+  } finally {
+    release();
+  }
+});
+
+function shortEvent(id: string) {
+  const hex = id.split(":")[1] ?? id;
+  return `${id.split(":")[0]}:${hex.slice(0, 8)}…`;
+}
+
+test("a failed definition stays in its place and can be read again", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    return [
+      make(81, 0, word, "en", { text: [["Failed English"]] }),
+      make(82, 1, word, "en", { text: [["Shown English"]] }),
+    ];
+  });
+  const failed = records[0];
+  const hash = failed.envelope.header.content.hash;
+  let failBody = true;
+  let holdRetry = false;
+  let releaseRetry = () => {};
+  let retryGate = Promise.resolve();
+  await serveWord(
+    page,
+    records,
+    wordPatch(
+      "brodatest",
+      records.map((record: any) => record.envelope.id),
+    ),
+  );
+  await page.route("**/api/v1/bodies/**", async (route) => {
+    const url = decodeURIComponent(route.request().url());
+    if (!url.includes(hash)) return route.fallback();
+    if (holdRetry) await retryGate;
+    if (!failBody) return route.fallback();
+    return route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({
+        message: "The body store failed.",
+        code: "unavailable",
+      }),
+    });
+  });
+  const counts = countReads(page);
+  await page.goto("/word/brodatest?lang=en");
+  const shown = page.locator("article.definition").filter({
+    hasText: "Shown English",
+  });
+  await expect(shown).toBeVisible();
+  const slot = page.locator(".definition").filter({
+    hasText: "Could not load this definition.",
+  });
+  await expect(slot).toBeVisible();
+  await expect(slot).toContainText(shortEvent(failed.envelope.id));
+  await expect(slot).toContainText("The body store failed.");
+  const retry = slot.getByRole("button", { name: "Retry reading" });
+  await expect(retry).toBeEnabled();
+  const endorse = shown.getByRole("button", { name: "Endorse" });
+  await endorse.evaluate((node) => {
+    node.dataset.same = "shown-endorse";
+  });
+  const events = counts.event;
+  const bodies = counts.body;
+  holdRetry = true;
+  retryGate = new Promise<void>((resolve) => {
+    releaseRetry = resolve;
+  });
+  await retry.click();
+  await expect(retry).toBeDisabled();
+  failBody = false;
+  releaseRetry();
+  const arrived = page.locator("article.definition").filter({
+    hasText: "Failed English",
+  });
+  await expect(arrived).toBeVisible();
+  await expect(page.getByText("Could not load this definition.")).toHaveCount(0);
+  // The retry control had focus, and the card that replaces it keeps that focus.
+  await expect(arrived).toBeFocused();
+  await expect(shown.locator("button[data-same='shown-endorse']")).toHaveCount(1);
+  expect(counts.event).toBe(events);
+  expect(counts.body).toBe(bodies + 1);
+});
+
+test("a failed word names the failure and does not offer to add a definition", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/words/**", (route) =>
+    route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({
+        message: "The word store failed.",
+        code: "unavailable",
+      }),
+    }),
+  );
+  await page.goto("/word/brodatest?lang=en");
+  await expect(
+    page.getByRole("heading", { name: "brodatest", level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByText("Could not load this word.")).toBeVisible();
+  await expect(page.getByText("The word store failed.")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Retry reading" }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Add a definition" })).toHaveCount(
+    0,
+  );
+  await expect(
+    page.getByText("No definitions are available for this spelling on this server."),
+  ).toHaveCount(0);
+});
+
+test("a failed claim stays in its place and can be read again", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const definitions = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    return [make(81, 0, word, "en", { text: [["Shown English"]] })];
+  });
+  const claims = await build(page, claimRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    return [make(91, 0, word, "cku")];
+  });
+  const claim = claims[0].record;
+  const hash = claim.envelope.header.content.hash;
+  let failBody = true;
+  await serveWord(
+    page,
+    [...definitions, claim],
+    wordPatch(
+      "brodatest",
+      definitions.map((record: any) => record.envelope.id),
+      {
+        assignments: [
+          {
+            id: claims[0].assignment,
+            claims: [claim.envelope.id],
+            status: "eligible",
+          },
+        ],
+      },
+    ),
+  );
+  await page.route("**/api/v1/bodies/**", async (route) => {
+    const url = decodeURIComponent(route.request().url());
+    if (!failBody || !url.includes(hash)) return route.fallback();
+    return route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({
+        message: "The claim body failed.",
+        code: "unavailable",
+      }),
+    });
+  });
+  await page.goto("/word/brodatest?lang=en");
+  await expect(page.getByText("Shown English", { exact: true })).toBeVisible();
+  const slot = page.locator(".claim-source").filter({
+    hasText: "Could not load this claim.",
+  });
+  await expect(slot).toBeVisible();
+  await expect(slot).toContainText(shortEvent(claim.envelope.id));
+  await expect(slot).toContainText("The claim body failed.");
+  failBody = false;
+  await slot.getByRole("button", { name: "Retry reading" }).click();
+  await expect(page.locator(".rafsi-line a[href='/rafsi/cku']")).toBeVisible();
+  await expect(page.getByText("Could not load this claim.")).toHaveCount(0);
+  await expect(page.getByText("Shown English", { exact: true })).toBeVisible();
+});
+
+test("a lost connection keeps a loaded card and retries the failed one", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    return [
+      make(81, 0, word, "en", { text: [["Offline English"]] }),
+      make(82, 1, word, "en", { text: [["Shown English"]] }),
+    ];
+  });
+  const hash = records[0].envelope.header.content.hash;
+  let offline = true;
+  await serveWord(
+    page,
+    records,
+    wordPatch(
+      "brodatest",
+      records.map((record: any) => record.envelope.id),
+    ),
+  );
+  await page.route("**/api/v1/bodies/**", async (route) => {
+    const url = decodeURIComponent(route.request().url());
+    if (!offline || !url.includes(hash)) return route.fallback();
+    return route.abort("internetdisconnected");
+  });
+  await page.goto("/word/brodatest?lang=en");
+  await expect(page.getByText("Shown English", { exact: true })).toBeVisible();
+  const slot = page.locator(".definition").filter({
+    hasText: "Could not load this definition.",
+  });
+  await expect(slot).toContainText("No connection to the server.");
+  offline = false;
+  await slot.getByRole("button", { name: "Retry reading" }).click();
+  await expect(page.getByText("Offline English", { exact: true })).toBeVisible();
+  await expect(page.getByText("Shown English", { exact: true })).toBeVisible();
+  await expect(page.getByText("Could not load this definition.")).toHaveCount(0);
+});
+
+test("a missing snapshot body retries the whole word", async ({ page }) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    return [
+      make(81, 0, word, "en", { text: [["Missing English"]] }),
+      make(82, 1, word, "en", { text: [["Shown English"]] }),
+    ];
+  });
+  const hash = records[0].envelope.header.content.hash;
+  await serveWord(
+    page,
+    records,
+    wordPatch(
+      "brodatest",
+      records.map((record: any) => record.envelope.id),
+    ),
+  );
+  await page.route("**/api/v1/bodies/**", async (route) => {
+    const url = decodeURIComponent(route.request().url());
+    if (!url.includes(hash)) return route.fallback();
+    return route.fulfill({
+      status: 404,
+      contentType: "application/json",
+      body: JSON.stringify({
+        message: "Snapshot is missing this body.",
+        code: "missing",
+      }),
+    });
+  });
+  await page.goto("/word/brodatest?lang=en");
+  await expect(page.getByText("Shown English", { exact: true })).toBeVisible();
+  const slot = page.locator(".definition").filter({
+    hasText: "Could not load this definition.",
+  });
+  await expect(slot).toContainText("Snapshot is missing this body.");
+  await slot.getByRole("button", { name: "Retry reading" }).click();
+  await expect(page).toHaveURL(/[?&]fresh=1/);
+  await expect(page.getByText("Shown English", { exact: true })).toBeVisible();
+});
+
+test("an open history gains a late revision without rebuilding the card", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    const parent = make(81, 0, word, "en", {
+      text: [["Parent text"]],
+      notes: [["Parent note."]],
+    });
+    const child = make(82, 1, word, "en", {
+      text: [["Child text"]],
+      parents: [parent.envelope.id],
+    });
+    return [parent, child];
+  });
+  const child = records[1];
+  let releaseChild = () => {};
+  const childGate = new Promise<void>((resolve) => {
+    releaseChild = resolve;
+  });
+  await serveWord(
+    page,
+    records,
+    wordPatch(
+      "brodatest",
+      records.map((record: any) => record.envelope.id),
+    ),
+  );
+  await page.route("**/api/v1/events/**", async (route) => {
+    const url = decodeURIComponent(route.request().url());
+    if (url.includes(child.envelope.id)) await childGate;
+    return route.fallback();
+  });
+  await page.goto("/word/brodatest?lang=en");
+  const parent = page.locator("article.definition").filter({
+    hasText: "Parent text",
+  });
+  await expect(parent).toBeVisible();
+  await parent.getByText("Notes", { exact: true }).click();
+  await expect(parent.getByText("Parent note.", { exact: true })).toBeVisible();
+  await parent.getByText("History", { exact: true }).click();
+  const childHref = `/definition/${encodeURIComponent(child.envelope.id)}`;
+  await expect(parent.locator(`a[href="${childHref}"]`)).toHaveCount(0);
+  const selection = parent.getByText("Parent text", { exact: true });
+  await selection.selectText();
+  releaseChild();
+  await expect(parent.locator(`a[href="${childHref}"]`)).toBeVisible();
+  await expect(parent.getByRole("link", { name: "Compare" })).toBeVisible();
+  await expect(parent.getByText("Parent note.", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe(
+    "Parent text",
+  );
+});
+
+test("a late card keeps keyboard focus, an open note and a selection", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    return [
+      make(81, 0, word, "en", { text: [["Held English"]] }),
+      make(82, 1, word, "en", {
+        text: [["Shown English"]],
+        notes: [["Shown note."]],
+      }),
+    ];
+  });
+  const release = await serveWord(
+    page,
+    records,
+    wordPatch(
+      "brodatest",
+      records.map((record: any) => record.envelope.id),
+    ),
+    (record) => record.envelope.id === records[0].envelope.id,
+  );
+  try {
+    await page.goto("/word/brodatest?lang=en");
+    const shown = page.locator("article.definition").filter({
+      hasText: "Shown English",
+    });
+    await expect(shown).toBeVisible();
+    await shown.getByText("Notes", { exact: true }).click();
+    await expect(shown.getByText("Shown note.", { exact: true })).toBeVisible();
+    const endorse = shown.getByRole("button", { name: "Endorse" });
+    await shown.evaluate((article) => {
+      article.tabIndex = -1;
+      article.focus();
+    });
+    for (
+      let step = 0;
+      step < 15 &&
+      !(await endorse.evaluate((node) => node === document.activeElement));
+      step += 1
+    )
+      await page.keyboard.press("Tab");
+    await expect(endorse).toBeFocused();
+    await page.evaluate(() => {
+      const prose = document.querySelector("article.definition .prose");
+      const range = document.createRange();
+      range.selectNodeContents(prose!);
+      const selection = getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    });
+    expect(await page.evaluate(() => getSelection()?.toString())).toBe(
+      "Shown English",
+    );
+    release();
+    await expect(page.getByText("Held English", { exact: true })).toBeVisible();
+    await expect(endorse).toBeFocused();
+    await expect(shown.getByText("Shown note.", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => getSelection()?.toString())).toBe(
+      "Shown English",
+    );
+  } finally {
+    release();
+  }
+});
+
+test("a touch on the scored part holds a late card until the touch ends", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    return [
+      make(81, 0, word, "en", { text: [["Held English"]] }),
+      make(82, 1, word, "en", {
+        text: [["Shown English"]],
+        notes: [["Shown note."]],
+      }),
+    ];
+  });
+  const release = await serveWord(
+    page,
+    records,
+    wordPatch(
+      "brodatest",
+      records.map((record: any) => record.envelope.id),
+    ),
+    (record) => record.envelope.id === records[0].envelope.id,
+  );
+  const touch = {
+    button: 0,
+    pointerType: "touch",
+    bubbles: true,
+    cancelable: true,
+    isPrimary: true,
+    pointerId: 1,
+  };
+  try {
+    await page.goto("/word/brodatest?lang=en");
+    const shown = page.locator("article.definition").filter({
+      hasText: "Shown English",
+    });
+    await expect(shown).toBeVisible();
+    await shown.getByText("Notes", { exact: true }).click();
+    await expect(shown.getByText("Shown note.", { exact: true })).toBeVisible();
+    await shown.locator(".prose").dispatchEvent("pointerdown", touch);
+    const bodyDone = page.waitForResponse(
+      (response) =>
+        response.url().includes("/api/v1/bodies/") && response.ok(),
+    );
+    release();
+    await bodyDone;
+    await page.waitForTimeout(400);
+    await expect(page.getByText("Held English", { exact: true })).toHaveCount(0);
+    await expect(shown.getByText("Shown note.", { exact: true })).toBeVisible();
+    await shown.locator(".prose").dispatchEvent("pointerup", touch);
+    await expect(page.getByText("Held English", { exact: true })).toBeVisible();
+    await expect(shown.getByText("Shown note.", { exact: true })).toBeVisible();
+  } finally {
+    release();
+  }
+});
+
+test("a slow body does nothing after the reader leaves the word", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    return [make(81, 0, word, "en", { text: [["Late English"]] })];
+  });
+  const release = await serveWord(
+    page,
+    records,
+    wordPatch(
+      "brodatest",
+      records.map((record: any) => record.envelope.id),
+    ),
+    () => true,
+  );
+  try {
+    await page.goto("/word/brodatest?lang=en");
+    await expect(page.getByRole("heading", { name: "brodatest" })).toBeVisible();
+    await page.goto("/search");
+    release();
+    await page.waitForTimeout(400);
+    await expect(page.getByText("Late English", { exact: true })).toHaveCount(0);
   } finally {
     release();
   }
