@@ -15,7 +15,6 @@ import {
   button,
   describe,
   icon,
-  disclosure,
 } from "../lib/dom.ts";
 import {
   listedLanguage,
@@ -341,6 +340,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     name: HTMLElement | null;
     rows: HTMLElement[];
     failed: Set<number>;
+    byline: HTMLElement | null;
+    slot: ScoreSlot | null;
   }[] = [];
   rafsiLine.append(text("rafsi: "));
   if (!word.assignments.length) rafsiLine.append(text("none yet", "meta"));
@@ -357,6 +358,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         name: null,
         rows: [],
         failed: new Set(),
+        byline: null,
+        slot: null,
       });
       rafsiLine.append(line);
       if (assignment.status !== "eligible")
@@ -448,8 +451,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   // calculation is known includes them. The update below adds them to a
   // card that is already on the page.
   let personalSettled = !personal;
-  const later: (() => void)[] = [];
-  let shell = false;
   let chain = Promise.resolve();
   let scored: HTMLElement | null = null;
   // A press on the scored part holds layout changes until the click ends.
@@ -458,42 +459,63 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     pressed &&
     pressTarget instanceof Node &&
     scored?.contains(pressTarget) === true;
-  // The card a reader is on. A text above it must not push this card.
-  const anchorCard = (): HTMLElement | null => {
+  // The definition that contains a node, when it is in this list.
+  const cardOf = (node: Node | null): HTMLElement | null => {
+    const element = node instanceof Element ? node : node?.parentElement;
+    const card = element?.closest("article.definition");
+    return card instanceof HTMLElement && list.contains(card) ? card : null;
+  };
+  // A card the reader holds. The selection wins over the focus.
+  const heldCard = (): HTMLElement | null => {
     const selection = getSelection();
-    const from = (node: Node | null) => {
-      const element = node instanceof Element ? node : node?.parentElement;
-      const card = element?.closest("article.definition");
-      return card instanceof HTMLElement ? card : null;
-    };
     if (selection && selection.rangeCount > 0 && !selection.isCollapsed) {
-      const selected = from(selection.anchorNode);
+      const selected = cardOf(selection.anchorNode);
       if (selected) return selected;
     }
     const focused = document.activeElement;
-    if (focused instanceof Element && scored?.contains(focused)) {
-      const card = focused.closest("article.definition");
-      if (card instanceof HTMLElement) return card;
-    }
+    return focused instanceof Node ? cardOf(focused) : null;
+  };
+  // The first definition that meets the screen.
+  const firstVisibleCard = (): HTMLElement | null => {
     let best: HTMLElement | null = null;
-    let bestTop = -Infinity;
-    for (const node of scored?.querySelectorAll("article.definition") ?? []) {
+    let bestTop = Infinity;
+    for (const node of list.querySelectorAll("article.definition")) {
       if (!(node instanceof HTMLElement)) continue;
       const box = node.getBoundingClientRect();
       if (box.bottom <= 0 || box.top >= innerHeight) continue;
-      if (box.top >= bestTop) {
+      if (box.top < bestTop) {
         best = node;
         bestTop = box.top;
       }
     }
     return best;
   };
-  // A scroll this page makes to keep a card still. It is not the reader moving.
-  let anchoredAt = 0;
-  const keepCard = (delta: number) => {
+  // 1. A held card stays where it is.
+  // 2. Otherwise a page at the top stays at the top.
+  // 3. Otherwise the first visible card stays where it is.
+  // A row can gain its height after the change that inserted it. The
+  // remembered card is what a later resize puts back.
+  let place: { card: HTMLElement; top: number } | null = null;
+  let restoring = false;
+  const remember = () => {
+    const held = heldCard();
+    const card = held ?? (scrollY === 0 ? null : firstVisibleCard());
+    place = card ? { card, top: card.getBoundingClientRect().top } : null;
+  };
+  const restore = () => {
+    if (restoring || !place?.card.isConnected) return;
+    // The reader moved to another card. That card stays where it is now.
+    // A disclosure the reader just opened must not pull the old card back.
+    const held = heldCard();
+    if (held && held !== place.card) {
+      place = { card: held, top: held.getBoundingClientRect().top };
+      return;
+    }
+    const delta = place.card.getBoundingClientRect().top - place.top;
     if (Math.abs(delta) <= 1) return;
+    restoring = true;
     scrollBy(0, delta);
-    anchoredAt = scrollY;
+    restoring = false;
   };
   const still = (work: () => void) => {
     chain = chain.then(async () => {
@@ -501,77 +523,42 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         if (!context.live() || !scored?.isConnected) return;
         if (blocksLayout()) await pressFinished();
         if (!context.live() || !scored?.isConnected) return;
-        const card = anchorCard();
-        const top = card?.getBoundingClientRect().top;
-        const before = new Map<string, { height: number; state: string }>();
-        for (const node of list.querySelectorAll<HTMLElement>(".definition")) {
-          const key = node.dataset.key;
-          if (!key) continue;
-          before.set(key, {
-            height: node.getBoundingClientRect().height,
-            state: node.dataset.state ?? "",
-          });
-        }
-        // A reader at the top stays there when scores arrive.
-        // One loaded text, with one row still loading, stays put when that
-        // row arrives. A longer list at the top does not scroll.
-        const atTop = scrollY <= 1;
-        const oneLoadedText =
-          list.querySelectorAll("article.definition").length === 1 &&
-          list.querySelectorAll(".definition:not([data-state='ready'])")
-            .length === 1 &&
-          [...visible].every((definition) => blocks.has(definition));
+        remember();
         work();
-        if (!card?.isConnected || top === undefined) return;
-        const anchorKey = card.dataset.key ?? "";
-        if (!atTop) {
-          keepCard(card.getBoundingClientRect().top - top);
-          return;
-        }
-        if (!oneLoadedText) return;
-        let shift = 0;
-        for (const node of list.querySelectorAll<HTMLElement>(".definition")) {
-          if (node.dataset.key === anchorKey) break;
-          const prior = before.get(node.dataset.key ?? "");
-          if (!prior || prior.state === "ready") continue;
-          if (node.dataset.state !== "ready") continue;
-          shift += node.getBoundingClientRect().height - prior.height;
-        }
-        keepCard(shift);
+        restore();
       } catch (error) {
         console.error(error);
       }
     });
   };
-  const afterShell = (work: () => void) => {
-    if (shell) still(work);
-    else later.push(work);
-  };
   const bodyStarted = new Set<string>();
   const currentTry = (key: string, generation: number) =>
     context.live() && attempts.get(key) === generation;
+  // A late copy of an older try must not turn the retry button back on.
+  const acceptTry = (key: string, generation: number) => {
+    retrying.delete(key);
+    return currentTry(key, generation);
+  };
   const readBody = (definition: string, generation: number) => {
     if (records.get(definition)?.body || bodyStarted.has(definition)) return;
     bodyStarted.add(definition);
     void loadDefinition(definition, word.snapshot).then(
       (record) => {
-        retrying.delete(definition);
-        if (!currentTry(definition, generation)) return;
+        if (!acceptTry(definition, generation)) return;
         records.set(definition, record);
         const at = revisions.findIndex(
           (item) => item.envelope.id === definition,
         );
         if (at >= 0) revisions[at] = record;
         else revisions.push(record);
-        afterShell(() => placeRecord(definition));
+        still(() => placeRecord(definition));
       },
       (error) => {
-        retrying.delete(definition);
-        if (!currentTry(definition, generation)) return;
+        if (!acceptTry(definition, generation)) return;
         failures.set(definition, describe(error));
         failureCause.set(definition, error);
         bodyStarted.delete(definition);
-        afterShell(() => placeFailure(definition, describe(error)));
+        still(() => placeFailure(definition, describe(error)));
       },
     );
   };
@@ -585,13 +572,12 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     const known = headerLanguage.get(definition);
     if (known !== undefined) {
       if (languageMatches(known)) readBody(definition, generation);
-      afterShell(() => noteHeader());
+      still(() => noteHeader());
       return;
     }
     void loadEnvelope(definition, word.snapshot).then(
       (envelope) => {
-        retrying.delete(definition);
-        if (!currentTry(definition, generation)) return;
+        if (!acceptTry(definition, generation)) return;
         const raw = envelope.header.action.language;
         const language = typeof raw === "string" && raw ? raw : "und";
         headerLanguage.set(definition, language);
@@ -607,7 +593,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         // change which author is asked, or when.
         scheduleAuthors();
         if (languageMatches(language)) readBody(definition, generation);
-        afterShell(() => {
+        still(() => {
           if (
             languageMatches(language) &&
             !blocks.has(definition) &&
@@ -619,12 +605,11 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         });
       },
       (error) => {
-        retrying.delete(definition);
-        if (!currentTry(definition, generation)) return;
+        if (!acceptTry(definition, generation)) return;
         failures.set(definition, describe(error));
         failureCause.set(definition, error);
         scheduleAuthors();
-        afterShell(() => placeFailure(definition, describe(error)));
+        still(() => placeFailure(definition, describe(error)));
       },
     );
   };
@@ -638,16 +623,14 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     attempts.set(claimId, generation);
     void loadRecord<RafsiBody>(claimId, word.snapshot).then(
       (record) => {
-        retrying.delete(claimId);
-        if (!currentTry(claimId, generation)) return;
+        if (!acceptTry(claimId, generation)) return;
         entry.claims[index] = record;
-        afterShell(() => showClaim(entry, index));
+        still(() => showClaim(entry, index));
       },
       (error) => {
-        retrying.delete(claimId);
-        if (!currentTry(claimId, generation)) return;
+        if (!acceptTry(claimId, generation)) return;
         failureCause.set(claimId, error);
-        afterShell(() => showClaimFailure(entry, index, describe(error)));
+        still(() => showClaimFailure(entry, index, describe(error)));
       },
     );
   };
@@ -722,21 +705,13 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       applyAuthorName(issuer);
     }
   };
-  let placeRecord = (_definition: string) => {};
-  let placeFailure = (_definition: string, _reason: string) => {};
-  let noteHeader = () => {};
-  let showClaim = (
-    _entry: (typeof claims)[number],
-    _index: number,
-  ) => {};
-  let showClaimFailure = (
-    _entry: (typeof claims)[number],
-    _index: number,
-    _reason: string,
-  ) => {};
-  for (const definition of word.definitions) readDefinition(definition);
+  // Headers and claim records start during the register read. Bodies of
+  // definitions start later, and only for a language that is on the page.
+  for (const definition of word.definitions)
+    void loadEnvelope(definition, word.snapshot).catch(() => {});
   for (const entry of claims)
-    entry.ids.forEach((_claimId, index) => readClaim(entry, index));
+    for (const claimId of entry.ids)
+      if (claimId) void loadRecord(claimId, word.snapshot).catch(() => {});
   const own = app.session.preferences.myJudgmentsFirst
     ? await app.own.registers()
     : null;
@@ -890,6 +865,36 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const orderSlot = el("div", { class: "word-order-note" });
   const list = el("div", { class: "definition-list" });
   part.append(orderSlot, list);
+  // A late height, such as the score offer after its line is laid out,
+  // moves the remembered card. Put that card back. A reader scroll picks
+  // a new card instead.
+  const sizes = new ResizeObserver(() => restore());
+  sizes.observe(part);
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (!restoring) remember();
+    },
+    { passive: true, signal: context.signal },
+  );
+  // Focus can move before the disclosure lays out. Remember that card then.
+  window.addEventListener("focusin", () => remember(), {
+    signal: context.signal,
+  });
+  // Chromium lays the opened disclosure out before it moves focus.
+  // The pressed card is the one that stays. Remember it on the press.
+  window.addEventListener(
+    "pointerdown",
+    (event) => {
+      const card = cardOf(event.target instanceof Node ? event.target : null);
+      if (!card || card === place?.card) return;
+      place = { card, top: card.getBoundingClientRect().top };
+    },
+    { capture: true, signal: context.signal },
+  );
+  context.signal.addEventListener("abort", () => sizes.disconnect(), {
+    once: true,
+  });
   const refresh = () => {
     void (async () => {
       try {
@@ -1067,20 +1072,21 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     slot.tabIndex = -1;
     slot.focus();
   };
-  const retryDefinition = (
-    definition: string,
-    control: HTMLButtonElement,
-  ) => {
-    if (!context.live()) return;
+  const beginRetry = (key: string, control: HTMLButtonElement) => {
+    if (!context.live()) return false;
     parkFocus(control);
     control.disabled = true;
-    if (snapshotGone(failureCause.get(definition))) {
+    if (snapshotGone(failureCause.get(key))) {
       clearRecordCache();
       rerender();
-      return;
+      return false;
     }
-    retrying.add(definition);
-    releaseRecord(definition, word.snapshot);
+    retrying.add(key);
+    releaseRecord(key, word.snapshot);
+    return true;
+  };
+  const retryDefinition = (definition: string, control: HTMLButtonElement) => {
+    if (!beginRetry(definition, control)) return;
     records.delete(definition);
     bodyStarted.delete(definition);
     readDefinition(definition);
@@ -1218,19 +1224,16 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     related.delete(spelling);
     return [...related].sort();
   };
-  const selectionInside = (node: Node | null) => {
+  const syncRelated = () => {
+    const spellings = relatedSpellings();
     const selection = getSelection();
-    return Boolean(
-      node &&
+    const inside = Boolean(
+      relatedSection &&
         selection &&
         selection.rangeCount &&
         !selection.isCollapsed &&
-        node.contains(selection.anchorNode),
+        relatedSection.contains(selection.anchorNode),
     );
-  };
-  const syncRelated = () => {
-    const spellings = relatedSpellings();
-    const inside = selectionInside(relatedSection);
     if (!spellings.length) {
       if (relatedSection && !inside) {
         relatedSection.remove();
@@ -1257,26 +1260,18 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       part.insertBefore(relatedSection, sourceDetails);
     }
     const line = relatedLine;
-    if (inside) {
-      const have = new Set(
-        [...line.querySelectorAll("a")].map((anchor) => anchor.textContent),
-      );
-      for (const spellingText of spellings) {
-        if (have.has(spellingText)) continue;
-        if (line.childNodes.length) line.append(text(" · "));
-        line.append(
-          link(spellingText, routes.word(spellingText), { lang: "jbo" }),
-        );
-      }
-      return;
-    }
-    line.replaceChildren();
-    spellings.forEach((spellingText, index) => {
-      if (index) line.append(text(" · "));
+    // A selection in the line keeps the links that are already there.
+    if (!inside) line.replaceChildren();
+    const have = new Set(
+      [...line.querySelectorAll("a")].map((anchor) => anchor.textContent),
+    );
+    for (const spellingText of spellings) {
+      if (have.has(spellingText)) continue;
+      if (line.childNodes.length) line.append(text(" · "));
       line.append(
         link(spellingText, routes.word(spellingText), { lang: "jbo" }),
       );
-    });
+    }
   };
   const ensureLanguageTab = (language: string) => {
     if (!language || languageTabs.has(language)) return;
@@ -1336,7 +1331,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       refreshRevisionLinks(block, record, revisions, word.snapshot);
     }
   };
-  placeRecord = (definition: string) => {
+  const placeRecord = (definition: string) => {
     const record = records.get(definition);
     if (!record) return;
     const previous = blocks.get(definition);
@@ -1355,7 +1350,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     }
     install(definition, previous, cardFor(definition, record));
   };
-  placeFailure = (definition: string, reason: string) => {
+  const placeFailure = (definition: string, reason: string) => {
     const previous = blocks.get(definition);
     if (previous?.dataset.state === "ready") return;
     if (previous?.dataset.state === "failed") {
@@ -1369,7 +1364,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     }
     install(definition, previous, unavailableSlot(definition, reason));
   };
-  noteHeader = () => {
+  const noteHeader = () => {
     considerFallback();
     syncVisible();
     for (const language of new Set(headerLanguage.values()))
@@ -1399,7 +1394,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       row.append(renderRichText(claim.body.rationale, { placeHref: null }));
     row.dataset.state = "ready";
   };
-  let mountPairVote = (_entry: (typeof claims)[number]) => {};
   const showRafsiName = (entry: (typeof claims)[number]) => {
     const rafsi = claimName(entry);
     if (!rafsi || !entry.name) return;
@@ -1410,24 +1404,35 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       entry.line.replaceChildren(
         link(rafsi, routes.rafsi(rafsi), { lang: "jbo", class: "rafsi" }),
       );
-    mountPairVote(entry);
+    if (entry.slot || !entry.byline || !namedSpelling) return;
+    const pairScore = scoreFor(view, entry.assignment);
+    entry.slot = scoreSlot(
+      app,
+      {
+        id: entry.assignment,
+        word: id,
+        describe: (value: string) =>
+          `${value === "bless" ? "Endorsing" : value === "curse" ? "Opposing" : "Clearing your judgment on"} rafsi ${rafsi} for ${namedSpelling}`,
+      },
+      {
+        ...pairScore,
+        unavailable: entry.status !== "eligible" || pairScore.unavailable,
+        personal: view.personal,
+        get reason() {
+          return live.reason;
+        },
+        large: true,
+        onChange: refresh,
+      },
+      entry.byline,
+      personal,
+    );
   };
   const retryClaim = (claimId: string, control: HTMLButtonElement) => {
     const found = claims
-      .flatMap((entry) =>
-        entry.ids.map((id, index) => ({ entry, id, index })),
-      )
+      .flatMap((entry) => entry.ids.map((id, index) => ({ entry, id, index })))
       .find((item) => item.id === claimId);
-    if (!found || !context.live()) return;
-    parkFocus(control);
-    control.disabled = true;
-    if (snapshotGone(failureCause.get(claimId))) {
-      clearRecordCache();
-      rerender();
-      return;
-    }
-    retrying.add(claimId);
-    releaseRecord(claimId, word.snapshot);
+    if (!found || !beginRetry(claimId, control)) return;
     found.entry.claims[found.index] = null;
     found.entry.failed.delete(found.index);
     readClaim(found.entry, found.index);
@@ -1447,7 +1452,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     );
     row.dataset.state = "failed";
   };
-  showClaim = (entry, index) => {
+  const showClaim = (entry: (typeof claims)[number], index: number) => {
     const claim = entry.claims[index];
     const row = entry.rows[index];
     if (!claim || !row) return;
@@ -1471,7 +1476,11 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     fillClaimRow(row, claim);
     showRafsiName(entry);
   };
-  showClaimFailure = (entry, index, reason) => {
+  const showClaimFailure = (
+    entry: (typeof claims)[number],
+    index: number,
+    reason: string,
+  ) => {
     entry.failed.add(index);
     const claimId = entry.ids[index] ?? "";
     const row = entry.rows[index];
@@ -1486,13 +1495,16 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   };
   considerFallback();
   syncVisible();
-  // A fast header removes another language before its row is painted.
+  // A row waits until its language is known and matches this page. An
+  // unknown language is not painted, so a fast page never shows a row
+  // that then leaves. A known matching language whose body is still out
+  // gets a placeholder here if the header path has not added one.
   const revealUnknown = window.setTimeout(() => {
-    afterShell(() => {
+    still(() => {
       for (const definition of word.definitions) {
         if (blocks.has(definition) || !visible.has(definition)) continue;
         const language = headerLanguage.get(definition);
-        if (language !== undefined && !languageMatches(language)) continue;
+        if (language === undefined || !languageMatches(language)) continue;
         blocks.set(definition, placeholder(definition));
       }
       arrange(shown);
@@ -1507,40 +1519,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     { once: true },
   );
   // Rafsi claims. Each claim fills its own row. The vote waits for a name.
-  const rafsiSlots: {
-    assignment: string;
-    eligible: boolean;
-    byline: HTMLElement;
-    slot: ScoreSlot | null;
-  }[] = [];
-  mountPairVote = (entry) => {
-    const found = rafsiSlots.find((item) => item.assignment === entry.assignment);
-    if (!found || found.slot || !namedSpelling) return;
-    const rafsi = claimName(entry);
-    if (!rafsi) return;
-    const pairScore = scoreFor(view, entry.assignment);
-    found.slot = scoreSlot(
-      app,
-      {
-        id: entry.assignment,
-        word: id,
-        describe: (value: string) =>
-          `${value === "bless" ? "Endorsing" : value === "curse" ? "Opposing" : "Clearing your judgment on"} rafsi ${rafsi} for ${namedSpelling}`,
-      },
-      {
-        ...pairScore,
-        unavailable: !found.eligible || pairScore.unavailable,
-        personal: view.personal,
-        get reason() {
-          return live.reason;
-        },
-        large: true,
-        onChange: refresh,
-      },
-      found.byline,
-      personal,
-    );
-  };
   if (claims.length) {
     const section = el("section", { "aria-labelledby": "rafsi-h" });
     section.append(
@@ -1567,12 +1545,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         ),
         el("span", { class: "spacer" }),
       );
-      rafsiSlots.push({
-        assignment: entry.assignment,
-        eligible,
-        byline,
-        slot: null,
-      });
+      entry.byline = byline;
       card.append(byline);
       card.append(
         p(
@@ -1597,26 +1570,19 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   part.append(sourceDetails);
   syncSummaries();
   syncRelated();
-  shell = true;
-  for (const work of later.splice(0)) still(work);
   /** Whether the reader has started to read or act in the scored part. */
   const readerStarted = () => {
     const selection = getSelection();
-    // The page can scroll to keep a card still. That scroll is not reading.
-    const readerMoved =
-      part.getBoundingClientRect().top < 0 &&
-      (input || Math.abs(scrollY - anchoredAt) > 1);
     return (
       input ||
       (document.activeElement !== null &&
         part.contains(document.activeElement)) ||
-      Boolean(selection && selection.rangeCount && !selection.isCollapsed) ||
-      readerMoved
+      Boolean(selection && selection.rangeCount && !selection.isCollapsed)
     );
   };
   if (personal)
     void viewPromise.then((settled) => {
-      afterShell(() => {
+      still(() => {
       personalSettled = true;
       view = settled;
       live.reason = settled.reason ?? undefined;
@@ -1639,12 +1605,12 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       // Scores change in place. Controls, focus and actions in flight stay.
       for (const [definition, block] of blocks)
         updateDefinitionScore(block, scoreFor(settled, definition));
-      for (const { assignment, eligible, slot } of rafsiSlots) {
-        if (!slot) continue;
-        const scored = scoreFor(settled, assignment);
-        slot.update({
+      for (const entry of claims) {
+        if (!entry.slot) continue;
+        const scored = scoreFor(settled, entry.assignment);
+        entry.slot.update({
           ...scored,
-          unavailable: !eligible || scored.unavailable,
+          unavailable: entry.status !== "eligible" || scored.unavailable,
         });
       }
       if (settled.reason !== null) {
@@ -1658,9 +1624,10 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
           part.querySelector(".judgment .score:not(.unavailable)") !== null,
         );
       }
+      const started = readerStarted();
       const order = orderOf(settled).ordered.map((o) => o.id);
       const same = order.join(" ") === currentOrder().join(" ");
-      if (same || !readerStarted()) {
+      if (same || !started) {
         shown = settled;
         arrange(shown);
         return;
@@ -1701,5 +1668,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       orderSlot.replaceChildren(offer);
       });
     });
-  void disclosure;
+  for (const definition of word.definitions) readDefinition(definition);
+  for (const entry of claims)
+    entry.ids.forEach((_claimId, index) => readClaim(entry, index));
 }

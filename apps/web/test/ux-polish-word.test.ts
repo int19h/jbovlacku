@@ -1226,7 +1226,7 @@ async function heldSmall(page: Page, word = "cukta") {
   return release;
 }
 
-test("a reader who focused a control and wheeled back to the top stays at the top", async ({
+test("a reader who focused a control and wheeled back to the top keeps that control still", async ({
   page,
 }) => {
   const release = await heldSmall(page);
@@ -1242,14 +1242,25 @@ test("a reader who focused a control and wheeled back to the top stays at the to
     await page.waitForTimeout(200);
   }
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+  const endorse = block(page, key!).getByRole("button", { name: "Endorse" });
+  // The wheel can drop focus. Put it back without moving the page.
+  await endorse.evaluate((node) => {
+    if (node instanceof HTMLElement) node.focus({ preventScroll: true });
+  });
+  await expect(endorse).toBeFocused();
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  const before = await endorse.evaluate((node) =>
+    Math.round(node.getBoundingClientRect().top),
+  );
   release();
   await scored(page, key!);
   await page.waitForTimeout(300);
-  expect(await page.evaluate(() => scrollY)).toBe(0);
-  await expect(page.locator("main h1")).toBeInViewport();
-  await expect(
-    block(page, key!).getByRole("button", { name: "Endorse" }),
-  ).toBeFocused();
+  // The focused card stays. A score offer above the list can move the scroll.
+  const after = await endorse.evaluate((node) =>
+    Math.round(node.getBoundingClientRect().top),
+  );
+  expect(Math.abs(after - before)).toBeLessThanOrEqual(2);
+  await expect(endorse).toBeFocused();
 });
 
 test("a press that started before the scores still opens the summary on release", async ({

@@ -1187,7 +1187,9 @@ test("the second text stays put when the first arrives", async ({ page }) => {
     expect(plain).toBeLessThan(844);
     release();
     await expect(page.getByText("First English", { exact: true })).toBeVisible();
-    expect(Math.abs((await top()) - plain)).toBeLessThanOrEqual(2);
+    // No selection and no focus. The page stays at the top. The second card may move down.
+    await expectTopStays(page, 844);
+    expect(await top()).toBeGreaterThanOrEqual(plain - 2);
 
     await openHeld();
     await second().getByText("Second English", { exact: true }).selectText();
@@ -1316,5 +1318,248 @@ test("a slow body does nothing after the reader leaves the word", async ({
     await expect(page.getByText("Late English", { exact: true })).toHaveCount(0);
   } finally {
     release();
+  }
+});
+
+const viewports = [
+  { width: 390, height: 844 },
+  { width: 1360, height: 900 },
+];
+
+/** Four definitions. One body waits until `release` runs, and can wait again. */
+async function fourTexts(page: Page, heldIndex: number) {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    const prose = (label: string, lines: number) => [
+      [label],
+      ["A full definition line for the card height. ".repeat(lines)],
+    ];
+    return [
+      make(91, 0, word, "en", { text: prose("First of four", 8) }),
+      make(92, 1, word, "en", { text: [["Second of four"]] }),
+      make(93, 2, word, "en", { text: prose("Third of four", 12) }),
+      make(94, 3, word, "en", { text: prose("Fourth of four", 4) }),
+    ];
+  });
+  const held = records[heldIndex].envelope.header.content.hash;
+  let hold = true;
+  const waiting: (() => void)[] = [];
+  const release = () => {
+    hold = false;
+    waiting.splice(0).forEach((done) => done());
+  };
+  const arm = () => {
+    hold = true;
+  };
+  await serveWord(
+    page,
+    records,
+    wordPatch(
+      "brodatest",
+      records.map((record: any) => record.envelope.id),
+    ),
+  );
+  await page.unroute("**/api/v1/bodies/**");
+  await page.route("**/api/v1/bodies/**", async (route) => {
+    const url = decodeURIComponent(route.request().url());
+    if (hold && url.includes(held))
+      await new Promise<void>((done) => waiting.push(done));
+    const record = records.find((item: any) =>
+      url.includes(item.envelope.header.content?.hash ?? "no-hash"),
+    );
+    if (!record) return route.fallback();
+    await route.fulfill({
+      json: record.body,
+      headers: { "cache-control": "no-store" },
+    }).catch(() => {});
+  });
+  return { release, arm };
+}
+
+function card(page: Page, label: string) {
+  return page.locator("article.definition").filter({ hasText: label });
+}
+
+async function cardTop(page: Page, label: string) {
+  return card(page, label).evaluate((node) =>
+    Math.round(node.getBoundingClientRect().top),
+  );
+}
+
+/** A reader wheel. The scroll position has settled before the caller measures. */
+async function wheelBy(page: Page, delta: number) {
+  const start = await page.evaluate(() => scrollY);
+  await page.mouse.wheel(0, delta);
+  let previous = -1;
+  await expect
+    .poll(async () => {
+      const y = await page.evaluate(() => scrollY);
+      const moved = Math.abs(y - start) > 1;
+      const stable = y === previous;
+      previous = y;
+      return moved && stable;
+    })
+    .toBe(true);
+}
+
+/** The window is at the top, and the heading and the language tabs are on screen. */
+async function expectTopStays(page: Page, height: number) {
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  const boxes = await page.evaluate(() => {
+    const measure = (selector: string) => {
+      const node = document.querySelector(selector);
+      if (!(node instanceof HTMLElement)) return null;
+      const rect = node.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom };
+    };
+    return { heading: measure("main h1"), tabs: measure("nav.tabs") };
+  });
+  expect(boxes.heading).not.toBeNull();
+  expect(boxes.tabs).not.toBeNull();
+  expect(boxes.heading!.top).toBeGreaterThanOrEqual(0);
+  expect(boxes.heading!.bottom).toBeLessThanOrEqual(height);
+  expect(boxes.tabs!.top).toBeGreaterThanOrEqual(0);
+  expect(boxes.tabs!.bottom).toBeLessThanOrEqual(height);
+}
+
+test("the second card stays when a text below it arrives", async ({ page }) => {
+  const gate = await fourTexts(page, 2);
+  try {
+    for (const viewport of viewports) {
+      await page.setViewportSize(viewport);
+      gate.arm();
+      await page.goto("/word/brodatest?lang=en");
+      await expect(card(page, "Second of four")).toBeVisible();
+      await expect(card(page, "Fourth of four")).toBeVisible();
+      await page.evaluate(() => {
+        const found = [...document.querySelectorAll("article.definition")].find(
+          (node) => node.textContent?.includes("Second of four"),
+        );
+        if (!found) return;
+        scrollBy(0, found.getBoundingClientRect().top - 30);
+      });
+      await page.mouse.move(viewport.width / 2, viewport.height / 2);
+      await wheelBy(page, -60);
+      const before = await cardTop(page, "Second of four");
+      gate.release();
+      await expect(card(page, "Third of four")).toBeVisible();
+      const after = await cardTop(page, "Second of four");
+      expect(
+        Math.abs(after - before),
+        `${viewport.width}x${viewport.height}`,
+      ).toBeLessThanOrEqual(2);
+    }
+  } finally {
+    gate.release();
+  }
+});
+
+test("a card in the middle stays when personal scores arrive", async ({
+  page,
+}) => {
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport);
+    await page.goto("/trust");
+    await page
+      .getByRole("radio", { name: "Mine: site view + my choices" })
+      .check();
+    await expect(
+      page.getByRole("link", { name: "Trust: personal view" }),
+    ).toBeVisible();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/v1/ranking-base?*", async (route) => {
+      const response = await route.fetch();
+      await held;
+      await route.fulfill({ response }).catch(() => {});
+    });
+    try {
+      await page.goto("/word/cukta?lang=en");
+      await expect(page.locator("article.definition").nth(2)).toBeVisible();
+      const key = await page.evaluate(() => {
+        const cards = [
+          ...document.querySelectorAll<HTMLElement>("article.definition"),
+        ];
+        const found = cards[1];
+        const previous = cards[0];
+        const foundTop = found.getBoundingClientRect().top;
+        const previousBottom = previous
+          ? previous.getBoundingClientRect().bottom
+          : 0;
+        // This card is the one a person reads. The card above it leaves the
+        // page, so this card is the first one that is visible.
+        scrollBy(0, Math.max(foundTop, previousBottom));
+        return found.dataset.key ?? "";
+      });
+      // A person reaches the middle with the wheel. That starts reading, so
+      // late scores do not reorder the list.
+      await page.mouse.move(viewport.width / 2, viewport.height / 2);
+      await wheelBy(page, 40);
+      const target = page.locator(`article.definition[data-key="${key}"]`);
+      const before = await target.evaluate((node) =>
+        Math.round(node.getBoundingClientRect().top),
+      );
+      release();
+      await expect(
+        target.getByRole("img", { name: /in your personal view$/ }),
+      ).toBeVisible({ timeout: 40000 });
+      await page.waitForTimeout(300);
+      const after = await target.evaluate((node) =>
+        Math.round(node.getBoundingClientRect().top),
+      );
+      expect(
+        Math.abs(after - before),
+        `${viewport.width}x${viewport.height}`,
+      ).toBeLessThanOrEqual(2);
+    } finally {
+      release();
+      await page.unroute("**/api/v1/ranking-base?*");
+    }
+  }
+});
+
+test("the second card stays when the first of four arrives", async ({
+  page,
+}) => {
+  const gate = await fourTexts(page, 0);
+  try {
+    for (const viewport of viewports) {
+      for (const mode of ["plain", "selected", "focused"] as const) {
+        await page.setViewportSize(viewport);
+        gate.arm();
+        await page.goto("/word/brodatest?lang=en");
+        await expect(card(page, "Second of four")).toBeVisible();
+        await expect(card(page, "Fourth of four")).toBeVisible();
+        await page.evaluate(() => scrollTo(0, 0));
+        if (mode === "selected")
+          await card(page, "Second of four")
+            .getByText("Second of four", { exact: true })
+            .selectText();
+        if (mode === "focused")
+          await card(page, "Second of four").locator("button").first().focus();
+        const before = await cardTop(page, "Second of four");
+        gate.release();
+        await expect(card(page, "First of four")).toBeVisible();
+        const after = await cardTop(page, "Second of four");
+        if (mode === "plain") {
+          // The heading and the tabs stay. The second card may move down.
+          await expectTopStays(page, viewport.height);
+          expect(
+            after,
+            `${viewport.width}x${viewport.height} ${mode}`,
+          ).toBeGreaterThanOrEqual(before - 2);
+          continue;
+        }
+        expect(
+          Math.abs(after - before),
+          `${viewport.width}x${viewport.height} ${mode}`,
+        ).toBeLessThanOrEqual(2);
+      }
+    }
+  } finally {
+    gate.release();
   }
 });
