@@ -412,7 +412,7 @@ Apply these tests in order to each set after removal. Use the first that applies
 | Certainly closed | `inactive` | `inactive` | `inactive` |
 | Unresolved | `unknown` | `inactive` | `unknown` |
 
-Apply the result to all valid claim actions in this group except imports outside the view, even if no claim remains after removal. It does not change the validity or status of any claim. Imports outside the view keep `not_selected`.
+Apply the result to all valid claim actions in this group except imports outside the view and claims outside retained history, even if no claim remains after removal. This changes neither validity nor status. Imports outside the view keep `not_selected` unless section 6 excludes them. In that case keep `not_selected` as a reason.
 
 Keep the pair's judgments in all three states. Only an `eligible` pair can win automatic assignment. For an `unknown` pair, section 8 uses the retained judgments to test competition. An `inactive` pair does not compete.
 
@@ -470,8 +470,6 @@ A group's starting allocation is the maximum allocation among its member keys, n
 The client flags duplicate group entries and offers one explicit replacement entry. Late continuity discovery never doubles a duplicated allocation.
 
 A compromise event can appear on any old-key branch, including after a transfer. It remains terminal and cannot be cleared.
-Its `safe` frontier contains at most 64 existing own events and can be empty.
-Retained authority is limited to those events and their ancestors. Multiple compromise records intersect these retained sets.
 
 Every valid compromise action blocks automatic continuity out of its key, even while pending and regardless of transfer order. Find all strict ancestors of the notice by following every `previous` link through the same key's admitted envelopes. If a predecessor is missing or blocked, the notice and cutoff are pending. Report the gap and apply no partial cutoff.
 
