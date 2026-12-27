@@ -2016,7 +2016,7 @@ Conversion contains method, tool, version, model, review, mappings, and warnings
 Method is literal, heuristic, or model-assisted. Tool and version are strings. Model is null or an object with provider, model, and nullable revision strings.
 Review is unreviewed or reviewed. Mappings contains objects with field, start, end, and place. Warnings contains explanatory strings.
 
-Field is a JSON Pointer into legacy.original. Offsets and place indices follow the conversion rules below.
+Field is a strict JSON Pointer (RFC 6901) into legacy.original. It starts with `/`, and a tilde appears only as the escape `~0` (a literal `~`) or `~1` (a literal `/`); a bare tilde or any other escape is invalid. Offsets and place indices follow the conversion rules below.
 Literal conversion has no mappings. Reviewed means the importer reports review, not that the historical author signed those annotations. `limitations` is an array of explanatory strings.
 The complete source bytes remain separately available in the import archive when permitted.
 
