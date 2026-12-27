@@ -1839,7 +1839,7 @@ fn rafsi_eligibilities<'a>(
             && p.word.is_empty()
             && *eligibility_of(p) == Eligibility::Unknown
     });
-    let mut assignments: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut assignments: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     let mut definition_gates: BTreeMap<String, (bool, bool)> = BTreeMap::new();
     let mut uncertain_words = BTreeSet::new();
     let mut updates = Vec::new();
@@ -1864,13 +1864,20 @@ fn rafsi_eligibilities<'a>(
                 *eligibility_of(p) == Eligibility::Eligible && p.status == Status::Deprecated;
         }
         if p.kind == "rafsi.publish" {
+            // A claim decides only the pair of its own word. A claim that names
+            // another word's assignment, and an import the view does not select,
+            // stay out of that pair's gate.
             if let Some(a) = &p.assignment {
-                assignments.entry(a.clone()).or_default().push(id.clone());
+                if *eligibility_of(p) != Eligibility::NotSelected {
+                    assignments
+                        .entry((p.word.clone(), a.clone()))
+                        .or_default()
+                        .push(id.clone());
+                }
             }
         }
     }
-    for ids in assignments.values() {
-        let word = &result.publications[&ids[0]].word;
+    for ((word, _assignment), ids) in &assignments {
         let (active_definition, deprecated) =
             definition_gates.get(word).copied().unwrap_or_default();
         let all_deprecated =
@@ -1899,9 +1906,7 @@ fn rafsi_eligibilities<'a>(
             Eligibility::Unknown
         };
         for id in ids {
-            if *eligibility_of(&result.publications[id]) != Eligibility::NotSelected {
-                updates.push((id.clone(), eligibility.clone()));
-            }
+            updates.push((id.clone(), eligibility.clone()));
         }
     }
     updates

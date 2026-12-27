@@ -408,6 +408,7 @@ A conflicted or missing definition status also prevents an all-deprecated conclu
 Derive the word ID from body.word under section 3. Construct the pair object from that ID and body.rafsi.
 Its derived pair ID must equal the action's assignment ID. Never hash the complete claim body as the pair preimage.
 Pair eligibility requires a complete active matching claim and at least one active eligible definition for its word.
+Only complete selected claims whose action names that same word decide the pair. A claim of another word that names the same assignment changes nothing, in any order of identifiers and of arrival. An import outside the selected view changes nothing.
 
 Valid native publications remain candidates in every view. Source selections restrict only imports.
 View exclusions remove influence, not publication content or an author's control over native publication status.
