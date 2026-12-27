@@ -333,6 +333,11 @@ test("4.6.2 SIGTERM during startup exits 0 within 2s and both SIGTERM and SIGKIL
     ) {
       await new Promise((done) => setTimeout(done, 2));
     }
+    assert.ok(
+      existsSync(join(dataDir, ".node-data-lock")) ||
+        existsSync(join(dataDir, ".node-data-lock.sqlite")),
+      "The child did not create the data lock.",
+    );
     const earlyStop = await early.killAndWait("SIGTERM");
 
     const afterEarly = track(spawnServerProcess(dataDir, assetsDir));
