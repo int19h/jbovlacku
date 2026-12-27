@@ -272,7 +272,7 @@ test("Node semantic rows are atomic, independent, and absent from cold evaluatio
     console.log(
       JSON.stringify({
         backend: "node",
-        records: Object.keys(snapshot!.events).length,
+        records: snapshot!.events.size,
         checkpoint_restore_calls: restoreCalls,
         ...measured,
       }),

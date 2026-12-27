@@ -63,6 +63,7 @@ Wait for the evaluation to finish and reload the page. A timeout tells you nothi
 Set `/api/health/live` as the health check path of the host. It answers HTTP 200 from the moment when the server listens.
 Do not use `/api/health/ready` for that check. It answers HTTP 503 until the dictionary is loaded, which can take minutes on a large dictionary. A host that restarts an instance after a minute of failed checks then restarts a loading server forever.
 On a large dictionary, one step of the start can hold the server for about 30 seconds. Single health checks can time out while such a step runs.
+Single checks can also time out after `ready`, while the first evaluation or a write runs.
 
 While the server starts, it stops when the event loop handles the signal. One step took 32 seconds on a large dictionary.
 The host can kill the process first. When the server is ready, it allows ten seconds for ordinary work to finish.
