@@ -28,6 +28,7 @@ import { scanPages, type VectorScanner } from "../src/semantic/scan.ts";
 import { AssistanceService } from "../src/assistance.ts";
 import { providerConfig } from "../src/inference.ts";
 import type { IndexDocument } from "../src/semantic/source.ts";
+import { waitFor } from "./fixtures/wait-for.ts";
 import {
   SemanticIndexer,
   type IndexEmbedder,
@@ -360,8 +361,10 @@ test("cancellation detaches one caller, retains settlement, and does not replay 
     const controller = new AbortController();
     const canceled = engine.search(ctx, request(), "local", controller.signal);
     const observed = assert.rejects(canceled);
-    while (!provider.calls.includes("query"))
-      await new Promise((resolve) => setTimeout(resolve, 1));
+    await waitFor(
+      () => provider.calls.includes("query"),
+      "The semantic query did not start.",
+    );
     controller.abort();
     await observed;
     const waiting = engine.search(ctx, request(), "local");
@@ -428,8 +431,10 @@ test("expiry before or during inference never returns hits and does not refund o
     );
     const running = engine.search(ctx, request(), "local");
     const observed = assert.rejects(running, /snapshot expired/);
-    while (!provider.calls.includes("query"))
-      await new Promise((resolve) => setTimeout(resolve, 1));
+    await waitFor(
+      () => provider.calls.includes("query"),
+      "The semantic query did not start.",
+    );
     ctx.retained = async () => false;
     release();
     await observed;
@@ -1055,7 +1060,7 @@ test("background jobs keep partial search available and finish new inputs withou
     });
     try {
       const running = background.cycle();
-      while (!started) await new Promise((resolve) => setTimeout(resolve, 1));
+      await waitFor(() => started, "The background index did not start.");
       const pending = await engine.search(changed, request(), "local");
       assert.equal(pending.coverage.pending, 1);
       assert.equal(pending.coverage.indexed, docs.length);
@@ -1314,8 +1319,10 @@ test("a delayed query retains its generation through multiple background publica
     });
     const searching = engine.search(ctx, request(), "local");
     try {
-      while (!provider.calls.includes("query"))
-        await new Promise((resolve) => setTimeout(resolve, 1));
+      await waitFor(
+        () => provider.calls.includes("query"),
+        "The semantic query did not start.",
+      );
       await background.cycle();
       count = 6;
       await background.cycle();
@@ -1755,8 +1762,7 @@ test("coverage progress during a shared calculation invalidates its settled resu
     };
     const first = engine.profiles(ctx);
     try {
-      while (!scanned)
-        await new Promise<void>((resolve) => setImmediate(resolve));
+      await waitFor(() => scanned, "The profile coverage did not start.");
       await store.start(generation.id);
       const batch = (await store.claim(generation.id))!;
       await store.fail(batch.id, "embedding_busy");
@@ -2460,8 +2466,7 @@ test("profile coverage holds a generation lease across background publication an
     };
     const work = engine.profiles(ctx);
     try {
-      while (!started)
-        await new Promise<void>((resolve) => setImmediate(resolve));
+      await waitFor(() => started, "The profile coverage did not start.");
       await publish(store, docs, context(docs, hash(9800)));
       const last = await publish(store, docs, context(docs, hash(9801)));
       await store.setBackgroundGeneration(last.id);

@@ -27,6 +27,7 @@ import {
 } from "../src/semantic/indexer.ts";
 import type { IndexDocument } from "../src/semantic/source.ts";
 import { MAX_PROFILE_COOLDOWN_MS } from "../src/semantic/vector-store.ts";
+import { waitFor } from "./fixtures/wait-for.ts";
 
 before(async () =>
   initializeCore(
@@ -74,13 +75,6 @@ function deferred() {
     resolve = done;
   });
   return { promise, resolve };
-}
-async function until(check: () => boolean | Promise<boolean>) {
-  for (let i = 0; i < 1000; i++) {
-    if (await check()) return;
-    await new Promise(setImmediate);
-  }
-  assert.fail("The mocked work did not reach the expected state.");
 }
 async function prepare(store: SqliteVectorStore, count = 1, snapshot = 2000) {
   const profile = createQwenProfile("42".repeat(16));
@@ -458,12 +452,13 @@ test("the retry wait starts only after every active worker settles", async () =>
         },
       });
       try {
-        await until(
+        await waitFor(
           async () =>
             sends === 2 &&
             (await store.batches(id)).some(
               (batch) => batch.state === "ambiguous",
             ),
+          "The second send did not leave an ambiguous batch.",
         );
         assert.deepEqual(clock.waits, []);
         release.resolve();

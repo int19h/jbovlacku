@@ -111,6 +111,7 @@ function sendRawTcp(port: number, rawRequest: string): Promise<string> {
   });
 }
 
+const heldProvider = { received: false, closed: false };
 async function startMockProvider() {
   const server = createHttpServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -118,10 +119,14 @@ async function startMockProvider() {
     req.on("end", () => {
       const text = Buffer.concat(chunks).toString("utf8");
       if (text.includes("hold-ai-provider")) {
+        heldProvider.received = true;
         const timer = setTimeout(() => {
           if (!res.writableEnded) res.end();
         }, 30000);
-        req.once("close", () => clearTimeout(timer));
+        req.once("close", () => {
+          heldProvider.closed = true;
+          clearTimeout(timer);
+        });
         return;
       }
       res.writeHead(200, { "content-type": "application/json" });
@@ -1651,7 +1656,9 @@ test("disconnect after upload or during read still reports server failures once 
         body: JSON.stringify(view),
       });
       assert.equal(viewRes.status, 201);
-      for (let i = 0; i < 60; i++) {
+      const manifestDeadline = Date.now() + 30000;
+      let caughtUp = false;
+      while (Date.now() < manifestDeadline) {
         const m = await sendHttp(srv.port, {
           path: "/api/v1/manifest",
           headers: { host },
@@ -1660,9 +1667,13 @@ test("disconnect after upload or during read still reports server failures once 
           accepted_cursor: string;
           materialized_cursor: string;
         };
-        if (parsed.accepted_cursor === parsed.materialized_cursor) break;
+        if (parsed.accepted_cursor === parsed.materialized_cursor) {
+          caughtUp = true;
+          break;
+        }
         await new Promise((done) => setTimeout(done, 25));
       }
+      assert.ok(caughtUp, "The materialized cursor did not catch up.");
 
       // 1. Complete event upload -> client disconnect -> failed write -> 1 report.
       srv.clearStderr();
@@ -1758,6 +1769,8 @@ test("disconnect after upload or during read still reports server failures once 
         ...JSON.parse(assistPayload),
         meaning: "hold-ai-provider",
       });
+      heldProvider.received = false;
+      heldProvider.closed = false;
       const startJobRes = await sendHttp(srv.port, {
         method: "POST",
         path: "/api/v1/assist",
@@ -1772,7 +1785,13 @@ test("disconnect after upload or during read still reports server failures once 
       });
       assert.equal(startJobRes.status, 202);
       const jobId = (JSON.parse(startJobRes.body) as { job: string }).job;
-      await new Promise((done) => setTimeout(done, 100));
+      const holdDeadline = Date.now() + 15000;
+      while (!heldProvider.received && Date.now() < holdDeadline)
+        await new Promise((done) => setTimeout(done, 20));
+      assert.ok(
+        heldProvider.received,
+        "The provider did not receive the held request.",
+      );
       const cancelJobRes = await sendHttp(srv.port, {
         method: "DELETE",
         path: `/api/v1/jobs/${encodeURIComponent(jobId)}`,
@@ -1784,7 +1803,31 @@ test("disconnect after upload or during read still reports server failures once 
         },
       });
       assert.equal(cancelJobRes.status, 200);
-      await new Promise((done) => setTimeout(done, 150));
+      const finishDeadline = Date.now() + 15000;
+      let jobState = "";
+      while (Date.now() < finishDeadline) {
+        const jobRes = await sendHttp(srv.port, {
+          path: `/api/v1/jobs/${encodeURIComponent(jobId)}`,
+          headers: {
+            host,
+            origin: `http://${host}`,
+            cookie,
+            "x-csrf-token": csrf,
+          },
+        });
+        jobState = (JSON.parse(jobRes.body) as { state: string }).state;
+        if (
+          (jobState === "canceled" || jobState === "failed") &&
+          heldProvider.closed
+        )
+          break;
+        await new Promise((done) => setTimeout(done, 20));
+      }
+      assert.ok(
+        (jobState === "canceled" || jobState === "failed") &&
+          heldProvider.closed,
+        "The canceled job did not close the provider request.",
+      );
 
       assert.deepEqual(errorStderrLines(srv), []);
     } finally {

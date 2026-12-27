@@ -21,6 +21,7 @@ import {
   taskMaxTokens,
   type ProviderConfig,
 } from "../src/inference.ts";
+import { waitFor } from "./fixtures/wait-for.ts";
 
 before(async () =>
   initializeCore(
@@ -120,16 +121,12 @@ function fixture(
     };
   };
   const poll = async (id: string, headers: Record<string, string>) => {
-    for (let i = 0; i < 100; i++) {
-      const value = (await (await route(
-        `/jobs/${id}`,
-        headers,
-      ))!.json()) as any;
-      if (!["queued", "running", "cancel_requested"].includes(value.state))
-        return value;
-      await new Promise((resolve) => setTimeout(resolve, 1));
-    }
-    throw new Error("Job did not finish.");
+    let value: any;
+    await waitFor(async () => {
+      value = (await (await route(`/jobs/${id}`, headers))!.json()) as any;
+      return !["queued", "running", "cancel_requested"].includes(value.state);
+    }, "Job did not finish.");
+    return value;
   };
   return { instance, route, session, poll };
 }
@@ -685,8 +682,16 @@ test("unknown provider usage and transport failure retain estimated charges with
     const log = result.result?.log ?? result.error?.log;
     assert.equal(log.cost_usd, null);
     assert.equal(log.unknown_cost_attempts, 1);
-    // The terminal state can become visible before its final durable settlement.
-    await new Promise((resolve) => setTimeout(resolve, 1));
+    await waitFor(() => {
+      const entry = saved?.entries[0];
+      return (
+        saved?.entries.length === 1 &&
+        !!entry &&
+        entry.active === false &&
+        entry.reservedUsd === 0 &&
+        entry.settledUsd > 0
+      );
+    }, "The terminal charge was not settled.");
     assert.equal(saved!.entries.length, 1);
     assert.equal(saved!.entries[0].active, false);
     assert.equal(saved!.entries[0].reservedUsd, 0);

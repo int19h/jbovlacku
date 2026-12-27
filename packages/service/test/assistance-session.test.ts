@@ -9,6 +9,7 @@ import {
   type AssistRequest,
 } from "../src/assistance.ts";
 import { providerConfig } from "../src/inference.ts";
+import { waitFor } from "./fixtures/wait-for.ts";
 
 before(async () =>
   initializeCore(
@@ -121,15 +122,12 @@ function fixture(
     const response = (await route("/assist", headers, draft(), network))!;
     assert.equal(response.status, 202);
     const id = ((await response.json()) as any).job as string;
-    for (let i = 0; i < 100; i++) {
+    await waitFor(async () => {
       const job = (await (await route(`/jobs/${id}`, headers))!.json()) as any;
-      if (job.state === "completed") {
-        await route(`/jobs/${id}`, headers, undefined, network, "DELETE");
-        return id;
-      }
-      await new Promise((done) => setTimeout(done, 1));
-    }
-    throw new Error("Job did not finish.");
+      return job.state === "completed";
+    }, "Job did not finish.");
+    await route(`/jobs/${id}`, headers, undefined, network, "DELETE");
+    return id;
   };
   return { app, route, session, accepted, provider, calls: () => calls };
 }
