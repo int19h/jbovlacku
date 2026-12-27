@@ -17,6 +17,7 @@ import {
   describe,
   checkbox,
   focusIfBody,
+  noticeAction,
 } from "../lib/dom.ts";
 import { createApproval, type ApprovalFacts } from "../lib/approval.ts";
 import {
@@ -116,11 +117,10 @@ export async function handoverPage(
   main.append(el("h1", { class: "page", text: "Move to a new key" }));
   if (!session.storageAvailable || !session.backup) {
     main.append(
-      p(
+      noticeAction(
         "Create or restore your key first. A handover needs the old key in this browser.",
-        "notice",
+        link("Your key", "/identity", { class: "btn" }),
       ),
-      link("Your key", "/identity", { class: "btn" }),
     );
     return;
   }
@@ -131,12 +131,7 @@ export async function handoverPage(
     (requested.length === 1 && requested[0] !== old.identity)
   ) {
     main.append(
-      el(
-        "div",
-        { class: "stack", style: "margin-top:12px" },
-        p(SELECTED, "notice"),
-        link("Your key", "/identity", { class: "btn" }),
-      ),
+      noticeAction(SELECTED, link("Your key", "/identity", { class: "btn" })),
     );
     return;
   }
@@ -149,12 +144,7 @@ export async function handoverPage(
     if (storedSelected?.identity !== old.identity) {
       if (!context.live()) return;
       main.append(
-        el(
-          "div",
-          { class: "stack", style: "margin-top:12px" },
-          p(SELECTED, "notice"),
-          link("Your key", "/identity", { class: "btn" }),
-        ),
+        noticeAction(SELECTED, link("Your key", "/identity", { class: "btn" })),
       );
       return;
     }
@@ -174,10 +164,8 @@ export async function handoverPage(
   } catch {
     if (!context.live()) return;
     main.append(
-      el(
-        "div",
-        { class: "stack", style: "margin-top:12px" },
-        p("Could not check this key.", "notice"),
+      noticeAction(
+        "Could not check this key.",
         button("Try again", () => location.reload(), { class: "btn" }),
       ),
     );
@@ -191,7 +179,7 @@ export async function handoverPage(
         "small",
       ),
     );
-    renderExisting(main, app, existing);
+    renderExisting(main, app, existing, "Handover status", context.signal);
     return;
   }
   if (compromised) {
@@ -353,7 +341,7 @@ export async function handoverPage(
           repeat.input.value = "";
           renderKey();
           renderApprove();
-          focusIfBody(keyBox.querySelector("button"));
+          focusIfBody(keyBox);
         } catch (failure) {
           error.textContent = describe(failure);
           error.hidden = false;
@@ -738,7 +726,7 @@ export async function handoverPage(
         "small",
       ),
     );
-    const form = el("form", { "aria-label": "Recover a lost acceptance" });
+    const form = el("form", { class: "stack", "aria-label": "Recover a lost acceptance" });
     const file = field("Successor backup file", {
       type: "file",
       required: true,
@@ -875,6 +863,7 @@ export async function handoverPage(
           recoveryApproval.end(attempt);
           renderHistory();
           renderRecovery();
+          focusIfBody(historyBox);
           app.announce(RECOVERY_CHANGED);
           return;
         }
@@ -1099,9 +1088,7 @@ export async function handoverPage(
       renderHistory();
       renderRecovery();
       renderApprove();
-      focusIfBody(
-        approveBox.querySelector("input, button") as HTMLElement | null,
-      );
+      focusIfBody(approveBox, historyBox, keyBox);
       app.announce(message);
     };
     try {
@@ -1249,12 +1236,7 @@ export async function handoverPage(
     renderHistory();
     renderRecovery();
     renderApprove();
-    if (retrying)
-      focusIfBody(
-        (historyBox.querySelector("button, input, a") as HTMLElement | null) ??
-          (approveBox.querySelector("input, button") as HTMLElement | null) ??
-          (keyBox.querySelector("input, button") as HTMLElement | null),
-      );
+    if (retrying) focusIfBody(historyBox, approveBox, keyBox);
   }
   renderKey();
   await loadHistory();
@@ -1308,7 +1290,9 @@ function renderDeliveryCard(
     lead: string;
   } | null,
   extras: (done: boolean) => HTMLElement[],
+  signal?: AbortSignal,
 ) {
+  if (signal?.aborted) return;
   const box = el("div", {
     class: "card stack",
     role: "region",
@@ -1374,22 +1358,9 @@ function renderDeliveryCard(
     });
   };
   const unsubscribe = app.delivery.watch(draw);
-  // The card can be built before its parent is in the document. A change
-  // during that time is not removal. The watch ends after the card was
-  // shown and then left the document.
-  let placed = box.isConnected;
-  const observer = new MutationObserver(() => {
-    if (box.isConnected) {
-      placed = true;
-      return;
-    }
-    if (!placed) return;
-    unsubscribe();
-    observer.disconnect();
-  });
-  queueMicrotask(() =>
-    observer.observe(document.body, { childList: true, subtree: true }),
-  );
+  if (!signal) return;
+  signal.addEventListener("abort", unsubscribe, { once: true });
+  if (signal.aborted) unsubscribe();
 }
 
 const retryCopy =
@@ -1408,6 +1379,7 @@ export function renderExisting(
   app: App,
   record: HandoverRecord,
   label = "Handover status",
+  signal?: AbortSignal,
 ) {
   renderDeliveryCard(
     container,
@@ -1433,6 +1405,7 @@ export function renderExisting(
       p(CONTINUITY, "small"),
       ...(done ? [] : [p(retryCopy, "small"), unfinishedLink()]),
     ],
+    signal,
   );
 }
 
@@ -1442,6 +1415,7 @@ export function renderNotice(
   app: App,
   id: string,
   label = "Notice status",
+  signal?: AbortSignal,
 ) {
   renderDeliveryCard(
     container,
@@ -1462,5 +1436,6 @@ export function renderNotice(
       };
     },
     (done) => (done ? [] : [unfinishedLink()]),
+    signal,
   );
 }

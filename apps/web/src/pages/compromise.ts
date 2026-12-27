@@ -14,6 +14,7 @@ import {
   describe,
   checkbox,
   focusIfBody,
+  noticeAction,
 } from "../lib/dom.ts";
 import { createApproval, type ApprovalFacts } from "../lib/approval.ts";
 import {
@@ -134,19 +135,20 @@ export async function compromisePage(
   } catch {
     if (!context.live()) return;
     main.append(
-      p("Could not read the keys.", "notice"),
-      button("Try again", () => location.reload(), { class: "btn" }),
+      noticeAction(
+        "Could not read the keys.",
+        button("Try again", () => location.reload(), { class: "btn" }),
+      ),
     );
     return;
   }
   if (!context.live()) return;
   if (!candidates.length) {
     main.append(
-      p(
+      noticeAction(
         "There is no key in this browser. A notice needs the key it is about. Restore its backup first.",
-        "notice",
+        link("Your key", "/identity", { class: "btn" }),
       ),
-      link("Your key", "/identity", { class: "btn" }),
     );
     return;
   }
@@ -172,11 +174,10 @@ export async function compromisePage(
   );
   if (requested.length > 0 && !explicit)
     main.append(
-      p(
+      noticeAction(
         "This browser can't find that key. Choose a key or open its backup on Your key.",
-        "notice",
+        link("Your key", "/identity"),
       ),
-      link("Your key", "/identity"),
     );
   const keyField = field("Which key", {
     options: [
@@ -270,11 +271,7 @@ export async function compromisePage(
           "Try again",
           async () => {
             await load();
-            if (document.activeElement === document.body)
-              focusIfBody(
-                (listBox.querySelector("button, input, a") as HTMLElement | null) ??
-                  signButton,
-              );
+            focusIfBody(listBox, actionBox, keyField.input);
           },
           { class: "btn" },
         ),
@@ -791,7 +788,7 @@ export async function compromisePage(
       await renderList();
       if (!context.live() || shown !== loadGeneration) return;
       renderPreview();
-      focusIfBody(signButton);
+      focusIfBody(listBox, actionBox, keyField.input);
       app.announce(HISTORY);
     };
     try {
@@ -918,7 +915,7 @@ export async function compromisePage(
       if (!context.live() || navigated || !noticeApproval.idle()) return;
       if (signing || !sign?.isConnected) {
         renderActions();
-        focusIfBody(signButton);
+        focusIfBody(listBox, actionBox, keyField.input);
       } else {
         sign.textContent = "Sign the notice";
         sign.disabled = !noticeApproval.holds(noticeFacts());

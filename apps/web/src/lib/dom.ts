@@ -75,6 +75,10 @@ export function text(value: string, className?: string): HTMLSpanElement {
 export function p(value: string, className?: string): HTMLParagraphElement {
   return el("p", { class: className, text: value });
 }
+/** A notice and the control beside it, with space between them. */
+export function noticeAction(message: string, action: HTMLElement): HTMLDivElement {
+  return el("div", { class: "stack", style: "margin-top:12px" }, p(message, "notice"), action);
+}
 export function link(
   label: Child,
   href: string,
@@ -175,10 +179,29 @@ export function markRichProse(row: HTMLElement, reason: string): void {
   row.classList.add("inline-prose");
   row.dataset.inlineProseReason = reason;
 }
-/** Puts focus on a control when a replacement left it on the page body. */
-export function focusIfBody(node: HTMLElement | null) {
-  if (node?.isConnected && document.activeElement === document.body)
-    node.focus({ preventScroll: true });
+const USABLE =
+  "input:not(:disabled), button:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]";
+
+function shownControl(item: HTMLElement): boolean {
+  return item.isConnected && !item.closest("[hidden]") && item.getClientRects().length > 0;
+}
+
+function placeFocus(node: HTMLElement): HTMLElement | null {
+  if (node.matches(USABLE) && shownControl(node)) return node;
+  for (const item of node.querySelectorAll<HTMLElement>(USABLE))
+    if (shownControl(item)) return item;
+  return shownControl(node) && node.hasAttribute("tabindex") ? node : null;
+}
+
+/** Puts focus on the first usable control when a replacement left it on the body. */
+export function focusIfBody(...nodes: Array<HTMLElement | null | undefined>) {
+  if (document.activeElement !== document.body) return;
+  for (const node of nodes) {
+    const target = node && placeFocus(node);
+    if (!target) continue;
+    target.focus({ preventScroll: true });
+    if (document.activeElement === target) return;
+  }
 }
 export function button(
   label: Child,

@@ -89,9 +89,11 @@ export async function identityPage(
   }
   let unsubscribePage = () => {};
   let cancelProfile = () => {};
+  let cancelDraw = () => {};
   const rerender = () => {
     unsubscribePage();
     cancelProfile();
+    cancelDraw();
     if (!context.live()) return;
     main.replaceChildren();
     void identityPage(route, context, app);
@@ -218,6 +220,9 @@ export async function identityPage(
     main.append(resume);
   }
   // Lifecycle state: a handover that produced or retired this key, and retired keys kept here.
+  const drawController = new AbortController();
+  cancelDraw = () => drawController.abort();
+  const drawSignal = AbortSignal.any([context.signal, drawController.signal]);
   let handoverOf: HandoverRecord | null = null;
   let handoverFrom: HandoverRecord | null = null;
   let facts: Awaited<ReturnType<typeof session.keyFacts>> | null = null;
@@ -241,7 +246,7 @@ export async function identityPage(
   } catch {
     keyCheckError = true;
   }
-  if (!context.live()) return;
+  if (!context.live() || drawSignal.aborted) return;
   const lifecycle = el("div", { class: "stack", style: "margin-top:20px" });
   main.append(lifecycle);
   if (keyCheckError)
@@ -258,7 +263,7 @@ export async function identityPage(
   ) => {
     if (!record || seenTransfers.has(record.transfer)) return;
     seenTransfers.add(record.transfer);
-    renderExisting(box, app, record, label);
+    renderExisting(box, app, record, label, drawSignal);
   };
   showHandover(handoverOf, lifecycle, "Handover status");
   showHandover(handoverFrom, lifecycle, "Handover status");
@@ -268,16 +273,29 @@ export async function identityPage(
       app,
       facts.savedNotice,
       `Notice status for ${shortIdentity(backup.identity)}`,
+      drawSignal,
     );
-  const retiredRows: {
-    row: HTMLDivElement;
-    incoming: HandoverRecord | null;
-    outgoing: HandoverRecord | null;
-    identity: string;
-    savedNotice: string | null;
-    learnedNotice: string | null;
-  }[] = [];
-  for (const retired of retiredKeys) {
+  const loaded = await Promise.all(
+    retiredKeys.map(async (retired) => {
+      const [outgoing, incoming, retiredFacts] = await Promise.all([
+        app.store.get<HandoverRecord>("keys", `handover:${retired.identity}`),
+        app.store.get<HandoverRecord>(
+          "keys",
+          `handover-of:${retired.identity}`,
+        ),
+        session.keyFacts(retired.identity),
+      ]);
+      return {
+        identity: retired.identity,
+        incoming: incoming ?? null,
+        outgoing: outgoing ?? null,
+        savedNotice: retiredFacts.savedNotice,
+        learnedNotice: retiredFacts.learnedNotice,
+      };
+    }),
+  );
+  if (!context.live() || drawSignal.aborted) return;
+  const retiredRows = loaded.map((retired) => {
     const row = el("div", { class: "stack" });
     row.append(
       el(
@@ -295,41 +313,27 @@ export async function identityPage(
         ),
       ),
     );
-    const [outgoing, incoming, retiredFacts] = await Promise.all([
-      app.store.get<HandoverRecord>("keys", `handover:${retired.identity}`),
-      app.store.get<HandoverRecord>("keys", `handover-of:${retired.identity}`),
-      session.keyFacts(retired.identity),
-    ]);
-    if (!context.live()) return;
-    retiredRows.push({
-      row,
-      incoming: incoming ?? null,
-      outgoing: outgoing ?? null,
-      identity: retired.identity,
-      savedNotice: retiredFacts.savedNotice,
-      learnedNotice: retiredFacts.learnedNotice,
-    });
     lifecycle.append(row);
-  }
-  for (const retired of retiredRows)
     showHandover(
       retired.incoming,
-      retired.row,
+      row,
       `Delivery for ${shortIdentity(retired.identity)}`,
     );
-  for (const retired of retiredRows)
+    return { ...retired, row };
+  });
+  for (const retired of retiredRows) {
     showHandover(
       retired.outgoing,
       retired.row,
       `Delivery for ${shortIdentity(retired.identity)}`,
     );
-  for (const retired of retiredRows)
     if (retired.savedNotice)
       renderNotice(
         retired.row,
         app,
         retired.savedNotice,
         `Notice status for ${shortIdentity(retired.identity)}`,
+        drawSignal,
       );
     else if (retired.learnedNotice)
       retired.row.append(
@@ -338,8 +342,9 @@ export async function identityPage(
           "small",
         ),
       );
+  }
   const tested = await session.backupTested();
-  if (!context.live()) return;
+  if (!context.live() || drawSignal.aborted) return;
   if (!tested) {
     const banner = el("div", {
       class: "notice",
@@ -811,7 +816,7 @@ function importBackupForm(
   mode: "restore",
 ): HTMLFormElement {
   const form = el("form", {
-    class: "card",
+    class: "card stack",
     style: "margin-top:16px",
     "aria-label": "Import an encrypted backup",
   });
