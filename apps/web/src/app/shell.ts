@@ -100,6 +100,7 @@ export function buildShell(
     "div",
     { class: "footer-inner" },
     viewLink,
+    link("Recent", routes.recent),
     link("Settings", routes.preferences),
     link("About", routes.about),
     link("Source", routes.source),

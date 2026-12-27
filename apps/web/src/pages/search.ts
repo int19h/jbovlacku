@@ -366,6 +366,7 @@ export async function searchPage(
   if (!query) {
     searching.remove();
     count.textContent = "Type a word or a meaning to search.";
+    results.append(el("p", {}, link("Recent submissions", routes.recent)));
     if (app.session.preferences.searchMode === "local" && !cached) {
       const note =
         packageProblem === "invalid"

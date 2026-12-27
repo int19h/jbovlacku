@@ -186,6 +186,17 @@ async function measureOneJudgmentAdmission(
           throw error;
         }
       },
+      readTransaction<T>(operation: () => T): T {
+        database.exec("BEGIN");
+        try {
+          const result = operation();
+          database.exec("COMMIT");
+          return result;
+        } catch (error) {
+          database.exec("ROLLBACK");
+          throw error;
+        }
+      },
     };
 
     const storedObjects = new Map<string, Uint8Array>();
