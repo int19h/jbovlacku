@@ -636,7 +636,9 @@ It caps each saved deadline at one hour from the provider failure, including an 
 A new refusal can extend the deadline by at most one hour from that refusal.
 Status exposes the saved Unix timestamp in milliseconds as `retry_after`, with its `request_route`.
 Use `status --route ROUTE` to inspect another compatible provider.
-A 429 on one route does not block another route. Older profile-only deadlines migrate to the default request route.
+A 429 on one route does not block another route.
+The server records layout version 1 when it creates a new index.
+An existing index without layout version 1 stays unchanged.
 Existing stores can retain longer deadlines from older versions until a new refusal replaces them or an operator clears them.
 
 Adaptive operator runs wait at most 60 seconds at once and repeat waits until the saved deadline expires.

@@ -199,18 +199,34 @@ async function initializeService(
       : {};
     if (semanticProfile) {
       const path = join(directory, "semantic-vectors.sqlite");
-      vectors = new SqliteVectorStore(path, vectorLimits);
-      if (
-        semanticRoute !== undefined &&
-        qwenRequestRoute(
-          await vectors.storedProfile(semanticProfile),
-          semanticRoute,
-        ) === null
-      )
-        throw new Error(
-          "JVC_SEMANTIC_ROUTE is incompatible with JVC_SEMANTIC_PROFILE.",
-        );
-      scanner = new NodeVectorScanner(path);
+      try {
+        vectors = new SqliteVectorStore(path, vectorLimits);
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          error.name === "UnsupportedVectorStoreError"
+        ) {
+          console.warn(
+            JSON.stringify({
+              event: "semantic_index_unavailable",
+              message: error.message,
+            }),
+          );
+        } else throw error;
+      }
+      if (vectors) {
+        if (
+          semanticRoute !== undefined &&
+          qwenRequestRoute(
+            await vectors.storedProfile(semanticProfile),
+            semanticRoute,
+          ) === null
+        )
+          throw new Error(
+            "JVC_SEMANTIC_ROUTE is incompatible with JVC_SEMANTIC_PROFILE.",
+          );
+        scanner = new NodeVectorScanner(path);
+      }
     }
     const service = new DictionaryService(objects, coordinator, {
       assistance,

@@ -228,7 +228,6 @@ The store saves each cooldown by complete profile and request route, capped at o
 The cap limits faulty provider values. A later refusal can extend the deadline by at most another hour.
 Restarts and other generations respect the deadline only for the same profile and route.
 A Nebius 429 does not block SiliconFlow requests, or the reverse.
-Older profile-only deadlines migrate to the profile's default request route.
 Status exposes this Unix timestamp in milliseconds as `retry_after` and names its `request_route`.
 Use `status --route ROUTE` to inspect another compatible route.
 A deadline in the past needs no further wait.
@@ -339,7 +338,8 @@ Preparation also respects those reservations, so later staged inputs cannot cons
 A capacity refusal pauses the generation with `semantic_capacity` and creates no batch or provider charge.
 Completion, failure, and recovery release reservations in the same transaction as their state changes.
 The final write also enforces capacity and rolls back every vector if it fails.
-Older stores migrate their claim position and active reservations when the command opens them.
+An index without layout version 1 stays unchanged.
+The command refuses that index. The command does not delete stored vectors and it does not recompute them.
 
 SQLite metadata, page overhead, and WAL files need additional physical disk space.
 Query vectors use a separate allocation of at most 2,048 entries and 32 MiB of vector bytes.
@@ -350,6 +350,10 @@ Node scans at most 128 associations per page. One extra row determines whether a
 Set `JVC_SEMANTIC_PROFILE` to the complete profile hash from the indexing status.
 Keep the existing AI configuration and key-file path. Restart the server with its indexed data directory.
 The server reads `semantic-vectors.sqlite` beside its dictionary and spending databases.
+The server records layout version 1 when it creates a new index.
+An existing index without layout version 1 stays unchanged.
+The server starts. Meaning search stays off.
+Word pages, exact search, and publication continue.
 No key reaches the browser. The browser never receives query or document vectors.
 
 The selected generation must match the requested view and complete profile.
