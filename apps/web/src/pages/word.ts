@@ -488,6 +488,13 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     }
     return best;
   };
+  // A scroll this page makes to keep a card still. It is not the reader moving.
+  let anchoredAt = 0;
+  const keepCard = (delta: number) => {
+    if (Math.abs(delta) <= 1) return;
+    scrollBy(0, delta);
+    anchoredAt = scrollY;
+  };
   const still = (work: () => void) => {
     chain = chain.then(async () => {
       try {
@@ -506,16 +513,22 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
           });
         }
         // A reader at the top stays there when scores arrive.
-        // A loading text above this card does not push the card down.
+        // One loaded text, with one row still loading, stays put when that
+        // row arrives. A longer list at the top does not scroll.
         const atTop = scrollY <= 1;
+        const oneLoadedText =
+          list.querySelectorAll("article.definition").length === 1 &&
+          list.querySelectorAll(".definition:not([data-state='ready'])")
+            .length === 1 &&
+          [...visible].every((definition) => blocks.has(definition));
         work();
         if (!card?.isConnected || top === undefined) return;
         const anchorKey = card.dataset.key ?? "";
         if (!atTop) {
-          const delta = card.getBoundingClientRect().top - top;
-          if (Math.abs(delta) > 1) scrollBy(0, delta);
+          keepCard(card.getBoundingClientRect().top - top);
           return;
         }
+        if (!oneLoadedText) return;
         let shift = 0;
         for (const node of list.querySelectorAll<HTMLElement>(".definition")) {
           if (node.dataset.key === anchorKey) break;
@@ -524,7 +537,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
           if (node.dataset.state !== "ready") continue;
           shift += node.getBoundingClientRect().height - prior.height;
         }
-        if (Math.abs(shift) > 1) scrollBy(0, shift);
+        keepCard(shift);
       } catch (error) {
         console.error(error);
       }
@@ -1589,12 +1602,16 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   /** Whether the reader has started to read or act in the scored part. */
   const readerStarted = () => {
     const selection = getSelection();
+    // The page can scroll to keep a card still. That scroll is not reading.
+    const readerMoved =
+      part.getBoundingClientRect().top < 0 &&
+      (input || Math.abs(scrollY - anchoredAt) > 1);
     return (
       input ||
       (document.activeElement !== null &&
         part.contains(document.activeElement)) ||
       Boolean(selection && selection.rangeCount && !selection.isCollapsed) ||
-      part.getBoundingClientRect().top < 0
+      readerMoved
     );
   };
   if (personal)
