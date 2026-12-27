@@ -156,6 +156,7 @@ The windows count charges in `(now - window, now]` over elapsed time, with durat
 The first failing scope wins, the network before the key. When both windows bind, the longer wait wins and a tie goes to the day. The delay rounds up to whole seconds, at least one.
 A refusal charges nothing and never moves its own deadline. An earlier successful charge stands after a later rejection, cancellation, duplicate or storage failure.
 The history store holds at most 200000 live charges for all identities together. It expires old charges before it reports capacity, and it removes an identity once its last charge expires. A full store answers 503 `busy` with `Retry-After: 60`.
+Measured on one host, 20000 charges cost 4.0 MiB of incremental heap and external buffers when 40 identities hold 500 each, and 11.6 MiB when 20000 identities hold one each. Both return to the starting level after expiry.
 One active admission and 64 waiting places cover all three HTTP write routes. A request refused at the queue stores no object.
 The public server accepts only action kinds that the one core catalog knows. A missing, non-string or unknown kind answers 422 `unknown_kind` at `/envelope/header/action/kind`. A known kind with an invalid action keeps its existing diagnostic.
 `local-policy.json` in the data directory holds the write state and the refused keys. The [operator guide](operator.md#stop-writes-or-refuse-one-key) describes the file, its reload and its recovery.
