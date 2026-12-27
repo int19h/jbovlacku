@@ -27,15 +27,10 @@ import type {
 
 import type { SqliteConnection } from "../sqlite.ts";
 export interface VectorLimits {
-  associations: number;
-  vectors: number;
-  bytes: number;
+  associations?: number;
+  vectors?: number;
+  bytes?: number;
 }
-export const DEFAULT_VECTOR_LIMITS: VectorLimits = {
-  associations: 300000,
-  vectors: 100000,
-  bytes: 2 * 1024 ** 3,
-};
 const fail = (code: string, message: string): never => {
   throw new SemanticError(409, code, message);
 };
@@ -98,7 +93,7 @@ export class SqlVectorStore implements VectorStore {
   }
   constructor(
     private sql: SqliteConnection,
-    private limits = DEFAULT_VECTOR_LIMITS,
+    private limits: VectorLimits = {},
   ) {
     if (Object.values(limits).some((n) => !Number.isSafeInteger(n) || n < 1))
       throw new Error("The vector store limits are invalid.");
@@ -449,6 +444,34 @@ export class SqlVectorStore implements VectorStore {
       )
       .map((row) => this.generationRow(String(row.id)));
   }
+  async listGenerations(): Promise<
+    Array<{
+      id: string;
+      state: string;
+      entries: number;
+      current: boolean;
+      previous: boolean;
+      built_by: "server" | "operator";
+    }>
+  > {
+    return this.sql
+      .exec(
+        `SELECT g.id, g.state,
+        (SELECT COUNT(*) FROM semantic_associations a WHERE a.generation=g.id) AS entries,
+        EXISTS(SELECT 1 FROM semantic_current c WHERE c.generation=g.id) AS current,
+        EXISTS(SELECT 1 FROM semantic_current c WHERE c.rollback=g.id) AS previous,
+        EXISTS(SELECT 1 FROM semantic_background_owned o WHERE o.generation=g.id) AS owned
+       FROM semantic_generations g ORDER BY g.id`,
+      )
+      .map((row) => ({
+        id: String(row.id),
+        state: String(row.state),
+        entries: Number(row.entries),
+        current: Number(row.current) === 1,
+        previous: Number(row.previous) === 1,
+        built_by: Number(row.owned) === 1 ? "server" : "operator",
+      }));
+  }
   async published(view: string): Promise<IndexGeneration[]> {
     return this.sql
       .exec(
@@ -600,11 +623,20 @@ export class SqlVectorStore implements VectorStore {
     const reserved = this.sql.exec(
       "SELECT COALESCE(SUM(vectors),0) AS vectors,COALESCE(SUM(bytes),0) AS bytes FROM semantic_capacity_reservations",
     )[0];
+    const room = (used: number, add: number, limit: number | undefined) =>
+      limit === undefined || used + add <= limit;
     return (
-      Number(row.associations) + associations <= this.limits.associations &&
-      Number(row.vectors) + Number(reserved.vectors) + vectors <=
-        this.limits.vectors &&
-      Number(row.bytes) + Number(reserved.bytes) + bytes <= this.limits.bytes
+      room(Number(row.associations), associations, this.limits.associations) &&
+      room(
+        Number(row.vectors) + Number(reserved.vectors),
+        vectors,
+        this.limits.vectors,
+      ) &&
+      room(
+        Number(row.bytes) + Number(reserved.bytes),
+        bytes,
+        this.limits.bytes,
+      )
     );
   }
   private allocation(associations: number, vectors: number, bytes: number) {
@@ -634,7 +666,8 @@ export class SqlVectorStore implements VectorStore {
       !hash(context.view, "jve1:") ||
       !Number.isInteger(context.eligible) ||
       context.eligible < 0 ||
-      context.eligible > this.limits.associations
+      (this.limits.associations !== undefined &&
+        context.eligible > this.limits.associations)
     )
       fail("semantic_context", "The indexing context is invalid.");
     const id = crypto.randomUUID();
