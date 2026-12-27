@@ -1567,6 +1567,67 @@ fn incomplete_transfer_does_not_make_a_pending_cutoff_publication_certainly_excl
 }
 
 #[test]
+fn rafsi_gate_complete_empty_cutoff_with_missing_predecessor_is_unknown_now() {
+    // Spec row 10 (Carbon 3): an active claim and a retired definition, plus another
+    // key's definition B with a missing predecessor and that key's complete empty
+    // compromise cutoff on a separate branch. B is certainly outside retained history,
+    // but the core reports only own_history_pending, so the definition gate stays
+    // unresolved and the pair is unknown now. A2 will give the resolved exclusion
+    // priority over the missing predecessor; do not freeze that wait.
+    let mut f = native_rafsi_fixture();
+    let (claim, _) = rafsi(&mut f, 3);
+    let d = native(&mut f, 4);
+    f.event(
+        4,
+        vec![d.clone()],
+        json!({"kind":"status.set","target":d,"value":"deprecated"}),
+        None,
+    );
+    let mut body: Value = serde_json::from_slice(&f.input.bodies[&f.d]).unwrap();
+    body["legacy"] = Value::Null;
+    let b = f.event(
+        5,
+        vec![fake("jve1:")],
+        json!({"kind":"definition.publish","word":word_id(&body["word"]).unwrap(),"language":"en","parents":[],"origin":"native"}),
+        Some(body),
+    );
+    f.compromise(5, vec![], vec![]);
+    let result = evaluate_observed(&f.input);
+    assert!(result.receipts[&b].reasons.contains("own_history_pending"));
+    assert!(
+        !result.receipts[&b]
+            .reasons
+            .contains("outside_retained_history")
+    );
+    assert_eq!(
+        result.publications[&claim].eligible,
+        jvc_state::Eligibility::Unknown
+    );
+}
+
+#[test]
+fn rafsi_gate_pending_cutoff_notice_with_missing_predecessor_is_unknown() {
+    // Spec row 11 (Carbon 3): an active claim and a retired definition, plus another
+    // definition under a pending cutoff whose notice has a missing own predecessor.
+    let mut f = native_rafsi_fixture();
+    let (claim, _) = rafsi(&mut f, 3);
+    let d = native(&mut f, 4);
+    f.event(
+        4,
+        vec![d.clone()],
+        json!({"kind":"status.set","target":d,"value":"deprecated"}),
+        None,
+    );
+    f.compromise(5, vec![fake("jve1:")], vec![fake("jve1:")]);
+    native(&mut f, 5);
+    let result = evaluate_observed(&f.input);
+    assert_eq!(
+        result.publications[&claim].eligible,
+        jvc_state::Eligibility::Unknown
+    );
+}
+
+#[test]
 fn rafsi_gate_ignores_inert_definitions_without_losing_missing_definition_uncertainty() {
     for deprecated in [false, true] {
         let mut f = native_rafsi_fixture();
