@@ -240,7 +240,12 @@ test("B1 only a first public admission records a native definition, revision, or
     },
     drafted.body,
   );
-  imported.carriers.push(bulk);
+  if (bulk.body === null || typeof bulk.body !== "object" || Array.isArray(bulk.body))
+    throw new Error("The native revision body is not an object.");
+  imported.carriers.push({
+    envelope: bulk.envelope,
+    body: bulk.body as Record<string, any>,
+  });
   const proposal = join(dir, "proposal");
   await publishProposal(proposal, source, manifest, imported);
 

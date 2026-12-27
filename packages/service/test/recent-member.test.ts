@@ -526,7 +526,7 @@ test("B8 a memory log restores the same member into an empty log", async (contex
   (destService.options as { selectedView?: string }).selectedView = view.envelope.id;
   const loaded = await destService.admitMany([bytes]);
   assert.equal(loaded.receipts[0].admission, "accepted");
-  assert.deepEqual(dest.submissionRows, []);
+  assert.deepEqual([...dest.submissionRows], []);
   const revision = dest.state.revision;
   const snapshot = dest.state.snapshot;
   await dest.restoreSubmissions(member);

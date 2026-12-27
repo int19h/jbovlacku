@@ -1072,6 +1072,17 @@ test("fresh claims seek past saved progress and retry lookup uses its own index"
           throw failure;
         }
       },
+      readTransaction(operation) {
+        database.exec("BEGIN");
+        try {
+          const result = operation();
+          database.exec("COMMIT");
+          return result;
+        } catch (failure) {
+          database.exec("ROLLBACK");
+          throw failure;
+        }
+      },
     });
     try {
       const rows = documents(4096);
