@@ -94,7 +94,13 @@ import {
   type Evaluation,
   type EvaluationRequest,
   type VirtualDescriptor,
+  type PreparedAdmission,
 } from "../../core/src/index.ts";
+import {
+  OPEN_WRITE_POLICY,
+  WriteQueue,
+  type WritePolicy,
+} from "./write-gate.ts";
 import {
   MemoryPartStore,
   SnapshotEvents,
@@ -131,6 +137,7 @@ export class ApiError extends Error {
     message: string,
     public event: string | null = null,
     public field: string | null = null,
+    public retryAfter: number | null = null,
   ) {
     super(message);
   }
@@ -380,6 +387,8 @@ export interface ServiceOptions {
   reportError?: (error: unknown) => void;
   reportSemanticStatus?: (message: string) => void;
   allowPrototypeBatch?: boolean;
+  /** The local write policy. Without it, writes are open and no key is refused. */
+  writePolicy?: () => WritePolicy;
   /**
    * Lower response bounds, for tests of the cut states. A value above the
    * documented bound is ignored, so the contract never widens.
@@ -417,6 +426,7 @@ export class DictionaryService {
   private partReferences = new Map<string, number>();
   private cachedPackages = new Map<string, MaterializedPackages>();
   private now: () => number;
+  private writeQueue = new WriteQueue();
   private assistance: AssistanceService;
   private semantic?: SemanticSearch;
   private backgroundSemantic?: BackgroundSemanticIndexer;
@@ -2360,6 +2370,65 @@ export class DictionaryService {
       body_hash: event.body_hash,
     };
   }
+  private writePolicy(): WritePolicy {
+    return this.options.writePolicy?.() ?? OPEN_WRITE_POLICY;
+  }
+  /** The stop and the refused keys, for one event or a whole batch. */
+  private checkWritePolicy(prepared: readonly PreparedAdmission[]): void {
+    const policy = this.writePolicy();
+    if (policy.writes === "stopped")
+      throw new ApiError(
+        503,
+        "writes_stopped",
+        "This server does not accept new records at the moment. The browser sends the record again later.",
+        null,
+        null,
+        300,
+      );
+    for (const p of prepared)
+      if (policy.refusedKeys.has(p.header.issuer))
+        throw new ApiError(
+          403,
+          "admission_refused",
+          "This server does not accept records from this key.",
+          p.id,
+        );
+  }
+  /** One active place and 64 waiting places, released on every exit. */
+  private async queued<T>(op: () => Promise<T>): Promise<T> {
+    const release = await this.writeQueue.enter();
+    if (!release)
+      throw new ApiError(
+        503,
+        "busy",
+        "Admission is busy.",
+        null,
+        null,
+        1,
+      );
+    try {
+      return await op();
+    } finally {
+      release();
+    }
+  }
+  /** The HTTP single-event route. Direct admission stays independent. */
+  private async httpEvent(
+    request: Request,
+    network: string,
+  ): Promise<Response> {
+    this.checkWritePolicy([]);
+    const prepared = prepareAdmission(await this.requestBytes(request));
+    this.checkWritePolicy([prepared]);
+    return this.queued(async () => {
+      this.checkWritePolicy([prepared]);
+      const result = await this.admitPrepared([prepared], true);
+      return json(
+        result.receipts[0],
+        result.receipts[0].admission === "accepted" ? 201 : 200,
+      );
+    });
+  }
   async admit(bytes: Uint8Array): Promise<Response> {
     const result = await this.admitMany([bytes]);
     return json(
@@ -2368,14 +2437,20 @@ export class DictionaryService {
     );
   }
   async admitMany(requests: Uint8Array[]) {
-    if (this.options.asyncMaterialization) await this.initialize();
     if (requests.length < 1 || requests.length > 3000)
       throw new ApiError(
         413,
         "size",
         "Batch must contain 1 through 3000 events.",
       );
-    const prepared = requests.map(prepareAdmission);
+    return this.admitPrepared(requests.map(prepareAdmission), false);
+  }
+  /** Store prepared records and commit them. Only the HTTP routes gate this. */
+  private async admitPrepared(
+    prepared: PreparedAdmission[],
+    gated: boolean,
+  ) {
+    if (this.options.asyncMaterialization) await this.initialize();
     const projections = new Map<string, StoredVerifiedRecord>();
     const semanticProjections = new Map<string, StoredSemanticRecord>();
     const preparedEnvelopes = new Map<string, string>();
@@ -2404,6 +2479,7 @@ export class DictionaryService {
     }
     const outcome = await this.withAdmissionLock(async () => {
       for (let attempt = 0; attempt < 20; attempt++) {
+        if (gated) this.checkWritePolicy(prepared);
         const state = await this.coordinator.load();
         const kept = this.ensureKeptState(state);
         const overrides = new Map<string, StoredEvent>();
@@ -2691,19 +2767,21 @@ export class DictionaryService {
             field: error instanceof ApiError ? error.field : null,
           },
           error.status,
-          error instanceof PatternError && error.code === "search_busy"
-            ? { "Retry-After": "1" }
-            : (error instanceof AssistanceError ||
-                  error instanceof SemanticError) &&
-                typeof error.retryAfterMs === "number" &&
-                Number.isFinite(error.retryAfterMs) &&
-                error.retryAfterMs > 0
-              ? {
-                  "Retry-After": String(
-                    Math.max(1, Math.ceil(error.retryAfterMs / 1000)),
-                  ),
-                }
-              : {},
+          error instanceof ApiError && error.retryAfter !== null
+            ? { "Retry-After": String(error.retryAfter) }
+            : error instanceof PatternError && error.code === "search_busy"
+              ? { "Retry-After": "1" }
+              : (error instanceof AssistanceError ||
+                    error instanceof SemanticError) &&
+                  typeof error.retryAfterMs === "number" &&
+                  Number.isFinite(error.retryAfterMs) &&
+                  error.retryAfterMs > 0
+                ? {
+                    "Retry-After": String(
+                      Math.max(1, Math.ceil(error.retryAfterMs / 1000)),
+                    ),
+                  }
+                : {},
         );
       else if (isAbortError(request.signal, error))
         response = json(
@@ -2780,6 +2858,7 @@ export class DictionaryService {
         },
       });
     if (request.method === "POST" && path === "/prototype/batch") {
+      this.checkWritePolicy([]);
       if (!this.options.allowPrototypeBatch)
         throw new ApiError(
           503,
@@ -2802,7 +2881,18 @@ export class DictionaryService {
         : text.split("\n");
       if (lines.some((line) => line.length === 0))
         throw new ApiError(400, "transport", "Batch contains a blank line.");
-      return json(await this.admitMany(lines.map(utf8)), 201);
+      if (lines.length < 1 || lines.length > 3000)
+        throw new ApiError(
+          413,
+          "size",
+          "Batch must contain 1 through 3000 events.",
+        );
+      const prepared = lines.map((line) => prepareAdmission(utf8(line)));
+      this.checkWritePolicy(prepared);
+      return this.queued(async () => {
+        this.checkWritePolicy(prepared);
+        return json(await this.admitPrepared(prepared, true), 201);
+      });
     }
     const assistance = await this.assistance.route(
       request,
@@ -2887,42 +2977,55 @@ export class DictionaryService {
       );
     }
     if (request.method === "POST" && path === "/events")
-      return this.admit(await this.requestBytes(request));
+      return this.httpEvent(request, network);
     if (request.method === "POST" && path === "/import-selections") {
+      this.checkWritePolicy([]);
+      if (!this.options.allowPrototypeBatch)
+        throw new ApiError(
+          403,
+          "selection_refused",
+          "This server does not accept import selections.",
+        );
       const selection = prepareSelection(
         await this.requestBytes(request, 16 * 1024 * 1024),
       );
-      await this.objects.put(selection.hash, utf8(selection.canonical));
-      this.importSelections.set(selection.hash, selection.ids);
-      return this.withAdmissionLock(async () => {
-        for (let attempt = 0; attempt < 20; attempt++) {
-          const state = await this.coordinator.load();
-          const kept = this.ensureKeptState(state);
-          if (state.selections.includes(selection.hash)) {
-            return json({ hash: selection.hash, bytes: selection.bytes, count: selection.count });
-          }
-          const next = {
-            ...state,
-            revision: state.revision + 1,
-            selections: [...state.selections, selection.hash],
-          };
-          const staged = await this.stageSnapshot(kept, state, {}, next.selections, []);
-          let committed = false;
-          try {
-            next.snapshot = staged.snapshot.snapshot;
-            committed = await this.coordinator.compareAndSwap(state.revision, next, staged.snapshot, []);
-            if (committed) {
-              staged.commit();
-              this.snapshotRevisions.set(staged.snapshot.snapshot, next.revision);
-              this.rememberDelta(staged.snapshot.snapshot, state.snapshot, []);
-              if (this.options.asyncMaterialization) this.queueMaterialization(staged.snapshot);
-              return json({ hash: selection.hash, bytes: selection.bytes, count: selection.count }, 201);
+      return this.queued(async () => {
+        this.checkWritePolicy([]);
+        await this.objects.put(selection.hash, utf8(selection.canonical));
+        return this.withAdmissionLock(async () => {
+          for (let attempt = 0; attempt < 20; attempt++) {
+            this.checkWritePolicy([]);
+            const state = await this.coordinator.load();
+            const kept = this.ensureKeptState(state);
+            if (state.selections.includes(selection.hash)) {
+              this.importSelections.set(selection.hash, selection.ids);
+              return json({ hash: selection.hash, bytes: selection.bytes, count: selection.count });
             }
-          } finally {
-            if (!committed) staged.rollback();
+            const next = {
+              ...state,
+              revision: state.revision + 1,
+              selections: [...state.selections, selection.hash],
+            };
+            const staged = await this.stageSnapshot(kept, state, {}, next.selections, []);
+            let committed = false;
+            try {
+              next.snapshot = staged.snapshot.snapshot;
+              committed = await this.coordinator.compareAndSwap(state.revision, next, staged.snapshot, []);
+              if (committed) {
+                staged.commit();
+                // The cache names a selection only once it is committed.
+                this.importSelections.set(selection.hash, selection.ids);
+                this.snapshotRevisions.set(staged.snapshot.snapshot, next.revision);
+                this.rememberDelta(staged.snapshot.snapshot, state.snapshot, []);
+                if (this.options.asyncMaterialization) this.queueMaterialization(staged.snapshot);
+                return json({ hash: selection.hash, bytes: selection.bytes, count: selection.count }, 201);
+              }
+            } finally {
+              if (!committed) staged.rollback();
+            }
           }
-        }
-        throw new ApiError(503, "busy", "Selection admission is busy.");
+          throw new ApiError(503, "busy", "Selection admission is busy.");
+        });
       });
     }
     if (request.method === "POST" && path === "/search") {
