@@ -27,15 +27,10 @@ import type {
 
 import type { SqliteConnection } from "../sqlite.ts";
 export interface VectorLimits {
-  associations: number;
-  vectors: number;
-  bytes: number;
+  associations?: number;
+  vectors?: number;
+  bytes?: number;
 }
-export const DEFAULT_VECTOR_LIMITS: VectorLimits = {
-  associations: 300000,
-  vectors: 100000,
-  bytes: 2 * 1024 ** 3,
-};
 const fail = (code: string, message: string): never => {
   throw new SemanticError(409, code, message);
 };
@@ -98,7 +93,7 @@ export class SqlVectorStore implements VectorStore {
   }
   constructor(
     private sql: SqliteConnection,
-    private limits = DEFAULT_VECTOR_LIMITS,
+    private limits: VectorLimits = {},
   ) {
     if (Object.values(limits).some((n) => !Number.isSafeInteger(n) || n < 1))
       throw new Error("The vector store limits are invalid.");
@@ -600,11 +595,20 @@ export class SqlVectorStore implements VectorStore {
     const reserved = this.sql.exec(
       "SELECT COALESCE(SUM(vectors),0) AS vectors,COALESCE(SUM(bytes),0) AS bytes FROM semantic_capacity_reservations",
     )[0];
+    const room = (used: number, add: number, limit: number | undefined) =>
+      limit === undefined || used + add <= limit;
     return (
-      Number(row.associations) + associations <= this.limits.associations &&
-      Number(row.vectors) + Number(reserved.vectors) + vectors <=
-        this.limits.vectors &&
-      Number(row.bytes) + Number(reserved.bytes) + bytes <= this.limits.bytes
+      room(Number(row.associations), associations, this.limits.associations) &&
+      room(
+        Number(row.vectors) + Number(reserved.vectors),
+        vectors,
+        this.limits.vectors,
+      ) &&
+      room(
+        Number(row.bytes) + Number(reserved.bytes),
+        bytes,
+        this.limits.bytes,
+      )
     );
   }
   private allocation(associations: number, vectors: number, bytes: number) {
@@ -634,7 +638,8 @@ export class SqlVectorStore implements VectorStore {
       !hash(context.view, "jve1:") ||
       !Number.isInteger(context.eligible) ||
       context.eligible < 0 ||
-      context.eligible > this.limits.associations
+      (this.limits.associations !== undefined &&
+        context.eligible > this.limits.associations)
     )
       fail("semantic_context", "The indexing context is invalid.");
     const id = crypto.randomUUID();

@@ -605,7 +605,7 @@ The Node host serves meaning searches from compatible published vectors with exa
 New definitions remain pending while unchanged definitions stay searchable. Optional background indexing uses the same host budgets without stopping dictionary reads.
 `JVC_SEMANTIC_ROUTE` selects a compatible route for server queries and background indexing.
 `JVC_SEMANTIC_STORE_ASSOCIATIONS`, `JVC_SEMANTIC_STORE_VECTORS`, and `JVC_SEMANTIC_STORE_BYTES` set the derived-store quotas.
-Their defaults remain 300,000 associations, 100,000 vectors, and 2 GiB. The operator command uses the same values.
+An omitted quota is off. The operator command uses the same values.
 
 Stale event bindings count as pending. Operator status compares every binding field against the retained snapshot.
 Background indexing rebuilds stale associations after an extraction change, even within the same snapshot.

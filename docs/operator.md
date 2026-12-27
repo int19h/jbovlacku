@@ -96,6 +96,33 @@ The table below lists every file and subdirectory in `JVC_DATA_DIR` and what los
 An index in `semantic-vectors.sqlite` without layout version 1 stays unchanged.
 The server starts. Meaning search stays off. Word pages, exact search, and publication continue.
 
+## Meaning index limits
+
+`JVC_SEMANTIC_STORE_ASSOCIATIONS`, `JVC_SEMANTIC_STORE_VECTORS`, and `JVC_SEMANTIC_STORE_BYTES` are optional.
+Leave a variable unset to turn that limit off.
+A set value is a positive safe integer.
+The server and the operator indexing command use the same values.
+Limits on one request and the spending limits in the next section stay.
+
+After an update, the server builds a new generation.
+Meaning search is incomplete until that generation is complete.
+The previous generation stays available for rollback.
+
+The server removes only a generation that it built.
+A generation from the operator command stays until you retire it.
+Stop the server.
+From the repository root, list generations with `status`, then retire one with `retire`.
+`current` in the status output is the published generation.
+
+```sh
+npx tsx apps/server/src/semantic-cli.ts --data "$JVC_DATA_DIR" --command status --job "$JVC_INDEX_JOB"
+npx tsx apps/server/src/semantic-cli.ts --data "$JVC_DATA_DIR" --command retire --job "$JVC_INDEX_JOB"
+```
+
+Set `JVC_INDEX_JOB` to the generation you want to read or retire.
+The retire command refuses a generation that is still current or the rollback generation.
+The indexing guide states the same commands and the store limits.
+
 ## What AI help can cost
 
 When `JVC_AI_ENABLED=enabled` is set, the server enforces five spending limits and one concurrency limit across all its paid provider calls.

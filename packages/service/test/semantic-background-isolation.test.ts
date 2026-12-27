@@ -723,12 +723,39 @@ test("full storage before job creation keeps its cooldown and log state", async 
   await background.close();
   background = f.host();
   await background.cycle();
-  assert.equal(attempts, 1);
+  assert.equal(attempts, 2, "A start retries a capacity wait at once");
+  await background.cycle();
+  assert.equal(attempts, 2, "The same process keeps the new capacity wait");
   f.advance(3590000);
   await background.cycle();
   assert.equal(attempts, 2);
   assert.equal(f.reports.length, 1);
   assert.equal(await charge(f.budget), 0);
+});
+
+test("a skipped capacity retry stays closed for the rest of the process", async (t) => {
+  let attempts = 0;
+  let checks = 0;
+  const f = await fixture(t, async () => success());
+  t.mock.method(f.store, "create", async () => {
+    attempts++;
+    throw new AssistanceError(409, "semantic_capacity", "Full synthetic store");
+  });
+  let background = f.host();
+  await background.cycle().catch(() => {});
+  assert.equal(attempts, 1);
+  await background.close();
+  f.options.needed = async () => {
+    checks++;
+    return false;
+  };
+  background = f.host();
+  await background.cycle();
+  assert.equal(checks, 1, "A start passes a capacity wait once");
+  assert.equal(attempts, 1);
+  await background.cycle();
+  assert.equal(checks, 1, "The same process keeps the capacity wait");
+  assert.equal(attempts, 1);
 });
 
 test("restart preserves an exhausted probe round and an unrelated input hold", async (t) => {
@@ -1108,7 +1135,7 @@ test("capacity refusal during expired-source replacement waits and then recovers
     f.advance(5000);
     await background.cycle();
   }
-  assert.equal(attempts, 1);
+  assert.equal(attempts, 2, "A start retries a capacity wait at once");
   assert.equal(f.reports.length, 2);
   f.advance(3540000);
   await background.cycle();
