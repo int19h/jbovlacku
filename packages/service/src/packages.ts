@@ -104,6 +104,8 @@ export interface MaterializedPackages {
   searchRafsiClaims?: SearchRafsiClaims;
   /** Private cache metadata. Null means that publication receipts are unavailable. */
   effectiveDefinitions?: string[] | null;
+  /** Retained rafsi claims that count, under the same condition as definitions. */
+  effectiveClaims?: string[] | null;
   /** Eligible active and retired definitions under the selected view. */
   searchDefinitions?: Record<string, "active" | "retired">;
   searchView?: string;
@@ -298,6 +300,7 @@ export async function buildPackages(
   partStore?: PackagePartWriter,
   splitLimits?: PackageSplitLimits,
   onPartReferenced?: (hash: string) => void,
+  effectiveClaims?: string[] | null,
 ): Promise<MaterializedPackages> {
   const targetParts: PackagePartWriter = partStore ?? objects;
   const entries: SearchEntry[] = [];
@@ -306,6 +309,10 @@ export async function buildPackages(
     effectiveDefinitions === undefined
       ? undefined
       : new Set(effectiveDefinitions ?? []);
+  // A rafsi claim counts under the same condition as a definition: an effective
+  // receipt. An excluded, inert or bodyless claim is left out of every index.
+  const includedClaims =
+    effectiveClaims === undefined ? undefined : new Set(effectiveClaims ?? []);
   // Rafsi spellings from retained claim bodies, by word ID.
   const rafsiByWord = new Map<string, Set<string>>();
   const incompleteRafsi = new Set<string>();
@@ -393,6 +400,7 @@ export async function buildPackages(
     }
   }
   for await (const record of records("rafsi.publish")) {
+    if (includedClaims && !includedClaims.has(record.id)) continue;
     const word = String(record.word);
     const claims = Object.hasOwn(rafsiClaims, word)
       ? rafsiClaims[word]
@@ -500,6 +508,14 @@ export async function buildPackages(
           )
             changedLanguages.add(entry.language);
     }
+    // A cutoff that changes only claims must still rebuild the rafsi metadata.
+    if (
+      reuse &&
+      effectiveClaims !== undefined &&
+      !sameEffectiveDefinitions(reuse.previous.effectiveClaims, effectiveClaims)
+    )
+      for (const entry of reuse.previous.entries)
+        changedLanguages.add(entry.language);
     if (version === 2 && reuse && searchDefinitions)
       for (const entry of entries)
         if (
@@ -598,6 +614,7 @@ export async function buildPackages(
       ),
       searchRafsiClaims: rafsiClaims,
       ...(effectiveDefinitions !== undefined ? { effectiveDefinitions } : {}),
+      ...(effectiveClaims !== undefined ? { effectiveClaims } : {}),
       ...(searchDefinitions ? { searchDefinitions, searchView } : {}),
       packages: await build(entries, 1),
       packages2: await build(entries2, 2),

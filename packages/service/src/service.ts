@@ -1024,6 +1024,7 @@ export class DictionaryService {
               const effectiveDefinitions = this.packageDefinitionIds(
                 session.state,
               );
+              const effectiveClaims = this.packageClaimIds(session.state);
               if (
                 !payload.packages.searchRafsi ||
                 !payload.packages.searchMeta ||
@@ -1042,6 +1043,10 @@ export class DictionaryService {
                   payload.packages.effectiveDefinitions,
                   effectiveDefinitions,
                 ) ||
+                !sameEffectiveDefinitions(
+                  payload.packages.effectiveClaims,
+                  effectiveClaims,
+                ) ||
                 !(await this.hasAllPackageParts(payload.packages))
               )
                 payload.packages = await buildPackages(
@@ -1057,6 +1062,7 @@ export class DictionaryService {
                   this.parts,
                   this.options.packageSplitLimits,
                   (hash) => this.touchPart(hash),
+                  effectiveClaims,
                 );
             } catch (error) {
               session.free();
@@ -1583,6 +1589,7 @@ export class DictionaryService {
     const pending = this.evaluation(snapshot)
       .then(async (evaluation) => {
         const effectiveDefinitions = this.packageDefinitionIds(evaluation);
+        const effectiveClaims = this.packageClaimIds(evaluation);
         const base = this.packageBases.get(snapshot.snapshot);
         previous = base
           ? await this.packageCache.get(base.snapshot)
@@ -1600,6 +1607,7 @@ export class DictionaryService {
             previous.effectiveDefinitions,
             effectiveDefinitions,
           ) &&
+          sameEffectiveDefinitions(previous.effectiveClaims, effectiveClaims) &&
           (await this.hasAllPackageParts(previous))
         ) {
           this.touchPackageSet(previous);
@@ -1618,6 +1626,7 @@ export class DictionaryService {
           this.parts,
           this.options.packageSplitLimits,
           (hash) => this.touchPart(hash),
+          effectiveClaims,
         );
       })
       .then(async (built) => {
@@ -1729,12 +1738,22 @@ export class DictionaryService {
     );
   }
   private packageDefinitionIds(evaluation: Evaluation): string[] | null {
+    return this.packagePublicationIds(evaluation, "definition.publish");
+  }
+  private packageClaimIds(evaluation: Evaluation): string[] | null {
+    return this.packagePublicationIds(evaluation, "rafsi.publish");
+  }
+  /** A publication counts under one condition: an effective receipt. */
+  private packagePublicationIds(
+    evaluation: Evaluation,
+    kind: "definition.publish" | "rafsi.publish",
+  ): string[] | null {
     if (evaluation.reasons.includes("resource_unavailable")) return null;
     // A missing selected view does not invalidate graph and body receipts.
     return sorted(
       Object.keys(evaluation.publications).filter(
         (id) =>
-          evaluation.publications[id].kind === "definition.publish" &&
+          evaluation.publications[id].kind === kind &&
           evaluation.receipts[id]?.interpretation === "effective",
       ),
     );

@@ -61,27 +61,31 @@ function wordRafsi(
 ): string[] {
   const assignments = new Map<
     string,
-    { first: [string, string | null]; shown: boolean }
+    { first: [string, string | null] | null; shown: boolean }
   >();
   for (const claim of claims) {
     const publication = evaluation.publications[claim[0]];
     if (!publication?.assignment || publication.eligible === "not_selected")
       continue;
-    const assignment = assignments.get(publication.assignment);
-    if (!assignment)
-      assignments.set(publication.assignment, {
-        first: claim,
-        shown: publication.eligible !== "inactive",
-      });
-    else {
-      if (claim[0] < assignment.first[0]) assignment.first = claim;
-      if (publication.eligible !== "inactive") assignment.shown = true;
+    // A claim that does not count (excluded, inert or bodyless) never hides
+    // one that counts: only counting claims become the first of an assignment.
+    const counts =
+      evaluation.receipts[claim[0]]?.interpretation === "effective";
+    const assignment = assignments.get(publication.assignment) ?? {
+      first: null,
+      shown: false,
+    };
+    if (counts) {
+      assignment.shown = true;
+      if (!assignment.first || claim[0] < assignment.first[0])
+        assignment.first = claim;
     }
+    assignments.set(publication.assignment, assignment);
   }
   const spellings = new Set<string>();
   for (const { first, shown } of assignments.values()) {
-    const spelling = first[1];
-    if (shown && spelling !== null && spelling.length <= PREVIEW_RAFSI_LENGTH)
+    const spelling = first?.[1];
+    if (shown && spelling != null && spelling.length <= PREVIEW_RAFSI_LENGTH)
       spellings.add(spelling);
   }
   return [...spellings].sort().slice(0, PREVIEW_RAFSI_COUNT);

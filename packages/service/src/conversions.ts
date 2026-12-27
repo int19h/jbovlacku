@@ -217,9 +217,12 @@ export function collectWord(
     (index.get(word ?? "") ?? []).filter(
       (publication) => publication.eligible !== "not_selected",
     );
+  // A definition and a rafsi claim count under the same condition: an
+  // effective receipt. An excluded, inert or bodyless claim is left out.
   const publications = selected(id).filter(
     (publication) =>
-      publication.kind !== "definition.publish" ||
+      (publication.kind !== "definition.publish" &&
+        publication.kind !== "rafsi.publish") ||
       evaluation.receipts[publication.id]?.interpretation === "effective",
   );
   // A word whose definitions all lack their bodies gives no group.
