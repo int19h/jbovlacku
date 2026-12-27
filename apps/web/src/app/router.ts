@@ -1,3 +1,4 @@
+import { wordLink } from "./word-link.ts";
 /**
  * Client routing. Every route preserves browser history. Query changes while
  * typing use replace-state and a stable navigation state when selected.
@@ -221,8 +222,7 @@ export const routes = {
     if (language) params.set("lang", language);
     return `/search${params.size ? `?${params}` : ""}`;
   },
-  word: (spellingOrId: string, language?: string) =>
-    `/word/${encodeURIComponent(spellingOrId)}${language ? `?lang=${encodeURIComponent(language)}` : ""}`,
+  word: wordLink,
   definition: (id: string) => `/definition/${encodeURIComponent(id)}`,
   rafsi: (spelling: string) => `/rafsi/${encodeURIComponent(spelling)}`,
   identity: (key: string) => `/identity/${encodeURIComponent(key)}`,
