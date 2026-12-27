@@ -2373,10 +2373,8 @@ fn check_saved_state(
     let mut root_nodes: std::collections::HashMap<&str, Vec<&Node>> =
         std::collections::HashMap::new();
     let mut issuers = std::collections::HashSet::new();
-    let mut required_compromises = std::collections::HashSet::new();
-    let mut possible_compromises = std::collections::HashSet::new();
-    let mut required_pending_cutoffs = std::collections::HashSet::new();
-    let mut possible_pending_cutoffs = std::collections::HashSet::new();
+    let mut compromises = std::collections::HashSet::new();
+    let mut pending_cutoffs = std::collections::HashSet::new();
     let mut register_node_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut observed_claims_by_account: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut account_sets_by_key = std::collections::HashMap::new();
@@ -2420,11 +2418,9 @@ fn check_saved_state(
                     // cutoff is pending exactly while the notice's own history is
                     // incomplete.
                     let pending = !complete.contains(node.id.as_str());
-                    possible_compromises.insert(node.issuer.as_str());
-                    required_compromises.insert(node.issuer.as_str());
+                    compromises.insert(node.issuer.as_str());
                     if pending {
-                        possible_pending_cutoffs.insert(node.issuer.as_str());
-                        required_pending_cutoffs.insert(node.issuer.as_str());
+                        pending_cutoffs.insert(node.issuer.as_str());
                     }
                 }
                 "status.set" => {
@@ -2482,10 +2478,8 @@ fn check_saved_state(
             .get(actor)
             .is_some_and(|set| set.contains(&node.id));
         let incomplete = !complete.contains(node.id.as_str());
-        if ((incomplete || required_pending_cutoffs.contains(node.issuer.as_str())) && !suspended)
-            || (suspended
-                && !incomplete
-                && !possible_pending_cutoffs.contains(node.issuer.as_str()))
+        if ((incomplete || pending_cutoffs.contains(node.issuer.as_str())) && !suspended)
+            || (suspended && !incomplete && !pending_cutoffs.contains(node.issuer.as_str()))
         {
             return Err("lifecycle_suspended_history");
         }
@@ -2501,8 +2495,8 @@ fn check_saved_state(
     if lifecycle
         .compromised
         .iter()
-        .any(|key| !possible_compromises.contains(key.as_str()))
-        || required_compromises
+        .any(|key| !compromises.contains(key.as_str()))
+        || compromises
             .iter()
             .any(|key| !lifecycle.compromised.contains(*key))
     {
@@ -2607,10 +2601,8 @@ fn check_saved_state(
         return Err("publications_len");
     }
     let live_native = live_native_keys(lifecycle);
-    let keys_with_pending_cutoff = keys_reaching(
-        &lifecycle.successor,
-        required_pending_cutoffs.iter().copied(),
-    );
+    let keys_with_pending_cutoff =
+        keys_reaching(&lifecycle.successor, pending_cutoffs.iter().copied());
     let imports = saved
         .evaluation
         .policy
@@ -3030,12 +3022,12 @@ fn check_saved_state(
                 && ((publication.is_none() && !is_view)
                     || own_pending
                     || outside
-                    || !possible_pending_cutoffs.contains(node.issuer.as_str())))
+                    || !pending_cutoffs.contains(node.issuer.as_str())))
             || ((publication.is_some() || is_view)
                 && !outside
                 && !own_pending
                 && !cutoff_pending
-                && required_pending_cutoffs.contains(node.issuer.as_str()))
+                && pending_cutoffs.contains(node.issuer.as_str()))
         {
             return Err("receipt_history");
         }

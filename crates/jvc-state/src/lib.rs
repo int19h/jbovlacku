@@ -1917,10 +1917,8 @@ fn rafsi_eligibilities<'a>(
             definition_gates.get(word).copied().unwrap_or_default();
         let all_deprecated =
             deprecated && !uncertain_words.contains(word) && !missing_selection && !unknown_word;
-        let retained_claims: Vec<_> = ids
-            .iter()
-            .filter(|id| !excluded(id) && !invalid_body(id))
-            .collect();
+        // ids already excludes excluded claims at grouping time.
+        let retained_claims: Vec<_> = ids.iter().filter(|id| !invalid_body(id)).collect();
         let active_claim = retained_claims.iter().any(|id| {
             let p = &result.publications[id.as_str()];
             effective(id)

@@ -948,7 +948,10 @@ impl Graph {
                             continue;
                         }
                         let c = self.closure(&[id], 0);
-                        if c.resource || !self.charge(1 + c.missing.len()) {
+                        // id is a strict ancestor of a complete notice, so its
+                        // closure carries no missing, invalid or resource flag;
+                        // only its IDs extend the retained set.
+                        if !self.charge(1) {
                             return;
                         }
                         if !self.charge(
@@ -958,11 +961,6 @@ impl Graph {
                         }
                         cutoff.ids.extend(c.ids);
                         cutoff.ids.fresh_ranges = self.fresh_range_count(&cutoff.ids);
-                        if !c.missing.is_empty() {
-                            Rc::make_mut(&mut cutoff.missing).extend(c.missing.iter().cloned());
-                        }
-                        cutoff.invalid |= c.invalid;
-                        cutoff.resource |= c.resource;
                     }
                     if !ignored.is_empty() {
                         self.lifecycle.ignored_safe.insert(node.id.clone(), ignored);
