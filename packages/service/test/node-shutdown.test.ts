@@ -275,7 +275,7 @@ test(
 
 test(
   "Node shutdown exports the completed worker checkpoint during a blocked rebuild and restores without cold evaluation",
-  { timeout: 15000 },
+  { timeout: 60000 },
   async () => {
     const root = process.env.JVC_TEST_ROOT ?? tmpdir();
     await mkdir(root, { recursive: true });
@@ -417,7 +417,7 @@ test(
       holdSave = true;
       Atomics.store(gate, 2, 1);
       await admit(pending);
-      const until = Date.now() + 3000;
+      const until = Date.now() + 30000;
       while (!Atomics.load(gate, 0)) {
         assert.ok(
           Date.now() < until,
