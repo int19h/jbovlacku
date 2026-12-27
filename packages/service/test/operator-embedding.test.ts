@@ -32,9 +32,6 @@ function deferred() {
   });
   return { promise, resolve };
 }
-function until(condition: () => boolean, what: string) {
-  return waitFor(condition, what);
-}
 function response(count: number, dense = false) {
   return Response.json({
     model: "qwen/qwen3-embedding-8b",
@@ -97,7 +94,7 @@ test("operator embedding exceeds server slots and budgets while recording charge
     service.embed(inputs(16), { route: "nebius", kind: "index" }),
   );
   try {
-    await until(
+    await waitFor(
       () => active === 8,
       "Eight embedding requests did not become active.",
     );
@@ -181,7 +178,7 @@ test("server indexing keeps its original input, slot, and spending limits", asyn
     }),
   ];
   try {
-    await until(
+    await waitFor(
       () => active === 2,
       "Two embedding requests did not become active.",
     );
@@ -247,7 +244,7 @@ test("an operator run ceiling includes concurrent reservations and releases unus
     service.embed(inputs(), { route: "nebius", kind: "index" }),
   ];
   try {
-    await until(
+    await waitFor(
       () => active === 2,
       "Two embedding requests did not become active.",
     );
@@ -447,7 +444,7 @@ test("operator request deadlines scale with actual inputs while server deadlines
       kind: "index",
     });
     try {
-      await until(() => sent, "The embedding request was not sent.");
+      await waitFor(() => sent, "The embedding request was not sent.");
       const after = Date.now();
       const operation = (await service.embeddingOperations()).find(
         (entry) => entry.active,

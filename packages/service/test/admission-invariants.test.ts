@@ -82,6 +82,8 @@ interface SqlFaultHook {
   fail?: "metadata write" | "commit" | "after commit";
   /** The tables that the failed transaction wrote before the fault. */
   written?: string[];
+  /** The next admission loses its revision comparison and writes nothing. */
+  loseNextAdmission?: boolean;
   onBeforeApplyAdmission?: () => Promise<void>;
 }
 
@@ -132,6 +134,11 @@ function attachCoordinatorFaultHook(
 
   const origApplyAdmission = coordinator.applyAdmission.bind(coordinator);
   coordinator.applyAdmission = async (...args) => {
+    if (hook.loseNextAdmission) {
+      hook.loseNextAdmission = false;
+      // The retry runs the pending hook, so it can observe the maps first.
+      return null;
+    }
     const race = hook.onBeforeApplyAdmission;
     if (race) {
       hook.onBeforeApplyAdmission = undefined;
@@ -413,13 +420,13 @@ test("7.6.9 kept structures agree with whole-dictionary rebuild across variants,
       }
     };
     const rowsBefore = storedRows();
-    const revisionBefore = (await coordinator.load()).revision;
-    assert.deepEqual(
-      rowsBefore.snapshot_version_state.map((row) => row.complete_revision),
-      [revisionBefore],
-    );
+    const publicationMaps = () => [
+      [...(service as any).snapshotPositions],
+      [...(service as any).snapshotRevisions],
+    ];
     for (const fail of ["metadata write", "commit"] as const) {
       const keptBefore = (service as any).keptAdmission;
+      const mapsBefore = publicationMaps();
       faultHook.fail = fail;
       await assert.rejects(
         service.admit(utf8(JSON.stringify(abortedEv))),
@@ -429,7 +436,6 @@ test("7.6.9 kept structures agree with whole-dictionary rebuild across variants,
       for (const table of [
         "snapshot_event_versions",
         "cached_snapshot_chunks",
-        "snapshot_version_state",
         "events",
         "receipts",
         ...(fail === "commit" ? ["metadata", "verified_records"] : []),
@@ -443,6 +449,7 @@ test("7.6.9 kept structures agree with whole-dictionary rebuild across variants,
       assert.equal((service as any).keptAdmission, keptBefore);
       assert.equal(keptBefore.contentKey, coordinator.contentKey);
       assert.equal(keptBefore.snapshotEvents.has(abortedEv.envelope.id), false);
+      assert.deepEqual(publicationMaps(), mapsBefore, `${fail}: leaked maps`);
     }
     assert.equal(
       (await service.admit(utf8(JSON.stringify(abortedEv)))).status,
@@ -451,6 +458,34 @@ test("7.6.9 kept structures agree with whole-dictionary rebuild across variants,
     const retried = await coordinator.load();
     assert.equal(retried.position, rowsBefore.receipts.length + 1);
     assert.equal(retried.snapshot, buildReferenceSnapshot(retried).snapshot);
+
+    // 7c. A lost comparison leaves no entry in either map before the retry.
+    await service.flushMaterialization();
+    const lostEv = createEvent(
+      seedA,
+      [],
+      "ab".repeat(16),
+      { kind: "judgment.set", target: ev1.envelope.id, value: "bless" },
+      null,
+    );
+    const mapsBeforeLost = publicationMaps();
+    let mapsAtRetry: unknown;
+    faultHook.onBeforeApplyAdmission = async () => {
+      mapsAtRetry = publicationMaps();
+    };
+    faultHook.loseNextAdmission = true;
+    assert.equal(
+      (await service.admit(utf8(JSON.stringify(lostEv)))).status,
+      201,
+    );
+    assert.deepEqual(mapsAtRetry, mapsBeforeLost, "lost comparison leaked");
+    const afterLost = await coordinator.load();
+    assert.ok(afterLost.events[lostEv.envelope.id]);
+    assert.equal(afterLost.snapshot, buildReferenceSnapshot(afterLost).snapshot);
+    for (const [id] of (service as any).snapshotPositions)
+      assert.ok(afterLost.snapshots.includes(id), `unpublished position ${id}`);
+    for (const [id] of (service as any).snapshotRevisions)
+      assert.ok(afterLost.snapshots.includes(id), `unpublished revision ${id}`);
 
     // 7b. Error thrown AFTER SQLite COMMIT inside applyAdmission leaves committed state consistent and next write exact
     await service.flushMaterialization();

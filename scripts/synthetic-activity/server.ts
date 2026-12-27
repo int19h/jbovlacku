@@ -102,6 +102,7 @@ export async function startServer(directory: string, port: number, selectedView?
     if (existsSync(join(directory, "loaded-view.json")))
       loadedView = await readLoadedView(directory);
     coordinator = new SqliteCoordinator(join(directory, "coordinator.sqlite"), 16);
+    await coordinator.ensureDerivedFormat();
     const objects = new FileObjectStore(join(directory, "objects"));
     if (loadedView) await checkLoadedView(loadedView, coordinator, objects);
     // A copied snapshot carries a loaded view. Serve it with the same

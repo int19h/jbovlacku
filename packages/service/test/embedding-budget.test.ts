@@ -37,12 +37,6 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
-function until(
-  condition: () => boolean | Promise<boolean>,
-  what: string,
-) {
-  return waitFor(condition, what);
-}
 function embedding(cost: number | null = 0.000001, model = EMBEDDING_MODEL) {
   return {
     model,
@@ -223,7 +217,7 @@ test("host drain includes an interrupted admission before an execution slot exis
   const caller = service
     .embed(input, { route: "nebius", kind: "index" })
     .catch((failure) => failure);
-  await until(() => saving, "The budget save did not start.");
+  await waitFor(() => saving, "The budget save did not start.");
   const failure = await caller;
   assert.equal(failure.code, "embedding_timeout");
   let drained = false;
@@ -257,7 +251,7 @@ test("host drain includes a preparing dispatch hook after its caller times out",
       await gate.promise;
     })
     .catch((failure) => failure);
-  await until(() => preparing, "The dispatch hook did not start.");
+  await waitFor(() => preparing, "The dispatch hook did not start.");
   assert.equal((await caller).code, "embedding_timeout");
   let drained = false;
   const shutdown = service.drainEmbeddingTransports().then(() => {
@@ -382,7 +376,7 @@ test("generation, query, and indexing race for the same remaining server allowan
       return null;
     }),
   );
-  await until(
+  await waitFor(
     () => dispatches === 2 && refused === 1,
     "The pending charge did not refuse one embedding.",
   );
@@ -540,7 +534,7 @@ test("caller departure detaches the response while provider work settles once", 
     }),
   );
   const work = service.embed(input, query(), caller.signal);
-  await until(() => calls === 1, "The embedding request did not start.");
+  await waitFor(() => calls === 1, "The embedding request did not start.");
   caller.abort();
   await assert.rejects(work);
   assert.equal(providerSignal?.aborted, false);
@@ -571,7 +565,7 @@ test("a transport that ignores abort keeps its embedding place until it ends", a
     service.embed(input, query()),
     rejectCode("embedding_timeout"),
   );
-  await until(async () => {
+  await waitFor(async () => {
     const [operation] = await service.embeddingOperations();
     return operation.state === "timed_out" && !operation.active;
   }, "The timed out embedding did not leave its place.");
@@ -586,7 +580,7 @@ test("a transport that ignores abort keeps its embedding place until it ends", a
   );
   assert.equal(calls, 1);
   gate.resolve();
-  await until(
+  await waitFor(
     async () => !(await service.embeddingOperations())[0].transportPending,
     "The ignored transport did not finish.",
   );
@@ -615,7 +609,7 @@ test("a running generation leaves the places for embedding requests free", async
     }),
   );
   assert.equal((await generation(service)).status, 202);
-  await until(() => calls === 1, "The generation did not call the provider.");
+  await waitFor(() => calls === 1, "The generation did not call the provider.");
   await service.embed(input, query());
   gate.resolve();
   await waitForAssistance(service);
@@ -638,7 +632,7 @@ test("restart keeps interrupted embedding reservations and permits supported lat
     route: "nebius",
     kind: "index",
   });
-  await until(() => dispatched, "The embedding request did not start.");
+  await waitFor(() => dispatched, "The embedding request did not start.");
   const written = original.budgetStore.snapshot()!;
   assert.equal(written.entries[0].active, true);
   assert(written.version === 3);
@@ -747,7 +741,7 @@ test("admission and settlement waits cannot extend the caller deadline or dispat
     timedOutOperation = failure.operation;
     return true;
   });
-  await until(() => saves === 2, "The reservation was not saved.");
+  await waitFor(() => saves === 2, "The reservation was not saved.");
   const reserved = durable.snapshot()!.entries[0];
   assert.equal(reserved.active, true);
   assert.equal(reserved.reservedUsd, quote);
@@ -793,7 +787,7 @@ test("admission and settlement waits cannot extend the caller deadline or dispat
   });
   assert(settlementStarted);
   settlement.resolve();
-  await until(
+  await waitFor(
     async () => (await settling.embeddingOperations())[0]?.active === false,
     "The timed out charge did not settle.",
   );
@@ -1231,7 +1225,7 @@ test("every admitted embedding failure names its own operation, including shared
   const second = service
     .embed(input, query("192.0.2.2"), caller.signal)
     .catch((failure) => failure);
-  await until(() => calls === 2, "Both embedding requests did not start.");
+  await waitFor(() => calls === 2, "Both embedding requests did not start.");
   caller.abort(reason);
   const errors = await Promise.all([first, second]);
   assert.notEqual(errors[0], errors[1]);
