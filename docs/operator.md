@@ -138,7 +138,7 @@ The command prints one JSON object.
 
 Retire a generation that nobody uses.
 That generation has `current` false and `previous` false.
-Choose an operator job you no longer need.
+Choose an operator job where `built_by` is `operator`.
 Make sure that both flags are false.
 A paused server job can still be waiting to resume.
 Set `JVC_INDEX_JOB` to its id.
