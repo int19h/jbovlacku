@@ -259,30 +259,25 @@ Interpretation is effective, pending, suspended, inert, or unavailable. The firs
 | Line | Action | Condition | Interpretation |
 | --- | --- | --- | --- |
 | 1 | Any action | The action is invalid. | inert |
-| 2 | Publication, view, profile, or observation | Its body is missing or invalid. | unavailable |
+| 2 | Publication, view, profile, or observation | Its body is missing or invalid. This row does not apply to a publication excluded under row 9. | unavailable |
 | 3 | `judgment.set`, `status.set`, `import.status`, or `bridge.set` | Its target is unknown. | pending |
 | 4 | The same four actions | Its target is known but does not suit the action. | inert |
 | 5 | `bridge.set` with the value `managed` | No known imported definition has an account link that the selected view accepts and that establishes the bridge under section 11. | pending |
 | 6 | `import.status` | No valid body of the selected view is known. | unavailable |
 | 7 | `import.status` | The selected view has `account_authority` false, or the action has no permission as defined below. | inert |
-| 8 | Any action | Its own history is incomplete. | pending |
+| 8 | Any action | Its own history is incomplete. This row does not apply to a publication excluded under row 9. | pending |
 | 9 | Publication or view | A transfer with a complete own history or a resolved compromise cutoff excludes it under section 6. | inert |
 | 10 | Publication | Its key has a pending compromise cutoff. | suspended |
-| 11 | View | Its key has a pending compromise cutoff. | inert |
-| 12 | Any action except a publication or view | A key in its continuity group has an incomplete history or a pending compromise cutoff. | suspended |
-| 13 | Any action except a publication, view, or `identity.*` action | A transfer with a complete own history or a resolved compromise cutoff excludes it under section 6. | inert |
+| 11 | View | Its key has a pending compromise cutoff. | suspended |
+| 12 | Any action except a publication, view or compromise notice | A key in its continuity group has an incomplete history or a pending compromise cutoff. | suspended |
+| 13 | Any action except a publication, view, merge, transfer, acceptance or compromise notice | A transfer with a complete own history or a resolved compromise cutoff excludes it under section 6. | inert |
 | 14 | Any action | No earlier line applies. | effective |
 
 A publication is a `definition.publish` or `rafsi.publish` action. Only the actions in line 2 use their own bodies to decide interpretation.
 An action's own history is incomplete if a predecessor at any depth is missing or belongs to another key.
 A key that takes part in no accepted transfer forms a continuity group of its own.
 
-Each compromise notice has its own cutoff, so one key can have a resolved cutoff and a pending one.
-If each known `safe` event is a known ancestor of the notice, any of these missing dependencies keeps the cutoff pending:
-
-- a predecessor of the notice at any depth
-- a `safe` event
-- a predecessor of a `safe` event at any depth
+Each valid compromise notice has its own cutoff. It is pending exactly while the notice's own history is incomplete. A key can have both pending and resolved cutoffs. Section 6 determines which events to retain.
 
 A target event is known if its header is known. A pair is known if a known rafsi publication with a valid action names it, even without its body. A virtual target is known if its base event is known.
 Sections 5 and 11 say which targets suit each action. An event with an invalid action suits none. A virtual target whose base is a definition with a missing body suits the judgment.
@@ -321,7 +316,7 @@ The following table defines all version 1 actions. Objects contain exactly their
 | `identity.profile` | None | Required profile object. |
 | `identity.transfer` | `successor` identity | Null. |
 | `identity.accept` | `transfer` event ID | Null. |
-| `identity.compromise` | `safe` sorted own frontier | Null. |
+| `identity.compromise` | `safe` sorted, duplicate-free array of 0 to 64 event IDs | Null. |
 | `definition.publish` | `word`, `language`, `parents`, `origin` | Required definition body. |
 | `rafsi.publish` | `word`, `assignment` rafsi-pair ID, `origin` | Required rafsi body. |
 | `judgment.set` | `target`, `value`, and `virtual` only for a virtual target | Null or explanation body. |
@@ -478,8 +473,11 @@ A compromise event can appear on any old-key branch, including after a transfer.
 Its `safe` frontier contains at most 64 existing own events and can be empty.
 Retained authority is limited to those events and their ancestors. Multiple compromise records intersect these retained sets.
 
-Every safe event must be an ancestor of the compromise event. Missing dependencies keep the cutoff pending.
-A pending, signature-valid compromise notice suspends that key's outgoing edges and judgment effects until its cutoff resolves.
+Every valid compromise action blocks automatic continuity out of its key, even while pending and regardless of transfer order. Find all strict ancestors of the notice by following every `previous` link through the same key's admitted envelopes. If a predecessor is missing or blocked, the notice and cutoff are pending. Report the gap and apply no partial cutoff.
+
+Once that history is complete, keep only the entries in `safe` that name those ancestors. Ignore every other entry, even if its envelope is unknown. The notice is effective even during group suspension. If it ignored any entry, report `safe_entries_ignored` and the ignored IDs in signed order. This notice retains only the kept events and their own ancestors. An empty result retains nothing. Intersect the retained sets of all resolved notices.
+
+A pending compromise notice suspends that key's outgoing edges and judgment effects until its cutoff resolves.
 Its stored judgments remain visible as suspended. A resolved cutoff recomputes their effects from retained history.
 
 A compromise record disables automatic continuity out of that key, regardless of its order relative to a transfer.
@@ -494,8 +492,10 @@ Uncertain status does not silently restore an older active value. It excludes th
 A new, independently trusted revision remains possible. Version 1 does not resolve contested status authority through timestamps or operator guesses. Historical signatures remain visible with the cutoff that excludes their authority.
 A stolen key can name a dishonest frontier or erase useful authority. Cryptography cannot distinguish the legitimate holder from another key holder.
 
-Keep available content readable after a lifecycle exclusion. Mark excluded definitions and rafsi claims with `outside_retained_history`. Section 5 gives the effect on pair eligibility.
-Other actors can still judge those immutable claims. Excluded judgments, trust actions, status actions, profiles, reports, account actions, and bridge actions have no effective value.
+A resolved transfer or compromise cutoff excludes publications outside retained history. Their receipts are inert even if content is unavailable. Report `outside_retained_history` in every answer about an excluded publication or its conversions.
+Keep available content readable. Other actors can still judge the same targets. Keep their judgments. The publication and its conversions have no score or layer.
+Ignore the publication in the word and rafsi tests. A pair with only excluded claims cannot compete. Another retained claim of the pair can still qualify. An exclusion is neither a withdrawal nor a missing body. A pending cutoff alone does not establish exclusion.
+Excluded judgments, trust actions, status actions, profiles, reports, account actions, and bridge actions have no effective value.
 Compromise exclusions can make an open imported-status period uncertain under section 11.
 Post-transfer actions outside the accepted transfer history have no effect under that section.
 
@@ -1109,6 +1109,8 @@ The response retains every applicable reason.
 | Unavailable | `unavailable` | None | `unavailable` | `ineligible` |
 | Missing body | `unavailable` | None | `unavailable` | `ineligible` |
 | Not selected | `unavailable` | None | `unavailable` | `ineligible` |
+
+For a base outside retained history, use the unavailable row of the table above. Report `outside_retained_history` on exact lookup and return `score: null`.
 
 `eligible` means that the virtual can participate in active ranking and search.
 `inactive` means that a readable, computable virtual has a known deprecated base. It remains readable through retired results and exact links.
