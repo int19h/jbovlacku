@@ -164,16 +164,19 @@ export const semanticVectorLimits = () => ({
   vectors: Number(state.env.JVC_SEMANTIC_STORE_VECTORS ?? 100000),
   bytes: Number(state.env.JVC_SEMANTIC_STORE_BYTES ?? 2147483648),
 });
+export class UnsupportedVectorStoreError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "UnsupportedVectorStoreError";
+  }
+}
 export class SqliteVectorStore extends Resource {
   queryCache = {};
   constructor(path, limits) {
     super();
     state.vectorLimits = limits;
-    if (state.env.JVC_TEST_VECTOR_LAYOUT === "unsupported") {
-      const error = new Error("The meaning index has no layout version. This program will not change it. Meaning search stays off.");
-      error.name = "UnsupportedVectorStoreError";
-      throw error;
-    }
+    if (state.env.JVC_TEST_VECTOR_LAYOUT === "unsupported")
+      throw new UnsupportedVectorStoreError("The meaning index has no layout version. This program will not change it. Meaning search stays off.");
     if (state.env.JVC_TEST_VECTOR_LAYOUT === "broken")
       throw new Error("The meaning index database cannot be read.");
   }
