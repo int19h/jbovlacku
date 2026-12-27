@@ -128,9 +128,12 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         button(
           "Refresh the word",
           () => {
-            navigate(
-              `${routes.word(spellingHint ?? id, requestedLanguage)}&fresh=1`,
-            );
+            // The path is already this word's id. routes.word would hash an
+            // id-shaped spelling a second time.
+            const refresh = spellingHint
+              ? routes.word(spellingHint, requestedLanguage)
+              : `/word/${encodeURIComponent(id)}?lang=${encodeURIComponent(requestedLanguage)}`;
+            navigate(`${refresh}&fresh=1`);
           },
           { class: "btn" },
         ),

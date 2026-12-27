@@ -655,15 +655,38 @@ test("LocalStore.get keeps a cross-tab refreshed language as most recently used"
       this: IDBObjectStore,
       key: IDBValidKey | IDBKeyRange,
     ) {
-      if (this.name === "packages") reads.push(String(key));
+      if (this.name === "packages" && this.transaction.db.name === dbName)
+        reads.push(String(key));
       return original.call(this, key);
     };
+    const readOtherDatabase = () =>
+      new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open("jbovlacku-browser-v1");
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const get = db
+            .transaction("packages")
+            .objectStore("packages")
+            .get("en");
+          get.onsuccess = () => {
+            db.close();
+            resolve();
+          };
+          get.onerror = () => {
+            db.close();
+            reject(get.error);
+          };
+        };
+      });
     try {
       reads.length = 0;
       await reader.get("packages", "en");
       const readsOnEn = [...reads];
       reads.length = 0;
-      await reader.get("packages", "fr");
+      const frRead = reader.get("packages", "fr");
+      await readOtherDatabase();
+      await frRead;
       const readsOnFr = [...reads];
       return { readsOnEn, readsOnFr };
     } finally {
