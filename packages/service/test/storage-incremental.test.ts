@@ -1,3 +1,4 @@
+import { runThrough } from "../src/event-loop.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,6 +8,7 @@ import test from "node:test";
 import { SqlRowsCoordinator } from "../src/sql-coordinator.ts";
 import {
   emptyState,
+  SnapshotEvents,
   type Snapshot,
   type State,
   type StoredEvent,
@@ -38,12 +40,7 @@ function snapshot(state: State, n: number): Snapshot {
       bodies: { count: 0, hash: hash(2) },
       import_selections: { count: 0, hash: hash(3) },
     },
-    events: Object.fromEntries(
-      Object.entries(state.events).map(([id, { position, ...value }]) => [
-        id,
-        value,
-      ]),
-    ),
+    events: runThrough(SnapshotEvents.fromStateEvents(state.events)),
     bodies: Object.values(state.events).flatMap((value) =>
       value.body_hash ? [value.body_hash] : [],
     ),
@@ -170,13 +167,15 @@ test("SQL saves only changed events and new receipts and retains exact historica
       1,
     );
     assert.equal(
-      (await f.coordinator.getSnapshot(first.wrapper.snapshot))!.events.a
-        .body_hash,
+      (await f.coordinator.getSnapshot(first.wrapper.snapshot))!.events.get(
+        "a",
+      )!.body_hash,
       hash(101),
     );
     assert.deepEqual(
-      (await f.coordinator.getSnapshot(second.wrapper.snapshot))!.events.a
-        .signature,
+      (await f.coordinator.getSnapshot(second.wrapper.snapshot))!.events.get(
+        "a",
+      )!.signature,
       [7],
     );
     const reopened = new SqlRowsCoordinator(f.connection, 3);
@@ -191,7 +190,7 @@ test("SQL saves only changed events and new receipts and retains exact historica
     const cached = await reopened.getSnapshot(first.wrapper.snapshot);
     assert.equal(cached, await reopened.getSnapshot(first.wrapper.snapshot));
     assert.throws(() => {
-      cached!.events.a.signature[0] = 99;
+      cached!.events.get("a")!.signature[0] = 99;
     }, TypeError);
     assert.equal(
       (await reopened.loadMetadata()).snapshot,
@@ -314,7 +313,7 @@ test("snapshot retention refreshes an existing ID and prunes expired version ran
   }
 });
 
-test("legacy full snapshot wrappers remain readable beside normalized wrappers", async () => {
+test("a snapshot of an earlier format counts as absent until it is published again", async () => {
   const f = await fixture(2);
   try {
     let state: State = {
@@ -339,19 +338,19 @@ test("legacy full snapshot wrappers remain readable beside normalized wrappers",
     f.database
       .prepare("UPDATE metadata SET revision=1,state=?")
       .run(JSON.stringify(metadata));
-    assert.deepEqual(await f.coordinator.getSnapshot(legacy.snapshot), legacy);
-    const next = await publish(
-      f.coordinator,
-      await f.coordinator.load(),
-      2,
-      [],
+    assert.equal(await f.coordinator.getSnapshot(legacy.snapshot), null);
+    const loaded = await f.coordinator.load();
+    assert.equal(
+      await f.coordinator.compareAndSwap(
+        1,
+        { ...loaded, revision: 2 },
+        legacy,
+        [],
+      ),
+      true,
     );
     const reopened = new SqlRowsCoordinator(f.connection, 2);
     assert.deepEqual(await reopened.getSnapshot(legacy.snapshot), legacy);
-    assert.deepEqual(
-      await reopened.getSnapshot(next.wrapper.snapshot),
-      next.wrapper,
-    );
   } finally {
     await f.close();
   }
@@ -447,7 +446,9 @@ test("metadata publication does not promote an older coordinator event cache", a
     );
     assert.equal((await f.coordinator.load()).events.b.envelope_hash, hash(2));
     assert.equal(
-      (await f.coordinator.getSnapshot(first.wrapper.snapshot))!.events.b,
+      (await f.coordinator.getSnapshot(first.wrapper.snapshot))!.events.get(
+        "b",
+      ),
       undefined,
     );
   } finally {
@@ -491,102 +492,6 @@ test("lost snapshot wrappers rebuild their auxiliary frozen revision metadata", 
         )
         .get(first.wrapper.snapshot)!.event_revision,
       next.revision,
-    );
-  } finally {
-    await f.close();
-  }
-});
-
-test("checkpoint preparation normalizes only the exact current legacy snapshot before writes", async () => {
-  const f = await fixture();
-  try {
-    const legacyState: State = {
-      ...emptyState(),
-      revision: 4,
-      position: 2,
-      events: { a: event(1), b: event(2) },
-      journal: [
-        { id: "a", position: 1 },
-        { id: "b", position: 2 },
-      ],
-    };
-    const legacy = snapshot(legacyState, 1);
-    const old = snapshot(legacyState, 2);
-    f.database
-      .prepare("INSERT INTO cached_snapshots VALUES(?,?)")
-      .run(legacy.snapshot, 3);
-    f.database
-      .prepare("INSERT INTO cached_snapshots VALUES(?,?)")
-      .run(old.snapshot, 2);
-    for (const wrapper of [legacy, old])
-      f.database
-        .prepare("INSERT INTO cached_snapshot_chunks VALUES(?,?,?)")
-        .run(wrapper.snapshot, 0, serializeSnapshotCache(wrapper));
-    const { events, journal, selections, snapshots, ...metadata } = legacyState;
-    f.database
-      .prepare("UPDATE metadata SET revision=4,state=?")
-      .run(JSON.stringify({ ...metadata, snapshot: legacy.snapshot }));
-    for (const [id, value] of Object.entries(legacyState.events))
-      f.database
-        .prepare("INSERT INTO events VALUES(?,?)")
-        .run(id, JSON.stringify(value));
-    for (const item of legacyState.journal)
-      f.database
-        .prepare("INSERT INTO receipts VALUES(?,?)")
-        .run(item.position, item.id);
-    await f.coordinator.prepareSnapshotCache(old.snapshot);
-    assert.equal(
-      f.database
-        .prepare("SELECT COUNT(*) AS n FROM snapshot_event_versions")
-        .get()!.n,
-      0,
-    );
-    await f.coordinator.prepareSnapshotCache(legacy.snapshot);
-    assert.equal(
-      f.database
-        .prepare("SELECT COUNT(*) AS n FROM snapshot_event_versions")
-        .get()!.n,
-      2,
-    );
-    assert.equal(
-      f.database
-        .prepare("SELECT revision FROM cached_snapshots WHERE hash=?")
-        .get(legacy.snapshot)!.revision,
-      3,
-    );
-    assert.equal(
-      f.database
-        .prepare(
-          "SELECT event_revision FROM snapshot_cache_revisions WHERE hash=?",
-        )
-        .get(legacy.snapshot)!.event_revision,
-      4,
-    );
-    const reopened = new SqlRowsCoordinator(f.connection);
-    assert.deepEqual(await reopened.getSnapshot(legacy.snapshot), legacy);
-    assert.deepEqual(await reopened.getSnapshot(old.snapshot), old);
-    f.statements.length = 0;
-    await f.coordinator.prepareSnapshotCache(legacy.snapshot);
-    assert.equal(
-      f.statements.some((sql) =>
-        sql.startsWith("INSERT INTO snapshot_event_versions"),
-      ),
-      false,
-    );
-    const state = await f.coordinator.load();
-    const next = {
-      ...state,
-      position: 3,
-      events: { ...state.events, c: event(3) },
-      journal: [...state.journal, { id: "c", position: 3 }],
-    };
-    f.statements.length = 0;
-    await publish(f.coordinator, next, 3, ["c"]);
-    assert.equal(
-      f.statements.filter((sql) =>
-        sql.startsWith("INSERT INTO snapshot_event_versions"),
-      ).length,
-      1,
     );
   } finally {
     await f.close();

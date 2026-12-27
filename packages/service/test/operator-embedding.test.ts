@@ -370,13 +370,18 @@ test("operator request and response caps expand only the transport envelope", as
 test("operator admission preserves the durable ledger record bound", async () => {
   const now = Date.now();
   let snapshot: AssistanceBudgetSnapshot = {
-    version: 1,
+    version: 3,
+    networkHashKey: "ab".repeat(32),
+    days: [],
     entries: Array.from({ length: 16384 }, (_, i) => ({
       id: `retained-${i}`,
       at: now,
       reservedUsd: 0.000001,
       settledUsd: 0,
       active: false,
+      networkHashes: [],
+      deadline: now,
+      costKnown: true,
     })),
   };
   const budget: AssistanceBudgetStore = {

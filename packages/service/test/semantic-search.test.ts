@@ -32,7 +32,7 @@ import {
   SemanticIndexer,
   type IndexEmbedder,
 } from "../src/semantic/indexer.ts";
-import type { Snapshot } from "../src/storage.ts";
+import { SnapshotEvents, type Snapshot } from "../src/storage.ts";
 
 before(async () =>
   initializeCore(
@@ -91,11 +91,13 @@ function context(
   return {
     snapshot: {
       snapshot,
-      events: Object.fromEntries(
-        documents.map((r) => [
-          r.event,
-          { envelope_hash: r.envelope, body_hash: r.body },
-        ]),
+      events: SnapshotEvents.fromRecord(
+        Object.fromEntries(
+          documents.map((r) => [
+            r.event,
+            { envelope_hash: r.envelope, body_hash: r.body } as any,
+          ]),
+        ),
       ),
     } as Snapshot,
     evaluation: {
@@ -863,7 +865,15 @@ test("partial coverage retains unchanged definitions and omits missing or mismat
     );
     const added = rows(5);
     const changed = context(added, hash(9999));
-    changed.snapshot.events[docs[0].event].body_hash = hash(9876);
+    changed.snapshot.events = changed.snapshot.events.withChanges([
+      [
+        docs[0].event,
+        {
+          ...changed.snapshot.events.get(docs[0].event)!,
+          body_hash: hash(9876),
+        },
+      ],
+    ]);
     const description = (await engine.profiles(changed))[0];
     assert.equal(description.query_available, true);
     assert.equal(description.indexed, 3);

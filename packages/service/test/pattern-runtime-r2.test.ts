@@ -6,6 +6,7 @@ import { getEventListeners } from "node:events";
 import { initializeCore, wordId } from "../../core/src/index.ts";
 import { NodePatternScanner } from "../../../apps/server/src/pattern-search.ts";
 import { DictionaryService } from "../src/service.ts";
+import { SnapshotEvents } from "../src/storage.ts";
 import { lexicalSearch } from "../src/lexical-search.ts";
 import { PatternError } from "../../search/src/pattern.ts";
 let wasm: Uint8Array;
@@ -45,7 +46,7 @@ function fixture(spellings: string[], scanner?: NodePatternScanner) {
   const internal = service as any;
   internal.interpretedSnapshot = async () => ({
     snapshot: "sha256:" + "a".repeat(64),
-    events: {},
+    events: SnapshotEvents.fromRecord({}),
   });
   internal.requireView = async () => {};
   internal.packages = async () => ({

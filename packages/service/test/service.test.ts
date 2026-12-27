@@ -13,6 +13,7 @@ import {
   type Header,
 } from "../../core/src/index.ts";
 import { DictionaryService } from "../src/service.ts";
+import { SnapshotEvents } from "../src/storage.ts";
 import {
   FileObjectStore,
   SqliteCoordinator,
@@ -216,12 +217,18 @@ test("late body completes one event and preserves earlier snapshot", async () =>
 test("snapshot interruption keeps prior pointer and retry recovers orphan objects", async () => {
   const { service, objects, coordinator, options } = await instance();
   const before: any = await (await service.fetch(request("/manifest"))).json();
-  const failing = new DictionaryService(objects, coordinator, {
-    ...options,
-    beforeCommit: async () => {
-      throw new Error("Synthetic crash before transaction.");
+  const failingCoordinator = new Proxy(coordinator, {
+    get(target, prop) {
+      if (prop === "applyAdmission") {
+        return async () => {
+          throw new Error("Synthetic crash before transaction.");
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
     },
   });
+  const failing = new DictionaryService(objects, failingCoordinator, options);
   const entry = event();
   assert.equal((await failing.fetch(request("/events", entry))).status, 503);
   const after: any = await (await service.fetch(request("/manifest"))).json();
@@ -604,15 +611,31 @@ test("unpublished reversed-order batch snapshot stays hidden and retry is determ
     body: null,
   };
   let failedSnapshot: string | null = null;
-  const service = new DictionaryService(objects, coordinator, {
-    ...options,
-    beforeCommit: async (state) => {
-      if (failedSnapshot === null) {
-        failedSnapshot = state.snapshot;
-        throw new Error("injected before publication");
-      }
-    },
-  });
+  const origApply = coordinator.applyAdmission.bind(coordinator);
+  coordinator.applyAdmission = async (
+    revision,
+    metadata,
+    changedEvents,
+    appendedJournal,
+    snapshot,
+    verifiedRecords,
+    semanticRecords,
+  ) => {
+    if (failedSnapshot === null) {
+      failedSnapshot = metadata.snapshot;
+      throw new Error("injected before publication");
+    }
+    return origApply(
+      revision,
+      metadata,
+      changedEvents,
+      appendedJournal,
+      snapshot,
+      verifiedRecords,
+      semanticRecords,
+    );
+  };
+  const service = new DictionaryService(objects, coordinator, options);
   await assert.rejects(
     service.admitMany(
       [first, second].map((value) => utf8(JSON.stringify(value))),
@@ -741,8 +764,8 @@ test("compact evaluation releases failed work and retries stored records", async
   );
   const state = await coordinator.load();
   const snapshot = (await coordinator.getSnapshot(state.snapshot!))!;
-  const lastId = Object.keys(snapshot.events).sort().at(-1)!;
-  const failedHash = snapshot.events[lastId].envelope_hash;
+  const lastId = snapshot.events.sortedIds().at(-1)!;
+  const failedHash = snapshot.events.get(lastId)!.envelope_hash;
   let fail = true;
   const getCompact = coordinator.getVerifiedRecord.bind(coordinator);
   coordinator.getVerifiedRecord = async (binding) => {
@@ -810,11 +833,11 @@ test("package builds share work, bound concurrent snapshots, and release failed 
     snapshots.push(await coordinator.getSnapshot(receipt.snapshot));
   }
   const firstHash =
-    snapshots[0].events[Object.keys(snapshots[0].events)[0]].envelope_hash;
-  const added = Object.keys(snapshots[2].events).find(
-    (id) => !snapshots[1].events[id],
-  )!;
-  const failureHash = snapshots[2].events[added].envelope_hash;
+    snapshots[0].events.get(snapshots[0].events.sortedIds()[0])!.envelope_hash;
+  const added = snapshots[2].events
+    .sortedIds()
+    .find((id: string) => !snapshots[1].events.has(id))!;
+  const failureHash = snapshots[2].events.get(added)!.envelope_hash;
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -1194,7 +1217,7 @@ test("cached wrapper chunks preserve a non-BMP character at the chunk boundary a
       bodies: { count: 0, hash: emptyHash },
       import_selections: { count: 0, hash: emptyHash },
     },
-    events: {},
+    events: SnapshotEvents.fromRecord({}),
     bodies: [],
     import_selections: [],
     padding: "",
@@ -1294,9 +1317,13 @@ test("current snapshot reads retry if its wrapper expires after the pointer read
   await service.admit(utf8(JSON.stringify(event())));
   let changed = false;
   const racing = {
+    get contentKey() {
+      return coordinator.contentKey;
+    },
     load: coordinator.load.bind(coordinator),
     getSnapshotRevision: coordinator.getSnapshotRevision.bind(coordinator),
     compareAndSwap: coordinator.compareAndSwap.bind(coordinator),
+    applyAdmission: coordinator.applyAdmission.bind(coordinator),
     async getSnapshot(id: string) {
       if (!changed) {
         changed = true;

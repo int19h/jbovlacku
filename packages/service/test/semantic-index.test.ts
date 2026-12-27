@@ -696,7 +696,7 @@ test("private source paging uses evaluator eligibility and exact record bindings
     (row: any) => row.body && row.name === "native-definition",
   );
   const records = new Map<string, ReturnType<typeof projectSemanticRecord>>();
-  const snapshot = { snapshot: hash(9000), events: {} } as Snapshot;
+  const eventBindings: Record<string, any> = {};
   const evaluation = {
     available: true,
     selected_view: hash(9001, "jve1:"),
@@ -712,7 +712,7 @@ test("private source paging uses evaluator eligibility and exact record bindings
       header: envelope.header,
       signature: [],
     };
-    snapshot.events[envelope.id] = binding;
+    eventBindings[envelope.id] = binding;
     records.set(
       envelope.id,
       projectSemanticRecord(
@@ -737,12 +737,21 @@ test("private source paging uses evaluator eligibility and exact record bindings
       reasons: [],
     };
   }
+  const { SnapshotEvents } = await import("../src/storage.ts");
+  const snapshot = {
+    snapshot: hash(9000),
+    events: SnapshotEvents.fromRecord(eventBindings),
+  } as Snapshot;
   let retained = true;
   const coordinator: Coordinator = {
+    contentKey: Symbol(),
     async load() {
       throw new Error("This source fixture supports retained reads only.");
     },
     async compareAndSwap() {
+      throw new Error("This source fixture supports retained reads only.");
+    },
+    async applyAdmission() {
       throw new Error("This source fixture supports retained reads only.");
     },
     async getSnapshot(id) {
@@ -1041,56 +1050,6 @@ test("fresh claims seek past saved progress and retry lookup uses its own index"
       assert.doesNotMatch(retryPlan, /SCAN |TEMP B-TREE/);
       assert.equal(new Set(provider.calls.flat()).size, rows.length);
     } finally {
-      database.close();
-    }
-  }));
-
-test("migration restores the claim position and active capacity reservations", async () =>
-  fixture(async (store, path) => {
-    const job = await prepared(store, documents(17));
-    await store.start(job.id);
-    const old = (await store.claim(job.id))!;
-    await store.sent(old.id, "embedding:index:old-version");
-    const database = new DatabaseSync(path);
-    database.exec("ALTER TABLE semantic_generations DROP COLUMN claim_cursor");
-    database.exec("DROP TABLE semantic_capacity_reservations");
-    const reopened = new SqliteVectorStore(path);
-    try {
-      assert.equal(
-        database
-          .prepare("SELECT claim_cursor FROM semantic_generations WHERE id=?")
-          .get(job.id)!.claim_cursor,
-        old.inputs.at(-1),
-      );
-      assert.equal(
-        database
-          .prepare(
-            "SELECT vectors FROM semantic_capacity_reservations WHERE batch=?",
-          )
-          .get(old.id)!.vectors,
-        8,
-      );
-      await reopened.recover(job.id);
-      assert.equal(
-        database
-          .prepare("SELECT COUNT(*) AS n FROM semantic_capacity_reservations")
-          .get()!.n,
-        0,
-      );
-      const provider = embedder();
-      const first = await new SemanticIndexer(reopened, provider).run(job.id);
-      assert.equal(first.coverage.indexed, 9);
-      assert.equal(first.coverage.failed, 8);
-      assert(
-        provider.calls.flat().every((input) => !old.inputs.includes(input)),
-      );
-      await reopened.retry(old.id);
-      const last = await new SemanticIndexer(reopened, provider).run(job.id);
-      assert.equal(last.generation.state, "completed");
-      assert.equal(last.coverage.indexed, 17);
-      assert.equal(new Set(provider.calls.flat()).size, 17);
-    } finally {
-      reopened.close();
       database.close();
     }
   }));

@@ -7,11 +7,7 @@ import {
   wordId,
 } from "../../../packages/core/src/index.ts";
 import { DictionaryService } from "../../../packages/service/src/service.ts";
-import {
-  emptyState,
-  type State,
-  type Snapshot,
-} from "../../../packages/service/src/storage.ts";
+import { MemoryCoordinator } from "../../../packages/service/test/fixtures/memory-coordinator.ts";
 
 function deferred() {
   let resolve!: () => void;
@@ -31,9 +27,7 @@ export async function acceptedHistoryFixture(page: Page, base = "/api/v1") {
       ),
     ),
   );
-  let state = emptyState();
-  const snapshots = new Map<string, Snapshot>();
-  const snapshotRevisions = new Map<string, number>();
+  const coordinator = new MemoryCoordinator();
   const bytes = new Map<string, Uint8Array>();
   const service = new DictionaryService(
     {
@@ -44,37 +38,7 @@ export async function acceptedHistoryFixture(page: Page, base = "/api/v1") {
         bytes.set(hash, value.slice());
       },
     },
-    {
-      async load() {
-        return state;
-      },
-      async getSnapshot(id) {
-        return snapshots.get(id) ?? null;
-      },
-      async getSnapshotRevision(id) {
-        return snapshotRevisions.get(id) ?? null;
-      },
-      async compareAndSwap(revision: number, next: State, snapshot?: Snapshot) {
-        if (state.revision !== revision) return false;
-        state = next;
-        if (snapshot) {
-          snapshots.set(snapshot.snapshot, snapshot);
-          snapshotRevisions.set(snapshot.snapshot, next.revision);
-        }
-        return true;
-      },
-      async markMaterialized(snapshot, position) {
-        if (state.snapshot !== snapshot || state.position !== position)
-          return false;
-        state = {
-          ...state,
-          revision: state.revision + 1,
-          materialized_snapshot: snapshot,
-          materialized_position: position,
-        };
-        return true;
-      },
-    },
+    coordinator,
     {
       serverId: "accepted-history-test",
       policyUrl: "https://example.invalid/policy",
@@ -193,11 +157,11 @@ export async function acceptedHistoryFixture(page: Page, base = "/api/v1") {
     },
     async pending() {
       await entered.promise;
-      if (state.snapshot === state.materialized_snapshot)
+      if (coordinator.state.snapshot === coordinator.state.materialized_snapshot)
         throw new Error("The fixture did not retain pending accepted history.");
       return {
-        accepted: state.snapshot,
-        completed: state.materialized_snapshot,
+        accepted: coordinator.state.snapshot,
+        completed: coordinator.state.materialized_snapshot,
       };
     },
     async ordinary() {
