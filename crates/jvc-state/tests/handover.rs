@@ -1467,8 +1467,14 @@ fn pending_cutoff_keeps_explicit_view_adoption_and_ordinary_incomplete_content_r
         jvc_state::Interpretation::Effective
     );
     assert_eq!(result.publications[&definition].status, Status::Uncertain);
+    // C7: a pending cutoff alone suspends the view, but the explicitly adopted
+    // view stays usable (the policy above is still present).
+    assert_eq!(
+        result.receipts[&selected].interpretation,
+        jvc_state::Interpretation::Suspended
+    );
     assert!(
-        !result.receipts[&selected]
+        result.receipts[&selected]
             .reasons
             .contains("cutoff_pending")
     );
@@ -1567,13 +1573,12 @@ fn incomplete_transfer_does_not_make_a_pending_cutoff_publication_certainly_excl
 }
 
 #[test]
-fn rafsi_gate_complete_empty_cutoff_with_missing_predecessor_is_unknown_now() {
+fn rafsi_gate_complete_empty_cutoff_with_missing_predecessor_is_inactive() {
     // Spec row 10 (Carbon 3): an active claim and a retired definition, plus another
     // key's definition B with a missing predecessor and that key's complete empty
-    // compromise cutoff on a separate branch. B is certainly outside retained history,
-    // but the core reports only own_history_pending, so the definition gate stays
-    // unresolved and the pair is unknown now. A2 will give the resolved exclusion
-    // priority over the missing predecessor; do not freeze that wait.
+    // compromise cutoff on a separate branch. The resolved exclusion wins over the
+    // missing predecessor: B is outside retained history from the start, so the
+    // definition gate closes on the retired definition and the pair is inactive.
     let mut f = native_rafsi_fixture();
     let (claim, _) = rafsi(&mut f, 3);
     let d = native(&mut f, 4);
@@ -1593,15 +1598,16 @@ fn rafsi_gate_complete_empty_cutoff_with_missing_predecessor_is_unknown_now() {
     );
     f.compromise(5, vec![], vec![]);
     let result = evaluate_observed(&f.input);
-    assert!(result.receipts[&b].reasons.contains("own_history_pending"));
-    assert!(
-        !result.receipts[&b]
-            .reasons
-            .contains("outside_retained_history")
+    assert_eq!(
+        result.receipts[&b].interpretation,
+        jvc_state::Interpretation::Inert
     );
+    assert!(result.receipts[&b]
+        .reasons
+        .contains("outside_retained_history"));
     assert_eq!(
         result.publications[&claim].eligible,
-        jvc_state::Eligibility::Unknown
+        jvc_state::Eligibility::Inactive
     );
 }
 
@@ -1699,13 +1705,11 @@ fn rafsi_gate_ignores_inert_claims_without_losing_missing_claim_uncertainty() {
             result.receipts[&hidden].interpretation,
             jvc_state::Interpretation::Inert
         );
+        // C1: an excluded claim is inactive in its own right; the pair's
+        // eligibility is never copied back to it.
         assert_eq!(
             result.publications[&hidden].eligible,
-            if deprecated {
-                jvc_state::Eligibility::Inactive
-            } else {
-                jvc_state::Eligibility::Unknown
-            }
+            jvc_state::Eligibility::Inactive
         );
         if deprecated {
             let (missing, _) = rafsi(&mut f, 7);
@@ -1713,11 +1717,102 @@ fn rafsi_gate_ignores_inert_claims_without_losing_missing_claim_uncertainty() {
             let result = evaluate_observed(&f.input);
             assert_eq!(
                 result.publications[&hidden].eligible,
+                jvc_state::Eligibility::Inactive
+            );
+            // The missing-body claim still keeps its own pair unresolved.
+            assert_eq!(
+                result.publications[&missing].eligible,
                 jvc_state::Eligibility::Unknown
             );
         }
     }
 }
+#[test]
+fn compromise_ignores_non_ancestor_safe_entries_and_names_them() {
+    // C4/C5: a vote S, a clear M after S, then a notice whose safe names S and a
+    // sibling that is not an ancestor. The notice takes effect, retains S alone,
+    // and names the ignored sibling. The clear M falls outside retained history.
+    for sibling_first in [false, true] {
+        let mut f = native_rafsi_fixture();
+        let d = native(&mut f, 3);
+        let s = f.event(
+            3,
+            vec![d.clone()],
+            json!({"kind":"judgment.set","target":d,"value":"bless"}),
+            None,
+        );
+        let m = f.event(
+            3,
+            vec![s.clone()],
+            json!({"kind":"judgment.set","target":d,"value":"clear"}),
+            None,
+        );
+        let sibling = f.event(3, vec![], json!({"kind":"identity.merge"}), None);
+        let notice = f.compromise(3, vec![m.clone()], vec![s.clone(), sibling.clone()]);
+        if !sibling_first {
+            // Deliver the sibling after the notice rather than before it.
+            let events = &mut f.input.events;
+            let pos = events.iter().position(|e| e.id() == sibling).unwrap();
+            let ev = events.remove(pos);
+            events.push(ev);
+        }
+        let result = evaluate_observed(&f.input);
+        assert_eq!(
+            result.receipts[&notice].interpretation,
+            jvc_state::Interpretation::Effective
+        );
+        assert!(result.receipts[&notice]
+            .reasons
+            .contains("safe_entries_ignored"));
+        assert_eq!(
+            result.lifecycle.ignored_safe.get(&notice),
+            Some(&vec![sibling.clone()])
+        );
+        // The retained vote stays effective; the excluded clear is inert.
+        assert_eq!(
+            result.receipts[&s].interpretation,
+            jvc_state::Interpretation::Effective
+        );
+        assert_eq!(
+            result.receipts[&m].interpretation,
+            jvc_state::Interpretation::Inert
+        );
+        assert!(result.receipts[&m]
+            .reasons
+            .contains("outside_retained_history"));
+    }
+}
+
+#[test]
+fn compromise_with_only_wrong_safe_entries_retains_nothing() {
+    // C4/C5: with only a foreign ID in safe, the notice still takes effect but
+    // retains nothing; supplying the foreign envelope later changes nothing.
+    let mut f = native_rafsi_fixture();
+    let d = native(&mut f, 3);
+    let foreign = f.event(9, vec![], json!({"kind":"identity.merge"}), None);
+    let notice = f.compromise(3, vec![d.clone()], vec![foreign.clone()]);
+    let result = evaluate_observed(&f.input);
+    assert_eq!(
+        result.receipts[&notice].interpretation,
+        jvc_state::Interpretation::Effective
+    );
+    assert!(result.receipts[&notice]
+        .reasons
+        .contains("safe_entries_ignored"));
+    assert_eq!(
+        result.lifecycle.ignored_safe.get(&notice),
+        Some(&vec![foreign.clone()])
+    );
+    // The definition is excluded: nothing from the key keeps its authority.
+    assert_eq!(
+        result.receipts[&d].interpretation,
+        jvc_state::Interpretation::Inert
+    );
+    assert!(result.receipts[&d]
+        .reasons
+        .contains("outside_retained_history"));
+}
+
 #[test]
 fn native_post_transfer_old_key_status_is_inert() {
     let mut f = Fixture::new();

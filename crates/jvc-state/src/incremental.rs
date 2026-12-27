@@ -2163,13 +2163,18 @@ fn check_saved_state(
                     | "account_authority_disabled"
                     | "lineage_pending"
                     | "lineage_invalid"
+                    | "safe_entries_ignored"
             ) {
                 return Err("receipt_reason");
             }
         }
+        let is_publication = matches!(node.kind.as_str(), "definition.publish" | "rafsi.publish");
+        let outside = receipt.reasons.contains("outside_retained_history");
         if receipt.reasons.contains("invalid_action") != !node.semantic
             || receipt.reasons.contains("own_history_pending")
-                != (node.semantic && !complete.contains(id.as_str()))
+                != (node.semantic
+                    && !complete.contains(id.as_str())
+                    && !(is_publication && outside))
             || receipt.reasons.contains("body_unavailable")
                 != (node.semantic
                     && node.body.is_none()
@@ -2410,41 +2415,16 @@ fn check_saved_state(
                         .push(node);
                 }
                 "identity.compromise" => {
-                    let mut definitely_valid = true;
-                    let mut possible = true;
-                    let mut pending = !complete.contains(node.id.as_str());
-                    for safe in node
-                        .action
-                        .view()
-                        .index("safe")
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                    {
-                        let Some(safe) = safe.as_str() else { continue };
-                        pending |= !complete.contains(safe);
-                        if let Some(prior) = nodes.get(safe) {
-                            if prior.issuer != node.issuer || prior.id == node.id {
-                                possible = false;
-                                break;
-                            }
-                            // A direct predecessor is in the own closure.
-                            // Other local IDs require a reachability test.
-                            definitely_valid &= complete.contains(node.id.as_str())
-                                && node.previous.binary_search(&prior.id).is_ok();
-                        }
-                    }
-                    if possible {
-                        possible_compromises.insert(node.issuer.as_str());
-                        if definitely_valid {
-                            required_compromises.insert(node.issuer.as_str());
-                        }
-                        if pending {
-                            possible_pending_cutoffs.insert(node.issuer.as_str());
-                            if definitely_valid {
-                                required_pending_cutoffs.insert(node.issuer.as_str());
-                            }
-                        }
+                    // A valid notice always applies; wrong safe entries are ignored,
+                    // so they neither invalidate the notice nor keep it pending. The
+                    // cutoff is pending exactly while the notice's own history is
+                    // incomplete.
+                    let pending = !complete.contains(node.id.as_str());
+                    possible_compromises.insert(node.issuer.as_str());
+                    required_compromises.insert(node.issuer.as_str());
+                    if pending {
+                        possible_pending_cutoffs.insert(node.issuer.as_str());
+                        required_pending_cutoffs.insert(node.issuer.as_str());
                     }
                 }
                 "status.set" => {
@@ -2683,8 +2663,14 @@ fn check_saved_state(
         {
             return Err("publication_fields");
         }
+        let excluded = saved.evaluation.receipts[id]
+            .reasons
+            .contains("outside_retained_history");
         let source_conflict = source_conflicts.contains(id);
         let mut expected_reasons = publication_reasons.remove(id.as_str()).unwrap();
+        if excluded {
+            expected_reasons.insert("outside_retained_history".into());
+        }
         if source_conflict {
             expected_reasons.insert("source_selection_conflict".into());
         }
@@ -2782,12 +2768,16 @@ fn check_saved_state(
             if contested {
                 expected_reasons.insert("contested_status_authority".into());
             }
-            let expected_status = if suspended || contested {
+            let expected_status = if excluded {
+                Status::Unavailable
+            } else if suspended || contested {
                 Status::Uncertain
             } else {
                 frontier_status
             };
-            if p.status != expected_status || (suspended && !p.status_frontier.is_empty()) {
+            if p.status != expected_status
+                || (suspended && !excluded && !p.status_frontier.is_empty())
+            {
                 return Err("publication_native_status");
             }
             // With no local cutoff, an unsuspended same-issuer command
@@ -2967,6 +2957,11 @@ fn check_saved_state(
                 } else {
                     frontier_status
                 };
+                let expected_status = if excluded {
+                    Status::Unavailable
+                } else {
+                    expected_status
+                };
                 // A carried frontier can belong to multiple candidates.
                 let can_be_conflicted = !standalone
                     && expected_status == Status::Deprecated
@@ -2980,12 +2975,14 @@ fn check_saved_state(
                 if !import_account_fields_empty(p) {
                     return Err("publication_import_account_fields");
                 }
-                let expected_status =
-                    if source_conflict || (!has_policy && p.kind == "definition.publish") {
-                        Status::Unavailable
-                    } else {
-                        Status::Active
-                    };
+                let expected_status = if excluded
+                    || source_conflict
+                    || (!has_policy && p.kind == "definition.publish")
+                {
+                    Status::Unavailable
+                } else {
+                    Status::Active
+                };
                 if p.status != expected_status {
                     return Err("publication_import_status");
                 }
@@ -3003,26 +3000,38 @@ fn check_saved_state(
         let receipt = &saved.evaluation.receipts[id];
         let own_pending = !complete.contains(id.as_str());
         let publication = saved.evaluation.publications.get(id);
+        let is_publication = matches!(node.kind.as_str(), "definition.publish" | "rafsi.publish");
+        let is_view = node.kind == "view.publish";
         let group_suspended = lifecycle
             .suspended
             .contains_key(saved_actor(lifecycle, &node.issuer));
         let outside = receipt.reasons.contains("outside_retained_history");
         let cutoff_pending = receipt.reasons.contains("cutoff_pending");
-        let incomplete_group =
-            !own_pending && group_suspended && publication.is_none() && node.kind != "view.publish";
+        let incomplete_group = !own_pending
+            && group_suspended
+            && publication.is_none()
+            && !is_view
+            && node.kind != "identity.compromise";
         if receipt.reasons.contains("incomplete_group") != incomplete_group
             || (outside
-                && (own_pending
+                && ((own_pending && !is_publication)
                     || (publication.is_none()
-                        && (incomplete_group || node.kind.starts_with("identity.")))
+                        && (incomplete_group
+                            || matches!(
+                                node.kind.as_str(),
+                                "identity.merge"
+                                    | "identity.transfer"
+                                    | "identity.accept"
+                                    | "identity.compromise"
+                            )))
                     || !(lifecycle.retired.contains(&node.issuer)
                         || lifecycle.compromised.contains(&node.issuer))))
             || (cutoff_pending
-                && (publication.is_none()
+                && ((publication.is_none() && !is_view)
                     || own_pending
                     || outside
                     || !possible_pending_cutoffs.contains(node.issuer.as_str())))
-            || (publication.is_some()
+            || ((publication.is_some() || is_view)
                 && !outside
                 && !own_pending
                 && !cutoff_pending
@@ -3031,7 +3040,10 @@ fn check_saved_state(
             return Err("receipt_history");
         }
         let mut reasons = BTreeSet::new();
-        let mut interpretation = if own_pending {
+        let mut interpretation = if outside && is_publication {
+            reasons.insert("outside_retained_history".into());
+            Interpretation::Inert
+        } else if own_pending {
             reasons.insert("own_history_pending".to_owned());
             Interpretation::Pending
         } else if incomplete_group {
@@ -3048,7 +3060,12 @@ fn check_saved_state(
         };
         if receipt.reasons.contains("body_unavailable") {
             reasons.insert("body_unavailable".into());
-            interpretation = Interpretation::Unavailable;
+            if !outside {
+                interpretation = Interpretation::Unavailable;
+            }
+        }
+        if lifecycle.ignored_safe.contains_key(id) {
+            reasons.insert("safe_entries_ignored".into());
         }
         if let Some(publication) = publication {
             for state in publication
@@ -3120,6 +3137,11 @@ fn check_saved_state(
         rafsi_eligibilities(&saved.evaluation, |p| &expected_eligibility[&p.id])
     {
         expected_eligibility.insert(id, eligibility);
+    }
+    for (id, receipt) in &saved.evaluation.receipts {
+        if receipt.reasons.contains("outside_retained_history") {
+            expected_eligibility.insert(id.clone(), Eligibility::Inactive);
+        }
     }
     if saved
         .evaluation
@@ -3413,11 +3435,7 @@ fn check_saved_state(
             || lifecycle.compromised.contains(&node.issuer);
         let outside = receipt.reasons.contains("outside_retained_history");
         if receipt.reasons.contains("incomplete_group") != (history_complete && suspended)
-            || (outside
-                && (!history_complete
-                    || suspended
-                    || !local_cutoff
-                    || node.kind == "identity.profile"))
+            || (outside && (!history_complete || suspended || !local_cutoff))
         {
             return Err("receipt_register_history");
         }
