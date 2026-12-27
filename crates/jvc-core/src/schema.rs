@@ -457,7 +457,9 @@ fn type_hints(v: &Value, r: &mut Context) -> Result<()> {
                     https(tag)?;
                 }
             }
-            nullable(&a["abstractor"], |v| crate::validate_claim_rafsi(string(v)?))?;
+            nullable(&a["abstractor"], |v| {
+                crate::validate_claim_rafsi(string(v)?)
+            })?;
             nullable(&a["relation_arity"], |v| arity(v, 65535).map(|_| ()))?;
             if a["tags"].as_array().unwrap().is_empty()
                 && a["abstractor"].is_null()
