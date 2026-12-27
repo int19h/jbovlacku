@@ -965,6 +965,14 @@ fn authorized_record(
     let Some(period) = graph.nodes.get(claim) else {
         return false;
     };
+    // The named claim must be a claim period, not a clear: a clear ends the
+    // period and cannot carry an import status.
+    if !period.semantic
+        || period.kind != "account.set"
+        || period.action.view().index("value") != "claim"
+    {
+        return false;
+    }
     if !graph.structurally_connected(&period.issuer, &n.issuer, &n.id)
         || !graph.follows(&n.id, claim, true)
     {

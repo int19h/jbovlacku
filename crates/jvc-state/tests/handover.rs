@@ -1891,6 +1891,70 @@ fn missing_selected_policy_makes_account_status_actions_unavailable() {
     assert_eq!(result.publications[&f.d].status, Status::Unavailable);
 }
 
+#[test]
+fn import_status_naming_a_clear_is_inert() {
+    // C6: a clear ends the claim period. An import status naming the clear is
+    // inert and the import stays active; naming the cleared claim after the clear
+    // is inert too, because the clear is the sole maximal account action.
+    let mut f = Fixture::new();
+    let clear = f.clear(1, vec![f.ca.clone()]);
+    let naming_clear = f.status(
+        1,
+        vec![clear.clone()],
+        clear.clone(),
+        f.d.clone(),
+        "deprecated",
+    );
+    let naming_claim = f.status(
+        1,
+        vec![clear.clone()],
+        f.ca.clone(),
+        f.d.clone(),
+        "deprecated",
+    );
+    let result = evaluate_observed(&f.input);
+    assert_eq!(
+        result.receipts[&naming_clear].interpretation,
+        jvc_state::Interpretation::Inert
+    );
+    assert!(
+        result.receipts[&naming_clear]
+            .reasons
+            .contains("unauthorized_import_status")
+    );
+    assert_eq!(
+        result.receipts[&naming_claim].interpretation,
+        jvc_state::Interpretation::Inert
+    );
+    assert!(
+        result.receipts[&naming_claim]
+            .reasons
+            .contains("unauthorized_import_status")
+    );
+    assert_eq!(result.publications[&f.d].status, Status::Active);
+}
+
+#[test]
+fn import_status_naming_claim_before_clear_stays_effective() {
+    // C6 control: a deprecation naming the claim, signed before a concurrent
+    // clear, keeps its decision; the clear is not in its causal past.
+    let mut f = Fixture::new();
+    let dep = f.status(
+        1,
+        vec![f.ca.clone()],
+        f.ca.clone(),
+        f.d.clone(),
+        "deprecated",
+    );
+    f.clear(1, vec![f.ca.clone()]);
+    let result = evaluate_observed(&f.input);
+    assert_eq!(
+        result.receipts[&dep].interpretation,
+        jvc_state::Interpretation::Effective
+    );
+    assert_eq!(result.publications[&f.d].status, Status::Deprecated);
+}
+
 static HANDOVER_ROUNDTRIP_COUNT: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 

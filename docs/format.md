@@ -291,7 +291,7 @@ A `bridge.set` suits a native definition of its own continuity group. If the sou
 An `import.status` has permission if both of these conditions hold:
 
 - The target has a valid body that names a numeric source account with source-id evidence.
-- In the action's strict causal past, the register of that account uniquely selects the claim that the action names, as section 11 specifies.
+- Among the valid `account.set` actions for that origin and account in the strict causal past of the `import.status` action (section 11), exactly one is maximal. The `claim` field names that event and the event has `value: "claim"`.
 
 So a missing claim or a missing target body gives no permission. Observation evidence is separate from this permission test. Section 11 determines the effect of carried decisions on imported status.
 
