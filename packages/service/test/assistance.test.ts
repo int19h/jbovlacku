@@ -17,6 +17,7 @@ import { DictionaryService } from "../src/service.ts";
 import { emptyState } from "../src/storage.ts";
 import { MemoryCoordinator } from "./fixtures/memory-coordinator.ts";
 import { rejectOnAbort } from "./fixtures/abort-fetch.ts";
+import { waitFor } from "./fixtures/wait-for.ts";
 import {
   parseAssistRequest,
   runAssistance,
@@ -1479,16 +1480,15 @@ async function poll(
   id: string,
   headers: Record<string, string>,
 ) {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  let result: any;
+  await waitFor(async () => {
     const response = await instance.fetch(
       privateRequest(`/jobs/${id}`, headers),
     );
-    const result = (await response.json()) as any;
-    if (!["queued", "running", "cancel_requested"].includes(result.state))
-      return result;
-    await new Promise((resolve) => setTimeout(resolve, 1));
-  }
-  assert.fail("Private job did not stop.");
+    result = (await response.json()) as any;
+    return !["queued", "running", "cancel_requested"].includes(result.state);
+  }, "Private job did not stop.");
+  return result;
 }
 test("capabilities and operator-disabled state contain no private endpoint or credential", async () => {
   const off = service();
@@ -2253,14 +2253,17 @@ test("app origin through the development proxy is allowed and extra dictionary C
 test("cancellation aborts upstream and prevents additional turns, concurrent work gets a retry interval", async () => {
   let calls = 0;
   let aborted = false;
+  let listening = false;
   const instance = service({
     provider: makeConfig({
       concurrency: 1,
       fetch: ((_url, init) => {
         calls++;
-        return rejectOnAbort(init?.signal, () => {
+        const pending = rejectOnAbort(init?.signal, () => {
           aborted = true;
         });
+        listening = true;
+        return pending;
       }) as typeof fetch,
     }),
   });
@@ -2268,7 +2271,10 @@ test("cancellation aborts upstream and prevents additional turns, concurrent wor
   const started = (await (
     await instance.fetch(privateRequest("/assist", headers, draft()))
   ).json()) as any;
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  await waitFor(
+    () => listening,
+    "The provider did not register its abort listener.",
+  );
   const crowded = await instance.fetch(
     privateRequest("/assist", headers, draft()),
   );
@@ -2280,6 +2286,32 @@ test("cancellation aborts upstream and prevents additional turns, concurrent wor
   assert.equal((await poll(instance, started.job, headers)).state, "canceled");
   assert.equal(calls, 1);
   assert.equal(aborted, true);
+});
+test("cancellation before dispatch sends nothing", async () => {
+  let calls = 0;
+  const instance = service({
+    provider: makeConfig({
+      fetch: (() => {
+        calls++;
+        return new Promise(() => {});
+      }) as typeof fetch,
+    }),
+  });
+  const headers = await session(instance);
+  const started = (await (
+    await instance.fetch(privateRequest("/assist", headers, draft()))
+  ).json()) as any;
+  const canceled = await instance.fetch(
+    privateRequest(`/jobs/${started.job}`, headers, undefined, "DELETE"),
+  );
+  assert.equal(canceled.status, 200);
+  assert.equal(calls, 0);
+  const immediate = (await canceled.json()) as any;
+  assert.ok(
+    immediate.state === "canceled" || immediate.state === "cancel_requested",
+  );
+  assert.equal((await poll(instance, started.job, headers)).state, "canceled");
+  assert.equal(calls, 0);
 });
 test("timeouts, expiry, session quotas and disabled tasks are explicit", async () => {
   const instance = service({
@@ -2516,17 +2548,17 @@ test("a lifetime-bound timeout leaves a failed log before expiry", async (t) => 
     privateRequest("/assist", headers, draft()),
   );
   const accepted = (await response.json()) as any;
-  for (let i = 0; i < 100 && !started; i++)
-    await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(started, true);
+  await waitFor(() => started, "The provider did not start.");
   t.mock.timers.tick(1750);
-  for (let i = 0; i < 10; i++)
-    await new Promise((resolve) => setImmediate(resolve));
-  const failure = await instance.fetch(
-    privateRequest(`/jobs/${accepted.job}`, headers),
-  );
-  assert.equal(failure.status, 200);
-  const value = (await failure.json()) as any;
+  let value: any;
+  await waitFor(async () => {
+    const failure = await instance.fetch(
+      privateRequest(`/jobs/${accepted.job}`, headers),
+    );
+    assert.equal(failure.status, 200);
+    value = (await failure.json()) as any;
+    return value.state === "failed";
+  }, "The lifetime timeout did not fail the job.");
   assert.equal(value.state, "failed");
   assert.equal(value.error.code, "provider_timeout");
   assert.ok(value.error.log);
