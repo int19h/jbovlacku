@@ -385,27 +385,73 @@ export interface LoadedRecord<B = unknown> {
   bodyError: string | null;
 }
 const recordCache = new Map<string, Promise<LoadedRecord>>();
+const envelopeCache = new Map<string, Promise<Envelope>>();
+const bodyFailures = new WeakMap<LoadedRecord, RequestError | null>();
+function recordKey(
+  id: string,
+  snapshot: string | undefined,
+  options: RequestOptions,
+) {
+  return `${options.peer?.id ?? "self"}|${snapshot ?? ""}|${id}`;
+}
+/** A shared read stays up when one caller leaves. That caller must ignore the result. */
+function sharedRequest(options: RequestOptions): RequestOptions {
+  const request = { ...options };
+  delete request.signal;
+  return request;
+}
+/** Fetches and verifies one envelope. Callers for the same peer, snapshot and event share it. */
+export function loadEnvelope(
+  id: string,
+  snapshot?: string,
+  options: RequestOptions = {},
+): Promise<Envelope> {
+  const key = recordKey(id, snapshot, options);
+  let pending = envelopeCache.get(key);
+  if (!pending) {
+    pending = getEnvelope(id, snapshot, sharedRequest(options));
+    envelopeCache.set(key, pending);
+    pending.catch(() => {
+      if (envelopeCache.get(key) === pending) envelopeCache.delete(key);
+    });
+  }
+  return pending;
+}
+/** The HTTP error for a body that did not load, when the failure was an HTTP answer. */
+export function bodyReadError(record: LoadedRecord): RequestError | null {
+  return bodyFailures.get(record) ?? null;
+}
+/** Drops one cached record so the next read fetches its body again. The envelope stays. */
+export function releaseRecord(
+  id: string,
+  snapshot?: string,
+  options: RequestOptions = {},
+) {
+  recordCache.delete(recordKey(id, snapshot, options));
+}
 /** Loads an envelope and its body and checks the body against the action rules. */
 export function loadRecord<B = unknown>(
   id: string,
   snapshot?: string,
   options: RequestOptions = {},
 ): Promise<LoadedRecord<B>> {
-  const key = `${options.peer?.id ?? "self"}|${snapshot ?? ""}|${id}`;
+  const key = recordKey(id, snapshot, options);
   let pending = recordCache.get(key);
   if (!pending) {
+    const request = sharedRequest(options);
     pending = (async () => {
-      const envelope = await getEnvelope(id, snapshot, options);
+      const envelope = await loadEnvelope(id, snapshot, request);
       let body: unknown = null;
       let bodyError: string | null = null;
       let rawBody: unknown = null;
+      let readError: RequestError | null = null;
       if (envelope.header.content) {
         try {
           body = await getBody(
             envelope.header.content.hash,
             envelope.header.content.bytes,
             snapshot,
-            options,
+            request,
           );
           const inspected = inspectBody(
             utf8(JSON.stringify(envelope)),
@@ -422,6 +468,7 @@ export function loadRecord<B = unknown>(
           body = null;
           bodyError =
             error instanceof Error ? error.message : "The body is unavailable.";
+          readError = error instanceof RequestError ? error : null;
           // A missing body in an immutable snapshot stays missing there.
           // Other failures, and unpinned absence, can recover on the next read.
           const snapshotAbsence =
@@ -433,7 +480,9 @@ export function loadRecord<B = unknown>(
             recordCache.delete(key);
         }
       }
-      return { envelope, body, rawBody, bodyError };
+      const loaded: LoadedRecord = { envelope, body, rawBody, bodyError };
+      bodyFailures.set(loaded, readError);
+      return loaded;
     })();
     recordCache.set(key, pending);
     pending.catch(() => {
@@ -449,6 +498,7 @@ export const loadDefinition = (
 ) => loadRecord<DefinitionBody>(id, snapshot, options);
 export function clearRecordCache() {
   recordCache.clear();
+  envelopeCache.clear();
 }
 
 /* Response validation */
