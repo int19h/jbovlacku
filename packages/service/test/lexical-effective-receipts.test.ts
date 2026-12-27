@@ -112,6 +112,7 @@ async function fixture(extra: Partial<ServiceOptions> = {}) {
     selectedView: view.envelope.id,
     policyUrl: "https://example.invalid/local",
     asyncMaterialization: true,
+    allowPrototypeBatch: true,
     ...extra,
   };
   let service = new DictionaryService(objects, coordinator, options);
