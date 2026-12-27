@@ -85,6 +85,7 @@ import {
   inspectHostStoredBody,
   interpretDefinition,
   isHttpsOrigin,
+  knownActionKind,
   stripAcuteAccents,
   virtualDefinitionId,
   wordId,
@@ -2379,6 +2380,18 @@ export class DictionaryService {
   private writePolicy(): WritePolicy {
     return this.options.writePolicy?.() ?? OPEN_WRITE_POLICY;
   }
+  /** The public server accepts only kinds the one core catalog knows. */
+  private checkKnownKinds(prepared: readonly PreparedAdmission[]): void {
+    for (const p of prepared)
+      if (!knownActionKind(p.header.action.kind))
+        throw new ApiError(
+          422,
+          "unknown_kind",
+          "This server does not accept this action kind.",
+          p.id,
+          "/envelope/header/action/kind",
+        );
+  }
   /** One rate slot, or the refusal that names the scope and the wait. */
   private takeRate(scope: "key" | "network", id: string): void {
     if (!this.writeRates) return;
@@ -2442,6 +2455,7 @@ export class DictionaryService {
     this.checkWritePolicy([]);
     this.takeRate("network", network);
     const prepared = prepareAdmission(await this.requestBytes(request));
+    this.checkKnownKinds([prepared]);
     this.checkWritePolicy([prepared]);
     this.takeRate("key", prepared.header.issuer);
     return this.queued(async () => {
@@ -2912,6 +2926,7 @@ export class DictionaryService {
           "Batch must contain 1 through 3000 events.",
         );
       const prepared = lines.map((line) => prepareAdmission(utf8(line)));
+      this.checkKnownKinds(prepared);
       this.checkWritePolicy(prepared);
       return this.queued(async () => {
         this.checkWritePolicy(prepared);

@@ -59,6 +59,9 @@ export const createSearchPattern = (source: string) =>
   new wasm.SearchPattern(source);
 export const prepareAdmission = (bytes: Uint8Array): PreparedAdmission =>
   JSON.parse(wasm.prepare_admission(bytes));
+/** The one core catalog decides membership. A known kind may still be invalid. */
+export const knownActionKind = (kind: unknown): boolean =>
+  typeof kind === "string" && wasm.known_action_kind(kind);
 export const verifyEnvelope = (bytes: Uint8Array) =>
   JSON.parse(wasm.runtime_verify_record(bytes));
 export const prepareSelection = (
