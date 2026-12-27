@@ -118,35 +118,35 @@ export class SqlVectorStore implements VectorStore {
       );
     sql.transaction(() => {
     for (const statement of [
-      "CREATE TABLE IF NOT EXISTS semantic_profiles(id TEXT PRIMARY KEY, value BLOB NOT NULL)",
-      "CREATE TABLE IF NOT EXISTS semantic_profile_suspensions(profile TEXT PRIMARY KEY, reason TEXT NOT NULL)",
-      "CREATE TABLE IF NOT EXISTS semantic_probe_evidence(profile TEXT PRIMARY KEY,value TEXT NOT NULL)",
-      "CREATE TABLE IF NOT EXISTS semantic_profile_backoff(profile TEXT NOT NULL, route TEXT NOT NULL, retry_after INTEGER NOT NULL, PRIMARY KEY(profile,route))",
-      "CREATE TABLE IF NOT EXISTS semantic_generations(id TEXT PRIMARY KEY, snapshot TEXT NOT NULL, view TEXT NOT NULL, profile TEXT NOT NULL, eligible INTEGER NOT NULL, state TEXT NOT NULL, cursor TEXT, source_done INTEGER NOT NULL DEFAULT 0, error TEXT, claim_cursor TEXT NOT NULL DEFAULT '')",
-      "CREATE INDEX IF NOT EXISTS semantic_generation_scope ON semantic_generations(profile,view,id)",
-      "CREATE TABLE IF NOT EXISTS semantic_associations(generation TEXT NOT NULL, event TEXT NOT NULL, envelope TEXT NOT NULL, body TEXT NOT NULL, extraction_version INTEGER NOT NULL, word TEXT NOT NULL, language TEXT NOT NULL, input TEXT, error TEXT, PRIMARY KEY(generation,event))",
-      "CREATE INDEX IF NOT EXISTS semantic_association_inputs ON semantic_associations(generation,input)",
-      "CREATE INDEX IF NOT EXISTS semantic_association_input_lookup ON semantic_associations(input,generation)",
-      "CREATE INDEX IF NOT EXISTS semantic_association_language ON semantic_associations(generation,language,event)",
-      "CREATE TABLE IF NOT EXISTS semantic_inputs(profile TEXT NOT NULL, input TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(profile,input))",
-      "CREATE TABLE IF NOT EXISTS semantic_vectors(profile TEXT NOT NULL, input TEXT NOT NULL, bytes BLOB NOT NULL, operation TEXT NOT NULL, PRIMARY KEY(profile,input))",
-      "CREATE TABLE IF NOT EXISTS semantic_batches(id TEXT PRIMARY KEY, generation TEXT NOT NULL, state TEXT NOT NULL, operation TEXT, route TEXT, previous TEXT, inputs TEXT NOT NULL, error TEXT, usage TEXT, retry INTEGER NOT NULL DEFAULT 0)",
-      "CREATE INDEX IF NOT EXISTS semantic_batch_generation ON semantic_batches(generation,id)",
-      "CREATE INDEX IF NOT EXISTS semantic_batch_retry ON semantic_batches(generation,retry,id)",
-      "CREATE INDEX IF NOT EXISTS semantic_batch_active ON semantic_batches(generation,id) WHERE state IN ('prepared','sent')",
-      "CREATE TABLE IF NOT EXISTS semantic_batch_inputs(generation TEXT NOT NULL, input TEXT NOT NULL, batch TEXT NOT NULL, PRIMARY KEY(generation,input))",
-      "CREATE TABLE IF NOT EXISTS semantic_capacity_reservations(batch TEXT PRIMARY KEY, vectors INTEGER NOT NULL, bytes INTEGER NOT NULL)",
-      "CREATE TABLE IF NOT EXISTS semantic_coverage_progress(scope TEXT PRIMARY KEY, revision INTEGER NOT NULL)",
-      "CREATE TABLE IF NOT EXISTS semantic_retirements(generation TEXT PRIMARY KEY)",
-      "CREATE TABLE IF NOT EXISTS semantic_background_recovery(generation TEXT PRIMARY KEY, value TEXT NOT NULL)",
-      "CREATE TABLE IF NOT EXISTS semantic_background_waits(profile TEXT NOT NULL, view TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(profile,view))",
-      "CREATE TABLE IF NOT EXISTS semantic_background_inputs(profile TEXT NOT NULL, input TEXT NOT NULL, previous TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(profile,input))",
-      "CREATE INDEX IF NOT EXISTS semantic_background_input_deadline ON semantic_background_inputs(profile,json_extract(value,'$.next_attempt'),input)",
-      "CREATE TABLE IF NOT EXISTS semantic_background_owned(generation TEXT PRIMARY KEY)",
-      "CREATE TABLE IF NOT EXISTS semantic_background(profile TEXT NOT NULL, view TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(profile,view))",
-      "CREATE TABLE IF NOT EXISTS semantic_current(profile TEXT NOT NULL, view TEXT NOT NULL, generation TEXT NOT NULL, rollback TEXT, PRIMARY KEY(profile,view))",
-      "CREATE TABLE IF NOT EXISTS semantic_usage(id INTEGER PRIMARY KEY CHECK(id=1), associations INTEGER NOT NULL, vectors INTEGER NOT NULL, bytes INTEGER NOT NULL)",
-      "INSERT OR IGNORE INTO semantic_usage VALUES(1,0,0,0)",
+      "CREATE TABLE semantic_profiles(id TEXT PRIMARY KEY, value BLOB NOT NULL)",
+      "CREATE TABLE semantic_profile_suspensions(profile TEXT PRIMARY KEY, reason TEXT NOT NULL)",
+      "CREATE TABLE semantic_probe_evidence(profile TEXT PRIMARY KEY,value TEXT NOT NULL)",
+      "CREATE TABLE semantic_profile_backoff(profile TEXT NOT NULL, route TEXT NOT NULL, retry_after INTEGER NOT NULL, PRIMARY KEY(profile,route))",
+      "CREATE TABLE semantic_generations(id TEXT PRIMARY KEY, snapshot TEXT NOT NULL, view TEXT NOT NULL, profile TEXT NOT NULL, eligible INTEGER NOT NULL, state TEXT NOT NULL, cursor TEXT, source_done INTEGER NOT NULL DEFAULT 0, error TEXT, claim_cursor TEXT NOT NULL DEFAULT '')",
+      "CREATE INDEX semantic_generation_scope ON semantic_generations(profile,view,id)",
+      "CREATE TABLE semantic_associations(generation TEXT NOT NULL, event TEXT NOT NULL, envelope TEXT NOT NULL, body TEXT NOT NULL, extraction_version INTEGER NOT NULL, word TEXT NOT NULL, language TEXT NOT NULL, input TEXT, error TEXT, PRIMARY KEY(generation,event))",
+      "CREATE INDEX semantic_association_inputs ON semantic_associations(generation,input)",
+      "CREATE INDEX semantic_association_input_lookup ON semantic_associations(input,generation)",
+      "CREATE INDEX semantic_association_language ON semantic_associations(generation,language,event)",
+      "CREATE TABLE semantic_inputs(profile TEXT NOT NULL, input TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(profile,input))",
+      "CREATE TABLE semantic_vectors(profile TEXT NOT NULL, input TEXT NOT NULL, bytes BLOB NOT NULL, operation TEXT NOT NULL, PRIMARY KEY(profile,input))",
+      "CREATE TABLE semantic_batches(id TEXT PRIMARY KEY, generation TEXT NOT NULL, state TEXT NOT NULL, operation TEXT, route TEXT, previous TEXT, inputs TEXT NOT NULL, error TEXT, usage TEXT, retry INTEGER NOT NULL DEFAULT 0)",
+      "CREATE INDEX semantic_batch_generation ON semantic_batches(generation,id)",
+      "CREATE INDEX semantic_batch_retry ON semantic_batches(generation,retry,id)",
+      "CREATE INDEX semantic_batch_active ON semantic_batches(generation,id) WHERE state IN ('prepared','sent')",
+      "CREATE TABLE semantic_batch_inputs(generation TEXT NOT NULL, input TEXT NOT NULL, batch TEXT NOT NULL, PRIMARY KEY(generation,input))",
+      "CREATE TABLE semantic_capacity_reservations(batch TEXT PRIMARY KEY, vectors INTEGER NOT NULL, bytes INTEGER NOT NULL)",
+      "CREATE TABLE semantic_coverage_progress(scope TEXT PRIMARY KEY, revision INTEGER NOT NULL)",
+      "CREATE TABLE semantic_retirements(generation TEXT PRIMARY KEY)",
+      "CREATE TABLE semantic_background_recovery(generation TEXT PRIMARY KEY, value TEXT NOT NULL)",
+      "CREATE TABLE semantic_background_waits(profile TEXT NOT NULL, view TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(profile,view))",
+      "CREATE TABLE semantic_background_inputs(profile TEXT NOT NULL, input TEXT NOT NULL, previous TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(profile,input))",
+      "CREATE INDEX semantic_background_input_deadline ON semantic_background_inputs(profile,json_extract(value,'$.next_attempt'),input)",
+      "CREATE TABLE semantic_background_owned(generation TEXT PRIMARY KEY)",
+      "CREATE TABLE semantic_background(profile TEXT NOT NULL, view TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(profile,view))",
+      "CREATE TABLE semantic_current(profile TEXT NOT NULL, view TEXT NOT NULL, generation TEXT NOT NULL, rollback TEXT, PRIMARY KEY(profile,view))",
+      "CREATE TABLE semantic_usage(id INTEGER PRIMARY KEY CHECK(id=1), associations INTEGER NOT NULL, vectors INTEGER NOT NULL, bytes INTEGER NOT NULL)",
+      "INSERT INTO semantic_usage VALUES(1,0,0,0)",
     ])
       sql.exec(statement);
     // Transactional counters also see writes from another connection. No payload scan is needed.
@@ -162,7 +162,7 @@ export class SqlVectorStore implements VectorStore {
       ["semantic_vectors", "INSERT", "NEW.profile", "profile"],
       ["semantic_vectors", "DELETE", "OLD.profile", "profile"],
     ]) {
-      sql.exec(`CREATE TRIGGER IF NOT EXISTS ${table}_${operation.toLowerCase()}_coverage
+      sql.exec(`CREATE TRIGGER ${table}_${operation.toLowerCase()}_coverage
         AFTER ${operation} ON ${table} BEGIN
         INSERT INTO semantic_coverage_progress VALUES('${scope}:' || ${owner},1)
         ON CONFLICT(scope) DO UPDATE SET revision=revision+1;
