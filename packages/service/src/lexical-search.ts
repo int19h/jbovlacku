@@ -69,7 +69,7 @@ function wordRafsi(
     if (
       !publication?.assignment ||
       publication.eligible === "not_selected" ||
-      publication.reasons.includes("not_selected")
+      publication.reasons?.includes("not_selected")
     )
       continue;
     // A claim that does not count (excluded, inert or bodyless) never hides

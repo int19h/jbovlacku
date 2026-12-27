@@ -244,7 +244,7 @@ export function collectWord(
     (index.get(word ?? "") ?? []).filter(
       (publication) =>
         publication.eligible !== "not_selected" &&
-        !publication.reasons.includes("not_selected"),
+        !publication.reasons?.includes("not_selected"),
     );
   // A definition and a rafsi claim count under the same condition: an
   // effective receipt. An excluded, inert or bodyless claim is left out.

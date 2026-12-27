@@ -560,10 +560,11 @@ fn check_stored_body(
     Ok(body)
 }
 
-/// Parse admitted private bytes without checking signatures. Only the host's
-/// trusted record store can supply these bytes. The body checks use the same
-/// order as the public path (length and hash first, then JSON), so one input
-/// gives one label everywhere.
+/// Parse admitted private bytes without checking signatures, hashes or canonical
+/// form. Only the host's trusted record store can supply these bytes, and a
+/// trusted migration may hold non-canonical bytes. Accept any valid JSON body;
+/// when the bytes are not JSON, use the public path's length-first label so the
+/// same invalid bytes give the same answer on every path.
 pub fn inspect_host_stored_body(header: &Header, bytes: Option<&[u8]>) -> BodyAvailability {
     let Some(descriptor) = &header.content else {
         return BodyAvailability::Absent;
@@ -571,7 +572,20 @@ pub fn inspect_host_stored_body(header: &Header, bytes: Option<&[u8]>) -> BodyAv
     let Some(bytes) = bytes else {
         return BodyAvailability::Missing;
     };
-    match check_stored_body(descriptor, header, bytes) {
+    let result = match serde_json::from_slice::<Value>(bytes) {
+        Ok(body) => schema::validate_parsed_body(header, &body).map(|_| body),
+        Err(json_error) => {
+            if bytes.len() > MAX_BODY_BYTES || bytes.len() as u64 != descriptor.bytes {
+                Err(Error::new(
+                    "body_length",
+                    "body length does not match the descriptor",
+                ))
+            } else {
+                Err(Error::new("json", json_error.to_string()))
+            }
+        }
+    };
+    match result {
         Ok(body) => BodyAvailability::Valid { body },
         Err(error) => BodyAvailability::Invalid {
             reason: error.to_string(),
