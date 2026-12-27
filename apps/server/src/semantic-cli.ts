@@ -200,6 +200,7 @@ async function statusCoverage(
   const coordinator = new SqliteCoordinator(
     join(directory, "coordinator.sqlite"),
   );
+  await coordinator.ensureDerivedFormat();
   let retained: boolean;
   try {
     retained = Boolean(await coordinator.getSnapshot(generation.snapshot));

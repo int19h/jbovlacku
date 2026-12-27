@@ -123,8 +123,8 @@ async function startMockProvider() {
         const timer = setTimeout(() => {
           if (!res.writableEnded) res.end();
         }, 30000);
-        req.once("close", () => {
-          heldProvider.closed = true;
+        res.once("close", () => {
+          heldProvider.closed = !res.writableEnded;
           clearTimeout(timer);
         });
         return;
@@ -331,8 +331,8 @@ function errorStderrLines(srv: RunningServer): string[] {
     .filter(
       (line) =>
         Boolean(line) &&
-        !line.includes("ExperimentalWarning: Transform Types") &&
-        !line.includes("Use `node --trace-warnings"),
+        !line.startsWith("(node:") &&
+        !line.startsWith("(Use `node --trace-warnings"),
     );
 }
 
@@ -896,12 +896,9 @@ test("3.8.17 JVC_PROXY_DIAGNOSTIC logs first 5 requests only and without it no l
       });
       assert.equal(res.status, 200);
     }
-    const diagLines = diagSrv
-      .stdout()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .filter((entry) => entry.event === "proxy_diagnostic");
+    const diagLines = (
+      await stdoutEvents(diagSrv, "proxy_diagnostic", 5)
+    ).filter((entry) => entry.event === "proxy_diagnostic");
     assert.equal(diagLines.length, 5);
     assert.equal(diagLines[0].peer, "127.0.0.1");
     assert.equal(diagLines[0].client_network, "198.51.100.1");
@@ -931,11 +928,7 @@ test("3.8.17 JVC_PROXY_DIAGNOSTIC logs first 5 requests only and without it no l
         "x-real-ip": "198.51.100.99",
       },
     });
-    const outLines = quietSrv
-      .stdout()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
+    const outLines = await stdoutEvents(quietSrv, "client_address_missing");
     const missingLines = outLines.filter(
       (entry) => entry.event === "client_address_missing",
     );
@@ -1240,6 +1233,30 @@ function sendAbortedUpload(
   });
 }
 
+async function stdoutEvents(
+  srv: RunningServer,
+  eventName: string,
+  minimum = 1,
+) {
+  const deadline = Date.now() + 1000;
+  for (;;) {
+    const entries = srv
+      .stdout()
+      .split("\n")
+      .filter(Boolean)
+      .flatMap((line) => {
+        try {
+          return [JSON.parse(line)];
+        } catch {
+          return [];
+        }
+      });
+    const seen = entries.filter((entry) => entry.event === eventName).length;
+    if (seen >= minimum || Date.now() >= deadline) return entries;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
+
 test("R3-F1 health probes do not consume JVC_PROXY_DIAGNOSTIC lines or trigger client_address_missing", async () => {
   const diagSrv = await spawnServer({
     JVC_PROXY_DIAGNOSTIC: "enabled",
@@ -1269,11 +1286,7 @@ test("R3-F1 health probes do not consume JVC_PROXY_DIAGNOSTIC lines or trigger c
     });
     assert.equal(apiRes.status, 200);
 
-    const outEntries = diagSrv
-      .stdout()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
+    const outEntries = await stdoutEvents(diagSrv, "proxy_diagnostic");
     const diagLines = outEntries.filter((e) => e.event === "proxy_diagnostic");
     const missingLines = outEntries.filter(
       (e) => e.event === "client_address_missing",
@@ -1307,12 +1320,9 @@ test("R3-F1 health probes do not consume JVC_PROXY_DIAGNOSTIC lines or trigger c
       headers: { host: `127.0.0.1:${warnSrv.port}` },
     });
     assert.equal(apiNoHeader.status, 200);
-    const afterApi = warnSrv
-      .stdout()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .filter((e) => e.event === "client_address_missing");
+    const afterApi = (await stdoutEvents(warnSrv, "client_address_missing")).filter(
+      (e) => e.event === "client_address_missing",
+    );
     assert.equal(afterApi.length, 1);
   } finally {
     await warnSrv.stop();
