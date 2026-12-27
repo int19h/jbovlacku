@@ -951,9 +951,9 @@ impl Graph {
                         if c.resource || !self.charge(1 + c.missing.len()) {
                             return;
                         }
-                        if !self
-                            .charge(1 + cutoff.ids.fresh_ranges.saturating_sub(1) + c.ids.fresh_ranges)
-                        {
+                        if !self.charge(
+                            1 + cutoff.ids.fresh_ranges.saturating_sub(1) + c.ids.fresh_ranges,
+                        ) {
                             return;
                         }
                         cutoff.ids.extend(c.ids);

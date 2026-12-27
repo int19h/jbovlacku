@@ -1602,9 +1602,11 @@ fn rafsi_gate_complete_empty_cutoff_with_missing_predecessor_is_inactive() {
         result.receipts[&b].interpretation,
         jvc_state::Interpretation::Inert
     );
-    assert!(result.receipts[&b]
-        .reasons
-        .contains("outside_retained_history"));
+    assert!(
+        result.receipts[&b]
+            .reasons
+            .contains("outside_retained_history")
+    );
     assert_eq!(
         result.publications[&claim].eligible,
         jvc_state::Eligibility::Inactive
@@ -1761,9 +1763,11 @@ fn compromise_ignores_non_ancestor_safe_entries_and_names_them() {
             result.receipts[&notice].interpretation,
             jvc_state::Interpretation::Effective
         );
-        assert!(result.receipts[&notice]
-            .reasons
-            .contains("safe_entries_ignored"));
+        assert!(
+            result.receipts[&notice]
+                .reasons
+                .contains("safe_entries_ignored")
+        );
         assert_eq!(
             result.lifecycle.ignored_safe.get(&notice),
             Some(&vec![sibling.clone()])
@@ -1777,9 +1781,11 @@ fn compromise_ignores_non_ancestor_safe_entries_and_names_them() {
             result.receipts[&m].interpretation,
             jvc_state::Interpretation::Inert
         );
-        assert!(result.receipts[&m]
-            .reasons
-            .contains("outside_retained_history"));
+        assert!(
+            result.receipts[&m]
+                .reasons
+                .contains("outside_retained_history")
+        );
     }
 }
 
@@ -1796,9 +1802,11 @@ fn compromise_with_only_wrong_safe_entries_retains_nothing() {
         result.receipts[&notice].interpretation,
         jvc_state::Interpretation::Effective
     );
-    assert!(result.receipts[&notice]
-        .reasons
-        .contains("safe_entries_ignored"));
+    assert!(
+        result.receipts[&notice]
+            .reasons
+            .contains("safe_entries_ignored")
+    );
     assert_eq!(
         result.lifecycle.ignored_safe.get(&notice),
         Some(&vec![foreign.clone()])
@@ -1808,9 +1816,11 @@ fn compromise_with_only_wrong_safe_entries_retains_nothing() {
         result.receipts[&d].interpretation,
         jvc_state::Interpretation::Inert
     );
-    assert!(result.receipts[&d]
-        .reasons
-        .contains("outside_retained_history"));
+    assert!(
+        result.receipts[&d]
+            .reasons
+            .contains("outside_retained_history")
+    );
 }
 
 #[test]
