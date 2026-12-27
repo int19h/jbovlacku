@@ -261,19 +261,8 @@ export function historyBody(
   );
   if (children.length) {
     const list = el("ul", { class: "small" });
-    for (const child of children)
-      list.append(
-        el(
-          "li",
-          {},
-          text("Revision proposed by "),
-          identityLink(child.envelope.header.issuer),
-          text(": "),
-          link(child.envelope.id, routes.definition(child.envelope.id), {
-            class: "fingerprint touch-link",
-          }),
-        ),
-      );
+    list.dataset.revisions = "true";
+    for (const child of children) list.append(revisionItem(child));
     nodes.push(list);
   }
   nodes.push(
@@ -327,6 +316,18 @@ function revisionNotice(
   );
   return notice;
 }
+function revisionItem(child: LoadedRecord<DefinitionBody>): HTMLElement {
+  return el(
+    "li",
+    {},
+    text("Revision proposed by "),
+    identityLink(child.envelope.header.issuer),
+    text(": "),
+    link(child.envelope.id, routes.definition(child.envelope.id), {
+      class: "fingerprint touch-link",
+    }),
+  );
+}
 function sameHref(anchor: HTMLAnchorElement, href: string) {
   return anchor.getAttribute("href") === href;
 }
@@ -362,33 +363,21 @@ export function refreshRevisionLinks(
   if (!(history instanceof HTMLDetailsElement) || !history.open) return;
   const body = history.querySelector(":scope > .body");
   if (!body) return;
+  let list = body.querySelector<HTMLElement>(":scope > ul[data-revisions]");
   for (const child of children) {
     const href = routes.definition(child.envelope.id);
     const present = [...body.querySelectorAll("a")].some((anchor) =>
       sameHref(anchor, href),
     );
     if (present) continue;
-    let list = [...body.querySelectorAll(":scope > ul")].find((item) =>
-      item.textContent?.includes("Revision proposed"),
-    );
     if (!list) {
       list = el("ul", { class: "small" });
-      const issuerLine = [...body.querySelectorAll(":scope > p")].find((item) =>
-        item.textContent?.startsWith("Issuer "),
-      );
+      list.dataset.revisions = "true";
+      const issuerLine = body.querySelector(":scope > p.meta");
       if (issuerLine) issuerLine.before(list);
       else body.append(list);
     }
-    list.append(
-      el(
-        "li",
-        {},
-        text("Revision proposed by "),
-        identityLink(child.envelope.header.issuer),
-        text(": "),
-        link(child.envelope.id, href, { class: "fingerprint touch-link" }),
-      ),
-    );
+    list.append(revisionItem(child));
   }
 }
 /** The score slot of each definition block, for a page that updates scores in place. */
