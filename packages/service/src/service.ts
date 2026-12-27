@@ -1387,6 +1387,7 @@ export class DictionaryService {
     );
     const bodyCounts = new Map<string, number>();
     const retainedBodySizes = new Map<string, number>();
+    let retainedBodyBytes = 0;
     const missingBodyEvents = new Map<string, Set<string>>();
     const snapshotEvents = yield* SnapshotEvents.fromStateEvents(state.events, ids);
     for (let i = 0; i < ids.length; i++) {
@@ -1397,6 +1398,9 @@ export class DictionaryService {
         bodyCounts.set(ev.body_hash, (bodyCounts.get(ev.body_hash) ?? 0) + 1);
         if (ev.header.content) {
           const k = `${ev.body_hash}|${ev.header.content.bytes}`;
+          // Count each distinct body size once, in the pass that already runs.
+          if (!retainedBodySizes.has(k))
+            retainedBodyBytes += ev.header.content.bytes;
           retainedBodySizes.set(k, (retainedBodySizes.get(k) ?? 0) + 1);
         }
       }
@@ -1411,9 +1415,6 @@ export class DictionaryService {
     const sortedBodies = Object.freeze(sorted([...bodyCounts.keys()]));
     const eventIdsJson = yield* KeptByteList.create(true, ids, jsonEntryString);
     const bodiesJson = yield* KeptByteList.create(true, sortedBodies, jsonEntryString);
-    let retainedBodyBytes = 0;
-    for (const key of retainedBodySizes.keys())
-      retainedBodyBytes += Number(key.slice(key.lastIndexOf("|") + 1));
     const selectionSizes = priorSelections ?? new Map<string, number>();
     let selectionBytes = 0;
     for (const hash of state.selections)

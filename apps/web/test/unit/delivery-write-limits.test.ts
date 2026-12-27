@@ -9,6 +9,15 @@ function harness(t: TestContext) {
   return Object.assign(f, { item });
 }
 
+/** The scheduled wait, with both attempt times present. */
+function waitOf(peer: {
+  nextAttempt: number | null;
+  lastAttempt: number | null;
+}): number {
+  assert.ok(peer.nextAttempt !== null && peer.lastAttempt !== null);
+  return peer.nextAttempt - peer.lastAttempt;
+}
+
 const writeLimit = (scope: string, n: number, period: string) => ({
   code: "write_limit",
   message: `This ${scope} reached the limit of ${n} records each ${period} on this server. The browser sends the record again later.`,
@@ -70,7 +79,7 @@ test("D1: a 429 write_limit waits for its Retry-After and then sends again", asy
   assert.equal(posts(), 1);
   const peer = f.peer();
   assert.ok(
-    peer.nextAttempt - peer.lastAttempt >= 58_000,
+    waitOf(peer) >= 58_000,
     "the next try respects the deadline",
   );
   await f.advance(57_000);
@@ -85,7 +94,7 @@ test("D1: a 503 writes_stopped keeps the record and waits 300 s", async (t) => {
   await f.engine.tick();
   assert.equal(posts(), 1);
   const peer = f.peer();
-  assert.ok(peer.nextAttempt - peer.lastAttempt >= 300_000);
+  assert.ok(waitOf(peer) >= 300_000);
   assert.notEqual(peer.state, "refused", "a stop is not a refusal");
   await f.advance(299_000);
   assert.equal(posts(), 1);
@@ -104,7 +113,7 @@ test("D1: a 503 storage_quota waits an hour and a 503 busy waits a second", asyn
   );
   await f.engine.tick();
   const peer = f.peer();
-  assert.ok(peer.nextAttempt - peer.lastAttempt >= 3_600_000);
+  assert.ok(waitOf(peer) >= 3_600_000);
   await f.advance(3_599_000);
   assert.equal(posts(), 1);
   await f.advance(1_000);
@@ -121,7 +130,7 @@ test("D1: a 503 storage_quota waits an hour and a 503 busy waits a second", asyn
   await g.engine.tick();
   assert.equal(busyPosts(), 1);
   const busyPeer = g.peer();
-  assert.ok(busyPeer.nextAttempt - busyPeer.lastAttempt >= 1_000);
+  assert.ok(waitOf(busyPeer) >= 1_000);
 });
 
 test("D1: a 403 refused key and a 422 unknown kind pause the record", async (t) => {
@@ -169,6 +178,7 @@ test("D1: an HTTP-date Retry-After schedules the same wait", async (t) => {
   );
   await f.engine.tick();
   const peer = f.peer();
+  assert.ok(peer.nextAttempt !== null);
   assert.ok(
     peer.nextAttempt >= Date.parse(at) - 1_000,
     `the date form sets the deadline, got ${peer.nextAttempt} for ${Date.parse(at)}`,
