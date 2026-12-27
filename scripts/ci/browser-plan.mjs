@@ -216,7 +216,8 @@ async function runJob() {
   const weights = readFileSync(option("--weights", "scripts/ci/browser-weights.tsv"), "utf8");
   const projects = await loadProjects(config);
   const browsers = new Map(projects.map((project) => [project.name, project.browser]));
-  const projectArgs = projects.filter((item) => item.browser === browser).flatMap((item) => ["--project", item.name]);
+  // --project takes every following argument, so the name stays on that flag.
+  const projectArgs = projects.filter((item) => item.browser === browser).map((item) => `--project=${item.name}`);
   const out = join(process.env.RUNNER_TEMP ?? tmpdir(), `browser-plan-${browser}-${index}`);
   mkdirSync(out, { recursive: true });
   const found = listedReport(config, [], join(out, "list.json"));
