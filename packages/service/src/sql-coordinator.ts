@@ -21,7 +21,12 @@ import {
   type Snapshot,
 } from "./storage.ts";
 import type { SqliteConnection } from "./sqlite.ts";
-import type { SubmissionFact } from "./submissions.ts";
+import {
+  RECENT_HEAD_SQL,
+  RECENT_RANGE_SQL,
+  type SubmissionFact,
+  type SubmissionRow,
+} from "./submissions.ts";
 interface SnapshotRow {
   cache_schema: 2;
   event_revision: number;
@@ -762,6 +767,18 @@ export class SqlRowsCoordinator {
       return this.loaded;
     }
     return this.load();
+  }
+  async readSubmissions(below: number | null, limit: number): Promise<SubmissionRow[]> {
+    const rows =
+      below === null
+        ? this.sql.exec(RECENT_HEAD_SQL, limit)
+        : this.sql.exec(RECENT_RANGE_SQL, below, limit);
+    return rows.map((row) => ({
+      number: Number(row.number),
+      event: String(row.event),
+      admitted_at: Number(row.admitted_at),
+      server: String(row.server),
+    }));
   }
   async markMaterialized(snapshot: string, position: number): Promise<boolean> {
     let updated: StateMetadata | undefined;

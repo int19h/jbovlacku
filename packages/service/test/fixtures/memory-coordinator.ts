@@ -6,11 +6,9 @@ import {
   type Snapshot,
   type Coordinator,
 } from "../../src/storage.ts";
-import type { SubmissionFact } from "../../src/submissions.ts";
+import type { SubmissionFact, SubmissionRow } from "../../src/submissions.ts";
 
-export interface SubmissionRow extends SubmissionFact {
-  number: number;
-}
+export type { SubmissionRow };
 
 export class MemoryCoordinator implements Coordinator {
   contentKey = Symbol();
@@ -103,6 +101,13 @@ export class MemoryCoordinator implements Coordinator {
     for (const row of submissions)
       this.submissionRows.push({ ...row, number: this.nextSubmission++ });
     return this.state;
+  }
+  async readSubmissions(below: number | null, limit: number): Promise<SubmissionRow[]> {
+    return this.submissionRows
+      .filter((row) => below === null || row.number < below)
+      .sort((left, right) => right.number - left.number)
+      .slice(0, limit)
+      .map((row) => ({ ...row }));
   }
   async markMaterialized(snapshot: string, position: number) {
     if (this.state.snapshot !== snapshot || this.state.position !== position)

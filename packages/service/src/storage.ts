@@ -121,6 +121,11 @@ export interface Coordinator {
     semanticRecords: StoredSemanticRecord[],
     submissions?: readonly SubmissionFact[],
   ): Promise<State | null>;
+  /** Indexed read of the local admission log. `below` is exclusive. */
+  readSubmissions?(
+    below: number | null,
+    limit: number,
+  ): Promise<(SubmissionFact & { number: number })[]>;
 }
 export interface Snapshot {
   snapshot: string;

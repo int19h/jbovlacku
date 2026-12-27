@@ -6,7 +6,16 @@ import {
 import { BackgroundSemanticIndexer } from "./semantic/background.ts";
 import { languageTag } from "./language.ts";
 import { prepareAdmissionRecords } from "./admission-records.ts";
-import { isSubmissionAction, type SubmissionFact } from "./submissions.ts";
+import {
+  collectRecent,
+  isSubmissionAction,
+  recentBinding,
+  recentItem,
+  recentRequest,
+  submissionVisible,
+  RetainedBodyError,
+  type SubmissionFact,
+} from "./submissions.ts";
 import { eligibleSemanticSource } from "./semantic/source.ts";
 import type { EmbeddingProfile } from "./semantic/types.ts";
 import { SemanticError } from "./semantic/types.ts";
@@ -2764,6 +2773,82 @@ export class DictionaryService {
       throw new ApiError(400, "path", "Request path encoding is invalid.");
     }
   }
+  private async recent(url: URL): Promise<Response> {
+    const parsed = recentRequest(url.searchParams);
+    if (!parsed.ok)
+      throw new ApiError(parsed.status, parsed.code, parsed.message);
+    if (!this.coordinator.readSubmissions)
+      throw new ApiError(
+        503,
+        "resource_unavailable",
+        "The recent list is unavailable.",
+      );
+    const snapshot = await this.interpretedSnapshot(null);
+    const view = this.options.selectedView ?? zeroView;
+    this.identifier(view, "jve1:");
+    await this.requireView(snapshot, view);
+    const digest = (number: number) =>
+      this.hashJson(
+        recentBinding(snapshot.snapshot, view, parsed.retired, number),
+      ).slice(7);
+    if (parsed.cursor && parsed.cursor.digest !== digest(parsed.cursor.number))
+      throw new ApiError(409, "recent_changed", "The recent list changed.");
+    const evaluation = await this.evaluation(snapshot, view);
+    if (!evaluation.available)
+      throw new ApiError(
+        503,
+        "resource_unavailable",
+        "Selected view cannot be evaluated.",
+      );
+    const read = this.coordinator.readSubmissions.bind(this.coordinator);
+    let collected;
+    try {
+      collected = await collectRecent(
+        read,
+        parsed.cursor?.number ?? null,
+        (row) => {
+          const event = snapshot.events.get(row.event);
+          return submissionVisible(
+            event,
+            evaluation.receipts[row.event],
+            evaluation.publications[row.event],
+            parsed.retired,
+          );
+        },
+        async (row) => {
+          await eventLoopTurn();
+          const event = snapshot.events.get(row.event);
+          const status = evaluation.publications[row.event]?.status;
+          if (!event?.body_hash || !status) throw new RetainedBodyError(row.event);
+          const bytes = await this.objects.get(event.body_hash);
+          return recentItem(
+            row,
+            event.header,
+            status,
+            inspectHostStoredBody(event.header, bytes),
+          );
+        },
+      );
+    } catch (error) {
+      if (error instanceof RetainedBodyError)
+        throw new ApiError(
+          503,
+          "storage_unavailable",
+          error.message,
+          error.event,
+        );
+      throw error;
+    }
+    return json({
+      snapshot: snapshot.snapshot,
+      view,
+      items: collected.items,
+      next:
+        collected.next === null
+          ? null
+          : `${digest(collected.next)}.${collected.next}`,
+    });
+  }
   private async route(request: Request, network: string): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/api/health/live")
@@ -2990,6 +3075,7 @@ export class DictionaryService {
       !(request.method === "POST" && path === "/search")
     )
       throw new ApiError(405, "method", "Method is not supported.");
+    if (path === "/recent") return this.recent(url);
     if (path === "/embedding-profiles") {
       if (
         [...url.searchParams.keys()].some(
