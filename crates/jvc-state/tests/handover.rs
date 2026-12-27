@@ -1853,7 +1853,9 @@ fn body_missing_or_invalid_is_unavailable_except_for_an_excluded_publication() {
                 let pair = jvc_core::rafsi_pair_id(&wid, "ban").unwrap();
                 (
                     json!({"kind":"rafsi.publish","word":wid,"assignment":pair,"origin":"native"}),
-                    Some(json!({"word":w,"rafsi":"ban","rationale":[["x"]],"sources":[],"legacy":null})),
+                    Some(
+                        json!({"word":w,"rafsi":"ban","rationale":[["x"]],"sources":[],"legacy":null}),
+                    ),
                 )
             }
             "view" => (json!({"kind":"view.publish","parents":[]}), Some(view_body)),
@@ -1863,7 +1865,9 @@ fn body_missing_or_invalid_is_unavailable_except_for_an_excluded_publication() {
             ),
             "observe" => (
                 json!({"kind":"account.observe","origin":ORIGIN,"account":41,"claim":null,"result":"absent"}),
-                Some(json!({"origin":ORIGIN,"account":41,"username":"author","field_hash":fake("sha256:"),"markers":[],"method":"lensisku-public-profile-v1","observed_at":"2026-10-11T00:00:00Z"})),
+                Some(
+                    json!({"origin":ORIGIN,"account":41,"username":"author","field_hash":fake("sha256:"),"markers":[],"method":"lensisku-public-profile-v1","observed_at":"2026-10-11T00:00:00Z"}),
+                ),
             ),
             _ => unreachable!(),
         };
