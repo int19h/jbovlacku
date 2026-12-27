@@ -383,10 +383,11 @@ export interface LoadedRecord<B = unknown> {
   rawBody: unknown | null;
   /** Why the body is unavailable, when it is. */
   bodyError: string | null;
+  /** The error that left the body unread, when the read failed. */
+  bodyCause?: unknown;
 }
 const recordCache = new Map<string, Promise<LoadedRecord>>();
 const envelopeCache = new Map<string, Promise<Envelope>>();
-const bodyFailures = new WeakMap<LoadedRecord, RequestError | null>();
 function recordKey(
   id: string,
   snapshot: string | undefined,
@@ -416,10 +417,6 @@ export function loadEnvelope(
     });
   }
   return pending;
-}
-/** The HTTP error for a body that did not load, when the failure was an HTTP answer. */
-export function bodyReadError(record: LoadedRecord): RequestError | null {
-  return bodyFailures.get(record) ?? null;
 }
 /** Drops one cached record so the next read fetches its body again. The envelope stays. */
 export function releaseRecord(
@@ -480,8 +477,13 @@ export function loadRecord<B = unknown>(
             recordCache.delete(key);
         }
       }
-      const loaded: LoadedRecord = { envelope, body, rawBody, bodyError };
-      bodyFailures.set(loaded, readError);
+      const loaded: LoadedRecord = {
+        envelope,
+        body,
+        rawBody,
+        bodyError,
+        bodyCause: readError ?? undefined,
+      };
       return loaded;
     })();
     recordCache.set(key, pending);

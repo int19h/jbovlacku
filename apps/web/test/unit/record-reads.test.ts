@@ -108,7 +108,10 @@ test("a failed body keeps the verified envelope for the next read", async () => 
   assert.equal(JSON.stringify(loaded.body).includes("A minimal definition."), true);
   assert.equal(events, 1, `events ${events} bodies ${bodies}`);
   assert.equal(bodies, 2, `events ${events} bodies ${bodies}`);
-  assert.equal(client.bodyReadError(failed)?.status, 500);
+  assert.equal(
+    (failed.bodyCause as { status?: number } | undefined)?.status,
+    500,
+  );
 });
 
 test("loadEnvelope and loadRecord share one envelope read", async () => {
