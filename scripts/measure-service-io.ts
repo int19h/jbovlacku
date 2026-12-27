@@ -43,6 +43,7 @@ const sample = (phase: string) =>
 const coordinator = {
   load: rows.load.bind(rows),
   getSnapshot: rows.getSnapshot.bind(rows),
+  getSnapshotRevision: rows.getSnapshotRevision.bind(rows),
   async compareAndSwap(revision: number, state: State, snapshot?: Snapshot) {
     if (snapshot) sample("before_wrapper_cache");
     const committed = await rows.compareAndSwap(revision, state, snapshot);

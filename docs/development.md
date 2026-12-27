@@ -698,6 +698,10 @@ npx tsx --test packages/importer/test/*.test.ts
 npx tsx --test packages/core/test/evaluation-request.test.ts
 ```
 
+`npm run typecheck` checks the root project and the web project.
+The root project uses the compiler options in `apps/web/tsconfig.json`.
+The root project includes every TypeScript file under `packages`, `apps/server`, and `scripts`.
+`npx tsx --test apps/server/test/*.test.ts` runs every test file in that directory, including the adapter status cases.
 The adapter tests start a built Node server on an available loopback port.
 They test restart, late bodies, snapshot reads, expiry, same-origin writes, exact retry, and package hashes. Build the server and core before these tests.
 `JVC_ADAPTER_CARRIER` optionally adds a local signed JSONL corpus to the server test.

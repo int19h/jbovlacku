@@ -21,7 +21,7 @@ await mkdir(directory, { recursive: true });
 // These deterministic keys identify disposable fixtures. They do not represent imported people.
 const root = new Uint8Array(32).fill(121);
 const reviewer = new Uint8Array(32).fill(122);
-const word = { language: "jbo", spelling: "klama" };
+const word = { language: "jbo" as const, spelling: "klama" };
 const makeBody = (text: string) => ({
   word,
   language: "en",
