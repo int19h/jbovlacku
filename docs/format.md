@@ -397,36 +397,35 @@ Sources use the source-reference array. Legacy is null or the import object in s
 `word.spelling` and `rafsi` contain no acute marks.
 `rafsi` is one strict spelling of at most 64 UTF-8 bytes, as section 3 defines it. Syntax analysis is an attributed tool result, not admission authority.
 Different claims for the same rafsi can coexist. Withdrawal of one definition does not withdraw a separate rafsi claim.
-A view treats rafsi claims as inactive when every known eligible definition for that word is deprecated.
+A pair has a claim gate and a definition gate. Each gate is open, certainly closed, or unresolved. The pair's eligibility follows this table:
 
-This rule is intentional. Without an active definition, that view supplies no current meaning for use in new compounds.
-Retired definitions and rafsi assignments remain available for historical interpretation. Retirement does not rewrite existing compounds.
-If no eligible definitions are known, rafsi status is unknown. It is not proof that the word is deprecated everywhere.
+| claim gate \ definition gate | open | certainly closed | unresolved |
+| --- | --- | --- | --- |
+| open | eligible | inactive | unknown |
+| certainly closed | inactive | inactive | inactive |
+| unresolved | unknown | inactive | unknown |
 
-A conflicted or missing definition status also prevents an all-deprecated conclusion.
+The claim gate is open when a complete selected matching claim whose action names the same word is active. It is certainly closed when at least one matching claim is known and every known matching claim is completely resolved as deprecated. A claim with a missing body or an uncertain status keeps the claim gate from closing. Otherwise the claim gate is unresolved.
+
+The definition gate is open when an active eligible definition of the word is known in the selected view. It is certainly closed when every eligible definition of the word is deprecated, import eligibility for the word is resolved, and no missing or conflicted definition status remains. An empty list of known definitions does not close the definition gate. Otherwise the definition gate is unresolved.
+
+A record whose authenticated body fails the schema decides nothing: it neither opens a gate nor keeps one from closing. A missing body stays unresolved. Only complete selected same-word claims can open the claim gate or prove deprecation; an incomplete selected same-word claim keeps the claim gate unresolved. A claim of another word that names the same assignment changes nothing, in any order of identifiers and of arrival. An import outside the selected view changes nothing.
+
+The definition gate considers every definition language admitted by the selected view. A display-language filter never changes it. A missing import-selection artifact can contain definitions for any word and keeps the definition gate unresolved. Missing selected publications with unknown word IDs have the same effect; known word IDs restrict that uncertainty to their words.
 
 Derive the word ID from body.word under section 3. Construct the pair object from that ID and body.rafsi.
 Its derived pair ID must equal the action's assignment ID. Never hash the complete claim body as the pair preimage.
-Pair eligibility requires a complete active matching claim and at least one active eligible definition for its word.
-Only complete selected claims whose action names that same word decide the pair. A claim of another word that names the same assignment changes nothing, in any order of identifiers and of arrival. An import outside the selected view changes nothing.
 
 Valid native publications remain candidates in every view. Source selections restrict only imports.
 View exclusions remove influence, not publication content or an author's control over native publication status.
-The word gate considers every definition language admitted by the selected view. A display-language filter never changes that gate.
-The pair has two gates, a claim gate and a definition gate. Both gates open make the pair eligible. One gate certainly closed makes the pair inactive, whatever the other gate says. Every other combination is unknown.
 
-The claim gate is certainly closed when at least one matching claim is known and every known matching claim is completely resolved as deprecated. A missing claim body or an uncertain claim status leaves the claim gate open.
-
-The definition gate is certainly closed when every eligible definition of the word is deprecated, import eligibility for that word is resolved, and no missing or conflicted definition status remains. An empty list of known definitions does not close the definition gate.
-
-A missing import-selection artifact can contain definitions for any word. It prevents an all-deprecated conclusion without an independently active eligible definition.
-Missing selected publications with unknown word IDs have the same effect. Known word IDs restrict that uncertainty to their words.
+Retired definitions and rafsi assignments remain available for historical interpretation. Retirement does not rewrite existing compounds. Without an active definition, a view supplies no current meaning for use in new compounds.
 
 Unknown pairs cannot receive an automatic assignment.
 Eligibility never suppresses evaluation of a competing pair's potential score bounds under section 8.
 
 Deprecating one claim withdraws that signer's assertion. Other active claims for the pair remain.
-When no active claims remain, its judgments become inactive. A new claim of the identical pair reactivates those same judgments only when the word eligibility gate also passes.
+When no active claims remain, its judgments become inactive. A new claim of the identical pair reactivates those same judgments only when the definition gate also passes.
 Changing the word or rafsi creates a different pair and transfers no judgments.
 
 A report names `key-compromise`, `fabricated-identities`, `spam-flooding`, or `impersonation`.
@@ -1572,7 +1571,7 @@ The inclusive tolerance can accept a tiny threshold miss or withhold a tiny real
 Eligible-competitor potential uses its upper net estimate and `M_P`, not its actual-positive flag.
 It is nonpositive only for structural known zero or `net.upper < -margin(d, M_P, F)`.
 Otherwise potential remains possible. A missing upper estimate makes it unavailable.
-Unresolved-pair potential applies the same rule to retained pair judgments without assuming its claim or word gate passes.
+Unresolved-pair potential applies the same rule to retained pair judgments without assuming its claim or definition gate passes.
 Missing history or an unfinished upper phase makes that potential unavailable.
 
 Structural known zero comes only from graph structure and retained judgment signs.
@@ -1609,7 +1608,7 @@ Automatic assignment requires a net lower bound at least rafsi_threshold. A view
 Competing pairs have identical rafsi spellings and different word IDs. Distinct spellings never compete through this rule.
 A unique preferred assignment requires a qualifying pair with a certified lead over every eligible competitor with positive net upper bound.
 An unresolved known same-spelling pair also prevents automatic selection when its potential net upper bound exceeds zero, or that bound is unavailable.
-Compute this potential bound from retained pair judgments without assuming that its claim or word gate passes. It is not an eligibility claim.
+Compute this potential bound from retained pair judgments without assuming that its claim or definition gate passes. It is not an eligibility claim.
 
 An unresolved pair with proved nonpositive potential support cannot defeat a positive candidate.
 A claim whose body never revealed its spelling remains unidentified pending data. The service discloses that coverage limitation rather than claiming universal uniqueness.
@@ -2441,7 +2440,7 @@ The client disables author controls during a dispute. Signed records remain admi
 No rule freezes a server-local value at the instant a dispute begins.
 
 Uncertain, conflicted, and unavailable definitions receive no ordinary ranking score. Their judgments remain stored.
-Their rafsi eligibility remains unresolved. A complete deprecated result disables its judgments until restoration.
+They keep the definition gate from closing. A complete deprecated result disables its judgments until restoration.
 Controls apply to exact publication IDs. A future imported revision starts active unless that exact ID has status history, subject to the account-control availability rules.
 
 A source reversion that reuses an existing publication ID also reuses its status.
