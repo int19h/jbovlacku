@@ -593,16 +593,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         // change which author is asked, or when.
         scheduleAuthors();
         if (languageMatches(language)) readBody(definition, generation);
-        still(() => {
-          if (
-            languageMatches(language) &&
-            !blocks.has(definition) &&
-            !records.get(definition)?.body &&
-            !failures.has(definition)
-          )
-            blocks.set(definition, placeholder(definition));
-          noteHeader();
-        });
+        still(() => noteHeader());
       },
       (error) => {
         if (!acceptTry(definition, generation)) return;
@@ -868,9 +859,18 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   list.dataset.headers = "pending";
   part.append(orderSlot, list);
   // A late height, such as the score offer after its line is laid out,
-  // moves the remembered card. Put that card back. A reader scroll picks
-  // a new card instead.
-  const sizes = new ResizeObserver(() => restore());
+  // moves the remembered card. Put that card back. A new window width or
+  // height remembers the place and leaves the scroll to the browser.
+  let frameWidth = innerWidth;
+  let frameHeight = innerHeight;
+  const sizes = new ResizeObserver(() => {
+    const frameChanged =
+      innerWidth !== frameWidth || innerHeight !== frameHeight;
+    frameWidth = innerWidth;
+    frameHeight = innerHeight;
+    if (frameChanged) remember();
+    else restore();
+  });
   sizes.observe(part);
   window.addEventListener(
     "scroll",
@@ -884,13 +884,20 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     signal: context.signal,
   });
   // Chromium lays the opened disclosure out before it moves focus.
-  // The pressed card is the one that stays. Remember it on the press.
+  // That control stays. Plain text at the top, and a link in it, holds nothing.
   window.addEventListener(
     "pointerdown",
     (event) => {
-      const card = cardOf(event.target instanceof Node ? event.target : null);
-      if (!card || card === place?.card) return;
-      place = { card, top: card.getBoundingClientRect().top };
+      const node = event.target instanceof Node ? event.target : null;
+      const card = cardOf(node);
+      if (!card) return;
+      const host = node instanceof Element ? node : node?.parentElement;
+      if (scrollY === 0 && !host?.closest("button, input, select, summary, textarea")) {
+        if (!heldCard()) place = null;
+        return;
+      }
+      if (card !== place?.card)
+        place = { card, top: card.getBoundingClientRect().top };
     },
     { capture: true, signal: context.signal },
   );
@@ -993,6 +1000,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       } else rankNote?.remove();
       sequence.push(block);
     }
+    if (sequence.some((node) => node.classList.contains("definition")))
+      reading.remove();
     const keep = new Set<Node>(sequence);
     const activeNode = document.activeElement;
     if (activeNode instanceof HTMLElement && list.contains(activeNode)) {
@@ -1092,6 +1101,12 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     records.delete(definition);
     bodyStarted.delete(definition);
     readDefinition(definition);
+    window.setTimeout(() => still(() => {
+      if (!retrying.has(definition)) return;
+      if (blocks.get(definition)?.dataset.state !== "failed") return;
+      blocks.set(definition, placeholder(definition));
+      arrange(shown);
+    }), 150);
   };
   const failureParts = (
     title: string,
@@ -1385,6 +1400,12 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const noteHeader = () => {
     considerFallback();
     syncVisible();
+    for (const definition of word.definitions) {
+      if (!visible.has(definition) || blocks.has(definition)) continue;
+      if (!headerLanguage.has(definition) || records.get(definition)?.body || failures.has(definition))
+        continue;
+      blocks.set(definition, placeholder(definition));
+    }
     for (const language of new Set(headerLanguage.values()))
       ensureLanguageTab(language);
     syncTabCounts();
@@ -1527,6 +1548,9 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         blocks.set(definition, placeholder(definition));
       }
       arrange(shown);
+      if (list.querySelector(".definition") || !word.definitions.length) return;
+      reading.hidden = false;
+      if (!reading.isConnected) list.before(reading);
     });
   }, 150);
   context.signal.addEventListener(

@@ -1563,3 +1563,430 @@ test("the second card stays when the first of four arrives", async ({
     gate.release();
   }
 });
+
+async function scrollTop(page: Page) {
+  return page.evaluate(() => Math.round(scrollY));
+}
+
+async function frames(page: Page) {
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve(null))),
+      ),
+  );
+}
+
+/** Counts scrollBy. A turned window must not add to the count. The browser may still move. */
+async function armScrollCount(page: Page) {
+  await page.addInitScript(() => {
+    const orig = window.scrollBy.bind(window);
+    (window as unknown as { __scrollN: number }).__scrollN = 0;
+    window.scrollBy = ((x: number | ScrollToOptions, y?: number) => {
+      (window as unknown as { __scrollN: number }).__scrollN += 1;
+      return orig(x as number, y as number);
+    }) as typeof window.scrollBy;
+  });
+}
+
+async function scrollCount(page: Page) {
+  return page.evaluate(() => (window as unknown as { __scrollN: number }).__scrollN);
+}
+
+async function cardPlace(page: Page) {
+  return page.evaluate(() => {
+    const second = document.querySelectorAll("article.definition")[1] as
+      | HTMLElement
+      | undefined;
+    const box = second?.getBoundingClientRect();
+    const button = second?.querySelector('button[aria-label="Endorse"]');
+    const btn = button?.getBoundingClientRect();
+    return {
+      y: Math.round(scrollY),
+      d2Top: box ? Math.round(box.top) : null,
+      d2Bottom: box ? Math.round(box.bottom) : null,
+      btnTop: btn ? Math.round(btn.top) : null,
+      h: innerHeight,
+    };
+  });
+}
+
+/**
+ * Portrait to landscape and back. The page does not scroll by itself.
+ * At the top the browser also stays at 0. The text can reflow.
+ */
+async function turnPhone(page: Page, before: number) {
+  const start = await scrollCount(page);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await frames(page);
+  const landscape = await cardPlace(page);
+  expect(
+    await scrollCount(page),
+    `landscape ${landscape.y} from ${before} d2 ${landscape.d2Top} btn ${landscape.btnTop}`,
+  ).toBe(start);
+  if (before === 0) expect(landscape.y).toBe(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await frames(page);
+  const portrait = await cardPlace(page);
+  expect(
+    await scrollCount(page),
+    `portrait ${portrait.y} from ${before} d2 ${portrait.d2Top} btn ${portrait.btnTop}`,
+  ).toBe(start);
+  if (before === 0) expect(portrait.y).toBe(0);
+  return { landscape, portrait };
+}
+
+test("a turned phone does not scroll the word page", async ({ page }) => {
+  await armScrollCount(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    const line = "A full definition line for the card height. ";
+    return [
+      make(91, 0, word, "en", { text: [["First long"], [line.repeat(36)]] }),
+      make(92, 1, word, "en", { text: [["Second long"], [line.repeat(8)]] }),
+      make(93, 2, word, "en", { text: [["Third long"]] }),
+      make(94, 3, word, "en", { text: [["Fourth long"]] }),
+    ];
+  });
+  await serveWord(
+    page,
+    records,
+    wordPatch(
+      "brodatest",
+      records.map((record: any) => record.envelope.id),
+    ),
+  );
+  const open = async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/word/brodatest?lang=en");
+    await expect(page.getByText("Second long", { exact: true })).toBeVisible();
+    await expect(page.getByText("Fourth long", { exact: true })).toBeVisible();
+  };
+
+  await open();
+  const reading = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll("article.definition")];
+    const first = cards[0] as HTMLElement;
+    const second = cards[1] as HTMLElement;
+    scrollBy(0, first.getBoundingClientRect().bottom - 80);
+    return {
+      y: Math.round(scrollY),
+      d1Bottom: Math.round(first.getBoundingClientRect().bottom),
+      d2Top: Math.round(second.getBoundingClientRect().top),
+    };
+  });
+  expect(reading.d1Bottom).toBeGreaterThan(70);
+  expect(reading.d1Bottom).toBeLessThan(90);
+  expect(reading.d2Top).toBeGreaterThan(70);
+  expect(reading.d2Top).toBeLessThan(120);
+  await turnPhone(page, reading.y);
+  // The turn remembered the new place. A later block holds that card.
+  const held = await cardPlace(page);
+  await page.evaluate(() => {
+    const host = document.querySelector(".word-scored");
+    if (!host) throw new Error("missing scored part");
+    const spacer = document.createElement("div");
+    spacer.style.height = "80px";
+    host.prepend(spacer);
+  });
+  await frames(page);
+  const parked = await cardPlace(page);
+  expect(Math.abs((parked.d2Top ?? 0) - (held.d2Top ?? 0))).toBeLessThanOrEqual(2);
+
+  await open();
+  const focused = await page.evaluate(() => {
+    const second = document.querySelectorAll("article.definition")[1] as HTMLElement;
+    const button = second.querySelector(
+      'button[aria-label="Endorse"]',
+    ) as HTMLElement;
+    if (!button) throw new Error("missing Endorse");
+    scrollBy(0, button.getBoundingClientRect().top - 700);
+    button.focus({ preventScroll: true });
+    return {
+      y: Math.round(scrollY),
+      btnTop: Math.round(button.getBoundingClientRect().top),
+    };
+  });
+  expect(focused.btnTop).toBeGreaterThan(640);
+  expect(focused.btnTop).toBeLessThan(760);
+  await turnPhone(page, focused.y);
+  await expect(
+    page.locator("article.definition").nth(1).getByRole("button", { name: "Endorse" }),
+  ).toBeFocused();
+});
+
+/** A point in the first card's text that is not a link or a button. */
+async function tapPlainText(page: Page) {
+  await page.evaluate(() => {
+    scrollTo(0, 0);
+    const node = document.querySelector("article.definition .prose");
+    if (!(node instanceof HTMLElement)) throw new Error("missing prose");
+    const rect = node.getBoundingClientRect();
+    let target: Element | null = null;
+    let x = 0;
+    let y = 0;
+    for (let dy = 4; dy < rect.height && !target; dy += 6)
+      for (let dx = 4; dx < Math.min(rect.width, 240) && !target; dx += 8) {
+        const hit = document.elementFromPoint(rect.left + dx, rect.top + dy);
+        if (!(hit instanceof Element) || !node.contains(hit)) continue;
+        if (hit.closest("a, button, input, select, summary, textarea")) continue;
+        target = hit;
+        x = rect.left + dx;
+        y = rect.top + dy;
+      }
+    if (!target) throw new Error("no plain text");
+    if (y < 0 || y >= innerHeight) throw new Error("the plain text is off screen");
+    const init = { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 };
+    target.dispatchEvent(
+      new PointerEvent("pointerdown", { ...init, pointerId: 1, pointerType: "mouse" }),
+    );
+    target.dispatchEvent(new MouseEvent("click", init));
+  });
+}
+
+test("a tap on plain text at the top holds nothing", async ({ page }) => {
+  await armScrollCount(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/word/cukta?lang=en");
+  await expect(page.locator("article.definition").first()).toBeVisible();
+  await tapPlainText(page);
+  expect(await scrollTop(page)).toBe(0);
+  await turnPhone(page, 0);
+
+  // A block above the text stands in for a late note. It arrives without a new press.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/word/cukta?lang=en");
+  await expect(page.locator("article.definition").first()).toBeVisible();
+  await page.evaluate(() => {
+    scrollTo(0, 0);
+    const node = document.querySelector("article.definition .prose");
+    if (!(node instanceof HTMLElement)) throw new Error("missing prose");
+    const rect = node.getBoundingClientRect();
+    let target: Element | null = null;
+    let x = 0;
+    let y = 0;
+    for (let dy = 4; dy < rect.height && !target; dy += 6)
+      for (let dx = 4; dx < Math.min(rect.width, 240) && !target; dx += 8) {
+        const hit = document.elementFromPoint(rect.left + dx, rect.top + dy);
+        if (!(hit instanceof Element) || !node.contains(hit)) continue;
+        if (hit.closest("a, button, input, select, summary, textarea")) continue;
+        target = hit;
+        x = rect.left + dx;
+        y = rect.top + dy;
+      }
+    if (!target) throw new Error("no plain text");
+    target.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        clientX: x,
+        clientY: y,
+        button: 0,
+        pointerId: 1,
+        pointerType: "mouse",
+      }),
+    );
+    const card = document.querySelector("article.definition");
+    const host = card?.parentElement?.parentElement;
+    if (!host?.classList.contains("word-scored"))
+      throw new Error(host?.className || "no scored part");
+    const spacer = document.createElement("div");
+    spacer.style.height = "80px";
+    host.prepend(spacer);
+  });
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve(null))),
+      ),
+  );
+  expect(await scrollTop(page)).toBe(0);
+});
+
+test("slow headers show one reading message", async ({ page }) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "holdtest" };
+    return [
+      make(97, 0, word, "en", { text: [["Held English"]] }),
+      make(98, 1, word, "en", { text: [["Held second"]] }),
+    ];
+  });
+  await serveWord(
+    page,
+    records,
+    wordPatch(
+      "holdtest",
+      records.map((record: any) => record.envelope.id),
+    ),
+  );
+  let releaseHeaders = () => {};
+  const headersHeld = new Promise<void>((resolve) => {
+    releaseHeaders = resolve;
+  });
+  await page.route("**/api/v1/events/**", async (route) => {
+    await headersHeld;
+    return route.fallback();
+  });
+  try {
+    await page.goto("/word/holdtest?lang=en");
+    await expect(page.getByRole("heading", { name: "holdtest", level: 1 })).toBeVisible();
+    await expect(page.getByText("Reading definitions…")).toBeHidden();
+    await page.waitForTimeout(400);
+    const message = page.getByText("Reading definitions…");
+    await expect(message).toBeVisible();
+    await expect(page.locator(".definition-list > [data-key]")).toHaveCount(0);
+    await page.waitForTimeout(1600);
+    await expect(message).toBeVisible();
+    await expect(page.locator(".definition-list > [data-key]")).toHaveCount(0);
+    releaseHeaders();
+    await expect(page.getByText("Held English", { exact: true })).toBeVisible();
+    await expect(page.getByText("Reading definitions…")).toHaveCount(0);
+  } finally {
+    releaseHeaders();
+  }
+});
+
+test("a change to All keeps a placeholder while the text is held", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "frasotest" };
+    return [
+      make(101, 0, word, "fr", { text: [["French one"]] }),
+      make(102, 1, word, "fr", { text: [["French two"]] }),
+    ];
+  });
+  const releaseBodies = await serveWord(
+    page,
+    records,
+    wordPatch(
+      "frasotest",
+      records.map((record: any) => record.envelope.id),
+    ),
+    () => true,
+  );
+  let releaseHeaders = () => {};
+  const headersHeld = new Promise<void>((resolve) => {
+    releaseHeaders = resolve;
+  });
+  await page.route("**/api/v1/events/**", async (route) => {
+    await headersHeld;
+    return route.fallback();
+  });
+  try {
+    await page.goto("/word/frasotest?lang=en");
+    await expect(page.getByRole("heading", { name: "frasotest", level: 1 })).toBeVisible();
+    await page.waitForTimeout(250);
+    releaseHeaders();
+    await expect(page.getByRole("link", { name: /^All/ })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    const pending = page.locator(".definition-list .definition[data-state='pending']");
+    await expect(pending).toHaveCount(2);
+    await expect(pending.first()).toHaveText("Loading…");
+    await expect(page.getByText("French one", { exact: true })).toHaveCount(0);
+    releaseBodies();
+    await expect(page.getByText("French one", { exact: true })).toBeVisible();
+    await expect(page.getByText("French two", { exact: true })).toBeVisible();
+    await expect(pending).toHaveCount(0);
+  } finally {
+    releaseHeaders();
+    releaseBodies();
+  }
+});
+
+test("a retried text shows a placeholder while the body is held", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "retrytest" };
+    return [make(103, 0, word, "en", { text: [["Retried English"]] })];
+  });
+  const hash = records[0].envelope.header.content.hash;
+  let mode: "fail" | "hold" | "ok" = "fail";
+  let releaseHold = () => {};
+  let holdGate = Promise.resolve();
+  await serveWord(
+    page,
+    records,
+    wordPatch(
+      "retrytest",
+      records.map((record: any) => record.envelope.id),
+    ),
+  );
+  await page.route("**/api/v1/bodies/**", async (route) => {
+    const url = decodeURIComponent(route.request().url());
+    if (!url.includes(hash)) return route.fallback();
+    if (mode === "hold") await holdGate;
+    if (mode === "fail") {
+      return route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({
+          message: "The body store failed.",
+          code: "unavailable",
+        }),
+      });
+    }
+    return route.fallback();
+  });
+  try {
+    await page.goto("/word/retrytest?lang=en");
+    const slot = page.locator(".definition").filter({
+      hasText: "Could not load this definition.",
+    });
+    await expect(slot).toBeVisible();
+    mode = "hold";
+    holdGate = new Promise<void>((resolve) => {
+      releaseHold = resolve;
+    });
+    await slot.getByRole("button", { name: "Retry reading" }).click();
+    const pending = page.locator(".definition-list .definition[data-state='pending']");
+    await expect(pending).toBeVisible();
+    await expect(pending).toHaveText("Loading…");
+    await expect(page.getByText("Could not load this definition.")).toHaveCount(0);
+    mode = "ok";
+    releaseHold();
+    await expect(page.getByText("Retried English", { exact: true })).toBeVisible();
+    await expect(pending).toHaveCount(0);
+  } finally {
+    mode = "ok";
+    releaseHold();
+  }
+});
+
+test("a slow text shows a placeholder on the first read", async ({ page }) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "slowtest" };
+    return [make(104, 0, word, "en", { text: [["Slow English"]] })];
+  });
+  const release = await serveWord(
+    page,
+    records,
+    wordPatch(
+      "slowtest",
+      records.map((record: any) => record.envelope.id),
+    ),
+    () => true,
+  );
+  try {
+    await page.goto("/word/slowtest?lang=en");
+    await expect(page.getByRole("heading", { name: "slowtest", level: 1 })).toBeVisible();
+    const pending = page.locator(".definition-list .definition[data-state='pending']");
+    await expect(pending).toBeVisible();
+    await expect(pending).toHaveText("Loading…");
+    await expect(page.getByText("Slow English", { exact: true })).toHaveCount(0);
+    release();
+    await expect(page.getByText("Slow English", { exact: true })).toBeVisible();
+    await expect(pending).toHaveCount(0);
+  } finally {
+    release();
+  }
+});
