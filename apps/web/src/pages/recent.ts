@@ -372,8 +372,8 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
         void load(null, "replace");
       }),
     ),
-    status,
     list,
+    status,
     action,
   );
   await load(null, "replace");

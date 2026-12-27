@@ -253,6 +253,17 @@ test("B10 renders every row kind, wraps a narrow screen and records the page", a
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/recent");
   await expect(page.getByRole("link", { name: "New definition" }).first()).toBeVisible();
+  await expect(page.getByText("End of the list.")).toBeVisible();
+  expect(
+    await page.locator("main").evaluate((main) => {
+      const list = main.querySelector(".stack");
+      const status = main.querySelector("[role=status]");
+      if (!list || !status) return false;
+      return Boolean(
+        list.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    }),
+  ).toBe(true);
   await expect(page.getByRole("link", { name: "Revision", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Rafsi claim", exact: true })).toBeVisible();
   await expect(page.getByText("Retired", { exact: true })).toBeVisible();
