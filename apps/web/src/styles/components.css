@@ -119,6 +119,7 @@ textarea.field {
 .check input {
   width: 20px;
   height: 20px;
+  flex-shrink: 0;
   accent-color: var(--accent);
   margin: 0;
 }
