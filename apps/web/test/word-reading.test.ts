@@ -641,10 +641,15 @@ test("a failed claim stays in its place and can be read again", async ({
   await expect(slot).toBeVisible();
   await expect(slot).toContainText(shortEvent(claim.envelope.id));
   await expect(slot).toContainText("The claim body failed.");
+  const pair = page.locator("section").filter({ has: page.locator("#rafsi-h") });
+  await expect(pair.getByRole("button", { name: "Endorse" })).toHaveCount(0);
+  await expect(pair.getByRole("button", { name: "Oppose" })).toHaveCount(0);
   failBody = false;
   await slot.getByRole("button", { name: "Retry reading" }).click();
   await expect(page.locator(".rafsi-line a[href='/rafsi/cku']")).toBeVisible();
   await expect(page.getByText("Could not load this claim.")).toHaveCount(0);
+  await expect(pair.getByRole("button", { name: "Endorse" })).toHaveCount(1);
+  await expect(pair.getByRole("button", { name: "Oppose" })).toHaveCount(1);
   await expect(page.getByText("Shown English", { exact: true })).toBeVisible();
 });
 
@@ -905,6 +910,384 @@ test("a touch on the scored part holds a late card until the touch ends", async 
   } finally {
     release();
   }
+});
+
+function profileFor(identity: string, name: string) {
+  return {
+    snapshot: "sha256:" + "ab".repeat(32),
+    view: "site",
+    identity,
+    actor: identity,
+    successor: null,
+    retired: false,
+    compromised: false,
+    suspended: false,
+    profile: {
+      state: "known",
+      claims: [
+        {
+          event: "jve1:" + "cd".repeat(32),
+          issuer: identity,
+          body_hash: "sha256:" + "ef".repeat(32),
+          body: { name },
+        },
+      ],
+    },
+    counts: {
+      definitions: 0,
+      rafsi: 0,
+      judgments: 0,
+      trust: 0,
+      reports: 0,
+      other: 0,
+    },
+  };
+}
+
+async function nameAuthors(page: Page, names: Map<string, string>) {
+  await page.route("**/api/v1/identities/*", async (route) => {
+    const url = new URL(route.request().url());
+    const identity = decodeURIComponent(
+      url.pathname.split("/identities/")[1] ?? "",
+    );
+    const name = names.get(identity);
+    if (!name || url.pathname.includes("/activity")) return route.fallback();
+    await route.fulfill({ json: profileFor(identity, name) });
+  });
+}
+
+/** Fails the named headers until `held.on` is false. Register after serveWord. */
+async function failHeaders(page: Page, ids: string[], held: { on: boolean }) {
+  await page.route("**/api/v1/events/**", async (route) => {
+    const url = decodeURIComponent(route.request().url());
+    if (held.on && ids.some((id) => url.includes(id))) {
+      return route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({
+          message: "The header failed.",
+          code: "unavailable",
+        }),
+      });
+    }
+    return route.fallback();
+  });
+}
+
+test("a retried header matches the first read for the chosen language and for another", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    return [
+      make(81, 0, word, "en", { text: [["Ada English"]] }),
+      make(82, 1, word, "en", { text: [["Bea English"]] }),
+      make(83, 2, word, "fr", { text: [["French only"]] }),
+    ];
+  });
+  const english = records.filter((record: any) => record.body.language === "en");
+  const french = records.find((record: any) => record.body.language === "fr");
+  const ids = [
+    english[0].envelope.id,
+    english[1].envelope.id,
+    french.envelope.id,
+  ];
+  const names = new Map<string, string>([
+    [english[0].envelope.header.issuer, "Ada Author"],
+    [english[1].envelope.header.issuer, "Bea Author"],
+    [french.envelope.header.issuer, "Jean Fr"],
+  ]);
+  await nameAuthors(page, names);
+  const bodies: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/v1/bodies/"))
+      bodies.push(decodeURIComponent(request.url()));
+  });
+  const held = { on: true };
+  await serveWord(page, records, wordPatch("brodatest", ids));
+  await failHeaders(page, ids, held);
+  await page.goto("/word/brodatest?lang=en");
+  await expect(page.getByText("Could not load this definition.")).toHaveCount(3);
+  held.on = false;
+  const retries = page.getByRole("button", { name: "Retry reading" });
+  for (let n = 0; n < ids.length; n++) {
+    const before = await retries.count();
+    await retries.first().click();
+    await expect(retries).toHaveCount(before - 1);
+  }
+  await expect(page.getByText("Ada English", { exact: true })).toBeVisible();
+  await expect(page.getByText("Bea English", { exact: true })).toBeVisible();
+  await expect(page.getByText("French only", { exact: true })).toHaveCount(0);
+  expect(bodies.some((url) => url.includes(french.envelope.header.content.hash))).toBe(
+    false,
+  );
+  const englishTab = page.locator("nav.tabs a.tab", { hasText: "English" });
+  const frenchTab = page.locator("nav.tabs a.tab", { hasText: "French" });
+  await expect(englishTab.locator(".meta")).toHaveText("2");
+  await expect(englishTab.locator(".meta")).toBeVisible();
+  await expect(frenchTab.locator(".meta")).toHaveText("1");
+  await expect(frenchTab.locator(".meta")).toBeVisible();
+  await expect(englishTab).toHaveAttribute("aria-current", "true");
+  await expect(
+    page.locator("article.definition").nth(0).locator(".identity-link bdi"),
+  ).toHaveText("Ada Author");
+  await expect(
+    page.locator("article.definition").nth(1).locator(".identity-link bdi"),
+  ).toHaveText("Bea Author");
+  await expect(page.locator(".definition-list article.definition")).toHaveCount(2);
+  expect(
+    await page
+      .locator(".definition-list article.definition")
+      .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.key)),
+  ).toEqual([english[0].envelope.id, english[1].envelope.id]);
+});
+
+test("a retried header falls back to All when no text uses the chosen language", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    return [
+      make(84, 0, word, "fr", { text: [["French one"]] }),
+      make(85, 1, word, "fr", { text: [["French two"]] }),
+    ];
+  });
+  const ids = records.map((record: any) => record.envelope.id);
+  const names = new Map<string, string>([
+    [records[0].envelope.header.issuer, "Jean Un"],
+    [records[1].envelope.header.issuer, "Jean Deux"],
+  ]);
+  await nameAuthors(page, names);
+  const held = { on: true };
+  await serveWord(page, records, wordPatch("brodatest", ids));
+  await failHeaders(page, ids, held);
+  await page.goto("/word/brodatest?lang=en");
+  await expect(page.getByText("Could not load this definition.")).toHaveCount(2);
+  held.on = false;
+  const retries = page.getByRole("button", { name: "Retry reading" });
+  for (let n = 0; n < ids.length; n++) {
+    const before = await retries.count();
+    await retries.first().click();
+    await expect(retries).toHaveCount(before - 1);
+  }
+  await expect(page.getByRole("link", { name: /^All/ })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await expect(page.getByText("French one", { exact: true })).toBeVisible();
+  await expect(page.getByText("French two", { exact: true })).toBeVisible();
+  const frenchTab = page.locator("nav.tabs a.tab", { hasText: "French" });
+  await expect(frenchTab.locator(".meta")).toHaveText("2");
+  await expect(frenchTab.locator(".meta")).toBeVisible();
+  await expect(
+    page.locator("article.definition").nth(0).locator(".identity-link bdi"),
+  ).toHaveText("Jean Un");
+  await expect(
+    page.locator("article.definition").nth(1).locator(".identity-link bdi"),
+  ).toHaveText("Jean Deux");
+  expect(
+    await page
+      .locator(".definition-list article.definition")
+      .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.key)),
+  ).toEqual(ids);
+});
+
+test("a late header of another language does not hold an author name", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    return [
+      make(86, 0, word, "fr", { text: [["French later"]] }),
+      make(87, 1, word, "en", { text: [["English ready"]] }),
+    ];
+  });
+  const french = records.find((record: any) => record.body.language === "fr");
+  const english = records.find((record: any) => record.body.language === "en");
+  const names = new Map<string, string>([
+    [english.envelope.header.issuer, "Ada Ready"],
+  ]);
+  await nameAuthors(page, names);
+  let releaseFrench = () => {};
+  const gate = new Promise<void>((resolve) => {
+    releaseFrench = resolve;
+  });
+  await serveWord(
+    page,
+    records,
+    wordPatch("brodatest", [french.envelope.id, english.envelope.id]),
+  );
+  await page.route("**/api/v1/events/**", async (route) => {
+    const url = decodeURIComponent(route.request().url());
+    if (url.includes(french.envelope.id)) await gate;
+    return route.fallback();
+  });
+  try {
+    await page.goto("/word/brodatest?lang=en");
+    await expect(page.getByText("English ready", { exact: true })).toBeVisible();
+    await expect(page.locator("article.definition .identity-link bdi")).toHaveText(
+      "Ada Ready",
+    );
+    await expect(page.getByText("French later", { exact: true })).toHaveCount(0);
+  } finally {
+    releaseFrench();
+  }
+});
+
+test("the second text stays put when the first arrives", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    return [
+      make(88, 0, word, "en", {
+        text: [["First English"], ["A long first definition.".repeat(8)]],
+      }),
+      make(89, 1, word, "en", { text: [["Second English"]] }),
+    ];
+  });
+  const firstHash = records[0].envelope.header.content.hash;
+  let holdFirst = true;
+  const waiting: (() => void)[] = [];
+  const release = () => {
+    holdFirst = false;
+    waiting.splice(0).forEach((done) => done());
+  };
+  await serveWord(
+    page,
+    records,
+    wordPatch(
+      "brodatest",
+      records.map((record: any) => record.envelope.id),
+    ),
+  );
+  await page.route("**/api/v1/bodies/**", async (route) => {
+    const url = decodeURIComponent(route.request().url());
+    if (holdFirst && url.includes(firstHash))
+      await new Promise<void>((done) => waiting.push(done));
+    return route.fallback();
+  });
+  const second = () =>
+    page.locator("article.definition").filter({ hasText: "Second English" });
+  const top = () =>
+    second().evaluate((node) => Math.round(node.getBoundingClientRect().top));
+  const openHeld = async () => {
+    holdFirst = true;
+    await page.goto("/word/brodatest?lang=en");
+    await expect(second()).toBeVisible();
+    await page.evaluate(() => scrollTo(0, 0));
+  };
+  try {
+    await openHeld();
+    const plain = await top();
+    expect(plain).toBeGreaterThan(0);
+    expect(plain).toBeLessThan(844);
+    release();
+    await expect(page.getByText("First English", { exact: true })).toBeVisible();
+    expect(Math.abs((await top()) - plain)).toBeLessThanOrEqual(2);
+
+    await openHeld();
+    await second().getByText("Second English", { exact: true }).selectText();
+    const selected = await top();
+    release();
+    await expect(page.getByText("First English", { exact: true })).toBeVisible();
+    expect(Math.abs((await top()) - selected)).toBeLessThanOrEqual(2);
+    expect(await page.evaluate(() => getSelection()?.toString())).toContain(
+      "Second English",
+    );
+
+    await openHeld();
+    await second().locator("a.identity-link").focus();
+    const focused = await top();
+    release();
+    await expect(page.getByText("First English", { exact: true })).toBeVisible();
+    expect(Math.abs((await top()) - focused)).toBeLessThanOrEqual(2);
+    await expect(second().locator("a.identity-link")).toBeFocused();
+  } finally {
+    release();
+  }
+});
+
+test("a fast word does not show a row that leaves", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const made = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    return [
+      make(81, 0, word, "en", { text: [["Fast English"]] }),
+      make(82, 1, word, "en", { text: [["Fast second"]] }),
+      ...Array.from({ length: 25 }, (_, index) =>
+        make(83, index + 2, word, "fr", { text: [[`French ${index}`]] }),
+      ),
+    ];
+  });
+  const english = made.filter((record: any) => record.body.language === "en");
+  const french = made.filter((record: any) => record.body.language === "fr");
+  const ids = [
+    ...english.map((record: any) => record.envelope.id),
+    ...french.map((record: any) => record.envelope.id),
+  ];
+  await page.addInitScript((foreign: string[]) => {
+    const foreignSet = new Set(foreign);
+    const seen = new Set<string>();
+    let overflow = false;
+    let touched = false;
+    const watch = () => {
+      const rows = [
+        ...document.querySelectorAll(".definition-list > [data-key]"),
+      ];
+      if (rows.length > 2) overflow = true;
+      for (const row of rows) {
+        const key = (row as HTMLElement).dataset.key ?? "";
+        seen.add(key);
+        if (foreignSet.has(key)) overflow = true;
+      }
+      if (touched) return;
+      const card = document.querySelector("article.definition");
+      if (!(card instanceof HTMLElement)) return;
+      touched = true;
+      const prose = card.querySelector(".prose");
+      const node = prose?.firstChild;
+      if (node) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const selection = getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      }
+      const link = card.querySelector("a");
+      if (link instanceof HTMLElement) link.focus();
+    };
+    (window as any).__rowWatch = () => ({
+      overflow,
+      seen: [...seen],
+      touched,
+    });
+    const start = () => {
+      if (!document.documentElement) return;
+      watch();
+      new MutationObserver(watch).observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+    };
+    if (document.documentElement) start();
+    else document.addEventListener("DOMContentLoaded", start);
+  }, french.map((record: any) => record.envelope.id));
+  await serveWord(page, made, wordPatch("brodatest", ids));
+  await page.goto("/word/brodatest?lang=en");
+  await expect(page.getByText("Fast English", { exact: true })).toBeVisible();
+  await expect(page.getByText("Fast second", { exact: true })).toBeVisible();
+  await expect(page.getByText("French 0", { exact: true })).toHaveCount(0);
+  const watch = await page.evaluate(() => (window as any).__rowWatch());
+  expect(watch.overflow).toBe(false);
+  expect(watch.touched).toBe(true);
+  for (const id of french.map((record: any) => record.envelope.id))
+    expect(watch.seen).not.toContain(id);
 });
 
 test("a slow body does nothing after the reader leaves the word", async ({
