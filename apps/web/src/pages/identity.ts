@@ -7,6 +7,7 @@ import {
   button,
   field,
   describe,
+  focusIfBody,
   icon,
   switchControl,
   download,
@@ -241,17 +242,42 @@ export async function identityPage(
     keyCheckError = true;
   }
   if (!context.live()) return;
+  const lifecycle = el("div", { class: "stack", style: "margin-top:20px" });
   if (keyCheckError)
-    main.append(
+    lifecycle.append(
       p("Could not check this key.", "notice"),
       button("Try again", () => location.reload(), { class: "btn" }),
     );
-  if (disabled) main.append(p(disabled, "notice"));
-  if (handoverOf) renderExisting(main, app, handoverOf);
-  if (handoverFrom) renderExisting(main, app, handoverFrom);
-  if (facts?.savedNotice) renderNotice(main, app, facts.savedNotice);
+  if (disabled) lifecycle.append(p(disabled, "notice"));
+  const seenTransfers = new Set<string>();
+  const showHandover = (
+    record: HandoverRecord | null,
+    box: HTMLElement,
+    label: string,
+  ) => {
+    if (!record || seenTransfers.has(record.transfer)) return;
+    seenTransfers.add(record.transfer);
+    renderExisting(box, app, record, label);
+  };
+  showHandover(handoverOf, lifecycle, "Handover status");
+  showHandover(handoverFrom, lifecycle, "Handover status");
+  if (facts?.savedNotice)
+    renderNotice(
+      lifecycle,
+      app,
+      facts.savedNotice,
+      `Notice status for ${shortIdentity(backup.identity)}`,
+    );
+  const retiredRows: {
+    row: HTMLDivElement;
+    incoming: HandoverRecord | null;
+    outgoing: HandoverRecord | null;
+    identity: string;
+    savedNotice: string | null;
+    learnedNotice: string | null;
+  }[] = [];
   for (const retired of retiredKeys) {
-    const row = el("div");
+    const row = el("div", { class: "stack" });
     row.append(
       el(
         "p",
@@ -274,26 +300,50 @@ export async function identityPage(
       session.keyFacts(retired.identity),
     ]);
     if (!context.live()) return;
-    const label = `Delivery for ${shortIdentity(retired.identity)}`;
-    if (incoming) renderExisting(row, app, incoming, label);
-    if (outgoing) renderExisting(row, app, outgoing, label);
-    if (retiredFacts.savedNotice) renderNotice(row, app, retiredFacts.savedNotice);
-    else if (retiredFacts.learnedNotice)
-      row.append(
+    retiredRows.push({
+      row,
+      incoming: incoming ?? null,
+      outgoing: outgoing ?? null,
+      identity: retired.identity,
+      savedNotice: retiredFacts.savedNotice,
+      learnedNotice: retiredFacts.learnedNotice,
+    });
+    lifecycle.append(row);
+  }
+  for (const retired of retiredRows)
+    showHandover(
+      retired.incoming,
+      retired.row,
+      `Delivery for ${shortIdentity(retired.identity)}`,
+    );
+  for (const retired of retiredRows)
+    showHandover(
+      retired.outgoing,
+      retired.row,
+      `Delivery for ${shortIdentity(retired.identity)}`,
+    );
+  for (const retired of retiredRows)
+    if (retired.savedNotice)
+      renderNotice(
+        retired.row,
+        app,
+        retired.savedNotice,
+        `Notice status for ${shortIdentity(retired.identity)}`,
+      );
+    else if (retired.learnedNotice)
+      retired.row.append(
         p(
           `A theft notice exists for ${shortIdentity(retired.identity)}. Ordinary actions with ${shortIdentity(retired.identity)} are disabled.`,
           "small",
         ),
       );
-    main.append(row);
-  }
+  main.append(lifecycle);
   const tested = await session.backupTested();
   if (!context.live()) return;
   if (!tested) {
     const banner = el("div", {
       class: "notice",
-      style:
-        "margin-top:20px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px",
+      style: "display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px",
       role: "region",
       "aria-label": "Backup test",
     });
@@ -319,7 +369,7 @@ export async function identityPage(
         { class: "btn btn-quiet", style: "color:var(--warn)" },
       ),
     );
-    main.append(banner);
+    lifecycle.append(banner);
     const testForm = backupTestForm(app, (restoreFocus) => {
       // A passing test replaces the banner with the passed note and
       // removes the test form. The rest of the page is not replaced.
@@ -336,9 +386,9 @@ export async function identityPage(
       }
     });
     testForm.hidden = true;
-    main.append(testForm);
+    lifecycle.append(testForm);
   } else
-    main.append(
+    lifecycle.append(
       p(
         "Your backup test passed in this browser. This does not prove that you still keep a durable copy.",
         "meta",
@@ -348,6 +398,8 @@ export async function identityPage(
   // Lock state.
   const lockRow = el("div", { class: "row" });
   const renderLock = () => {
+    const active = document.activeElement;
+    const inside = active instanceof HTMLElement && lockRow.contains(active);
     lockRow.replaceChildren();
     lockRow.append(
       icon(session.unlocked ? "unlock" : "lock", "", 20),
@@ -435,6 +487,8 @@ export async function identityPage(
       });
       lockRow.append(form);
     }
+    if (inside)
+      focusIfBody(lockRow.querySelector(".lock-state") as HTMLElement | null);
   };
   renderLock();
   let shownLock = `${session.unlocked}|${session.keepUnlocked}`;
@@ -859,7 +913,6 @@ function backupTestForm(
 ): HTMLFormElement {
   const form = el("form", {
     class: "card",
-    style: "margin-top:12px",
     "aria-label": "Test the backup",
   });
   form.append(

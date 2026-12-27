@@ -57,9 +57,12 @@ async function selected(page: Page) {
 
 /**
  * After the held read is released, a mistaken signature fails this as soon as
- * it happens. Quiet success waits at least `minMs`, so a late signature is seen.
+ * it happens. The status sentence is the decision. A missing sentence still
+ * fails at the end of the wait. `minMs` stays only for a recovery check: once
+ * the approval is gone that check returns before any request, so a signature
+ * from a missed return has no request event.
  */
-async function expectWithdrawn(page: Page, dwellMs: number, minMs: number) {
+async function expectWithdrawn(page: Page, dwellMs: number, minMs = 0) {
   const step = 200;
   for (let waited = 0; waited < dwellMs; waited += step) {
     const n = await signs(page);
@@ -76,16 +79,28 @@ async function expectWithdrawn(page: Page, dwellMs: number, minMs: number) {
   expect(await handoverRows(page)).toBe(0);
 }
 
-/** Gives a released read time to sign, then requires that it did not. */
-async function expectStillUnsigned(page: Page, dwellMs: number) {
-  const step = 200;
-  for (let waited = 0; waited < dwellMs; waited += step) {
-    const n = await signs(page);
-    expect(n, "a cancelled check still signed").toBe(0);
-    await page.waitForTimeout(step);
-  }
-  expect(await signs(page)).toBe(0);
-  expect(await handoverRows(page)).toBe(0);
+/**
+ * Releases one held history read and waits until that request ends.
+ * One poll step after the response lets the page count a signature.
+ */
+async function settleHeads(page: Page, release: () => void) {
+  const response = page
+    .waitForResponse(
+      (item) => item.url().includes("/api/v1/identity-heads/"),
+      { timeout: 20000 },
+    )
+    .then(() => true)
+    .catch(() => false);
+  const failed = page
+    .waitForEvent("requestfailed", {
+      predicate: (request) => request.url().includes("/api/v1/identity-heads/"),
+      timeout: 20000,
+    })
+    .then(() => true)
+    .catch(() => false);
+  release();
+  await Promise.race([response, failed]);
+  await page.waitForTimeout(200);
 }
 
 async function openHandover(page: Page) {
@@ -129,8 +144,8 @@ test("withdrawing retirement during the history check signs nothing", async ({
   await page
     .getByRole("checkbox", { name: /old key retires now/ })
     .uncheck();
-  gate.release();
-  await expectWithdrawn(page, 20000, 3000);
+  await settleHeads(page, () => gate.release());
+  await expectWithdrawn(page, 20000);
   expect(posts).toEqual([]);
   expect(await selected(page)).toBe(old.identity);
   await expect(
@@ -238,8 +253,9 @@ test("leaving during the check cancels, and a later approved press signs once", 
   await gate.seen;
   await page.getByRole("link", { name: "Cancel", exact: true }).click();
   await expect(page).toHaveURL(/\/identity$/);
-  gate.release();
-  await expectStillUnsigned(page, 4000);
+  await settleHeads(page, () => gate.release());
+  expect(await signs(page)).toBe(0);
+  expect(await handoverRows(page)).toBe(0);
   await expect(page).toHaveTitle(/Your key/);
 
   await page.getByRole("link", { name: "Start", exact: true }).click();
@@ -273,22 +289,8 @@ test("leaving during the check cancels, and a later approved press signs once", 
   await second.seen;
   await page.getByRole("checkbox", { name: /old key retires now/ }).uncheck();
   await page.getByRole("checkbox", { name: /old key retires now/ }).check();
-  const clicked = await page
-    .getByRole("button", { name: "Sign the handover" })
-    .click({ timeout: 3000 })
-    .then(() => true)
-    .catch(() => false);
-  const started = clicked
-    ? await Promise.race([
-        first.seen.then(() => true),
-        page.waitForTimeout(3000).then(() => false),
-      ])
-    : false;
-  if (!started) {
-    second.release();
-    await expectStillUnsigned(page, 20000);
-  }
-  expect(started).toBe(true);
+  await page.getByRole("button", { name: "Sign the handover" }).click();
+  await first.seen;
   first.release();
   await expect(page.getByRole("button", { name: "Signing…" })).toBeVisible();
   for (const box of await page.getByRole("checkbox").all())
@@ -305,10 +307,10 @@ test("leaving during the check cancels, and a later approved press signs once", 
   await expect(status(page)).toContainText("This browser switched from");
   expect(await handoverRows(page)).toBe(2);
   expect(await signs(page)).toBe(2);
-  second.release();
-  await page.waitForTimeout(3000);
+  await settleHeads(page, () => second.release());
   expect(await signs(page)).toBe(2);
   expect(await handoverRows(page)).toBe(2);
+  await expect(page).toHaveURL(/\/identity$/);
 });
 
 test("changing the trusted records after approval disables the notice", async ({
@@ -380,8 +382,8 @@ test("unticking and reticking during the notice read signs nothing", async ({
   });
   await acknowledge.uncheck();
   await acknowledge.check();
-  gate.release();
-  await expectWithdrawn(page, 25000, 3000);
+  await settleHeads(page, () => gate.release());
+  await expectWithdrawn(page, 25000);
 });
 
 test("recovery ignores a withdrawn approval and a changed file", async ({

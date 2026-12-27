@@ -69,8 +69,11 @@ test("delivery names each record and a notice stays beside the new key", async (
     `Ordinary actions with ${shortIdentity(successor)} are disabled.`,
   );
   await expect(
+    page.getByRole("region", { name: "Handover status" }),
+  ).toContainText(/Both events delivered\.|Transfer /);
+  await expect(
     page.getByRole("region", {
       name: `Delivery for ${shortIdentity(old.identity)}`,
     }),
-  ).toContainText(/Both events delivered\.|Transfer /);
+  ).toHaveCount(0);
 });

@@ -49,9 +49,27 @@ test("a box changed back is a new revision", () => {
   const approval = createApproval();
   const attempt = approval.begin(open);
   assert.ok(attempt);
-  const seen = attempt.revision;
   approval.advance();
   approval.advance();
-  assert.notEqual(approval.revision(), seen);
   assert.equal(approval.owns(attempt), false);
+});
+
+test("freeze uses the same check as the signature", () => {
+  const approval = createApproval();
+  const attempt = approval.begin(open);
+  assert.ok(attempt);
+  assert.equal(approval.freeze({ ...open, approved: false }, attempt!), false);
+  assert.equal(approval.frozen(), false);
+  assert.equal(approval.freeze(open, attempt!), true);
+  assert.equal(approval.frozen(), true);
+  assert.equal(approval.freeze(open, attempt!), true);
+  approval.advance();
+  assert.equal(approval.frozen(), false);
+  approval.end(attempt!);
+  const again = approval.begin(open);
+  assert.ok(again);
+  assert.equal(approval.freeze(open, again!), true);
+  approval.cancel();
+  assert.equal(approval.frozen(), false);
+  assert.equal(approval.idle(), true);
 });

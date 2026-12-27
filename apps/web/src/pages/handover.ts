@@ -16,13 +16,16 @@ import {
   download,
   describe,
   checkbox,
+  focusIfBody,
 } from "../lib/dom.ts";
+import { createApproval, type ApprovalFacts } from "../lib/approval.ts";
 import {
-  createApproval,
-  type ApprovalAttempt,
-  type ApprovalFacts,
-} from "../lib/approval.ts";
-import { fingerprintText, shortIdentity } from "../lib/format.ts";
+  couldNotCheck,
+  fingerprintText,
+  isAbort,
+  keyLabel,
+  shortIdentity,
+} from "../lib/format.ts";
 import { redraw } from "../lib/redraw.ts";
 import { navigate, type RenderContext, type Route } from "../app/router.ts";
 import type { App } from "../app/context.ts";
@@ -101,12 +104,6 @@ const SAVE_FAILED = "Could not save. Nothing was sent.";
 const RECOVERY_CHANGED =
   "The acceptance search changed. Review the new result before recovery.";
 
-function isAbort(error: unknown): boolean {
-  return error instanceof Error && error.name === "AbortError";
-}
-function couldNotCheck(error: unknown): string {
-  return `Could not check the history. ${describe(error)} Try again.`;
-}
 export async function handoverPage(
   route: Route,
   context: RenderContext,
@@ -134,8 +131,12 @@ export async function handoverPage(
     (requested.length === 1 && requested[0] !== old.identity)
   ) {
     main.append(
-      p(SELECTED, "notice"),
-      link("Your key", "/identity", { class: "btn" }),
+      el(
+        "div",
+        { class: "stack", style: "margin-top:12px" },
+        p(SELECTED, "notice"),
+        link("Your key", "/identity", { class: "btn" }),
+      ),
     );
     return;
   }
@@ -148,8 +149,12 @@ export async function handoverPage(
     if (storedSelected?.identity !== old.identity) {
       if (!context.live()) return;
       main.append(
-        p(SELECTED, "notice"),
-        link("Your key", "/identity", { class: "btn" }),
+        el(
+          "div",
+          { class: "stack", style: "margin-top:12px" },
+          p(SELECTED, "notice"),
+          link("Your key", "/identity", { class: "btn" }),
+        ),
       );
       return;
     }
@@ -169,8 +174,12 @@ export async function handoverPage(
   } catch {
     if (!context.live()) return;
     main.append(
-      p("Could not check this key.", "notice"),
-      button("Try again", () => location.reload(), { class: "btn" }),
+      el(
+        "div",
+        { class: "stack", style: "margin-top:12px" },
+        p("Could not check this key.", "notice"),
+        button("Try again", () => location.reload(), { class: "btn" }),
+      ),
     );
     return;
   }
@@ -227,8 +236,6 @@ export async function handoverPage(
   let successor: { backup: KeyBackup; key: CryptoKey } | null = null;
   let successorTested = false;
   let testingBackup = false;
-  let handoverFrozen: ApprovalAttempt | null = null;
-  let recoveryFrozen: ApprovalAttempt | null = null;
   const handoverApproval = createApproval();
   const recoveryApproval = createApproval();
   const acknowledgments = { fingerprint: false, retire: false, unseen: false };
@@ -251,6 +258,7 @@ export async function handoverPage(
     }),
   );
   const historyBox = el("div", {
+    class: "stack",
     "aria-live": "polite",
     role: "region",
     "aria-label": "Known history",
@@ -262,7 +270,7 @@ export async function handoverPage(
   step3.append(
     el("h2", { id: "s3", class: "section", text: "3. Approve and sign" }),
   );
-  const approveBox = el("div");
+  const approveBox = el("div", { class: "stack" });
   step3.append(approveBox);
   main.append(step3);
   let gathered: Gathered | null = null;
@@ -345,17 +353,20 @@ export async function handoverPage(
           repeat.input.value = "";
           renderKey();
           renderApprove();
+          focusIfBody(keyBox.querySelector("button"));
         } catch (failure) {
           error.textContent = describe(failure);
           error.hidden = false;
           submit.disabled = false;
+          if (document.activeElement === document.body)
+            submit.focus({ preventScroll: true });
         }
       });
       keyBox.append(form);
       return;
     }
     const card = el("div", {
-      class: "card",
+      class: "card stack",
       role: "region",
       "aria-label": "New key",
     });
@@ -380,8 +391,7 @@ export async function handoverPage(
       ),
     );
     const test = el("form", {
-      style:
-        "margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end",
+      style: "display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end",
       "aria-label": "Backup test",
     });
     const file = field("Backup file", { type: "file", wrapperClass: "" });
@@ -430,6 +440,8 @@ export async function handoverPage(
         submit.disabled = false;
         resetApprovals();
         if (context.live()) renderApprove();
+        if (submit.isConnected && document.activeElement === document.body)
+          submit.focus({ preventScroll: true });
       }
     });
     card.append(test);
@@ -606,10 +618,8 @@ export async function handoverPage(
     historyBox.replaceChildren();
     if (gatherFailure) {
       historyBox.append(
-        p(
-          `This browser could not establish the old key's history: ${gatherFailure}`,
-          "notice",
-        ),
+        p(gatherFailure, "notice"),
+        button("Try again", () => void loadHistory(), { class: "btn" }),
       );
       return;
     }
@@ -699,7 +709,7 @@ export async function handoverPage(
     const g = gathered;
     if (lostSight() || !g?.existingTransfer) return;
     const box = el("section", {
-      class: "card",
+      class: "card stack",
       "aria-label": "Acceptance recovery",
     });
     historyBox.append(box);
@@ -751,15 +761,16 @@ export async function handoverPage(
       approved: fingerprint && hidden,
     });
     const refresh = () => {
-      if (recoveryFrozen && recoveryApproval.owns(recoveryFrozen)) return;
+      if (recoveryApproval.frozen()) return;
       if (recoveryApproval.idle())
         submit.textContent = "Sign one recovery acceptance";
-      submit.disabled = !(
-        recoveryApproval.holds(recoveryFacts()) && recoveryApproval.idle()
-      );
+      const enabled =
+        recoveryApproval.holds(recoveryFacts()) && recoveryApproval.idle();
+      if (document.activeElement === submit && !enabled) return;
+      submit.disabled = !enabled;
     };
     const changedApproval = (apply: (value: boolean) => void, value: boolean) => {
-      if (recoveryFrozen && recoveryApproval.owns(recoveryFrozen)) return;
+      if (recoveryApproval.frozen()) return;
       apply(value);
       recoveryApproval.advance();
       if (recoveryApproval.cancel()) app.announce(WITHDRAWN);
@@ -777,7 +788,7 @@ export async function handoverPage(
       refresh();
     };
     file.input.addEventListener("change", () => {
-      if (recoveryFrozen && recoveryApproval.owns(recoveryFrozen)) return;
+      if (recoveryApproval.frozen()) return;
       clearRecovery();
     });
     form.append(
@@ -818,9 +829,8 @@ export async function handoverPage(
         offline: app.offlineSigning.value,
         recipients: JSON.stringify(configuredPeers(app).recipients),
       };
-      submit.disabled = true;
       submit.textContent = "Checking the known history…";
-      let frozen = false;
+      let signing = false;
       let navigated = false;
       const currentFileMark = () => {
         const liveFile = file.input.files?.[0];
@@ -838,10 +848,17 @@ export async function handoverPage(
             "This backup does not recover the transfer's successor key.",
           );
         const key = await unlockKey(backup, pass.input.value);
-        pass.input.value = "";
         if (!context.live() || !recoveryApproval.owns(attempt)) return;
         if (currentFileMark() !== mark) return;
-        const fresh = await gather(true);
+        let fresh: Gathered;
+        try {
+          fresh = await gather(true);
+        } catch (error) {
+          if (!context.live() || isAbort(error)) return;
+          if (!recoveryApproval.owns(attempt)) return;
+          app.announce(couldNotCheck(error));
+          return;
+        }
         if (!context.live() || !recoveryApproval.owns(attempt)) return;
         if (
           fresh.digest !== copy.digest ||
@@ -866,11 +883,22 @@ export async function handoverPage(
           refresh();
           return;
         }
-        frozen = true;
-        recoveryFrozen = attempt;
+        if (!recoveryApproval.freeze(recoveryFacts(), attempt)) {
+          if (context.live() && recoveryApproval.owns(attempt)) {
+            recoveryApproval.end(attempt);
+            app.announce(WITHDRAWN);
+          }
+          return;
+        }
+        signing = true;
+        pass.input.value = "";
         submit.textContent = "Signing…";
-        for (const node of form.querySelectorAll("input, button"))
+        for (const node of form.querySelectorAll("input, button")) {
+          if (node === submit) continue;
+          if (node === document.activeElement)
+            submit.focus({ preventScroll: true });
           (node as HTMLInputElement).disabled = true;
+        }
         const recipients = JSON.parse(copy.recipients) as Record<
           string,
           SavedRecipient
@@ -901,7 +929,7 @@ export async function handoverPage(
         if (!context.live() || isAbort(error)) return;
         if (!recoveryApproval.owns(attempt)) return;
         app.announce(
-          frozen
+          signing
             ? error instanceof LifecycleConflictError
               ? CONFLICT
               : SAVE_FAILED
@@ -909,7 +937,6 @@ export async function handoverPage(
         );
       } finally {
         recoveryApproval.end(attempt);
-        if (recoveryFrozen === attempt) recoveryFrozen = null;
         if (submit.isConnected && context.live() && !navigated && recoveryApproval.idle())
           refresh();
       }
@@ -946,7 +973,7 @@ export async function handoverPage(
       apply: (value: boolean) => void,
       value: boolean,
     ) => {
-      if (handoverFrozen && handoverApproval.owns(handoverFrozen)) return;
+      if (handoverApproval.frozen()) return;
       apply(value);
       handoverApproval.advance();
       if (handoverApproval.cancel()) app.announce(WITHDRAWN);
@@ -974,14 +1001,14 @@ export async function handoverPage(
     );
     const sign = button("Sign the handover", () => void signHandover(sign), {
       class: "btn btn-primary",
-      style: "margin-top:12px",
     });
     function refresh() {
-      if (handoverFrozen && handoverApproval.owns(handoverFrozen)) return;
+      if (handoverApproval.frozen()) return;
       if (handoverApproval.idle()) sign.textContent = "Sign the handover";
-      sign.disabled = !(
-        handoverApproval.holds(handoverFacts()) && handoverApproval.idle()
-      );
+      const enabled =
+        handoverApproval.holds(handoverFacts()) && handoverApproval.idle();
+      if (document.activeElement === sign && !enabled) return;
+      sign.disabled = !enabled;
     }
     refresh();
     approveBox.append(
@@ -1023,13 +1050,12 @@ export async function handoverPage(
     const selected = await app.store.get<KeyBackup>("keys", "selected");
     if (selected?.identity !== identity || session.backup?.identity !== identity)
       return SELECTED;
-    const [pair, compromised, known, storedHeads] = await Promise.all([
-      app.store.get("keys", `handover:${identity}`),
-      app.store.get("keys", `compromised:${identity}`),
-      app.store.get("keys", `transfer-known:${identity}`),
+    const [facts, storedHeads] = await Promise.all([
+      session.keyFacts(identity),
       app.store.get<string[]>("heads", identity),
     ]);
-    if (pair || compromised || known) return HISTORY;
+    if (facts.handover || facts.compromised || facts.transferKnown)
+      return HISTORY;
     if ([...(storedHeads ?? [])].sort().join(" ") !== expectedHeads) return HISTORY;
     return null;
   };
@@ -1047,10 +1073,9 @@ export async function handoverPage(
     };
     const successorKey = successor.key;
     const successorBackup = successor.backup;
-    sign.disabled = true;
     sign.textContent = "Checking the known history…";
     let ran = false;
-    let frozen = false;
+    let signing = false;
     let navigated = false;
     const showChanged = (fresh: Gathered | null, message: string) => {
       if (fresh) {
@@ -1063,6 +1088,9 @@ export async function handoverPage(
       renderHistory();
       renderRecovery();
       renderApprove();
+      focusIfBody(
+        approveBox.querySelector("input, button") as HTMLElement | null,
+      );
       app.announce(message);
     };
     try {
@@ -1106,11 +1134,21 @@ export async function handoverPage(
           showChanged(null, SELECTED);
           return;
         }
-        frozen = true;
-        handoverFrozen = attempt;
+        if (!handoverApproval.freeze(handoverFacts(), attempt)) {
+          if (context.live() && handoverApproval.owns(attempt)) {
+            handoverApproval.end(attempt);
+            app.announce(WITHDRAWN);
+          }
+          return;
+        }
+        signing = true;
         sign.textContent = "Signing…";
-        for (const node of approveBox.querySelectorAll("input, button"))
+        for (const node of approveBox.querySelectorAll("input, button")) {
+          if (node === sign) continue;
+          if (node === document.activeElement)
+            sign.focus({ preventScroll: true });
           (node as HTMLInputElement).disabled = true;
+        }
         for (const node of approveBox.querySelectorAll("a")) {
           node.addEventListener("click", (event) => event.preventDefault());
           node.tabIndex = -1;
@@ -1153,7 +1191,7 @@ export async function handoverPage(
       }
     } catch (error) {
       if (!context.live() || isAbort(error)) return;
-      if (!frozen) {
+      if (!signing) {
         if (handoverApproval.owns(attempt)) app.announce(describe(error));
         return;
       }
@@ -1162,7 +1200,6 @@ export async function handoverPage(
       );
     } finally {
       handoverApproval.end(attempt);
-      if (handoverFrozen === attempt) handoverFrozen = null;
       if (
         sign.isConnected &&
         context.live() &&
@@ -1170,23 +1207,38 @@ export async function handoverPage(
         handoverApproval.idle()
       ) {
         sign.textContent = "Sign the handover";
-        sign.disabled = !handoverApproval.holds(handoverFacts());
+        if (document.activeElement !== sign || handoverApproval.holds(handoverFacts()))
+          sign.disabled = !handoverApproval.holds(handoverFacts());
       }
     }
   };
-  renderKey();
-  renderHistory();
-  renderRecovery();
-  renderApprove();
-  try {
-    gathered = await gather();
-  } catch (error) {
-    gatherFailure = describe(error);
+  async function loadHistory() {
+    const active = document.activeElement;
+    const retrying = active instanceof HTMLElement && historyBox.contains(active);
+    gatherFailure = null;
+    gathered = null;
+    renderHistory();
+    renderRecovery();
+    renderApprove();
+    try {
+      gathered = await gather();
+    } catch (error) {
+      if (!context.live()) return;
+      gatherFailure = couldNotCheck(error);
+    }
+    if (!context.live()) return;
+    renderHistory();
+    renderRecovery();
+    renderApprove();
+    if (retrying)
+      focusIfBody(
+        (historyBox.querySelector("button, input, a") as HTMLElement | null) ??
+          (approveBox.querySelector("input, button") as HTMLElement | null) ??
+          (keyBox.querySelector("input, button") as HTMLElement | null),
+      );
   }
-  if (!context.live()) return;
-  renderHistory();
-  renderRecovery();
-  renderApprove();
+  renderKey();
+  await loadHistory();
 }
 /**
  * Saves lifecycle records and gives each one its first explicit delivery turn.
@@ -1215,13 +1267,10 @@ const CONTINUITY =
   "Whether trust and votes carry over depends on the history each server knows.";
 const CHECKING = "Checking delivery…";
 
-/** Names one key. Two keys that share a short form use the grouped fingerprint. */
+/** Names both keys. Two keys that share a short form use the grouped fingerprint. */
 function switched(from: string, to: string): string {
-  const left = shortIdentity(from);
-  const right = shortIdentity(to);
-  const name = (identity: string, short: string, other: string) =>
-    short === other ? fingerprintText(identity) : short;
-  return `This browser switched from ${name(from, left, right)} to ${name(to, right, left)}.`;
+  const names = [from, to];
+  return `This browser switched from ${keyLabel(from, names)} to ${keyLabel(to, names)}.`;
 }
 
 function renderDeliveryCard(
@@ -1242,7 +1291,7 @@ function renderDeliveryCard(
   extras: (done: boolean) => HTMLElement[],
 ) {
   const box = el("div", {
-    class: "card",
+    class: "card stack",
     role: "region",
     "aria-label": label,
   });
@@ -1362,11 +1411,16 @@ export function renderExisting(
 }
 
 /** Delivery of one notice this browser saved. `id` is the outbox row. */
-export function renderNotice(container: HTMLElement, app: App, id: string) {
+export function renderNotice(
+  container: HTMLElement,
+  app: App,
+  id: string,
+  label = "Notice status",
+) {
   renderDeliveryCard(
     container,
     app,
-    "Notice status",
+    label,
     "This browser could not read the notice record. The last known state stays below.",
     "notice",
     (rows, unreadable) => {

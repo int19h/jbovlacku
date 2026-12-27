@@ -1,5 +1,5 @@
 /**
- * One revision for a live preview.
+ * One check for a live preview.
  * The same check enables the button, accepts the submit, and allows the signature.
  * It does not know what the preview describes.
  */
@@ -14,12 +14,10 @@ export interface ApprovalFacts {
 }
 
 export interface ApprovalAttempt {
-  readonly id: number;
   readonly revision: number;
 }
 
 export interface Approval {
-  revision(): number;
   /** A change of the form. A box that returns to its old value is still a change. */
   advance(): void;
   /**
@@ -37,38 +35,50 @@ export interface Approval {
   end(attempt: ApprovalAttempt): void;
   /** Ends the current attempt. Returns false when there was none. */
   cancel(): boolean;
+  /** The same check as the signature. A second call for this attempt stays frozen. */
+  freeze(facts: ApprovalFacts, attempt: ApprovalAttempt): boolean;
+  /** True after freeze until end or cancel of that attempt. */
+  frozen(): boolean;
 }
 
 export function createApproval(): Approval {
   let revision = 0;
-  let nextId = 1;
   let current: ApprovalAttempt | null = null;
+  let held: ApprovalAttempt | null = null;
   const owns = (attempt: ApprovalAttempt) =>
     current === attempt && attempt.revision === revision;
+  const holds = (facts: ApprovalFacts, attempt?: ApprovalAttempt) => {
+    if (!facts.live || !facts.ready || !facts.approved) return false;
+    return attempt ? owns(attempt) : true;
+  };
   return {
-    revision: () => revision,
     advance() {
       revision += 1;
     },
-    holds(facts, attempt) {
-      if (!facts.live || !facts.ready || !facts.approved) return false;
-      return attempt ? owns(attempt) : true;
-    },
+    holds,
     owns,
     idle: () => current === null,
     begin(facts) {
-      if (current || !facts.live || !facts.ready || !facts.approved) return null;
-      const attempt = { id: nextId++, revision };
+      if (current || !holds(facts)) return null;
+      const attempt = { revision };
       current = attempt;
       return attempt;
     },
     end(attempt) {
       if (current === attempt) current = null;
+      if (held === attempt) held = null;
     },
     cancel() {
       if (!current) return false;
+      held = null;
       current = null;
       return true;
     },
+    freeze(facts, attempt) {
+      if (!holds(facts, attempt)) return false;
+      held = attempt;
+      return true;
+    },
+    frozen: () => held === current && current !== null && owns(current),
   };
 }

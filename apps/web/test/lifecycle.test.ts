@@ -259,7 +259,7 @@ test("missing history blocks a confident compromise preview", async ({
   );
   await expect(
     page.getByText(
-      /could not be established|no signed record for a remembered history reference/,
+      /Could not check the history\.|could not be established|no signed record for a remembered history reference/,
     ),
   ).toBeVisible();
   await expect(

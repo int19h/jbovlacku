@@ -175,6 +175,11 @@ export function markRichProse(row: HTMLElement, reason: string): void {
   row.classList.add("inline-prose");
   row.dataset.inlineProseReason = reason;
 }
+/** Puts focus on a control when a replacement left it on the page body. */
+export function focusIfBody(node: HTMLElement | null) {
+  if (node?.isConnected && document.activeElement === document.body)
+    node.focus({ preventScroll: true });
+}
 export function button(
   label: Child,
   action: (event: MouseEvent) => unknown,

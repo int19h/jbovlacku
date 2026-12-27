@@ -13,16 +13,15 @@ import {
   field,
   describe,
   checkbox,
+  focusIfBody,
 } from "../lib/dom.ts";
+import { createApproval, type ApprovalFacts } from "../lib/approval.ts";
 import {
-  createApproval,
-  type ApprovalAttempt,
-  type ApprovalFacts,
-} from "../lib/approval.ts";
-import {
+  couldNotCheck,
   fingerprintText,
+  isAbort,
+  keyLabel,
   shortEvent,
-  shortIdentity,
 } from "../lib/format.ts";
 import {
   navigate,
@@ -102,13 +101,6 @@ const CONFLICT = "Nothing was saved or sent. Reload and review again.";
 const SAVE_FAILED = "Could not save. Nothing was sent.";
 const SELECTED = "The selected key changed. Reload this page.";
 
-function isAbort(error: unknown): boolean {
-  return error instanceof Error && error.name === "AbortError";
-}
-function couldNotCheck(error: unknown): string {
-  return `Could not check the history. ${describe(error)} Try again.`;
-}
-
 export async function compromisePage(
   route: Route,
   context: RenderContext,
@@ -164,13 +156,8 @@ export async function compromisePage(
     requested.length === 1 && identityId(requested[0]) && known.has(requested[0])
       ? requested[0]
       : "";
-  const compact = (identity: string) => {
-    const short = shortIdentity(identity);
-    const collision =
-      candidates.filter((candidate) => shortIdentity(candidate.identity) === short)
-        .length > 1;
-    return collision ? fingerprintText(identity) : short;
-  };
+  const names = candidates.map((candidate) => candidate.identity);
+  const compact = (identity: string) => keyLabel(identity, names);
   main.append(
     el(
       "div",
@@ -210,7 +197,7 @@ export async function compromisePage(
       text: "Choose the last trusted records",
     }),
   );
-  const listBox = el("div", { "aria-live": "polite" });
+  const listBox = el("div", { class: "stack", "aria-live": "polite" });
   historyBox.append(listBox);
   main.append(historyBox);
   const previewBox = el("section", { "aria-labelledby": "h-preview" });
@@ -220,7 +207,7 @@ export async function compromisePage(
     text: "Preview",
   });
   previewBox.append(previewTitle);
-  const previewBody = el("div", { "aria-live": "polite" });
+  const previewBody = el("div", { class: "stack", "aria-live": "polite" });
   previewBox.append(previewBody);
   main.append(previewBox);
   const actionBox = el("div", { class: "actions", style: "margin-top:16px" });
@@ -241,7 +228,6 @@ export async function compromisePage(
   const loadedText = new Map<string, string>();
   let rowMarks: { id: string; mark: HTMLElement }[] = [];
   let textChain: Promise<void> = Promise.resolve();
-  let noticeFrozen: ApprovalAttempt | null = null;
   let signButton: HTMLButtonElement | null = null;
   const noticeApproval = createApproval();
   const noticeFacts = (): ApprovalFacts => ({
@@ -279,7 +265,19 @@ export async function compromisePage(
     rowMarks = [];
     if (failure) {
       listBox.append(
-        p(`The key's history could not be established: ${failure}`, "notice"),
+        p(failure, "notice"),
+        button(
+          "Try again",
+          async () => {
+            await load();
+            if (document.activeElement === document.body)
+              focusIfBody(
+                (listBox.querySelector("button, input, a") as HTMLElement | null) ??
+                  signButton,
+              );
+          },
+          { class: "btn" },
+        ),
       );
       return;
     }
@@ -361,7 +359,7 @@ export async function compromisePage(
       });
       input.checked = safe.has(envelope.id);
       input.addEventListener("change", () => {
-        if (noticeFrozen && noticeApproval.owns(noticeFrozen)) {
+        if (noticeApproval.frozen()) {
           input.checked = safe.has(envelope.id);
           return;
         }
@@ -404,54 +402,72 @@ export async function compromisePage(
         el("p", { class: "small", text: headerText(envelope) }),
         textLine,
       );
-      const show = button("Show record", () => {
-        detail.hidden = !detail.hidden;
-        if (detail.hidden) return;
-        if (row.full) {
-          textLine.textContent = row.full;
-          return;
-        }
-        const shown = loadGeneration;
-        textChain = textChain.then(async () => {
-          if (shown !== loadGeneration || !detail.isConnected || detail.hidden)
-            return;
+      const show = button(
+        "Show record",
+        () => {
+          detail.hidden = !detail.hidden;
+          show.setAttribute("aria-expanded", detail.hidden ? "false" : "true");
+          if (detail.hidden) return;
           if (row.full) {
             textLine.textContent = row.full;
             return;
           }
-          if (app.offlineSigning.value) {
-            textLine.textContent = "Text unavailable.";
-            return;
-          }
-          try {
-            const loaded = await loadRecord(envelope.id);
-            if (shown !== loadGeneration || !detail.isConnected) return;
-            const full = plainOf(loaded.body, kind) ?? "";
-            if (!row.subject && target.startsWith("jve1:")) {
-              const targetRecord = await loadRecord(target);
-              if (shown !== loadGeneration || !detail.isConnected) return;
-              const spelling = spellingOf(targetRecord.body);
-              if (spelling) {
-                row.subject = spelling;
-                words.set(target, spelling);
-              }
+          const shown = loadGeneration;
+          textChain = textChain.then(async () => {
+            if (shown !== loadGeneration || !detail.isConnected || detail.hidden)
+              return;
+            if (row.full) {
+              textLine.textContent = row.full;
+              return;
             }
-            if (!full) {
-              paintName();
+            if (app.offlineSigning.value) {
               textLine.textContent = "Text unavailable.";
               return;
             }
-            row.full = full;
-            row.excerpt = clip(full);
-            loadedText.set(envelope.id, full);
-            paintName();
-            textLine.textContent = full;
-          } catch {
-            if (shown !== loadGeneration || !detail.isConnected) return;
-            textLine.textContent = "Text unavailable.";
-          }
-        });
-      });
+            try {
+              const loaded = await loadRecord(envelope.id);
+              if (shown !== loadGeneration || !detail.isConnected) return;
+              const named = describeTransport({
+                envelope: loaded.envelope,
+                body: loaded.body,
+              });
+              row.action = named.action;
+              const spelling = spellingOf(loaded.body);
+              if (spelling) row.subject = spelling;
+              else if (
+                !row.subject &&
+                named.subject &&
+                !/^(?:jve1:|jvw1:|jvr1:|ed25519:)/.test(named.subject)
+              )
+                row.subject = named.subject;
+              if (!row.subject && target.startsWith("jve1:")) {
+                const targetRecord = await loadRecord(target);
+                if (shown !== loadGeneration || !detail.isConnected) return;
+                const targetSpelling = spellingOf(targetRecord.body);
+                if (targetSpelling) {
+                  row.subject = targetSpelling;
+                  words.set(target, targetSpelling);
+                }
+              }
+              const full = plainOf(loaded.body, kind) ?? "";
+              paintName();
+              if (!full) {
+                textLine.textContent = "Text unavailable.";
+                return;
+              }
+              row.full = full;
+              row.excerpt = clip(full);
+              loadedText.set(envelope.id, full);
+              paintName();
+              textLine.textContent = full;
+            } catch {
+              if (shown !== loadGeneration || !detail.isConnected) return;
+              textLine.textContent = "Text unavailable.";
+            }
+          });
+        },
+        { "aria-expanded": "false" },
+      );
       ul.append(
         el(
           "li",
@@ -460,12 +476,16 @@ export async function compromisePage(
             "label",
             { class: "check", for: input.id },
             input,
-            mark,
-            text(" "),
-            subjectNode,
-            restNode,
-            text(" "),
-            text(shortEvent(envelope.id), "meta"),
+            el(
+              "span",
+              {},
+              mark,
+              text(" "),
+              subjectNode,
+              restNode,
+              text(" "),
+              text(shortEvent(envelope.id), "meta"),
+            ),
           ),
           show,
           detail,
@@ -522,11 +542,14 @@ export async function compromisePage(
     actionBox.replaceChildren();
     if (!history || failure) return;
     const changedApproval = (apply: (value: boolean) => void, value: boolean) => {
-      if (noticeFrozen && noticeApproval.owns(noticeFrozen)) return;
+      if (noticeApproval.frozen()) return;
       apply(value);
       noticeApproval.advance();
       if (noticeApproval.cancel()) app.announce(WITHDRAWN);
-      renderActions();
+      const sign = signButton;
+      if (!sign?.isConnected || !noticeApproval.idle()) return;
+      sign.textContent = "Sign the notice";
+      sign.disabled = !noticeApproval.holds(noticeFacts());
     };
     const approvals = el("div", { class: "stack", style: "flex-basis:100%" });
     approvals.append(
@@ -635,7 +658,7 @@ export async function compromisePage(
       previewDigest = current.digest;
     } catch (error) {
       if (generation !== loadGeneration || !context.live()) return;
-      failure = describe(error);
+      failure = couldNotCheck(error);
     }
     if (generation !== loadGeneration || !context.live()) return;
     await renderList();
@@ -643,7 +666,7 @@ export async function compromisePage(
     renderPreview();
   };
   keyField.input.addEventListener("change", () => {
-    if (noticeFrozen && noticeApproval.owns(noticeFrozen)) return;
+    if (noticeApproval.frozen()) return;
     const params = new URLSearchParams(location.search);
     const value = keyField.input.value;
     if (value) params.set("key", value);
@@ -706,6 +729,8 @@ export async function compromisePage(
       );
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
+        if (document.activeElement === submit)
+          pass.input.focus({ preventScroll: true });
         submit.disabled = true;
         try {
           // The backup is already stored in this browser. No file is involved.
@@ -744,11 +769,8 @@ export async function compromisePage(
       offline: app.offlineSigning.value,
       recipients: JSON.stringify(configuredPeers(app).recipients),
     };
-    if (sign) {
-      sign.disabled = true;
-      sign.textContent = "Checking the known history…";
-    }
-    let frozen = false;
+    if (sign) sign.textContent = "Checking the known history…";
+    let signing = false;
     let navigated = false;
     const showHistory = async (fresh: {
       history: OwnHistory;
@@ -768,6 +790,7 @@ export async function compromisePage(
       await renderList();
       if (!context.live() || shown !== loadGeneration) return;
       renderPreview();
+      focusIfBody(signButton);
       app.announce(HISTORY);
     };
     try {
@@ -843,11 +866,21 @@ export async function compromisePage(
         await showHistory(fresh);
         return;
       }
-      frozen = true;
-      noticeFrozen = attempt;
+      if (!noticeApproval.freeze(noticeFacts(), attempt)) {
+        if (context.live() && noticeApproval.owns(attempt)) {
+          noticeApproval.end(attempt);
+          app.announce(WITHDRAWN);
+        }
+        return;
+      }
+      signing = true;
       if (sign) sign.textContent = "Signing…";
-      for (const node of main.querySelectorAll("input, button, select"))
+      for (const node of main.querySelectorAll("input, button, select")) {
+        if (node === sign) continue;
+        if (node === document.activeElement && sign)
+          sign.focus({ preventScroll: true });
         (node as HTMLInputElement).disabled = true;
+      }
       const recipients = JSON.parse(copy.recipients) as ReturnType<
         typeof configuredPeers
       >["recipients"];
@@ -868,7 +901,7 @@ export async function compromisePage(
       );
     } catch (error) {
       if (!context.live() || isAbort(error)) return;
-      if (!frozen) {
+      if (!signing) {
         if (noticeApproval.owns(attempt)) app.announce(describe(error));
         return;
       }
@@ -877,8 +910,14 @@ export async function compromisePage(
       );
     } finally {
       noticeApproval.end(attempt);
-      if (noticeFrozen === attempt) noticeFrozen = null;
-      if (context.live() && !navigated && noticeApproval.idle()) renderActions();
+      if (!context.live() || navigated || !noticeApproval.idle()) return;
+      if (signing || !sign?.isConnected) {
+        renderActions();
+        focusIfBody(signButton);
+      } else {
+        sign.textContent = "Sign the notice";
+        sign.disabled = !noticeApproval.holds(noticeFacts());
+      }
     }
   };
   if (explicit) await load();
