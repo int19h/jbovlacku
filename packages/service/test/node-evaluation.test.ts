@@ -345,7 +345,10 @@ test("closing the Node runtime terminates a blocked finish without waiting for c
     const rejected = assert.rejects(Promise.resolve(pending), /closed|stopped/);
     const until = Date.now() + 30000;
     while (!Atomics.load(gate, 0)) {
-      assert.ok(Date.now() < until);
+      assert.ok(
+        Date.now() < until,
+        "The worker did not enter its blocked finish.",
+      );
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     await runtime.close();

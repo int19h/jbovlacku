@@ -2366,7 +2366,28 @@ test("package publication completes before checkpoint capture and flush cancels 
 });
 
 for (const interval of [null, 1000]) {
-  test(`checkpoint captures are rate limited with ${interval === null ? "the default interval" : "a configured interval"} and flush keeps the newest session`, async () => {
+  test(`checkpoint captures are rate limited with ${interval === null ? "the default interval" : "a configured interval"} and flush keeps the newest session`, async (t) => {
+    let now = 0;
+    t.mock.method(performance, "now", () => now);
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    // The mock timer reports hasRef() as true after unref(). Track the call.
+    const probe = setTimeout(() => {}, 1);
+    const timerProto = Object.getPrototypeOf(probe);
+    clearTimeout(probe);
+    const patched = Symbol.for("mock-timer-unref");
+    if (!timerProto[patched]) {
+      timerProto[patched] = true;
+      const released = new WeakSet<object>();
+      const originalUnref = timerProto.unref;
+      const originalHasRef = timerProto.hasRef;
+      timerProto.unref = function (this: object) {
+        released.add(this);
+        return originalUnref.call(this);
+      };
+      timerProto.hasRef = function (this: object) {
+        return released.has(this) ? false : originalHasRef.call(this);
+      };
+    }
     const checkpoints = new MemoryCheckpoints();
     const { service, coordinator, definition, profile } = await fixture(
       checkpoints,
@@ -2409,7 +2430,9 @@ for (const interval of [null, 1000]) {
         await service.admitMany([utf8(JSON.stringify(entry))]);
         while ((service as any).background) await (service as any).background;
         // Completions are farther apart than the existing 100 ms quiet period.
-        await new Promise((resolve) => setTimeout(resolve, 150));
+        now += 150;
+        t.mock.timers.tick(150);
+        await (service as any).checkpointJob;
         assert.deepEqual(captured, []);
         assert.equal(saves, 0);
       }

@@ -197,7 +197,7 @@ const api = (path: string, body?: unknown) =>
         },
   );
 let completedManifest: any;
-async function waitMaterialized(posted?: any) {
+async function waitMaterialized(posted?: any, snapshot?: string) {
   const until =
     Date.now() +
     Number(process.env.JVC_ADAPTER_MATERIALIZATION_TIMEOUT_MS ?? 120000);
@@ -223,6 +223,7 @@ async function waitMaterialized(posted?: any) {
     }
     if (
       manifest.accepted_cursor === manifest.materialized_cursor &&
+      (!snapshot || manifest.snapshot === snapshot) &&
       (!posted ||
         (receipt.snapshot === manifest.snapshot &&
           !receipt.reasons.includes("evaluation_pending")))
@@ -238,12 +239,17 @@ async function waitMaterialized(posted?: any) {
     const previous = completedManifest;
     if (previous && manifest.accepted_cursor !== manifest.materialized_cursor) {
       assert.equal(manifest.snapshot, previous.snapshot);
-      assert.equal(manifest.materialized_cursor, previous.materialized_cursor);
+      assert.equal(
+        manifest.materialized_cursor,
+        previous.materialized_cursor,
+      );
     }
     await new Promise((done) => setTimeout(done, 25));
   }
   throw new Error(
-    "The adapter did not materialize the accepted snapshot before the deadline.",
+    snapshot
+      ? `The adapter did not materialize snapshot ${snapshot} before the deadline.`
+      : "The adapter did not materialize the accepted snapshot before the deadline.",
   );
 }
 const materializedReceipt = async (posted: any) =>
@@ -301,7 +307,8 @@ try {
     const accepted = (await assist.json()) as any;
     assert.match(accepted.expires_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
     let result: any;
-    for (let attempt = 0; attempt < 100; attempt++) {
+    const jobDeadline = Date.now() + 30000;
+    while (Date.now() < jobDeadline) {
       const poll = await fetch(
         `http://127.0.0.1:${port}/api/v1/jobs/${accepted.job}`,
         { headers: { cookie } },
@@ -311,6 +318,8 @@ try {
       if (!["queued", "running"].includes(result.state)) break;
       await new Promise((done) => setTimeout(done, 50));
     }
+    if (!result || ["queued", "running"].includes(result.state))
+      throw new Error("The assistance job did not finish.");
     assert.equal(result.state, "completed", JSON.stringify(result));
     assert.equal(result.result.proposals[0].path, "/word_type");
     assert.equal(result.result.proposals[0].value, "lujvo");
@@ -693,6 +702,8 @@ try {
         result.receipts.length,
         corpus.toString().trim().split("\n").length,
       );
+      await waitMaterialized();
+      let selectionSnapshot: string | undefined;
       if (process.env.JVC_ADAPTER_SELECTION) {
         const selection = await fetch(
           `http://127.0.0.1:${port}/api/v1/import-selections`,
@@ -706,20 +717,54 @@ try {
           },
         );
         await assertResponseStatus(selection, 201);
+        const accepted = (await selection.json()) as { hash: string };
+        const foundDeadline = Date.now() + 30000;
+        while (selectionSnapshot === undefined && Date.now() < foundDeadline) {
+          let after: string | null = null;
+          let pageSnapshot: string | undefined;
+          do {
+            const query = after
+              ? `/inventory?kind=import_selections&after=${encodeURIComponent(after)}`
+              : "/inventory?kind=import_selections";
+            const page = await api(query);
+            await assertResponseStatus(page, 200);
+            const body = (await page.json()) as {
+              snapshot: string;
+              ids: string[];
+              next: string | null;
+            };
+            if (body.ids.includes(accepted.hash)) {
+              pageSnapshot = body.snapshot;
+              break;
+            }
+            after = body.next;
+          } while (after);
+          if (pageSnapshot) selectionSnapshot = pageSnapshot;
+          else await new Promise((done) => setTimeout(done, 25));
+        }
+        if (!selectionSnapshot)
+          throw new Error(
+            "The accepted import selection was not in the inventory.",
+          );
       }
       if (process.env.JVC_ADAPTER_VIEW) {
-        await waitMaterialized();
+        await waitMaterialized(undefined, selectionSnapshot);
+        const snapshotQuery = selectionSnapshot
+          ? `&snapshot=${encodeURIComponent(selectionSnapshot)}`
+          : "";
         const search = await api(
-          `/search?q=klama&language=en&view=${process.env.JVC_ADAPTER_VIEW}`,
+          `/search?q=klama&language=en&view=${process.env.JVC_ADAPTER_VIEW}${snapshotQuery}`,
         );
         await assertResponseStatus(search, 200);
         assert(((await search.json()) as any).hits.length > 0);
       }
-      const manifest: any = (await waitMaterialized()).manifest;
+      const manifest: any = (await waitMaterialized(undefined, selectionSnapshot))
+        .manifest;
       await stop();
       await start();
       assert.equal(
-        ((await (await api("/manifest")).json()) as any).snapshot,
+        (await waitMaterialized(undefined, manifest.snapshot)).manifest
+          .snapshot,
         manifest.snapshot,
       );
     }
