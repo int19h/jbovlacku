@@ -45,7 +45,6 @@ runs:
         set -euo pipefail
         resolved=$(command -v wasm-bindgen)
         [[ $resolved == "$JVC_BINDGEN_DIR/bin/wasm-bindgen" ]] || { echo "wasm-bindgen resolved to '$resolved'." >&2; exit 1; }
-        echo "binding-tool-version: $(wasm-bindgen --version)"
         echo "binding-tool-path: $resolved"
 
     - name: Save the binding tool

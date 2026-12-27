@@ -1217,18 +1217,12 @@ It runs the application builds, the adapter tests, and the browser model tests.
 The `importer` job runs the importer tests in parallel with that job.
 Its command is `npx tsx --test --test-timeout=180000 packages/importer/test/*.test.ts`.
 The importer job uses Node.js 24.21.0, `npm ci`, the shared test directory, and the WebAssembly build.
-Jobs that build WebAssembly restore `wasm-bindgen` 0.2.105 from a cache.
-The cache key is the operating system, the architecture, the runner image in `ImageOS`, the Rust channel in `rust-toolchain.toml`, and the tool version in `crates/jvc-core/Cargo.toml`.
-For a new binding tool version, change `crates/jvc-core/Cargo.toml`, `crates/jvc-runtime/Cargo.toml`, `scripts/build-core.sh`, and the Containerfile.
-The workflow does not restore a different key by a shared prefix.
-A cache miss installs 0.2.105 with Cargo into a fresh directory.
-A cache service failure does the same install, and that failure does not fail the job.
-A restored tool that reports another version gets the same fresh install.
-The job puts that directory first on `PATH` and requires `wasm-bindgen 0.2.105` before the build.
-The `rust-native` job does not install this tool. Its tests do not run it.
-The container build installs its own copy. It does not use this cache.
-The parity job builds the shared WebAssembly and installs Chromium for the parity scripts.
-The TypeScript job and the importer job also build the shared WebAssembly.
+Jobs that build WebAssembly restore the binding tool from one exact cache key.
+The key uses the operating system, the architecture, the runner image in `ImageOS`, the Rust channel in `rust-toolchain.toml`, and the tool version in `crates/jvc-core/Cargo.toml`.
+For a new tool version, change `crates/jvc-core/Cargo.toml`, `crates/jvc-runtime/Cargo.toml`, `scripts/build-core.sh`, and the Containerfile.
+A miss, a cache failure, or a different restored version installs that version into a fresh directory.
+The `rust-native` job does not install this tool.
+The container build installs its own copy and does not use this cache.
 
 The `chromium-browser` job runs `--project=chromium` across a four-shard matrix with `--shard=1/4` through `--shard=4/4` and one worker per shard.
 Each shard starts its own local server, installs Chromium only, and builds the shared WebAssembly and browser assets.

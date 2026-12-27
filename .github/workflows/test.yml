@@ -190,7 +190,6 @@ jobs:
 
   importer:
     runs-on: ubuntu-24.04
-    # Each importer test stops after 180 seconds, as in the application job.
     timeout-minutes: 40
     env:
       CARGO_BUILD_JOBS: "2"
