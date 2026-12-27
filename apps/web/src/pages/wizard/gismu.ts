@@ -39,6 +39,7 @@ import {
 import {
   navigate,
   replaceQuery,
+  routes,
   type RenderContext,
   type Route,
 } from "../../app/router.ts";
@@ -1185,7 +1186,7 @@ export async function gismuPage(
               ),
               link(
                 conflict.spelling,
-                `/word/${encodeURIComponent(conflict.spelling)}`,
+                routes.word(conflict.spelling),
                 { lang: "jbo", class: "touch-link" },
               ),
               text(` (${conflict.rule}). I keep this form.`),
@@ -1203,7 +1204,7 @@ export async function gismuPage(
             "li",
             {},
             text(`${r.rafsi} is claimed by `),
-            link(r.spelling, `/word/${encodeURIComponent(r.spelling)}`, {
+            link(r.spelling, routes.word(r.spelling), {
               lang: "jbo",
               class: "touch-link",
             }),

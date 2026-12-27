@@ -3,6 +3,7 @@ import {
   richField,
   type RichFieldOptions,
 } from "../../components/rich-field.ts";
+import { authorSpelling } from "../../../../../packages/core/src/browser.ts";
 import { onDisconnect } from "../../lib/lifetime.ts";
 import { wordFormStatus } from "../../components/word-form-feedback.ts";
 import { isZeiCompound } from "../../model/builders.ts";
@@ -199,7 +200,7 @@ function hintEditor(
     const cleaned = alternatives
       .map((a) => ({
         tags: signedTags(a.tags),
-        abstractor: a.abstractor?.trim() || null,
+        abstractor: a.abstractor ? authorSpelling(a.abstractor) || null : null,
         relation_arity: a.relation_arity,
       }))
       .filter((a) => a.tags.length || a.abstractor || a.relation_arity);
@@ -286,14 +287,18 @@ function hintEditor(
           .join(","),
       );
       const abstractor = field(`Abstractor for alternative ${index + 1}`, {
-        options: [
-          { value: "", label: "none" },
-          ...standardAbstractors.map((a) => ({ value: a, label: a })),
-        ],
+        suggestions: standardAbstractors,
         value: alt.abstractor ?? "",
+        placeholder: "none",
         wrapperClass: "",
+        spellcheck: false,
+        lang: "jbo",
       });
-      abstractor.input.addEventListener("change", () => {
+      const abstractorHint = p(`Standard: ${standardAbstractors.join(", ")}`, "hint hint-fit");
+      abstractorHint.id = `${abstractor.input.id}-hint`;
+      abstractor.input.setAttribute("aria-describedby", abstractorHint.id);
+      abstractor.wrapper.append(abstractorHint);
+      abstractor.input.addEventListener("input", () => {
         alt.abstractor = abstractor.input.value || null;
         emit();
       });

@@ -156,7 +156,10 @@ test("a listed transfer that the peer cannot supply as a valid signed record is 
     otherSeed,
     [],
     "2".repeat(32),
-    { kind: "identity.transfer", successor: successor() },
+    {
+      kind: "identity.transfer",
+      successor: core.identityFromSeed(new Uint8Array(32).fill(7)),
+    },
     null,
   ).envelope;
   serve({

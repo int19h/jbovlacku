@@ -173,7 +173,12 @@ fn action(h: &Header) -> Result<Context> {
     let mut r = Context::default();
     match kind {
         "identity.merge" | "identity.profile" => {}
-        "identity.transfer" => identity(&a["successor"])?,
+        "identity.transfer" => {
+            identity(&a["successor"])?;
+            if string(&a["successor"])? == h.issuer.as_str() {
+                return Err(bad("a key cannot transfer to itself"));
+            }
+        }
         "identity.accept" => r.event(&a["transfer"])?,
         "identity.compromise" => r.events(&a["safe"], 64)?,
         "definition.publish" => {
@@ -228,6 +233,7 @@ fn action(h: &Header) -> Result<Context> {
                     "fabricated-identities",
                     "spam-flooding",
                     "impersonation",
+                    "other",
                 ],
             )?;
             oneof(&a["value"], &["report", "clear"])?;
@@ -452,14 +458,7 @@ fn type_hints(v: &Value, r: &mut Context) -> Result<()> {
                 }
             }
             nullable(&a["abstractor"], |v| {
-                oneof(
-                    v,
-                    &[
-                        "nu", "du'u", "ka", "ni", "jei", "li'i", "si'o", "su'u", "mu'e", "pu'u",
-                        "za'i", "zu'o",
-                    ],
-                )
-                .map(|_| ())
+                crate::validate_claim_rafsi(string(v)?)
             })?;
             nullable(&a["relation_arity"], |v| arity(v, 65535).map(|_| ()))?;
             if a["tags"].as_array().unwrap().is_empty()

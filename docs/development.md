@@ -410,10 +410,10 @@ Cold evaluation and checkpoint restore fill the envelope cache from these privat
 The first admission after a restart needs no retained envelope reads.
 
 An extraction format or body-validation change requires another projection of existing data.
-Compact extraction version 11 and semantic extraction version 7 apply the version 1 text, address, and reference count rules of the [format specification](format.md#3-bytes-identifiers-and-signatures).
+Compact extraction version 12 and semantic extraction version 8 apply the version 1 text, address, and reference count rules of the [format specification](format.md#3-bytes-identifiers-and-signatures).
 A stored row of an earlier version can hold an obsolete verdict, so the server derives it again from the original bytes.
 Restore requires the current checkpoint format for the saved state.
-The full checkpoint tag is `jvc-evaluation-checkpoint-v15`. The results checkpoint tag is `jvc-evaluation-results-v16`.
+The full checkpoint tag is `jvc-evaluation-checkpoint-v16`. The results checkpoint tag is `jvc-evaluation-results-v17`.
 Both restore paths derive the layout guard from records before they admit an append.
 The evaluator defines the full and results format versions in [incremental.rs](../crates/jvc-state/src/incremental.rs).
 Earlier derived rows require backfill before reuse. Original signed records remain unchanged.
@@ -421,7 +421,7 @@ Missing or older compact records trigger a parse-only backfill from private orig
 Backfill does not repeat signature checks, body hashing, or canonical JSON checks.
 It preserves invalid body schema diagnostics. It commits at most 256 rows per batch and reads at most 16 records at once.
 The native golden test pins the complete projection output to `HOST_RECORD_VERSION`.
-Its immutable fixtures live under `crates/jvc-runtime/tests/fixtures` with a separate digest file for each extraction version.
+Its fixtures live under `crates/jvc-runtime/tests/fixtures`. The expected-input file is unversioned; each extraction version keeps its own immutable golden digest.
 Versions 3 and 4 were used by intermediate commits of PR #35 and never released. Do not reuse them. Their unused golden files are removed.
 A projection change requires a new version and golden digest. The test covers all body statuses, action kinds, and both publication projections.
 It includes legacy account evidence and attribution fields that the two projections retain differently.
@@ -694,6 +694,46 @@ It preserves batches, retry selections, spending charges, and profile suspension
 The next `run` uses operator admission and keeps earlier failed batches available for explicit retry selection.
 
 The [semantic index guide](semantic-search.md#handle-provider-rate-limits) describes backoff, explicit retries, and command output.
+
+## Recent submissions
+
+The coordinator keeps the list in `submissions` inside `coordinator.sqlite`.
+A new database creates that table empty.
+The server does not fill it from older receipts.
+`submissions` stores `number`, `event`, `admitted_at`, and `server`.
+`number` is the primary key and the arrival order.
+SQLite assigns the next number when a row omits it.
+`event` is unique.
+`admitted_at` is the server clock as UTC epoch milliseconds.
+`server` is the id of the server that accepted the row.
+The server checks `JVC_SERVER_ID` before it accepts records.
+The name is 1 to 128 characters from ASCII `!` through `~`.
+Only `POST /api/v1/events` adds a row, and only on the first admission of a qualifying native definition or rafsi claim.
+The insert uses the same transaction as the receipt.
+If the insert fails, the admission fails and the receipt is not kept.
+A bulk load, a report, a profile, a judgment, and a status change add no row.
+A later copy of the same event does not move the row.
+A read uses the completed snapshot.
+It does not scan the event table or the dictionary.
+The first page and each later page use an index range on `number`.
+One page shows at most 20 matches and examines at most 100 rows.
+`after` is the list number of the last row the previous page examined.
+The response does not name the snapshot or the view.
+A new row that arrives between pages does not repeat or skip an older row.
+Export reads with `SUBMISSION_EXPORT_SQL` inside one deferred read transaction.
+The statement selects `number`, `event`, `admitted_at`, and `server` from `submissions` in increasing order.
+A backup cut must run that statement inside its own transaction.
+`exportSubmissions` starts a separate transaction. It cannot join a wider cut.
+The member fields are `version`, `count`, `digest`, and `rows`.
+`version` is 1.
+`digest` is the content hash of the canonical JSON of `version`, `count`, and `rows`.
+The `digest` field is outside that JSON.
+Each row keeps its number, event id, arrival time, and server id.
+Restore writes into an empty list only.
+A damaged member, a list that is not empty, or a missing event stops the restore.
+It keeps the saved numbers and server ids.
+The next new row uses a number above the restored maximum.
+Restore does not change the dictionary manifest.
 
 ## Tests and evidence
 

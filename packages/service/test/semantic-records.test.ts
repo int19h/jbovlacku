@@ -135,7 +135,7 @@ test("semantic extraction requires the current schema and exact event/body bindi
   const record = project(
     inputs.find((input) => input.name === "native-definition")!,
   );
-  assert.equal(semanticProjectionVersion(), 7);
+  assert.equal(semanticProjectionVersion(), 8);
   assert.throws(
     () => semanticDocument(profile, { ...record, version: 1 }),
     /binding/,

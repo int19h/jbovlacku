@@ -108,6 +108,11 @@ export default defineConfig({
         /(?:ux-polish-trust|private-names|personal-ranker(?:-states)?|store-upgrade-v7)\.test\.ts/,
       use: { browserName: "firefox" },
     },
+    {
+      name: "firefox-recent",
+      testMatch: /recent-page\.test\.ts/,
+      use: { browserName: "firefox" },
+    },
   ],
   outputDir: resolve(testRoot, "results"),
   use: {

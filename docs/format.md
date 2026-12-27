@@ -58,6 +58,7 @@ These levels depend only on the record itself. A rule about other records, such 
 Only declared open maps accept arbitrary keys. These include source originals, attribution date labels and derived-profile parameters. Their value and size rules still apply. A rule for a named field never applies to a key of an open map that has the same name. A reader never discards a field to make a record valid.
 Every new optional field must define absence. A new reader must preserve the meaning of every earlier omission.
 Invalid v1 bytes stay invalid in v1. Giving them effect, rejecting valid bytes or changing their meaning requires a new format version. Missing evidence, local refusal and unfinished work do not make bytes invalid.
+A later format version adds content through new action kinds in headers that keep `version: 1`. Header `version: 2` is only for a change of the envelope, the signature or the IDs. It ends the history of a key for v1 readers. A later version never gives a v1 kind name a second meaning. A new kind never replaces the value of a v1 register.
 
 Identifiers have these forms:
 
@@ -291,7 +292,7 @@ A `bridge.set` suits a native definition of its own continuity group. If the sou
 An `import.status` has permission if both of these conditions hold:
 
 - The target has a valid body that names a numeric source account with source-id evidence.
-- In the action's strict causal past, the register of that account uniquely selects the claim that the action names, as section 11 specifies.
+- Among the valid `account.set` actions for that origin and account in the strict causal past of the `import.status` action (section 11), exactly one is maximal. The `claim` field names that event and the event has `value: "claim"`.
 
 So a missing claim or a missing target body gives no permission. Observation evidence is separate from this permission test. Section 11 determines the effect of carried decisions on imported status.
 
@@ -343,12 +344,12 @@ A native rafsi body still requires explicit legacy null. An imported body requir
 Imported definitions permit import.status through accepted source-author links under section 11. An importer signature alone grants no withdrawal authority.
 Imported rafsi claims have no author status control. The pair rule below covers both native and imported claims.
 
-Definition parents must name definitions for the same word and language. A different-word derivation belongs in source references.
+A definition parent must name a definition with the same word ID and definition language. A wrong parent invalidates only that edge. Use a source reference for a derivation from another word.
 Missing parents keep lineage unresolved. They do not block a complete publication body or its judgments.
 
 An identity profile contains `name`, `bio`, and `links`. The name is at most 80 Unicode scalar values. It has no other rule, so it can contain unassigned scalars.
 The biography uses rich text. Links are HTTPS strings, at most eight.
-A profile is a register with one key per issuer. Conflicting profiles show the fingerprint and both claims.
+A profile register belongs to the actor. Accepted succession gives the successor the same profile register. Conflicting profiles show the fingerprint and both claims.
 
 A missing newer profile body does not restore an older profile as current. It shows unavailable profile content.
 
@@ -356,8 +357,7 @@ An explanation body contains exactly `text`, as rich text. It does not affect th
 The judgment register key is actor plus target ID. Values are `bless`, `curse`, and `clear`.
 A stored definition target is its exact publication ID. A virtual definition target is its exact `jvv1:` ID.
 A rafsi target is its immutable pair ID, shared by all publications asserting that pair.
-A judgment can also name the event ID of a rafsi publication. It then has its own register, but it does not assess the pair and gives no score.
-A judgment of any other known event is inert, also if that event is a publication with an invalid action.
+A valid judgment that names an event stays pending until the target envelope arrives. Only a valid `definition.publish` action makes an event a suitable target. For every other event, including a rafsi publication, the judgment is inert (`invalid_target`), even if the voter's history has a gap. It writes no register and affects no score. Never redirect it to a pair.
 A target that is not an event ID, a pair ID, or a virtual ID makes the judgment action invalid.
 
 `target` remains a string. For a virtual target, the action requires `virtual`, the descriptor defined in section 7.
@@ -430,8 +430,8 @@ Source selections restrict only imports. View exclusions remove influence withou
 
 Retired definitions and rafsi assignments remain available for historical interpretation. Retirement does not rewrite existing compounds. Without an active definition, a view supplies no current meaning for use in new compounds.
 
-A report names `key-compromise`, `fabricated-identities`, `spam-flooding`, or `impersonation`.
-Its register key is actor, subject, and category. Values are `report` and `clear`.
+A report names `key-compromise`, `fabricated-identities`, `spam-flooding`, `impersonation`, or `other`.
+The report register key is the reporting actor, the exact subject key and the category. Values are `report` and `clear`.
 A report with an unavailable reason remains an allegation labeled “reason unavailable.” It supplies no automatic exclusion.
 Reports are allegations. They never revoke signatures, appoint successors, or automatically change influence in the baseline view.
 
@@ -443,6 +443,7 @@ Version 1 contains no account-age oracle and no recursive voting system for decl
 ## 6. Transfer and compromise
 
 A transfer retires one key in favor of a fresh key. It needs a transfer event and an acceptance event.
+A transfer to the issuer's own key is an invalid action. It retires no key and creates no transfer conflict.
 The old key publishes `identity.transfer`. The new key publishes `identity.accept` as its only first event.
 
 Acceptance names the exact transfer. The transfer names that new key. Neither event proves the holder's real-world identity.
@@ -469,7 +470,7 @@ Inherited judgments, trust registers, author status authority, and configured st
 The scorer counts the group once. It never counts old and new versions of the same opinion twice.
 
 A new-key action follows retained old-key actions through its acceptance link.
-A scope or target that names an old key resolves through accepted continuity before graph construction.
+Resolve scopes and targets through accepted continuity when building the trust graph. A report still names the exact subject key.
 A group's starting allocation is the maximum allocation among its member keys, not their sum.
 The client flags duplicate group entries and offers one explicit replacement entry. Late continuity discovery never doubles a duplicated allocation.
 
@@ -742,8 +743,8 @@ Every place takes a plural reference: one thing, several things, or some stuff. 
 The tag tree does not merge signed type alternatives.
 An alternative with its own abstractor or relation arity keeps that information, even beside a broader tag.
 Validation accepts broader and narrower alternatives together when their interpreted objects are distinct.
-`abstractor` names a suggested Lojban abstraction form, or null.
-Standard abstractors are `nu`, `du'u`, `ka`, `ni`, `jei`, `li'i`, `si'o`, `su'u`, `mu'e`, `pu'u`, `za'i`, and `zu'o`.
+`abstractor` names a suggested Lojban abstraction form, or null. It is one plain strict spelling of at most 64 UTF-8 bytes, without acute accents.
+The standard abstractors are `nu`, `du'u`, `ka`, `ni`, `jei`, `li'i`, `si'o`, `su'u`, `mu'e`, `pu'u`, `za'i`, and `zu'o`; another plain spelling is allowed.
 A relation arity describes the value in one place. It does not change the outer definition's place count.
 
 Custom tags use an HTTPS URI. The client preserves unknown tags and does not fetch them automatically.
@@ -1169,6 +1170,7 @@ A `view.publish` body contains these fields:
 A rational is `{"numerator":n,"denominator":d}` in lowest terms, with positive denominator.
 The numerator and denominator are each at most 1,000,000,000. `0 <= H <= 100` and `0 <= alpha <= 9/10`.
 There are at most 10,000 roots. Zero allocations remain permitted but supply no starting influence.
+The 256 KiB body limit is the real ceiling for roots and exclusions together: one root is about 123 canonical bytes and one exclusion without evidence about 101, so a view body holds about 2,000 entries in total, fewer than the array limits.
 
 The work budget ranges from 1 through 10,000,000. Resource failures produce unavailable scores, never invented completed results.
 Roots and exclusions sort by identity, without duplicates. Evidence IDs sort lexicographically, without duplicates.

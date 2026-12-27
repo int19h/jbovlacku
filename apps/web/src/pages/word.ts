@@ -112,6 +112,12 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   }
   const requestedLanguage =
     route.params.get("lang") ?? app.session.preferences.definitionLanguage;
+  // A word with no known spelling keeps its id in the path. routes.word
+  // would hash an id-shaped spelling a second time.
+  const wordPath = (known: string | null, language: string) =>
+    known
+      ? routes.word(known, language)
+      : `/word/${encodeURIComponent(id)}?lang=${encodeURIComponent(language)}`;
   context.title(spellingHint ?? "Word");
   const waiting = route.params.has("fresh") && hasPendingMaterialization();
   const pendingNotice = waiting
@@ -215,9 +221,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         button(
           "Refresh the word",
           () => {
-            navigate(
-              `${routes.word(spellingHint ?? id, requestedLanguage)}&fresh=1`,
-            );
+            navigate(`${wordPath(spellingHint, requestedLanguage)}&fresh=1`);
           },
           { class: "btn" },
         ),
@@ -377,7 +381,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     "aria-label": "Definition language",
   });
   const languageTabs = new Map<string, HTMLElement>();
-  const allTab = link(null, `${routes.word(spelling)}?lang=all`, {
+  const allTab = link(null, wordPath(namedSpelling, "all"), {
     class: "tab",
     "aria-current": active === "all" ? "true" : undefined,
   });
@@ -1293,7 +1297,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const ensureLanguageTab = (language: string) => {
     if (!language || languageTabs.has(language)) return;
     if (language !== requestedLanguage && !listedLanguage(language)) return;
-    const tab = link(null, routes.word(spelling, language), { class: "tab" });
+    const tab = link(null, wordPath(namedSpelling, language), { class: "tab" });
     const count = text("0", "meta");
     count.hidden = true;
     tab.append(text(languageName(language)), count);

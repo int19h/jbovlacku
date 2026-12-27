@@ -23,6 +23,7 @@ import {
   parseHostName,
   parseOptionalConfiguredOrigin,
   parseRequestTarget,
+  pathnameHasEncodedSlash,
   requestUrlBase,
 } from "../src/host.ts";
 import { NodePatternScanner } from "../src/pattern-search.ts";
@@ -171,6 +172,12 @@ async function startMockProvider() {
   };
 }
 
+interface ClosedPipes {
+  stdout: string;
+  stderr: string;
+  childClosed: boolean;
+  pipesEmpty: boolean;
+}
 interface RunningServer {
   port: number;
   directory: string;
@@ -178,7 +185,7 @@ interface RunningServer {
   stdout: () => string;
   stderr: () => string;
   clearStderr: () => void;
-  stop: () => Promise<void>;
+  stop: () => Promise<ClosedPipes>;
 }
 
 async function createAssetsFixture(baseDir: string): Promise<string> {
@@ -249,12 +256,17 @@ async function spawnServer(
   );
   let out = "";
   let err = "";
-  child.stdout!.on("data", (chunk) => {
+  const stdoutStream = child.stdout!;
+  const stderrStream = child.stderr!;
+  stdoutStream.on("data", (chunk) => {
     out += String(chunk);
   });
-  child.stderr!.on("data", (chunk) => {
+  stderrStream.on("data", (chunk) => {
     err += String(chunk);
   });
+  const childClosed = once(child, "close");
+  const stdoutEnded = once(stdoutStream, "end");
+  const stderrEnded = once(stderrStream, "end");
 
   let port: number;
   try {
@@ -276,7 +288,7 @@ async function spawnServer(
           } catch {}
         }
       };
-      child.stdout!.on("data", check);
+      stdoutStream.on("data", check);
       child.once("exit", (code) => {
         clearTimeout(timer);
         reject(new Error(`Server exited early (${code}): ${err || out}`));
@@ -300,14 +312,28 @@ async function spawnServer(
     await new Promise((done) => setTimeout(done, 25));
   }
 
-  const stop = async () => {
-    if (child.exitCode === null) {
-      const exited = once(child, "exit");
+  let stopped = false;
+  const stop = async (): Promise<ClosedPipes> => {
+    if (child.exitCode === null && child.signalCode === null)
       child.kill("SIGTERM");
-      await exited;
+    await Promise.all([childClosed, stdoutEnded, stderrEnded]);
+    const pipesEmpty =
+      stdoutStream.readableEnded &&
+      stderrStream.readableEnded &&
+      stdoutStream.readableLength === 0 &&
+      stderrStream.readableLength === 0;
+    const logs: ClosedPipes = {
+      stdout: out,
+      stderr: err,
+      childClosed: true,
+      pipesEmpty,
+    };
+    if (!stopped) {
+      stopped = true;
+      await provider?.close();
+      await rm(directory, { recursive: true, force: true });
     }
-    await provider?.close();
-    await rm(directory, { recursive: true, force: true });
+    return logs;
   };
 
   return {
@@ -612,6 +638,80 @@ test("3.8.8 static paths enforce GET/HEAD 405, 404 under /assets/, and 200 HTML 
   }
 });
 
+test("an encoded slash in a page path returns the app and does not name a file", async () => {
+  const srv = await spawnServer();
+  try {
+    await mkdir(join(srv.assetsDir, "notices"), { recursive: true });
+    await writeFile(
+      join(srv.assetsDir, "notices", "index.html"),
+      "<!doctype html><html><body>NOTICES-MARKER</body></html>\n",
+    );
+    await writeFile(join(srv.directory, "outside.txt"), "OUTSIDE-SENTINEL\n");
+    const headers = { host: `127.0.0.1:${srv.port}` };
+    const ask = (path: string, method = "GET") =>
+      sendHttp(srv.port, { method, path, headers });
+    const app = (res: { status: number; headers: IncomingHttpHeaders; body: string }) =>
+      res.status === 200 &&
+      /text\/html/.test(String(res.headers["content-type"])) &&
+      res.body.includes("Jbovlacku test") &&
+      !res.body.includes("NOTICES-MARKER") &&
+      !res.body.includes("OUTSIDE-SENTINEL") &&
+      !res.body.includes("export const ready");
+
+    const asset = await ask("/assets/app-1234abcd.js");
+    assert.equal(asset.status, 200);
+    assert.match(asset.body, /export const ready/);
+    const notices = await ask("/notices");
+    assert.equal(notices.status, 200);
+    assert.match(notices.body, /NOTICES-MARKER/);
+    const missing = await ask("/no/such/page");
+    assert.equal(app(missing), true);
+    const plainSlash = await ask("/word/a%2Fb");
+    assert.equal(app(plainSlash), true);
+    const querySlash = await ask("/assets/app-1234abcd.js?x=%2F");
+    assert.equal(querySlash.status, 200);
+    assert.match(querySlash.body, /export const ready/);
+    for (const path of ["/..%5Coutside.txt", "/word/..%5C..%5Coutside.txt", "/..%252Foutside.txt"]) {
+      const res = await ask(path);
+      assert.equal(res.body.includes("OUTSIDE-SENTINEL"), false, path);
+      assert.equal(app(res), true, path);
+    }
+    const posted = await ask("/word/..%2F..", "POST");
+    assert.equal(posted.status, 405);
+    const otherHost = await sendHttp(srv.port, {
+      path: "/word/..%2F..",
+      headers: { host: "evil.example" },
+    });
+    assert.equal(otherHost.status, 421);
+
+    const bad: string[] = [];
+    for (const prefix of ["/word/", "/claim/", "/rafsi/"]) {
+      for (const suffix of [
+        "..%2F..",
+        "..%2Fassets%2Fx",
+        "..%2Fnotices",
+        "..%2f..",
+        "..%2Fassets%2Fapp-1234abcd.js",
+      ]) {
+        const path = `${prefix}${suffix}`;
+        const res = await ask(path);
+        if (!app(res))
+          bad.push(`${path} ${res.status} ${res.body.slice(0, 60).replaceAll("\n", " ")}`);
+      }
+    }
+    const head = await ask("/word/..%2F..", "HEAD");
+    if (
+      head.status !== 200 ||
+      !/text\/html/.test(String(head.headers["content-type"])) ||
+      head.body !== ""
+    )
+      bad.push(`HEAD /word/..%2F.. ${head.status} ${head.body}`);
+    assert.deepEqual(bad, []);
+  } finally {
+    await srv.stop();
+  }
+});
+
 test("3.8.9 static caching uses immutable on /assets/ and no-cache + ETag + 304 on other static files", async () => {
   const srv = await spawnServer();
   try {
@@ -885,6 +985,7 @@ test("3.8.17 JVC_PROXY_DIAGNOSTIC logs first 5 requests only and without it no l
     JVC_TRUSTED_PROXY_ADDRESSES: "127.0.0.1",
     JVC_CLIENT_IP_HEADER: "x-forwarded-for",
   });
+  let diagLogs: ClosedPipes | undefined;
   try {
     for (let i = 1; i <= 8; i++) {
       const res = await sendHttp(diagSrv.port, {
@@ -896,24 +997,27 @@ test("3.8.17 JVC_PROXY_DIAGNOSTIC logs first 5 requests only and without it no l
       });
       assert.equal(res.status, 200);
     }
-    const diagLines = (
-      await stdoutEvents(diagSrv, "proxy_diagnostic", 5)
-    ).filter((entry) => entry.event === "proxy_diagnostic");
-    assert.equal(diagLines.length, 5);
-    assert.equal(diagLines[0].peer, "127.0.0.1");
-    assert.equal(diagLines[0].client_network, "198.51.100.1");
-    assert.equal(
-      diagLines[0].headers["x-forwarded-for"],
-      "192.0.2.1, 198.51.100.1",
-    );
-    assert.equal(diagLines[4].client_network, "198.51.100.5");
   } finally {
-    await diagSrv.stop();
+    diagLogs = await diagSrv.stop();
   }
+  assert.equal(diagLogs?.childClosed, true);
+  assert.equal(diagLogs?.pipesEmpty, true);
+  const diagLines = jsonLines(diagLogs!.stdout).filter(
+    (entry) => entry.event === "proxy_diagnostic",
+  );
+  assert.equal(diagLines.length, 5);
+  assert.equal(diagLines[0].peer, "127.0.0.1");
+  assert.equal(diagLines[0].client_network, "198.51.100.1");
+  assert.equal(
+    diagLines[0].headers["x-forwarded-for"],
+    "192.0.2.1, 198.51.100.1",
+  );
+  assert.equal(diagLines[4].client_network, "198.51.100.5");
 
   const quietSrv = await spawnServer({
     JVC_TRUSTED_PROXY_ADDRESSES: "127.0.0.1",
   });
+  let quietLogs: ClosedPipes | undefined;
   try {
     for (let i = 0; i < 3; i++) {
       await sendHttp(quietSrv.port, {
@@ -928,17 +1032,18 @@ test("3.8.17 JVC_PROXY_DIAGNOSTIC logs first 5 requests only and without it no l
         "x-real-ip": "198.51.100.99",
       },
     });
-    const outLines = await stdoutEvents(quietSrv, "client_address_missing");
-    const missingLines = outLines.filter(
-      (entry) => entry.event === "client_address_missing",
-    );
-    assert.equal(missingLines.length, 1);
-    assert.deepEqual(missingLines[0], { event: "client_address_missing" });
-    assert.equal(quietSrv.stdout().includes("198.51.100.99"), false);
-    assert.equal(quietSrv.stderr().includes("198.51.100.99"), false);
   } finally {
-    await quietSrv.stop();
+    quietLogs = await quietSrv.stop();
   }
+  assert.equal(quietLogs?.childClosed, true);
+  assert.equal(quietLogs?.pipesEmpty, true);
+  const missingLines = jsonLines(quietLogs!.stdout).filter(
+    (entry) => entry.event === "client_address_missing",
+  );
+  assert.equal(missingLines.length, 1);
+  assert.deepEqual(missingLines[0], { event: "client_address_missing" });
+  assert.equal(quietLogs!.stdout.includes("198.51.100.99"), false);
+  assert.equal(quietLogs!.stderr.includes("198.51.100.99"), false);
 });
 
 test("pure functions: host, origin, URL base, ETag, and proxy network tables", () => {
@@ -1079,6 +1184,11 @@ test("pure functions: host, origin, URL base, ETag, and proxy network tables", (
     null,
   );
   assert.equal(parseRequestTarget("/assets/%00.js", "http://localhost"), null);
+  assert.equal(pathnameHasEncodedSlash("/word/..%2F.."), true);
+  assert.equal(pathnameHasEncodedSlash("/word/..%2f.."), true);
+  assert.equal(pathnameHasEncodedSlash("/..%252Foutside.txt"), false);
+  assert.equal(pathnameHasEncodedSlash("/..%5Coutside.txt"), false);
+  assert.equal(pathnameHasEncodedSlash("/assets/app.js"), false);
 
   assert.equal(ifNoneMatchMatches('"abc-123"', '"abc-123"'), true);
   assert.equal(ifNoneMatchMatches('W/"abc-123"', '"abc-123"'), true);
@@ -1233,28 +1343,17 @@ function sendAbortedUpload(
   });
 }
 
-async function stdoutEvents(
-  srv: RunningServer,
-  eventName: string,
-  minimum = 1,
-) {
-  const deadline = Date.now() + 1000;
-  for (;;) {
-    const entries = srv
-      .stdout()
-      .split("\n")
-      .filter(Boolean)
-      .flatMap((line) => {
-        try {
-          return [JSON.parse(line)];
-        } catch {
-          return [];
-        }
-      });
-    const seen = entries.filter((entry) => entry.event === eventName).length;
-    if (seen >= minimum || Date.now() >= deadline) return entries;
-    await new Promise<void>((resolve) => setImmediate(resolve));
-  }
+function jsonLines(text: string): Record<string, any>[] {
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .flatMap((line) => {
+      try {
+        return [JSON.parse(line)];
+      } catch {
+        return [];
+      }
+    });
 }
 
 test("R3-F1 health probes do not consume JVC_PROXY_DIAGNOSTIC lines or trigger client_address_missing", async () => {
@@ -1263,6 +1362,7 @@ test("R3-F1 health probes do not consume JVC_PROXY_DIAGNOSTIC lines or trigger c
     JVC_TRUSTED_PROXY_ADDRESSES: "127.0.0.1",
     JVC_CLIENT_IP_HEADER: "x-forwarded-for",
   });
+  let diagLogs: ClosedPipes | undefined;
   try {
     for (const path of [
       "/api/health/live",
@@ -1285,48 +1385,63 @@ test("R3-F1 health probes do not consume JVC_PROXY_DIAGNOSTIC lines or trigger c
       },
     });
     assert.equal(apiRes.status, 200);
-
-    const outEntries = await stdoutEvents(diagSrv, "proxy_diagnostic");
-    const diagLines = outEntries.filter((e) => e.event === "proxy_diagnostic");
-    const missingLines = outEntries.filter(
-      (e) => e.event === "client_address_missing",
-    );
-    assert.equal(diagLines.length, 1);
-    assert.equal(diagLines[0].client_network, "198.51.100.7");
-    assert.equal(missingLines.length, 0);
   } finally {
-    await diagSrv.stop();
+    diagLogs = await diagSrv.stop();
   }
+  assert.equal(diagLogs?.childClosed, true);
+  assert.equal(diagLogs?.pipesEmpty, true);
+  const outEntries = jsonLines(diagLogs!.stdout);
+  const diagLines = outEntries.filter((e) => e.event === "proxy_diagnostic");
+  const missingLines = outEntries.filter(
+    (e) => e.event === "client_address_missing",
+  );
+  assert.equal(diagLines.length, 1);
+  assert.equal(diagLines[0].client_network, "198.51.100.7");
+  assert.equal(missingLines.length, 0);
 
-  const warnSrv = await spawnServer({
+  const healthSrv = await spawnServer({
     JVC_TRUSTED_PROXY_ADDRESSES: "127.0.0.1",
   });
+  let healthLogs: ClosedPipes | undefined;
   try {
-    const healthRes = await sendHttp(warnSrv.port, {
+    const healthRes = await sendHttp(healthSrv.port, {
       path: "/api/health/live",
       headers: { host: "health.internal" },
     });
     assert.equal(healthRes.status, 200);
-    const beforeApi = warnSrv
-      .stdout()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .filter((e) => e.event === "client_address_missing");
-    assert.equal(beforeApi.length, 0);
+  } finally {
+    healthLogs = await healthSrv.stop();
+  }
+  assert.equal(healthLogs?.childClosed, true);
+  assert.equal(healthLogs?.pipesEmpty, true);
+  assert.equal(
+    jsonLines(healthLogs!.stdout).filter(
+      (e) => e.event === "client_address_missing",
+    ).length,
+    0,
+  );
 
+  const warnSrv = await spawnServer({
+    JVC_TRUSTED_PROXY_ADDRESSES: "127.0.0.1",
+  });
+  let warnLogs: ClosedPipes | undefined;
+  try {
     const apiNoHeader = await sendHttp(warnSrv.port, {
       path: "/api/v1/capabilities",
       headers: { host: `127.0.0.1:${warnSrv.port}` },
     });
     assert.equal(apiNoHeader.status, 200);
-    const afterApi = (await stdoutEvents(warnSrv, "client_address_missing")).filter(
-      (e) => e.event === "client_address_missing",
-    );
-    assert.equal(afterApi.length, 1);
   } finally {
-    await warnSrv.stop();
+    warnLogs = await warnSrv.stop();
   }
+  assert.equal(warnLogs?.childClosed, true);
+  assert.equal(warnLogs?.pipesEmpty, true);
+  assert.equal(
+    jsonLines(warnLogs!.stdout).filter(
+      (e) => e.event === "client_address_missing",
+    ).length,
+    1,
+  );
 });
 
 test("R3-F2 forwarded header list reads right-to-left and ignores malformed entries to the left of the client address", async () => {

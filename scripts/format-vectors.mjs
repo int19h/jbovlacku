@@ -126,7 +126,19 @@ const selection = (names) =>
 function token(text) {
   const [, kind, name] = /^@(id|key|word|pair):(.+)$/su.exec(text) ?? [];
   if (kind === "id") return record(name).id;
-  if (kind === "key") return key(Number(name)).identity;
+  if (kind === "key") {
+    // A `|` suffix builds a register key: `@key:1|profile` or
+    // `@key:3|report|"@key:1"|"spam-flooding"`. Each segment resolves again;
+    // a quoted segment is JSON-encoded, as the report register quotes its
+    // subject and category.
+    const [number, ...suffix] = name.split("|");
+    const identity = key(Number(number)).identity;
+    const segment = (part) => {
+      const quoted = /^"(.*)"$/su.exec(part);
+      return quoted ? JSON.stringify(token(quoted[1])) : token(part);
+    };
+    return suffix.length ? `${identity}|${suffix.map(segment).join("|")}` : identity;
+  }
   if (kind === "word") return wordId(name);
   if (kind === "pair") {
     const [spelling, rafsi] = name.split("/");
@@ -138,10 +150,16 @@ function resolve(value) {
   if (typeof value === "string") return token(value);
   if (Array.isArray(value)) return value.map(resolve);
   if (!value || typeof value !== "object") return value;
-  if (value["@sorted"]) return value["@sorted"].map(resolve).sort();
+  if (value["@sorted"]) {
+    const items = value["@sorted"].map(resolve);
+    // JavaScript's default order matches UTF-8 byte order only for ASCII.
+    if (items.some((item) => typeof item !== "string" || /[^\x00-\x7F]/u.test(item)))
+      throw new Error("@sorted accepts only ASCII strings");
+    return items.sort();
+  }
   if (value["@selection"]) return selection(value["@selection"]);
   return Object.fromEntries(
-    Object.entries(value).map(([name, entry]) => [name, resolve(entry)]),
+    Object.entries(value).map(([name, entry]) => [token(name), resolve(entry)]),
   );
 }
 const expand = (parts) =>
