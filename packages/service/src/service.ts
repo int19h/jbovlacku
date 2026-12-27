@@ -6,6 +6,7 @@ import {
 import { BackgroundSemanticIndexer } from "./semantic/background.ts";
 import { languageTag } from "./language.ts";
 import { prepareAdmissionRecords } from "./admission-records.ts";
+import { isSubmissionAction, type SubmissionFact } from "./submissions.ts";
 import { eligibleSemanticSource } from "./semantic/source.ts";
 import type { EmbeddingProfile } from "./semantic/types.ts";
 import { SemanticError } from "./semantic/types.ts";
@@ -2357,14 +2358,14 @@ export class DictionaryService {
       body_hash: event.body_hash,
     };
   }
-  async admit(bytes: Uint8Array): Promise<Response> {
-    const result = await this.admitMany([bytes]);
+  async admit(bytes: Uint8Array, recordSubmissions = false): Promise<Response> {
+    const result = await this.admitMany([bytes], recordSubmissions);
     return json(
       result.receipts[0],
       result.receipts[0].admission === "accepted" ? 201 : 200,
     );
   }
-  async admitMany(requests: Uint8Array[]) {
+  async admitMany(requests: Uint8Array[], recordSubmissions = false) {
     if (this.options.asyncMaterialization) await this.initialize();
     if (requests.length < 1 || requests.length > 3000)
       throw new ApiError(
@@ -2407,6 +2408,7 @@ export class DictionaryService {
         const batchBodies = new Set<string>();
         const batchWaiters = new Map<string, Set<string>>();
         const appended: { position: number; id: string }[] = [];
+        const submissions: SubmissionFact[] = [];
         let nextPosition = state.position;
         const admissions: string[] = [];
         let changed = false;
@@ -2443,7 +2445,15 @@ export class DictionaryService {
           if (!old || preferred || old.body_hash !== bodyHash) {
             changed = true;
             changedIds.add(p.id);
-            if (!old) appended.push({ position: ++nextPosition, id: p.id });
+            if (!old) {
+              appended.push({ position: ++nextPosition, id: p.id });
+              if (recordSubmissions && isSubmissionAction(p.header, p.action_valid))
+                submissions.push({
+                  event: p.id,
+                  admitted_at: this.now(),
+                  server: this.options.serverId,
+                });
+            }
             overrides.set(p.id, {
               envelope_hash: preferred ? p.envelope_hash : old.envelope_hash,
               body_hash: bodyHash,
@@ -2529,6 +2539,7 @@ export class DictionaryService {
             snapshot,
             verified,
             semanticRecords,
+            submissions,
           );
           committed = committedState !== null;
           if (committed && committedState) {
@@ -2882,7 +2893,7 @@ export class DictionaryService {
       );
     }
     if (request.method === "POST" && path === "/events")
-      return this.admit(await this.requestBytes(request));
+      return this.admit(await this.requestBytes(request), true);
     if (request.method === "POST" && path === "/import-selections") {
       const selection = prepareSelection(
         await this.requestBytes(request, 16 * 1024 * 1024),

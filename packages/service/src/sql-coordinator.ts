@@ -21,6 +21,7 @@ import {
   type Snapshot,
 } from "./storage.ts";
 import type { SqliteConnection } from "./sqlite.ts";
+import type { SubmissionFact } from "./submissions.ts";
 interface SnapshotRow {
   cache_schema: 2;
   event_revision: number;
@@ -63,6 +64,13 @@ export class SqlRowsCoordinator {
     sql.exec(
       "CREATE TABLE IF NOT EXISTS receipts (position INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL)",
     );
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS submissions (number INTEGER PRIMARY KEY, event TEXT NOT NULL UNIQUE, admitted_at INTEGER NOT NULL, server TEXT NOT NULL)",
+    );
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS submission_seq (id INTEGER PRIMARY KEY CHECK (id=1), next INTEGER NOT NULL)",
+    );
+    sql.exec("INSERT OR IGNORE INTO submission_seq VALUES(1,1)");
     sql.exec("CREATE TABLE IF NOT EXISTS selections (hash TEXT PRIMARY KEY)");
     sql.exec(
       "CREATE TABLE IF NOT EXISTS cached_snapshots (hash TEXT PRIMARY KEY, revision INTEGER NOT NULL)",
@@ -669,6 +677,7 @@ export class SqlRowsCoordinator {
     snapshot: Snapshot,
     verifiedRecords: StoredVerifiedRecord[],
     semanticRecords: StoredSemanticRecord[],
+    submissions: readonly SubmissionFact[] = [],
   ): Promise<State | null> {
     const changedIds = Object.keys(changedEvents);
     const expiredIds: string[] = [];
@@ -701,6 +710,15 @@ export class SqlRowsCoordinator {
             receipt.position,
             receipt.id,
           );
+        for (const row of submissions) {
+          this.sql.exec(
+            "INSERT INTO submissions(number, event, admitted_at, server) VALUES((SELECT next FROM submission_seq WHERE id=1),?,?,?)",
+            row.event,
+            row.admitted_at,
+            row.server,
+          );
+          this.sql.exec("UPDATE submission_seq SET next=next+1 WHERE id=1");
+        }
         this.sql.exec(
           "UPDATE metadata SET revision=?,state=? WHERE id=1",
           metadata.revision,

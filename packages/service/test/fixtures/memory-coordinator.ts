@@ -6,9 +6,16 @@ import {
   type Snapshot,
   type Coordinator,
 } from "../../src/storage.ts";
+import type { SubmissionFact } from "../../src/submissions.ts";
+
+export interface SubmissionRow extends SubmissionFact {
+  number: number;
+}
 
 export class MemoryCoordinator implements Coordinator {
   contentKey = Symbol();
+  submissionRows: SubmissionRow[] = [];
+  private nextSubmission = 1;
   constructor(public state: State = emptyState()) {}
   snapshots = new Map<string, Snapshot>();
   snapshotRevisions = new Map<string, number>();
@@ -69,8 +76,17 @@ export class MemoryCoordinator implements Coordinator {
     changedEvents: Record<string, StoredEvent>,
     appendedJournal: readonly { position: number; id: string }[],
     snapshot: Snapshot,
+    _verified?: unknown,
+    _semantic?: unknown,
+    submissions: readonly SubmissionFact[] = [],
   ) {
     if (this.state.revision !== revision) return null;
+    const seen = new Set(this.submissionRows.map((row) => row.event));
+    for (const row of submissions) {
+      if (seen.has(row.event))
+        throw new Error("UNIQUE constraint failed: submissions.event");
+      seen.add(row.event);
+    }
     this.state = {
       ...this.state,
       ...metadata,
@@ -84,6 +100,8 @@ export class MemoryCoordinator implements Coordinator {
     this.contentKey = Symbol();
     this.snapshots.set(snapshot.snapshot, snapshot);
     this.snapshotRevisions.set(snapshot.snapshot, metadata.revision);
+    for (const row of submissions)
+      this.submissionRows.push({ ...row, number: this.nextSubmission++ });
     return this.state;
   }
   async markMaterialized(snapshot: string, position: number) {

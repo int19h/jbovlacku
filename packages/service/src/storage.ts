@@ -4,6 +4,7 @@ import type {
   VerifiedRecordBinding,
 } from "./verified-records.ts";
 import type { Header } from "../../core/src/index.ts";
+import type { SubmissionFact } from "./submissions.ts";
 import type {
   SemanticRecordBinding,
   StoredSemanticRecord,
@@ -118,6 +119,7 @@ export interface Coordinator {
     snapshot: Snapshot,
     verifiedRecords: StoredVerifiedRecord[],
     semanticRecords: StoredSemanticRecord[],
+    submissions?: readonly SubmissionFact[],
   ): Promise<State | null>;
 }
 export interface Snapshot {
