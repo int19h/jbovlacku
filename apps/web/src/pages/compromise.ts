@@ -772,6 +772,7 @@ export async function compromisePage(
     if (sign) sign.textContent = "Checking the known history…";
     let signing = false;
     let navigated = false;
+    let returnFocus = false;
     const showHistory = async (fresh: {
       history: OwnHistory;
       heads: string[];
@@ -819,6 +820,10 @@ export async function compromisePage(
         return;
       }
       if (!noticeApproval.owns(attempt)) return;
+      if (sign) {
+        returnFocus = document.activeElement === sign;
+        sign.disabled = true;
+      }
       let fresh: Awaited<ReturnType<typeof gather>>;
       try {
         fresh = await gather(copy.identity, true);
@@ -917,6 +922,12 @@ export async function compromisePage(
       } else {
         sign.textContent = "Sign the notice";
         sign.disabled = !noticeApproval.holds(noticeFacts());
+        if (
+          returnFocus &&
+          !sign.disabled &&
+          document.activeElement === document.body
+        )
+          sign.focus({ preventScroll: true });
       }
     }
   };

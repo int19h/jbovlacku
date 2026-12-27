@@ -832,6 +832,7 @@ export async function handoverPage(
       submit.textContent = "Checking the known history…";
       let signing = false;
       let navigated = false;
+      let returnFocus = false;
       const currentFileMark = () => {
         const liveFile = file.input.files?.[0];
         return liveFile
@@ -851,6 +852,8 @@ export async function handoverPage(
         if (!context.live() || !recoveryApproval.owns(attempt)) return;
         if (currentFileMark() !== mark) return;
         let fresh: Gathered;
+        returnFocus = document.activeElement === submit;
+        submit.disabled = true;
         try {
           fresh = await gather(true);
         } catch (error) {
@@ -937,8 +940,15 @@ export async function handoverPage(
         );
       } finally {
         recoveryApproval.end(attempt);
-        if (submit.isConnected && context.live() && !navigated && recoveryApproval.idle())
+        if (submit.isConnected && context.live() && !navigated && recoveryApproval.idle()) {
           refresh();
+          if (
+            returnFocus &&
+            !submit.disabled &&
+            document.activeElement === document.body
+          )
+            submit.focus({ preventScroll: true });
+        }
       }
     });
   };
@@ -1077,6 +1087,7 @@ export async function handoverPage(
     let ran = false;
     let signing = false;
     let navigated = false;
+    let returnFocus = false;
     const showChanged = (fresh: Gathered | null, message: string) => {
       if (fresh) {
         gathered = fresh;
@@ -1097,6 +1108,8 @@ export async function handoverPage(
       await session.requireUnlocked("The handover", async () => {
         ran = true;
         if (!context.live() || !handoverApproval.owns(attempt)) return;
+        returnFocus = document.activeElement === sign;
+        sign.disabled = true;
         let fresh: Gathered;
         try {
           fresh = await gather(true);
@@ -1207,8 +1220,14 @@ export async function handoverPage(
         handoverApproval.idle()
       ) {
         sign.textContent = "Sign the handover";
-        if (document.activeElement !== sign || handoverApproval.holds(handoverFacts()))
-          sign.disabled = !handoverApproval.holds(handoverFacts());
+        const enabled = handoverApproval.holds(handoverFacts());
+        if (document.activeElement !== sign || enabled) sign.disabled = !enabled;
+        if (
+          returnFocus &&
+          !sign.disabled &&
+          document.activeElement === document.body
+        )
+          sign.focus({ preventScroll: true });
       }
     }
   };
