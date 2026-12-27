@@ -164,7 +164,7 @@ export function virtualTarget(
       id,
       descriptor,
       // The snapshot's own body hash is null for a missing body.
-      base_body: snapshot.events[base].header.content!.hash,
+      base_body: snapshot.events.get(base)!.header.content!.hash,
       word: baseWord && {
         language: "jbo",
         spelling: `${conversion} ${baseWord.spelling}`,

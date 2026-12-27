@@ -94,7 +94,7 @@ export function eligibleSemanticSource(
       const selected = ids.slice(low, low + limit);
       const documents: IndexDocument[] = [];
       for (const id of selected) {
-        const binding = snapshot.events[id];
+        const binding = snapshot.events.get(id);
         const publication = evaluation.publications[id];
         if (!binding?.body_hash || !publication.language)
           throw new SemanticError(

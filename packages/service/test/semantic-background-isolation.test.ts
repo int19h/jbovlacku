@@ -25,6 +25,7 @@ import {
   profileId,
 } from "../src/semantic/profile.ts";
 import type { IndexDocument } from "../src/semantic/source.ts";
+import { SnapshotEvents } from "../src/storage.ts";
 
 before(async () =>
   initializeCore(
@@ -1090,7 +1091,10 @@ test("basic generation and public profile reads do no hold scans with 59125 park
     },
   );
   const context = {
-    snapshot: { snapshot: job.snapshot, events: {} },
+    snapshot: {
+      snapshot: job.snapshot,
+      events: SnapshotEvents.fromRecord({}),
+    },
     evaluation: {
       available: true,
       selected_view: job.view,

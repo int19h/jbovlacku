@@ -457,10 +457,15 @@ test("corrupt persisted selection bytes and unavailable selected bodies fail bef
         admitImportProposal(
           f.proposal,
           {
+            get contentKey() {
+              return retained.coordinator.contentKey;
+            },
             load: () => retained.coordinator.load(),
             getSnapshot: (id) => retained.coordinator.getSnapshot(id),
             getSnapshotRevision: (id) =>
               retained.coordinator.getSnapshotRevision(id),
+            applyAdmission: (...args) =>
+              retained.coordinator.applyAdmission(...args),
             compareAndSwap: async (revision, state, snapshot) => {
               commits++;
               return retained.coordinator.compareAndSwap(
@@ -905,10 +910,14 @@ test("a concurrent coordinator change refuses the load before pointer publicatio
       admitImportProposal(
         f.proposal,
         {
+          get contentKey() {
+            return state.coordinator.contentKey;
+          },
           load: () => state.coordinator.load(),
           getSnapshot: (id) => state.coordinator.getSnapshot(id),
           getSnapshotRevision: (id) =>
             state.coordinator.getSnapshotRevision(id),
+          applyAdmission: async () => null,
           compareAndSwap: async () => false,
         },
         state.objects,
@@ -1000,21 +1009,18 @@ test("an offline reload updates normalized snapshot mappings before restart", as
   const restarted = stores(f.directory);
   try {
     const snapshot = await restarted.coordinator.getSnapshot(after.snapshot!);
+    assert.equal(snapshot!.events.size, Object.keys(after.events).length);
     assert.equal(
-      Object.keys(snapshot!.events).length,
-      Object.keys(after.events).length,
-    );
-    assert.equal(
-      snapshot!.events[profile.envelope.id].body_hash,
+      snapshot!.events.get(profile.envelope.id)!.body_hash,
       profile.envelope.header.content!.hash,
     );
-    assert.ok(snapshot!.events[extra.envelope.id]);
+    assert.ok(snapshot!.events.get(extra.envelope.id));
     for (const id of [profile.envelope.id, extra.envelope.id])
       assert.ok(
         await restarted.coordinator.getVerifiedRecord({
           id,
-          envelope_hash: snapshot!.events[id].envelope_hash,
-          body_hash: snapshot!.events[id].body_hash,
+          envelope_hash: snapshot!.events.get(id)!.envelope_hash,
+          body_hash: snapshot!.events.get(id)!.body_hash,
           version: hostRecordVersion(),
         }),
       );

@@ -140,46 +140,18 @@ export async function retainVerifiedRecords(
     for (const record of records)
       localStore(coordinator).set(verifiedRecordKey(record), record);
 }
-/** Build rows before the record transaction, including shared and late body mappings. */
-export async function prepareVerifiedRecords(
-  objects: ObjectStore,
-  events: Record<string, Pick<StoredEvent, "envelope_hash" | "body_hash">>,
-  ids: Iterable<string>,
-  prepared: Map<string, StoredVerifiedRecord> = new Map(),
-): Promise<StoredVerifiedRecord[]> {
-  const result: StoredVerifiedRecord[] = [];
-  for await (const { result: record } of orderedPrefetch(
-    [...ids],
-    async (id) => {
-      const event = events[id];
-      const binding = {
-        id,
-        envelope_hash: event.envelope_hash,
-        body_hash: event.body_hash,
-        version: hostRecordVersion(),
-      };
-      const cached = prepared.get(verifiedRecordKey(binding));
-      if (cached) return cached;
-      const loaded = await readRecordBytes(
-        objects,
-        event.envelope_hash,
-        event.body_hash,
-      );
-      if (!loaded.envelope)
-        throw new Error("Admitted envelope bytes are unavailable.");
-      if (loaded.body.status === "rejected") throw loaded.body.reason;
-      if (event.body_hash !== null && !loaded.body.value)
-        throw new Error("Admitted body bytes are unavailable.");
-      return projectVerifiedRecord(
-        id,
-        event,
-        loaded.envelope,
-        loaded.body.value ?? undefined,
-      );
-    },
-  ))
-    result.push(record);
-  return result;
+export interface EventBindingLookup {
+  get(
+    id: string,
+  ): Pick<StoredEvent, "envelope_hash" | "body_hash"> | undefined;
+}
+function lookupEventBinding(
+  events: EventBindingLookup,
+  id: string,
+): Pick<StoredEvent, "envelope_hash" | "body_hash"> {
+  const event = events.get(id);
+  if (!event) throw new Error(`Missing event binding for ${id}.`);
+  return event;
 }
 export function compactRecord(
   record: StoredVerifiedRecord,
@@ -190,14 +162,20 @@ export function compactRecord(
 export async function* streamVerifiedRecords(
   coordinator: Coordinator,
   objects: ObjectStore,
-  events: Record<string, Pick<StoredEvent, "envelope_hash" | "body_hash">>,
+  events: EventBindingLookup,
   ids: Iterable<string>,
 ) {
   const pending: StoredVerifiedRecord[] = [];
   let yielded = 0;
   try {
     for await (const item of orderedPrefetch(ids, (id) =>
-      readVerifiedRecord(coordinator, objects, id, events[id], pending),
+      readVerifiedRecord(
+        coordinator,
+        objects,
+        id,
+        lookupEventBinding(events, id),
+        pending,
+      ),
     )) {
       while (pending.length >= 256)
         await retainVerifiedRecords(coordinator, pending.splice(0, 256));
@@ -219,7 +197,7 @@ export async function backfillVerifiedRecords(
   for await (const _ of streamVerifiedRecords(
     coordinator,
     objects,
-    state.events,
+    { get: (id) => state.events[id] },
     Object.keys(state.events),
   )) {
     /* Drain bounded batches. */
