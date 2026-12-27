@@ -1570,17 +1570,12 @@ export class DictionaryService {
             if (c > 0) kept.bodyCounts.set(bh, c);
             else kept.bodyCounts.delete(bh);
           }
+          for (const [key, delta] of pendingBodies) {
+            const c = (kept.retainedBodySizes.get(key) ?? 0) + delta;
+            if (c > 0) kept.retainedBodySizes.set(key, c);
+            else kept.retainedBodySizes.delete(key);
+          }
           for (const { id, prev, next } of transitions) {
-            const pr = prev?.body_hash && prev.header.content ? `${prev.body_hash}|${prev.header.content.bytes}` : null;
-            const nr = next.body_hash && next.header.content ? `${next.body_hash}|${next.header.content.bytes}` : null;
-            if (pr !== nr) {
-              if (pr) {
-                const c = (kept.retainedBodySizes.get(pr) ?? 0) - 1;
-                if (c > 0) kept.retainedBodySizes.set(pr, c);
-                else kept.retainedBodySizes.delete(pr);
-              }
-              if (nr) kept.retainedBodySizes.set(nr, (kept.retainedBodySizes.get(nr) ?? 0) + 1);
-            }
             const pw = prev?.header.content && prev.body_hash !== prev.header.content.hash ? `${prev.header.content.hash}|${prev.header.content.bytes}` : null;
             const nw = next.header.content && next.body_hash !== next.header.content.hash ? `${next.header.content.hash}|${next.header.content.bytes}` : null;
             if (pw !== nw) {
