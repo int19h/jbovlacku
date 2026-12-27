@@ -338,19 +338,19 @@ test("changing the trusted records after approval disables the notice", async ({
     await expect(status(page)).toContainText("Your endorsement is published.");
   }
   await page.getByRole("link", { name: /key (unlocked|locked)/ }).click();
-  await page.getByRole("link", { name: "Report", exact: true }).click();
+  await page.getByRole("link", { name: /^Report ed25519 / }).click();
   const records = page.getByRole("list", { name: "Own records in causal order" });
   await expect(records.getByRole("checkbox")).toHaveCount(2);
   await records.getByRole("checkbox").nth(0).check();
   await records.getByRole("checkbox").nth(1).check();
   await page
-    .getByRole("checkbox", { name: /cannot prove which holder/ })
+    .getByRole("checkbox", { name: /I'm reporting .+ as stolen/ })
     .check();
   const sign = page.getByRole("button", { name: "Sign the notice" });
   await expect(sign).toBeEnabled();
   await records.getByRole("checkbox").nth(1).uncheck();
   await expect(
-    page.getByRole("checkbox", { name: /cannot prove which holder/ }),
+    page.getByRole("checkbox", { name: /I'm reporting .+ as stolen/ }),
   ).not.toBeChecked();
   await expect(page.getByRole("button", { name: "Sign the notice" })).toBeDisabled();
 });
@@ -361,12 +361,12 @@ test("unticking and reticking during the notice read signs nothing", async ({
   test.setTimeout(180000);
   await createIdentity(page);
   await page.getByRole("link", { name: /key (unlocked|locked)/ }).click();
-  await page.getByRole("link", { name: "Report", exact: true }).click();
+  await page.getByRole("link", { name: /^Report ed25519 / }).click();
   await expect(
     page.getByRole("heading", { name: "Report a stolen key" }),
   ).toBeVisible();
   await page
-    .getByRole("checkbox", { name: /cannot prove which holder/ })
+    .getByRole("checkbox", { name: /I'm reporting .+ as stolen/ })
     .check();
   await page
     .getByRole("checkbox", { name: /disabling all authority/ })
@@ -376,7 +376,7 @@ test("unticking and reticking during the notice read signs nothing", async ({
   await page.getByRole("button", { name: "Sign the notice" }).click();
   await gate.seen;
   const acknowledge = page.getByRole("checkbox", {
-    name: /cannot prove which holder/,
+    name: /I'm reporting .+ as stolen/,
   });
   await acknowledge.uncheck();
   await acknowledge.check();

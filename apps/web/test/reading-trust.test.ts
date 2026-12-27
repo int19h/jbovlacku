@@ -861,18 +861,20 @@ test("a peer compromise during the notice unlock wait resets approval before any
         ],
       });
     });
-    await page.goto("/identity/compromise");
+    await page.goto(
+      `/identity/compromise?key=${encodeURIComponent(old.identity)}`,
+    );
     const records = page.getByRole("list", {
       name: "Own records in causal order",
     });
     await expect(records.getByRole("checkbox")).toHaveCount(1);
     await records.getByRole("checkbox").check();
     await page
-      .getByRole("checkbox", { name: /cannot prove which holder/ })
+      .getByRole("checkbox", { name: /I'm reporting .+ as stolen/ })
       .check();
     await page.getByRole("button", { name: "Sign the notice" }).click();
     const dialog = page.getByRole("dialog", {
-      name: /^Unlock the retired key/,
+      name: /^Unlock /,
     });
     await expect(dialog).toBeVisible();
     mirror.hold();
@@ -897,7 +899,7 @@ test("a peer compromise during the notice unlock wait resets approval before any
       captured.completed,
     ]);
     await mirror.watchSignatures();
-    await dialog.getByLabel("Passphrase of the retired key").fill(PASSPHRASE);
+    await dialog.getByLabel(/^Passphrase for /).fill(PASSPHRASE);
     await dialog.getByRole("button", { name: "Unlock", exact: true }).click();
     await expect(page.locator("#app > [role=status]")).toContainText(
       "The history changed",
@@ -937,7 +939,7 @@ test("changing the compromise key during unlock cannot replace the approved prev
 }) => {
   const history = await acceptedHistoryFixture(page);
   try {
-    await createIdentity(page);
+    const me = await createIdentity(page);
     const retired = await page.evaluate(async (passphrase) => {
       const { createKey } = await import(String("/src/data/keys.ts"));
       const { LocalStore } = await import(String("/src/data/store.ts"));
@@ -949,12 +951,14 @@ test("changing the compromise key during unlock cannot replace the approved prev
       );
       return created.backup.identity;
     }, PASSPHRASE);
-    await page.goto("/identity/compromise");
+    await page.goto(
+      `/identity/compromise?key=${encodeURIComponent(me.identity)}`,
+    );
     await expect(page.getByRole("checkbox")).toHaveCount(2);
     for (const box of await page.getByRole("checkbox").all()) await box.check();
     await page.getByRole("button", { name: "Sign the notice" }).click();
     const dialog = page.getByRole("dialog", {
-      name: /^Unlock the retired key/,
+      name: /^Unlock /,
     });
     await expect(dialog).toBeVisible();
     await page
@@ -964,7 +968,7 @@ test("changing the compromise key during unlock cannot replace the approved prev
         node.dispatchEvent(new Event("change", { bubbles: true }));
       }, retired);
     await history.watchSignatures();
-    await dialog.getByLabel("Passphrase of the retired key").fill(PASSPHRASE);
+    await dialog.getByLabel(/^Passphrase for /).fill(PASSPHRASE);
     await dialog.getByRole("button", { name: "Unlock", exact: true }).click();
     await expect(page.locator("#app > [role=status]")).toContainText(
       "The history changed",

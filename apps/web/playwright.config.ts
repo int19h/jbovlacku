@@ -96,6 +96,12 @@ export default defineConfig({
       use: { browserName: "firefox" },
     },
     {
+      name: "firefox-key-pages",
+      testMatch: /key-notice\.test\.ts/,
+      grep: /keyboard opens the older retired key|brodu branch and excludes the sibling/,
+      use: { browserName: "firefox" },
+    },
+    {
       name: "firefox-ux-trust",
       testMatch:
         /(?:ux-polish-trust|private-names|personal-ranker(?:-states)?|store-upgrade-v7)\.test\.ts/,

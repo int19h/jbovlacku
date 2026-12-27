@@ -404,11 +404,11 @@ test("compromise unlock of a stored key uses the stored-key sentence", async ({
   await createIdentity(page);
   await page.getByRole("button", { name: "Lock", exact: true }).click();
   await expect(page.getByText("Locked", { exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "Report", exact: true }).click();
+  await page.getByRole("link", { name: /^Report ed25519 / }).click();
   await expect(
     page.getByRole("heading", { name: "Report a stolen key" }),
   ).toBeVisible();
-  await page.getByLabel(/cannot prove/).check();
+  await page.getByLabel(/I'm reporting/).check();
   await page.getByLabel(/disabling all authority/).check();
   await page.getByRole("button", { name: "Sign the notice" }).click();
   const dialog = page.locator("dialog[open]");

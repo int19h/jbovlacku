@@ -19,9 +19,19 @@ import {
   type ApprovalAttempt,
   type ApprovalFacts,
 } from "../lib/approval.ts";
-import { shortIdentity } from "../lib/format.ts";
-import { navigate, type RenderContext, type Route } from "../app/router.ts";
+import {
+  fingerprintText,
+  shortEvent,
+  shortIdentity,
+} from "../lib/format.ts";
+import {
+  navigate,
+  replaceQuery,
+  type RenderContext,
+  type Route,
+} from "../app/router.ts";
 import type { App } from "../app/context.ts";
+import { loadRecord } from "../data/api.ts";
 import { unlockKey } from "../data/keys.ts";
 import { loadOwnHistory, type OwnHistory } from "../data/history.ts";
 import {
@@ -35,29 +45,53 @@ import {
   signWith,
 } from "../data/lifecycle.ts";
 import { configuredPeers, saveAndDeliver } from "./handover.ts";
-import type { KeyBackup } from "../data/store.ts";
-import type { Envelope } from "../model/types.ts";
+import {
+  describeTransport,
+  type KeyBackup,
+  type OutboxItem,
+} from "../data/store.ts";
+import {
+  identityId,
+  type Envelope,
+  type Transport,
+} from "../model/types.ts";
+import { isRichText, richTextToText } from "../model/richtext.ts";
 
-function describeEvent(envelope: Envelope): string {
+const MISSING_HISTORY = "Use a device or server that has the full history.";
+
+function spellingOf(body: unknown): string | null {
+  if (!body || typeof body !== "object") return null;
+  const spelling = (body as { word?: { spelling?: string } }).word?.spelling;
+  return typeof spelling === "string" && spelling ? spelling : null;
+}
+function plainOf(body: unknown, kind: string): string | null {
+  if (!body || typeof body !== "object") return null;
+  const record = body as Record<string, unknown>;
+  const rich =
+    kind === "definition.publish"
+      ? record.text
+      : kind === "rafsi.publish"
+        ? record.rationale
+        : kind === "identity.profile"
+          ? record.bio
+          : null;
+  if (!isRichText(rich)) return null;
+  const plain = richTextToText(rich).replace(/\s+/g, " ").trim();
+  return plain || null;
+}
+function clip(plain: string): string {
+  return plain.length > 60 ? `${plain.slice(0, 60)}…` : plain;
+}
+function headerText(envelope: Envelope): string {
   const action = envelope.header.action;
-  switch (action.kind) {
-    case "judgment.set":
-      return `${action.value === "bless" ? "endorsement" : action.value === "curse" ? "opposition" : "cleared judgment"} on ${String(action.target).slice(0, 16)}…`;
-    case "trust.set":
-      return `${String(action.value)} ${shortIdentity(String(action.subject))}`;
-    case "definition.publish":
-      return "definition";
-    case "rafsi.publish":
-      return "rafsi claim";
-    case "identity.profile":
-      return "profile";
-    case "identity.transfer":
-      return `transfer to ${shortIdentity(String(action.successor))}`;
-    case "identity.compromise":
-      return "compromise notice";
-    default:
-      return String(action.kind);
+  const lines = [`Action ${action.kind}`];
+  for (const [key, value] of Object.entries(action)) {
+    if (key === "kind") continue;
+    lines.push(
+      `${key} ${typeof value === "string" ? value : JSON.stringify(value)}`,
+    );
   }
+  return lines.join(" ");
 }
 /** The format limit for the `safe` list of a compromise notice. */
 const SAFE_LIMIT = 64;
@@ -76,7 +110,7 @@ function couldNotCheck(error: unknown): string {
 }
 
 export async function compromisePage(
-  _route: Route,
+  route: Route,
   context: RenderContext,
   app: App,
 ) {
@@ -95,9 +129,24 @@ export async function compromisePage(
     return;
   }
   const candidates: KeyBackup[] = [];
-  if (session.backup) candidates.push(session.backup);
-  for (const retired of await session.retiredBackups())
-    candidates.push(retired);
+  try {
+    const storedSelected = await app.store.get<KeyBackup>("keys", "selected");
+    if (!context.live()) return;
+    if ((storedSelected?.identity ?? null) !== (session.backup?.identity ?? null)) {
+      main.append(p(SELECTED, "notice"));
+      return;
+    }
+    if (session.backup) candidates.push(session.backup);
+    for (const retired of await session.retiredBackups())
+      candidates.push(retired);
+  } catch {
+    if (!context.live()) return;
+    main.append(
+      p("Could not read the keys.", "notice"),
+      button("Try again", () => location.reload(), { class: "btn" }),
+    );
+    return;
+  }
   if (!context.live()) return;
   if (!candidates.length) {
     main.append(
@@ -109,6 +158,19 @@ export async function compromisePage(
     );
     return;
   }
+  const known = new Set(candidates.map((candidate) => candidate.identity));
+  const requested = route.params.getAll("key");
+  const explicit =
+    requested.length === 1 && identityId(requested[0]) && known.has(requested[0])
+      ? requested[0]
+      : "";
+  const compact = (identity: string) => {
+    const short = shortIdentity(identity);
+    const collision =
+      candidates.filter((candidate) => shortIdentity(candidate.identity) === short)
+        .length > 1;
+    return collision ? fingerprintText(identity) : short;
+  };
   main.append(
     el(
       "div",
@@ -121,12 +183,23 @@ export async function compromisePage(
       ),
     ),
   );
+  if (requested.length > 0 && !explicit)
+    main.append(
+      p(
+        "This browser can't find that key. Choose a key or open its backup on Your key.",
+        "notice",
+      ),
+      link("Your key", "/identity"),
+    );
   const keyField = field("Which key", {
-    options: candidates.map((c) => ({
-      value: c.identity,
-      label: `${shortIdentity(c.identity)}${c.identity === session.backup?.identity ? " (selected)" : " (retired)"}`,
-    })),
-    value: candidates[0].identity,
+    options: [
+      { value: "", label: "Choose a key" },
+      ...candidates.map((c) => ({
+        value: c.identity,
+        label: `${compact(c.identity)}${c.identity === session.backup?.identity ? " (selected)" : " (retired)"}`,
+      })),
+    ],
+    value: explicit,
   });
   main.append(keyField.wrapper);
   const historyBox = el("section", { "aria-labelledby": "h-history" });
@@ -141,14 +214,13 @@ export async function compromisePage(
   historyBox.append(listBox);
   main.append(historyBox);
   const previewBox = el("section", { "aria-labelledby": "h-preview" });
-  previewBox.append(
-    el("h2", { id: "h-preview", class: "section", text: "Preview" }),
-  );
-  const previewBody = el("div", {
-    role: "region",
-    "aria-label": "Cutoff preview",
-    "aria-live": "polite",
+  const previewTitle = el("h2", {
+    id: "h-preview",
+    class: "section",
+    text: "Preview",
   });
+  previewBox.append(previewTitle);
+  const previewBody = el("div", { "aria-live": "polite" });
   previewBox.append(previewBody);
   main.append(previewBox);
   const actionBox = el("div", { class: "actions", style: "margin-top:16px" });
@@ -163,6 +235,12 @@ export async function compromisePage(
   let approveEmpty = false;
   let acknowledge = false;
   let retainedCount = 0;
+  let lastPreview: { retained: string[]; excluded: string[] } | null = null;
+  let transportIndex: Map<string, Transport> | null = null;
+  let indexedFor = "";
+  const loadedText = new Map<string, string>();
+  let rowMarks: { id: string; mark: HTMLElement }[] = [];
+  let textChain: Promise<void> = Promise.resolve();
   let noticeFrozen: ApprovalAttempt | null = null;
   let signButton: HTMLButtonElement | null = null;
   const noticeApproval = createApproval();
@@ -171,8 +249,34 @@ export async function compromisePage(
     ready: Boolean(history?.complete && !failure),
     approved: acknowledge && (retainedCount > 0 || approveEmpty),
   });
-  const renderList = () => {
+  const localTransports = async (identity: string) => {
+    if (transportIndex && indexedFor === identity) return transportIndex;
+    const index = new Map<string, Transport>();
+    for (const item of await app.store.list<OutboxItem>("outbox")) {
+      if (item.identity !== identity) continue;
+      try {
+        index.set(item.id, JSON.parse(item.transport) as Transport);
+      } catch {
+        // A damaged local row does not supply text. The header still lists the record.
+      }
+    }
+    if (keyField.input.value === identity) {
+      transportIndex = index;
+      indexedFor = identity;
+    }
+    return index;
+  };
+  const paintMarks = () => {
+    if (!lastPreview) return;
+    const retained = new Set(lastPreview.retained);
+    for (const row of rowMarks)
+      row.mark.textContent = retained.has(row.id) ? "Kept" : "Excluded";
+  };
+  const renderList = async () => {
+    const generation = loadGeneration;
+    const identity = keyField.input.value;
     listBox.replaceChildren();
+    rowMarks = [];
     if (failure) {
       listBox.append(
         p(`The key's history could not be established: ${failure}`, "notice"),
@@ -188,13 +292,14 @@ export async function compromisePage(
       );
       return;
     }
-    if (!history.complete)
-      listBox.append(
-        p(
-          "Part of this key's history is missing from this browser and the server. The preview cannot be confident. Missing records are shown as missing, not treated as safe. Connect to a server that holds the full history, or restore the exported outbox, before signing.",
-          "notice",
-        ),
-      );
+    if (!history.complete) listBox.append(p(MISSING_HISTORY, "notice"));
+    const index = await localTransports(identity);
+    if (generation !== loadGeneration || !context.live() || !history) return;
+    const words = new Map<string, string>();
+    for (const [id, transport] of index) {
+      const spelling = spellingOf(transport.body);
+      if (spelling) words.set(id, spelling);
+    }
     const { order } = causalOrder(history);
     if (!order.length)
       listBox.append(
@@ -223,6 +328,33 @@ export async function compromisePage(
     };
     const limitLine = el("p", { class: "meta", "aria-live": "polite" });
     for (const envelope of order) {
+      const transport = index.get(envelope.id) ?? { envelope, body: null };
+      const described = describeTransport(transport);
+      const kind = envelope.header.action.kind;
+      const target =
+        typeof envelope.header.action.target === "string"
+          ? envelope.header.action.target
+          : "";
+      const row = {
+        id: envelope.id,
+        subject: "",
+        action: described.action,
+        excerpt: "",
+        full: loadedText.get(envelope.id) ?? plainOf(transport.body, kind) ?? "",
+      };
+      if (target.startsWith("jve1:")) row.subject = words.get(target) ?? "";
+      else if (described.subject.startsWith("ed25519:"))
+        row.subject = compact(described.subject);
+      else if (
+        !described.subject.startsWith("jve1:") &&
+        !described.subject.startsWith("jvw1:") &&
+        !described.subject.startsWith("jvr1:")
+      )
+        row.subject = described.subject;
+      if (row.full) {
+        loadedText.set(envelope.id, row.full);
+        row.excerpt = clip(row.full);
+      }
       const input = el("input", {
         type: "checkbox",
         id: `safe-${envelope.id.slice(5, 21)}`,
@@ -247,17 +379,96 @@ export async function compromisePage(
         renderPreview();
       });
       boxes.push(input);
+      const mark = el("span", { text: "Excluded" });
+      const subjectNode = el("bdi", { text: row.subject });
+      const restNode = el("span");
+      const paintName = () => {
+        subjectNode.textContent = row.subject;
+        if (
+          row.subject &&
+          !row.subject.includes(" ") &&
+          !row.subject.includes("…")
+        )
+          subjectNode.lang = "jbo";
+        else subjectNode.removeAttribute("lang");
+        const rest = [row.action, row.excerpt].filter(Boolean).join(" · ");
+        restNode.textContent = row.subject && rest ? ` · ${rest}` : rest;
+      };
+      paintName();
+      rowMarks.push({ id: envelope.id, mark });
+      const detail = el("div");
+      detail.hidden = true;
+      const textLine = el("p", { class: "small" });
+      detail.append(
+        el("p", { class: "fingerprint", text: envelope.id }),
+        el("p", { class: "small", text: headerText(envelope) }),
+        textLine,
+      );
+      const show = button("Show record", () => {
+        detail.hidden = !detail.hidden;
+        if (detail.hidden) return;
+        if (row.full) {
+          textLine.textContent = row.full;
+          return;
+        }
+        const shown = loadGeneration;
+        textChain = textChain.then(async () => {
+          if (shown !== loadGeneration || !detail.isConnected || detail.hidden)
+            return;
+          if (row.full) {
+            textLine.textContent = row.full;
+            return;
+          }
+          if (app.offlineSigning.value) {
+            textLine.textContent = "Text unavailable.";
+            return;
+          }
+          try {
+            const loaded = await loadRecord(envelope.id);
+            if (shown !== loadGeneration || !detail.isConnected) return;
+            const full = plainOf(loaded.body, kind) ?? "";
+            if (!row.subject && target.startsWith("jve1:")) {
+              const targetRecord = await loadRecord(target);
+              if (shown !== loadGeneration || !detail.isConnected) return;
+              const spelling = spellingOf(targetRecord.body);
+              if (spelling) {
+                row.subject = spelling;
+                words.set(target, spelling);
+              }
+            }
+            if (!full) {
+              paintName();
+              textLine.textContent = "Text unavailable.";
+              return;
+            }
+            row.full = full;
+            row.excerpt = clip(full);
+            loadedText.set(envelope.id, full);
+            paintName();
+            textLine.textContent = full;
+          } catch {
+            if (shown !== loadGeneration || !detail.isConnected) return;
+            textLine.textContent = "Text unavailable.";
+          }
+        });
+      });
       ul.append(
         el(
           "li",
-          {},
+          { style: "overflow-wrap:anywhere" },
           el(
             "label",
             { class: "check", for: input.id },
             input,
-            text(` ${describeEvent(envelope)} `),
-            text(envelope.id.slice(0, 20) + "…", "meta"),
+            mark,
+            text(" "),
+            subjectNode,
+            restNode,
+            text(" "),
+            text(shortEvent(envelope.id), "meta"),
           ),
+          show,
+          detail,
         ),
       );
     }
@@ -265,17 +476,22 @@ export async function compromisePage(
       ul,
       limitLine,
       p(
-        `Choose the last records you trust. Everything they follow is retained too. A notice names at most ${SAFE_LIMIT} records. Leave every box empty to disable all authority of this key.`,
+        "Choose the last actions you trust on each branch. Earlier actions they follow count too. You can choose up to 64.",
         "meta",
       ),
     );
     applyLimit();
+    paintMarks();
   };
   const renderPreview = () => {
     previewBody.replaceChildren();
     if (!history || failure) return;
     const preview = cutoffPreview(history, [...safe]);
+    lastPreview = preview;
     retainedCount = preview.retained.length;
+    const named = fingerprintText(keyField.input.value);
+    previewTitle.textContent = `Preview for ${named}`;
+    paintMarks();
     if (app.offlineSigning.value)
       previewBody.append(
         p(
@@ -283,17 +499,9 @@ export async function compromisePage(
           "notice",
         ),
       );
-    const nameOf = (id: string) =>
-      `${describeEvent(history!.events.get(id)!)} (${id.slice(0, 16)}…)`;
     previewBody.append(
       p(
-        `Retained: ${preview.retained.length === 0 ? "nothing" : preview.retained.map(nameOf).join("; ")}.`,
-        "small",
-      ),
-    );
-    previewBody.append(
-      p(
-        `Excluded: ${preview.excluded.length === 0 ? "nothing" : preview.excluded.map(nameOf).join("; ")}.`,
+        `Kept ${preview.retained.length} · Excluded ${preview.excluded.length}`,
         "small",
       ),
     );
@@ -301,7 +509,7 @@ export async function compromisePage(
       previewBody.append(
         p("Missing records are not listed and are not retained.", "warn"),
       );
-    if (safe.size === 0)
+    if (retainedCount === 0)
       previewBody.append(
         p(
           "An empty frontier disables all old-key authority, including every judgment, trust choice, and status action of this key.",
@@ -327,7 +535,7 @@ export async function compromisePage(
         "small",
       ),
       checkbox(
-        "I understand that this notice cannot prove which holder is legitimate and cannot be cleared.",
+        `I'm reporting ${fingerprintText(keyField.input.value)} as stolen. I understand that I can't undo this notice.`,
         acknowledge,
         (v) => changedApproval((value) => (acknowledge = value), v),
       ),
@@ -346,7 +554,7 @@ export async function compromisePage(
     signButton = sign;
     sign.disabled = !(noticeApproval.holds(noticeFacts()) && noticeApproval.idle());
     if (!history.complete)
-      sign.title = "Missing history blocks a confident notice.";
+      sign.title = MISSING_HISTORY;
     actionBox.append(
       approvals,
       el(
@@ -367,7 +575,7 @@ export async function compromisePage(
     });
     if (!current.complete)
       throw new Error(
-        "Missing history blocks a confident notice. Connect to retrieve every known record before signing.",
+        MISSING_HISTORY,
       );
     if (!offline) {
       const knowledge = await askPeers(peers, identity, null, context.signal);
@@ -396,17 +604,29 @@ export async function compromisePage(
       }),
     };
   };
+  const resetPreview = () => {
+    lastPreview = null;
+    retainedCount = 0;
+    previewTitle.textContent = "Preview";
+    previewBody.replaceChildren();
+    actionBox.replaceChildren();
+  };
   const load = async () => {
-    const generation = ++loadGeneration;
     const identity = keyField.input.value;
+    if (!identity || !known.has(identity)) return;
+    const generation = ++loadGeneration;
+    if (indexedFor !== identity) {
+      transportIndex = null;
+      indexedFor = "";
+    }
     history = null;
     failure = null;
     safe.clear();
     approveEmpty = false;
     acknowledge = false;
-    renderList();
-    previewBody.replaceChildren();
-    actionBox.replaceChildren();
+    resetPreview();
+    await renderList();
+    if (generation !== loadGeneration || !context.live()) return;
     try {
       const current = await gather(identity);
       if (generation !== loadGeneration || !context.live()) return;
@@ -417,17 +637,36 @@ export async function compromisePage(
       if (generation !== loadGeneration || !context.live()) return;
       failure = describe(error);
     }
-    if (!context.live()) return;
-    renderList();
+    if (generation !== loadGeneration || !context.live()) return;
+    await renderList();
+    if (generation !== loadGeneration || !context.live()) return;
     renderPreview();
   };
   keyField.input.addEventListener("change", () => {
     if (noticeFrozen && noticeApproval.owns(noticeFrozen)) return;
+    const params = new URLSearchParams(location.search);
+    const value = keyField.input.value;
+    if (value) params.set("key", value);
+    else params.delete("key");
+    replaceQuery(params);
     noticeApproval.advance();
-    noticeApproval.cancel();
+    if (noticeApproval.cancel()) app.announce(WITHDRAWN);
+    safe.clear();
+    acknowledge = false;
+    approveEmpty = false;
+    listBox.replaceChildren();
+    resetPreview();
+    if (!value || !known.has(value)) {
+      loadGeneration += 1;
+      history = null;
+      failure = null;
+      transportIndex = null;
+      indexedFor = "";
+      return;
+    }
     void load();
   });
-  /** Opens a retired key through a masked passphrase field. Never a visible prompt. */
+  /** Unlocks the reported key. The passphrase stays masked and is not stored. */
   const unlockRetired = (backup: KeyBackup): Promise<CryptoKey | null> =>
     new Promise((resolve) => {
       const opener = document.activeElement as HTMLElement | null;
@@ -435,7 +674,7 @@ export async function compromisePage(
         class: "sheet",
         "aria-labelledby": "retired-unlock-title",
       });
-      const pass = field("Passphrase of the retired key", {
+      const pass = field(`Passphrase for ${compact(backup.identity)}`, {
         type: "password",
         autocomplete: "current-password",
         required: true,
@@ -455,7 +694,7 @@ export async function compromisePage(
       form.append(
         el("h2", {
           id: "retired-unlock-title",
-          text: `Unlock the retired key ${shortIdentity(backup.identity)}`,
+          text: `Unlock ${compact(backup.identity)}`,
         }),
         p(
           "The notice needs that key's signature. The passphrase stays in this dialog and is not stored.",
@@ -511,7 +750,7 @@ export async function compromisePage(
     }
     let frozen = false;
     let navigated = false;
-    const showHistory = (fresh: {
+    const showHistory = async (fresh: {
       history: OwnHistory;
       heads: string[];
       digest: string;
@@ -523,9 +762,11 @@ export async function compromisePage(
       acknowledge = false;
       approveEmpty = false;
       noticeApproval.advance();
+      const shown = loadGeneration;
       noticeApproval.end(attempt);
       if (!context.live()) return;
-      renderList();
+      await renderList();
+      if (!context.live() || shown !== loadGeneration) return;
       renderPreview();
       app.announce(HISTORY);
     };
@@ -574,7 +815,7 @@ export async function compromisePage(
         JSON.stringify(configuredPeers(app).recipients) === copy.recipients &&
         JSON.stringify([...safe].sort()) === JSON.stringify(copy.safe);
       if (!same) {
-        showHistory(fresh);
+        await showHistory(fresh);
         return;
       }
       const selected = await app.store.get<KeyBackup>("keys", "selected");
@@ -587,7 +828,7 @@ export async function compromisePage(
         (await app.store.get<string[]>("heads", copy.identity)) ?? [];
       if (!context.live() || !noticeApproval.owns(attempt)) return;
       if ([...storedNow].sort().join(" ") !== copy.heads.join(" ")) {
-        showHistory(fresh);
+        await showHistory(fresh);
         return;
       }
       if (
@@ -599,7 +840,7 @@ export async function compromisePage(
         return;
       }
       if (mark) {
-        showHistory(fresh);
+        await showHistory(fresh);
         return;
       }
       frozen = true;
@@ -621,8 +862,9 @@ export async function compromisePage(
       if (!context.live()) return;
       navigated = true;
       navigate("/identity");
+      const named = compact(copy.identity);
       app.announce(
-        "The compromise notice is saved and uploading. Ordinary actions from this key are disabled.",
+        `This browser saved a theft notice for ${named}. Ordinary actions with ${named} are disabled.`,
       );
     } catch (error) {
       if (!context.live() || isAbort(error)) return;
@@ -639,5 +881,5 @@ export async function compromisePage(
       if (context.live() && !navigated && noticeApproval.idle()) renderActions();
     }
   };
-  await load();
+  if (explicit) await load();
 }

@@ -1652,7 +1652,7 @@ async function approvedNotice(page: Page, key: "selected" | "retired") {
       )
       .toBe(true);
   }
-  await page.getByRole("link", { name: "Report", exact: true }).click();
+  await page.getByRole("link", { name: /^Report ed25519 / }).click();
   if (key === "retired")
     await page.getByLabel("Which key").selectOption(identity);
   await page
@@ -1661,20 +1661,18 @@ async function approvedNotice(page: Page, key: "selected" | "retired") {
     .first()
     .check();
   await page
-    .getByRole("checkbox", { name: /cannot prove which holder/ })
+    .getByRole("checkbox", { name: /I'm reporting .+ as stolen/ })
     .check();
   return async () => {
     await page.getByRole("button", { name: "Sign the notice" }).click();
     if (key === "retired") {
       const dialog = page.getByRole("dialog", {
-        name: /Unlock the retired key/,
+        name: /^Unlock /,
       });
-      await dialog.getByLabel("Passphrase of the retired key").fill(PASSPHRASE);
+      await dialog.getByLabel(/^Passphrase for /).fill(PASSPHRASE);
       await dialog.getByRole("button", { name: "Unlock" }).click();
     }
-    await expect(status).toContainText(
-      "The compromise notice is saved and uploading.",
-    );
+    await expect(status).toContainText("This browser saved a theft notice");
   };
 }
 const savedNotice = async (page: Page) =>

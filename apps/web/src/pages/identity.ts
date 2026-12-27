@@ -239,7 +239,13 @@ export async function identityPage(
         text(
           `Retired key ${shortIdentity(retired.identity)} stays in this browser for archive access and compromise notices. Ordinary actions from it are disabled. `,
         ),
-        link("Report it stolen", "/identity/compromise"),
+        link(
+          "Report it stolen",
+          `/identity/compromise?key=${encodeURIComponent(retired.identity)}`,
+          {
+            "aria-label": `Report it stolen ${fingerprintText(retired.identity)}`,
+          },
+        ),
       ),
     );
   const tested = await session.backupTested();
@@ -490,9 +496,14 @@ export async function identityPage(
           text: "Publish a notice that cuts off everything after a point you choose.",
         }),
       ),
-      link("Report", "/identity/compromise", {
-        class: "btn btn-warn",
-      }),
+      link(
+        "Report",
+        `/identity/compromise?key=${encodeURIComponent(backup.identity)}`,
+        {
+          class: "btn btn-warn",
+          "aria-label": `Report ${fingerprintText(backup.identity)}`,
+        },
+      ),
     ),
   );
   main.append(rows);
