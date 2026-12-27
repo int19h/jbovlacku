@@ -1355,11 +1355,18 @@ function renderDeliveryCard(
     });
   };
   const unsubscribe = app.delivery.watch(draw);
+  // The card can be built before its parent is in the document. A change
+  // during that time is not removal. The watch ends after the card was
+  // shown and then left the document.
+  let placed = box.isConnected;
   const observer = new MutationObserver(() => {
-    if (!box.isConnected) {
-      unsubscribe();
-      observer.disconnect();
+    if (box.isConnected) {
+      placed = true;
+      return;
     }
+    if (!placed) return;
+    unsubscribe();
+    observer.disconnect();
   });
   queueMicrotask(() =>
     observer.observe(document.body, { childList: true, subtree: true }),

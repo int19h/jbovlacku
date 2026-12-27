@@ -243,6 +243,7 @@ export async function identityPage(
   }
   if (!context.live()) return;
   const lifecycle = el("div", { class: "stack", style: "margin-top:20px" });
+  main.append(lifecycle);
   if (keyCheckError)
     lifecycle.append(
       p("Could not check this key.", "notice"),
@@ -337,7 +338,6 @@ export async function identityPage(
           "small",
         ),
       );
-  main.append(lifecycle);
   const tested = await session.backupTested();
   if (!context.live()) return;
   if (!tested) {
