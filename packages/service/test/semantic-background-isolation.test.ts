@@ -26,6 +26,7 @@ import {
 } from "../src/semantic/profile.ts";
 import type { IndexDocument } from "../src/semantic/source.ts";
 import { SnapshotEvents } from "../src/storage.ts";
+import { rejectOnAbort } from "./fixtures/abort-fetch.ts";
 
 before(async () =>
   initializeCore(
@@ -53,13 +54,6 @@ function deferred() {
     resolve = done;
   });
   return { promise, resolve };
-}
-async function until(predicate: () => boolean) {
-  for (let i = 0; i < 1000; i++) {
-    if (predicate()) return;
-    await new Promise(setImmediate);
-  }
-  assert.fail("The mock transport did not reach the expected state.");
 }
 function documents(count: number): IndexDocument[] {
   return Array.from({ length: count }, (_, i) => {
@@ -211,6 +205,18 @@ const charge = async (budget: SqliteAssistanceBudgetStore) =>
     (sum, entry) => sum + Math.max(entry.reservedUsd, entry.settledUsd),
     0,
   ) ?? 0;
+
+async function cycleReport(
+  f: Awaited<ReturnType<typeof fixture>>,
+  calls: number,
+) {
+  const job = await f.job();
+  const batches = await f.store.batches(job.id);
+  const last = batches.at(-1);
+  const held = job.background_inputs?.count ?? 0;
+  const reason = job.background_recovery?.reason ?? job.error ?? "none";
+  return `calls=${calls} held=${held} state=${job.state} lastBatch=${last?.state ?? "none"} reason=${reason}`;
+}
 
 async function seedReference(f: Awaited<ReturnType<typeof fixture>>) {
   const seeded = await f.store.create(
@@ -502,6 +508,8 @@ test("split children wait for their parent's timed-out transport across a newer 
     (b) => b.operation === first.background_recovery?.operation,
   )!;
   assert(f.assistance.embeddingOperationPending(parent.operation!));
+  // The parent timer already started. Later sends must not use that short limit.
+  f.config.timeoutMs = 120_000;
   const more = documents(9);
   f.source.context.snapshot = hash(1003);
   f.source.context.eligible = 9;
@@ -521,7 +529,7 @@ test("split children wait for their parent's timed-out transport across a newer 
   gate.resolve();
   await f.assistance.drainEmbeddingTransports();
   await background.cycle();
-  assert.equal(calls, 13);
+  assert.equal(calls, 13, await cycleReport(f, calls));
   const current = await f.job();
   assert.equal((await f.store.coverage(current.id)).indexed, 9);
   assert.equal(
@@ -530,6 +538,69 @@ test("split children wait for their parent's timed-out transport across a newer 
     8,
   );
   assert(Math.abs((await charge(f.budget)) - (32 * quote + 9 * cost)) < 1e-12);
+});
+
+test("a timed-out child holds the rest of its pass until the next due cycle", async (t) => {
+  const gate = deferred();
+  t.after(() => gate.resolve());
+  let calls = 0;
+  let held = false;
+  let armChildTimeout = false;
+  const f = await fixture(
+    t,
+    async (_url, init) => {
+      const inputs = JSON.parse(String(init?.body)).input;
+      calls++;
+      if (armChildTimeout) return rejectOnAbort(init?.signal);
+      if (calls === 4) {
+        held = true;
+        await gate.promise;
+        return new Response("Unknown", { status: 503 });
+      }
+      return calls < 4
+        ? new Response("Unknown", { status: 503 })
+        : success(inputs.length);
+    },
+    8,
+    { timeoutMs: 100, concurrency: 2 },
+  );
+  const background = f.host();
+  await background.cycle();
+  for (let i = 0; i < 3; i++) await f.next(background);
+  assert(held);
+  assert.equal(calls, 4);
+  f.config.timeoutMs = 120_000;
+  const more = documents(9);
+  f.source.context.snapshot = hash(1003);
+  f.source.context.eligible = 9;
+  f.source.page = async () => ({
+    documents: more,
+    next: more[8].event,
+    done: true,
+  });
+  await background.cycle();
+  assert.equal(calls, 5);
+  await background.cycle();
+  assert.equal(calls, 5);
+  armChildTimeout = true;
+  f.config.timeoutMs = 100;
+  gate.resolve();
+  await f.assistance.drainEmbeddingTransports();
+  await background.cycle();
+  armChildTimeout = false;
+  f.config.timeoutMs = 120_000;
+  const mid = await f.job();
+  const midCoverage = await f.store.coverage(mid.id);
+  assert.ok((mid.background_inputs?.count ?? 0) > 0, await cycleReport(f, calls));
+  assert.ok(midCoverage.indexed < 9, await cycleReport(f, calls));
+  await f.next(background);
+  const done = await f.job();
+  assert.equal(
+    (await f.store.coverage(done.id)).indexed,
+    9,
+    await cycleReport(f, calls),
+  );
+  assert.equal(done.background_inputs, undefined, await cycleReport(f, calls));
 });
 
 test("a fresh failing batch starts its own send count after an exhausted batch splits", async (t) => {

@@ -24,6 +24,7 @@ import {
 } from "../src/semantic/profile.ts";
 import type { IndexDocument } from "../src/semantic/source.ts";
 import { rejectOnAbort } from "./fixtures/abort-fetch.ts";
+import { waitFor } from "./fixtures/wait-for.ts";
 
 before(async () =>
   initializeCore(
@@ -113,13 +114,6 @@ function startTimeoutOnFetch(t: TestContext, limitMs: number) {
       while (waiting.length) waiting.shift()!.start();
     },
   };
-}
-async function until(predicate: () => boolean) {
-  for (let i = 0; i < 1000; i++) {
-    if (predicate()) return;
-    await new Promise(setImmediate);
-  }
-  assert.fail("The mock transport did not reach the expected state.");
 }
 function documents(count: number): IndexDocument[] {
   return Array.from({ length: count }, (_, i) => {
@@ -302,7 +296,7 @@ test("background recovery completes busy then 5xx then timeout then success with
     kind: "query",
     network: "local",
   });
-  await until(() => calls === 1);
+  await waitFor(() => calls === 1, "The occupying query did not start.");
   const background = f.host();
   await background.cycle();
   assert.equal((await f.job()).error, "embedding_busy");

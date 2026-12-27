@@ -9,6 +9,7 @@ import {
   type AssistRequest,
   type ContextDefinition,
 } from "../src/assistance.ts";
+import { waitFor } from "./fixtures/wait-for.ts";
 import {
   estimateInferenceCost,
   INFERENCE_CORRECTION_BYTES,
@@ -184,10 +185,10 @@ test("a full response with reasoning and tool arguments stays inside the admissi
   const accepted = (await route("/assist", headers, draft()))!;
   assert.equal(accepted.status, 202);
   const { job } = (await accepted.json()) as any;
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (latest?.entries[0]?.active === false) break;
-    await new Promise((resolve) => setTimeout(resolve, 1));
-  }
+  await waitFor(
+    () => latest?.entries[0]?.active === false,
+    "The reserved charge did not settle.",
+  );
   const result = (await (await route(`/jobs/${job}`, headers))!.json()) as any;
   assert.equal(result.state, "completed");
   assert.equal(result.result.log.answers, 3);
