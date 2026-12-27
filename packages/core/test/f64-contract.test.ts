@@ -35,7 +35,7 @@ test("a schema admission change invalidates old projection and checkpoint bindin
   );
   assert.equal(hostRecordVersion(), 12);
   assert.equal(semanticProjectionVersion(), 8);
-  assert.equal(coreCheckpointVersion(), "jvc-evaluation-checkpoint-v16");
+  assert.equal(coreCheckpointVersion(), "jvc-evaluation-checkpoint-v17");
   for (const row of rows.filter((row) =>
     row.name.startsWith("f64-contract-"),
   )) {
@@ -96,8 +96,8 @@ test("an admitted float view gives no synchronous exact score", async () => {
     const result = JSON.parse(
       new TextDecoder().decode(session.checkpoint("f64-contract", true)),
     );
-    assert.equal(result.version, "jvc-evaluation-results-v17");
-    result.version = "jvc-evaluation-results-v16";
+    assert.equal(result.version, "jvc-evaluation-results-v18");
+    result.version = "jvc-evaluation-results-v17";
     const compact = extractHostVerifiedRecord(
       utf8(row.envelope),
       utf8(row.body),

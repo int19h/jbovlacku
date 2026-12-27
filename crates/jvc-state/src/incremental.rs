@@ -8,8 +8,8 @@ mod account_checks;
 // unselected imports out, so a saved eligibility can differ from v14/v15.
 // v16/v17: a judgment of a rafsi claim is inert and an import status may not
 // name a cleared claim, so a saved receipt or register can differ.
-pub const CHECKPOINT_VERSION: &str = "jvc-evaluation-checkpoint-v16";
-const RESULTS_CHECKPOINT_VERSION: &str = "jvc-evaluation-results-v17";
+pub const CHECKPOINT_VERSION: &str = "jvc-evaluation-checkpoint-v17";
+const RESULTS_CHECKPOINT_VERSION: &str = "jvc-evaluation-results-v18";
 pub const MAX_INCREMENTAL_RECORDS: usize = 64;
 const APPENDS_BEFORE_REBASE: usize = MAX_INCREMENTAL_RECORDS;
 
@@ -9223,8 +9223,8 @@ mod rebuild_tests {
 
         let full_json: Value = serde_json::from_slice(&full_bytes).unwrap();
         let result_json: Value = serde_json::from_slice(&result_bytes).unwrap();
-        assert_eq!(full_json["version"], json!("jvc-evaluation-checkpoint-v16"));
-        assert_eq!(result_json["version"], json!("jvc-evaluation-results-v17"));
+        assert_eq!(full_json["version"], json!("jvc-evaluation-checkpoint-v17"));
+        assert_eq!(result_json["version"], json!("jvc-evaluation-results-v18"));
         assert_eq!(full_json["record_count"], json!(1));
         assert_eq!(result_json["record_count"], json!(1));
         assert!(result_json.get("nodes").is_none());
