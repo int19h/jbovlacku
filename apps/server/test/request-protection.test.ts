@@ -23,6 +23,7 @@ import {
   parseHostName,
   parseOptionalConfiguredOrigin,
   parseRequestTarget,
+  pathnameHasEncodedSlash,
   requestUrlBase,
 } from "../src/host.ts";
 import { NodePatternScanner } from "../src/pattern-search.ts";
@@ -637,6 +638,80 @@ test("3.8.8 static paths enforce GET/HEAD 405, 404 under /assets/, and 200 HTML 
   }
 });
 
+test("an encoded slash in a page path returns the app and does not name a file", async () => {
+  const srv = await spawnServer();
+  try {
+    await mkdir(join(srv.assetsDir, "notices"), { recursive: true });
+    await writeFile(
+      join(srv.assetsDir, "notices", "index.html"),
+      "<!doctype html><html><body>NOTICES-MARKER</body></html>\n",
+    );
+    await writeFile(join(srv.directory, "outside.txt"), "OUTSIDE-SENTINEL\n");
+    const headers = { host: `127.0.0.1:${srv.port}` };
+    const ask = (path: string, method = "GET") =>
+      sendHttp(srv.port, { method, path, headers });
+    const app = (res: { status: number; headers: IncomingHttpHeaders; body: string }) =>
+      res.status === 200 &&
+      /text\/html/.test(String(res.headers["content-type"])) &&
+      res.body.includes("Jbovlacku test") &&
+      !res.body.includes("NOTICES-MARKER") &&
+      !res.body.includes("OUTSIDE-SENTINEL") &&
+      !res.body.includes("export const ready");
+
+    const asset = await ask("/assets/app-1234abcd.js");
+    assert.equal(asset.status, 200);
+    assert.match(asset.body, /export const ready/);
+    const notices = await ask("/notices");
+    assert.equal(notices.status, 200);
+    assert.match(notices.body, /NOTICES-MARKER/);
+    const missing = await ask("/no/such/page");
+    assert.equal(app(missing), true);
+    const plainSlash = await ask("/word/a%2Fb");
+    assert.equal(app(plainSlash), true);
+    const querySlash = await ask("/assets/app-1234abcd.js?x=%2F");
+    assert.equal(querySlash.status, 200);
+    assert.match(querySlash.body, /export const ready/);
+    for (const path of ["/..%5Coutside.txt", "/word/..%5C..%5Coutside.txt", "/..%252Foutside.txt"]) {
+      const res = await ask(path);
+      assert.equal(res.body.includes("OUTSIDE-SENTINEL"), false, path);
+      assert.equal(app(res), true, path);
+    }
+    const posted = await ask("/word/..%2F..", "POST");
+    assert.equal(posted.status, 405);
+    const otherHost = await sendHttp(srv.port, {
+      path: "/word/..%2F..",
+      headers: { host: "evil.example" },
+    });
+    assert.equal(otherHost.status, 421);
+
+    const bad: string[] = [];
+    for (const prefix of ["/word/", "/claim/", "/rafsi/"]) {
+      for (const suffix of [
+        "..%2F..",
+        "..%2Fassets%2Fx",
+        "..%2Fnotices",
+        "..%2f..",
+        "..%2Fassets%2Fapp-1234abcd.js",
+      ]) {
+        const path = `${prefix}${suffix}`;
+        const res = await ask(path);
+        if (!app(res))
+          bad.push(`${path} ${res.status} ${res.body.slice(0, 60).replaceAll("\n", " ")}`);
+      }
+    }
+    const head = await ask("/word/..%2F..", "HEAD");
+    if (
+      head.status !== 200 ||
+      !/text\/html/.test(String(head.headers["content-type"])) ||
+      head.body !== ""
+    )
+      bad.push(`HEAD /word/..%2F.. ${head.status} ${head.body}`);
+    assert.deepEqual(bad, []);
+  } finally {
+    await srv.stop();
+  }
+});
+
 test("3.8.9 static caching uses immutable on /assets/ and no-cache + ETag + 304 on other static files", async () => {
   const srv = await spawnServer();
   try {
@@ -1109,6 +1184,11 @@ test("pure functions: host, origin, URL base, ETag, and proxy network tables", (
     null,
   );
   assert.equal(parseRequestTarget("/assets/%00.js", "http://localhost"), null);
+  assert.equal(pathnameHasEncodedSlash("/word/..%2F.."), true);
+  assert.equal(pathnameHasEncodedSlash("/word/..%2f.."), true);
+  assert.equal(pathnameHasEncodedSlash("/..%252Foutside.txt"), false);
+  assert.equal(pathnameHasEncodedSlash("/..%5Coutside.txt"), false);
+  assert.equal(pathnameHasEncodedSlash("/assets/app.js"), false);
 
   assert.equal(ifNoneMatchMatches('"abc-123"', '"abc-123"'), true);
   assert.equal(ifNoneMatchMatches('W/"abc-123"', '"abc-123"'), true);
