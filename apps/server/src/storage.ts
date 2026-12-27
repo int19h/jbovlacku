@@ -214,7 +214,9 @@ export class SqliteCoordinator extends SqlRowsCoordinator {
     );
     const pinned = this.checkpointPin();
     const binding = pinned ? parseCheckpointBinding(pinned.binding) : null;
-    if (binding) {
+    // A stale derived format is reset before any cached data is used, so the
+    // private checkpoint copy is not restored from rows about to be invalidated.
+    if (binding && this.snapshotFormatCurrent()) {
       database.exec("BEGIN IMMEDIATE");
       try {
         this.retainCheckpointSnapshot(binding.snapshot);
