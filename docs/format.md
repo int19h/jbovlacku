@@ -58,7 +58,7 @@ These levels depend only on the record itself. A rule about other records, such 
 Only declared open maps accept arbitrary keys. These include source originals, attribution date labels and derived-profile parameters. Their value and size rules still apply. A rule for a named field never applies to a key of an open map that has the same name. A reader never discards a field to make a record valid.
 Every new optional field must define absence. A new reader must preserve the meaning of every earlier omission.
 Invalid v1 bytes stay invalid in v1. Giving them effect, rejecting valid bytes or changing their meaning requires a new format version. Missing evidence, local refusal and unfinished work do not make bytes invalid.
-A later format version adds content through new action kinds in headers that keep `version: 1`. Header `version: 2` is only for a change of the envelope, the signature or the IDs. It ends the history of a key for v1 readers. A later version never gives a v1 kind name a second meaning. A new kind never replaces the value of a v1 register.
+A later format version adds content through new action kinds in headers that keep `version: 1`. Header `version: 2` is only for a change of the envelope, the signature or the IDs. A v1 reader rejects a v2 envelope. A v1 event that names it as a predecessor has incomplete history. A later version never gives a v1 kind name a second meaning. A new kind never replaces the value of a v1 register.
 
 Identifiers have these forms:
 
