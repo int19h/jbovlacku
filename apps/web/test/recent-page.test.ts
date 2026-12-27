@@ -1,8 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { wordId } from "../../../packages/core/src/index.ts";
-import { fixture } from "./helpers.ts";
+import { rafsiPairId, wordId } from "../../../packages/core/src/index.ts";
 import { Signatory, startCore } from "./retire-rig.ts";
 
 const HEX = (n: number) => n.toString(16).padStart(64, "0");
@@ -72,6 +71,63 @@ test.beforeAll(async ({ request }) => {
     )
     .toBe(true);
 });
+
+function cmevlaBody(spelling: string, text: string) {
+  const word = { language: "jbo" as const, spelling };
+  return {
+    word,
+    language: "en",
+    text: [[text]],
+    frame: null,
+    operands: [],
+    glosses: [{ language: "en", text, sense: null }],
+    notes: [],
+    etymology: { text: [], formation: null, compound: null },
+    examples: [],
+    classification: { kind: "cmevla", selmaho: [] },
+    labels: [],
+    sources: [],
+    license: {
+      expression: "CC0-1.0",
+      url: null,
+      attribution: "Synthetic fixture",
+    },
+    legacy: null,
+  };
+}
+
+function publishCmevla(
+  author: Signatory,
+  spelling: string,
+  text: string,
+  parents: string[] = [],
+) {
+  const word = { language: "jbo" as const, spelling };
+  return author.sign(
+    {
+      kind: "definition.publish",
+      word: wordId(word),
+      language: "en",
+      parents,
+      origin: "native",
+    },
+    cmevlaBody(spelling, text),
+  );
+}
+
+function publishClaim(author: Signatory, spelling: string, rafsi: string) {
+  const word = { language: "jbo" as const, spelling };
+  const id = wordId(word);
+  return author.sign(
+    {
+      kind: "rafsi.publish",
+      word: id,
+      assignment: rafsiPairId(id, rafsi),
+      origin: "native",
+    },
+    { word, rafsi, rationale: [], sources: [], legacy: null },
+  );
+}
 
 function item(
   n: number,
@@ -178,22 +234,41 @@ test("B10 shows real arrivals with dates, claim links and no key fetch", async (
   page.on("request", (request) => {
     if (request.url().includes("/identities")) identities.push(request.url());
   });
+  // Other tests in a full browser run admit newer rows. The seed revision is
+  // then no longer on the first page. This test admits its own rows.
+  const author = new Signatory();
+  const defined = publishCmevla(author, "jbánrecent", "A name.");
+  const revised = publishCmevla(
+    author,
+    "jbánrecent",
+    "A revised name.",
+    [defined.envelope.id],
+  );
+  const claimed = publishClaim(author, "zuktn", "zuk");
+  for (const event of [defined, revised, claimed]) {
+    const response = await page.request.post("/api/v1/events", { data: event });
+    expect(response.ok(), await response.text()).toBe(true);
+  }
+  const wanted = new Set([
+    defined.envelope.id,
+    revised.envelope.id,
+    claimed.envelope.id,
+  ]);
   await expect
     .poll(
       async () => {
         const recent = await page.request.get("/api/v1/recent");
         if (!recent.ok()) return false;
         const body = await recent.json();
-        return (
-          Array.isArray(body.items) &&
-          body.items.some((item: { spelling?: string }) => item.spelling === "dján")
-        );
+        const ids = Array.isArray(body.items)
+          ? body.items.map((item: { event?: string }) => item.event)
+          : [];
+        return wanted.size === ids.filter((id: string) => wanted.has(id)).length;
       },
       { timeout: 30_000 },
     )
     .toBe(true);
   await page.goto("/recent");
-  const data = fixture();
   await expect(page.getByText(/Seen \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/).first()).toBeVisible();
   await page.getByText("Receipt details").first().click();
   await expect(
@@ -203,20 +278,17 @@ test("B10 shows real arrivals with dates, claim links and no key fetch", async (
   ).toBeVisible();
   await expect(
     page.locator(
-      `a[href="/definition/${encodeURIComponent(data.definitions.cuktaRev)}"]`,
+      `a[href="/definition/${encodeURIComponent(revised.envelope.id)}"]`,
     ),
   ).toHaveText("Revision");
   await expect(
-    page.locator(`a[href="/definition/${encodeURIComponent(data.claim)}"]`),
+    page.locator(`a[href="/definition/${encodeURIComponent(claimed.envelope.id)}"]`),
   ).toHaveText("Rafsi claim");
-  await expect(page.locator('a[href="/rafsi/cku"]')).toBeVisible();
-  await expect(page.locator('a[href="/word/cukta"]')).toBeVisible();
-  await expect(page.locator('a[href="/word/cukta?lang=en"]').first()).toBeVisible();
-  await expect(page.getByRole("link", { name: "dján" }).first()).toHaveAttribute(
-    "href",
-    `/word/${encodeURIComponent("dján")}?lang=en`,
-  );
-  await expect(page.getByText("ckusro")).toHaveCount(0);
+  await expect(page.locator('a[href="/rafsi/zuk"]').first()).toBeVisible();
+  await expect(page.locator('a[href="/word/zuktn"]').first()).toBeVisible();
+  await expect(
+    page.locator(`a[href="/word/${encodeURIComponent("jbánrecent")}?lang=en"]`).first(),
+  ).toBeVisible();
   await expect(page.getByText("Signed by").first()).toBeVisible();
   await expect(page.locator("a.identity-link").first()).toHaveAttribute(
     "href",
