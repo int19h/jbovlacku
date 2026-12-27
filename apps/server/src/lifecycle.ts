@@ -18,6 +18,7 @@ import {
   isHealthProbe,
   parseHostHeader,
   parseRequestTarget,
+  pathnameHasEncodedSlash,
   proxyDiagnosticHeaders,
   requestUrlBase,
   staticEtag,
@@ -245,8 +246,16 @@ export function createLifecycleServer<
             outgoing.end();
             return;
           }
-          let path = resolve(assets, `.${decodedPathname}`);
-          if (!path.startsWith(assets + "/") && path !== assets) {
+          // An encoded slash never names a file. The answer is the app.
+          const encodedSlash = pathnameHasEncodedSlash(url.pathname);
+          let path = encodedSlash
+            ? join(assets, "index.html")
+            : resolve(assets, `.${decodedPathname}`);
+          if (
+            !encodedSlash &&
+            !path.startsWith(assets + "/") &&
+            path !== assets
+          ) {
             outgoing.writeHead(403);
             outgoing.end();
             return;

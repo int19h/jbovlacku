@@ -165,6 +165,12 @@ export function parseRequestTarget(
   }
 }
 
+// The URL parser keeps "%2F" in the path. Decoding it makes a real slash,
+// and a file lookup would then follow ".." out of the asset folder.
+export function pathnameHasEncodedSlash(pathname: string): boolean {
+  return pathname.includes("%2F") || pathname.includes("%2f");
+}
+
 export function staticEtag(size: number, mtimeMs: number): string {
   return `"${size.toString(16)}-${Math.trunc(mtimeMs).toString(16)}"`;
 }
