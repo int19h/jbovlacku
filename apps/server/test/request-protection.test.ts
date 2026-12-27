@@ -331,8 +331,8 @@ function errorStderrLines(srv: RunningServer): string[] {
     .filter(
       (line) =>
         Boolean(line) &&
-        !line.includes("ExperimentalWarning: Transform Types") &&
-        !line.includes("Use `node --trace-warnings"),
+        !line.startsWith("(node:") &&
+        !line.startsWith("(Use `node --trace-warnings"),
     );
 }
 
