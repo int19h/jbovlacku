@@ -45,10 +45,15 @@ export class SqliteVectorStore extends SqlVectorStore {
   readonly queryCache: SqlQueryCache;
   constructor(path: string, limits?: VectorLimits) {
     const database = new DatabaseSync(path);
-    database.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");
     const connection = sqliteConnection(database, true);
-    super(connection, limits);
-    this.queryCache = new SqlQueryCache(connection);
+    try {
+      super(connection, limits);
+      this.queryCache = new SqlQueryCache(connection);
+      database.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");
+    } catch (error) {
+      database.close();
+      throw error;
+    }
     this.database = database;
   }
   checkpoint(): void {

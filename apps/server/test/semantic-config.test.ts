@@ -165,7 +165,17 @@ export const semanticVectorLimits = () => ({
 });
 export class SqliteVectorStore extends Resource {
   queryCache = {};
-  constructor(path, limits) { super(); state.vectorLimits = limits; }
+  constructor(path, limits) {
+    super();
+    state.vectorLimits = limits;
+    if (state.env.JVC_TEST_VECTOR_LAYOUT === "unsupported") {
+      const error = new Error("The meaning index has no layout version. This program will not change it. Meaning search stays off.");
+      error.name = "UnsupportedVectorStoreError";
+      throw error;
+    }
+    if (state.env.JVC_TEST_VECTOR_LAYOUT === "broken")
+      throw new Error("The meaning index database cannot be read.");
+  }
   async storedProfile(id) { state.lookups.push(id); return state.profile; }
   close() { state.vectorsClosed = true; }
 }
@@ -287,6 +297,41 @@ test("Node host requires a profile for an explicit route", async () => {
   assert.equal(result.listening, false);
   assert.equal(result.locked, false);
   assert.equal(result.released, false);
+});
+
+test("an unsupported meaning index leaves search off and the server starts", async () => {
+  const result = await startHost("nebius", undefined, true, {
+    JVC_TEST_VECTOR_LAYOUT: "unsupported",
+  });
+  assert.equal(result.error, undefined);
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.listening, true);
+  assert.equal(result.semantic, undefined);
+  assert.equal(result.vectorsClosed, false);
+  assert.equal(result.locked, true);
+  assert.equal(result.released, false);
+  assert.deepEqual(result.lookups, []);
+  assert.equal(result.errors.length, 1);
+  assert.deepEqual(JSON.parse(result.errors[0]), {
+    event: "semantic_index_unavailable",
+    message:
+      "The meaning index has no layout version. This program will not change it. Meaning search stays off.",
+  });
+});
+
+test("a broken meaning index still stops the server", async () => {
+  const result = await startHost("nebius", undefined, true, {
+    JVC_TEST_VECTOR_LAYOUT: "broken",
+  });
+  assert.equal(result.error, undefined);
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.listening, false);
+  assert.equal(result.semantic, undefined);
+  assert.equal(result.vectorsClosed, false);
+  assert.deepEqual(JSON.parse(result.errors[0]), {
+    event: "startup_failed",
+    message: "The meaning index database cannot be read.",
+  });
 });
 
 test("Node host keeps semantic search disabled without a profile or route", async () => {

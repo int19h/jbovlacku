@@ -128,14 +128,12 @@ export interface AssistanceOptions {
 }
 /** Two requests let an author overlap tasks without letting one network take every slot. */
 export const MAX_NETWORK_CONCURRENT_REQUESTS = 2;
-export interface LegacyAssistanceBudgetEntry {
+export interface AssistanceBudgetEntry {
   id: string;
   at: number;
   reservedUsd: number;
   settledUsd: number;
   active: boolean;
-}
-export interface AssistanceBudgetEntry extends LegacyAssistanceBudgetEntry {
   networkHashes: string[];
   deadline: number;
   costKnown: boolean;
@@ -144,19 +142,12 @@ export interface AssistanceBudgetDay {
   day: number;
   settledUsd: number;
 }
-export type AssistanceBudgetSnapshot =
-  | { version: 1; entries: LegacyAssistanceBudgetEntry[] }
-  | {
-      version: 2;
-      networkHashKey: string;
-      entries: AssistanceBudgetEntry[];
-    }
-  | {
-      version: 3;
-      networkHashKey: string;
-      entries: AssistanceBudgetEntry[];
-      days: AssistanceBudgetDay[];
-    };
+export interface AssistanceBudgetSnapshot {
+  version: 3;
+  networkHashKey: string;
+  entries: AssistanceBudgetEntry[];
+  days: AssistanceBudgetDay[];
+}
 export interface AssistanceBudgetStore {
   load(): Promise<AssistanceBudgetSnapshot | null>;
   save(snapshot: AssistanceBudgetSnapshot): Promise<void>;
@@ -2034,25 +2025,28 @@ export class AssistanceService {
     try {
       if (!this.budgetLoaded) {
         const now = this.now();
-        const snapshot = await this.options.budgetStore?.load();
-        let migrated = false;
-        if (snapshot !== null && snapshot !== undefined) {
+        const loaded: unknown = await this.options.budgetStore?.load();
+        let changed = false;
+        if (loaded !== null && loaded !== undefined) {
           if (
-            !isObject(snapshot) ||
-            ![1, 2, 3].includes(snapshot.version) ||
-            Object.keys(snapshot).sort().join(",") !==
-              (snapshot.version === 1
-                ? "entries,version"
-                : snapshot.version === 2
-                  ? "entries,networkHashKey,version"
-                  : "days,entries,networkHashKey,version") ||
+            !isObject(loaded) ||
+            loaded.version !== 3 ||
+            Object.keys(loaded).sort().join(",") !==
+              "days,entries,networkHashKey,version"
+          )
+            throw new AssistanceError(
+              503,
+              "billing_unavailable",
+              "The spending record version is not supported. Paid calls stay off. The server did not change the record.",
+            );
+          const snapshot = loaded as AssistanceBudgetSnapshot;
+          if (
             !Array.isArray(snapshot.entries) ||
             snapshot.entries.length > 16384 ||
-            (snapshot.version !== 1 &&
-              (typeof snapshot.networkHashKey !== "string" ||
-                !/^[a-f0-9]{64}$/.test(snapshot.networkHashKey))) ||
-            (snapshot.version === 3 &&
-              (!Array.isArray(snapshot.days) || snapshot.days.length > 64))
+            typeof snapshot.networkHashKey !== "string" ||
+            !/^[a-f0-9]{64}$/.test(snapshot.networkHashKey) ||
+            !Array.isArray(snapshot.days) ||
+            snapshot.days.length > 64
           )
             throw new Error("Invalid private spending state.");
           const entries = new Map<string, AssistanceBudgetEntry>();
@@ -2061,9 +2055,7 @@ export class AssistanceService {
             if (
               !isObject(entry) ||
               Object.keys(entry).sort().join(",") !==
-                (snapshot.version === 1
-                  ? "active,at,id,reservedUsd,settledUsd"
-                  : "active,at,costKnown,deadline,id,networkHashes,reservedUsd,settledUsd") ||
+                "active,at,costKnown,deadline,id,networkHashes,reservedUsd,settledUsd" ||
               typeof entry.id !== "string" ||
               !entry.id ||
               entry.id.length > 128 ||
@@ -2077,18 +2069,17 @@ export class AssistanceService {
                   Number.isFinite(value) &&
                   value >= 0,
               ) ||
-              (snapshot.version !== 1 &&
-                (!Number.isSafeInteger(entry.deadline) ||
-                  entry.deadline < 0 ||
-                  typeof entry.costKnown !== "boolean" ||
-                  !Array.isArray(entry.networkHashes) ||
-                  entry.networkHashes.length > 2 ||
-                  new Set(entry.networkHashes).size !==
-                    entry.networkHashes.length ||
-                  !entry.networkHashes.every(
-                    (hash: unknown) =>
-                      typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash),
-                  )))
+              !Number.isSafeInteger(entry.deadline) ||
+              entry.deadline < 0 ||
+              typeof entry.costKnown !== "boolean" ||
+              !Array.isArray(entry.networkHashes) ||
+              entry.networkHashes.length > 2 ||
+              new Set(entry.networkHashes).size !==
+                entry.networkHashes.length ||
+              !entry.networkHashes.every(
+                (hash: unknown) =>
+                  typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash),
+              )
             )
               throw new Error("Invalid private spending state.");
             // A restart loses private jobs. Keep their full outstanding charge.
@@ -2098,58 +2089,44 @@ export class AssistanceService {
               settledUsd: entry.active
                 ? Math.max(entry.reservedUsd, entry.settledUsd)
                 : entry.settledUsd,
-              networkHashes:
-                snapshot.version !== 1 ? [...entry.networkHashes] : [],
-              deadline: snapshot.version !== 1 ? entry.deadline : entry.at,
-              costKnown:
-                !entry.active && snapshot.version !== 1
-                  ? entry.costKnown
-                  : false,
+              networkHashes: [...entry.networkHashes],
+              deadline: entry.deadline,
+              costKnown: entry.active ? false : entry.costKnown,
               at: entry.active
-                ? Math.max(
-                    entry.at,
-                    now,
-                    snapshot.version !== 1 ? entry.deadline : 0,
-                  )
+                ? Math.max(entry.at, now, entry.deadline)
                 : entry.at,
               active: false,
             });
           }
           const days = new Map<number, number>();
-          if (snapshot.version === 3) {
-            for (const rawDay of snapshot.days) {
-              const row: Record<string, any> = rawDay;
-              if (
-                !isObject(row) ||
-                Object.keys(row).sort().join(",") !== "day,settledUsd" ||
-                !Number.isSafeInteger(row.day) ||
-                row.day < 0 ||
-                days.has(row.day) ||
-                typeof row.settledUsd !== "number" ||
-                !Number.isFinite(row.settledUsd) ||
-                row.settledUsd <= 0
-              )
-                throw new Error("Invalid private spending state.");
-              days.set(row.day, row.settledUsd);
-            }
+          for (const rawDay of snapshot.days) {
+            const row: Record<string, any> = rawDay;
+            if (
+              !isObject(row) ||
+              Object.keys(row).sort().join(",") !== "day,settledUsd" ||
+              !Number.isSafeInteger(row.day) ||
+              row.day < 0 ||
+              days.has(row.day) ||
+              typeof row.settledUsd !== "number" ||
+              !Number.isFinite(row.settledUsd) ||
+              row.settledUsd <= 0
+            )
+              throw new Error("Invalid private spending state.");
+            days.set(row.day, row.settledUsd);
           }
           this.budgetEntries = entries;
           this.budgetDays = days;
-          if (snapshot.version !== 1)
-            this.networkHashKey = snapshot.networkHashKey;
+          this.networkHashKey = snapshot.networkHashKey;
           const rolled = this.rollExpiredEntries(now);
-          migrated =
-            snapshot.version !== 3 ||
-            snapshot.entries.some((entry) => entry.active) ||
-            rolled;
+          changed = snapshot.entries.some((entry) => entry.active) || rolled;
         }
         if (!this.networkHashKey) {
           this.networkHashKey = [...crypto.getRandomValues(new Uint8Array(32))]
             .map((value) => value.toString(16).padStart(2, "0"))
             .join("");
-          migrated = true;
+          changed = true;
         }
-        if (migrated) await this.saveBudget();
+        if (changed) await this.saveBudget();
         this.budgetLoaded = true;
       }
       return await operation();

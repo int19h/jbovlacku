@@ -93,6 +93,9 @@ The table below lists every file and subdirectory in `JVC_DATA_DIR` and what los
 | `.node-data-lock.owner`      | The role and process ID of the last process that took the lock, for the error message   | Nothing                               |
 | `indexes.sqlite`             | Unused legacy search database. Delete it when the server is stopped                     | Nothing                               |
 
+An index in `semantic-vectors.sqlite` without layout version 1 stays unchanged.
+The server starts. Meaning search stays off. Word pages, exact search, and publication continue.
+
 ## What AI help can cost
 
 When `JVC_AI_ENABLED=enabled` is set, the server enforces five spending limits and one concurrency limit across all its paid provider calls.
