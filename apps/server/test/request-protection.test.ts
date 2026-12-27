@@ -123,8 +123,8 @@ async function startMockProvider() {
         const timer = setTimeout(() => {
           if (!res.writableEnded) res.end();
         }, 30000);
-        req.once("close", () => {
-          heldProvider.closed = true;
+        res.once("close", () => {
+          heldProvider.closed = !res.writableEnded;
           clearTimeout(timer);
         });
         return;
