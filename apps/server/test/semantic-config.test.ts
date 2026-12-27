@@ -149,6 +149,7 @@ export const shutdownHost = async () => {};
 export const sendResponseBody = async () => {};
 class Resource { close() {} }
 export class SqliteCoordinator extends Resource {
+  async ensureDerivedFormat() {}
   async discardAbandonedVerifiedRecordStages() {}
 }
 export class SqliteAssistanceBudgetStore extends Resource {}
