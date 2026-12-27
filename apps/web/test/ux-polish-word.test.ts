@@ -1236,6 +1236,12 @@ test("a reader who focused a control and wheeled back to the top keeps that cont
     .getAttribute("data-key");
   const first = block(page, key!);
   await first.getByRole("button", { name: "Endorse" }).focus();
+  // The not-ready note is inserted above the cards after one second.
+  // A focused card stays still, so that insert moves the scroll.
+  // Return to the top after the note is on the page.
+  await expect(
+    page.getByText(/^Personal scores are not ready yet\./),
+  ).toBeVisible();
   await page.mouse.move(12, 105);
   for (let i = 0; i < 10 && (await page.evaluate(() => scrollY)) > 0; i++) {
     await page.mouse.wheel(0, -650);
