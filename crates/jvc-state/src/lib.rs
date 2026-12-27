@@ -1061,28 +1061,22 @@ fn evaluate_graph_with_selections_cached(
         let mut reasons = BTreeSet::new();
         let is_publication = matches!(node.kind.as_str(), "definition.publish" | "rafsi.publish");
         let is_view = node.kind == "view.publish";
-        let interpretation = if !node.semantic {
+        if !node.semantic {
             reasons.insert("invalid_action".into());
-            Interpretation::Inert
         } else if is_publication && graph.excluded_by_resolved(id) {
             // A resolved exclusion is certain even when the record's own history
             // is incomplete; it wins over a missing predecessor.
             reasons.insert("outside_retained_history".into());
-            Interpretation::Inert
         } else if !graph.own_complete(id) {
             reasons.insert("own_history_pending".into());
-            Interpretation::Pending
         } else if is_view && graph.excluded_by_resolved(id) {
             reasons.insert("outside_retained_history".into());
-            Interpretation::Inert
         } else if graph.pending_cutoffs.contains(&node.issuer) && (is_publication || is_view) {
             reasons.insert("cutoff_pending".into());
-            Interpretation::Suspended
         } else if graph.suspended(&node.issuer)
             && !(is_publication || is_view || node.kind == "identity.compromise")
         {
             reasons.insert("incomplete_group".into());
-            Interpretation::Suspended
         } else if !graph.retained(id)
             && !matches!(
                 node.kind.as_str(),
@@ -1090,17 +1084,14 @@ fn evaluate_graph_with_selections_cached(
             )
         {
             reasons.insert("outside_retained_history".into());
-            Interpretation::Inert
-        } else {
-            Interpretation::Effective
-        };
+        }
         if graph.lifecycle.ignored_safe.contains_key(id) {
             reasons.insert("safe_entries_ignored".into());
         }
         result.receipts.insert(
             id.clone(),
             Receipt {
-                interpretation,
+                interpretation: receipt_interpretation(&reasons, is_publication),
                 body: node.body_label.clone(),
                 reasons,
             },
@@ -2131,6 +2122,42 @@ pub(crate) fn judgment_target_reason(
     }
 }
 
+/// The receipt interpretation from its reasons, in the order of the section 4
+/// table. Full evaluation and restore share this one decision, so a saved
+/// receipt is checked by the same rule that wrote it. Only an excluded
+/// publication skips the missing-or-invalid-body row; a view, profile or
+/// observation with a missing or invalid body is unavailable even when excluded.
+pub(crate) fn receipt_interpretation(
+    reasons: &BTreeSet<String>,
+    is_publication: bool,
+) -> Interpretation {
+    if reasons.contains("invalid_action") || reasons.contains("invalid_target") {
+        return Interpretation::Inert;
+    }
+    if reasons.contains("target_pending") || reasons.contains("account_binding_unavailable") {
+        return Interpretation::Pending;
+    }
+    let outside = reasons.contains("outside_retained_history");
+    let base = if outside && is_publication {
+        Interpretation::Inert
+    } else if reasons.contains("own_history_pending") {
+        Interpretation::Pending
+    } else if reasons.contains("incomplete_group") {
+        Interpretation::Suspended
+    } else if outside {
+        Interpretation::Inert
+    } else if reasons.contains("cutoff_pending") {
+        Interpretation::Suspended
+    } else {
+        Interpretation::Effective
+    };
+    if reasons.contains("body_unavailable") && !(outside && is_publication) {
+        Interpretation::Unavailable
+    } else {
+        base
+    }
+}
+
 fn action_targets(graph: &graph::Graph, result: &mut Evaluation) {
     action_targets_for(graph, result, None);
 }
@@ -2157,11 +2184,10 @@ fn action_targets_for(graph: &graph::Graph, result: &mut Evaluation, only: Optio
         ) && node.body.is_none()
         {
             let r = result.receipts.get_mut(id).unwrap();
-            // An excluded publication stays inert even when its body is missing.
-            if !r.reasons.contains("outside_retained_history") {
-                r.interpretation = Interpretation::Unavailable;
-            }
             r.reasons.insert("body_unavailable".into());
+            let is_publication =
+                matches!(node.kind.as_str(), "definition.publish" | "rafsi.publish");
+            r.interpretation = receipt_interpretation(&r.reasons, is_publication);
         }
         let lineage_states: Vec<String> = result
             .publications
@@ -2260,8 +2286,8 @@ fn action_targets_for(graph: &graph::Graph, result: &mut Evaluation, only: Optio
                                 .get(&key);
                             if linked.is_none() {
                                 let r = result.receipts.get_mut(id).unwrap();
-                                r.interpretation = Interpretation::Pending;
                                 r.reasons.insert("account_binding_unavailable".into());
+                                r.interpretation = receipt_interpretation(&r.reasons, false);
                             }
                         }
                     }
@@ -2270,11 +2296,6 @@ fn action_targets_for(graph: &graph::Graph, result: &mut Evaluation, only: Optio
         }
         if pending || invalid {
             let r = result.receipts.get_mut(id).unwrap();
-            r.interpretation = if invalid {
-                Interpretation::Inert
-            } else {
-                Interpretation::Pending
-            };
             r.reasons.insert(
                 if invalid {
                     "invalid_target"
@@ -2283,6 +2304,7 @@ fn action_targets_for(graph: &graph::Graph, result: &mut Evaluation, only: Optio
                 }
                 .into(),
             );
+            r.interpretation = receipt_interpretation(&r.reasons, false);
         }
     }
 }

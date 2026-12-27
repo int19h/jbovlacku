@@ -1823,6 +1823,124 @@ fn compromise_with_only_wrong_safe_entries_retains_nothing() {
     );
 }
 
+/// Finding 1: a missing or invalid body is `unavailable` for a publication,
+/// view, profile or observation; only an excluded publication (definition or
+/// rafsi claim) skips that row and stays inert. The expected column is written
+/// by hand from docs/format.md section 4. evaluate_observed also checks both
+/// checkpoint restarts and the incremental append.
+#[test]
+fn body_missing_or_invalid_is_unavailable_except_for_an_excluded_publication() {
+    use jvc_state::Interpretation::{Effective, Inert, Pending, Suspended, Unavailable};
+    fn cell(kind: &str, body: &str, state: &str, late: bool) -> jvc_state::Interpretation {
+        let mut f = native_rafsi_fixture();
+        let mut prev = vec![];
+        if late {
+            let p = f.event(3, vec![], json!({"kind":"identity.merge"}), None);
+            f.input.events.retain(|e| e.id() != p);
+            prev = vec![p];
+        }
+        let mut def_body: Value = serde_json::from_slice(&f.input.bodies[&f.d]).unwrap();
+        def_body["legacy"] = Value::Null;
+        let view_body: Value = serde_json::from_slice(&f.input.bodies[&f.base_view]).unwrap();
+        let (action, content): (Value, Option<Value>) = match kind {
+            "definition" => (
+                json!({"kind":"definition.publish","word":word_id(&def_body["word"]).unwrap(),"language":"en","parents":[],"origin":"native"}),
+                Some(def_body),
+            ),
+            "rafsi" => {
+                let w = json!({"language":"jbo","spelling":"bangu"});
+                let wid = word_id(&w).unwrap();
+                let pair = jvc_core::rafsi_pair_id(&wid, "ban").unwrap();
+                (
+                    json!({"kind":"rafsi.publish","word":wid,"assignment":pair,"origin":"native"}),
+                    Some(json!({"word":w,"rafsi":"ban","rationale":[["x"]],"sources":[],"legacy":null})),
+                )
+            }
+            "view" => (json!({"kind":"view.publish","parents":[]}), Some(view_body)),
+            "profile" => (
+                json!({"kind":"identity.profile"}),
+                Some(json!({"name":"a","bio":[],"links":[]})),
+            ),
+            "observe" => (
+                json!({"kind":"account.observe","origin":ORIGIN,"account":41,"claim":null,"result":"absent"}),
+                Some(json!({"origin":ORIGIN,"account":41,"username":"author","field_hash":fake("sha256:"),"markers":[],"method":"lensisku-public-profile-v1","observed_at":"2026-10-11T00:00:00Z"})),
+            ),
+            _ => unreachable!(),
+        };
+        let id = f.event(3, prev, action, content);
+        match body {
+            "missing" => {
+                f.input.bodies.remove(&id);
+            }
+            "invalid" => {
+                f.input.bodies.insert(id.clone(), b"{".to_vec());
+            }
+            _ => {}
+        }
+        match state {
+            // A resolved empty cutoff on a separate branch excludes the key.
+            "excluded" => {
+                f.compromise(3, vec![], vec![]);
+            }
+            // A notice with a missing predecessor keeps the cutoff pending.
+            "pending" => {
+                let m = f.event(3, vec![], json!({"kind":"identity.merge"}), None);
+                f.input.events.retain(|e| e.id() != m);
+                f.compromise(3, vec![m], vec![]);
+            }
+            _ => {}
+        }
+        let result = evaluate_observed(&f.input);
+        result.receipts[&id].interpretation.clone()
+    }
+    // [present, missing, invalid] by (state, late), from the section 4 table.
+    let publication = |state: &str, late: bool| match (state, late) {
+        ("included", false) => [Effective, Unavailable, Unavailable],
+        ("included", true) => [Pending, Unavailable, Unavailable],
+        ("excluded", _) => [Inert, Inert, Inert],
+        ("pending", false) => [Suspended, Unavailable, Unavailable],
+        ("pending", true) => [Pending, Unavailable, Unavailable],
+        _ => unreachable!(),
+    };
+    let view = |state: &str, late: bool| match (state, late) {
+        ("included", false) => [Effective, Unavailable, Unavailable],
+        ("included", true) => [Pending, Unavailable, Unavailable],
+        ("excluded", false) => [Inert, Unavailable, Unavailable],
+        ("excluded", true) => [Pending, Unavailable, Unavailable],
+        ("pending", false) => [Suspended, Unavailable, Unavailable],
+        ("pending", true) => [Pending, Unavailable, Unavailable],
+        _ => unreachable!(),
+    };
+    let register = |state: &str, late: bool| match (state, late) {
+        ("included", false) => [Effective, Unavailable, Unavailable],
+        ("included", true) => [Pending, Unavailable, Unavailable],
+        ("excluded", false) => [Inert, Unavailable, Unavailable],
+        ("excluded", true) => [Pending, Unavailable, Unavailable],
+        ("pending", false) => [Suspended, Unavailable, Unavailable],
+        ("pending", true) => [Pending, Unavailable, Unavailable],
+        _ => unreachable!(),
+    };
+    for kind in ["definition", "rafsi", "view", "profile", "observe"] {
+        let table = match kind {
+            "definition" | "rafsi" => publication,
+            "view" => view,
+            _ => register,
+        };
+        for state in ["included", "excluded", "pending"] {
+            for late in [false, true] {
+                let expected = table(state, late);
+                for (i, body) in ["present", "missing", "invalid"].iter().enumerate() {
+                    assert_eq!(
+                        cell(kind, body, state, late),
+                        expected[i],
+                        "{kind} {body} {state} late={late}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn native_post_transfer_old_key_status_is_inert() {
     let mut f = Fixture::new();

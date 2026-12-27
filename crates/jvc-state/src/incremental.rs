@@ -3040,33 +3040,24 @@ fn check_saved_state(
             return Err("receipt_history");
         }
         let mut reasons = BTreeSet::new();
-        let mut interpretation = if outside && is_publication {
+        if outside && is_publication {
             reasons.insert("outside_retained_history".into());
-            Interpretation::Inert
         } else if own_pending {
             reasons.insert("own_history_pending".to_owned());
-            Interpretation::Pending
         } else if incomplete_group {
             reasons.insert("incomplete_group".into());
-            Interpretation::Suspended
         } else if outside {
             reasons.insert("outside_retained_history".into());
-            Interpretation::Inert
         } else if cutoff_pending {
             reasons.insert("cutoff_pending".into());
-            Interpretation::Suspended
-        } else {
-            Interpretation::Effective
-        };
+        }
         if receipt.reasons.contains("body_unavailable") {
             reasons.insert("body_unavailable".into());
-            if !outside {
-                interpretation = Interpretation::Unavailable;
-            }
         }
         if lifecycle.ignored_safe.contains_key(id) {
             reasons.insert("safe_entries_ignored".into());
         }
+        let mut interpretation = receipt_interpretation(&reasons, is_publication);
         if let Some(publication) = publication {
             for state in publication
                 .lineage
@@ -3494,21 +3485,23 @@ fn check_saved_state(
                 return Err("receipt_register_target");
             }
         }
-        let initial_interpretation = if !history_complete {
-            Interpretation::Pending
-        } else if suspended {
-            Interpretation::Suspended
-        } else if outside {
-            Interpretation::Inert
-        } else {
-            Interpretation::Effective
-        };
-        let interpretation = match target_reason {
-            Some("invalid_target") => Interpretation::Inert,
-            Some(_) => Interpretation::Pending,
-            None if receipt.reasons.contains("body_unavailable") => Interpretation::Unavailable,
-            None => initial_interpretation,
-        };
+        let mut register_reasons = BTreeSet::new();
+        if !history_complete {
+            register_reasons.insert("own_history_pending".to_owned());
+        }
+        if history_complete && suspended {
+            register_reasons.insert("incomplete_group".to_owned());
+        }
+        if outside {
+            register_reasons.insert("outside_retained_history".to_owned());
+        }
+        if let Some(reason) = target_reason {
+            register_reasons.insert(reason.to_owned());
+        }
+        if receipt.reasons.contains("body_unavailable") {
+            register_reasons.insert("body_unavailable".to_owned());
+        }
+        let interpretation = receipt_interpretation(&register_reasons, false);
         let expected_reason_count = usize::from(!history_complete)
             + usize::from(history_complete && suspended)
             + usize::from(outside)
