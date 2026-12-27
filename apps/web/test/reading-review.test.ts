@@ -4,6 +4,7 @@ import {
   createIdentity,
   fixture,
   openWord,
+  settledWord,
 } from "./helpers.ts";
 
 test("word language tabs keep failed definitions visible", async ({ page }) => {
@@ -283,7 +284,13 @@ test("word score details open by keyboard and list every supplied incoming ident
   page,
 }) => {
   await page.goto("/word/cukta?lang=en");
-  const row = page.locator("article.definition").first();
+  // A later text can become the first article while the details open.
+  await settledWord(page);
+  const key = await page
+    .locator("article.definition")
+    .first()
+    .getAttribute("data-key");
+  const row = page.locator(`article.definition[data-key="${key}"]`);
   const summary = row.locator("details.judgment-details summary");
   await summary.focus();
   await page.keyboard.press("Enter");

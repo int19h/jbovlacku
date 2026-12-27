@@ -198,7 +198,14 @@ test("phone language tabs stay on one row and a lujvo without compound evidence 
 
 test("the Place table header stays on one line", async ({ page }) => {
   await page.goto("/word/cukta");
-  const article = page.locator("article.definition").first();
+  // A later text can become the first article while this disclosure opens.
+  // The header belongs to the card that was opened.
+  await settledWord(page);
+  const key = await page
+    .locator("article.definition")
+    .first()
+    .getAttribute("data-key");
+  const article = page.locator(`article.definition[data-key="${key}"]`);
   await article.getByText("Places in detail", { exact: true }).click();
   const header = article.locator(".places-table th").first();
   await expect(header).toHaveText("Place");
@@ -1223,8 +1230,11 @@ test("a reader who focused a control and wheeled back to the top stays at the to
   page,
 }) => {
   const release = await heldSmall(page);
-  const first = page.locator("article.definition").first();
-  const key = await first.getAttribute("data-key");
+  const key = await page
+    .locator("article.definition")
+    .first()
+    .getAttribute("data-key");
+  const first = block(page, key!);
   await first.getByRole("button", { name: "Endorse" }).focus();
   await page.mouse.move(12, 105);
   for (let i = 0; i < 10 && (await page.evaluate(() => scrollY)) > 0; i++) {
@@ -1296,11 +1306,11 @@ test("a text selection in a definition survives the scores", async ({
   page,
 }) => {
   const release = await heldSmall(page);
-  const prose = page.locator("article.definition .prose").first();
   const key = await page
     .locator("article.definition")
     .first()
     .getAttribute("data-key");
+  const prose = block(page, key!).locator(".prose");
   await prose.click({ clickCount: 3 });
   const selection = () => page.evaluate(() => getSelection()?.toString() ?? "");
   const before = await selection();

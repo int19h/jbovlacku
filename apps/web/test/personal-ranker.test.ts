@@ -578,7 +578,11 @@ test("B3: two profiles differing only in a full private overlay send equal sorte
       ).toHaveAttribute("aria-label", /in your personal view$/, {
         timeout: 15000,
       });
-      const firstBlock = p.locator("article.definition").first();
+      const key = await p
+        .locator("article.definition")
+        .first()
+        .getAttribute("data-key");
+      const firstBlock = p.locator(`article.definition[data-key="${key}"]`);
       await firstBlock.locator("details.judgment-details > summary").click();
       await expect(
         firstBlock.getByRole("region", { name: "Reviewers" }),
