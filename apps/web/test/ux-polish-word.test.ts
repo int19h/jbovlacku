@@ -8,6 +8,7 @@ import {
   fixture,
   openWord,
   PASSPHRASE,
+  settledWord,
 } from "./helpers.ts";
 
 /** A synthetic definition record signed with a disposable seed. */
@@ -108,6 +109,7 @@ test("endorse without a key returns to the word after the key is created", async
   page,
 }) => {
   await page.goto("/word/cukta");
+  await settledWord(page);
   const first = page.locator("article.definition").first();
   await first.getByRole("button", { name: "Endorse" }).click();
   await expect(page).toHaveURL(/\/identity$/);
@@ -120,6 +122,7 @@ test("endorse without a key returns to the word after the key is created", async
   await expect(page.getByRole("status")).toContainText(
     "Your endorsement is published.",
   );
+  await settledWord(page);
   await expect(
     page
       .locator("article.definition")
