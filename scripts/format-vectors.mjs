@@ -126,7 +126,19 @@ const selection = (names) =>
 function token(text) {
   const [, kind, name] = /^@(id|key|word|pair):(.+)$/su.exec(text) ?? [];
   if (kind === "id") return record(name).id;
-  if (kind === "key") return key(Number(name)).identity;
+  if (kind === "key") {
+    // A `|` suffix builds a register key: `@key:1|profile` or
+    // `@key:3|report|"@key:1"|"spam-flooding"`. Each segment resolves again;
+    // a quoted segment is JSON-encoded, as the report register quotes its
+    // subject and category.
+    const [number, ...suffix] = name.split("|");
+    const identity = key(Number(number)).identity;
+    const segment = (part) => {
+      const quoted = /^"(.*)"$/su.exec(part);
+      return quoted ? JSON.stringify(token(quoted[1])) : token(part);
+    };
+    return suffix.length ? `${identity}|${suffix.map(segment).join("|")}` : identity;
+  }
   if (kind === "word") return wordId(name);
   if (kind === "pair") {
     const [spelling, rafsi] = name.split("/");

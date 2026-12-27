@@ -349,7 +349,7 @@ Missing parents keep lineage unresolved. They do not block a complete publicatio
 
 An identity profile contains `name`, `bio`, and `links`. The name is at most 80 Unicode scalar values. It has no other rule, so it can contain unassigned scalars.
 The biography uses rich text. Links are HTTPS strings, at most eight.
-A profile is a register with one key per issuer. Conflicting profiles show the fingerprint and both claims.
+A profile register belongs to the actor. Accepted succession gives the successor the same profile register. Conflicting profiles show the fingerprint and both claims.
 
 A missing newer profile body does not restore an older profile as current. It shows unavailable profile content.
 
@@ -431,7 +431,7 @@ Source selections restrict only imports. View exclusions remove influence withou
 Retired definitions and rafsi assignments remain available for historical interpretation. Retirement does not rewrite existing compounds. Without an active definition, a view supplies no current meaning for use in new compounds.
 
 A report names `key-compromise`, `fabricated-identities`, `spam-flooding`, `impersonation`, or `other`.
-Its register key is actor, subject, and category. Values are `report` and `clear`.
+The report register key is the reporting actor, the exact subject key and the category. Values are `report` and `clear`.
 A report with an unavailable reason remains an allegation labeled “reason unavailable.” It supplies no automatic exclusion.
 Reports are allegations. They never revoke signatures, appoint successors, or automatically change influence in the baseline view.
 
@@ -470,7 +470,7 @@ Inherited judgments, trust registers, author status authority, and configured st
 The scorer counts the group once. It never counts old and new versions of the same opinion twice.
 
 A new-key action follows retained old-key actions through its acceptance link.
-A scope or target that names an old key resolves through accepted continuity before graph construction.
+Resolve scopes and targets through accepted continuity when building the trust graph. A report still names the exact subject key.
 A group's starting allocation is the maximum allocation among its member keys, not their sum.
 The client flags duplicate group entries and offers one explicit replacement entry. Late continuity discovery never doubles a duplicated allocation.
 

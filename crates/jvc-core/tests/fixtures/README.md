@@ -55,6 +55,7 @@ The script replaces these strings in a header, a body, and a state path:
 | Form                          | Value                                                |
 | ----------------------------- | ---------------------------------------------------- |
 | `@key:N`                      | The identity of key N.                               |
+| `@key:N\|SEGMENT\|…`          | A register key: the identity of key N, then each `\|`-separated segment. A segment may be another token; a quoted segment is JSON-encoded, as in `@key:3\|report\|"@key:1"\|"spam-flooding"`. |
 | `@id:CASE`                    | The event identifier of an earlier record.           |
 | `@word:SPELLING`              | The identifier of a plain spelling.                  |
 | `@pair:SPELLING/RAFSI`        | The identifier of a rafsi pair.                      |
