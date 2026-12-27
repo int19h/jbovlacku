@@ -813,22 +813,12 @@ test("a stop signal in a recorded step of a start ends the process before the ne
     await cp(source, cold, { recursive: true });
     await rm(join(cold, "evaluation-cache"), { recursive: true });
     await rm(join(cold, "package-parts"), { recursive: true });
-    // The snapshots of an earlier format count as absent.
+    // The derived format of an earlier build counts as absent, so the open path
+    // rebuilds the snapshot tables from the accepted events.
     const earlier = join(work, "earlier");
     await cp(source, earlier, { recursive: true });
     const db = new DatabaseSync(join(earlier, "coordinator.sqlite"));
-    for (const table of [
-      "cached_snapshot_chunks",
-      "checkpoint_snapshot_chunks",
-    ])
-      assert.notEqual(
-        db
-          .prepare(
-            `UPDATE ${table} SET value=replace(value,'"cache_schema":2','"cache_schema":1') WHERE value LIKE '%"cache_schema":2%'`,
-          )
-          .run().changes,
-        0,
-      );
+    assert.notEqual(db.prepare("DELETE FROM snapshot_format").run().changes, 0);
     db.close();
     // The build for one record with a body has seven parts. A deleted turn
     // makes the recorded list shorter.

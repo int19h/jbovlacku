@@ -119,6 +119,11 @@ export interface Coordinator {
     verifiedRecords: StoredVerifiedRecord[],
     semanticRecords: StoredSemanticRecord[],
   ): Promise<State | null>;
+  /**
+   * Bring derived storage to the current format before any use, if the store
+   * has a derived format. An in-memory test double without one omits it.
+   */
+  ensureDerivedFormat?(): Promise<void>;
 }
 export interface Snapshot {
   snapshot: string;

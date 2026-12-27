@@ -796,7 +796,10 @@ export class DictionaryService {
     };
   }
   initialize(): Promise<void> {
-    return (this.initialized ??= this.initializeCheckpoint());
+    return (this.initialized ??= (async () => {
+      await this.coordinator.ensureDerivedFormat?.();
+      await this.initializeCheckpoint();
+    })());
   }
   private touchPart(hash: string, at = this.now()) {
     const previous = this.partReferences.get(hash);
@@ -2514,7 +2517,6 @@ export class DictionaryService {
         try {
           const { snapshot } = staged;
           const nextRevision = state.revision + 1;
-          this.snapshotPositions.set(snapshot.snapshot, nextPosition);
           const committedState = await this.coordinator.applyAdmission(
             state.revision,
             {
@@ -2533,6 +2535,9 @@ export class DictionaryService {
           committed = committedState !== null;
           if (committed && committedState) {
             staged.commit();
+            // Both maps name a published snapshot only after the commit, so a
+            // failed attempt leaves no trace in either one.
+            this.snapshotPositions.set(snapshot.snapshot, nextPosition);
             this.snapshotRevisions.set(snapshot.snapshot, nextRevision);
             if (!this.coordinator.saveVerifiedRecords)
               await retainVerifiedRecords(this.coordinator, verified);
