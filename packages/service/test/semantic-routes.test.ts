@@ -59,6 +59,9 @@ test("SiliconFlow requests for an existing Nebius profile advertise compatible p
     join(directory, "coordinator.sqlite"),
     2,
   );
+  // The directory is opened through the normal path before the operator
+  // commands run, so a later status does not reset it.
+  await coordinator.ensureDerivedFormat();
   const objects = new FileObjectStore(join(directory, "objects"));
   const store = new SqliteVectorStore(
     join(directory, "semantic-vectors.sqlite"),
