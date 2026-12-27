@@ -171,7 +171,9 @@ test("phone language tabs stay on one row and a lujvo without compound evidence 
     unavailable_scores: [],
     scores: ids.map(zeroScore),
   });
-  await page.goto("/word/jbobautest?lang=en");
+  // Every definition body has to be valid before the page can say that
+  // the lujvo has no structured composition. All reads every body.
+  await page.goto("/word/jbobautest?lang=all");
   await expect(
     page.getByText("No structured composition is recorded for this lujvo.", {
       exact: true,
@@ -1742,7 +1744,11 @@ test("a word whose definitions all fail to load shows only the failure notices",
     definitions.size,
   );
   const list = page.locator(".definition-list");
-  expect(await list.evaluate((node) => node.childNodes.length)).toBe(0);
+  // Each failure stays in its own place in the list. No definition card is shown.
+  await expect(list.locator(":scope > .definition")).toHaveCount(
+    definitions.size,
+  );
+  await expect(list.locator("article.definition")).toHaveCount(0);
   await expect(page.locator("main")).not.toContainText("undefined");
 });
 

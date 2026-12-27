@@ -34,6 +34,7 @@ import type { App } from "../app/context.ts";
 import {
   getWord,
   loadDefinition,
+  loadEnvelope,
   loadRecord,
   RequestError,
   hasPendingMaterialization,
@@ -107,7 +108,86 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const pendingNotice = waiting
     ? p("This server stored your records. Its word view is updating.", "notice")
     : null;
+  const h1 = el("h1", {
+    lang: spellingHint ? "jbo" : undefined,
+    text: spellingHint ?? "Word",
+  });
+  const reading = p("Reading definitions…", "notice");
+  reading.hidden = true;
+  main.append(h1);
   if (pendingNotice) main.append(pendingNotice);
+  const readingTimer = window.setTimeout(() => {
+    if (!context.live()) return;
+    reading.hidden = false;
+    if (!reading.isConnected) main.append(reading);
+  }, 1000);
+  const stopReading = () => {
+    window.clearTimeout(readingTimer);
+    reading.remove();
+  };
+  context.signal.addEventListener("abort", stopReading, { once: true });
+  // Input from the reader since the first word controls appeared. Any of
+  // it means that the reader has started to read or act, so a settled
+  // calculation does not move the definitions by itself. Tracking starts
+  // before the word answer, so a press or key during that wait counts.
+  let input = false;
+  for (const type of ["pointerdown", "keydown", "wheel", "touchstart"])
+    window.addEventListener(type, () => (input = true), {
+      capture: true,
+      passive: true,
+      signal: context.signal,
+    });
+  // A press in progress. An update waits for its release, so the layout
+  // under the pointer does not change before the click completes. Only a
+  // primary press can start a click. A press can also end without a
+  // release on the page: a context menu, or a switch to another window or
+  // tab. Each of those ends the press too.
+  let pressed = false;
+  let pressTarget: EventTarget | null = null;
+  let released: (() => void)[] = [];
+  window.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (event.button !== 0) return;
+      pressed = true;
+      pressTarget = event.target;
+    },
+    { capture: true, signal: context.signal },
+  );
+  const endPress = () => {
+    if (!pressed) return;
+    pressed = false;
+    pressTarget = null;
+    const waitingPress = released;
+    released = [];
+    // After the click that this release completes.
+    setTimeout(() => waitingPress.forEach((resolve) => resolve()), 0);
+  };
+  for (const type of ["pointerup", "pointercancel", "contextmenu"])
+    window.addEventListener(type, endPress, {
+      capture: true,
+      signal: context.signal,
+    });
+  // Only the window's own blur. A blur of an element inside the page is a
+  // focus move, and a press moves focus.
+  window.addEventListener(
+    "blur",
+    (event) => {
+      if (event.target === window) endPress();
+    },
+    { signal: context.signal },
+  );
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (document.hidden) endPress();
+    },
+    { signal: context.signal },
+  );
+  const pressFinished = () =>
+    pressed
+      ? new Promise<void>((resolve) => released.push(resolve))
+      : Promise.resolve();
   const personal = wantsRankingInputs(app);
   let word: WordResponse;
   try {
@@ -118,11 +198,9 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     });
   } catch (error) {
     if (!context.live()) return;
+    stopReading();
     pendingNotice?.remove();
-    main.append(
-      el("h1", { class: "page", text: spellingHint ?? "Word" }),
-      p(describe(error), "notice"),
-    );
+    main.append(p(describe(error), "notice"));
     if (error instanceof MaterializationPendingError) {
       main.append(
         button(
@@ -153,70 +231,14 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     return;
   }
   if (!context.live()) return;
+  stopReading();
   pendingNotice?.remove();
   if (waiting) app.own.invalidate();
   const spelling = word.word?.spelling ?? spellingHint ?? "Word unavailable";
   context.title(spelling);
-  // Input from the reader since the first word controls appeared. Any of
-  // it means that the reader has started to read or act, so a settled
-  // calculation does not move the definitions by itself. Tracking starts
-  // before the definitions load, so a press or key during that load counts.
-  let input = false;
-  for (const type of ["pointerdown", "keydown", "wheel", "touchstart"])
-    window.addEventListener(type, () => (input = true), {
-      capture: true,
-      passive: true,
-      signal: context.signal,
-    });
-  // A press in progress. An update waits for its release, so the layout
-  // under the pointer does not change before the click completes. Only a
-  // primary press can start a click. A press can also end without a
-  // release on the page: a context menu, or a switch to another window or
-  // tab. Each of those ends the press too.
-  let pressed = false;
-  let released: (() => void)[] = [];
-  window.addEventListener(
-    "pointerdown",
-    (event) => {
-      if (event.button === 0) pressed = true;
-    },
-    { capture: true, signal: context.signal },
-  );
-  const endPress = () => {
-    if (!pressed) return;
-    pressed = false;
-    const waiting = released;
-    released = [];
-    // After the click that this release completes.
-    setTimeout(() => waiting.forEach((resolve) => resolve()), 0);
-  };
-  for (const type of ["pointerup", "pointercancel", "contextmenu"])
-    window.addEventListener(type, endPress, {
-      capture: true,
-      signal: context.signal,
-    });
-  // Only the window's own blur. A blur of an element inside the page is a
-  // focus move, and a press moves focus.
-  window.addEventListener(
-    "blur",
-    (event) => {
-      if (event.target === window) endPress();
-    },
-    { signal: context.signal },
-  );
-  document.addEventListener(
-    "visibilitychange",
-    () => {
-      if (document.hidden) endPress();
-    },
-    { signal: context.signal },
-  );
-  const pressFinished = () =>
-    pressed
-      ? new Promise<void>((resolve) => released.push(resolve))
-      : Promise.resolve();
+  h1.lang = "jbo";
+  h1.textContent = spelling;
   const head = el("div", { class: "word-head" });
-  const h1 = el("h1", { lang: "jbo", text: spelling });
   head.append(h1);
   const conversion = route.params.get("conversion");
   if (conversion && ["se", "te", "ve", "xe"].includes(conversion))
@@ -280,116 +302,48 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     personal,
     signal: context.signal,
   });
-  // Load every definition record. Group by language.
+  // One place for each definition. Headers start now. A body starts when its
+  // signed language matches the page, or when the page asks for every language.
   const records = new Map<string, LoadedRecord<DefinitionBody>>();
   const failures = new Map<string, string>();
-  await Promise.all(
-    word.definitions.map(async (definition) => {
-      try {
-        records.set(
-          definition,
-          await loadDefinition(definition, word.snapshot),
-        );
-      } catch (error) {
-        failures.set(definition, describe(error));
-      }
-    }),
-  );
-  if (!context.live()) return;
-  const byLanguage = new Map<string, string[]>();
-  for (const [definitionId, record] of records) {
-    const language =
-      record.body?.language ??
-      (record.envelope.header.action.language as string) ??
-      "und";
-    byLanguage.set(language, [
-      ...(byLanguage.get(language) ?? []),
-      definitionId,
-    ]);
-  }
-  const kinds = new Set(
-    [...records.values()]
-      .map((r) => r.body?.classification.kind)
-      .filter((kind) => kind !== undefined),
-  );
-  kindTag.textContent = [...kinds].map(kindLabel).join(" · ");
-  // Composition line from any compound evidence.
-  const compound = [...records.values()]
-    .map((r) => r.body?.etymology.compound)
-    .find(Boolean);
-  if (compound) {
-    const words = compound.components
-      .map((c, i) => [
-        i ? text(" + ") : null,
-        link(c.word.spelling, routes.word(c.word.spelling), { lang: "jbo" }),
-      ])
-      .flat()
-      .filter(Boolean) as Node[];
-    composition.append(
-      ...words,
-      text(` · ${compound.components.map((c) => c.rafsi).join(" + ")}`),
-    );
-  } else if (
-    [...kinds].includes("lujvo") &&
-    failures.size === 0 &&
-    [...records.values()].every((record) => record.body)
-  ) {
-    // A lujvo without the structured compound field has no composition that
-    // this page can show as words and rafsi. The line names only that
-    // missing field. A definition's etymology text can still describe the
-    // composition, so the line then points to it. A definition that did not
-    // load, or has no body, could hold either, so the line then says
-    // nothing.
-    const described = [...records.values()].some(
-      (record) =>
-        record.body &&
-        (record.body.etymology.text.length || record.body.etymology.formation),
-    );
-    composition.append(
-      text(
-        described
-          ? "No structured composition is recorded for this lujvo. See Etymology in its definitions."
-          : "No structured composition is recorded for this lujvo.",
-        "meta",
-      ),
-    );
-  } else composition.hidden = true;
-  // Rafsi line from claims.
+  const headerLanguage = new Map<string, string>();
+  const revisions: LoadedRecord<DefinitionBody>[] = [];
+  let active = requestedLanguage;
+  const visible = new Set(word.definitions);
+  const countsSettled = () =>
+    word.definitions.every((definition) => headerLanguage.has(definition));
+  const languageMatches = (language: string) =>
+    active === "all" || language === active;
+  composition.hidden = true;
   const claims: {
     assignment: string;
     status: string;
-    claims: LoadedRecord<RafsiBody>[];
+    ids: string[];
+    claims: (LoadedRecord<RafsiBody> | null)[];
+    line: HTMLElement;
+    name: HTMLElement | null;
+    rows: HTMLElement[];
+    failed: Set<number>;
   }[] = [];
-  for (const assignment of word.assignments) {
-    const loaded: LoadedRecord<RafsiBody>[] = [];
-    for (const claim of assignment.claims) {
-      try {
-        loaded.push(await loadRecord<RafsiBody>(claim, word.snapshot));
-      } catch {}
-    }
-    claims.push({
-      assignment: assignment.id,
-      status: assignment.status,
-      claims: loaded,
-    });
-  }
-  if (!context.live()) return;
   rafsiLine.append(text("rafsi: "));
-  if (!claims.length) rafsiLine.append(text("none yet", "meta"));
+  if (!word.assignments.length) rafsiLine.append(text("none yet", "meta"));
   else
-    claims.forEach((entry, index) => {
+    word.assignments.forEach((assignment, index) => {
       if (index) rafsiLine.append(text(", "));
-      const spellingText =
-        entry.claims.map((c) => c.body?.rafsi).find(Boolean) ??
-        "unidentified claim";
-      rafsiLine.append(
-        link(spellingText, routes.rafsi(spellingText), {
-          lang: "jbo",
-          class: "rafsi",
-        }),
-      );
-      if (entry.status !== "eligible")
-        rafsiLine.append(text(` (${entry.status})`, "meta"));
+      const line = el("span", { text: "Loading…" });
+      claims.push({
+        assignment: assignment.id,
+        status: assignment.status,
+        ids: assignment.claims,
+        claims: assignment.claims.map(() => null),
+        line,
+        name: null,
+        rows: [],
+        failed: new Set(),
+      });
+      rafsiLine.append(line);
+      if (assignment.status !== "eligible")
+        rafsiLine.append(text(` (${assignment.status})`, "meta"));
     });
   rafsiLine.append(
     text(" · "),
@@ -397,34 +351,19 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       style: "font-size:14px",
     }),
   );
-  // Language tabs.
-  const languages = [...byLanguage.keys()]
-    .filter((tag) => tag === requestedLanguage || listedLanguage(tag))
-    .sort();
-  const active = languages.includes(requestedLanguage)
-    ? requestedLanguage
-    : "all";
   const tabs = el("nav", {
     class: "tabs",
     "aria-label": "Definition language",
   });
-  for (const language of languages)
-    tabs.append(
-      link(null, routes.word(spelling, language), {
-        class: "tab",
-        "aria-current": active === language ? "true" : undefined,
-      }),
-    );
-  for (const [index, language] of languages.entries())
-    tabs.children[index].append(
-      text(languageName(language)),
-      text(String(byLanguage.get(language)!.length), "meta"),
-    );
+  const languageTabs = new Map<string, HTMLElement>();
   const allTab = link(null, `${routes.word(spelling)}?lang=all`, {
     class: "tab",
     "aria-current": active === "all" ? "true" : undefined,
   });
-  allTab.append(text("All"), text(String(word.definitions.length), "meta"));
+  allTab.append(
+    text("All"),
+    text(String(word.definitions.length), "meta"),
+  );
   tabs.append(allTab);
   main.append(tabs);
   // On a phone the tab strip scrolls sideways. Bring the selected tab into
@@ -474,8 +413,130 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         layers: [],
         unavailable_scores: [],
       }
-    : await viewPromise;
-  if (!context.live()) return;
+    : {
+        personal: false,
+        reason: null,
+        snapshot: word.snapshot,
+        view: word.view,
+        calculation: word.calculation,
+        scores: word.scores,
+        layers: word.layers,
+        unavailable_scores: word.unavailable_scores,
+      };
+  // The order on screen. Personal scores can change `view` before the reader
+  // asks to see that order, and a late card joins the order that is on screen.
+  let shown = view;
+  const later: (() => void)[] = [];
+  let shell = false;
+  let chain = Promise.resolve();
+  let scored: HTMLElement | null = null;
+  // A press on the scored part holds layout changes until the click ends.
+  // A press elsewhere, such as the copy control, does not hold them.
+  const blocksLayout = () =>
+    pressed &&
+    pressTarget instanceof Node &&
+    scored?.contains(pressTarget) === true;
+  const still = (work: () => void) => {
+    chain = chain.then(async () => {
+      try {
+        if (!context.live() || !scored?.isConnected) return;
+        if (blocksLayout()) await pressFinished();
+        if (!context.live() || !scored?.isConnected) return;
+        work();
+      } catch (error) {
+        console.error(error);
+      }
+    });
+  };
+  const afterShell = (work: () => void) => {
+    if (shell) still(work);
+    else later.push(work);
+  };
+  const bodyStarted = new Set<string>();
+  const readBody = (definition: string) => {
+    if (records.has(definition) || bodyStarted.has(definition)) return;
+    bodyStarted.add(definition);
+    void loadDefinition(definition, word.snapshot).then(
+      (record) => {
+        records.set(definition, record);
+        const at = revisions.findIndex(
+          (item) => item.envelope.id === definition,
+        );
+        if (at >= 0) revisions[at] = record;
+        afterShell(() => placeRecord(definition));
+      },
+      (error) => {
+        failures.set(definition, describe(error));
+        afterShell(() => placeFailure(definition, describe(error)));
+      },
+    );
+  };
+  const syncVisible = () => {
+    visible.clear();
+    for (const definition of word.definitions) {
+      const language = headerLanguage.get(definition);
+      if (
+        language === undefined ||
+        languageMatches(language) ||
+        failures.has(definition)
+      )
+        visible.add(definition);
+    }
+  };
+  const considerFallback = () => {
+    if (active === "all" || !countsSettled()) return;
+    if ([...headerLanguage.values()].some((language) => language === active))
+      return;
+    active = "all";
+    for (const definition of word.definitions) readBody(definition);
+  };
+  let placeRecord = (_definition: string) => {};
+  let placeFailure = (_definition: string, _reason: string) => {};
+  let noteHeader = () => {};
+  let showClaim = (
+    _entry: (typeof claims)[number],
+    _index: number,
+  ) => {};
+  let showClaimFailure = (
+    _entry: (typeof claims)[number],
+    _index: number,
+    _reason: string,
+  ) => {};
+  for (const definition of word.definitions)
+    void loadEnvelope(definition, word.snapshot).then(
+      (envelope) => {
+        const raw = envelope.header.action.language;
+        const language = typeof raw === "string" && raw ? raw : "und";
+        headerLanguage.set(definition, language);
+        if (!revisions.some((item) => item.envelope.id === definition))
+          revisions.push({
+            envelope,
+            body: null,
+            rawBody: null,
+            bodyError: null,
+          });
+        if (languageMatches(language)) readBody(definition);
+        afterShell(() => noteHeader());
+      },
+      (error) => {
+        failures.set(definition, describe(error));
+        afterShell(() => placeFailure(definition, describe(error)));
+      },
+    );
+  for (const entry of claims)
+    entry.ids.forEach((claimId, index) => {
+      void loadRecord<RafsiBody>(claimId, word.snapshot).then(
+        (record) => {
+          entry.claims[index] = record;
+          afterShell(() => showClaim(entry, index));
+        },
+        (error) => {
+          afterShell(() =>
+            showClaimFailure(entry, index, describe(error)),
+          );
+        },
+      );
+    });
   const own = app.session.preferences.myJudgmentsFirst
     ? await app.own.registers()
     : null;
@@ -503,6 +564,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   // The part of the page that depends on scores. It is built once. A
   // settled ranking updates it in place.
   const part = el("div", { class: "word-scored" });
+  scored = part;
   main.append(part);
   // The current reason for unavailable personal scores. Each score control
   // reads it through a getter.
@@ -529,9 +591,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     el("summary", {}, icon("chevron", "chev"), "Source and scores"),
     el("div", { class: "body" }, provenance),
   );
-  const visible = new Set(
-    active === "all" ? records.keys() : (byLanguage.get(active) ?? []),
-  );
   // Without a calculation the server makes no ranking claim. A calculation
   // from a profile this client does not know makes none that this client can
   // show. In both cases definitions follow event order.
@@ -553,12 +612,15 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     const ordered: { id: string; layer: number | null }[] = [];
     for (const [index, layer] of rankedLayers.entries())
       for (const definition of layer)
-        if (visible.has(definition) && !shown.has(definition)) {
+        if (
+          word.definitions.includes(definition) &&
+          !shown.has(definition)
+        ) {
           shown.add(definition);
           ordered.push({ id: definition, layer: index });
         }
     for (const definition of word.definitions)
-      if (visible.has(definition) && !shown.has(definition))
+      if (!shown.has(definition))
         ordered.push({ id: definition, layer: null });
     if (own)
       ordered.sort(
@@ -566,7 +628,11 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
           (a.layer ?? rankedLayers.length) - (b.layer ?? rankedLayers.length) ||
           Number(hasJudgment(b.id)) - Number(hasJudgment(a.id)),
       );
-    return { ordered, rankedLayers, unknownProfile };
+    return {
+      ordered: ordered.filter((item) => visible.has(item.id)),
+      rankedLayers,
+      unknownProfile,
+    };
   };
   const profileNote = (v: ViewScores) =>
     p(
@@ -614,7 +680,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     if (orderText.data !== sentence) orderText.data = sentence;
   };
   if (judgmentsNote) part.append(judgmentsNote);
-  const allRecords = [...records.values()];
   if (
     word.definitions.length &&
     word.definitions.every((d) => statusOf(d) === "deprecated")
@@ -646,27 +711,9 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       calculation: v.calculation,
     };
   };
-  // One block per visible definition, built once.
+  // One node per definition. A late body replaces its own node.
   const blocks = new Map<string, HTMLElement>();
-  for (const { id: definition } of orderOf(view).ordered) {
-    const block = definitionBlock(app, records.get(definition)!, {
-      ...scoreFor(view, definition),
-      personal: view.personal,
-      get reason() {
-        return live.reason;
-      },
-      status: statusOf(definition),
-      revisions: allRecords,
-      word,
-      context,
-      onChange: refresh,
-      // Score details show reviewers, which a first personal draw does not
-      // know yet. The update adds them.
-      deferScoreDetails: personal,
-    });
-    block.dataset.key = definition;
-    blocks.set(definition, block);
-  }
+  const layerNotes = new Map<number, HTMLElement>();
   const layerNote = (
     v: ViewScores,
     rankedLayers: string[][],
@@ -694,10 +741,13 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     const why = deprecated
       ? "Retired definitions are not ranked against each other."
       : `The pairwise comparisons do not put the definitions in this group in one order.${allZero ? " Every score in this group is zero." : ""}`;
-    return p(
-      `${plural(size, "alternative")} with unresolved order. ${why} ${myJudgmentsFirst ? "Your judgments appear first within this layer." : "Presentation order follows event IDs."}`,
-      "meta layer-note",
-    );
+    const sentence = `${plural(size, "alternative")} with unresolved order. ${why} ${myJudgmentsFirst ? "Your judgments appear first within this layer." : "Presentation order follows event IDs."}`;
+    let node = layerNotes.get(layer);
+    if (!node) {
+      node = p(sentence, "meta layer-note");
+      layerNotes.set(layer, node);
+    } else if (node.textContent !== sentence) node.textContent = sentence;
+    return node;
   };
   const currentOrder = () =>
     [...list.children]
@@ -719,16 +769,21 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         if (noteNode) sequence.push(noteNode);
       }
       lastLayer = layer;
-      const block = blocks.get(definition)!;
+      const block = blocks.get(definition);
+      if (!block) continue;
       block.classList.toggle("secondary", layer !== null && layer > 0);
-      block.querySelector(":scope > .no-rank")?.remove();
-      if (layer === null && !(v.personal && v.reason) && !unknownProfile)
-        block.append(
-          p(
-            `No ranking position is available for this definition in the ${v.personal ? "personal view layers" : "server layers"}.`,
-            "meta no-rank",
-          ),
-        );
+      const needsRank =
+        layer === null && !(v.personal && v.reason) && !unknownProfile;
+      const rankNote = block.querySelector(":scope > .no-rank");
+      if (needsRank) {
+        if (!rankNote)
+          block.append(
+            p(
+              `No ranking position is available for this definition in the ${v.personal ? "personal view layers" : "server layers"}.`,
+              "meta no-rank",
+            ),
+          );
+      } else rankNote?.remove();
       sequence.push(block);
     }
     const keep = new Set<Node>(sequence);
@@ -752,26 +807,19 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       if (sequence[i - 1].nextSibling !== sequence[i])
         list.insertBefore(sequence[i], sequence[i - 1].nextSibling);
   };
-  arrange(view);
-  for (const [definition, failure] of failures)
-    part.append(
-      el(
-        "div",
-        { class: "definition" },
-        p(
-          `Definition ${definition.slice(0, 20)}… is unavailable: ${failure}`,
-          "notice",
-        ),
-      ),
-    );
+  const addLanguage = () =>
+    active === "all"
+      ? app.session.preferences.definitionLanguage
+      : active;
+  const addDefinition = link(
+    "Add a definition",
+    `${routes.add}?word=${encodeURIComponent(spelling)}&lang=${encodeURIComponent(addLanguage())}`,
+    { class: "btn" },
+  );
   const after = el("div", { class: "after-definitions" });
   after.append(
     text("Know this word better?"),
-    link(
-      "Add a definition",
-      `${routes.add}?word=${encodeURIComponent(spelling)}&lang=${encodeURIComponent(active === "all" ? app.session.preferences.definitionLanguage : active)}`,
-      { class: "btn" },
-    ),
+    addDefinition,
     link(
       "Add a translation",
       `${routes.add}?word=${encodeURIComponent(spelling)}&translate=1`,
@@ -779,7 +827,366 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     ),
   );
   part.append(after);
-  // Rafsi claims section.
+  const blockOptions = (definition: string) => ({
+    ...scoreFor(view, definition),
+    personal: view.personal,
+    get reason() {
+      return live.reason;
+    },
+    status: statusOf(definition),
+    revisions,
+    word,
+    context,
+    onChange: refresh,
+    // Score details show reviewers, which a first personal draw does not
+    // know yet. The update adds them.
+    deferScoreDetails: personal,
+  });
+  const unavailableSlot = (definition: string, reason: string) => {
+    const slot = el(
+      "div",
+      { class: "definition" },
+      p(
+        `Definition ${definition.slice(0, 20)}… is unavailable: ${reason}`,
+        "notice",
+      ),
+    );
+    slot.dataset.key = definition;
+    slot.dataset.state = "failed";
+    return slot;
+  };
+  const placeholder = (definition: string) => {
+    const slot = el("div", { class: "definition", text: "Loading…" });
+    slot.dataset.key = definition;
+    slot.dataset.state = "pending";
+    return slot;
+  };
+  const cardFor = (
+    definition: string,
+    record: LoadedRecord<DefinitionBody>,
+  ) => {
+    const block = definitionBlock(app, record, blockOptions(definition));
+    block.dataset.key = definition;
+    block.dataset.state = "ready";
+    const prose = block.querySelector(":scope > .prose");
+    const kind = record.body?.classification.kind;
+    if (prose && kind) prose.after(p(kindLabel(kind), "meta definition-kind"));
+    return block;
+  };
+  const everyBodyValid = () =>
+    word.definitions.every((definition) => {
+      const record = records.get(definition);
+      return Boolean(record?.body) && !record?.bodyError;
+    });
+  const syncSummaries = () => {
+    if (!word.definitions.length || !everyBodyValid()) {
+      kindTag.textContent = "";
+      composition.replaceChildren();
+      composition.hidden = true;
+      return;
+    }
+    const loaded = word.definitions.map(
+      (definition) => records.get(definition)!,
+    );
+    const kinds = new Set(
+      loaded
+        .map((record) => record.body?.classification.kind)
+        .filter((kind) => kind !== undefined),
+    );
+    kindTag.textContent = [...kinds].map(kindLabel).join(" · ");
+    const compound = loaded
+      .map((record) => record.body?.etymology.compound)
+      .find((item) => item);
+    composition.replaceChildren();
+    if (compound) {
+      const words = compound.components
+        .map((component, index) => [
+          index ? text(" + ") : null,
+          link(component.word.spelling, routes.word(component.word.spelling), {
+            lang: "jbo",
+          }),
+        ])
+        .flat()
+        .filter((node) => node !== null);
+      composition.hidden = false;
+      composition.append(
+        ...words,
+        text(
+          ` · ${compound.components.map((component) => component.rafsi).join(" + ")}`,
+        ),
+      );
+      return;
+    }
+    if (kinds.has("lujvo")) {
+      const described = loaded.some(
+        (record) =>
+          record.body &&
+          (record.body.etymology.text.length ||
+            record.body.etymology.formation),
+      );
+      composition.hidden = false;
+      composition.append(
+        text(
+          described
+            ? "No structured composition is recorded for this lujvo. See Etymology in its definitions."
+            : "No structured composition is recorded for this lujvo.",
+          "meta",
+        ),
+      );
+      return;
+    }
+    composition.hidden = true;
+  };
+  let relatedSection: HTMLElement | null = null;
+  let relatedLine: HTMLElement | null = null;
+  const relatedSpellings = () => {
+    const related = new Set<string>();
+    for (const definition of word.definitions) {
+      if (!visible.has(definition)) continue;
+      const body = records.get(definition)?.body;
+      if (!body) continue;
+      for (const component of body.etymology.compound?.components ?? [])
+        related.add(component.word.spelling);
+      for (const place of body.frame?.places ?? [])
+        for (const derivation of place.derivation)
+          related.add(derivation.word.spelling);
+      for (const paragraph of body.text ?? [])
+        for (const node of paragraph)
+          if (typeof node === "object" && node && "word" in node)
+            related.add(node.word.spelling);
+    }
+    related.delete(spelling);
+    return [...related].sort();
+  };
+  const selectionInside = (node: Node | null) => {
+    const selection = getSelection();
+    return Boolean(
+      node &&
+        selection &&
+        selection.rangeCount &&
+        !selection.isCollapsed &&
+        node.contains(selection.anchorNode),
+    );
+  };
+  const syncRelated = () => {
+    const spellings = relatedSpellings();
+    const inside = selectionInside(relatedSection);
+    if (!spellings.length) {
+      if (relatedSection && !inside) {
+        relatedSection.remove();
+        relatedSection = null;
+        relatedLine = null;
+      }
+      return;
+    }
+    if (!relatedSection || !relatedLine) {
+      relatedSection = el("section", {
+        "aria-labelledby": "rel-h",
+        style: "padding-top:20px",
+      });
+      relatedSection.append(
+        el("h2", {
+          id: "rel-h",
+          class: "section",
+          style: "margin-top:0",
+          text: "See also",
+        }),
+      );
+      relatedLine = el("p", { class: "muted related-words" });
+      relatedSection.append(relatedLine);
+      part.insertBefore(relatedSection, sourceDetails);
+    }
+    const line = relatedLine;
+    if (inside) {
+      const have = new Set(
+        [...line.querySelectorAll("a")].map((anchor) => anchor.textContent),
+      );
+      for (const spellingText of spellings) {
+        if (have.has(spellingText)) continue;
+        if (line.childNodes.length) line.append(text(" · "));
+        line.append(
+          link(spellingText, routes.word(spellingText), { lang: "jbo" }),
+        );
+      }
+      return;
+    }
+    line.replaceChildren();
+    spellings.forEach((spellingText, index) => {
+      if (index) line.append(text(" · "));
+      line.append(
+        link(spellingText, routes.word(spellingText), { lang: "jbo" }),
+      );
+    });
+  };
+  const ensureLanguageTab = (language: string) => {
+    if (!language || languageTabs.has(language)) return;
+    if (language !== requestedLanguage && !listedLanguage(language)) return;
+    const tab = link(null, routes.word(spelling, language), { class: "tab" });
+    const count = text("0", "meta");
+    count.hidden = true;
+    tab.append(text(languageName(language)), count);
+    languageTabs.set(language, tab);
+    const ordered = [...languageTabs.keys()].sort();
+    const next = ordered[ordered.indexOf(language) + 1];
+    tabs.insertBefore(tab, next ? languageTabs.get(next)! : allTab);
+  };
+  const syncTabCounts = () => {
+    const settled = countsSettled();
+    for (const [language, tab] of languageTabs) {
+      const count = tab.querySelector<HTMLElement>(":scope > .meta");
+      if (!count) continue;
+      let total = 0;
+      for (const value of headerLanguage.values())
+        if (value === language) total += 1;
+      count.textContent = String(total);
+      count.hidden = !settled;
+    }
+  };
+  const markCurrent = () => {
+    for (const tab of tabs.querySelectorAll("[aria-current]"))
+      tab.removeAttribute("aria-current");
+    const current = active === "all" ? allTab : languageTabs.get(active);
+    current?.setAttribute("aria-current", "true");
+  };
+  const install = (
+    definition: string,
+    previous: HTMLElement | undefined,
+    card: HTMLElement,
+  ) => {
+    blocks.set(definition, card);
+    if (previous?.isConnected) {
+      const focused = document.activeElement;
+      const hadFocus = focused !== null && previous.contains(focused);
+      previous.replaceWith(card);
+      if (hadFocus) {
+        card.tabIndex = -1;
+        card.focus();
+      }
+    }
+    syncSummaries();
+    syncRelated();
+    if (visible.has(definition)) arrange(shown);
+  };
+  placeRecord = (definition: string) => {
+    const record = records.get(definition);
+    if (!record) return;
+    const previous = blocks.get(definition);
+    if (previous?.dataset.state === "ready") return;
+    install(
+      definition,
+      previous,
+      record.body
+        ? cardFor(definition, record)
+        : unavailableSlot(
+            definition,
+            record.bodyError ?? "This signed header has no available body.",
+          ),
+    );
+  };
+  placeFailure = (definition: string, reason: string) => {
+    const previous = blocks.get(definition);
+    if (
+      previous?.dataset.state === "ready" ||
+      previous?.dataset.state === "failed"
+    )
+      return;
+    install(definition, previous, unavailableSlot(definition, reason));
+  };
+  noteHeader = () => {
+    considerFallback();
+    syncVisible();
+    for (const language of new Set(headerLanguage.values()))
+      ensureLanguageTab(language);
+    syncTabCounts();
+    markCurrent();
+    addDefinition.setAttribute(
+      "href",
+      `${routes.add}?word=${encodeURIComponent(spelling)}&lang=${encodeURIComponent(addLanguage())}`,
+    );
+    showCurrentTab();
+    arrange(shown);
+  };
+  const claimName = (entry: (typeof claims)[number]) =>
+    entry.claims.map((claim) => claim?.body?.rafsi).find(Boolean);
+  const fillClaimRow = (row: HTMLElement, claim: LoadedRecord<RafsiBody>) => {
+    row.replaceChildren(
+      text("Claimed by "),
+      identityLink(claim.envelope.header.issuer),
+      text(" · "),
+      link("record", routes.definition(claim.envelope.id), {
+        class: "touch-link",
+      }),
+    );
+    if (claim.body?.rationale.length)
+      row.append(renderRichText(claim.body.rationale, { placeHref: null }));
+    row.dataset.state = "ready";
+  };
+  const showRafsiName = (entry: (typeof claims)[number]) => {
+    const rafsi = claimName(entry);
+    if (!rafsi || !entry.name) return;
+    entry.name.textContent = rafsi;
+    const existing = entry.line.querySelector("a");
+    if (existing) {
+      existing.textContent = rafsi;
+      return;
+    }
+    entry.line.replaceChildren(
+      link(rafsi, routes.rafsi(rafsi), { lang: "jbo", class: "rafsi" }),
+    );
+  };
+  showClaim = (entry, index) => {
+    const claim = entry.claims[index];
+    const row = entry.rows[index];
+    if (!claim || !row || row.dataset.state === "ready") {
+      showRafsiName(entry);
+      return;
+    }
+    fillClaimRow(row, claim);
+    showRafsiName(entry);
+  };
+  showClaimFailure = (entry, index, reason) => {
+    entry.failed.add(index);
+    const row = entry.rows[index];
+    if (
+      row &&
+      row.dataset.state !== "ready" &&
+      row.dataset.state !== "failed"
+    ) {
+      const claimId = entry.ids[index] ?? "";
+      row.replaceChildren(
+        p(`Claim ${claimId.slice(0, 20)}… is unavailable: ${reason}`, "notice"),
+      );
+      row.dataset.state = "failed";
+    }
+    const pending = entry.ids.some(
+      (_claimId, claimIndex) =>
+        !entry.claims[claimIndex] && !entry.failed.has(claimIndex),
+    );
+    if (!pending && !claimName(entry))
+      entry.line.textContent = "unidentified claim";
+  };
+  considerFallback();
+  syncVisible();
+  for (const definition of word.definitions) {
+    const record = records.get(definition);
+    const failure = failures.get(definition);
+    blocks.set(
+      definition,
+      record?.body
+        ? cardFor(definition, record)
+        : failure
+          ? unavailableSlot(definition, failure)
+          : record
+            ? unavailableSlot(
+                definition,
+                record.bodyError ??
+                  "This signed header has no available body.",
+              )
+            : placeholder(definition),
+    );
+  }
+  arrange(shown);
+  // Rafsi claims. Each claim fills its own row. The pair vote stays put.
   const rafsiSlots: {
     assignment: string;
     eligible: boolean;
@@ -793,22 +1200,21 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     for (const entry of claims) {
       const card = el("div", { class: "definition" });
       card.dataset.key = entry.assignment;
-      const rafsiSpelling =
-        entry.claims.map((c) => c.body?.rafsi).find(Boolean) ?? "unidentified";
+      const name = el("span", {
+        lang: "jbo",
+        class: "rafsi",
+        text: "unidentified",
+      });
+      entry.name = name;
       card.append(
-        el(
-          "p",
-          { class: "prose" },
-          el("span", { lang: "jbo", class: "rafsi", text: rafsiSpelling }),
-          text(` for ${spelling}`, "meta"),
-        ),
+        el("p", { class: "prose" }, name, text(` for ${spelling}`, "meta")),
       );
       const eligible = entry.status === "eligible";
-      const scored = scoreFor(view, entry.assignment);
+      const pairScore = scoreFor(view, entry.assignment);
       const byline = el("div", { class: "byline" });
       byline.append(
         text(
-          `${eligible ? "Eligible pair" : entry.status === "inactive" ? "Inactive pair" : "Pair status unknown"} · ${plural(entry.claims.length, "claim")}`,
+          `${eligible ? "Eligible pair" : entry.status === "inactive" ? "Inactive pair" : "Pair status unknown"} · ${plural(entry.ids.length, "claim")}`,
           "meta",
         ),
         el("span", { class: "spacer" }),
@@ -817,11 +1223,11 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         id: entry.assignment,
         word: id,
         describe: (value: string) =>
-          `${value === "bless" ? "Endorsing" : value === "curse" ? "Opposing" : "Clearing your judgment on"} rafsi ${rafsiSpelling} for ${spelling}`,
+          `${value === "bless" ? "Endorsing" : value === "curse" ? "Opposing" : "Clearing your judgment on"} rafsi ${name.textContent} for ${spelling}`,
       };
       const judgmentOptions = {
-        ...scored,
-        unavailable: !eligible || scored.unavailable,
+        ...pairScore,
+        unavailable: !eligible || pairScore.unavailable,
         personal: view.personal,
         get reason() {
           return live.reason;
@@ -842,62 +1248,26 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
           "meta",
         ),
       );
-      for (const claim of entry.claims) {
+      entry.claims.forEach((claim, index) => {
         const row = el("div", {
           class: "small claim-source",
           style: "margin-top:8px",
         });
-        row.append(
-          text("Claimed by "),
-          identityLink(claim.envelope.header.issuer),
-          text(" · "),
-          link("record", routes.definition(claim.envelope.id), {
-            class: "touch-link",
-          }),
-        );
-        if (claim.body?.rationale.length)
-          row.append(renderRichText(claim.body.rationale, { placeHref: null }));
+        if (claim) fillClaimRow(row, claim);
+        else row.append(text("Loading…"));
+        entry.rows[index] = row;
         card.append(row);
-      }
+      });
+      showRafsiName(entry);
       section.append(card);
     }
     part.append(section);
   }
-  // See also: component words and derivation sources.
-  const related = new Set<string>();
-  for (const record of allRecords) {
-    for (const component of record.body?.etymology.compound?.components ?? [])
-      related.add(component.word.spelling);
-    for (const place of record.body?.frame?.places ?? [])
-      for (const d of place.derivation) related.add(d.word.spelling);
-    for (const paragraph of record.body?.text ?? [])
-      for (const node of paragraph)
-        if (typeof node === "object" && node && "word" in node)
-          related.add(node.word.spelling);
-  }
-  related.delete(spelling);
-  if (related.size) {
-    const section = el("section", {
-      "aria-labelledby": "rel-h",
-      style: "padding-top:20px",
-    });
-    section.append(
-      el("h2", {
-        id: "rel-h",
-        class: "section",
-        style: "margin-top:0",
-        text: "See also",
-      }),
-    );
-    const line = el("p", { class: "muted related-words" });
-    [...related].sort().forEach((s, i) => {
-      if (i) line.append(text(" · "));
-      line.append(link(s, routes.word(s), { lang: "jbo" }));
-    });
-    section.append(line);
-    part.append(section);
-  }
   part.append(sourceDetails);
+  syncSummaries();
+  syncRelated();
+  shell = true;
+  for (const work of later.splice(0)) still(work);
   /** Whether the reader has started to read or act in the scored part. */
   const readerStarted = () => {
     const selection = getSelection();
@@ -910,10 +1280,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     );
   };
   if (personal)
-    void viewPromise.then(async (settled) => {
-      if (!context.live() || !part.isConnected) return;
-      await pressFinished();
-      if (!context.live() || !part.isConnected) return;
+    void viewPromise.then((settled) => {
+      afterShell(() => {
       view = settled;
       live.reason = settled.reason ?? undefined;
       // The line changes in place. Its leading parts keep their nodes
@@ -956,7 +1324,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       const order = orderOf(settled).ordered.map((o) => o.id);
       const same = order.join(" ") === currentOrder().join(" ");
       if (same || !readerStarted()) {
-        arrange(settled);
+        shown = settled;
+        arrange(shown);
         return;
       }
       // The reader has started to read. The definitions stay where they
@@ -966,7 +1335,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         button(
           "Show in score order",
           () => {
-            arrange(view);
+            shown = view;
+            arrange(shown);
             // The definition itself takes focus, so the focus ring is
             // visible. Its heading names it.
             const first = list.querySelector<HTMLElement>("article.definition");
@@ -992,6 +1362,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         ),
       );
       orderSlot.replaceChildren(offer);
+      });
     });
   void disclosure;
   void RequestError;
