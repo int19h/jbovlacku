@@ -38,7 +38,9 @@ test("enabled Node assistance requires a durable spending store", () => {
 });
 
 const reserved = (): AssistanceBudgetSnapshot => ({
-  version: 1,
+  version: 3,
+  networkHashKey: "ab".repeat(32),
+  days: [],
   entries: [
     {
       id: "synthetic-reservation",
@@ -46,6 +48,9 @@ const reserved = (): AssistanceBudgetSnapshot => ({
       reservedUsd: 0.5,
       settledUsd: 0,
       active: true,
+      networkHashes: [],
+      deadline: Date.now(),
+      costKnown: false,
     },
   ],
 });
@@ -237,8 +242,6 @@ test("Node persistent storage reserves before inference and enforces settled spe
     const reopened = (await recreatedStore.load())!;
     assert.equal(settled.version, 3);
     assert.equal(reopened.version, 3);
-    if (settled.version !== 3 || reopened.version !== 3)
-      throw new Error("The spending snapshot did not upgrade.");
     assert.equal(settled.networkHashKey === reopened.networkHashKey, true);
     assert.equal(/^[a-f0-9]{64}$/.test(reopened.networkHashKey), true);
     assert.equal(

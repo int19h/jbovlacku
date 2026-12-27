@@ -951,7 +951,8 @@ One SQLite write replaces the complete cost snapshot atomically. A failed write 
 Reservations reach durable storage before any provider request.
 A restart keeps interrupted jobs' outstanding reservations until their spending windows expire.
 Recovery starts those windows at the later of the restart time and the stored job deadline.
-A legacy record without a deadline uses the restart time. The lost job cannot report its final cost.
+The server reads only spending record version 3. A missing record starts a new ledger.
+If the record has any other version, the server refuses paid calls with `billing_unavailable`. The server does not change that record.
 The ledger keeps individual entries from the last 24 hours, daily sums for the last 30 closed UTC days, network hashes, and its private hash key.
 It contains no draft text or provider credential.
 An unreadable or unwritable ledger blocks new assistance jobs.
