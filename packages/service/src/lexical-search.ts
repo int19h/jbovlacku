@@ -23,6 +23,7 @@ import {
   PREVIEW_RAFSI_COUNT,
   PREVIEW_RAFSI_LENGTH,
 } from "../../search/src/preview-row.ts";
+import { claimCounts, rafsiInUse } from "./conversions.ts";
 
 /**
  * The fields a hit preview carries for its row: rafsi spellings for the
@@ -69,14 +70,14 @@ function wordRafsi(
       continue;
     // A claim that does not count (excluded, inert or bodyless) never hides
     // one that counts: only counting claims become the first of an assignment.
-    const counts =
-      evaluation.receipts[claim[0]]?.interpretation === "effective";
+    // A preview shows the rafsi only when a claim is in use now (counts and is
+    // not retired), not merely when it counts.
     const assignment = assignments.get(publication.assignment) ?? {
       first: null,
       shown: false,
     };
-    if (counts) {
-      assignment.shown = true;
+    if (claimCounts(evaluation, claim[0])) {
+      if (rafsiInUse(evaluation, claim[0])) assignment.shown = true;
       if (!assignment.first || claim[0] < assignment.first[0])
         assignment.first = claim;
     }

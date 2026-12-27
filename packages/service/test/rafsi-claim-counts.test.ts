@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   createEvent,
+  createEvaluationSession,
   canonicalize,
   contentHash,
+  extractHostVerifiedRecord,
   identityFromSeed,
   initializeCore,
   rafsiPairId,
@@ -15,6 +17,7 @@ import {
   wordId,
 } from "../../core/src/index.ts";
 import { DictionaryService, type ServiceOptions } from "../src/service.ts";
+import { claimCounts, rafsiInUse, claimEvidenceMissing } from "../src/conversions.ts";
 import {
   FileObjectStore,
   SqliteCoordinator,
@@ -129,7 +132,7 @@ async function fixture(extra: Partial<ServiceOptions> = {}) {
   };
   const wordRead = async () =>
     read(`/words/${wordId(bangu)}?snapshot=${await snapshot()}&view=${view.envelope.id}`);
-  return { view, read, admit, snapshot, search, entries2, wordRead };
+  return { view, service, read, admit, snapshot, search, entries2, wordRead };
 }
 
 test("an excluded claim counts nowhere: search, packages and the word read", async () => {
@@ -202,4 +205,82 @@ test("the receipt answer names the ignored safe entries in signed order", async 
   assert.equal(receipt.interpretation, "effective");
   assert.ok(receipt.reasons.includes("safe_entries_ignored"));
   assert.deepEqual(receipt.ignored_safe, signedOrder);
+});
+
+test("a claim with a missing body makes rafsi_complete false, then true when the body arrives", async () => {
+  const f = await fixture();
+  const definition = def(1, "1".repeat(32));
+  const claimEv = claim(2, "ban", "2".repeat(32));
+  const complete = async () => {
+    const entries = await f.entries2();
+    return entries.find((e: any) => e.event === definition.envelope.id).rafsi_complete;
+  };
+  await f.admit(compact(f.view), compact(definition), compact(claimEv, "missing"));
+  assert.equal(await complete(), false, "missing body leaves the list incomplete");
+  // Supplying the body to the already-admitted envelope counts the claim and
+  // completes the list again. The envelope is a duplicate; only the body is new.
+  await f.service.admitMany([compact(claimEv)]);
+  await f.service.flushMaterialization();
+  assert.equal(await complete(), true, "the arrived body completes the list");
+});
+
+test("an excluded claim with a missing body leaves rafsi_complete true", async () => {
+  const f = await fixture();
+  const definition = def(1, "1".repeat(32));
+  const claimEv = claim(2, "ban", "2".repeat(32));
+  const notice = compromise(2, [], [], "3".repeat(32));
+  await f.admit(compact(f.view), compact(definition), compact(claimEv, "missing"), compact(notice));
+  const entries = await f.entries2();
+  const entry = entries.find((e: any) => e.event === definition.envelope.id);
+  assert.equal(entry.rafsi_complete, true, "an excluded claim is not missing evidence");
+  assert.deepEqual(entry.rafsi, [], "and it indexes no spelling");
+});
+
+test("the three questions about a claim have distinct answers", async () => {
+  const view = createEvent(seed(31), [], "a".repeat(32),
+    { kind: "view.publish", parents: [] },
+    {
+      name: "three questions", description: [], notes: [], roots: [],
+      rafsi_threshold: { numerator: 1, denominator: 1 }, H: { numerator: 3, denominator: 1 },
+      alpha: { numerator: 1, denominator: 2 }, excluded: [], calculation: "simple-routes-bounds-v1",
+      work: 1000, import_sets: [], account_witnesses: [], account_authority: false,
+    });
+  const definition = def(1, "1".repeat(32));
+  const active = claim(3, "ban", "5".repeat(32));
+  const retired = claim(4, "ba", "6".repeat(32));
+  const retire = createEvent(seed(4), [retired.envelope.id], "6b".padEnd(32, "0"),
+    { kind: "status.set", target: retired.envelope.id, value: "deprecated" }, null);
+  const bodyless = claim(5, "bau", "7".repeat(32));
+  const excluded = claim(6, "be", "8".repeat(32));
+  const notice = compromise(6, [], [], "9".repeat(32));
+  const wire = (ev: ReturnType<typeof createEvent>, body: "present" | "missing" = "present") => {
+    const envBytes = utf8(canonicalize(utf8(JSON.stringify(ev.envelope))));
+    const bodyBytes = body === "missing" || ev.body === null ? undefined
+      : utf8(canonicalize(utf8(JSON.stringify(ev.body))));
+    return extractHostVerifiedRecord(envBytes, bodyBytes);
+  };
+  const session = createEvaluationSession({ selected_view: view.envelope.id, import_selections: {} });
+  for (const r of [wire(view), wire(definition), wire(active), wire(retired), wire(retire),
+    wire(bodyless, "missing"), wire(excluded, "missing"), wire(notice)])
+    session.addHostVerifiedRecord(r);
+  const handle = session.finish();
+  const evaluation = handle.state;
+  const id = (ev: ReturnType<typeof createEvent>) => ev.envelope.id;
+  // Active: counts, in use, no missing evidence.
+  assert.ok(claimCounts(evaluation, id(active)));
+  assert.ok(rafsiInUse(evaluation, id(active)));
+  assert.ok(!claimEvidenceMissing(evaluation, id(active)));
+  // Retired: still counts, but not in use now.
+  assert.ok(claimCounts(evaluation, id(retired)));
+  assert.ok(!rafsiInUse(evaluation, id(retired)));
+  assert.ok(!claimEvidenceMissing(evaluation, id(retired)));
+  // Bodyless and unexcluded: does not count, not in use, evidence missing.
+  assert.ok(!claimCounts(evaluation, id(bodyless)));
+  assert.ok(!rafsiInUse(evaluation, id(bodyless)));
+  assert.ok(claimEvidenceMissing(evaluation, id(bodyless)));
+  // Excluded and bodyless: does not count, not in use, but not missing evidence.
+  assert.ok(!claimCounts(evaluation, id(excluded)));
+  assert.ok(!rafsiInUse(evaluation, id(excluded)));
+  assert.ok(!claimEvidenceMissing(evaluation, id(excluded)));
+  handle.free();
 });

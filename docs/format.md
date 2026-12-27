@@ -492,7 +492,7 @@ Uncertain status does not silently restore an older active value. It excludes th
 A new, independently trusted revision remains possible. Version 1 does not resolve contested status authority through timestamps or operator guesses. Historical signatures remain visible with the cutoff that excludes their authority.
 A stolen key can name a dishonest frontier or erase useful authority. Cryptography cannot distinguish the legitimate holder from another key holder.
 
-A resolved transfer or compromise cutoff excludes publications outside retained history. Their receipts are inert even if content is unavailable. Report `outside_retained_history` in every answer about an excluded publication or its conversions.
+A resolved transfer or compromise cutoff excludes publications outside retained history. Their receipts are inert even if content is unavailable. The publication itself has eligibility `inactive` and status `unavailable`, whatever its own status actions say. Report `outside_retained_history` in every answer about an excluded publication or its conversions.
 Keep available content readable. Other actors can still judge the same targets. Keep their judgments. The publication and its conversions have no score or layer.
 Ignore the publication in the word and rafsi tests. A pair with only excluded claims cannot compete. Another retained claim of the pair can still qualify. An exclusion is neither a withdrawal nor a missing body. A pending cutoff alone does not establish exclusion.
 Excluded judgments, trust actions, status actions, profiles, reports, account actions, and bridge actions have no effective value.

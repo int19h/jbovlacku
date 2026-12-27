@@ -195,6 +195,33 @@ export function virtualTarget(
 }
 
 /**
+ * Three questions about a rafsi claim, each with its own answer. They differ in
+ * rare cases, so no one of them stands in for another.
+ */
+/** Does the claim count at all? An effective receipt; an excluded claim does not. */
+export function claimCounts(evaluation: Evaluation, id: string): boolean {
+  return evaluation.receipts[id]?.interpretation === "effective";
+}
+/** Is this rafsi in use now, so that a preview shows it? It counts and is not
+ * retired: neither the claim nor all definitions of its word are withdrawn. */
+export function rafsiInUse(evaluation: Evaluation, id: string): boolean {
+  return (
+    claimCounts(evaluation, id) &&
+    evaluation.publications[id]?.eligible !== "inactive"
+  );
+}
+/** Is evidence missing, so that the list of rafsi is incomplete? A claim that is
+ * not excluded and whose body is not here. */
+export function claimEvidenceMissing(evaluation: Evaluation, id: string): boolean {
+  const receipt = evaluation.receipts[id];
+  return (
+    !!receipt &&
+    !receipt.reasons.includes("outside_retained_history") &&
+    receipt.body !== "valid"
+  );
+}
+
+/**
  * The selected publications of a word and, for a converted spelling, its
  * conversion groups and virtual definitions. It reads only the publications of
  * these words. Without a spelling, it does no morphology work.
