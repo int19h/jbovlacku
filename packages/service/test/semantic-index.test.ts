@@ -224,26 +224,81 @@ test("identical inputs share fresh vectors without merging events or bodies", as
     assert.equal((await store.coverage(other.id)).pending, 10);
   }));
 
+test("a projection version bump reuses paid vectors for unchanged inputs", async () =>
+  fixture(async (store) => {
+    const rows = documents(3, true).map((row) => ({
+      ...row,
+      extraction_version: semanticProjectionVersion() - 1,
+    }));
+    const job = await prepared(store, rows);
+    const provider = embedder();
+    await new SemanticIndexer(store, provider).run(job.id);
+    assert.equal(provider.calls.length, 1);
+    // The same inputs under the new extraction version reuse the paid vectors:
+    // the counting provider receives no further call.
+    const bumped = rows.map((row) => ({
+      ...row,
+      extraction_version: semanticProjectionVersion(),
+    }));
+    const next = await prepared(store, bumped, hash(2001));
+    await new SemanticIndexer(store, provider).run(next.id);
+    assert.equal(provider.calls.length, 1);
+    assert.equal((await store.coverage(next.id)).indexed, 3);
+  }));
+
 test("partial indexing resumes only unfinished inputs and uses bounded concurrent batches", async () =>
   fixture(async (store) => {
     const job = await prepared(store, documents(25));
     let active = 0;
     let peak = 0;
+    let holdFirst = false;
+    let released = false;
+    let releaseFirst = () => {};
+    let firstHeld = Promise.resolve();
+    let overlapTimer: ReturnType<typeof setTimeout> | undefined;
     const provider = embedder(async (_, operation) => {
-      peak = Math.max(peak, ++active);
+      const mine = ++active;
+      peak = Math.max(peak, mine);
       assert(
         (await store.batches(job.id)).some(
           (batch) => batch.operation === operation && batch.state === "sent",
         ),
       );
-      await new Promise((resolve) => setTimeout(resolve, 4));
+      if (holdFirst && !released) {
+        if (mine >= 2) {
+          released = true;
+          releaseFirst();
+        } else await firstHeld;
+      }
       active--;
     });
     const indexer = new SemanticIndexer(store, provider);
     const partial = await indexer.run(job.id, { maxBatches: 1 });
     assert.equal(partial.coverage.indexed, 8);
     assert.equal(partial.generation.state, "paused");
-    const completed = await indexer.run(job.id, { concurrency: 2 });
+    holdFirst = true;
+    firstHeld = new Promise<void>((resolve, reject) => {
+      releaseFirst = () => {
+        clearTimeout(overlapTimer);
+        resolve();
+      };
+      overlapTimer = setTimeout(
+        () =>
+          reject(
+            new Error(
+              "Timed out after 15000 ms. The second concurrent batch did not start.",
+            ),
+          ),
+        15_000,
+      );
+    });
+    let completed;
+    try {
+      completed = await indexer.run(job.id, { concurrency: 2 });
+    } finally {
+      clearTimeout(overlapTimer);
+      releaseFirst();
+    }
     assert.equal(completed.generation.state, "completed");
     assert.equal(peak, 2);
     assert.equal(provider.calls.length, 4);

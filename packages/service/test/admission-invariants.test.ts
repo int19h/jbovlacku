@@ -859,15 +859,19 @@ async function stopServerGracefully(srv: RunningServer): Promise<void> {
 }
 
 async function waitForMaterializedManifest(port: number): Promise<any> {
-  for (let i = 0; i < 200; i++) {
+  const start = performance.now();
+  for (;;) {
     const res = await httpRequest(port, "GET", "/api/v1/manifest");
     assert.equal(res.status, 200);
     const manifest = JSON.parse(res.body);
     if (manifest.accepted_cursor === manifest.materialized_cursor)
       return manifest;
+    if (performance.now() - start >= 60_000)
+      throw new Error(
+        "Timed out after 60000 ms. The materialized cursor did not catch up.",
+      );
     await new Promise((r) => setTimeout(r, 50));
   }
-  throw new Error("Timed out waiting for materialized_cursor to catch up.");
 }
 
 test("7.6.5 process stops after object files, during commit, after commit before 201, and after 201 recover cleanly with exact manifest", async () => {

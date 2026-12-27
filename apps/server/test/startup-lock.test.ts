@@ -329,10 +329,15 @@ test("4.6.2 SIGTERM during startup exits 0 within 2s and both SIGTERM and SIGKIL
     while (
       !existsSync(join(dataDir, ".node-data-lock")) &&
       !existsSync(join(dataDir, ".node-data-lock.sqlite")) &&
-      Date.now() - lockWaitStart < 5000
+      Date.now() - lockWaitStart < 30000
     ) {
       await new Promise((done) => setTimeout(done, 2));
     }
+    assert.ok(
+      existsSync(join(dataDir, ".node-data-lock")) ||
+        existsSync(join(dataDir, ".node-data-lock.sqlite")),
+      "The child did not create the data lock.",
+    );
     const earlyStop = await early.killAndWait("SIGTERM");
 
     const afterEarly = track(spawnServerProcess(dataDir, assetsDir));
@@ -345,6 +350,7 @@ test("4.6.2 SIGTERM during startup exits 0 within 2s and both SIGTERM and SIGKIL
       0,
       `Expected exit code 0 on startup SIGTERM, got code=${earlyStop.code} signal=${earlyStop.signal} stderr=${early.stderr()}`,
     );
+    // The two seconds start when the signal is sent, after the lock exists.
     assert.ok(
       earlyStop.elapsedMs <= 2000,
       `Expected startup SIGTERM exit <= 2000ms, took ${earlyStop.elapsedMs}ms`,

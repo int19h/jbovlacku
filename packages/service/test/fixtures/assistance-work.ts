@@ -1,4 +1,5 @@
 import type { AssistanceService } from "../../src/assistance.ts";
+import { waitFor } from "./wait-for.ts";
 
 /** Wait for detached test jobs and their final durable budget write. */
 export async function waitForAssistance(
@@ -8,13 +9,10 @@ export async function waitForAssistance(
     running: number;
     budgetTail: Promise<void>;
   };
-  for (let attempt = 0; attempt < 2000; attempt++) {
+  await waitFor(async () => {
     await service.drainEmbeddingTransports();
-    if (state.running === 0) {
-      await state.budgetTail;
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1));
-  }
-  throw new Error("The mocked assistance jobs did not finish.");
+    if (state.running !== 0) return false;
+    await state.budgetTail;
+    return true;
+  }, "The mocked assistance jobs did not finish.");
 }

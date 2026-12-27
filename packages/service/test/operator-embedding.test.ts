@@ -13,6 +13,7 @@ import {
   requestEmbedding,
   OPERATOR_EMBEDDING_LIMITS,
 } from "../src/embedding.ts";
+import { waitFor } from "./fixtures/wait-for.ts";
 
 before(async () =>
   initializeCore(
@@ -31,12 +32,8 @@ function deferred() {
   });
   return { promise, resolve };
 }
-async function until(condition: () => boolean) {
-  for (let i = 0; i < 1000; i++) {
-    if (condition()) return;
-    await new Promise((resolve) => setTimeout(resolve, 1));
-  }
-  throw new Error("The mocked provider did not become active.");
+function until(condition: () => boolean, what: string) {
+  return waitFor(condition, what);
 }
 function response(count: number, dense = false) {
   return Response.json({
@@ -100,7 +97,10 @@ test("operator embedding exceeds server slots and budgets while recording charge
     service.embed(inputs(16), { route: "nebius", kind: "index" }),
   );
   try {
-    await until(() => active === 8);
+    await until(
+      () => active === 8,
+      "Eight embedding requests did not become active.",
+    );
     await assert.rejects(
       service.embed(inputs(), { route: "nebius", kind: "index" }),
       {
@@ -181,7 +181,10 @@ test("server indexing keeps its original input, slot, and spending limits", asyn
     }),
   ];
   try {
-    await until(() => active === 2);
+    await until(
+      () => active === 2,
+      "Two embedding requests did not become active.",
+    );
     await assert.rejects(
       service.embed(inputs(), { route: "nebius", kind: "index" }),
       {
@@ -244,7 +247,10 @@ test("an operator run ceiling includes concurrent reservations and releases unus
     service.embed(inputs(), { route: "nebius", kind: "index" }),
   ];
   try {
-    await until(() => active === 2);
+    await until(
+      () => active === 2,
+      "Two embedding requests did not become active.",
+    );
     await assert.rejects(
       service.embed(inputs(), { route: "nebius", kind: "index" }),
       {
@@ -441,7 +447,7 @@ test("operator request deadlines scale with actual inputs while server deadlines
       kind: "index",
     });
     try {
-      await until(() => sent);
+      await until(() => sent, "The embedding request was not sent.");
       const after = Date.now();
       const operation = (await service.embeddingOperations()).find(
         (entry) => entry.active,

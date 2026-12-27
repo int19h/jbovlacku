@@ -1196,7 +1196,9 @@ fn required_semantic<'de, D: serde::Deserializer<'de>>(
 // Versioned golden files in tests/fixtures are immutable. A projection change needs a new version.
 // Versions 3 and 4 were used by intermediate commits of PR #35 and never released.
 // Do not reuse them.
-pub const HOST_RECORD_VERSION: u32 = 10;
+// Version 11: conversion mapping fields must be strict JSON Pointers, so a body
+// verdict cached by version 10 can be stale.
+pub const HOST_RECORD_VERSION: u32 = 11;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HostRecord {
@@ -1274,7 +1276,8 @@ fn decode_host_record(bytes: &[u8]) -> Result<HostRecord> {
     Ok(record)
 }
 
-pub const SEMANTIC_PROJECTION_VERSION: u32 = 6;
+// Version 7 rides with host record version 11: the same body-validation change.
+pub const SEMANTIC_PROJECTION_VERSION: u32 = 7;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HostSemanticRecord {

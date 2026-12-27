@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assertResponseStatus } from "./adapter-status.ts";
+import { assertResponseStatus } from "../../../scripts/adapter-status.ts";
 
 test("matching adapter statuses do not clone or consume the response", async () => {
   const response = new Response('{"admission":"accepted"}', { status: 201 });

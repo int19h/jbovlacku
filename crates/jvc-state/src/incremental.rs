@@ -4,8 +4,10 @@ use graph::{Graph, Node};
 #[path = "incremental_account_checks.rs"]
 mod account_checks;
 
-pub const CHECKPOINT_VERSION: &str = "jvc-evaluation-checkpoint-v14";
-const RESULTS_CHECKPOINT_VERSION: &str = "jvc-evaluation-results-v15";
+// v15/v16: the rafsi gate keys claims by word and assignment and leaves
+// unselected imports out, so a saved eligibility can differ from v14/v15.
+pub const CHECKPOINT_VERSION: &str = "jvc-evaluation-checkpoint-v15";
+const RESULTS_CHECKPOINT_VERSION: &str = "jvc-evaluation-results-v16";
 pub const MAX_INCREMENTAL_RECORDS: usize = 64;
 const APPENDS_BEFORE_REBASE: usize = MAX_INCREMENTAL_RECORDS;
 
@@ -9208,8 +9210,8 @@ mod rebuild_tests {
 
         let full_json: Value = serde_json::from_slice(&full_bytes).unwrap();
         let result_json: Value = serde_json::from_slice(&result_bytes).unwrap();
-        assert_eq!(full_json["version"], json!("jvc-evaluation-checkpoint-v14"));
-        assert_eq!(result_json["version"], json!("jvc-evaluation-results-v15"));
+        assert_eq!(full_json["version"], json!("jvc-evaluation-checkpoint-v15"));
+        assert_eq!(result_json["version"], json!("jvc-evaluation-results-v16"));
         assert_eq!(full_json["record_count"], json!(1));
         assert_eq!(result_json["record_count"], json!(1));
         assert!(result_json.get("nodes").is_none());
@@ -13896,9 +13898,599 @@ mod rebuild_tests {
                         full.consumed_work(),
                         "a_before_b={a_before_b} same_assignment={same_assignment} mode={mode}: consumed_work mismatch"
                     );
+                    // The expected answer by itself: word A keeps its eligible
+                    // pair, and word B's claim stays unknown. B's claim never
+                    // decides A's pair, whichever ID sorts first.
+                    assert_eq!(
+                        full.evaluation().publications[a_ev.id()].eligible,
+                        Eligibility::Eligible,
+                        "a_before_b={a_before_b} same_assignment={same_assignment} mode={mode}: A"
+                    );
+                    assert_eq!(
+                        full.evaluation().publications[b_ev.id()].eligible,
+                        Eligibility::Unknown,
+                        "a_before_b={a_before_b} same_assignment={same_assignment} mode={mode}: B"
+                    );
                 }
             }
         }
+    }
+
+    #[test]
+    fn rafsi_gate_same_word_selection_and_unresolved_claims() {
+        let abc = b"bdfgjklmnprstvxz";
+        let word_value = |i: usize| {
+            json!({
+                "language": "jbo",
+                "spelling": format!("ba{}a{}a", abc[i / 16] as char, abc[i % 16] as char)
+            })
+        };
+        let def_template: Value = serde_json::from_str(include_str!(
+            "../../jvc-core/tests/fixtures/definition.json"
+        ))
+        .unwrap();
+        let (view, view_body) = event(
+            3,
+            1,
+            json!({"kind":"view.publish","parents":[]}),
+            Some(json!({
+                "name":"no imports","description":[],"roots":[],
+                "rafsi_threshold":{"numerator":1,"denominator":1},
+                "H":{"numerator":3,"denominator":1},"alpha":{"numerator":1,"denominator":2},
+                "excluded":[],"calculation":"simple-routes-bounds-v1","work":10000,
+                "import_sets":[],"account_witnesses":[],"account_authority":false,"notes":[]
+            })),
+        );
+        let options = EvaluationOptions {
+            selected_view: view.id().into(),
+            overlay: None,
+            import_selections: BTreeMap::new(),
+            limits: Limits::default(),
+        };
+        let wa = word_value(0);
+        let wb = word_value(1);
+        let aid = jvc_core::word_id(&wa).unwrap();
+        let bid = jvc_core::word_id(&wb).unwrap();
+        let pair_a = jvc_core::rafsi_pair_id(&aid, "bab").unwrap();
+        let pair_b = jvc_core::rafsi_pair_id(&bid, "bab").unwrap();
+        let body_a = json!({"word":wa.clone(),"rafsi":"bab","rationale":[["fixture"]],"sources":[],"legacy":null});
+        let body_b = json!({"word":wb.clone(),"rafsi":"bab","rationale":[["fixture"]],"sources":[],"legacy":null});
+        let mut d_body = def_template.clone();
+        d_body["word"] = wa.clone();
+        let definition = |nonce: u8, word: &Value, body: &Value| {
+            event(
+                15,
+                nonce,
+                json!({"kind":"definition.publish","word":jvc_core::word_id(word).unwrap(),"language":"en","parents":[],"origin":"native"}),
+                Some(body.clone()),
+            )
+        };
+        let claim = |seed: u8, nonce: u8, word: &str, pair: &str, body: Option<Value>| {
+            event(
+                seed,
+                nonce,
+                json!({"kind":"rafsi.publish","word":word,"assignment":pair,"origin":"native"}),
+                body,
+            )
+        };
+        let evaluate = |rows: &[(VerifiedEnvelope, Option<Vec<u8>>)]| {
+            let mut input = PreparedEvaluationInput::new(options.clone());
+            input.add_record(&view, view_body.as_deref());
+            for (ev, body) in rows {
+                input.add_record(ev, body.as_deref());
+            }
+            input.into_state()
+        };
+
+        // A cross-word claim with an invalid body never decides A's pair.
+        let (a_def, a_def_b) = definition(100, &wa, &d_body);
+        let (a_claim, a_claim_b) = claim(13, 10, &aid, &pair_a, Some(body_a.clone()));
+        let (b_cross, b_cross_b) = claim(14, 11, &bid, &pair_a, Some(body_b.clone()));
+        let state = evaluate(&[
+            (a_def.clone(), a_def_b.clone()),
+            (a_claim.clone(), a_claim_b.clone()),
+            (b_cross.clone(), b_cross_b.clone()),
+        ]);
+        assert_eq!(
+            state.evaluation().publications[a_claim.id()].eligible,
+            Eligibility::Eligible
+        );
+        assert_eq!(
+            state.evaluation().publications[b_cross.id()].eligible,
+            Eligibility::Unknown
+        );
+
+        // The same holds when the cross-word body is missing.
+        let state = evaluate(&[
+            (a_def.clone(), a_def_b.clone()),
+            (a_claim.clone(), a_claim_b.clone()),
+            (b_cross.clone(), None),
+        ]);
+        assert_eq!(
+            state.evaluation().publications[a_claim.id()].eligible,
+            Eligibility::Eligible
+        );
+
+        // Swap which word has the definition: B's own pair stays eligible and
+        // A's cross-word claim on it stays unknown.
+        let mut d_body_b = def_template;
+        d_body_b["word"] = wb.clone();
+        let (b_def, b_def_b) = definition(101, &wb, &d_body_b);
+        let (b_claim, b_claim_b) = claim(14, 12, &bid, &pair_b, Some(body_b.clone()));
+        let (a_cross, a_cross_b) = claim(13, 13, &aid, &pair_b, Some(body_a.clone()));
+        let state = evaluate(&[
+            (b_def, b_def_b),
+            (b_claim.clone(), b_claim_b),
+            (a_cross.clone(), a_cross_b),
+        ]);
+        assert_eq!(
+            state.evaluation().publications[b_claim.id()].eligible,
+            Eligibility::Eligible
+        );
+        assert_eq!(
+            state.evaluation().publications[a_cross.id()].eligible,
+            Eligibility::Unknown
+        );
+
+        // An unresolved claim on the same word keeps the all-deprecated gate
+        // open: a missing body beside a retired claim gives unknown, not inactive.
+        let (a_def2, a_def2_b) = definition(102, &wa, &d_body);
+        let (retired, retired_b) = claim(13, 14, &aid, &pair_a, Some(body_a.clone()));
+        let (retire, _) = event(
+            13,
+            15,
+            json!({"kind":"status.set","target":retired.id(),"value":"deprecated"}),
+            None,
+        );
+        let (pending, _) = claim(13, 16, &aid, &pair_a, Some(body_a.clone()));
+        let state = evaluate(&[
+            (a_def2, a_def2_b),
+            (retired.clone(), retired_b),
+            (retire, None),
+            (pending.clone(), None),
+        ]);
+        assert_eq!(
+            state.evaluation().publications[retired.id()].eligible,
+            Eligibility::Unknown
+        );
+        assert_eq!(
+            state.evaluation().publications[pending.id()].eligible,
+            Eligibility::Unknown
+        );
+    }
+
+    #[test]
+    fn rafsi_gate_unselected_import_keeps_retired_pair_inactive() {
+        let def_template: Value = serde_json::from_str(include_str!(
+            "../../jvc-core/tests/fixtures/definition.json"
+        ))
+        .unwrap();
+        let (view, view_body) = event(
+            3,
+            1,
+            json!({"kind":"view.publish","parents":[]}),
+            Some(json!({
+                "name":"no imports","description":[],"roots":[],
+                "rafsi_threshold":{"numerator":1,"denominator":1},
+                "H":{"numerator":3,"denominator":1},"alpha":{"numerator":1,"denominator":2},
+                "excluded":[],"calculation":"simple-routes-bounds-v1","work":10000,
+                "import_sets":[],"account_witnesses":[],"account_authority":false,"notes":[]
+            })),
+        );
+        let options = EvaluationOptions {
+            selected_view: view.id().into(),
+            overlay: None,
+            import_selections: BTreeMap::new(),
+            limits: Limits::default(),
+        };
+        let wa = json!({"language":"jbo","spelling":"bababa"});
+        let aid = jvc_core::word_id(&wa).unwrap();
+        let pair_a = jvc_core::rafsi_pair_id(&aid, "bab").unwrap();
+        let body_a = json!({"word":wa.clone(),"rafsi":"bab","rationale":[["fixture"]],"sources":[],"legacy":null});
+        let mut d_body = def_template;
+        d_body["word"] = wa.clone();
+        let (d_ev, d_bytes) = event(
+            10,
+            100,
+            json!({"kind":"definition.publish","word":aid,"language":"en","parents":[],"origin":"native"}),
+            Some(d_body),
+        );
+        let (c_ev, c_bytes) = event(
+            13,
+            10,
+            json!({"kind":"rafsi.publish","word":aid,"assignment":pair_a,"origin":"native"}),
+            Some(body_a.clone()),
+        );
+        let (s_ev, _) = event(
+            13,
+            11,
+            json!({"kind":"status.set","target":c_ev.id(),"value":"deprecated"}),
+            None,
+        );
+        let import_body = json!({
+            "word":wa,"rafsi":"bab","rationale":[["fixture"]],"sources":[],
+            "legacy":{
+                "source":"https://sources.example","snapshot":format!("sha256:{}", "0".repeat(64)),
+                "extraction":"x-v1","record":{"id":1,"kind":"definition"},"locator":"l",
+                "original":{},"attribution":{"author":null,"editor":null,"author_account":null,"dates":{}},
+                "conversion":{"method":"literal","tool":"t","version":"1","model":null,"review":"unreviewed","mappings":[],"warnings":[]},
+                "limitations":[]
+            }
+        });
+        let (i_ev, i_bytes) = event(
+            14,
+            12,
+            json!({"kind":"rafsi.publish","word":aid,"assignment":pair_a,"origin":"import"}),
+            Some(import_body),
+        );
+        let evaluate = |with_import: bool| {
+            let mut input = PreparedEvaluationInput::new(options.clone());
+            input.add_record(&view, view_body.as_deref());
+            input.add_record(&d_ev, d_bytes.as_deref());
+            input.add_record(&c_ev, c_bytes.as_deref());
+            input.add_record(&s_ev, None);
+            if with_import {
+                input.add_record(&i_ev, i_bytes.as_deref());
+            }
+            input.into_state()
+        };
+        let before = evaluate(false);
+        assert_eq!(
+            before.evaluation().publications[c_ev.id()].eligible,
+            Eligibility::Inactive
+        );
+        let after = evaluate(true);
+        assert_eq!(
+            after.evaluation().publications[i_ev.id()].eligible,
+            Eligibility::NotSelected
+        );
+        // The unselected import changes nothing: the retired pair stays inactive.
+        assert_eq!(
+            after.evaluation().publications[c_ev.id()].eligible,
+            Eligibility::Inactive
+        );
+    }
+
+    #[test]
+    fn rafsi_gate_two_gates_one_certainly_closed_is_inactive() {
+        let def_template: Value = serde_json::from_str(include_str!(
+            "../../jvc-core/tests/fixtures/definition.json"
+        ))
+        .unwrap();
+        let (view, view_body) = event(
+            3,
+            1,
+            json!({"kind":"view.publish","parents":[]}),
+            Some(json!({
+                "name":"no imports","description":[],"roots":[],
+                "rafsi_threshold":{"numerator":1,"denominator":1},
+                "H":{"numerator":3,"denominator":1},"alpha":{"numerator":1,"denominator":2},
+                "excluded":[],"calculation":"simple-routes-bounds-v1","work":10000,
+                "import_sets":[],"account_witnesses":[],"account_authority":false,"notes":[]
+            })),
+        );
+        let options = EvaluationOptions {
+            selected_view: view.id().into(),
+            overlay: None,
+            import_selections: BTreeMap::new(),
+            limits: Limits::default(),
+        };
+        let wa = json!({"language":"jbo","spelling":"bababa"});
+        let aid = jvc_core::word_id(&wa).unwrap();
+        let pair_a = jvc_core::rafsi_pair_id(&aid, "bab").unwrap();
+        let body_a = json!({"word":wa.clone(),"rafsi":"bab","rationale":[["fixture"]],"sources":[],"legacy":null});
+        let mut d_body = def_template;
+        d_body["word"] = wa;
+        // def_present, def_deprecated, claim_body_present, claim_deprecated.
+        let run = |def_present: bool,
+                   def_deprecated: bool,
+                   claim_body_present: bool,
+                   claim_deprecated: bool| {
+            let mut input = PreparedEvaluationInput::new(options.clone());
+            input.add_record(&view, view_body.as_deref());
+            let (c_ev, c_bytes) = event(
+                13,
+                10,
+                json!({"kind":"rafsi.publish","word":aid,"assignment":pair_a,"origin":"native"}),
+                Some(body_a.clone()),
+            );
+            input.add_record(
+                &c_ev,
+                if claim_body_present {
+                    c_bytes.as_deref()
+                } else {
+                    None
+                },
+            );
+            if claim_deprecated {
+                let (s, _) = event(
+                    13,
+                    11,
+                    json!({"kind":"status.set","target":c_ev.id(),"value":"deprecated"}),
+                    None,
+                );
+                input.add_record(&s, None);
+            }
+            if def_present {
+                let (d_ev, d_bytes) = event(
+                    15,
+                    100,
+                    json!({"kind":"definition.publish","word":aid,"language":"en","parents":[],"origin":"native"}),
+                    Some(d_body.clone()),
+                );
+                input.add_record(&d_ev, d_bytes.as_deref());
+                if def_deprecated {
+                    let (s, _) = event(
+                        15,
+                        101,
+                        json!({"kind":"status.set","target":d_ev.id(),"value":"deprecated"}),
+                        None,
+                    );
+                    input.add_record(&s, None);
+                }
+            }
+            let state = input.into_state();
+            state.evaluation().publications[c_ev.id()].eligible.clone()
+        };
+        // Both gates open: eligible.
+        assert_eq!(run(true, false, true, false), Eligibility::Eligible);
+        // Definition gate certainly closed, claim incomplete: inactive.
+        assert_eq!(run(true, true, false, false), Eligibility::Inactive);
+        // Definition gate certainly closed, claim active: inactive.
+        assert_eq!(run(true, true, true, false), Eligibility::Inactive);
+        // Claim gate certainly closed, no known definition: inactive.
+        assert_eq!(run(false, false, true, true), Eligibility::Inactive);
+        // An empty list of known definitions does not close the definition gate.
+        assert_eq!(run(false, false, true, false), Eligibility::Unknown);
+        // Neither gate certainly closed: unknown.
+        assert_eq!(run(false, false, false, false), Eligibility::Unknown);
+        assert_eq!(run(true, false, false, false), Eligibility::Unknown);
+    }
+
+    #[test]
+    fn rafsi_gate_invalid_body_decides_nothing() {
+        let def_template: Value = serde_json::from_str(include_str!(
+            "../../jvc-core/tests/fixtures/definition.json"
+        ))
+        .unwrap();
+        let (view, view_body) = event(
+            3,
+            1,
+            json!({"kind":"view.publish","parents":[]}),
+            Some(json!({
+                "name":"no imports","description":[],"roots":[],
+                "rafsi_threshold":{"numerator":1,"denominator":1},
+                "H":{"numerator":3,"denominator":1},"alpha":{"numerator":1,"denominator":2},
+                "excluded":[],"calculation":"simple-routes-bounds-v1","work":10000,
+                "import_sets":[],"account_witnesses":[],"account_authority":false,"notes":[]
+            })),
+        );
+        let options = EvaluationOptions {
+            selected_view: view.id().into(),
+            overlay: None,
+            import_selections: BTreeMap::new(),
+            limits: Limits::default(),
+        };
+        let wa = json!({"language":"jbo","spelling":"bababa"});
+        let wb = json!({"language":"jbo","spelling":"babada"});
+        let aid = jvc_core::word_id(&wa).unwrap();
+        let pair_a = jvc_core::rafsi_pair_id(&aid, "bab").unwrap();
+        let body_a = json!({"word":wa.clone(),"rafsi":"bab","rationale":[["fixture"]],"sources":[],"legacy":null});
+        // A body that names another word: its hash matches the header, but the
+        // schema rejects it, so it can never become valid for this header.
+        let body_b =
+            json!({"word":wb,"rafsi":"bab","rationale":[["fixture"]],"sources":[],"legacy":null});
+        let mut d_body = def_template.clone();
+        d_body["word"] = wa.clone();
+        let mut d_body_b = def_template;
+        d_body_b["word"] = wb;
+        let base = |rows: &[(jvc_core::VerifiedEnvelope, Option<Vec<u8>>)]| {
+            let mut input = PreparedEvaluationInput::new(options.clone());
+            input.add_record(&view, view_body.as_deref());
+            for (ev, body) in rows {
+                input.add_record(ev, body.as_deref());
+            }
+            input.into_state()
+        };
+
+        // Claim gate: an active definition and a retired native claim close the
+        // claim gate. A stranger's invalid body decides nothing; a missing body
+        // stays unresolved. Both ID orders.
+        let (d_ev, d_bytes) = event(
+            10,
+            100,
+            json!({"kind":"definition.publish","word":aid,"language":"en","parents":[],"origin":"native"}),
+            Some(d_body),
+        );
+        let (c_ev, c_bytes) = event(
+            13,
+            10,
+            json!({"kind":"rafsi.publish","word":aid,"assignment":pair_a,"origin":"native"}),
+            Some(body_a.clone()),
+        );
+        let (s_ev, _) = event(
+            13,
+            11,
+            json!({"kind":"status.set","target":c_ev.id(),"value":"deprecated"}),
+            None,
+        );
+        let claim_rows = |stranger: &jvc_core::VerifiedEnvelope, body: Option<&Vec<u8>>| {
+            vec![
+                (d_ev.clone(), d_bytes.clone()),
+                (c_ev.clone(), c_bytes.clone()),
+                (s_ev.clone(), None),
+                (stranger.clone(), body.cloned()),
+            ]
+        };
+        for before in [true, false] {
+            let (stranger, s_body) = (1u8..=255)
+                .map(|n| {
+                    event(
+                        14,
+                        n,
+                        json!({"kind":"rafsi.publish","word":aid,"assignment":pair_a,"origin":"native"}),
+                        Some(body_b.clone()),
+                    )
+                })
+                .find(|(ev, _)| {
+                    if before {
+                        ev.id() < c_ev.id()
+                    } else {
+                        ev.id() > c_ev.id()
+                    }
+                })
+                .unwrap();
+            // Invalid body: the retired pair stays inactive.
+            let state = base(&claim_rows(&stranger, s_body.as_ref()));
+            assert_eq!(
+                state.evaluation().publications[c_ev.id()].eligible,
+                Eligibility::Inactive,
+                "invalid claim body, before={before}"
+            );
+            // Missing body: the pair stays unresolved.
+            let state = base(&claim_rows(&stranger, None));
+            assert_eq!(
+                state.evaluation().publications[c_ev.id()].eligible,
+                Eligibility::Unknown,
+                "missing claim body, before={before}"
+            );
+        }
+
+        // Definition gate: an active claim and retired definitions close the
+        // definition gate. A stranger's invalid definition body decides nothing;
+        // a missing body stays unresolved. Both ID orders.
+        let (dc_ev, dc_bytes) = event(
+            13,
+            20,
+            json!({"kind":"rafsi.publish","word":aid,"assignment":pair_a,"origin":"native"}),
+            Some(body_a),
+        );
+        let (sd_ev, _) = event(
+            10,
+            101,
+            json!({"kind":"status.set","target":d_ev.id(),"value":"deprecated"}),
+            None,
+        );
+        let def_rows = |stranger: &jvc_core::VerifiedEnvelope, body: Option<&Vec<u8>>| {
+            vec![
+                (d_ev.clone(), d_bytes.clone()),
+                (sd_ev.clone(), None),
+                (dc_ev.clone(), dc_bytes.clone()),
+                (stranger.clone(), body.cloned()),
+            ]
+        };
+        for before in [true, false] {
+            let (stranger, s_body) = (1u8..=255)
+                .map(|n| {
+                    event(
+                        15,
+                        n,
+                        json!({"kind":"definition.publish","word":aid,"language":"en","parents":[],"origin":"native"}),
+                        Some(d_body_b.clone()),
+                    )
+                })
+                .find(|(ev, _)| {
+                    if before {
+                        ev.id() < dc_ev.id()
+                    } else {
+                        ev.id() > dc_ev.id()
+                    }
+                })
+                .unwrap();
+            let state = base(&def_rows(&stranger, s_body.as_ref()));
+            assert_eq!(
+                state.evaluation().publications[dc_ev.id()].eligible,
+                Eligibility::Inactive,
+                "invalid definition body, before={before}"
+            );
+            let state = base(&def_rows(&stranger, None));
+            assert_eq!(
+                state.evaluation().publications[dc_ev.id()].eligible,
+                Eligibility::Unknown,
+                "missing definition body, before={before}"
+            );
+        }
+    }
+
+    #[test]
+    fn rafsi_gate_late_invalid_body_matches_fresh_evaluation() {
+        // Reviewer: the header arrives first and its invalid body later; the
+        // incremental result equals a fresh evaluation.
+        let def_template: Value = serde_json::from_str(include_str!(
+            "../../jvc-core/tests/fixtures/definition.json"
+        ))
+        .unwrap();
+        let (view, view_body) = event(
+            3,
+            1,
+            json!({"kind":"view.publish","parents":[]}),
+            Some(json!({
+                "name":"no imports","description":[],"roots":[],
+                "rafsi_threshold":{"numerator":1,"denominator":1},
+                "H":{"numerator":3,"denominator":1},"alpha":{"numerator":1,"denominator":2},
+                "excluded":[],"calculation":"simple-routes-bounds-v1","work":10000,
+                "import_sets":[],"account_witnesses":[],"account_authority":false,"notes":[]
+            })),
+        );
+        let options = EvaluationOptions {
+            selected_view: view.id().into(),
+            overlay: None,
+            import_selections: BTreeMap::new(),
+            limits: Limits::default(),
+        };
+        let wa = json!({"language":"jbo","spelling":"bababa"});
+        let wb = json!({"language":"jbo","spelling":"babada"});
+        let aid = jvc_core::word_id(&wa).unwrap();
+        let pair_a = jvc_core::rafsi_pair_id(&aid, "bab").unwrap();
+        let body_a = json!({"word":wa.clone(),"rafsi":"bab","rationale":[["fixture"]],"sources":[],"legacy":null});
+        let body_bad =
+            json!({"word":wb,"rafsi":"bab","rationale":[["fixture"]],"sources":[],"legacy":null});
+        let (c_ev, c_bytes) = event(
+            13,
+            10,
+            json!({"kind":"rafsi.publish","word":aid,"assignment":pair_a,"origin":"native"}),
+            Some(body_a),
+        );
+        let mut d_body = def_template;
+        d_body["word"] = wa;
+        let (d_ev, d_bytes) = event(
+            15,
+            100,
+            json!({"kind":"definition.publish","word":aid,"language":"en","parents":[],"origin":"native"}),
+            Some(d_body),
+        );
+        let (h_ev, h_bytes) = event(
+            14,
+            11,
+            json!({"kind":"rafsi.publish","word":aid,"assignment":pair_a,"origin":"native"}),
+            Some(body_bad),
+        );
+        // The header arrives first, without its body.
+        let mut hist = PreparedEvaluationInput::new(options.clone());
+        hist.add_record(&view, view_body.as_deref());
+        hist.add_record(&c_ev, c_bytes.as_deref());
+        hist.add_record(&d_ev, d_bytes.as_deref());
+        hist.add_record(&h_ev, None);
+        let state = hist.into_state();
+        // The invalid body arrives later.
+        let mut delta = PreparedEvaluationInput::new(options.clone());
+        delta.add_record(&h_ev, h_bytes.as_deref());
+        let next = state.advance(delta, &[]);
+        // A fresh evaluation with the invalid body present.
+        let mut full_input = PreparedEvaluationInput::new(options.clone());
+        full_input.add_record(&view, view_body.as_deref());
+        full_input.add_record(&c_ev, c_bytes.as_deref());
+        full_input.add_record(&d_ev, d_bytes.as_deref());
+        full_input.add_record(&h_ev, h_bytes.as_deref());
+        let full = full_input.into_state();
+        assert_eq!(next.evaluation(), full.evaluation());
+        assert_eq!(next.consumed_work(), full.consumed_work());
+        // The expected answer by itself: the invalid body decides nothing, so the
+        // active claim keeps the pair eligible.
+        assert_eq!(
+            full.evaluation().publications[c_ev.id()].eligible,
+            Eligibility::Eligible
+        );
     }
 
     #[test]

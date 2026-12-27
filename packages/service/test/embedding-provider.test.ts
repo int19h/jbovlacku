@@ -15,6 +15,7 @@ import {
   qwenResponseModel,
   type EmbeddingUsage,
 } from "../src/embedding.ts";
+import { waitFor } from "./fixtures/wait-for.ts";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 const vector = (first = 2) =>
@@ -629,7 +630,10 @@ for (const status of [200, 429]) {
     const timer = setTimeout(() => controller.abort(), 20);
     await assert.rejects(work);
     clearTimeout(timer);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(
+      () => canceled && ended,
+      "The aborted request did not end.",
+    );
     assert(canceled);
     assert(ended);
   });
