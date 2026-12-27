@@ -66,7 +66,11 @@ function wordRafsi(
   >();
   for (const claim of claims) {
     const publication = evaluation.publications[claim[0]];
-    if (!publication?.assignment || publication.eligible === "not_selected")
+    if (
+      !publication?.assignment ||
+      publication.eligible === "not_selected" ||
+      publication.reasons.includes("not_selected")
+    )
       continue;
     // A claim that does not count (excluded, inert or bodyless) never hides
     // one that counts: only counting claims become the first of an assignment.

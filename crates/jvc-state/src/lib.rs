@@ -426,6 +426,7 @@ impl Evaluation {
     ) -> Option<VirtualCandidate> {
         if publication.kind != "definition.publish"
             || publication.eligible == Eligibility::NotSelected
+            || publication.reasons.contains("not_selected")
         {
             return None;
         }
@@ -1367,6 +1368,9 @@ fn publication_eligibility(
                 reasons.insert("import_selection_unavailable".into());
                 Eligibility::Unknown
             } else {
+                // Selection is a fact apart from exclusion; keep it as a reason
+                // so section 6 can set inactive without losing it.
+                reasons.insert("not_selected".into());
                 Eligibility::NotSelected
             };
         }
@@ -1879,7 +1883,10 @@ fn rafsi_eligibilities<'a>(
     for (id, p) in &result.publications {
         #[cfg(test)]
         RAFSI_GATE_PUBLICATION_VISITS.with(|count| count.set(count.get() + 1));
-        if p.kind == "definition.publish" && *eligibility_of(p) != Eligibility::NotSelected {
+        if p.kind == "definition.publish"
+            && *eligibility_of(p) != Eligibility::NotSelected
+            && !p.reasons.contains("not_selected")
+        {
             if !effective(id) {
                 // Missing evidence blocks an all-deprecated result. Excluded history
                 // and an authenticated invalid body do not.
@@ -1903,7 +1910,10 @@ fn rafsi_eligibilities<'a>(
             // stay out of that pair's gate. An excluded claim is skipped before
             // grouping and never receives the pair's eligibility.
             if let Some(a) = &p.assignment {
-                if !excluded(id) && *eligibility_of(p) != Eligibility::NotSelected {
+                if !excluded(id)
+                    && *eligibility_of(p) != Eligibility::NotSelected
+                    && !p.reasons.contains("not_selected")
+                {
                     assignments
                         .entry((p.word.clone(), a.clone()))
                         .or_default()

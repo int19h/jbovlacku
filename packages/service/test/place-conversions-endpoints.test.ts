@@ -369,6 +369,59 @@ async function createFixture(
   };
 }
 
+test("an excluded import keeps not_selected beside outside_retained_history, before and after restart", async () => {
+  const seed = (n: number) => new Uint8Array(32).fill(n);
+  // Astra's W5 input: the unselected import from seed 54, and a notice signed by
+  // seed 54 with that import as its only predecessor and an empty safe list.
+  const unselected = importedPredicateEvent(seed(54), "38".repeat(16), plainZei, 3, 501);
+  const notice = createEvent(
+    seed(54),
+    [unselected.envelope.id],
+    "39".repeat(16),
+    { kind: "identity.compromise", safe: [] },
+    null,
+  );
+  const { service, objects, coordinator, view } = await createFixture({
+    loadReviewed: false,
+    importSets: [
+      {
+        importer: identityFromSeed(seed(60)),
+        selection: "sha256:" + "d".repeat(64),
+        source: "https://lensisku.invalid",
+      },
+    ],
+    extra: [unselected, notice],
+  });
+  const check = async (svc: DictionaryService) => {
+    const virtual = await virtualRead(svc, unselected.envelope.id, "te");
+    assert.equal(virtual.status.eligibility, "unavailable");
+    assert.equal(virtual.status.base_status.state, "unavailable");
+    assert.ok(virtual.status.reasons.includes("not_selected"), "selection survives exclusion");
+    assert.ok(virtual.status.reasons.includes("outside_retained_history"));
+    assert.equal(virtual.score, null);
+    // The word answer and the package still leave the unselected import out.
+    const word = await convertedWord(svc, "te djan zei ctuca");
+    assert.ok(!word.definitions.includes(unselected.envelope.id));
+    assert.ok(!word.virtuals.some((v: any) => v.reference.base === unselected.envelope.id));
+    const manifest = await read(
+      await svc.fetch(request(`/packages/en?version=2&snapshot=${(await read(await svc.fetch(request("/manifest")))).snapshot}`)),
+    );
+    const rows: any[] = [];
+    for (const part of manifest.parts)
+      rows.push(...(await read(await svc.fetch(request("/package-parts/" + part.hash)))));
+    assert.ok(!rows.some((row) => row.event === unselected.envelope.id));
+  };
+  await check(service);
+  await service.prepareEvaluationShutdown();
+  const restarted = new DictionaryService(objects, coordinator, {
+    serverId: "slice4-node",
+    policyUrl: "https://example.invalid/policy",
+    selectedView: view.envelope.id,
+  });
+  await restarted.initialize();
+  await check(restarted);
+});
+
 test("W1: mismatched or invalid spelling on GET /words returns HTTP 400 with code spelling", async () => {
   const { service } = await createFixture();
   const vecnuId = wordId({ language: "jbo", spelling: "vecnu" });

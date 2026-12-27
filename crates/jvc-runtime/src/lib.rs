@@ -650,7 +650,10 @@ fn rank_word_with_limits(
         if context_words.contains(publication.word.as_str()) {
             members.push(publication);
         }
-        if publication.word == word && publication.eligible != jvc_state::Eligibility::NotSelected {
+        if publication.word == word
+            && publication.eligible != jvc_state::Eligibility::NotSelected
+            && !publication.reasons.contains("not_selected")
+        {
             if publication.kind == "definition.publish" {
                 if evaluation
                     .receipts
