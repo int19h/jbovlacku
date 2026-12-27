@@ -155,6 +155,26 @@ test("write-weights keeps the median and expect rejects a short list", () => {
   assert.match(result.stderr, /has 1 tests and the plan has 0/);
 });
 
+test("a directory prefix uses the measured time", () => {
+  const cases = [item("heavy.test.ts", "heavy"), item("light.test.ts", "light")];
+  const weights = [
+    "browser\tfile\tseconds",
+    "chromium\ttest/heavy.test.ts\t50",
+    "chromium\tapps/web/test/light.test.ts\t1",
+  ].join("\n");
+  const groups = planJobs(cases, weights, "chromium", 2);
+  assert.deepEqual(groups[0], ["heavy.test.ts"]);
+  assert.deepEqual(groups[1], ["light.test.ts"]);
+});
+
+test("two names for one report path fail", () => {
+  const cases = [item("a.test.ts", "one")];
+  const weights = "browser\tfile\tseconds\nchromium\ta.test.ts\t1\nchromium\ttest/a.test.ts\t2\n";
+  assert.throws(() => planJobs(cases, weights, "chromium", 1), /Duplicate weight/);
+  const both = [item("a.test.ts", "one"), item("test/a.test.ts", "two")];
+  assert.throws(() => planJobs(both, "browser\tfile\tseconds\n", "chromium", 1), /share the weight path/);
+});
+
 test("the saved weights cover every current file once", () => {
   const text = readFileSync(new URL("./browser-weights.tsv", import.meta.url), "utf8");
   for (const [browser, jobs] of [
@@ -173,5 +193,22 @@ test("the saved weights cover every current file once", () => {
     const groups = planJobs(cases, text, browser, jobs);
     assert.equal(groups.flat().length, files.length + 1);
     assert.equal(new Set(groups.flat()).size, files.length + 1);
+    const rows = text
+      .trim()
+      .split("\n")
+      .slice(1)
+      .map((line) => line.split("\t"))
+      .filter((row) => row[0] === browser);
+    const seconds = new Map(rows.map((row) => [row[1], Number(row[2])]));
+    const prefixed = [
+      "browser\tfile\tseconds",
+      ...files.map((file) => `${browser}\ttest/${file}\t${seconds.get(file)}`),
+    ].join("\n");
+    const measured = cases.filter((entry) => entry.file !== "test/unmeasured.test.ts");
+    const measuredGroups = planJobs(measured, text, browser, jobs);
+    assert.deepEqual(planJobs(measured, prefixed, browser, jobs), measuredGroups);
+    const loads = measuredGroups.map((group) => group.reduce((sum, file) => sum + Math.round(seconds.get(file) * 1000), 0));
+    const limit = browser === "chromium" ? 713000 : 591000;
+    assert.ok(Math.max(...loads) <= limit, `${browser} ${Math.max(...loads)}`);
   }
 });

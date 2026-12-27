@@ -1232,6 +1232,9 @@ Each job uses one worker and its own server.
 A failed browser job uploads traces and error context for seven days.
 The jobs split whole test files by measured time.
 The weights are in `scripts/ci/browser-weights.tsv`.
+The file column is the path in the Playwright report.
+That path starts at the test directory.
+A row that starts with `test/` names the same file.
 A new test file gets the median time for that browser.
 The minimum for a new file is one second.
 When that browser has no weights, the file gets one second.

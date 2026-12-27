@@ -57,18 +57,27 @@ function median(values) {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+// Playwright's report path is relative to the test directory.
+const reportFile = (file) => file.replace(/^(?:apps\/web\/)?test\//, "");
+
 export function weightRows(text, browser, files) {
-  const known = new Set(files);
+  const known = new Map();
+  for (const file of files) {
+    const key = reportFile(file);
+    if (known.has(key)) throw new Error(`Two files share the weight path ${key}`);
+    known.set(key, file);
+  }
   const measured = new Map();
   for (const raw of text.split(/\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith("browser\t")) continue;
     const [rowBrowser, file, seconds] = line.split("\t");
-    if (rowBrowser !== browser || !known.has(file)) continue;
-    if (measured.has(file)) throw new Error(`Duplicate weight for ${browser} ${file}`);
+    const discovered = known.get(reportFile(file));
+    if (rowBrowser !== browser || !discovered) continue;
+    if (measured.has(discovered)) throw new Error(`Duplicate weight for ${browser} ${discovered}`);
     const value = Number(seconds);
     if (!Number.isFinite(value) || value < 0) throw new Error(`Bad weight for ${file}`);
-    measured.set(file, value);
+    measured.set(discovered, value);
   }
   const samples = [...measured.values()];
   const fallback = samples.length ? Math.max(minimumSeconds, median(samples)) : minimumSeconds;
