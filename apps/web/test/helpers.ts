@@ -69,13 +69,13 @@ export async function acceptFirstSignature(page: Page) {
 /**
  * Waits until every definition place on the word page has settled.
  * A later text can appear above an earlier card, so the first card is
- * stable only after this.
+ * stable only after every header has arrived and no row is still loading.
  */
 export async function settledWord(page: Page) {
-  await expect(page.locator(".definition-list")).toBeAttached();
-  await expect(
-    page.locator(".definition-list > .definition[data-state='pending']"),
-  ).toHaveCount(0);
+  const list = page.locator(".definition-list");
+  await expect(list).toBeAttached();
+  await expect(list).toHaveAttribute("data-headers", "ready");
+  await expect(list.locator(":scope > .definition[data-state='pending']")).toHaveCount(0);
 }
 /** Navigates inside the app, keeping the in-memory key, by using the header search. */
 export async function openWord(page: Page, spelling: string) {

@@ -864,6 +864,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   // reading, and the list of definitions with their layer notes.
   const orderSlot = el("div", { class: "word-order-note" });
   const list = el("div", { class: "definition-list" });
+  // Headers are still arriving. A card can move up when a higher one arrives.
+  list.dataset.headers = "pending";
   part.append(orderSlot, list);
   // A late height, such as the score offer after its line is laid out,
   // moves the remembered card. Put that card back. A reader scroll picks
@@ -1322,6 +1324,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     syncRelated();
     syncRevisionLinks();
     if (visible.has(definition)) arrange(shown);
+    markHeaders();
   };
   const syncRevisionLinks = () => {
     for (const [, block] of blocks) {
@@ -1350,9 +1353,22 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     }
     install(definition, previous, cardFor(definition, record));
   };
+  // Ready when every header has arrived or failed, and every text on this
+  // page has a row. Until then a higher text can still appear above the rest.
+  const markHeaders = () => {
+    const known = word.definitions.every(
+      (definition) =>
+        headerLanguage.has(definition) || failures.has(definition),
+    );
+    const placed = [...visible].every((definition) => blocks.has(definition));
+    list.dataset.headers = known && placed ? "ready" : "pending";
+  };
   const placeFailure = (definition: string, reason: string) => {
     const previous = blocks.get(definition);
-    if (previous?.dataset.state === "ready") return;
+    if (previous?.dataset.state === "ready") {
+      markHeaders();
+      return;
+    }
     if (previous?.dataset.state === "failed") {
       const reasonNode = previous.querySelector(":scope > p.small");
       if (reasonNode) reasonNode.textContent = reason;
@@ -1360,9 +1376,11 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         const control = previous.querySelector("button");
         if (control instanceof HTMLButtonElement) control.disabled = false;
       }
+      markHeaders();
       return;
     }
     install(definition, previous, unavailableSlot(definition, reason));
+    markHeaders();
   };
   const noteHeader = () => {
     considerFallback();
@@ -1378,6 +1396,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     showCurrentTab();
     syncRevisionLinks();
     arrange(shown);
+    markHeaders();
   };
   const claimName = (entry: (typeof claims)[number]) =>
     entry.claims.map((claim) => claim?.body?.rafsi).find(Boolean);
