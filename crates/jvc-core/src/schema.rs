@@ -791,6 +791,15 @@ fn legacy(v: &Value, r: &mut Context) -> Result<()> {
     for m in mappings {
         fields(m, &["field", "start", "end", "place"])?;
         let pointer = string(&m["field"])?;
+        // serde_json's pointer lookup accepts a bare tilde, so check the RFC
+        // 6901 escape rule here: a tilde only as ~0 or ~1.
+        if pointer
+            .split('~')
+            .skip(1)
+            .any(|part| !(part.starts_with('0') || part.starts_with('1')))
+        {
+            return Err(bad("conversion field must escape a tilde only as ~0 or ~1"));
+        }
         if !pointer.starts_with('/')
             || v["original"]
                 .pointer(pointer)

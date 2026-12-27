@@ -36,6 +36,11 @@ import {
   hostRecordVersion,
   semanticProjectionVersion,
   extractHostVerifiedRecord,
+  extractHostSemanticRecord,
+  checkHostVerifiedRecord,
+  checkHostSemanticRecord,
+  signHeader,
+  contentHash,
   prepareAdmission,
 } from "../../core/src/index.ts";
 import type { ObjectStore } from "../src/storage.ts";
@@ -278,6 +283,85 @@ test("a changed extraction version backfills once by parsing private bytes", asy
   } finally {
     f.coordinator.close();
     await rm(f.directory, { recursive: true, force: true });
+  }
+});
+
+test("a projection version bump refuses stale rows and re-derives the new body verdict", () => {
+  // A signed import definition whose conversion field uses a bare tilde. It was
+  // admitted by the old body rules; the strict JSON Pointer rule now refuses it.
+  const rawBody = {
+    word: { language: "jbo" as const, spelling: "bangu" },
+    language: "en",
+    text: [[1]],
+    frame: { role: "predicate", arity: { mode: "context" }, places: [{ index: 1 }] },
+    classification: { kind: "gismu" },
+    license: { expression: "unknown", attribution: "src" },
+    legacy: {
+      source: "https://dictionary.example",
+      snapshot: "sha256:" + "0".repeat(64),
+      extraction: "x-v1",
+      record: { kind: "definition", id: 11 },
+      locator: "l",
+      original: { "a~b": "x" },
+      attribution: { author: null, editor: null, author_account: null, dates: {} },
+      conversion: {
+        method: "heuristic",
+        tool: "t",
+        version: "1",
+        model: null,
+        review: "unreviewed",
+        mappings: [{ field: "/a~b", start: 0, end: 1, place: 1 }],
+        warnings: [],
+      },
+      limitations: [],
+    },
+  };
+  const bodyBytes = utf8(canonicalize(utf8(JSON.stringify(rawBody))));
+  const header = {
+    version: 1,
+    issuer: identityFromSeed(seed),
+    previous: [],
+    nonce: "7".repeat(32),
+    action: {
+      kind: "definition.publish",
+      word: wordId(rawBody.word),
+      language: "en",
+      parents: [],
+      origin: "import",
+    },
+    content: { hash: contentHash(bodyBytes), bytes: bodyBytes.length },
+  };
+  const envelope = signHeader(seed, header);
+  const envelopeText = utf8(JSON.stringify(envelope));
+
+  // The new program re-derives the verdict from the original bytes: invalid.
+  const fresh = JSON.parse(extractHostVerifiedRecord(envelopeText, bodyBytes));
+  assert.equal(fresh.version, hostRecordVersion());
+  assert.equal(fresh.body_status, "invalid");
+  const freshSemantic = JSON.parse(extractHostSemanticRecord(envelopeText, bodyBytes));
+  assert.equal(freshSemantic.version, semanticProjectionVersion());
+  assert.equal(freshSemantic.semantic, null);
+
+  // A row kept at the previous version with the old "present" verdict is refused.
+  const stale = JSON.stringify({
+    ...fresh,
+    version: hostRecordVersion() - 1,
+    body_status: "present",
+  });
+  assert.throws(() => checkHostVerifiedRecord(stale), /version/);
+  const staleSemantic = JSON.stringify({
+    ...freshSemantic,
+    version: semanticProjectionVersion() - 1,
+  });
+  assert.throws(() => checkHostSemanticRecord(staleSemantic), /version/);
+  const builder = createEvaluationSession({
+    selected_view: zeroView,
+    import_selections: {},
+  });
+  try {
+    assert.throws(() => builder.addHostVerifiedRecord(stale));
+  } finally {
+    builder.free();
   }
 });
 
