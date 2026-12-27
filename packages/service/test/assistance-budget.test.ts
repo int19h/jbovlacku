@@ -856,8 +856,11 @@ test("concurrent admissions wait for durable reservation and cannot spend the sa
 
 test("interrupted durable reservations survive restart and recovery is persisted once", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const networkHashKey = "ab".repeat(32);
   let saved: AssistanceBudgetSnapshot = {
-    version: 1,
+    version: 3,
+    networkHashKey,
+    days: [],
     entries: [
       {
         id: "interrupted",
@@ -865,6 +868,9 @@ test("interrupted durable reservations survive restart and recovery is persisted
         reservedUsd: 0.95,
         settledUsd: 0.01,
         active: true,
+        networkHashes: [],
+        deadline: Date.now() - 1800000,
+        costKnown: false,
       },
     ],
   };
@@ -889,8 +895,9 @@ test("interrupted durable reservations survive restart and recovery is persisted
   assert.equal(calls, 0);
   const recovered = (await store.load()) as AssistanceBudgetSnapshot;
   assert.equal(recovered.version, 3);
-  assert.match(recovered.networkHashKey, /^[a-f0-9]{64}$/);
+  assert.equal(recovered.networkHashKey, networkHashKey);
   assert.deepEqual(recovered.entries[0].networkHashes, []);
+  assert.equal(recovered.entries[0].settledUsd, 0.95);
   assert.equal(saved.entries[0].active, false);
   const recoveryTime = saved.entries[0].at;
   t.mock.timers.tick(1800000);
@@ -903,6 +910,8 @@ test("interrupted durable reservations survive restart and recovery is persisted
   assert.equal(stillBlocked.status, 429);
   assert.equal(stillBlocked.headers.get("retry-after"), "1800");
   assert.equal(saved.entries[0].at, recoveryTime);
+  assert.equal(saved.entries[0].settledUsd, 0.95);
+  assert.equal(calls, 0);
   t.mock.timers.tick(1800001);
   const accepted = (await again.route(
     "/assist",
@@ -960,6 +969,110 @@ test("unavailable or corrupt durable spending state blocks new work before any p
     });
   }
   assert.equal(calls, 0);
+});
+
+test("an unsupported spending record blocks the provider and stays unchanged", async () => {
+  const key = "ab".repeat(32);
+  const now = Date.now();
+  const kept = {
+    id: "kept",
+    at: now - 1000,
+    reservedUsd: 0.25,
+    settledUsd: 0.1,
+    active: true,
+    networkHashes: [] as string[],
+    deadline: now - 1000,
+    costKnown: false,
+  };
+  const records = [
+    { version: 2, networkHashKey: key, entries: [] },
+    { version: 1, entries: [] },
+    { version: 2, networkHashKey: key, entries: [kept] },
+    { version: 4, networkHashKey: key, entries: [], days: [] },
+    { version: "3", networkHashKey: key, entries: [], days: [] },
+  ];
+  let calls = 0;
+  const provider = config({
+    fetch: (async () => {
+      calls++;
+      return Response.json(completion());
+    }) as typeof fetch,
+  });
+  const seen: string[] = [];
+  for (const original of records) {
+    let saved = structuredClone(original);
+    let writes = 0;
+    const app = fixture(provider, {
+      budgetStore: {
+        load: async () =>
+          structuredClone(saved) as AssistanceBudgetSnapshot,
+        save: async (value: AssistanceBudgetSnapshot) => {
+          writes++;
+          saved = structuredClone(value) as typeof saved;
+        },
+      },
+    });
+    const callsBefore = calls;
+    let outcome = "resolved";
+    try {
+      const headers = await app.session();
+      const response = (await app.route("/assist", headers, draft()))!;
+      outcome = `status ${response.status}`;
+      if (response.status === 202) {
+        const job = ((await response.json()) as { job: string }).job;
+        await app.poll(job, headers);
+      }
+    } catch (error) {
+      const failure = error as { status?: number; code?: string; message?: string };
+      outcome = `status ${failure.status} ${failure.code}`;
+      assert.equal(
+        failure.message,
+        "The spending record version is not supported. Paid calls stay off. The server did not change the record.",
+      );
+    }
+    const version =
+      saved && typeof saved === "object" && "version" in saved
+        ? String(saved.version)
+        : "none";
+    seen.push(
+      `v${String((original as { version?: unknown } | null)?.version)} ${outcome} writes ${writes} saved ${version} calls ${calls - callsBefore}`,
+    );
+  }
+  assert.deepEqual(
+    seen,
+    records.map(
+      (original) =>
+        `v${String((original as { version?: unknown } | null)?.version)} status 503 billing_unavailable writes 0 saved ${String((original as { version?: unknown } | null)?.version)} calls 0`,
+    ),
+  );
+  assert.equal(calls, 0);
+});
+
+test("a missing spending record starts a ledger and calls the provider once", async () => {
+  let calls = 0;
+  let saved: AssistanceBudgetSnapshot | null = null;
+  const provider = config({
+    fetch: (async () => {
+      calls++;
+      return Response.json(completion());
+    }) as typeof fetch,
+  });
+  const app = fixture(provider, {
+    budgetStore: {
+      load: async () => saved,
+      save: async (value: AssistanceBudgetSnapshot) => {
+        saved = structuredClone(value);
+      },
+    },
+  });
+  const headers = await app.session();
+  const response = (await app.route("/assist", headers, draft()))!;
+  assert.equal(response.status, 202);
+  const job = ((await response.json()) as { job: string }).job;
+  assert.equal((await app.poll(job, headers)).state, "completed");
+  assert.equal(calls, 1);
+  assert.equal(saved!.version, 3);
+  assert.match(saved!.networkHashKey, /^[a-f0-9]{64}$/);
 });
 
 test("failed terminal jobs discard their private logs when the read window ends", async (t) => {

@@ -50,6 +50,13 @@ const boundedPage = (limit: number, maximum = 128) => {
     );
 };
 
+export class UnsupportedVectorStoreError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnsupportedVectorStoreError";
+  }
+}
+
 export class SqlVectorStore implements VectorStore {
   private readers = new Map<string, number>();
   private operationGuards = new Set<(operation: string) => boolean>();
@@ -95,12 +102,27 @@ export class SqlVectorStore implements VectorStore {
   ) {
     if (Object.values(limits).some((n) => !Number.isSafeInteger(n) || n < 1))
       throw new Error("The vector store limits are invalid.");
+    const version = Number(
+      sql.exec("PRAGMA user_version")[0]?.user_version ?? 0,
+    );
+    if (version === 1) return;
+    const existing = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+    );
+    // An unmarked or unknown layout is paid data. Leave it unchanged.
+    if (version !== 0 || existing.length > 0)
+      throw new UnsupportedVectorStoreError(
+        version === 0
+          ? "The meaning index has no layout version. This program will not change it. Meaning search stays off."
+          : `The meaning index layout version ${version} is not supported. This program will not change it. Meaning search stays off.`,
+      );
+    sql.transaction(() => {
     for (const statement of [
       "CREATE TABLE IF NOT EXISTS semantic_profiles(id TEXT PRIMARY KEY, value BLOB NOT NULL)",
       "CREATE TABLE IF NOT EXISTS semantic_profile_suspensions(profile TEXT PRIMARY KEY, reason TEXT NOT NULL)",
       "CREATE TABLE IF NOT EXISTS semantic_probe_evidence(profile TEXT PRIMARY KEY,value TEXT NOT NULL)",
       "CREATE TABLE IF NOT EXISTS semantic_profile_backoff(profile TEXT NOT NULL, route TEXT NOT NULL, retry_after INTEGER NOT NULL, PRIMARY KEY(profile,route))",
-      "CREATE TABLE IF NOT EXISTS semantic_generations(id TEXT PRIMARY KEY, snapshot TEXT NOT NULL, view TEXT NOT NULL, profile TEXT NOT NULL, eligible INTEGER NOT NULL, state TEXT NOT NULL, cursor TEXT, source_done INTEGER NOT NULL DEFAULT 0, error TEXT)",
+      "CREATE TABLE IF NOT EXISTS semantic_generations(id TEXT PRIMARY KEY, snapshot TEXT NOT NULL, view TEXT NOT NULL, profile TEXT NOT NULL, eligible INTEGER NOT NULL, state TEXT NOT NULL, cursor TEXT, source_done INTEGER NOT NULL DEFAULT 0, error TEXT, claim_cursor TEXT NOT NULL DEFAULT '')",
       "CREATE INDEX IF NOT EXISTS semantic_generation_scope ON semantic_generations(profile,view,id)",
       "CREATE TABLE IF NOT EXISTS semantic_associations(generation TEXT NOT NULL, event TEXT NOT NULL, envelope TEXT NOT NULL, body TEXT NOT NULL, extraction_version INTEGER NOT NULL, word TEXT NOT NULL, language TEXT NOT NULL, input TEXT, error TEXT, PRIMARY KEY(generation,event))",
       "CREATE INDEX IF NOT EXISTS semantic_association_inputs ON semantic_associations(generation,input)",
@@ -139,78 +161,14 @@ export class SqlVectorStore implements VectorStore {
       ["semantic_batches", "UPDATE", "NEW.generation", "generation"],
       ["semantic_vectors", "INSERT", "NEW.profile", "profile"],
       ["semantic_vectors", "DELETE", "OLD.profile", "profile"],
-    ])
+    ]) {
       sql.exec(`CREATE TRIGGER IF NOT EXISTS ${table}_${operation.toLowerCase()}_coverage
         AFTER ${operation} ON ${table} BEGIN
         INSERT INTO semantic_coverage_progress VALUES('${scope}:' || ${owner},1)
         ON CONFLICT(scope) DO UPDATE SET revision=revision+1;
         END`);
-    sql.transaction(() => {
-      // Older attempts retain unknown provenance. New dispatches record their exact route.
-      if (
-        !sql
-          .exec("PRAGMA table_info(semantic_batches)")
-          .some((column) => column.name === "route")
-      )
-        sql.exec("ALTER TABLE semantic_batches ADD COLUMN route TEXT");
-      if (
-        !sql
-          .exec("PRAGMA table_info(semantic_profile_backoff)")
-          .some((column) => column.name === "route")
-      ) {
-        // Old profile-only waits retain their effect on the previous default request route.
-        const legacy = sql.exec("SELECT * FROM semantic_profile_backoff");
-        sql.exec("DROP TABLE semantic_profile_backoff");
-        sql.exec(
-          "CREATE TABLE semantic_profile_backoff(profile TEXT NOT NULL, route TEXT NOT NULL, retry_after INTEGER NOT NULL, PRIMARY KEY(profile,route))",
-        );
-        for (const row of legacy) {
-          const stored = sql.exec(
-            "SELECT value FROM semantic_profiles WHERE id=?",
-            String(row.profile),
-          )[0];
-          const route =
-            stored &&
-            qwenRequestRoute(parseProfile(stored.value as Uint8Array));
-          if (route)
-            sql.exec(
-              "INSERT INTO semantic_profile_backoff VALUES(?,?,?)",
-              String(row.profile),
-              route,
-              Number(row.retry_after),
-            );
-        }
-      }
-      if (
-        !sql
-          .exec("PRAGMA table_info(semantic_generations)")
-          .some((column) => column.name === "claim_cursor")
-      ) {
-        sql.exec(
-          "ALTER TABLE semantic_generations ADD COLUMN claim_cursor TEXT NOT NULL DEFAULT ''",
-        );
-        // Earlier claims already own every fresh input through this position.
-        sql.exec(
-          "UPDATE semantic_generations SET claim_cursor=COALESCE((SELECT MAX(input) FROM semantic_batch_inputs WHERE generation=semantic_generations.id),'')",
-        );
-      }
-      // Reconstruct reservations for interrupted jobs from earlier store versions.
-      for (const row of sql.exec(
-        `SELECT b.id,b.inputs,p.value FROM semantic_batches b
-        JOIN semantic_generations g ON g.id=b.generation
-        JOIN semantic_profiles p ON p.id=g.profile
-        WHERE b.state IN ('prepared','sent')
-        AND NOT EXISTS (SELECT 1 FROM semantic_capacity_reservations r WHERE r.batch=b.id)`,
-      )) {
-        const count = (JSON.parse(String(row.inputs)) as string[]).length;
-        const dimension = parseProfile(row.value as Uint8Array).dimension;
-        sql.exec(
-          "INSERT INTO semantic_capacity_reservations VALUES(?,?,?)",
-          String(row.id),
-          count,
-          count * dimension * 4,
-        );
-      }
+    }
+    sql.exec("PRAGMA user_version=1");
     });
   }
   private generationRow(id: string): IndexGeneration {

@@ -1087,56 +1087,6 @@ test("fresh claims seek past saved progress and retry lookup uses its own index"
     }
   }));
 
-test("migration restores the claim position and active capacity reservations", async () =>
-  fixture(async (store, path) => {
-    const job = await prepared(store, documents(17));
-    await store.start(job.id);
-    const old = (await store.claim(job.id))!;
-    await store.sent(old.id, "embedding:index:old-version");
-    const database = new DatabaseSync(path);
-    database.exec("ALTER TABLE semantic_generations DROP COLUMN claim_cursor");
-    database.exec("DROP TABLE semantic_capacity_reservations");
-    const reopened = new SqliteVectorStore(path);
-    try {
-      assert.equal(
-        database
-          .prepare("SELECT claim_cursor FROM semantic_generations WHERE id=?")
-          .get(job.id)!.claim_cursor,
-        old.inputs.at(-1),
-      );
-      assert.equal(
-        database
-          .prepare(
-            "SELECT vectors FROM semantic_capacity_reservations WHERE batch=?",
-          )
-          .get(old.id)!.vectors,
-        8,
-      );
-      await reopened.recover(job.id);
-      assert.equal(
-        database
-          .prepare("SELECT COUNT(*) AS n FROM semantic_capacity_reservations")
-          .get()!.n,
-        0,
-      );
-      const provider = embedder();
-      const first = await new SemanticIndexer(reopened, provider).run(job.id);
-      assert.equal(first.coverage.indexed, 9);
-      assert.equal(first.coverage.failed, 8);
-      assert(
-        provider.calls.flat().every((input) => !old.inputs.includes(input)),
-      );
-      await reopened.retry(old.id);
-      const last = await new SemanticIndexer(reopened, provider).run(job.id);
-      assert.equal(last.generation.state, "completed");
-      assert.equal(last.coverage.indexed, 17);
-      assert.equal(new Set(provider.calls.flat()).size, 17);
-    } finally {
-      reopened.close();
-      database.close();
-    }
-  }));
-
 test("a satisfied retry continues to fresh work in the same run", async () =>
   fixture(async (store) => {
     const rows = documents(16);
