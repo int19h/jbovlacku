@@ -1415,7 +1415,9 @@ test("held Enter: How the assistant decided stays open across repeats and closes
   page,
 }) => {
   await mockHeldEnterAssistant(page);
-  await page.getByRole("button", { name: "Recommend a type", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Recommend a type", exact: true })
+    .click();
   await page
     .getByRole("dialog", { name: "Before using AI assistance" })
     .getByRole("button", { name: "Allow these tasks", exact: true })
@@ -1611,18 +1613,40 @@ test("held Enter: rich-text toolbar dialogs do not validate or insert lines on o
     );
 
   await createIdentity(page);
+  let releaseHold!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    releaseHold = resolve;
+  });
+  let heldManifests = 0;
+  await page.route("**/api/v1/manifest*", async (route) => {
+    heldManifests++;
+    await hold;
+    await route.continue();
+  });
   await page.getByRole("link", { name: "Edit public profile" }).click();
   await watchInvalid();
 
   const editor = page.getByRole("region", { name: "Edit public profile" });
   await expect(page.locator("main h1")).toBeVisible();
+  await expect.poll(() => heldManifests).toBeGreaterThan(0);
   const bio = editor.getByRole("textbox", { name: "Biography" });
   await bio.click();
   const wordLinkBtn = editor.getByRole("button", {
     name: "Word link, link a Lojban word",
   });
   await expect(wordLinkBtn).toBeVisible();
-  await wordLinkBtn.focus();
+  await page.keyboard.press("Tab");
+  await expect(wordLinkBtn).toBeFocused();
+  releaseHold();
+  await expect(
+    page.getByRole("heading", { name: "Recent", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "No signed records from this key are retained on this server.",
+      { exact: true },
+    ),
+  ).toBeVisible();
   await expect(wordLinkBtn).toBeFocused();
   const wordLinkDialog = page.getByRole("dialog", { name: "Link a word" });
   await page.keyboard.down("Enter");
@@ -1640,7 +1664,7 @@ test("held Enter: rich-text toolbar dialogs do not validate or insert lines on o
     name: "Web link",
     exact: true,
   });
-  await webLinkBtn.focus();
+  await page.keyboard.press("ArrowRight");
   await expect(webLinkBtn).toBeFocused();
   const webLinkDialog = page.getByRole("dialog", { name: "Web link" });
   await page.keyboard.down("Enter");
@@ -1658,7 +1682,7 @@ test("held Enter: rich-text toolbar dialogs do not validate or insert lines on o
     name: "Insert code",
     exact: true,
   });
-  await codeBtn.focus();
+  await page.keyboard.press("ArrowRight");
   await expect(codeBtn).toBeFocused();
   const codeDialog = page.getByRole("dialog", { name: "Insert code" });
   await page.keyboard.down("Enter");
