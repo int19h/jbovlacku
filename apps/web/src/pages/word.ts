@@ -23,6 +23,7 @@ import {
   plural,
   rationalSign,
   shortEvent,
+  shortIdentity,
 } from "../lib/format.ts";
 import { nullOnSpellingRefusal } from "../lib/core-error.ts";
 import {
@@ -62,7 +63,11 @@ import {
   scoreSlot,
   type ScoreSlot,
 } from "../components/judgment.ts";
-import { identityLink } from "../components/attribution.ts";
+import {
+  identityLink,
+  identityProfile,
+  profileName,
+} from "../components/attribution.ts";
 import { renderRichText } from "../model/richtext.ts";
 import { zbalermorna } from "../lib/zbalermorna.ts";
 import {
@@ -316,6 +321,9 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   // not turn its button back on.
   const retrying = new Set<string>();
   const headerLanguage = new Map<string, string>();
+  // The signer of each header that has arrived. Author reads use this order.
+  const issuers = new Map<string, string>();
+  const authorStarted = new Set<string>();
   const revisions: LoadedRecord<DefinitionBody>[] = [];
   let active = requestedLanguage;
   const visible = new Set(word.definitions);
@@ -503,6 +511,50 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       return;
     active = "all";
     for (const definition of word.definitions) readBody(definition);
+    startAuthors();
+  };
+  // Reads author profiles in the order of the word. A later author waits
+  // until every earlier header is known. Another language waits until the
+  // reader asks for it. A failed header has no signer and does not block.
+  const applyAuthorName = (issuer: string) => {
+    void identityProfile(issuer).then(
+      (response) => {
+        if (!context.live()) return;
+        const known = profileName(response);
+        if (!known) return;
+        const href = `/identity/${encodeURIComponent(issuer)}`;
+        const fallback = shortIdentity(issuer);
+        for (const anchor of main.querySelectorAll<HTMLAnchorElement>(
+          "a.identity-link",
+        )) {
+          if (anchor.getAttribute("href") !== href) continue;
+          const label = anchor.querySelector("bdi");
+          // A chosen label, such as "you", stays. Only the short fallback moves.
+          if (label && label.textContent === fallback)
+            label.textContent = known;
+        }
+      },
+      () => {},
+    );
+  };
+  const startAuthors = () => {
+    for (const definition of word.definitions) {
+      const issuer = issuers.get(definition);
+      if (!issuer) {
+        if (failures.has(definition)) continue;
+        return;
+      }
+      const language = headerLanguage.get(definition);
+      if (
+        language !== undefined &&
+        !languageMatches(language) &&
+        !failures.has(definition)
+      )
+        continue;
+      if (authorStarted.has(issuer)) continue;
+      authorStarted.add(issuer);
+      applyAuthorName(issuer);
+    }
   };
   let placeRecord = (_definition: string) => {};
   let placeFailure = (_definition: string, _reason: string) => {};
@@ -529,12 +581,15 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
             rawBody: null,
             bodyError: null,
           });
+        issuers.set(definition, envelope.header.issuer);
+        startAuthors();
         if (languageMatches(language)) readBody(definition);
         afterShell(() => noteHeader());
       },
       (error) => {
         failures.set(definition, describe(error));
         failureCause.set(definition, error);
+        startAuthors();
         afterShell(() => placeFailure(definition, describe(error)));
       },
     );
@@ -937,12 +992,18 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     definition: string,
     record: LoadedRecord<DefinitionBody>,
   ) => {
-    const block = definitionBlock(app, record, blockOptions(definition));
+    const block = definitionBlock(app, record, {
+      ...blockOptions(definition),
+      resolveAuthor: false,
+    });
     block.dataset.key = definition;
     block.dataset.state = "ready";
     const prose = block.querySelector(":scope > .prose");
     const kind = record.body?.classification.kind;
     if (prose && kind) prose.after(p(kindLabel(kind), "meta definition-kind"));
+    // The ordered read may already know this name. Join it. Do not start one.
+    const issuer = record.envelope.header.issuer;
+    if (authorStarted.has(issuer)) applyAuthorName(issuer);
     return block;
   };
   const everyBodyValid = () =>

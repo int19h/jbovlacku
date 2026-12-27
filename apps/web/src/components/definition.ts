@@ -51,6 +51,11 @@ export interface DefinitionBlockOptions {
   /** Omits the score-details disclosure until scores are known; an update adds it. */
   deferScoreDetails?: boolean;
   placeAnchorPrefix?: string;
+  /**
+   * When false, the byline does not read the author profile. The word page
+   * reads authors in the order of the word.
+   */
+  resolveAuthor?: boolean;
 }
 export function placeGloss(place: Place, language: string): string | null {
   const gloss =
@@ -410,7 +415,9 @@ export function definitionBlock(
     "aria-labelledby": `def-${id.slice(5, 17)}`,
   });
   const prefix = options.placeAnchorPrefix ?? `place-${id.slice(5, 13)}-`;
-  const author = attribution(envelope, body);
+  const author = attribution(envelope, body, undefined, {
+    resolve: options.resolveAuthor,
+  });
   article.append(
     el("h2", {
       id: `def-${id.slice(5, 17)}`,

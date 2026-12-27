@@ -117,6 +117,7 @@ export function attribution(
   envelope: Envelope,
   body: DefinitionBody | null,
   names?: Map<string, string>,
+  options: { resolve?: boolean } = {},
 ): Attribution {
   const node = el("span", { class: "attribution" });
   const legacy = body?.legacy as LegacyShape | null;
@@ -157,12 +158,16 @@ export function attribution(
     } else node.append(text(`${legacy.source ?? "Imported"} author unknown`));
     node.append(
       text(" · imported by "),
-      identityLink(envelope.header.issuer, names?.get(envelope.header.issuer)),
+      identityLink(envelope.header.issuer, names?.get(envelope.header.issuer), {
+        resolve: options.resolve,
+      }),
     );
     return { node, date: sourceDate(body) };
   }
   node.append(
-    identityLink(envelope.header.issuer, names?.get(envelope.header.issuer)),
+    identityLink(envelope.header.issuer, names?.get(envelope.header.issuer), {
+      resolve: options.resolve,
+    }),
   );
   return { node, date: null };
 }
