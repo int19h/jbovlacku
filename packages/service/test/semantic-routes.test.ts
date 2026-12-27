@@ -18,7 +18,6 @@ import { DictionaryService } from "../src/service.ts";
 import { providerConfig } from "../src/inference.ts";
 import { createQwenProfile, profileId } from "../src/semantic/profile.ts";
 import { SemanticIndexer } from "../src/semantic/indexer.ts";
-import { BackgroundSemanticIndexer } from "../src/semantic/background.ts";
 import { waitFor } from "./fixtures/wait-for.ts";
 import { SqliteVectorStore } from "../../../apps/server/src/semantic.ts";
 import { NodeVectorScanner } from "../../../apps/server/src/semantic-scanner.ts";
@@ -528,32 +527,15 @@ test("SiliconFlow requests for an existing Nebius profile advertise compatible p
         await store.current(profileId(profile), view.envelope.id),
       ),
     );
-    let sourceReads = 0;
-    const idle = new BackgroundSemanticIndexer({
-      store,
-      profile: profileId(profile),
-      view: view.envelope.id,
-      assistance: {
-        embed: async () => {
-          throw new Error("An idle cycle must not embed.");
-        },
-      },
-      source: async () => {
-        sourceReads++;
-        return service.semanticSource(profile);
-      },
-      probe: async () => {
-        throw new Error("An idle cycle must not probe.");
-      },
-      report: () => {},
-    });
+    service.startSemanticIndexing();
+    const indexing = (service as any).backgroundSemantic;
+    assert.ok(indexing, "The service did not start background indexing.");
     try {
-      await idle.cycle();
-      await idle.cycle();
+      await indexing.cycle();
+      await indexing.cycle();
     } finally {
-      await idle.close();
+      await service.stopSemanticIndexing();
     }
-    assert.equal(sourceReads, 2);
     assert.equal(
       await store.current(profileId(profile), view.envelope.id),
       stale.id,
@@ -576,6 +558,11 @@ test("SiliconFlow requests for an existing Nebius profile advertise compatible p
       pending: 1,
       failed: 0,
     });
+    const staleProfiles = await read(
+      await service.fetch(request("/embedding-profiles")),
+    );
+    assert.equal(staleProfiles.profiles[0].pending, 1);
+    assert.equal(staleProfiles.profiles[0].indexed, 0);
 
     // Exercise the shipped host, its directory lock, and its own background timer.
     const key = join(directory, "mock-key.txt");
