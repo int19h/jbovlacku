@@ -69,6 +69,16 @@ The first write after restart reconstructs retained envelopes from private event
 A versioned golden fixture guards extraction changes. Undecodable derived rows emit diagnostics and trigger parse-only repair.
 The SQL loader stages changed projections in bounded batches and commits them with accepted events.
 
+One transaction writes an accepted event and its open snapshot version together.
+A publication that changes no event writes no version row. The first write after an offline load compares no version row.
+One durable format number covers the snapshot headers and the event version rows.
+The server, the offline loader, the backfill command and the meaning-search commands read this number under the directory lock.
+They read it before any other use of the directory.
+An absent or different number resets the derived snapshot tables. The open path then rebuilds one open row per accepted event in pages of 500 records.
+It writes the number last, so an interrupted rebuild repeats from the accepted events at the next open.
+Projection rows of an older core version go on every open, independently of that number.
+The server refuses the legacy single-table coordinator blob without changing it.
+
 The [trust boundaries](frontend.md#trust-boundaries) state the trust assumption. The [development guide](development.md#initial-lensisku-data) explains the offline backfill command.
 
 The evaluated checkpoint contains results and search packages. Its record inputs come from the separate compact store on restore.

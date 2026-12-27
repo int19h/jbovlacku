@@ -164,8 +164,27 @@ The service deletes unreferenced part files that no cached package set names onc
 Reusing an identical retained snapshot ID refreshes its retention position.
 A wrapper becomes visible only in the transaction that publishes its current pointer.
 
+One transaction writes an accepted event and its open snapshot version together.
+The version row holds the event without its local journal position.
+A publication that changes no event writes no version row.
+The first write after an offline load compares no version row.
+
+One durable format number covers the snapshot headers and the event version rows.
+The server, the offline loader, the backfill command and the meaning-search commands read this number under the directory lock.
+They read it before any other use of the directory.
+An absent or different number invalidates all derived snapshot tables together.
+The open path then rebuilds one open version row per accepted event.
+It works in pages of 500 rows and writes the number only after the rows are durable.
+An interrupted rebuild repeats from the accepted events at the next open.
+
+The format number is independent of the projection versions and of the checkpoint binding.
+Projection rows of an older core version go on every open, even when the snapshot format is current.
+Do not open one directory with two builds that write different version rows.
+An older loader can leave a row that a newer reader trusts.
+The server refuses the legacy single-table `coordinator` blob and leaves it unchanged.
+
 An older prototype database has no trusted snapshot publication order.
-Migration from the first prototype retains its current snapshot only. Other old snapshot IDs expire.
+The reset retires its headers and its private checkpoint copy. The first read publishes the current inventory again.
 A rebuilt inventory must match the stored current pointer. A mismatch reports storage unavailable.
 Legacy object-store wrappers and the old snapshot-ID table remain as one-time cleanup debt.
 Anonymous event and selection admission has no contributor quota. Signed object retention remains unbounded.
