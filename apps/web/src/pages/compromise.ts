@@ -557,7 +557,7 @@ export async function compromisePage(
     if (retainedCount === 0)
       previewBody.append(
         p(
-          "An empty frontier disables all old-key authority, including every judgment, trust choice, and status action of this key. Definitions this key retired become active again, and nobody can retire them again.",
+          "An empty frontier disables all old-key authority, including every judgment, trust choice, and status action of this key.",
           "notice",
         ),
       );
