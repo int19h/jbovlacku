@@ -3,7 +3,6 @@ import { before, test } from "node:test";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { DatabaseSync } from "node:sqlite";
 import {
   initializeCore,
   semanticProjectionVersion,
@@ -31,12 +30,7 @@ const hash = (n: number, prefix = "sha256:") =>
 const profile = createQwenProfile("36".repeat(16));
 const unit = () => Float32Array.from({ length: 4096 }, (_, i) => (i ? 0 : 1));
 
-for (const legacy of [false, true]) {
-  test(
-    legacy
-      ? "legacy batches remain unknown and the old cooldown migrates once"
-      : "batch routes survive retries and restart while vectors remain reusable",
-    async () => {
+test("batch routes survive retries and restart while vectors remain reusable", async () => {
       const context = {
         snapshot: hash(100),
         view: hash(101, "jve1:"),
@@ -136,48 +130,17 @@ for (const legacy of [false, true]) {
           assert.equal((await store.coverage(next.id)).indexed, 2);
           assert.equal(await store.reusableInputs(next.id), 2);
           store.close();
-          if (legacy) {
-            const sql = new DatabaseSync(path);
-            try {
-              sql.exec("ALTER TABLE semantic_batches DROP COLUMN route");
-              sql.exec("DROP TABLE semantic_profile_backoff");
-              sql.exec(
-                "CREATE TABLE semantic_profile_backoff(profile TEXT PRIMARY KEY,retry_after INTEGER NOT NULL)",
-              );
-              sql
-                .prepare("INSERT INTO semantic_profile_backoff VALUES(?,?)")
-                .run(context.profile, 123456);
-            } finally {
-              sql.close();
-            }
-          }
           store = new SqliteVectorStore(path);
           const batches = await store.batches(job.id);
           assert.equal(
             batches.find((batch) => batch.id === failed.id)!.route,
-            legacy ? null : "nebius",
+            "nebius",
           );
           assert.equal(
             batches.find((batch) => batch.id === retry.id)!.route,
-            legacy ? null : "siliconflow/fp8",
+            "siliconflow/fp8",
           );
           assert.equal((await store.coverage(next.id)).indexed, 2);
-          if (legacy) {
-            assert.equal(
-              await store.retryAfter(context.profile, "siliconflow/fp8"),
-              123456,
-            );
-            assert.equal(
-              await store.retryAfter(context.profile, "nebius"),
-              null,
-            );
-            store.close();
-            store = new SqliteVectorStore(path);
-            assert.equal(
-              await store.retryAfter(context.profile, "siliconflow/fp8"),
-              123456,
-            );
-          }
         } finally {
           await assistance.drainEmbeddingTransports();
         }
@@ -185,6 +148,4 @@ for (const legacy of [false, true]) {
         store.close();
         await rm(directory, { recursive: true, force: true });
       }
-    },
-  );
-}
+});

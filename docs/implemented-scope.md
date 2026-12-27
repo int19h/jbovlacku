@@ -576,6 +576,7 @@ The [development guide](development.md#optional-ai-assistance) gives the configu
 ### Meaning search host
 
 The Node host stores vectors and exact event, envelope, body, input, and extraction bindings in a separate SQLite database.
+A new index has layout version 1. An index without that version stays unchanged. Meaning search stays off.
 Its [operator command](semantic-search.md) prepares eligible definitions in bounded pages and records indexing costs in the shared ledger.
 Operators can reuse a stored compatible profile and its exact-input vectors with `prepare --profile`.
 Before document writes, operator runs probe retained profile references on their selected request route.

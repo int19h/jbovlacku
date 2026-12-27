@@ -639,7 +639,9 @@ It caps each saved deadline at one hour from the provider failure, including an 
 A new refusal can extend the deadline by at most one hour from that refusal.
 Status exposes the saved Unix timestamp in milliseconds as `retry_after`, with its `request_route`.
 Use `status --route ROUTE` to inspect another compatible provider.
-A 429 on one route does not block another route. Older profile-only deadlines migrate to the default request route.
+A 429 on one route does not block another route.
+The server records layout version 1 when it creates a new index.
+An existing index without layout version 1 stays unchanged.
 Existing stores can retain longer deadlines from older versions until a new refusal replaces them or an operator clears them.
 
 Adaptive operator runs wait at most 60 seconds at once and repeat waits until the saved deadline expires.
@@ -958,7 +960,8 @@ One SQLite write replaces the complete cost snapshot atomically. A failed write 
 Reservations reach durable storage before any provider request.
 A restart keeps interrupted jobs' outstanding reservations until their spending windows expire.
 Recovery starts those windows at the later of the restart time and the stored job deadline.
-A legacy record without a deadline uses the restart time. The lost job cannot report its final cost.
+The server reads only spending record version 3. A missing record starts a new ledger.
+If the record has any other version, the server refuses paid calls with `billing_unavailable`. The server does not change that record.
 The ledger keeps individual entries from the last 24 hours, daily sums for the last 30 closed UTC days, network hashes, and its private hash key.
 It contains no draft text or provider credential.
 An unreadable or unwritable ledger blocks new assistance jobs.
