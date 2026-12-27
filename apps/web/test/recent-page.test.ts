@@ -1168,3 +1168,107 @@ test("focus and messages follow each recent-list case", async ({ page }) => {
   );
   expect(failures, failures.join("\n")).toEqual([]);
 });
+
+test("an empty part names the gap, the filter, or the end", async ({ page }) => {
+  const pages = new Map<string, { items: ReturnType<typeof item>[]; next: string | null }>();
+  await page.route("**/api/v1/recent*", async (route) => {
+    const after = new URL(route.request().url()).searchParams.get("after") ?? "";
+    const step = pages.get(after);
+    if (!step) throw new Error(`No recent page for ${after || "the start"}`);
+    await route.fulfill({ json: pageBody(step.items, step.next) });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const failures: string[] = [];
+  const cell = async (name: string, run: () => Promise<void>) => {
+    try {
+      await run();
+    } catch (error) {
+      const reason = error instanceof Error ? error.message.split("\n")[0] : String(error);
+      failures.push(`${name}: ${reason}`);
+    }
+  };
+  const older = () => page.getByRole("button", { name: "Show older submissions" });
+  await cell("first part empty", async () => {
+    pages.clear();
+    pages.set("", { items: [], next: CURSOR(40) });
+    await page.goto("/recent");
+    await expect(page.getByText("No matching submissions in this part of the list.")).toBeVisible();
+    await expect(older()).toBeVisible();
+    await expect(page.getByText("End of the list.")).toHaveCount(0);
+    await expect(page.getByText("No submissions match this filter.")).toHaveCount(0);
+    expect(
+      await page.evaluate(() => {
+        const text = [...document.querySelectorAll("p")].find(
+          (node) => node.textContent === "No matching submissions in this part of the list.",
+        );
+        const button = [...document.querySelectorAll("button")].find(
+          (node) => node.textContent?.trim() === "Show older submissions",
+        );
+        if (!text || !button) return false;
+        return Boolean(
+          text.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+      }),
+    ).toBe(true);
+  });
+  await cell("whole list empty after presses", async () => {
+    pages.clear();
+    pages.set("", { items: [], next: CURSOR(40) });
+    pages.set(CURSOR(40), { items: [], next: CURSOR(30) });
+    pages.set(CURSOR(30), { items: [], next: null });
+    await page.goto("/recent");
+    await older().click();
+    await older().click();
+    await expect(page.getByText("No submissions match this filter.")).toBeVisible();
+    await expect(page.getByText("End of the list.")).toHaveCount(0);
+    await expect(older()).toHaveCount(0);
+    await expect(page.getByText("No matching submissions in this part of the list.")).toHaveCount(0);
+  });
+  await cell("last part empty", async () => {
+    pages.clear();
+    pages.set("", { items: [item(1)], next: CURSOR(40) });
+    pages.set(CURSOR(40), { items: [], next: null });
+    await page.goto("/recent");
+    await expect(page.getByText("word1", { exact: true })).toBeVisible();
+    const button = older();
+    await button.scrollIntoViewIfNeeded();
+    const before = await page.evaluate(() => window.scrollY);
+    await button.click();
+    await expect(page.getByText("End of the list.")).toBeVisible();
+    await expect(page.getByText("word1", { exact: true })).toBeVisible();
+    const place = await page.evaluate(() => {
+      const row = document.querySelector("article");
+      const end = [...document.querySelectorAll("p")].find(
+        (node) => node.textContent === "End of the list.",
+      );
+      const active = document.activeElement;
+      const rect = active instanceof Element ? active.getBoundingClientRect() : null;
+      return {
+        follows:
+          !!row &&
+          !!end &&
+          Boolean(row.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING),
+        tag: active?.tagName ?? "",
+        text: (active?.textContent ?? "").replace(/\s+/g, " ").trim(),
+        top: rect?.top ?? null,
+        bottom: rect?.bottom ?? null,
+        height: window.innerHeight,
+        scroll: window.scrollY,
+      };
+    });
+    if (!place.follows) throw new Error("end is not below the rows");
+    if (place.tag !== "P" || place.text !== "End of the list.")
+      throw new Error(`focused ${place.tag} ${place.text}`);
+    if (
+      place.top === null ||
+      place.bottom === null ||
+      place.bottom <= 1 ||
+      place.top >= place.height - 1
+    )
+      throw new Error(`focused element is outside the window (${place.top})`);
+    if (Math.abs(place.scroll - before) > 2) throw new Error("page scrolled");
+    await expect(page.getByText("No submissions match this filter.")).toHaveCount(0);
+    await expect(page.getByText("No matching submissions in this part of the list.")).toHaveCount(0);
+  });
+  expect(failures, failures.join("\n")).toEqual([]);
+});

@@ -235,24 +235,24 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
     if (keep) context.focus(again, { preventScroll: true });
   };
   const finish = (
-    after: string | null,
+    _after: string | null,
     next: string | null,
     added: number,
     first: HTMLElement | null,
   ) => {
     const keep = moved();
-    const whole = after === null;
-    const empty = whole && shown.size === 0 && next === null;
-    const gap = !whole && added === 0 && next !== null;
-    if (empty)
-      above.replaceChildren(el("p", { text: "No submissions match this filter." }));
+    const empty = shown.size === 0 && next === null;
+    const gap = added === 0 && next !== null;
+    const notice = el("p", {
+      text: empty
+        ? "No submissions match this filter."
+        : gap
+          ? "No matching submissions in this part of the list."
+          : "End of the list.",
+    });
+    if (empty) above.replaceChildren(notice);
     else above.replaceChildren();
-    if (gap)
-      below.replaceChildren(
-        el("p", { text: "No matching submissions in this part of the list." }),
-      );
-    else if (next === null && !empty)
-      below.replaceChildren(el("p", { text: "End of the list." }));
+    if (!empty && (gap || next === null)) below.replaceChildren(notice);
     else below.replaceChildren();
     const older =
       next === null
@@ -263,7 +263,8 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
           });
     if (older) below.append(older);
     const target = first ?? older;
-    if (keep && target) context.focus(target, { preventScroll: true });
+    if (!target) notice.tabIndex = -1;
+    if (keep) context.focus(target ?? notice, { preventScroll: true });
   };
 
   async function load(after: string | null, mode: "replace" | "append") {
