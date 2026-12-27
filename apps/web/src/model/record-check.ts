@@ -93,6 +93,14 @@ export function rafsiProblem(word: string, rafsi: string): string | null {
   }
   return "has an invalid spelling.";
 }
+/** What makes a prepared abstractor unfit, as the end of a sentence, or null. The core rules decide. */
+export function abstractorProblem(abstractor: string): string | null {
+  if (stripAcuteAccents(abstractor) !== abstractor)
+    return "requires a plain spelling without acute accents.";
+  if (utf8(abstractor).length > 64) return "exceeds 64 bytes.";
+  if (validClaimRafsi(abstractor)) return null;
+  return "is not a strict spelling: nonempty NFC text without controls or edge whitespace.";
+}
 /** The action and body of one native rafsi claim. */
 export function rafsiClaim(
   word: string,
