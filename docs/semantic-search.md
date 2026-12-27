@@ -115,7 +115,7 @@ The job uses the same spending database and operator spending identity.
 Its execution slots and admission policy are independent of the server's ordinary request limits.
 The CLI ignores server hourly, daily, network, and per-request spending ceilings for index batches.
 It consumes no client network allowance.
-The server's query, probe, background-indexing, and generation limits keep their existing behavior.
+The server and this command share the store limits in [Publish and retain generations](#publish-and-retain-generations).
 The provider process reads the configured key. Command output contains no key or definition text.
 
 Start with one bounded batch:
@@ -328,11 +328,12 @@ After those references end, use `retire --job GENERATION_ID` for each unused gen
 Retirement removes that generation's associations and unreferenced input and vector bytes.
 Another current or rollback pointer still protects any generation that it names. Running jobs and active batches also remain protected.
 
-The store permits 300,000 associations and 100,000 vectors by default.
-Its separate logical allowance for retained document inputs and vector bytes is 2 GiB.
-`JVC_SEMANTIC_STORE_ASSOCIATIONS`, `JVC_SEMANTIC_STORE_VECTORS`, and `JVC_SEMANTIC_STORE_BYTES` change these allowances.
-Each variable accepts a positive safe integer. An omitted variable keeps its default.
+`JVC_SEMANTIC_STORE_ASSOCIATIONS`, `JVC_SEMANTIC_STORE_VECTORS`, and `JVC_SEMANTIC_STORE_BYTES` are optional totals.
+Leave a variable unset to turn that limit off.
+A set value is a positive safe integer.
 The server and the operator indexing command use the same values.
+No other total replaces an unset limit.
+Limits on one request and the spending limits stay.
 Each claimed batch reserves its future vector count and bytes before provider admission.
 Preparation also respects those reservations, so later staged inputs cannot consume space promised to an active batch.
 A capacity refusal pauses the generation with `semantic_capacity` and creates no batch or provider charge.
@@ -367,6 +368,7 @@ Shared index entries carry it as `extraction_version`. Receivers select their ow
 
 Trusted semantic projections retain these authenticated bindings, so scans do not reread original definition bodies.
 Unchanged targets remain searchable after other events change the snapshot. New targets remain pending until their vectors exist.
+After an update, meaning search is incomplete while the server builds the new generation.
 
 Missing or mismatched associations count as pending and cannot enter the results.
 Operator status uses the same binding comparison against the generation's retained snapshot.
@@ -417,7 +419,11 @@ Each transaction removes only inputs and vectors without a remaining association
 An interrupted retirement keeps its cleanup marker. A later background prune or explicit retirement continues that cleanup.
 Background cleanup also retires unfinished background jobs after their background, current, and rollback pointers end.
 It first recovers idle interrupted jobs. Active readers, live index jobs, and unsettled provider transports defer cleanup.
-Cleanup never retires operator-created generations. They remain under explicit operator control. The existing capacity limits still apply.
+Cleanup never retires operator-created generations. They remain under explicit operator control.
+`status` lists those generations. `current` is the published generation.
+Stop the server, then retire one operator generation with `retire --job GENERATION_ID`.
+The command refuses a generation that is still current or the rollback generation.
+An unset store limit does not remove an operator generation.
 
 To remove a completed background generation, stop the server that holds its data directory lock.
 Set `JVC_DATA_DIR` to that directory and `JVC_INDEX_JOB` to the exact generation ID.
@@ -465,6 +471,8 @@ Only an expired cooldown opens a new probe recovery round. Unrelated input holds
 Node writes `semantic_index_status` messages when the recovery state changes, even when `JVC_LOG_ERRORS` is disabled.
 These messages omit provider response text. Repeated identical refusals do not write another status line.
 A restart never shortens a probe recovery cooldown, parked input deadline, provider cooldown, or budget window.
+When the only wait is `semantic_capacity`, a restart retries at once.
+Waits after a provider error stay in place.
 
 Generation status includes `background_recovery` while the background job waits.
 It names `next_attempt`, `not_before`, `sent_attempts`, `refusals`, `exhausted`, and `reason`.

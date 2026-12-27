@@ -1,7 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { sqliteConnection } from "../../../packages/service/src/sqlite.ts";
 import {
-  DEFAULT_VECTOR_LIMITS,
   SqlVectorStore,
   type VectorLimits,
 } from "../../../packages/service/src/semantic/sql-vector-store.ts";
@@ -11,7 +10,7 @@ import { SqlQueryCache } from "../../../packages/service/src/semantic/query-cach
 export function semanticVectorLimits(
   environment: Record<string, string | undefined> = process.env,
 ): VectorLimits {
-  const limits = { ...DEFAULT_VECTOR_LIMITS };
+  const limits: VectorLimits = {};
   for (const [name, key] of [
     ["JVC_SEMANTIC_STORE_ASSOCIATIONS", "associations"],
     ["JVC_SEMANTIC_STORE_VECTORS", "vectors"],

@@ -138,9 +138,9 @@ The Node adapter accepts these environment variables:
 | `JVC_CLIENT_IP_HEADER`            | Header carrying a single client IP or comma-separated IP list from a trusted proxy. The default is `x-real-ip`.                   |
 | `JVC_PROXY_DIAGNOSTIC`            | Set `enabled` during proxy setup to log `peer`, forwarding headers, and `client_network` for the first 5 non-health requests.     |
 | `JVC_SEMANTIC_INDEXING`           | Set `enabled` to index pending definitions in the running Node server under its shared budgets.                                   |
-| `JVC_SEMANTIC_STORE_ASSOCIATIONS` | Maximum semantic associations. The default is 300,000. A value must be a positive safe integer.                                   |
-| `JVC_SEMANTIC_STORE_VECTORS`      | Maximum semantic vectors. The default is 100,000. A value must be a positive safe integer.                                        |
-| `JVC_SEMANTIC_STORE_BYTES`        | Maximum bytes for semantic inputs and vectors. The default is 2 GiB. A value must be a positive safe integer.                     |
+| `JVC_SEMANTIC_STORE_ASSOCIATIONS` | Maximum semantic associations. An omitted value is off. A set value is a positive safe integer.                                   |
+| `JVC_SEMANTIC_STORE_VECTORS`      | Maximum semantic vectors. An omitted value is off. A set value is a positive safe integer.                                        |
+| `JVC_SEMANTIC_STORE_BYTES`        | Maximum bytes of semantic inputs and vectors. An omitted value is off. A set value is a positive safe integer.                    |
 | `JVC_SNAPSHOT_LIMIT`              | Retained snapshot count. The default is 16. Allowed values are 1 through 64.                                                      |
 | `JVC_CORS_ORIGINS`                | Comma-separated additional permitted browser origins in exact `http:` or `https:` origin form.                                    |
 | `JVC_POLICY_URL`                  | Operator policy URL. The prototype placeholder is not a published policy.                                                         |
