@@ -1,0 +1,56 @@
+name: Set up the binding tool
+description: Restore wasm-bindgen 0.2.105 from an exact cache key, or install it into a fresh directory.
+
+runs:
+  using: composite
+  steps:
+    - name: Name the binding tool cache
+      shell: bash
+      run: |
+        echo "JVC_BINDGEN_DIR=/build/jbovlacku/wasm-bindgen-0.2.105" >> "$GITHUB_ENV"
+        echo "JVC_BINDGEN_CACHE_KEY=wasm-bindgen-0.2.105-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-rust-1.99.0" >> "$GITHUB_ENV"
+        echo "binding-tool-cache-key: wasm-bindgen-0.2.105-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-rust-1.99.0"
+
+    - name: Restore the binding tool
+      id: tool-cache
+      # A cache service failure must not fail the job. The next step installs the tool.
+      continue-on-error: true
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: /build/jbovlacku/wasm-bindgen-0.2.105
+        key: wasm-bindgen-0.2.105-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-rust-1.99.0
+
+    - name: Install the binding tool when the cache is not exact
+      id: install
+      shell: bash
+      env:
+        JVC_TOOL_CACHE_OUTCOME: ${{ steps.tool-cache.outcome }}
+        JVC_TOOL_CACHE_HIT: ${{ steps.tool-cache.outputs.cache-hit }}
+      run: bash scripts/ci/install-wasm-bindgen.sh
+
+    - name: Require wasm-bindgen 0.2.105
+      shell: bash
+      run: |
+        set -euo pipefail
+        actual=$(wasm-bindgen --version)
+        if [[ $actual != 'wasm-bindgen 0.2.105' ]]; then
+          echo "wasm-bindgen reported '$actual'." >&2
+          exit 1
+        fi
+        resolved=$(command -v wasm-bindgen)
+        expected="$JVC_BINDGEN_DIR/bin/wasm-bindgen"
+        if [[ $resolved != "$expected" ]]; then
+          echo "wasm-bindgen resolved to '$resolved'." >&2
+          exit 1
+        fi
+        echo "binding-tool-version: $actual"
+        echo "binding-tool-path: $resolved"
+
+    - name: Save the binding tool
+      # Save only a fresh install after a real miss. A failed save must not fail the job.
+      if: success() && steps.install.outputs.save == 'true'
+      continue-on-error: true
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: /build/jbovlacku/wasm-bindgen-0.2.105
+        key: wasm-bindgen-0.2.105-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-rust-1.99.0

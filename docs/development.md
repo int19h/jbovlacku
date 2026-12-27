@@ -37,6 +37,9 @@ If the matching binding tool is absent, install it through Cargo:
 cargo install wasm-bindgen-cli --version 0.2.105 --locked --jobs 2
 ```
 
+The test workflow restores this version from a cache.
+The continuous integration section states the cache key and the fresh install.
+
 Run the build from the repository root:
 
 ```sh
@@ -1207,6 +1210,15 @@ It runs the application builds, the adapter tests, and the browser model tests.
 The `importer` job runs the importer tests in parallel with that job.
 Its command is `npx tsx --test --test-timeout=180000 packages/importer/test/*.test.ts`.
 The importer job uses Node.js 24.21.0, `npm ci`, the shared test directory, and the WebAssembly build.
+Jobs that build WebAssembly restore `wasm-bindgen` 0.2.105 from a cache.
+The cache key is the operating system, the `ubuntu-24.04` image, the architecture, Rust 1.99.0, and tool version 0.2.105.
+The workflow does not restore a different key by a shared prefix.
+A cache miss installs 0.2.105 with Cargo into a fresh directory.
+A cache service failure does the same install, and that failure does not fail the job.
+A restored tool that reports another version gets the same fresh install.
+The job puts that directory first on `PATH` and requires `wasm-bindgen 0.2.105` before the build.
+The `rust-native` job does not install this tool. Its tests do not run it.
+The container build installs its own copy. It does not use this cache.
 The parity job builds the shared WebAssembly and installs Chromium for the parity scripts.
 The TypeScript job and the importer job also build the shared WebAssembly.
 

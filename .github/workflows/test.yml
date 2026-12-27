@@ -41,9 +41,8 @@ jobs:
           sudo mkdir -p /build/jbovlacku
           sudo chown "$(id -u):$(id -g)" /build/jbovlacku
       - name: Install Rust tools
-        run: |
-          rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
-          cargo install wasm-bindgen-cli --version 0.2.105 --locked --jobs 2
+        # Native tests use rustfmt, Clippy, and cargo. They do not run wasm-bindgen.
+        run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
       - name: Format Rust
         run: cargo fmt --all --check
       - name: Lint Rust
@@ -92,9 +91,9 @@ jobs:
           sudo mkdir -p /build/jbovlacku
           sudo chown "$(id -u):$(id -g)" /build/jbovlacku
       - name: Install Rust tools
-        run: |
-          rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
-          cargo install wasm-bindgen-cli --version 0.2.105 --locked --jobs 2
+        run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
+      - name: Install the binding tool
+        uses: ./.github/actions/setup-binding-tool
       - name: Install JavaScript and browser tools
         # The runner image has the browser libraries. Probe a launch.
         # After a failed probe, install the libraries with apt and probe again.
@@ -157,9 +156,9 @@ jobs:
           sudo mkdir -p /build/jbovlacku
           sudo chown "$(id -u):$(id -g)" /build/jbovlacku
       - name: Install Rust tools
-        run: |
-          rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
-          cargo install wasm-bindgen-cli --version 0.2.105 --locked --jobs 2
+        run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
+      - name: Install the binding tool
+        uses: ./.github/actions/setup-binding-tool
       - name: Install JavaScript packages
         run: npm ci --no-audit --no-fund
       - name: Build shared WebAssembly
@@ -208,9 +207,9 @@ jobs:
           sudo mkdir -p /build/jbovlacku
           sudo chown "$(id -u):$(id -g)" /build/jbovlacku
       - name: Install Rust tools
-        run: |
-          rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
-          cargo install wasm-bindgen-cli --version 0.2.105 --locked --jobs 2
+        run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
+      - name: Install the binding tool
+        uses: ./.github/actions/setup-binding-tool
       - name: Install JavaScript packages
         run: npm ci --no-audit --no-fund
       - name: Build shared WebAssembly
@@ -244,9 +243,9 @@ jobs:
           sudo mkdir -p /build/jbovlacku
           sudo chown "$(id -u):$(id -g)" /build/jbovlacku
       - name: Install Rust tools
-        run: |
-          rustup toolchain install 1.99.0 --profile minimal --target wasm32-unknown-unknown
-          cargo install wasm-bindgen-cli --version 0.2.105 --locked --jobs 2
+        run: rustup toolchain install 1.99.0 --profile minimal --target wasm32-unknown-unknown
+      - name: Install the binding tool
+        uses: ./.github/actions/setup-binding-tool
       - name: Install JavaScript and browser tools
         # The runner image has the browser libraries. Probe a launch.
         # After a failed probe, install the libraries with apt and probe again.
@@ -300,9 +299,9 @@ jobs:
           sudo mkdir -p /build/jbovlacku
           sudo chown "$(id -u):$(id -g)" /build/jbovlacku
       - name: Install Rust tools
-        run: |
-          rustup toolchain install 1.99.0 --profile minimal --target wasm32-unknown-unknown
-          cargo install wasm-bindgen-cli --version 0.2.105 --locked --jobs 2
+        run: rustup toolchain install 1.99.0 --profile minimal --target wasm32-unknown-unknown
+      - name: Install the binding tool
+        uses: ./.github/actions/setup-binding-tool
       - name: Install JavaScript and browser tools
         # The runner image has the browser libraries. Probe a launch.
         # After a failed probe, install the libraries with apt and probe again.
