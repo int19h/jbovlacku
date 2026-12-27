@@ -25,6 +25,7 @@ import {
   urlTarget,
 } from "./address.ts";
 import {
+  abstractorProblem,
   checkRecord,
   invalidUnicode,
   rafsiClaim,
@@ -1352,20 +1353,6 @@ export function replaceRetiredHintTag(hint: TypeHint, tag: string): TypeHint {
     });
   return result;
 }
-const ABSTRACTORS = new Set([
-  "nu",
-  "du'u",
-  "ka",
-  "ni",
-  "jei",
-  "li'i",
-  "si'o",
-  "su'u",
-  "mu'e",
-  "pu'u",
-  "za'i",
-  "zu'o",
-]);
 /** The tags to sign: trimmed, each custom tag in its signed form, in UTF-8 order. */
 export const signedTags = (tags: string[]): string[] =>
   [
@@ -1386,7 +1373,7 @@ function hintProblems(
 ): TypeHint {
   const alternatives = hint.alternatives.map((a) => ({
     tags: signedTags(a.tags),
-    abstractor: a.abstractor?.trim() || null,
+    abstractor: a.abstractor ? authorSpelling(a.abstractor) || null : null,
     relation_arity: a.relation_arity,
   }));
   if (!alternatives.length)
@@ -1431,12 +1418,21 @@ function hintProblems(
           message: `${label} uses the tag "${tag}". A tag is one of the named kinds or an HTTPS URL. ${ADDRESS_RULE}`,
           blocking: true,
         });
-    if (a.abstractor && !ABSTRACTORS.has(a.abstractor))
-      problems.push({
-        field,
-        message: `${label} uses the abstractor "${a.abstractor}", which the format does not list.`,
-        blocking: true,
-      });
+    if (a.abstractor) {
+      const problem = abstractorProblem(a.abstractor);
+      if (problem)
+        problems.push({
+          field,
+          message: `${label} uses the abstractor "${a.abstractor}". It ${problem}`,
+          blocking: true,
+        });
+      else if (!lojbanWord.test(stripAcuteAccents(a.abstractor)))
+        problems.push({
+          field,
+          message: `${label} uses the abstractor "${a.abstractor}". An abstractor normally uses Lojban letters, apostrophes, periods, commas, and single spaces.`,
+          blocking: false,
+        });
+    }
   }
   return { alternatives, note: hint.note };
 }

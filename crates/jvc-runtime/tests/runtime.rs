@@ -1474,9 +1474,8 @@ fn host_record_projection_matches_its_versioned_golden_digest() {
         body: Option<String>,
     }
     let input_path = format!(
-        "{}/tests/fixtures/host-record-inputs-v{}.json",
+        "{}/tests/fixtures/host-record-inputs.json",
         env!("CARGO_MANIFEST_DIR"),
-        jvc_runtime::HOST_RECORD_VERSION
     );
     let inputs: Vec<Input> = serde_json::from_slice(&std::fs::read(input_path).unwrap()).unwrap();
     let mut bytes = Vec::new();
@@ -1567,7 +1566,8 @@ fn host_record_projection_matches_its_versioned_golden_digest() {
         "Cover both legacy projection filters."
     );
     let digest = jvc_core::hash_id("sha256:", b"", &bytes);
-    // Existing version files are immutable. A changed projection needs a new version and golden file.
+    // The input file is unversioned; each golden digest is versioned and immutable.
+    // A changed projection needs a new version and golden file.
     let expected_path = format!(
         "{}/tests/fixtures/host-record-v{}.sha256",
         env!("CARGO_MANIFEST_DIR"),
@@ -1670,9 +1670,8 @@ fn evaluation_record_payload_keeps_the_original_version_two_fields() {
 #[test]
 fn semantic_projection_matches_its_independent_versioned_golden_digest() {
     let input_path = format!(
-        "{}/tests/fixtures/semantic-record-inputs-v{}.json",
+        "{}/tests/fixtures/semantic-record-inputs.json",
         env!("CARGO_MANIFEST_DIR"),
-        jvc_runtime::SEMANTIC_PROJECTION_VERSION
     );
     let inputs: Vec<Value> = serde_json::from_slice(&std::fs::read(input_path).unwrap()).unwrap();
     let mut bytes = Vec::new();

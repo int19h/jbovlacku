@@ -336,7 +336,7 @@ test("the full editor preserves every structured field and supports manual headw
   await page
     .getByLabel("Tags for alternative 1")
     .fill("agent, https://example.invalid/tags/custom");
-  await page.getByLabel("Abstractor for alternative 1").selectOption("ka");
+  await page.getByLabel("Abstractor for alternative 1").fill("ka");
   await page.getByRole("button", { name: "Approve the numbering" }).click();
   await page.getByLabel("Add a gloss", { exact: true }).fill("gloss (sense)");
   await page.getByLabel("Add a gloss", { exact: true }).press("Enter");

@@ -410,10 +410,10 @@ Cold evaluation and checkpoint restore fill the envelope cache from these privat
 The first admission after a restart needs no retained envelope reads.
 
 An extraction format or body-validation change requires another projection of existing data.
-Compact extraction version 11 and semantic extraction version 7 apply the version 1 text, address, and reference count rules of the [format specification](format.md#3-bytes-identifiers-and-signatures).
+Compact extraction version 12 and semantic extraction version 8 apply the version 1 text, address, and reference count rules of the [format specification](format.md#3-bytes-identifiers-and-signatures).
 A stored row of an earlier version can hold an obsolete verdict, so the server derives it again from the original bytes.
 Restore requires the current checkpoint format for the saved state.
-The full checkpoint tag is `jvc-evaluation-checkpoint-v15`. The results checkpoint tag is `jvc-evaluation-results-v16`.
+The full checkpoint tag is `jvc-evaluation-checkpoint-v16`. The results checkpoint tag is `jvc-evaluation-results-v17`.
 Both restore paths derive the layout guard from records before they admit an append.
 The evaluator defines the full and results format versions in [incremental.rs](../crates/jvc-state/src/incremental.rs).
 Earlier derived rows require backfill before reuse. Original signed records remain unchanged.
@@ -421,7 +421,7 @@ Missing or older compact records trigger a parse-only backfill from private orig
 Backfill does not repeat signature checks, body hashing, or canonical JSON checks.
 It preserves invalid body schema diagnostics. It commits at most 256 rows per batch and reads at most 16 records at once.
 The native golden test pins the complete projection output to `HOST_RECORD_VERSION`.
-Its immutable fixtures live under `crates/jvc-runtime/tests/fixtures` with a separate digest file for each extraction version.
+Its fixtures live under `crates/jvc-runtime/tests/fixtures`. The expected-input file is unversioned; each extraction version keeps its own immutable golden digest.
 Versions 3 and 4 were used by intermediate commits of PR #35 and never released. Do not reuse them. Their unused golden files are removed.
 A projection change requires a new version and golden digest. The test covers all body statuses, action kinds, and both publication projections.
 It includes legacy account evidence and attribution fields that the two projections retain differently.
