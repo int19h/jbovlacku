@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { waitFor } from "./fixtures/wait-for.ts";
 import {
   createEvent,
   initializeCore,
@@ -171,18 +172,17 @@ function buildApp(
     headers: Record<string, string>,
     network = "198.51.100.1",
   ) => {
-    for (let i = 0; i < 200; i++) {
-      const value = (await (await route(
+    let value: { state: string } = { state: "queued" };
+    await waitFor(async () => {
+      value = (await (await route(
         `/jobs/${id}`,
         headers,
         undefined,
         network,
       ))!.json()) as { state: string };
-      if (!["queued", "running", "cancel_requested"].includes(value.state))
-        return value;
-      await new Promise((resolve) => setTimeout(resolve, 1));
-    }
-    throw new Error("Job did not finish.");
+      return !["queued", "running", "cancel_requested"].includes(value.state);
+    }, "Job did not finish.");
+    return value;
   };
   const runSettled = async (request: AssistRequest, network: string) => {
     const headers = await session(network);
@@ -1983,8 +1983,10 @@ test("9.6.10: five canceled requests for places count only their sent answers, a
       `Request ${cancel}: ${await started.clone().text()}`,
     );
     const id = ((await started.json()) as { job: string }).job;
-    for (let i = 0; calls < cancel && i < 1000; i++)
-      await new Promise((resolve) => setTimeout(resolve, 1));
+    await waitFor(
+      () => calls >= cancel,
+      `Answer ${cancel} was not sent.`,
+    );
     assert.equal(calls, cancel, "The first answer must be sent.");
     await app.route(`/jobs/${id}`, headers, undefined, network, "DELETE");
     assert.equal((await app.poll(id, headers, network)).state, "canceled");
@@ -2056,7 +2058,10 @@ test("9.6.12: an answer without a cost counts its own worst case at the price th
       },
     });
     await app.runSettled(definitionRequest(), "198.51.100.41");
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await waitFor(
+      () => saved?.entries[0]?.active === false,
+      "The settled charge was not saved.",
+    );
     const sent = JSON.parse(body);
     assert.deepEqual(sent.provider.max_price, prices);
     const worst =
@@ -2279,7 +2284,10 @@ for (const [name, network, other] of [
     }
     await search(17000, other);
     await app.runSettled(definitionRequest(), other);
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await waitFor(
+      () => (saved?.entries.length ?? 10) < 10,
+      "The spending ledger was not compacted.",
+    );
     assert.ok(
       saved!.entries.length < 10,
       `The ledger holds ${saved!.entries.length} rows.`,
@@ -2395,8 +2403,10 @@ test("9.2: a running request counts its settled answers against its network and 
       network,
     ))!;
     assert.equal(first.status, 202, await first.clone().text());
-    for (let i = 0; answers < 2 && i < 500; i++)
-      await new Promise((resolve) => setTimeout(resolve, 2));
+    await waitFor(
+      () => answers >= 2,
+      "The task did not reach its second answer.",
+    );
     assert.equal(answers, 2, "The task must wait for its second answer.");
     clock += 1000;
     const refused = (await app.route(

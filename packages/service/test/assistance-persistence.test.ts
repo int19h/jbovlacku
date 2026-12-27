@@ -15,6 +15,7 @@ import {
 } from "../src/assistance.ts";
 import { providerConfig } from "../src/inference.ts";
 import { initializeCore } from "../../core/src/index.ts";
+import { waitFor } from "./fixtures/wait-for.ts";
 
 const enabled = {
   JVC_AI_ENABLED: "enabled",
@@ -213,25 +214,20 @@ test("Node persistent storage reserves before inference and enforces settled spe
     assert.equal(accepted.status, 202);
     const job = ((await accepted.json()) as { job: string }).job;
     let state = "queued";
-    for (let attempt = 0; attempt < 100; attempt++) {
+    await waitFor(async () => {
       state = (
         (await (await first.route(`/jobs/${job}`, headers))!.json()) as {
           state: string;
         }
       ).state;
-      if (!["queued", "running"].includes(state)) break;
-      await new Promise<void>((resolve) => setTimeout(resolve, 1));
-    }
+      return !["queued", "running"].includes(state);
+    }, "The assistance job did not finish.");
     assert.equal(state, "completed");
     let settled = (await adapter.store.load())!;
-    for (
-      let attempt = 0;
-      attempt < 100 && settled.entries[0].active;
-      attempt++
-    ) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 1));
+    await waitFor(async () => {
       settled = (await adapter.store.load())!;
-    }
+      return settled.entries[0]?.active === false;
+    }, "The spending entry did not settle.");
     assert.equal(settled.entries[0].active, false);
     assert.equal(settled.entries[0].settledUsd, 2);
     assert.doesNotMatch(

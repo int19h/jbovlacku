@@ -11,6 +11,8 @@ import {
   type ContextDefinition,
 } from "../src/assistance.ts";
 import { providerConfig, type ProviderConfig } from "../src/inference.ts";
+import { waitForAssistance } from "./fixtures/assistance-work.ts";
+import { waitFor } from "./fixtures/wait-for.ts";
 
 before(async () =>
   initializeCore(
@@ -114,16 +116,12 @@ function fixture(
     };
   };
   const poll = async (id: string, headers: Record<string, string>) => {
-    for (let i = 0; i < 100; i++) {
-      const value = (await (await route(
-        `/jobs/${id}`,
-        headers,
-      ))!.json()) as any;
-      if (!["queued", "running", "cancel_requested"].includes(value.state))
-        return value;
-      await new Promise((resolve) => setTimeout(resolve, 1));
-    }
-    throw new Error("Job did not finish.");
+    let value: any;
+    await waitFor(async () => {
+      value = (await (await route(`/jobs/${id}`, headers))!.json()) as any;
+      return !["queued", "running", "cancel_requested"].includes(value.state);
+    }, "Job did not finish.");
+    return value;
   };
   return { instance, route, session, poll };
 }
@@ -224,7 +222,10 @@ test("durable network identities are keyed hashes and survive restart", async ()
     fetch: (async () => Response.json(completion(0.5))) as typeof fetch,
   });
   await accepted(fixture(provider, options), "2001:db8:1:1::/64");
-  await new Promise((resolve) => setTimeout(resolve, 1));
+  await waitFor(
+    () => saved !== null && saved.entries.length > 0,
+    "The spending snapshot was not saved.",
+  );
   const snapshot = saved as any;
   assert.equal(snapshot.version, 3);
   assert.match(snapshot.networkHashKey, /^[a-f0-9]{64}$/);
@@ -449,7 +450,15 @@ test("an unknown-cost answer holds the full reservation only until the request e
   ))!;
   gate.resolve();
   await app.poll(first.id, first.headers);
-  await new Promise((resolve) => setTimeout(resolve, 1));
+  await waitFor(() => {
+    const entry = saved?.entries[0];
+    return (
+      !!entry &&
+      entry.costKnown === false &&
+      entry.reservedUsd === 0 &&
+      entry.settledUsd > 0
+    );
+  }, "The unknown charge was not settled.");
   assert.equal(response.status, 429);
   assert.equal(response.headers.get("retry-after"), "5");
   assert.equal(((await response.json()) as any).code, "billing_pending");
@@ -495,7 +504,10 @@ test("malformed network hash state fails closed without a provider call", async 
     },
   };
   await accepted(fixture(config(), options), "192.0.2.1");
-  await new Promise((resolve) => setTimeout(resolve, 1));
+  await waitFor(
+    () => saved !== null && saved.entries.length > 0,
+    "The spending snapshot was not saved.",
+  );
   const good = structuredClone(saved) as any;
   for (const patch of [
     (value: any) => {
@@ -560,7 +572,7 @@ test("pending answers that raise charges or lose cost reporting receive no early
     t.mock.timers.tick(2000);
     gate.resolve();
     await app.poll(first.id, first.headers);
-    await new Promise((resolve) => setTimeout(resolve, 1));
+    await waitForAssistance(app.instance);
     assert.equal(response.status, 429);
     assert.equal(response.headers.get("retry-after"), "5");
     assert.equal(((await response.json()) as any).code, "billing_pending");

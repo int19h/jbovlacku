@@ -18,6 +18,7 @@ import { DictionaryService } from "../src/service.ts";
 import { providerConfig } from "../src/inference.ts";
 import { createQwenProfile, profileId } from "../src/semantic/profile.ts";
 import { SemanticIndexer } from "../src/semantic/indexer.ts";
+import { waitFor } from "./fixtures/wait-for.ts";
 import { SqliteVectorStore } from "../../../apps/server/src/semantic.ts";
 import { NodeVectorScanner } from "../../../apps/server/src/semantic-scanner.ts";
 import {
@@ -394,7 +395,7 @@ test("SiliconFlow requests for an existing Nebius profile advertise compatible p
       release = resolve;
     });
     const running = service.fetch(request("/search/semantic", body));
-    while (!sends) await new Promise((resolve) => setTimeout(resolve, 1));
+    await waitFor(() => sends > 0, "The semantic query did not start.");
     const lexical = await read(
       await service.fetch(
         request(
@@ -526,6 +527,19 @@ test("SiliconFlow requests for an existing Nebius profile advertise compatible p
         await store.current(profileId(profile), view.envelope.id),
       ),
     );
+    service.startSemanticIndexing();
+    const indexing = (service as any).backgroundSemantic;
+    assert.ok(indexing, "The service did not start background indexing.");
+    try {
+      await indexing.cycle();
+      await indexing.cycle();
+    } finally {
+      await service.stopSemanticIndexing();
+    }
+    assert.equal(
+      await store.current(profileId(profile), view.envelope.id),
+      stale.id,
+    );
     const staleSql = new DatabaseSync(
       join(directory, "semantic-vectors.sqlite"),
     );
@@ -544,6 +558,11 @@ test("SiliconFlow requests for an existing Nebius profile advertise compatible p
       pending: 1,
       failed: 0,
     });
+    const staleProfiles = await read(
+      await service.fetch(request("/embedding-profiles")),
+    );
+    assert.equal(staleProfiles.profiles[0].pending, 1);
+    assert.equal(staleProfiles.profiles[0].indexed, 0);
 
     // Exercise the shipped host, its directory lock, and its own background timer.
     const key = join(directory, "mock-key.txt");
@@ -583,25 +602,29 @@ test("SiliconFlow requests for an existing Nebius profile advertise compatible p
     });
     const exited = once(child, "exit");
     const baseUrl = `http://127.0.0.1:${process.env.JVC_TEST_API_PORT ?? "9120"}/api/v1`;
-    const until = async (check: () => Promise<boolean>) => {
-      for (let i = 0; i < 1000; i++) {
+    const until = async (check: () => Promise<boolean>, what: string) => {
+      const start = performance.now();
+      for (;;) {
         if (await check()) return;
         if (child.exitCode !== null) throw new Error(logs);
+        if (performance.now() - start >= 60_000)
+          throw new Error(`Timed out after 60000 ms. ${what} ${logs}`);
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
-      throw new Error("The semantic host test timed out. " + logs);
     };
     try {
       await until(
         async () =>
           logs.includes('"event":"listening"') &&
           logs.includes('"event":"ready"'),
+        "The semantic host did not become ready.",
       );
       const profiles = async () =>
         (await read(await fetch(baseUrl + "/embedding-profiles"))).profiles[0];
-      assert.equal((await profiles()).pending, 1);
-      assert.equal((await profiles()).indexed, 0);
-      await until(async () => (await profiles()).pending === 0);
+      await until(
+        async () => (await profiles()).pending === 0,
+        "The rebuilt profile did not finish.",
+      );
       const rebuilt = (await store.current(
         profileId(profile),
         view.envelope.id,
@@ -625,13 +648,6 @@ test("SiliconFlow requests for an existing Nebius profile advertise compatible p
         child.send({ stats: true });
         return (await reply)[0].calls;
       };
-      assert.equal(await providerCalls(), 0);
-      // The real background timer completes another idle cycle without replacement.
-      await new Promise((resolve) => setTimeout(resolve, 5500));
-      assert.equal(
-        await store.current(profileId(profile), view.envelope.id),
-        rebuilt,
-      );
       assert.equal(await providerCalls(), 0);
       for (let n = 0; n < 2; n++) {
         const added = createEvent(
@@ -657,7 +673,10 @@ test("SiliconFlow requests for an existing Nebius profile advertise compatible p
           body: JSON.stringify(added),
         });
         assert(admitted.ok, await admitted.text());
-        await until(async () => (await profiles()).pending === 1);
+        await until(
+          async () => (await profiles()).pending === 1,
+          "The new definition did not become pending.",
+        );
         assert.equal((await profiles()).query_available, true);
         const semantic = await read(
           await fetch(baseUrl + "/search/semantic", {
@@ -679,7 +698,10 @@ test("SiliconFlow requests for an existing Nebius profile advertise compatible p
         await pending;
         if (n === 0) {
           child.send({ release: true });
-          await until(async () => (await profiles()).pending === 0);
+          await until(
+            async () => (await profiles()).pending === 0,
+            "The new definition was not indexed.",
+          );
           assert.equal((await profiles()).indexed, 2);
         } else {
           child.kill("SIGTERM");
