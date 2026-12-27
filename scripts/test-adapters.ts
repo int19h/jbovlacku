@@ -238,15 +238,11 @@ async function waitMaterialized(posted?: any, snapshot?: string) {
     }
     const previous = completedManifest;
     if (previous && manifest.accepted_cursor !== manifest.materialized_cursor) {
-      const selectionMoved =
-        snapshot !== undefined && manifest.snapshot !== previous.snapshot;
-      if (!selectionMoved) {
-        assert.equal(manifest.snapshot, previous.snapshot);
-        assert.equal(
-          manifest.materialized_cursor,
-          previous.materialized_cursor,
-        );
-      }
+      assert.equal(manifest.snapshot, previous.snapshot);
+      assert.equal(
+        manifest.materialized_cursor,
+        previous.materialized_cursor,
+      );
     }
     await new Promise((done) => setTimeout(done, 25));
   }
@@ -706,6 +702,7 @@ try {
         result.receipts.length,
         corpus.toString().trim().split("\n").length,
       );
+      await waitMaterialized();
       let selectionSnapshot: string | undefined;
       if (process.env.JVC_ADAPTER_SELECTION) {
         const selection = await fetch(
