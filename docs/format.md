@@ -341,7 +341,7 @@ Publication bodies must agree with their action's word and language.
 Origin is `native` or `import`. A native definition body omits legacy or sets it to null.
 A native rafsi body still requires explicit legacy null. An imported body requires a legacy object.
 Imported definitions permit import.status through accepted source-author links under section 11. An importer signature alone grants no withdrawal authority.
-Imported rafsi claims retain no author status control. Their word-level eligibility still follows the definition gate below.
+Imported rafsi claims have no author status control. The pair rule below covers both native and imported claims.
 
 Definition parents must name definitions for the same word and language. A different-word derivation belongs in source references.
 Missing parents keep lineage unresolved. They do not block a complete publication body or its judgments.
@@ -397,36 +397,38 @@ Sources use the source-reference array. Legacy is null or the import object in s
 `word.spelling` and `rafsi` contain no acute marks.
 `rafsi` is one strict spelling of at most 64 UTF-8 bytes, as section 3 defines it. Syntax analysis is an attributed tool result, not admission authority.
 Different claims for the same rafsi can coexist. Withdrawal of one definition does not withdraw a separate rafsi claim.
-A pair has a claim gate and a definition gate. Each gate is open, certainly closed, or unresolved. The pair's eligibility follows this table:
+**Rafsi pair eligibility**
 
-| claim gate \ definition gate | open | certainly closed | unresolved |
+Use one snapshot and one view. For each word ID and pair ID, the claim gate uses only `rafsi.publish` headers whose `word` and `assignment` match both IDs respectively. The definition gate uses all `definition.publish` actions for that word ID, in every language. Ignore display filters.
+
+For both gates, first remove records with invalid actions, imports outside the view (section 8), and publications whose receipt is inert or marks them as outside retained history (`outside_retained_history`). Also remove any publication whose authenticated body is invalid. Keep the remaining records even when a body is missing or import selection is undecided.
+
+A complete record needs an effective receipt and a valid, available body. An import also needs confirmed selection without a conflict (sections 8 and 11). Use the publication's status in this view.
+
+Apply these tests in order to each set after removal. Use the first that applies.
+
+1. **Open** if at least one complete record is active.
+2. **Certainly closed** if the set is nonempty and every record is complete and deprecated. For the definition gate only, this also requires every selection named by the view to be available and every event in those selections to have an admitted header.
+3. **Unresolved** otherwise. This includes an empty set. A pending or suspended receipt, a missing body, or a conflicted, uncertain or unavailable status prevents closure. It cannot override an active complete record.
+
+| Claim gate | Definition open | Definition certainly closed | Definition unresolved |
 | --- | --- | --- | --- |
-| open | eligible | inactive | unknown |
-| certainly closed | inactive | inactive | inactive |
-| unresolved | unknown | inactive | unknown |
+| Open | `eligible` | `inactive` | `unknown` |
+| Certainly closed | `inactive` | `inactive` | `inactive` |
+| Unresolved | `unknown` | `inactive` | `unknown` |
 
-The claim gate is open when a complete selected matching claim whose action names the same word is active. It is certainly closed when at least one matching claim is known and every known matching claim is completely resolved as deprecated. A claim with a missing body or an uncertain status keeps the claim gate from closing. Otherwise the claim gate is unresolved.
+Apply the result to all valid claim actions in this group except imports outside the view, even if no claim remains after removal. It does not change the validity or status of any claim. Imports outside the view keep `not_selected`.
 
-The definition gate is open when an active eligible definition of the word is known in the selected view. It is certainly closed when every eligible definition of the word is deprecated, import eligibility for the word is resolved, and no missing or conflicted definition status remains. An empty list of known definitions does not close the definition gate. Otherwise the definition gate is unresolved.
+Keep the pair's judgments in all three states. Only an `eligible` pair can win automatic assignment. For an `unknown` pair, section 8 uses the retained judgments to test competition. An `inactive` pair does not compete.
 
-A record whose authenticated body fails the schema decides nothing: it neither opens a gate nor keeps one from closing. A missing body stays unresolved. Only complete selected same-word claims can open the claim gate or prove deprecation; an incomplete selected same-word claim keeps the claim gate unresolved. A claim of another word that names the same assignment changes nothing, in any order of identifiers and of arrival. An import outside the selected view changes nothing.
-
-The definition gate considers every definition language admitted by the selected view. A display-language filter never changes it. A missing import-selection artifact can contain definitions for any word and keeps the definition gate unresolved. Missing selected publications with unknown word IDs have the same effect; known word IDs restrict that uncertainty to their words.
+Deprecating one claim affects only that claim. A new claim for the same pair uses the same judgments. Apply both gates again. Changing the word ID or the rafsi creates a different pair and transfers no judgments.
 
 Derive the word ID from body.word under section 3. Construct the pair object from that ID and body.rafsi.
 Its derived pair ID must equal the action's assignment ID. Never hash the complete claim body as the pair preimage.
 
-Valid native publications remain candidates in every view. Source selections restrict only imports.
-View exclusions remove influence, not publication content or an author's control over native publication status.
+Source selections restrict only imports. View exclusions remove influence without removing publication content or an author's control over native publication status.
 
 Retired definitions and rafsi assignments remain available for historical interpretation. Retirement does not rewrite existing compounds. Without an active definition, a view supplies no current meaning for use in new compounds.
-
-Unknown pairs cannot receive an automatic assignment.
-Eligibility never suppresses evaluation of a competing pair's potential score bounds under section 8.
-
-Deprecating one claim withdraws that signer's assertion. Other active claims for the pair remain.
-When no active claims remain, its judgments become inactive. A new claim of the identical pair reactivates those same judgments only when the definition gate also passes.
-Changing the word or rafsi creates a different pair and transfers no judgments.
 
 A report names `key-compromise`, `fabricated-identities`, `spam-flooding`, or `impersonation`.
 Its register key is actor, subject, and category. Values are `report` and `clear`.
@@ -491,7 +493,7 @@ Uncertain status does not silently restore an older active value. It excludes th
 A new, independently trusted revision remains possible. Version 1 does not resolve contested status authority through timestamps or operator guesses. Historical signatures remain visible with the cutoff that excludes their authority.
 A stolen key can name a dishonest frontier or erase useful authority. Cryptography cannot distinguish the legitimate holder from another key holder.
 
-Lifecycle exclusions have explicit effects. Definitions and rafsi publications retain candidate content and show an outside-retained-history label when applicable.
+Keep available content readable after a lifecycle exclusion. Mark excluded definitions and rafsi claims with `outside_retained_history`. Section 5 gives the effect on pair eligibility.
 Other actors can still judge those immutable claims. Excluded judgments, trust actions, status actions, profiles, reports, account actions, and bridge actions have no effective value.
 Compromise exclusions can make an open imported-status period uncertain under section 11.
 Post-transfer actions outside the accepted transfer history have no effect under that section.
@@ -1172,13 +1174,16 @@ The work budget ranges from 1 through 10,000,000. Resource failures produce unav
 Roots and exclusions sort by identity, without duplicates. Evidence IDs sort lexicographically, without duplicates.
 Each import entry pins a source namespace, importer identity, and import-selection hash. Sort entries by those fields, without duplicates.
 
-An import is eligible only when its source and signing key match the entry and its event ID belongs to that selection.
+If the view is unavailable, import selection is undecided. Otherwise, for each import consider entries for its signing key and, when known, its source. Apply the first matching rule.
+1. If the source is known and a selection lists the event ID, selection is confirmed, subject to section 11.
+2. If a selection is unavailable or lists the ID without a known source, selection is undecided.
+3. Otherwise the import is outside the view (`not_selected`).
 The selection is a canonical sorted JSON array of unique publication event IDs. Its ID hashes its canonical bytes with SHA-256.
 Each selection is at most 16 MiB. Larger selections use several entries with distinct hashes.
 
 A selection can span source snapshots and extraction versions. Each publication retains its own original provenance.
 Selections are unsigned artifacts. A chosen signed view authenticates their selection through their hashes.
-A missing selected artifact makes import eligibility unavailable. It never means accept every publication that claims the same source.
+An unavailable selection cannot confirm a match. Section 5 specifies its effect on the definition gate.
 
 The importer matches the publication's signing key directly, without succession aliases. Selection entries grant no editorial endorsements.
 Each root appears once before continuity resolution. No automatic normalization follows root additions, exclusions, or unused heeds.
@@ -1571,7 +1576,7 @@ The inclusive tolerance can accept a tiny threshold miss or withhold a tiny real
 Eligible-competitor potential uses its upper net estimate and `M_P`, not its actual-positive flag.
 It is nonpositive only for structural known zero or `net.upper < -margin(d, M_P, F)`.
 Otherwise potential remains possible. A missing upper estimate makes it unavailable.
-Unresolved-pair potential applies the same rule to retained pair judgments without assuming its claim or definition gate passes.
+For an `unknown` pair, apply the same potential test to its retained judgments.
 Missing history or an unfinished upper phase makes that potential unavailable.
 
 Structural known zero comes only from graph structure and retained judgment signs.
@@ -1582,7 +1587,7 @@ A zero-weight reviewer remains a reviewer.
 Automatic selection requires eligibility, actual positive support, and threshold acceptance.
 The candidate must lead over each eligible competitor with possible potential.
 Unavailable eligible potential blocks selection.
-Possible or unavailable unresolved same-spelling potential also blocks selection without making that pair eligible.
+An `unknown` pair with the same spelling blocks selection if its potential is possible or unavailable.
 A nonpositive competitor does not block selection.
 Unidentified claims remain a disclosed coverage limit. Uniqueness stays conditional on known identified inventory.
 Use these rules in place of the certified comparison and rafsi tests for this float profile.
@@ -1607,11 +1612,10 @@ Automatic assignment requires a net lower bound at least rafsi_threshold. A view
 
 Competing pairs have identical rafsi spellings and different word IDs. Distinct spellings never compete through this rule.
 A unique preferred assignment requires a qualifying pair with a certified lead over every eligible competitor with positive net upper bound.
-An unresolved known same-spelling pair also prevents automatic selection when its potential net upper bound exceeds zero, or that bound is unavailable.
-Compute this potential bound from retained pair judgments without assuming that its claim or definition gate passes. It is not an eligibility claim.
+An `unknown` pair with the same spelling blocks automatic selection if its potential net upper bound exceeds zero or is unavailable.
+Compute that bound from retained pair judgments. A proved nonpositive bound cannot defeat a positive candidate.
 
-An unresolved pair with proved nonpositive potential support cannot defeat a positive candidate.
-A claim whose body never revealed its spelling remains unidentified pending data. The service discloses that coverage limitation rather than claiming universal uniqueness.
+If a missing claim body leaves the spelling unknown, report the gap in coverage.
 Automatic preference is conditional on the known, identified inventory. A later body can reveal a new competitor and change it.
 
 Otherwise, tools expose alternatives or an unresolved assignment. They must not quietly choose a new rafsi for generation.
@@ -2101,7 +2105,7 @@ A source reversion can reuse a prior identical publication and its existing judg
 
 A current import selection contains at most one definition publication per source definition ID for each selected importer.
 This rule spans all selection chunks for that source and importer continuity group. Eligibility still requires each entry's direct importer-key match.
-Duplicate conflicting revisions make that selection group unresolved. A transferred importer key never creates a second independent source slot.
+If two or more distinct definition event IDs match entries for the same source, importer continuity group and source definition ID, selection is undecided for all of them. Check this before applying the pair gates.
 
 Different importers can offer competing extractions. The UI exposes their shared source identity rather than counting them as independent source authors.
 Updating a view explicitly changes its selected IDs. Previous views and imported publications remain available for historical inspection.
@@ -2440,7 +2444,7 @@ The client disables author controls during a dispute. Signed records remain admi
 No rule freezes a server-local value at the instant a dispute begins.
 
 Uncertain, conflicted, and unavailable definitions receive no ordinary ranking score. Their judgments remain stored.
-They keep the definition gate from closing. A complete deprecated result disables its judgments until restoration.
+Section 5 determines pair eligibility. A deprecated definition's judgments contribute zero until restoration.
 Controls apply to exact publication IDs. A future imported revision starts active unless that exact ID has status history, subject to the account-control availability rules.
 
 A source reversion that reuses an existing publication ID also reuses its status.
