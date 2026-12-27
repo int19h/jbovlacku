@@ -50,15 +50,8 @@ export function recentRequest(params: URLSearchParams):
   const retired = params.get("retired") === "1";
   const after = params.get("after");
   if (after === null) return { ok: true, retired, after: null };
-  if (!/^[1-9][0-9]*$/.test(after))
-    return {
-      ok: false,
-      status: 400,
-      code: "bad_cursor",
-      message: "Recent cursor is invalid.",
-    };
   const number = Number(after);
-  if (!Number.isSafeInteger(number))
+  if (!/^[1-9][0-9]*$/.test(after) || !Number.isSafeInteger(number))
     return {
       ok: false,
       status: 400,

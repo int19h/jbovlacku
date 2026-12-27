@@ -727,3 +727,87 @@ test("Show older submissions stays at the first new row", async ({ page }) => {
   await readPlace(1360, 900, "older-1360x900");
   await readPlace(390, 844, "older-390x844");
 });
+
+test("a held older page leaves a reader who scrolled or typed", async ({ page }) => {
+  let release = () => {};
+  let held = Promise.resolve();
+  let waiting = false;
+  let mode: "success" | "failure" = "success";
+  const arm = () => {
+    held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  };
+  await page.route("**/api/v1/recent*", async (route) => {
+    const url = new URL(route.request().url());
+    if (!url.searchParams.get("after")) {
+      await route.fulfill({
+        json: pageBody(
+          Array.from({ length: 20 }, (_, index) => item(index + 1)),
+          CURSOR(40),
+        ),
+      });
+      return;
+    }
+    waiting = true;
+    await held;
+    waiting = false;
+    if (mode === "success") {
+      await route.fulfill({ json: pageBody([item(21)], null) });
+      return;
+    }
+    await route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ code: "resource_unavailable", message: "boom" }),
+    });
+  });
+  await page.setViewportSize({ width: 1360, height: 900 });
+  const search = page.getByRole("searchbox", { name: "Search words and meanings" });
+  const settle = async (outcome: "success" | "failure") => {
+    if (outcome === "success")
+      await expect(page.getByText("word21", { exact: true })).toHaveCount(1);
+    else
+      await expect(
+        page.getByText("Could not load older submissions. Try again."),
+      ).toHaveCount(1);
+  };
+  for (const outcome of ["success", "failure"] as const) {
+    mode = outcome;
+    arm();
+    await page.goto("/recent");
+    const button = page.getByRole("button", { name: "Show older submissions" });
+    await button.scrollIntoViewIfNeeded();
+    await button.click();
+    await expect.poll(() => waiting).toBe(true);
+    await expect(page.getByText("Loading older submissions…")).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 400));
+    const parked = await page.evaluate(() => window.scrollY);
+    expect(parked).toBeGreaterThan(300);
+    release();
+    await settle(outcome);
+    const scrolled = await page.evaluate(() => ({
+      y: window.scrollY,
+      tag: document.activeElement?.tagName ?? "",
+      text: document.activeElement?.textContent ?? "",
+    }));
+    expect(Math.abs(scrolled.y - parked)).toBeLessThan(2);
+    if (outcome === "success") {
+      expect(scrolled.tag).toBe("ARTICLE");
+      expect(scrolled.text).toContain("word21");
+    } else expect(scrolled.text).toContain("Try again");
+
+    arm();
+    await page.goto("/recent");
+    await page.getByRole("button", { name: "Show older submissions" }).click();
+    await expect.poll(() => waiting).toBe(true);
+    await search.click();
+    await search.fill("klama");
+    const typedAt = await page.evaluate(() => window.scrollY);
+    release();
+    await settle(outcome);
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("klama");
+    expect(Math.abs((await page.evaluate(() => window.scrollY)) - typedAt)).toBeLessThan(2);
+  }
+});

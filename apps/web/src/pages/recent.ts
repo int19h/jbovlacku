@@ -210,13 +210,15 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
     const text = params.toString();
     return text ? `?${text}` : "";
   };
-  const place = () => ({ x: window.scrollX, y: window.scrollY });
-  const keepPlace = (saved: { x: number; y: number }, target: HTMLElement | null) => {
-    window.scrollTo(saved.x, saved.y);
-    if (target) context.focus(target, { preventScroll: true });
-    window.scrollTo(saved.x, saved.y);
+  let focusedBefore: Element | null = null;
+  // The reader moved to another control during the wait. The page keeps that focus.
+  const readerLeft = () => {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || active === document.body) return false;
+    if (active === focusedBefore) return false;
+    return !status.contains(active) && !action.contains(active);
   };
-  const fail = (after: string | null, saved: { x: number; y: number } | null) => {
+  const fail = (after: string | null, append: boolean) => {
     action.replaceChildren();
     status.replaceChildren(
       el("p", {
@@ -231,14 +233,15 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
     );
     const retry = status.querySelector("button");
     const target = retry instanceof HTMLElement ? retry : null;
-    if (saved) keepPlace(saved, target);
-    else if (target) context.focus(target);
+    if (!target || (append && readerLeft())) return;
+    if (append) context.focus(target, { preventScroll: true });
+    else context.focus(target);
   };
   const finish = (
     next: string | null,
     added: number,
     first: HTMLElement | null,
-    saved: { x: number; y: number } | null,
+    append: boolean,
     previous: Element | null,
   ) => {
     action.replaceChildren();
@@ -258,8 +261,9 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
       );
     const fallback = action.querySelector("button") ?? status;
     const target = first ?? (fallback instanceof HTMLElement ? fallback : null);
-    if (saved) keepPlace(saved, target);
-    else if (
+    if (append) {
+      if (target && !readerLeft()) context.focus(target, { preventScroll: true });
+    } else if (
       target &&
       previous instanceof HTMLElement &&
       !previous.isConnected
@@ -272,33 +276,32 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
     const token = ++generation;
     if (mode === "append") busyAppend = true;
     const previous = document.activeElement;
-    const saved = mode === "append" ? place() : null;
+    focusedBefore = previous;
+    const append = mode === "append";
     flight?.abort();
     const local = new AbortController();
     flight = local;
     const signal = AbortSignal.any([context.signal, local.signal]);
-    if (mode === "append") {
+    if (append) {
       const pressed = action.querySelector("button");
       if (pressed instanceof HTMLButtonElement) pressed.disabled = true;
     }
     status.replaceChildren(
       el("p", {
-        text: mode === "append" ? "Loading older submissions…" : "Loading recent submissions…",
+        text: append ? "Loading older submissions…" : "Loading recent submissions…",
       }),
     );
-    if (saved) window.scrollTo(saved.x, saved.y);
-    if (mode === "replace" && previous instanceof HTMLElement && !previous.isConnected)
+    if (!append && previous instanceof HTMLElement && !previous.isConnected)
       context.focus(status);
     try {
       const body = await api<unknown>(`/recent${query(after)}`, { signal }, LIMIT);
       if (!context.live() || token !== generation) return;
-      if (saved) window.scrollTo(saved.x, saved.y);
       const parsed = parseAnswer(body);
       if (!parsed) {
-        fail(after, saved);
+        fail(after, append);
         return;
       }
-      if (mode === "append") {
+      if (append) {
         const sent = after === null ? null : listNumber(after);
         const next = parsed.next === null ? null : listNumber(parsed.next);
         const seen = new Set(rows.map((row) => row.event));
@@ -307,23 +310,23 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
           parsed.items.some((row) => seen.has(row.event)) ||
           (next !== null && next >= sent)
         ) {
-          fail(after, saved);
+          fail(after, append);
           return;
         }
       }
       const nodes = parsed.items.map(renderItem);
-      if (mode === "replace") {
-        rows = parsed.items;
-        list.replaceChildren(...nodes);
-      } else {
+      if (append) {
         rows = rows.concat(parsed.items);
         list.append(...nodes);
+      } else {
+        rows = parsed.items;
+        list.replaceChildren(...nodes);
       }
-      finish(parsed.next, parsed.items.length, nodes[0] ?? null, saved, previous);
+      finish(parsed.next, parsed.items.length, nodes[0] ?? null, append, previous);
     } catch (error) {
       if (!context.live() || token !== generation) return;
       if (stopped(error, signal)) return;
-      fail(after, saved);
+      fail(after, append);
     } finally {
       if (token === generation) busyAppend = false;
     }
