@@ -76,6 +76,12 @@ export async function openWord(page: Page, spelling: string) {
     .first()
     .click();
   await expect(page).toHaveTitle(`${spelling} · jbovlacku`);
+  // Each text arrives in its own place. The first card can change until
+  // every place has settled, so a test waits for that before it acts.
+  await expect(page.locator(".definition-list")).toBeAttached();
+  await expect(
+    page.locator(".definition-list > .definition[data-state='pending']"),
+  ).toHaveCount(0);
 }
 export function fingerprintText(identity: string): string {
   const [prefix, hex] = identity.split(":");

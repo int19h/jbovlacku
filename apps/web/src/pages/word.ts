@@ -435,6 +435,10 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   // The order on screen. Personal scores can change `view` before the reader
   // asks to see that order, and a late card joins the order that is on screen.
   let shown = view;
+  // Score details need the personal calculation. A card drawn after that
+  // calculation is known includes them. The update below adds them to a
+  // card that is already on the page.
+  let personalSettled = !personal;
   const later: (() => void)[] = [];
   let shell = false;
   let chain = Promise.resolve();
@@ -851,8 +855,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     context,
     onChange: refresh,
     // Score details show reviewers, which a first personal draw does not
-    // know yet. The update adds them.
-    deferScoreDetails: personal,
+    // know yet. The update adds them. A later card already knows.
+    deferScoreDetails: personal && !personalSettled,
   });
   const snapshotGone = (error: unknown) =>
     snapshotExpired(error) ||
@@ -1445,6 +1449,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   if (personal)
     void viewPromise.then((settled) => {
       afterShell(() => {
+      personalSettled = true;
       view = settled;
       live.reason = settled.reason ?? undefined;
       // The line changes in place. Its leading parts keep their nodes
