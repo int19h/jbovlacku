@@ -379,7 +379,7 @@ async function handover(page: Page, signed: Envelope[]) {
   for (const checkbox of await page.getByRole("checkbox").all())
     await checkbox.check();
   await page.getByRole("button", { name: "Sign the handover" }).click();
-  await expect(status(page)).toContainText("Old key retired.");
+  await expect(status(page)).toContainText("This browser switched from");
   await expect
     .poll(() =>
       signed.some((event) => event.header.action.kind === "identity.accept"),

@@ -132,6 +132,14 @@ export function shortIdentity(identity: string): string {
   const hex = identity.split(":")[1] ?? identity;
   return `${hex.slice(0, 4)}…${hex.slice(-4)}`;
 }
+/** A short name. Two identities that share it use the grouped fingerprint. */
+export function keyLabel(identity: string, others: readonly string[]): string {
+  const short = shortIdentity(identity);
+  const collision = others.some(
+    (other) => other !== identity && shortIdentity(other) === short,
+  );
+  return collision ? fingerprintText(identity) : short;
+}
 export function shortEvent(id: string): string {
   const hex = id.split(":")[1] ?? id;
   return `${id.split(":")[0]}:${hex.slice(0, 8)}…`;
@@ -234,4 +242,10 @@ export { placeDisplay as placeGlyph } from "../model/place-glyphs.ts";
 /** The text of an error for the page. */
 export function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+export function isAbort(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+export function couldNotCheck(error: unknown): string {
+  return `Could not check the history. ${describe(error)} Try again.`;
 }

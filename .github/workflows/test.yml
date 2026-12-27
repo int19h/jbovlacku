@@ -6,9 +6,21 @@ on:
       - main
   pull_request:
   workflow_dispatch:
+    inputs:
+      tool-cache:
+        description: Binding tool cache
+        type: choice
+        default: normal
+        options:
+          - normal
+          - bypass
 
 permissions:
   contents: read
+
+env:
+  JVC_TOOL_CACHE_MODE: ${{ github.event.inputs.tool-cache || 'normal' }}
+  JVC_BROWSER_JOBS: chromium firefox
 
 concurrency:
   group: prototype-${{ github.workflow }}-${{ github.ref }}
@@ -94,6 +106,8 @@ jobs:
         run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
       - name: Install the binding tool
         uses: ./.github/actions/setup-binding-tool
+        with:
+          cache: ${{ env.JVC_TOOL_CACHE_MODE }}
       - name: Install JavaScript and browser tools
         # The runner image has the browser libraries. Probe a launch.
         # After a failed probe, install the libraries with apt and probe again.
@@ -159,8 +173,12 @@ jobs:
         run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
       - name: Install the binding tool
         uses: ./.github/actions/setup-binding-tool
+        with:
+          cache: ${{ env.JVC_TOOL_CACHE_MODE }}
       - name: Install JavaScript packages
         run: npm ci --no-audit --no-fund
+      - name: Test the browser plan
+        run: node --test scripts/ci/browser-plan.test.mjs
       - name: Build shared WebAssembly
         run: npm run build:core
       - name: Check TypeScript
@@ -190,7 +208,6 @@ jobs:
 
   importer:
     runs-on: ubuntu-24.04
-    # Each importer test stops after 180 seconds, as in the application job.
     timeout-minutes: 40
     env:
       CARGO_BUILD_JOBS: "2"
@@ -210,6 +227,8 @@ jobs:
         run: rustup toolchain install 1.99.0 --profile minimal --target wasm32-unknown-unknown
       - name: Install the binding tool
         uses: ./.github/actions/setup-binding-tool
+        with:
+          cache: ${{ env.JVC_TOOL_CACHE_MODE }}
       - name: Install JavaScript packages
         run: npm ci --no-audit --no-fund
       - name: Build shared WebAssembly
@@ -219,10 +238,63 @@ jobs:
 
   chromium-browser:
     runs-on: ubuntu-24.04
-    # On 2026-12-25, 14 passed unsharded runs from 51857393010 to 51866870295
-    # took 55 to 74 minutes, and run 51866917840 timed out at 75 minutes.
-    # Setup takes about 4 minutes, and four shards keep each part at about
-    # 12 to 26 minutes across faster and slower runners.
+    # Six jobs split files by measured time. Setup takes about 4 minutes.
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_TARGET_DIR: /build/jbovlacku/target
+      JVC_TEST_ROOT: /build/jbovlacku/tests
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24.21.0"
+          cache: npm
+      - name: Prepare test files
+        run: |
+          sudo mkdir -p /build/jbovlacku
+          sudo chown "$(id -u):$(id -g)" /build/jbovlacku
+      - name: Install Rust tools
+        run: rustup toolchain install 1.99.0 --profile minimal --target wasm32-unknown-unknown
+      - name: Install the binding tool
+        uses: ./.github/actions/setup-binding-tool
+        with:
+          cache: ${{ env.JVC_TOOL_CACHE_MODE }}
+      - name: Install JavaScript and browser tools
+        # The runner image has the browser libraries. Probe a launch.
+        # After a failed probe, install the libraries with apt and probe again.
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install chromium
+          if ! node scripts/ci/probe-browser.mjs chromium; then
+            echo "::warning::Browser launch failed. Installing system packages with apt."
+            npx playwright install-deps chromium
+            node scripts/ci/probe-browser.mjs chromium
+          fi
+      - name: Build shared WebAssembly
+        run: npm run build:core
+      - name: Build browser application
+        run: npm run build:web
+      - name: Test browser behavior
+        run: node scripts/ci/browser-plan.mjs run --browser chromium --jobs ${{ strategy.job-total }} --index ${{ strategy.job-index }}
+      - name: Upload failed browser test results
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: chromium-browser-results-${{ matrix.shard }}
+          path: |
+            /build/jbovlacku/tests/browser-run-*/results/*/trace.zip
+            /build/jbovlacku/tests/browser-run-*/results/*/error-context.md
+          if-no-files-found: ignore
+          retention-days: 7
+
+  firefox-editing-and-authoring:
+    runs-on: ubuntu-24.04
+    # Four jobs split files by measured time. Setup takes about 4 minutes.
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -246,62 +318,8 @@ jobs:
         run: rustup toolchain install 1.99.0 --profile minimal --target wasm32-unknown-unknown
       - name: Install the binding tool
         uses: ./.github/actions/setup-binding-tool
-      - name: Install JavaScript and browser tools
-        # The runner image has the browser libraries. Probe a launch.
-        # After a failed probe, install the libraries with apt and probe again.
-        run: |
-          npm ci --no-audit --no-fund
-          npx playwright install chromium
-          if ! node scripts/ci/probe-browser.mjs chromium; then
-            echo "::warning::Browser launch failed. Installing system packages with apt."
-            npx playwright install-deps chromium
-            node scripts/ci/probe-browser.mjs chromium
-          fi
-      - name: Build shared WebAssembly
-        run: npm run build:core
-      - name: Build browser application
-        run: npm run build:web
-      - name: Test browser behavior
-        run: npm run test:web -- --project=chromium --shard=${{ matrix.shard }}/4
-      - name: Upload failed browser test results
-        if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: chromium-browser-results-${{ matrix.shard }}
-          path: |
-            /build/jbovlacku/tests/browser-run-*/results/*/trace.zip
-            /build/jbovlacku/tests/browser-run-*/results/*/error-context.md
-          if-no-files-found: ignore
-          retention-days: 7
-
-  firefox-editing-and-authoring:
-    runs-on: ubuntu-24.04
-    # On 2026-12-25 and 2026-12-26, 13 passed unsharded runs from 51857393010
-    # to 51866870295 took 28 to 42 minutes. Setup takes about 4 minutes, and
-    # two shards keep each part at about 13 to 26 minutes across runners.
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-    env:
-      CARGO_BUILD_JOBS: "2"
-      CARGO_TARGET_DIR: /build/jbovlacku/target
-      JVC_TEST_ROOT: /build/jbovlacku/tests
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: "24.21.0"
-          cache: npm
-      - name: Prepare test files
-        run: |
-          sudo mkdir -p /build/jbovlacku
-          sudo chown "$(id -u):$(id -g)" /build/jbovlacku
-      - name: Install Rust tools
-        run: rustup toolchain install 1.99.0 --profile minimal --target wasm32-unknown-unknown
-      - name: Install the binding tool
-        uses: ./.github/actions/setup-binding-tool
+          cache: ${{ env.JVC_TOOL_CACHE_MODE }}
       - name: Install JavaScript and browser tools
         # The runner image has the browser libraries. Probe a launch.
         # After a failed probe, install the libraries with apt and probe again.
@@ -318,7 +336,7 @@ jobs:
       - name: Build browser application
         run: npm run build:web
       - name: Test Firefox editing and authoring
-        run: npm run test:web -- --project firefox-editor --project firefox-authoring --project firefox-wizard --project firefox-offline --project firefox-ux --project firefox-ux-word --project firefox-ux-polish --project firefox-ux-polish-settings --project firefox-ux-trust --project firefox-identity --project firefox-publish --project firefox-format --shard=${{ matrix.shard }}/2
+        run: node scripts/ci/browser-plan.mjs run --browser firefox --jobs ${{ strategy.job-total }} --index ${{ strategy.job-index }}
       - name: Upload failed browser test results
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

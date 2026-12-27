@@ -294,12 +294,8 @@ function hintEditor(
         spellcheck: false,
         lang: "jbo",
       });
-      const abstractorHint = p(`Standard: ${standardAbstractors.join(", ")}`, "hint");
+      const abstractorHint = p(`Standard: ${standardAbstractors.join(", ")}`, "hint hint-fit");
       abstractorHint.id = `${abstractor.input.id}-hint`;
-      // The hint belongs to the field but must not widen it: zero intrinsic
-      // width, then fill the field, so the four controls stay on one line.
-      abstractorHint.style.width = "0";
-      abstractorHint.style.minWidth = "100%";
       abstractor.input.setAttribute("aria-describedby", abstractorHint.id);
       abstractor.wrapper.append(abstractorHint);
       abstractor.input.addEventListener("input", () => {

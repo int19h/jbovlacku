@@ -111,6 +111,12 @@ textarea.field {
   color: var(--ink3);
   margin-top: 4px;
 }
+/* A hint inside a flex field must not widen it: zero intrinsic width, then
+   fill the field, so the field's controls stay on one line. */
+.hint-fit {
+  width: 0;
+  min-width: 100%;
+}
 .check {
   display: flex;
   align-items: center;
@@ -119,6 +125,7 @@ textarea.field {
 .check input {
   width: 20px;
   height: 20px;
+  flex-shrink: 0;
   accent-color: var(--accent);
   margin: 0;
 }
