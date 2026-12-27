@@ -207,7 +207,7 @@ jobs:
           sudo mkdir -p /build/jbovlacku
           sudo chown "$(id -u):$(id -g)" /build/jbovlacku
       - name: Install Rust tools
-        run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
+        run: rustup toolchain install 1.99.0 --profile minimal --target wasm32-unknown-unknown
       - name: Install the binding tool
         uses: ./.github/actions/setup-binding-tool
       - name: Install JavaScript packages

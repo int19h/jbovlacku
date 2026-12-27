@@ -1218,7 +1218,8 @@ The `importer` job runs the importer tests in parallel with that job.
 Its command is `npx tsx --test --test-timeout=180000 packages/importer/test/*.test.ts`.
 The importer job uses Node.js 24.21.0, `npm ci`, the shared test directory, and the WebAssembly build.
 Jobs that build WebAssembly restore `wasm-bindgen` 0.2.105 from a cache.
-The cache key is the operating system, the `ubuntu-24.04` image, the architecture, Rust 1.99.0, and tool version 0.2.105.
+The cache key is the operating system, the architecture, the runner image in `ImageOS`, the Rust channel in `rust-toolchain.toml`, and the tool version in `crates/jvc-core/Cargo.toml`.
+For a new binding tool version, change `crates/jvc-core/Cargo.toml`, `crates/jvc-runtime/Cargo.toml`, `scripts/build-core.sh`, and the Containerfile.
 The workflow does not restore a different key by a shared prefix.
 A cache miss installs 0.2.105 with Cargo into a fresh directory.
 A cache service failure does the same install, and that failure does not fail the job.

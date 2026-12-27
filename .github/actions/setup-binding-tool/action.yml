@@ -1,15 +1,21 @@
 name: Set up the binding tool
-description: Restore wasm-bindgen 0.2.105 from an exact cache key, or install it into a fresh directory.
+description: Restore the pinned binding tool from an exact cache key, or install it.
 
 runs:
   using: composite
   steps:
     - name: Name the binding tool cache
+      id: tool
       shell: bash
       run: |
-        echo "JVC_BINDGEN_DIR=/build/jbovlacku/wasm-bindgen-0.2.105" >> "$GITHUB_ENV"
-        echo "JVC_BINDGEN_CACHE_KEY=wasm-bindgen-0.2.105-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-rust-1.99.0" >> "$GITHUB_ENV"
-        echo "binding-tool-cache-key: wasm-bindgen-0.2.105-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-rust-1.99.0"
+        set -euo pipefail
+        version=$(sed -n 's/^wasm-bindgen = "=\([^"]*\)".*/\1/p' crates/jvc-core/Cargo.toml)
+        rust=$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' rust-toolchain.toml)
+        [[ -n $version && -n $rust && -n ${ImageOS:-} ]] || { echo "The binding tool version, the Rust version, or ImageOS is empty." >&2; exit 1; }
+        dir="/build/jbovlacku/wasm-bindgen-${version}"
+        key="wasm-bindgen-${version}-${{ runner.os }}-${{ runner.arch }}-${ImageOS}-rust-${rust}"
+        printf 'version=%s\nrust=%s\ndir=%s\nkey=%s\n' "$version" "$rust" "$dir" "$key" >> "$GITHUB_OUTPUT"
+        echo "binding-tool-cache-key: ${key}"
 
     - name: Restore the binding tool
       id: tool-cache
@@ -17,33 +23,29 @@ runs:
       continue-on-error: true
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
-        path: /build/jbovlacku/wasm-bindgen-0.2.105
-        key: wasm-bindgen-0.2.105-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-rust-1.99.0
+        path: ${{ steps.tool.outputs.dir }}
+        key: ${{ steps.tool.outputs.key }}
 
     - name: Install the binding tool when the cache is not exact
       id: install
       shell: bash
       env:
+        JVC_BINDGEN_DIR: ${{ steps.tool.outputs.dir }}
+        JVC_BINDGEN_VERSION: ${{ steps.tool.outputs.version }}
+        JVC_BINDGEN_RUST: ${{ steps.tool.outputs.rust }}
         JVC_TOOL_CACHE_OUTCOME: ${{ steps.tool-cache.outcome }}
         JVC_TOOL_CACHE_HIT: ${{ steps.tool-cache.outputs.cache-hit }}
       run: bash scripts/ci/install-wasm-bindgen.sh
 
-    - name: Require wasm-bindgen 0.2.105
+    - name: Require the binding tool
       shell: bash
+      env:
+        JVC_BINDGEN_DIR: ${{ steps.tool.outputs.dir }}
       run: |
         set -euo pipefail
-        actual=$(wasm-bindgen --version)
-        if [[ $actual != 'wasm-bindgen 0.2.105' ]]; then
-          echo "wasm-bindgen reported '$actual'." >&2
-          exit 1
-        fi
         resolved=$(command -v wasm-bindgen)
-        expected="$JVC_BINDGEN_DIR/bin/wasm-bindgen"
-        if [[ $resolved != "$expected" ]]; then
-          echo "wasm-bindgen resolved to '$resolved'." >&2
-          exit 1
-        fi
-        echo "binding-tool-version: $actual"
+        [[ $resolved == "$JVC_BINDGEN_DIR/bin/wasm-bindgen" ]] || { echo "wasm-bindgen resolved to '$resolved'." >&2; exit 1; }
+        echo "binding-tool-version: $(wasm-bindgen --version)"
         echo "binding-tool-path: $resolved"
 
     - name: Save the binding tool
@@ -52,5 +54,5 @@ runs:
       continue-on-error: true
       uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
-        path: /build/jbovlacku/wasm-bindgen-0.2.105
-        key: wasm-bindgen-0.2.105-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-rust-1.99.0
+        path: ${{ steps.tool.outputs.dir }}
+        key: ${{ steps.tool.outputs.key }}

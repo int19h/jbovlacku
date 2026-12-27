@@ -1,4 +1,14 @@
 {
   "extends": "./apps/web/tsconfig.json",
-  "include": ["packages/**/*.ts", "apps/server/**/*.ts", "scripts/**/*.ts"]
+  "include": [
+    "packages/**/*.ts",
+    "packages/**/*.mts",
+    "packages/**/*.cts",
+    "apps/server/**/*.ts",
+    "apps/server/**/*.mts",
+    "apps/server/**/*.cts",
+    "scripts/**/*.ts",
+    "scripts/**/*.mts",
+    "scripts/**/*.cts"
+  ]
 }
