@@ -1254,6 +1254,7 @@ The `firefox-editing-and-authoring` job runs every Firefox project in four jobs.
 A new project runs in the jobs of its browser.
 The workflow does not name the projects.
 `JVC_BROWSER_JOBS` lists the browsers that have jobs.
+A browser in `JVC_BROWSER_JOBS` needs a job in the workflow.
 A project for a browser outside that list fails the plan.
 Each job uses one worker and its own server.
 A failed browser job uploads traces and error context for seven days.

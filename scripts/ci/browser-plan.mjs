@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -121,17 +121,12 @@ export function listingText(stdout, stderr) {
   return [(stderr ?? "").trim(), message].filter(Boolean).join("\n");
 }
 
-export function writeJobPlan(cases, weights, browser, jobs, index, out) {
+export function writeJobPlan(cases, weights, browser, jobs, index) {
   if (!Number.isInteger(jobs) || !Number.isInteger(index) || index < 0 || index >= jobs) throw new Error(`Bad job index ${index}.`);
   const files = planJobs(cases, weights, browser, jobs)[index];
   const mine = cases.filter((item) => files.includes(item.file));
   const skips = mine.filter((item) => item.skip).map((item) => `${item.project} ${item.file}:${item.line}:${item.column} ${item.title}`);
-  const regex = filePattern(files);
-  mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, "count"), `${mine.length}\n`);
-  writeFileSync(join(out, "regex"), regex);
-  writeFileSync(join(out, "skips"), skips.join("\n"));
-  return { count: mine.length, regex, skips };
+  return { count: mine.length, regex: filePattern(files), skips };
 }
 
 export function durationLines(report, browsers) {
@@ -222,7 +217,7 @@ async function runJob() {
   mkdirSync(out, { recursive: true });
   const found = listedReport(config, [], join(out, "list.json"));
   const cases = casesForBrowser(projects, casesFrom(found), browser, servedBrowsers());
-  const plan = writeJobPlan(cases, weights, browser, jobs, index, out);
+  const plan = writeJobPlan(cases, weights, browser, jobs, index);
   if (plan.skips.length) process.stdout.write(`Conditional skips:\n${plan.skips.join("\n")}\n`);
   if (!plan.regex) {
     if (plan.count !== 0) throw new Error(`This job has no files and expects ${plan.count} tests.`);

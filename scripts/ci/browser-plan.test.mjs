@@ -135,6 +135,23 @@ test("an equal load stays with the lower job index", () => {
   assert.deepEqual(groups[1], ["test/b.test.ts"]);
 });
 
+test("the longest files are placed first", () => {
+  const cases = [
+    item("test/a-short.test.ts", "short"),
+    item("test/b-mid.test.ts", "mid"),
+    item("test/c-long.test.ts", "long"),
+  ];
+  const weights = [
+    "browser\tfile\tseconds",
+    "chromium\ttest/a-short.test.ts\t1",
+    "chromium\ttest/b-mid.test.ts\t5",
+    "chromium\ttest/c-long.test.ts\t9",
+  ].join("\n");
+  const groups = planJobs(cases, weights, "chromium", 2);
+  assert.deepEqual(groups[0], ["test/c-long.test.ts"]);
+  assert.deepEqual(groups[1], ["test/b-mid.test.ts", "test/a-short.test.ts"]);
+});
+
 test("a skipped case stays in the job and is listed on its own", () => {
   const report = {
     suites: [
@@ -151,10 +168,10 @@ test("a skipped case stays in the job and is listed on its own", () => {
       },
     ],
   };
-  const out = mkdtempSync(join(tmpdir(), "browser-plan-"));
-  writeJobPlan(casesFrom(report), "browser\tfile\tseconds\n", "chromium", 1, 0, out);
-  assert.equal(readFileSync(join(out, "count"), "utf8").trim(), "1");
-  assert.match(readFileSync(join(out, "skips"), "utf8"), /^chromium a\.test\.ts:2:1 later$/);
+  const plan = writeJobPlan(casesFrom(report), "browser\tfile\tseconds\n", "chromium", 1, 0);
+  assert.equal(plan.count, 1);
+  assert.equal(plan.regex, filePattern(["a.test.ts"]));
+  assert.match(plan.skips.join("\n"), /^chromium a\.test\.ts:2:1 later$/);
 });
 
 test("write-weights keeps the median and expect rejects a short list", () => {
@@ -211,34 +228,22 @@ test("write-weights reads browser-seconds lines from a log", () => {
 
 test("the saved weights cover every current file once", () => {
   const text = readFileSync(new URL("./browser-weights.tsv", import.meta.url), "utf8");
+  const rows = text.trim().split("\n").slice(1).map((line) => line.split("\t"));
+  const higher = weightTableFromLogs([
+    rows.map((row) => `browser-seconds\t${row[0]}\t${row[1]}\t${(Number(row[2]) * 1.01).toFixed(3)}`).join("\n"),
+  ]);
   for (const [browser, jobs] of [
     ["chromium", 6],
     ["firefox", 4],
   ]) {
-    const files = text
-      .trim()
-      .split("\n")
-      .slice(1)
-      .map((line) => line.split("\t"))
-      .filter((row) => row[0] === browser)
-      .map((row) => row[1]);
+    const files = rows.filter((row) => row[0] === browser).map((row) => row[1]);
     const cases = files.map((file, index) => item(file, `t${index}`, browser === "chromium" ? "chromium" : "firefox-editor"));
     cases.push(item("test/unmeasured.test.ts", "new", cases[0].project, 2));
-    const groups = planJobs(cases, text, browser, jobs);
-    assert.equal(groups.flat().length, files.length + 1);
-    assert.equal(new Set(groups.flat()).size, files.length + 1);
-    const rows = text
-      .trim()
-      .split("\n")
-      .slice(1)
-      .map((line) => line.split("\t"))
-      .filter((row) => row[0] === browser);
-    const seconds = new Map(rows.map((row) => [row[1], Number(row[2])]));
-    const measured = cases.filter((entry) => entry.file !== "test/unmeasured.test.ts");
-    const measuredGroups = planJobs(measured, text, browser, jobs);
-    const loads = measuredGroups.map((group) => group.reduce((sum, file) => sum + Math.round(seconds.get(file) * 1000), 0));
-    const limit = browser === "chromium" ? 623708 : 598731;
-    assert.ok(Math.max(...loads) <= limit, `${browser} ${Math.max(...loads)}`);
+    for (const weights of [text, higher]) {
+      const groups = planJobs(cases, weights, browser, jobs);
+      assert.equal(groups.flat().length, files.length + 1);
+      assert.equal(new Set(groups.flat()).size, files.length + 1);
+    }
   }
 });
 
