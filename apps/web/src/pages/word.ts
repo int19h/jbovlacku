@@ -496,10 +496,35 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         if (!context.live() || !scored?.isConnected) return;
         const card = anchorCard();
         const top = card?.getBoundingClientRect().top;
+        const before = new Map<string, { height: number; state: string }>();
+        for (const node of list.querySelectorAll<HTMLElement>(".definition")) {
+          const key = node.dataset.key;
+          if (!key) continue;
+          before.set(key, {
+            height: node.getBoundingClientRect().height,
+            state: node.dataset.state ?? "",
+          });
+        }
+        // A reader at the top stays there when scores arrive.
+        // A loading text above this card does not push the card down.
+        const atTop = scrollY <= 1;
         work();
-        if (!card || top === undefined || !card.isConnected) return;
-        const delta = card.getBoundingClientRect().top - top;
-        if (Math.abs(delta) > 1) scrollBy(0, delta);
+        if (!card?.isConnected || top === undefined) return;
+        const anchorKey = card.dataset.key ?? "";
+        if (!atTop) {
+          const delta = card.getBoundingClientRect().top - top;
+          if (Math.abs(delta) > 1) scrollBy(0, delta);
+          return;
+        }
+        let shift = 0;
+        for (const node of list.querySelectorAll<HTMLElement>(".definition")) {
+          if (node.dataset.key === anchorKey) break;
+          const prior = before.get(node.dataset.key ?? "");
+          if (!prior || prior.state === "ready") continue;
+          if (node.dataset.state !== "ready") continue;
+          shift += node.getBoundingClientRect().height - prior.height;
+        }
+        if (Math.abs(shift) > 1) scrollBy(0, shift);
       } catch (error) {
         console.error(error);
       }
