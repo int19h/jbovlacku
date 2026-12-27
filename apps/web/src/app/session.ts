@@ -17,6 +17,7 @@ import {
   text,
 } from "../lib/dom.ts";
 import { createKey, parseBackup, unlockKey } from "../data/keys.ts";
+import { shortIdentity } from "../lib/format.ts";
 import {
   IdentityConflictError,
   type KeyBackup,
@@ -292,6 +293,10 @@ export class Session {
     compromised: boolean;
     handover: boolean;
     transferKnown: string | null;
+    /** The outbox id of a notice this browser saved, when it has one. */
+    savedNotice: string | null;
+    /** The id of a notice learned from history, when this browser did not save it. */
+    learnedNotice: string | null;
   }> {
     const [compromised, learned, handover, transfer] = await Promise.all([
       this.store.get("keys", `compromised:${identity}`),
@@ -299,17 +304,24 @@ export class Session {
       this.store.get("keys", `handover:${identity}`),
       this.store.get<string>("keys", `transfer-known:${identity}`),
     ]);
+    const savedNotice = typeof compromised === "string" ? compromised : null;
+    const learnedNotice = typeof learned === "string" ? learned : null;
     return {
       compromised: Boolean(compromised || learned),
       handover: Boolean(handover),
       transferKnown: typeof transfer === "string" ? transfer : null,
+      savedNotice,
+      learnedNotice,
     };
   }
   /** Why ordinary signing is disabled for an identity, or null. */
   async signingDisabled(identity: string): Promise<string | null> {
     const facts = await this.keyFacts(identity);
+    const name = shortIdentity(identity);
+    if (facts.learnedNotice && !facts.savedNotice)
+      return `A theft notice exists for ${name}. Ordinary actions with ${name} are disabled.`;
     if (facts.compromised)
-      return "This key published a compromise notice. Ordinary actions from it are disabled.";
+      return `Ordinary actions with ${name} are disabled.`;
     if (facts.handover || facts.transferKnown)
       return "This key signed a handover and is retired. Ordinary actions from it are disabled.";
     return null;

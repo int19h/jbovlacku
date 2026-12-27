@@ -69,7 +69,7 @@ test("Your key opens recovery for a transfer learned on Trust", async ({
   await form.getByLabel("Successor backup passphrase").fill(PASSPHRASE);
   for (const box of await form.getByRole("checkbox").all()) await box.check();
   await form.getByRole("button", { name: "Sign one recovery acceptance" }).click();
-  await expect(status(page)).toContainText("One recovery acceptance is saved");
+  await expect(status(page)).toContainText("This browser switched from");
   expect(await stored(page, "keys", "selected")).toMatchObject({
     identity: data.successor.identity,
   });

@@ -1554,7 +1554,7 @@ for (const viewport of [
       await unlock.getByRole("button", { name: "Unlock", exact: true }).click();
       await expect(
         page.getByRole("region", { name: "Handover status", exact: true }),
-      ).toContainText("Handover complete");
+      ).toContainText("Both events delivered.");
       await open(page, "/identity");
       await expect(
         page.getByRole("link", { name: /^Report it stolen / }),

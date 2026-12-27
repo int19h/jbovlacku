@@ -39,7 +39,7 @@ import {
   type HandoverRecord,
   type PeerKnowledge,
 } from "../data/lifecycle.ts";
-import { handoverModel } from "../data/delivery-summary.ts";
+import { handoverModel, noticeModel } from "../data/delivery-summary.ts";
 import type { Envelope } from "../model/types.ts";
 import type { KeyBackup, OutboxItem, SavedRecipient } from "../data/store.ts";
 import type { Peer } from "../data/api.ts";
@@ -188,7 +188,7 @@ export async function handoverPage(
   if (compromised) {
     main.append(
       p(
-        "This key published a compromise notice. A transfer after a compromise never restores inherited continuity, so this page offers no handover.",
+        "A theft notice exists for this key. This page offers no handover.",
         "notice",
       ),
     );
@@ -896,9 +896,7 @@ export async function handoverPage(
         if (!context.live()) return;
         navigated = true;
         navigate("/identity");
-        app.announce(
-          "One recovery acceptance is saved and uploading. The old key stays retired.",
-        );
+        app.announce(switched(old.identity, backup.identity));
       } catch (error) {
         if (!context.live() || isAbort(error)) return;
         if (!recoveryApproval.owns(attempt)) return;
@@ -996,7 +994,7 @@ export async function handoverPage(
     );
     approveBox.append(
       p(
-        "The known history is checked again right before signing. If it changed, the preview updates and needs your approval again. Both events are saved in this browser together with the new key before anything is sent. Upload can be partial. The key page then shows “Old key retired, acceptance waiting” until both events arrive.",
+        "The known history is checked again right before signing. If it changed, the preview updates and needs your approval again. Both events are saved in this browser together with the new key before anything is sent. Upload can be partial. Your key shows delivery for each record.",
         "meta",
       ),
     );
@@ -1147,7 +1145,7 @@ export async function handoverPage(
         if (!context.live()) return;
         navigated = true;
         navigate("/identity");
-        app.announce("Old key retired. The handover is saved and uploading.");
+        app.announce(switched(copy.old, copy.successor));
       });
       if (!ran && context.live() && handoverApproval.owns(attempt)) {
         handoverApproval.end(attempt);
@@ -1213,75 +1211,77 @@ export async function saveAndDeliver(
   }
 }
 
-export function renderExisting(
+const CONTINUITY =
+  "Whether trust and votes carry over depends on the history each server knows.";
+const CHECKING = "Checking delivery…";
+
+/** Names one key. Two keys that share a short form use the grouped fingerprint. */
+function switched(from: string, to: string): string {
+  const left = shortIdentity(from);
+  const right = shortIdentity(to);
+  const name = (identity: string, short: string, other: string) =>
+    short === other ? fingerprintText(identity) : short;
+  return `This browser switched from ${name(from, left, right)} to ${name(to, right, left)}.`;
+}
+
+function renderDeliveryCard(
   container: HTMLElement,
   app: App,
-  record: HandoverRecord,
+  label: string,
+  readError: string,
+  readAttr: string,
+  project: (
+    rows: OutboxItem[],
+    unreadable: boolean,
+  ) => {
+    headline: string;
+    lines: string[];
+    done: boolean;
+    lead: string;
+  } | null,
+  extras: (done: boolean) => HTMLElement[],
 ) {
   const box = el("div", {
     class: "card",
     role: "region",
-    "aria-label": "Handover status",
+    "aria-label": label,
   });
   container.append(box);
-  const notice = el("p", {
+  const readWarning = el("p", {
     class: "small notice",
-    "data-handover-read-error": "",
-    text: "This browser could not read the handover records. The last known state stays below.",
+    [readAttr]: "",
+    text: readError,
   });
   const statusLine = el("p", {
     class: "small",
     style: "font-weight:650;margin:0",
     tabindex: "-1",
+    text: CHECKING,
   });
-  // Only the headline and a failed read are announced. The lines of the two
-  // events change with each step of each attempt.
+  // Only the headline and a failed read are announced. The lines of each
+  // record change with each step of each attempt.
   const live = el("div", { "aria-live": "polite" }, statusLine);
   box.append(live);
   let shown = "";
   const draw = (rows: OutboxItem[], unreadable: boolean) => {
     const drawLive = () =>
-      redraw(live, unreadable ? [notice, statusLine] : [statusLine]);
-    const [transfer, accept] = [record.transfer, record.accept].map((id) => {
-      const row = rows.find((row) => row.id === id);
-      return row && app.delivery.summary(row);
-    });
+      redraw(live, unreadable ? [readWarning, statusLine] : [statusLine]);
+    const state = project(rows, unreadable);
     // A list that this browser could not read does not show that a record is
     // gone. The last known state stays.
-    if (unreadable && !(transfer && accept)) {
+    if (!state) {
       redraw(box, [...box.childNodes], drawLive);
       shown = "";
       return;
     }
-    const state = handoverModel(transfer, accept);
     const next = JSON.stringify([state, unreadable]);
     if (next === shown) return;
     shown = next;
     const nodes = [
       live,
-      p(
-        `Old key ${shortIdentity(record.old)} → new key ${shortIdentity(record.successor)}. Transfer ${record.transfer.slice(0, 20)}…, acceptance ${record.accept.slice(0, 20)}….`,
-        "meta",
-      ),
+      p(state.lead, "meta"),
       ...state.lines.map((line) => p(line, "meta")),
-      ...(state.complete
-        ? [
-            p(
-              "Your public trust choices and judgments move through the continuity group once peers see the acceptance. People who heed the old key can migrate their heed to the new key; that is their signed choice. A view publisher can replace the old root entry. Retired-key possession can still disrupt references that rely on the old key.",
-              "small",
-            ),
-          ]
-        : [
-            p(
-              "Retries reuse the stored events and look the receipt up by event ID first. No replacement acceptance is ever signed automatically. Retry or resume delivery from Not delivered.",
-              "small",
-            ),
-            el(
-              "p",
-              { class: "small" },
-              link("Not delivered", "/outbox", { class: "touch-link" }),
-            ),
-          ]),
+      ...extras(state.done),
     ];
     const active = document.activeElement;
     const inside = box.contains(active);
@@ -1289,7 +1289,7 @@ export function renderExisting(
       drawLive();
       if (statusLine.textContent !== state.headline)
         statusLine.textContent = state.headline;
-      // The link leaves when the handover is complete.
+      // The link leaves when delivery is finished.
       if (
         inside &&
         !active!.isConnected &&
@@ -1307,5 +1307,73 @@ export function renderExisting(
   });
   queueMicrotask(() =>
     observer.observe(document.body, { childList: true, subtree: true }),
+  );
+}
+
+const retryCopy =
+  "Retries reuse the stored events and look the receipt up by event ID first. No replacement acceptance is ever signed automatically. Retry or resume delivery from Not delivered.";
+
+function unfinishedLink(): HTMLElement {
+  return el(
+    "p",
+    { class: "small" },
+    link("Not delivered", "/outbox", { class: "touch-link" }),
+  );
+}
+
+export function renderExisting(
+  container: HTMLElement,
+  app: App,
+  record: HandoverRecord,
+  label = "Handover status",
+) {
+  renderDeliveryCard(
+    container,
+    app,
+    label,
+    "This browser could not read the handover records. The last known state stays below.",
+    "data-handover-read-error",
+    (rows, unreadable) => {
+      const [transfer, accept] = [record.transfer, record.accept].map((id) => {
+        const row = rows.find((row) => row.id === id);
+        return row && app.delivery.summary(row);
+      });
+      if (unreadable && !(transfer && accept)) return null;
+      const state = handoverModel(transfer, accept);
+      return {
+        headline: state.headline,
+        lines: state.lines,
+        done: state.complete,
+        lead: `Old key ${shortIdentity(record.old)} → new key ${shortIdentity(record.successor)}. Transfer ${record.transfer.slice(0, 20)}…, acceptance ${record.accept.slice(0, 20)}….`,
+      };
+    },
+    (done) => [
+      p(CONTINUITY, "small"),
+      ...(done ? [] : [p(retryCopy, "small"), unfinishedLink()]),
+    ],
+  );
+}
+
+/** Delivery of one notice this browser saved. `id` is the outbox row. */
+export function renderNotice(container: HTMLElement, app: App, id: string) {
+  renderDeliveryCard(
+    container,
+    app,
+    "Notice status",
+    "This browser could not read the notice record. The last known state stays below.",
+    "data-notice-read-error",
+    (rows, unreadable) => {
+      const row = rows.find((item) => item.id === id);
+      const summary = row ? app.delivery.summary(row) : undefined;
+      if (unreadable && !summary) return null;
+      const state = noticeModel(summary);
+      return {
+        headline: state.headline,
+        lines: state.lines,
+        done: Boolean(summary?.delivered),
+        lead: `Notice ${id.slice(0, 20)}….`,
+      };
+    },
+    (done) => (done ? [] : [unfinishedLink()]),
   );
 }

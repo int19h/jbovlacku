@@ -21,7 +21,7 @@ import {
   type Route,
 } from "../app/router.ts";
 import type { App } from "../app/context.ts";
-import { renderExisting } from "./handover.ts";
+import { renderExisting, renderNotice } from "./handover.ts";
 import type { HandoverRecord } from "../data/lifecycle.ts";
 import {
   identityProfile,
@@ -249,8 +249,10 @@ export async function identityPage(
   if (disabled) main.append(p(disabled, "notice"));
   if (handoverOf) renderExisting(main, app, handoverOf);
   if (handoverFrom) renderExisting(main, app, handoverFrom);
-  for (const retired of retiredKeys)
-    main.append(
+  if (facts?.savedNotice) renderNotice(main, app, facts.savedNotice);
+  for (const retired of retiredKeys) {
+    const row = el("div");
+    row.append(
       el(
         "p",
         { class: "small" },
@@ -266,6 +268,25 @@ export async function identityPage(
         ),
       ),
     );
+    const [outgoing, incoming, retiredFacts] = await Promise.all([
+      app.store.get<HandoverRecord>("keys", `handover:${retired.identity}`),
+      app.store.get<HandoverRecord>("keys", `handover-of:${retired.identity}`),
+      session.keyFacts(retired.identity),
+    ]);
+    if (!context.live()) return;
+    const label = `Delivery for ${shortIdentity(retired.identity)}`;
+    if (incoming) renderExisting(row, app, incoming, label);
+    if (outgoing) renderExisting(row, app, outgoing, label);
+    if (retiredFacts.savedNotice) renderNotice(row, app, retiredFacts.savedNotice);
+    else if (retiredFacts.learnedNotice)
+      row.append(
+        p(
+          `A theft notice exists for ${shortIdentity(retired.identity)}. Ordinary actions with ${shortIdentity(retired.identity)} are disabled.`,
+          "small",
+        ),
+      );
+    main.append(row);
+  }
   const tested = await session.backupTested();
   if (!context.live()) return;
   if (!tested) {

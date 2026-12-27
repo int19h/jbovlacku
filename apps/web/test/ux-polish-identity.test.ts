@@ -161,7 +161,7 @@ test("handover banner keeps the delivery link out of the sentence and follows de
   await sign.click();
   const banner = page.getByRole("region", { name: "Handover status" });
   await expect(banner).toContainText(
-    "Old key retired, acceptance unconfirmed.",
+    "Transfer delivered. Acceptance unconfirmed.",
   );
   await expect(banner.getByRole("button", { name: "Check again" })).toHaveCount(
     0,
@@ -183,12 +183,12 @@ test("handover banner keeps the delivery link out of the sentence and follows de
   const notDelivered = banner.getByRole("link", { name: "Not delivered" });
   await notDelivered.focus();
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  await expect(banner).toContainText("Handover complete");
+  await expect(banner).toContainText("Both events delivered.");
   await expect
     .poll(() =>
       page.evaluate(() => document.activeElement?.textContent?.trim() ?? ""),
     )
-    .toContain("Handover complete");
+    .toContain("Both events delivered.");
 });
 
 test("a delayed banner refresh does not steal focus moved elsewhere", async ({
@@ -218,7 +218,7 @@ test("a delayed banner refresh does not steal focus moved elsewhere", async ({
   await sign.click();
   const banner = page.getByRole("region", { name: "Handover status" });
   await expect(banner).toContainText(
-    "Old key retired, acceptance unconfirmed.",
+    "Transfer delivered. Acceptance unconfirmed.",
   );
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
@@ -268,7 +268,7 @@ test("banner notifications restore focus to the same control", async ({
   await sign.click();
   const banner = page.getByRole("region", { name: "Handover status" });
   await expect(banner).toContainText(
-    "Old key retired, acceptance unconfirmed.",
+    "Transfer delivered. Acceptance unconfirmed.",
   );
   const notDelivered = banner.getByRole("link", { name: "Not delivered" });
   await notDelivered.focus();
@@ -344,7 +344,7 @@ test("a failed list read keeps the banner, and the next read shows a delivery of
   await expect(notice).toBeVisible();
   await expect(banner).toContainText(/Acceptance:.*refused/);
   await wake();
-  await expect(banner).toContainText("Handover complete");
+  await expect(banner).toContainText("Both events delivered.");
   await expect(notice).toHaveCount(0);
 });
 

@@ -36,7 +36,7 @@ async function handOver(page: Page) {
   const successor = await createSuccessor(page);
   for (const box of await page.getByRole("checkbox").all()) await box.check();
   await page.getByRole("button", { name: "Sign the handover" }).click();
-  await expect(status(page)).toContainText("Old key retired");
+  await expect(status(page)).toContainText("This browser switched from");
   await expect(page).toHaveURL(/\/identity$/);
   return successor;
 }

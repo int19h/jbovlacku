@@ -1331,7 +1331,7 @@ test("concurrent recovery writes save one acceptance and finish delivery with th
   await page.goto("/identity");
   await expect(
     page.getByRole("region", { name: "Handover status" }),
-  ).toContainText("Handover complete");
+  ).toContainText("Both events delivered.");
 });
 
 test("private rule labels use the loaded calculation continuity across a newer accepted handover", async ({

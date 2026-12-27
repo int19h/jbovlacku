@@ -70,11 +70,11 @@ test("a planned handover persists both events and the new key before upload, sur
     "identity",
   );
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "Old key retired",
+    "This browser switched from",
   );
   await expect(
     page.getByRole("region", { name: "Handover status" }),
-  ).toContainText("Old key retired, acceptance unconfirmed.");
+  ).toContainText("Transfer delivered. Acceptance unconfirmed.");
   // Both events and the new key were saved together.
   const items = await outboxItems(page);
   const transfer = items.find((i: any) => i.label.action === "key handover");
@@ -121,7 +121,7 @@ test("a planned handover persists both events and the new key before upload, sur
   await page.goto("/identity");
   await expect(
     page.getByRole("region", { name: "Handover status" }),
-  ).toContainText("Handover complete");
+  ).toContainText("Both events delivered.");
   // The server reports the succession, and the old key's ordinary signing is disabled.
   await page.goto(`/identity/${encodeURIComponent(old.identity)}`);
   await expect(page.getByText(/Known successor/)).toBeVisible();
@@ -230,7 +230,7 @@ test("a compromise notice previews retained and excluded records, needs approval
     .getByRole("button", { name: "Endorse" })
     .click();
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "compromise notice. Ordinary actions from it are disabled",
+    "Ordinary actions with",
   );
 });
 
@@ -322,7 +322,7 @@ test("a handover fetches a branch that only a second peer holds, blocks while th
   await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
   await unlock.getByRole("button", { name: "Unlock" }).click();
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "Old key retired",
+    "This browser switched from",
   );
   const transfer = (await outboxItems(page)).find(
     (i: any) => i.label.action === "key handover",
@@ -411,7 +411,7 @@ test("a handover is refused without saving or sending when another tab retired t
   await checking.click();
   await expect(checking).toHaveText("Checking the known history…");
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "Old key retired",
+    "This browser switched from",
   );
   items = await outboxItems(page);
   expect(
@@ -438,7 +438,7 @@ test("a retired key signs a compromise notice through a masked passphrase field"
   for (const box of await page.getByRole("checkbox").all()) await box.check();
   await page.getByRole("button", { name: "Sign the handover" }).click();
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "Old key retired",
+    "This browser switched from",
   );
   await expect
     .poll(async () =>
@@ -654,7 +654,7 @@ test("a branch fetched from a peer stays known after that peer stops answering, 
   await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
   await unlock.getByRole("button", { name: "Unlock" }).click();
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "Old key retired",
+    "This browser switched from",
   );
   const transfer = (await outboxItems(page)).find(
     (i: any) => i.label.action === "key handover",
@@ -991,7 +991,7 @@ test("one planned handover gives each failed record one turn", async ({
   });
   await sign.click();
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "Old key retired",
+    "This browser switched from",
   );
   await expect
     .poll(

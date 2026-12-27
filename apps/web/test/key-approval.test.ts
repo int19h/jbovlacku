@@ -302,7 +302,7 @@ test("leaving during the check cancels, and a later approved press signs once", 
   await page.evaluate(() =>
     (window as unknown as { __releaseSign: () => void }).__releaseSign(),
   );
-  await expect(status(page)).toContainText("Old key retired");
+  await expect(status(page)).toContainText("This browser switched from");
   expect(await handoverRows(page)).toBe(2);
   expect(await signs(page)).toBe(2);
   second.release();
