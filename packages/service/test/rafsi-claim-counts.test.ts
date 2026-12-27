@@ -129,7 +129,7 @@ async function fixture(extra: Partial<ServiceOptions> = {}) {
   };
   const wordRead = async () =>
     read(`/words/${wordId(bangu)}?snapshot=${await snapshot()}&view=${view.envelope.id}`);
-  return { view, admit, snapshot, search, entries2, wordRead };
+  return { view, read, admit, snapshot, search, entries2, wordRead };
 }
 
 test("an excluded claim counts nowhere: search, packages and the word read", async () => {
@@ -188,4 +188,18 @@ test("without any cutoff, a stranger's bodyless claim with a smaller ID does not
   const hit = result.hits.find((h: any) => h.word.spelling === "bangu");
   assert.ok(hit, "bangu is found");
   assert.deepEqual(hit.preview.rafsi, ["bau"], "the valid claim still shows");
+});
+
+test("the receipt answer names the ignored safe entries in signed order", async () => {
+  const f = await fixture();
+  const definition = def(1, "1".repeat(32));
+  const foreignA = createEvent(seed(9), [], "8".repeat(32), { kind: "identity.merge" }, null);
+  const foreignB = createEvent(seed(10), [], "7".repeat(32), { kind: "identity.merge" }, null);
+  const signedOrder = [foreignA.envelope.id, foreignB.envelope.id].sort();
+  const notice = compromise(1, [definition.envelope.id], signedOrder, "4".repeat(32));
+  await f.admit(compact(f.view), compact(definition), compact(foreignA), compact(foreignB), compact(notice));
+  const receipt = await f.read(`/receipts/${notice.envelope.id}`);
+  assert.equal(receipt.interpretation, "effective");
+  assert.ok(receipt.reasons.includes("safe_entries_ignored"));
+  assert.deepEqual(receipt.ignored_safe, signedOrder);
 });

@@ -2287,6 +2287,7 @@ export class DictionaryService {
     const event = snapshot.events.get(id);
     if (!event) throw new ApiError(404, "missing", "Event is unavailable.", id);
     let derived: Evaluation["receipts"][string] | undefined;
+    let ignoredSafe: string[] | undefined;
     let reasons = ["evaluation_unavailable"];
     let bodyInvalid = false;
     let receiptSnapshot: string | null = snapshot.snapshot;
@@ -2317,6 +2318,7 @@ export class DictionaryService {
           reasons = ["evaluation_resource_unavailable"];
         }
         derived = state?.receipts[id];
+        ignoredSafe = state?.lifecycle.ignored_safe[id];
       } else {
         receiptSnapshot = null;
         reasons = ["index_lag", "evaluation_pending"];
@@ -2336,7 +2338,9 @@ export class DictionaryService {
       }
     } else
       try {
-        derived = (await this.evaluation(snapshot)).receipts[id];
+        const state = await this.evaluation(snapshot);
+        derived = state.receipts[id];
+        ignoredSafe = state.lifecycle.ignored_safe[id];
       } catch (error) {
         if (
           !(error instanceof ApiError) ||
@@ -2375,6 +2379,7 @@ export class DictionaryService {
       snapshot: receiptSnapshot,
       view: this.options.selectedView ?? zeroView,
       reasons: derived?.reasons ?? reasons,
+      ...(ignoredSafe ? { ignored_safe: ignoredSafe } : {}),
       envelope_hash: event.envelope_hash,
       body_hash: event.body_hash,
     };
