@@ -364,7 +364,7 @@ test("a handover is refused without saving or sending when another tab retired t
   }, old.identity);
   await page.getByRole("button", { name: "Sign the handover" }).click();
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "retired or reported stolen meanwhile. Nothing was saved or sent",
+    "The history changed. Review it and approve again.",
   );
   let items = await outboxItems(page);
   expect(

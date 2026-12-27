@@ -802,7 +802,7 @@ for (const change of ["judgment", "transfer", "compromise"] as const) {
       await dialog.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
       await dialog.getByRole("button", { name: "Unlock", exact: true }).click();
       await expect(page.locator(".status")).toContainText(
-        "The known history changed",
+        "The history changed",
       );
       if (change === "transfer") {
         const recovery = page.getByRole("region", {
@@ -900,7 +900,7 @@ test("a peer compromise during the notice unlock wait resets approval before any
     await dialog.getByLabel("Passphrase of the retired key").fill(PASSPHRASE);
     await dialog.getByRole("button", { name: "Unlock", exact: true }).click();
     await expect(page.locator("#app > [role=status]")).toContainText(
-      "The known history changed",
+      "The history changed",
     );
     await expect(records.getByRole("checkbox")).toHaveCount(2);
     for (const box of await page.getByRole("checkbox").all())
@@ -967,7 +967,7 @@ test("changing the compromise key during unlock cannot replace the approved prev
     await dialog.getByLabel("Passphrase of the retired key").fill(PASSPHRASE);
     await dialog.getByRole("button", { name: "Unlock", exact: true }).click();
     await expect(page.locator("#app > [role=status]")).toContainText(
-      "The known history changed",
+      "The history changed",
     );
     for (const box of await page.getByRole("checkbox").all())
       await expect(box).not.toBeChecked();

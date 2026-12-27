@@ -17,6 +17,11 @@ import {
   describe,
   checkbox,
 } from "../lib/dom.ts";
+import {
+  createApproval,
+  type ApprovalAttempt,
+  type ApprovalFacts,
+} from "../lib/approval.ts";
 import { fingerprintText, shortIdentity } from "../lib/format.ts";
 import { redraw } from "../lib/redraw.ts";
 import { navigate, type RenderContext, type Route } from "../app/router.ts";
@@ -86,6 +91,21 @@ function scanIncomplete(k: PeerKnowledge): boolean {
 /** A peer that could not be reached at all. */
 function unanswered(k: PeerKnowledge): boolean {
   return k.outcome === "unreachable";
+}
+const WITHDRAWN =
+  "Nothing was signed. Review your choices and press Sign again.";
+const HISTORY = "The history changed. Review it and approve again.";
+const SELECTED = "The selected key changed. Return to Your key.";
+const CONFLICT = "Nothing was saved or sent. Reload and review again.";
+const SAVE_FAILED = "Could not save. Nothing was sent.";
+const RECOVERY_CHANGED =
+  "The acceptance search changed. Review the new result before recovery.";
+
+function isAbort(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+function couldNotCheck(error: unknown): string {
+  return `Could not check the history. ${describe(error)} Try again.`;
 }
 export async function handoverPage(
   _route: Route,
@@ -171,6 +191,18 @@ export async function handoverPage(
   );
   let successor: { backup: KeyBackup; key: CryptoKey } | null = null;
   let successorTested = false;
+  let testingBackup = false;
+  let handoverFrozen: ApprovalAttempt | null = null;
+  let recoveryFrozen: ApprovalAttempt | null = null;
+  const handoverApproval = createApproval();
+  const recoveryApproval = createApproval();
+  const acknowledgments = { fingerprint: false, retire: false, unseen: false };
+  const resetApprovals = () => {
+    acknowledgments.fingerprint = false;
+    acknowledgments.retire = false;
+    acknowledgments.unseen = false;
+    handoverApproval.advance();
+  };
   const keyBox = el("div");
   step1.append(keyBox);
   main.append(step1);
@@ -200,7 +232,23 @@ export async function handoverPage(
   main.append(step3);
   let gathered: Gathered | null = null;
   let gatherFailure: string | null = null;
-  let signing = false;
+  const handoverFacts = (): ApprovalFacts => ({
+    live: context.live(),
+    ready: Boolean(
+      successor &&
+        successorTested &&
+        !testingBackup &&
+        gathered &&
+        !gatherFailure &&
+        !gathered.blocked &&
+        !gathered.existingTransfer &&
+        !gathered.compromised,
+    ),
+    approved:
+      acknowledgments.fingerprint &&
+      acknowledgments.retire &&
+      acknowledgments.unseen,
+  });
   const renderKey = () => {
     keyBox.replaceChildren();
     if (!successor) {
@@ -312,6 +360,11 @@ export async function handoverPage(
         return;
       }
       submit.disabled = true;
+      testingBackup = true;
+      successorTested = false;
+      resetApprovals();
+      if (handoverApproval.cancel()) app.announce(WITHDRAWN);
+      renderApprove();
       try {
         const imported = parseBackup(await chosen.text());
         if (imported.identity !== successor!.backup.identity)
@@ -320,12 +373,14 @@ export async function handoverPage(
         successorTested = true;
         outcome.textContent = "The backup opens and recovers the new key.";
         pass.input.value = "";
-        renderApprove();
       } catch (failure) {
         successorTested = false;
         outcome.textContent = `The backup test failed: ${describe(failure)}`;
       } finally {
+        testingBackup = false;
         submit.disabled = false;
+        resetApprovals();
+        if (context.live()) renderApprove();
       }
     });
     card.append(test);
@@ -630,68 +685,137 @@ export async function handoverPage(
       class: "btn btn-primary",
       text: "Sign one recovery acceptance",
     });
-    submit.disabled = true;
+    const recoveryFacts = (): ApprovalFacts => ({
+      live: context.live(),
+      ready: Boolean(file.input.files?.length),
+      approved: fingerprint && hidden,
+    });
     const refresh = () => {
-      submit.disabled = !fingerprint || !hidden || signing;
+      if (recoveryFrozen && recoveryApproval.owns(recoveryFrozen)) return;
+      if (recoveryApproval.idle())
+        submit.textContent = "Sign one recovery acceptance";
+      submit.disabled = !(
+        recoveryApproval.holds(recoveryFacts()) && recoveryApproval.idle()
+      );
     };
+    const changedApproval = (apply: (value: boolean) => void, value: boolean) => {
+      if (recoveryFrozen && recoveryApproval.owns(recoveryFrozen)) return;
+      apply(value);
+      recoveryApproval.advance();
+      if (recoveryApproval.cancel()) app.announce(WITHDRAWN);
+      refresh();
+    };
+    const clearRecovery = () => {
+      fingerprint = false;
+      hidden = false;
+      for (const box of form.querySelectorAll<HTMLInputElement>(
+        "input[type=checkbox]",
+      ))
+        box.checked = false;
+      recoveryApproval.advance();
+      if (recoveryApproval.cancel()) app.announce(WITHDRAWN);
+      refresh();
+    };
+    file.input.addEventListener("change", () => {
+      if (recoveryFrozen && recoveryApproval.owns(recoveryFrozen)) return;
+      clearRecovery();
+    });
     form.append(
       file.wrapper,
       pass.wrapper,
       checkbox(
         `I checked the successor fingerprint ${fingerprintText(g.existingTransfer.successor)}.`,
         false,
-        (v) => {
-          fingerprint = v;
-          refresh();
-        },
+        (v) => changedApproval((value) => (fingerprint = value), v),
       ),
       checkbox(
         "I understand that an undiscovered acceptance can later freeze continuity. This signs one new acceptance, not a safe retry. No new transfer is signed, and the old key stays retired.",
         false,
-        (v) => {
-          hidden = v;
-          refresh();
-        },
+        (v) => changedApproval((value) => (hidden = value), v),
       ),
       submit,
     );
     box.append(form);
+    refresh();
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (signing || !fingerprint || !hidden) return;
-      signing = true;
+      const attempt = recoveryApproval.begin(recoveryFacts());
+      if (!attempt) return;
+      const chosen = file.input.files?.[0];
+      if (!chosen) {
+        recoveryApproval.end(attempt);
+        return;
+      }
+      const mark = `${chosen.name}\n${chosen.size}\n${chosen.lastModified}`;
+      const copy = {
+        transferId: g.existingTransfer!.id,
+        successor: g.existingTransfer!.successor,
+        digest: g.digest,
+        file: chosen,
+        offline: app.offlineSigning.value,
+        recipients: JSON.stringify(configuredPeers(app).recipients),
+      };
       submit.disabled = true;
+      submit.textContent = "Checking the known history…";
+      let frozen = false;
+      let navigated = false;
+      const currentFileMark = () => {
+        const liveFile = file.input.files?.[0];
+        return liveFile
+          ? `${liveFile.name}\n${liveFile.size}\n${liveFile.lastModified}`
+          : "";
+      };
       try {
-        const chosen = file.input.files?.[0];
-        if (!chosen) throw new Error("Choose the successor backup file.");
         if (chosen.size > 16384) throw new Error("The backup exceeds 16 KiB.");
-        const backup = parseBackup(await chosen.text());
-        if (backup.identity !== g.existingTransfer!.successor)
+        const backup = parseBackup(await copy.file.text());
+        if (!context.live() || !recoveryApproval.owns(attempt)) return;
+        if (currentFileMark() !== mark) return;
+        if (backup.identity !== copy.successor)
           throw new Error(
             "This backup does not recover the transfer's successor key.",
           );
         const key = await unlockKey(backup, pass.input.value);
         pass.input.value = "";
+        if (!context.live() || !recoveryApproval.owns(attempt)) return;
+        if (currentFileMark() !== mark) return;
         const fresh = await gather(true);
-        if (!context.live()) return;
+        if (!context.live() || !recoveryApproval.owns(attempt)) return;
         if (
-          fresh.digest !== g.digest ||
+          fresh.digest !== copy.digest ||
           fresh.recoveryBlocked ||
-          !fresh.transfer
+          !fresh.transfer ||
+          fresh.transfer.id !== copy.transferId ||
+          app.offlineSigning.value !== copy.offline ||
+          JSON.stringify(configuredPeers(app).recipients) !== copy.recipients
         ) {
           gathered = fresh;
+          recoveryApproval.end(attempt);
           renderHistory();
           renderRecovery();
-          app.announce(
-            "The acceptance search changed. Review the new result before recovery.",
-          );
+          app.announce(RECOVERY_CHANGED);
           return;
         }
-        const transport = await signWith(key, backup.identity, [], {
+        const selected = await app.store.get<KeyBackup>("keys", "selected");
+        if (!context.live() || !recoveryApproval.owns(attempt)) return;
+        if (selected?.identity !== old.identity) {
+          recoveryApproval.end(attempt);
+          app.announce(SELECTED);
+          refresh();
+          return;
+        }
+        frozen = true;
+        recoveryFrozen = attempt;
+        submit.textContent = "Signing…";
+        for (const node of form.querySelectorAll("input, button"))
+          (node as HTMLInputElement).disabled = true;
+        const recipients = JSON.parse(copy.recipients) as Record<
+          string,
+          SavedRecipient
+        >;
+        const transport = await signWith(key, copy.successor, [], {
           kind: "identity.accept",
-          transfer: fresh.transfer.id,
+          transfer: copy.transferId,
         });
-        const { recipients } = configuredPeers(app);
         const transfer = fresh.transfer;
         const accept = outboxItem(
           transport,
@@ -706,20 +830,30 @@ export async function handoverPage(
             queueRecoveryAcceptance(app.store, transfer, accept, old, backup),
           () => session.adoptSuccessor(backup, key),
         );
+        if (!context.live()) return;
+        navigated = true;
         navigate("/identity");
         app.announce(
           "One recovery acceptance is saved and uploading. The old key stays retired.",
         );
       } catch (error) {
-        app.announce(describe(error));
+        if (!context.live() || isAbort(error)) return;
+        if (!recoveryApproval.owns(attempt)) return;
+        app.announce(
+          frozen
+            ? error instanceof LifecycleConflictError
+              ? CONFLICT
+              : SAVE_FAILED
+            : describe(error),
+        );
       } finally {
-        signing = false;
-        refresh();
+        recoveryApproval.end(attempt);
+        if (recoveryFrozen === attempt) recoveryFrozen = null;
+        if (submit.isConnected && context.live() && !navigated && recoveryApproval.idle())
+          refresh();
       }
     });
   };
-  const acknowledgments = { fingerprint: false, retire: false, unseen: false };
-  let approvedDigest: string | null = null;
   const renderApprove = () => {
     approveBox.replaceChildren();
     if (!successor) {
@@ -747,47 +881,45 @@ export async function handoverPage(
       return;
     }
     const down = g.knowledge.filter(unanswered);
-    approvedDigest = g.digest;
+    const changedBox = (
+      apply: (value: boolean) => void,
+      value: boolean,
+    ) => {
+      if (handoverFrozen && handoverApproval.owns(handoverFrozen)) return;
+      apply(value);
+      handoverApproval.advance();
+      if (handoverApproval.cancel()) app.announce(WITHDRAWN);
+      refresh();
+    };
     approveBox.append(
       checkbox(
         `I checked the new key fingerprint ${fingerprintText(successor.backup.identity)}.`,
         acknowledgments.fingerprint,
-        (v) => {
-          acknowledgments.fingerprint = v;
-          refresh();
-        },
+        (v) => changedBox((value) => (acknowledgments.fingerprint = value), v),
       ),
       checkbox(
         "I understand that the old key retires now, that there is no undo, and that an old-key holder can still disrupt references that rely on the old key.",
         acknowledgments.retire,
-        (v) => {
-          acknowledgments.retire = v;
-          refresh();
-        },
+        (v) => changedBox((value) => (acknowledgments.retire = value), v),
       ),
       checkbox(
         `I understand that old-key actions unseen by this browser and the answering peers${down.length ? `, and anything held only by ${down.map((k) => k.peer.label).join(", ")}, which did not answer,` : ""} lose ordinary authority, and that a conflicting transfer suspends continuity.`,
         acknowledgments.unseen,
-        (v) => {
-          acknowledgments.unseen = v;
-          refresh();
-        },
+        (v) => changedBox((value) => (acknowledgments.unseen = value), v),
       ),
     );
     const sign = button("Sign the handover", () => void signHandover(sign), {
       class: "btn btn-primary",
       style: "margin-top:12px",
     });
-    sign.disabled = true;
-    const refresh = () => {
-      sign.disabled =
-        signing ||
-        !(
-          acknowledgments.fingerprint &&
-          acknowledgments.retire &&
-          acknowledgments.unseen
-        );
-    };
+    function refresh() {
+      if (handoverFrozen && handoverApproval.owns(handoverFrozen)) return;
+      if (handoverApproval.idle()) sign.textContent = "Sign the handover";
+      sign.disabled = !(
+        handoverApproval.holds(handoverFacts()) && handoverApproval.idle()
+      );
+    }
+    refresh();
     approveBox.append(
       el(
         "div",
@@ -803,59 +935,134 @@ export async function handoverPage(
       ),
     );
   };
-  const resetApproval = () => {
-    acknowledgments.fingerprint = false;
-    acknowledgments.retire = false;
-    acknowledgments.unseen = false;
+  const sameHandover = (
+    copy: {
+      successor: string;
+      digest: string;
+      storedHeads: string;
+      offline: boolean;
+      recipients: string;
+    },
+    fresh: Gathered,
+  ) =>
+    fresh.digest === copy.digest &&
+    [...fresh.storedHeads].sort().join(" ") === copy.storedHeads &&
+    app.offlineSigning.value === copy.offline &&
+    JSON.stringify(configuredPeers(app).recipients) === copy.recipients &&
+    successor?.backup.identity === copy.successor &&
+    successorTested &&
+    !testingBackup;
+  const storedHandoverStop = async (
+    identity: string,
+    expectedHeads: string,
+  ): Promise<string | null> => {
+    const selected = await app.store.get<KeyBackup>("keys", "selected");
+    if (selected?.identity !== identity || session.backup?.identity !== identity)
+      return SELECTED;
+    const [pair, compromised, known, storedHeads] = await Promise.all([
+      app.store.get("keys", `handover:${identity}`),
+      app.store.get("keys", `compromised:${identity}`),
+      app.store.get("keys", `transfer-known:${identity}`),
+      app.store.get<string[]>("heads", identity),
+    ]);
+    if (pair || compromised || known) return HISTORY;
+    if ([...(storedHeads ?? [])].sort().join(" ") !== expectedHeads) return HISTORY;
+    return null;
   };
   const signHandover = async (sign: HTMLButtonElement) => {
-    if (!successor || !successorTested || signing) return;
-    signing = true;
+    const attempt = handoverApproval.begin(handoverFacts());
+    if (!attempt || !successor || !gathered) return;
+    const copy = {
+      old: old.identity,
+      successor: successor.backup.identity,
+      digest: gathered.digest,
+      storedHeads: [...gathered.storedHeads].sort().join(" "),
+      heads: [...gathered.heads].sort(),
+      offline: app.offlineSigning.value,
+      recipients: JSON.stringify(configuredPeers(app).recipients),
+    };
+    const successorKey = successor.key;
+    const successorBackup = successor.backup;
     sign.disabled = true;
     sign.textContent = "Checking the known history…";
+    let ran = false;
+    let frozen = false;
+    let navigated = false;
+    const showChanged = (fresh: Gathered | null, message: string) => {
+      if (fresh) {
+        gathered = fresh;
+        gatherFailure = null;
+      }
+      resetApprovals();
+      handoverApproval.end(attempt);
+      if (!context.live()) return;
+      renderHistory();
+      renderRecovery();
+      renderApprove();
+      app.announce(message);
+    };
     try {
       await session.requireUnlocked("The handover", async () => {
-        // Refresh the frontier. A changed preview needs renewed approval.
+        ran = true;
+        if (!context.live() || !handoverApproval.owns(attempt)) return;
         let fresh: Gathered;
         try {
           fresh = await gather(true);
         } catch (error) {
-          gatherFailure = describe(error);
-          gathered = null;
-          renderHistory();
-          renderRecovery();
-          renderApprove();
+          if (!context.live() || isAbort(error)) return;
+          if (!handoverApproval.owns(attempt)) return;
+          app.announce(couldNotCheck(error));
           return;
         }
-        if (!context.live()) return;
-        if (fresh.digest !== approvedDigest) {
-          gathered = fresh;
-          gatherFailure = null;
-          resetApproval();
-          renderHistory();
-          renderRecovery();
-          renderApprove();
-          app.announce(
-            "The known history changed. Review the updated preview and approve again.",
-          );
+        if (!context.live() || !handoverApproval.owns(attempt)) return;
+        if (!sameHandover(copy, fresh)) {
+          showChanged(fresh, HISTORY);
           return;
         }
-        gathered = fresh;
+        let stop: string | null;
+        try {
+          stop = await storedHandoverStop(copy.old, copy.storedHeads);
+        } catch (error) {
+          if (!context.live() || isAbort(error)) return;
+          if (!handoverApproval.owns(attempt)) return;
+          app.announce(couldNotCheck(error));
+          return;
+        }
+        if (!context.live() || !handoverApproval.owns(attempt)) return;
+        if (stop) {
+          showChanged(null, stop);
+          return;
+        }
+        if (!session.unlocked || !session.workingKey) {
+          handoverApproval.end(attempt);
+          if (context.live()) app.announce(WITHDRAWN);
+          return;
+        }
+        if (session.backup?.identity !== copy.old) {
+          showChanged(null, SELECTED);
+          return;
+        }
+        frozen = true;
+        handoverFrozen = attempt;
         sign.textContent = "Signing…";
-        const oldKey = session.workingKey!;
-        if (session.backup?.identity !== old.identity)
-          throw new Error("The selected key changed. Reload and start again.");
-        const { recipients } = configuredPeers(app);
-        const transfer = await signWith(oldKey, old.identity, fresh.heads, {
+        for (const node of approveBox.querySelectorAll("input, button"))
+          (node as HTMLInputElement).disabled = true;
+        for (const node of approveBox.querySelectorAll("a")) {
+          node.addEventListener("click", (event) => event.preventDefault());
+          node.tabIndex = -1;
+        }
+        const recipients = JSON.parse(copy.recipients) as Record<
+          string,
+          SavedRecipient
+        >;
+        const transfer = await signWith(session.workingKey, copy.old, copy.heads, {
           kind: "identity.transfer",
-          successor: successor!.backup.identity,
+          successor: copy.successor,
         });
-        const accept = await signWith(
-          successor!.key,
-          successor!.backup.identity,
-          [],
-          { kind: "identity.accept", transfer: transfer.envelope.id },
-        );
+        const accept = await signWith(successorKey, copy.successor, [], {
+          kind: "identity.accept",
+          transfer: transfer.envelope.id,
+        });
         const group = crypto.randomUUID();
         await saveAndDeliver(
           app,
@@ -864,42 +1071,42 @@ export async function handoverPage(
             queueHandover(app.store, {
               transfer: outboxItem(transfer, group, 0, recipients),
               accept: outboxItem(accept, group, 1, recipients),
-              successor: successor!.backup,
+              successor: successorBackup,
               old,
               successorTested,
-              expectedHeads: fresh.storedHeads,
+              expectedHeads: copy.storedHeads.split(" ").filter(Boolean),
             }),
-          () => session.adoptSuccessor(successor!.backup, successor!.key),
+          () => session.adoptSuccessor(successorBackup, successorKey),
         );
+        if (!context.live()) return;
+        navigated = true;
         navigate("/identity");
         app.announce("Old key retired. The handover is saved and uploading.");
       });
-    } catch (error) {
-      app.announce(describe(error));
-      if (error instanceof LifecycleConflictError) {
-        resetApproval();
-        try {
-          gathered = await gather();
-          gatherFailure = null;
-        } catch (failure) {
-          gatherFailure = describe(failure);
-          gathered = null;
-        }
-        if (!context.live()) return;
-        renderHistory();
-        renderRecovery();
-        renderApprove();
+      if (!ran && context.live() && handoverApproval.owns(attempt)) {
+        handoverApproval.end(attempt);
+        app.announce(WITHDRAWN);
       }
+    } catch (error) {
+      if (!context.live() || isAbort(error)) return;
+      if (!frozen) {
+        if (handoverApproval.owns(attempt)) app.announce(describe(error));
+        return;
+      }
+      app.announce(
+        error instanceof LifecycleConflictError ? CONFLICT : SAVE_FAILED,
+      );
     } finally {
-      signing = false;
-      if (sign.isConnected) {
+      handoverApproval.end(attempt);
+      if (handoverFrozen === attempt) handoverFrozen = null;
+      if (
+        sign.isConnected &&
+        context.live() &&
+        !navigated &&
+        handoverApproval.idle()
+      ) {
         sign.textContent = "Sign the handover";
-        sign.disabled =
-          !(
-            acknowledgments.fingerprint &&
-            acknowledgments.retire &&
-            acknowledgments.unseen
-          ) || !gathered;
+        sign.disabled = !handoverApproval.holds(handoverFacts());
       }
     }
   };

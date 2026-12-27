@@ -14,6 +14,11 @@ import {
   describe,
   checkbox,
 } from "../lib/dom.ts";
+import {
+  createApproval,
+  type ApprovalAttempt,
+  type ApprovalFacts,
+} from "../lib/approval.ts";
 import { shortIdentity } from "../lib/format.ts";
 import { navigate, type RenderContext, type Route } from "../app/router.ts";
 import type { App } from "../app/context.ts";
@@ -56,6 +61,19 @@ function describeEvent(envelope: Envelope): string {
 }
 /** The format limit for the `safe` list of a compromise notice. */
 const SAFE_LIMIT = 64;
+const WITHDRAWN =
+  "Nothing was signed. Review your choices and press Sign again.";
+const HISTORY = "The history changed. Review it and approve again.";
+const CONFLICT = "Nothing was saved or sent. Reload and review again.";
+const SAVE_FAILED = "Could not save. Nothing was sent.";
+const SELECTED = "The selected key changed. Reload this page.";
+
+function isAbort(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+function couldNotCheck(error: unknown): string {
+  return `Could not check the history. ${describe(error)} Try again.`;
+}
 
 export async function compromisePage(
   _route: Route,
@@ -144,6 +162,15 @@ export async function compromisePage(
   const safe = new Set<string>();
   let approveEmpty = false;
   let acknowledge = false;
+  let retainedCount = 0;
+  let noticeFrozen: ApprovalAttempt | null = null;
+  let signButton: HTMLButtonElement | null = null;
+  const noticeApproval = createApproval();
+  const noticeFacts = (): ApprovalFacts => ({
+    live: context.live(),
+    ready: Boolean(history?.complete && !failure),
+    approved: acknowledge && (retainedCount > 0 || approveEmpty),
+  });
   const renderList = () => {
     listBox.replaceChildren();
     if (failure) {
@@ -202,12 +229,20 @@ export async function compromisePage(
       });
       input.checked = safe.has(envelope.id);
       input.addEventListener("change", () => {
+        if (noticeFrozen && noticeApproval.owns(noticeFrozen)) {
+          input.checked = safe.has(envelope.id);
+          return;
+        }
         if (input.checked && safe.size >= SAFE_LIMIT) {
           input.checked = false;
           return;
         }
         if (input.checked) safe.add(envelope.id);
         else safe.delete(envelope.id);
+        acknowledge = false;
+        approveEmpty = false;
+        noticeApproval.advance();
+        if (noticeApproval.cancel()) app.announce(WITHDRAWN);
         applyLimit();
         renderPreview();
       });
@@ -240,6 +275,7 @@ export async function compromisePage(
     previewBody.replaceChildren();
     if (!history || failure) return;
     const preview = cutoffPreview(history, [...safe]);
+    retainedCount = preview.retained.length;
     if (app.offlineSigning.value)
       previewBody.append(
         p(
@@ -277,33 +313,38 @@ export async function compromisePage(
   const renderActions = () => {
     actionBox.replaceChildren();
     if (!history || failure) return;
+    const changedApproval = (apply: (value: boolean) => void, value: boolean) => {
+      if (noticeFrozen && noticeApproval.owns(noticeFrozen)) return;
+      apply(value);
+      noticeApproval.advance();
+      if (noticeApproval.cancel()) app.announce(WITHDRAWN);
+      renderActions();
+    };
     const approvals = el("div", { class: "stack", style: "flex-basis:100%" });
     approvals.append(
+      p(
+        "This notice stops any successor from inheriting trust and votes from this key, even after a handover.",
+        "small",
+      ),
       checkbox(
         "I understand that this notice cannot prove which holder is legitimate and cannot be cleared.",
         acknowledge,
-        (v) => {
-          acknowledge = v;
-          renderActions();
-        },
+        (v) => changedApproval((value) => (acknowledge = value), v),
       ),
     );
-    if (safe.size === 0)
+    if (retainedCount === 0)
       approvals.append(
         checkbox(
           "I approve disabling all authority of this key.",
           approveEmpty,
-          (v) => {
-            approveEmpty = v;
-            renderActions();
-          },
+          (v) => changedApproval((value) => (approveEmpty = value), v),
         ),
       );
     const sign = button("Sign the notice", () => void signNotice(), {
       class: "btn btn-warn",
     });
-    sign.disabled =
-      !acknowledge || (safe.size === 0 && !approveEmpty) || !history.complete;
+    signButton = sign;
+    sign.disabled = !(noticeApproval.holds(noticeFacts()) && noticeApproval.idle());
     if (!history.complete)
       sign.title = "Missing history blocks a confident notice.";
     actionBox.append(
@@ -380,8 +421,12 @@ export async function compromisePage(
     renderList();
     renderPreview();
   };
-  keyField.input.addEventListener("change", () => void load());
-  let signing = false;
+  keyField.input.addEventListener("change", () => {
+    if (noticeFrozen && noticeApproval.owns(noticeFrozen)) return;
+    noticeApproval.advance();
+    noticeApproval.cancel();
+    void load();
+  });
   /** Opens a retired key through a masked passphrase field. Never a visible prompt. */
   const unlockRetired = (backup: KeyBackup): Promise<CryptoKey | null> =>
     new Promise((resolve) => {
@@ -447,60 +492,151 @@ export async function compromisePage(
       pass.input.focus();
     });
   const signNotice = async () => {
-    if (!history || signing || !acknowledge || (!safe.size && !approveEmpty))
-      return;
-    const approved = {
+    const attempt = noticeApproval.begin(noticeFacts());
+    if (!attempt || !history) return;
+    const sign = signButton;
+    const copy = {
       identity: keyField.input.value,
-      history,
       digest: previewDigest,
       safe: [...safe].sort(),
-      heads: [...storedHeads],
+      heads: [...storedHeads].sort(),
+      frontier: [...history.frontier].sort(),
       generation: loadGeneration,
+      offline: app.offlineSigning.value,
+      recipients: JSON.stringify(configuredPeers(app).recipients),
     };
-    signing = true;
-    const buttons = actionBox.querySelectorAll("button");
-    for (const b of buttons) b.disabled = true;
+    if (sign) {
+      sign.disabled = true;
+      sign.textContent = "Checking the known history…";
+    }
+    let frozen = false;
+    let navigated = false;
+    const showHistory = (fresh: {
+      history: OwnHistory;
+      heads: string[];
+      digest: string;
+    }) => {
+      history = fresh.history;
+      storedHeads = fresh.heads;
+      previewDigest = fresh.digest;
+      safe.clear();
+      acknowledge = false;
+      approveEmpty = false;
+      noticeApproval.advance();
+      noticeApproval.end(attempt);
+      if (!context.live()) return;
+      renderList();
+      renderPreview();
+      app.announce(HISTORY);
+    };
     try {
-      const identity = approved.identity;
-      const backup = candidates.find((c) => c.identity === identity)!;
+      const backup = candidates.find((c) => c.identity === copy.identity);
+      if (!backup) {
+        app.announce(SELECTED);
+        return;
+      }
       let key: CryptoKey | undefined;
-      if (session.backup?.identity === identity && session.unlocked)
+      if (session.backup?.identity === copy.identity && session.unlocked)
         key = session.workingKey;
       if (!key) key = (await unlockRetired(backup)) ?? undefined;
-      if (!key) return;
-      const fresh = await gather(identity, true);
-      if (
-        fresh.digest !== approved.digest ||
-        approved.generation !== loadGeneration ||
-        keyField.input.value !== identity ||
-        !acknowledge ||
-        (!approved.safe.length && !approveEmpty) ||
-        JSON.stringify([...safe].sort()) !== JSON.stringify(approved.safe)
-      )
-        throw new LifecycleConflictError(
-          "The known history changed. Review the updated cutoff preview and approve again. Nothing was signed or sent.",
-        );
       if (!context.live()) return;
-      const frontier = approved.history.frontier;
-      const { recipients } = configuredPeers(app);
-      const transport = await signWith(key, identity, frontier, {
+      if (!key) {
+        if (noticeApproval.owns(attempt)) {
+          noticeApproval.end(attempt);
+          app.announce(WITHDRAWN);
+        }
+        return;
+      }
+      if (
+        keyField.input.value !== copy.identity ||
+        loadGeneration !== copy.generation
+      ) {
+        app.announce(HISTORY);
+        return;
+      }
+      if (!noticeApproval.owns(attempt)) return;
+      let fresh: Awaited<ReturnType<typeof gather>>;
+      try {
+        fresh = await gather(copy.identity, true);
+      } catch (error) {
+        if (!context.live() || isAbort(error)) return;
+        if (!noticeApproval.owns(attempt)) return;
+        app.announce(couldNotCheck(error));
+        return;
+      }
+      if (!context.live() || !noticeApproval.owns(attempt)) return;
+      const same =
+        fresh.digest === copy.digest &&
+        [...fresh.heads].sort().join(" ") === copy.heads.join(" ") &&
+        keyField.input.value === copy.identity &&
+        loadGeneration === copy.generation &&
+        app.offlineSigning.value === copy.offline &&
+        JSON.stringify(configuredPeers(app).recipients) === copy.recipients &&
+        JSON.stringify([...safe].sort()) === JSON.stringify(copy.safe);
+      if (!same) {
+        showHistory(fresh);
+        return;
+      }
+      const selected = await app.store.get<KeyBackup>("keys", "selected");
+      const retired = await app.store.get<KeyBackup>(
+        "keys",
+        `retired:${copy.identity}`,
+      );
+      const mark = await app.store.get("keys", `compromised:${copy.identity}`);
+      const storedNow =
+        (await app.store.get<string[]>("heads", copy.identity)) ?? [];
+      if (!context.live() || !noticeApproval.owns(attempt)) return;
+      if ([...storedNow].sort().join(" ") !== copy.heads.join(" ")) {
+        showHistory(fresh);
+        return;
+      }
+      if (
+        selected?.identity !== session.backup?.identity ||
+        (selected?.identity !== copy.identity &&
+          retired?.identity !== copy.identity)
+      ) {
+        app.announce(SELECTED);
+        return;
+      }
+      if (mark) {
+        showHistory(fresh);
+        return;
+      }
+      frozen = true;
+      noticeFrozen = attempt;
+      if (sign) sign.textContent = "Signing…";
+      for (const node of main.querySelectorAll("input, button, select"))
+        (node as HTMLInputElement).disabled = true;
+      const recipients = JSON.parse(copy.recipients) as ReturnType<
+        typeof configuredPeers
+      >["recipients"];
+      const transport = await signWith(key, copy.identity, copy.frontier, {
         kind: "identity.compromise",
-        safe: approved.safe,
+        safe: copy.safe,
       });
       const notice = outboxItem(transport, crypto.randomUUID(), 0, recipients);
       await saveAndDeliver(app, [notice.id], () =>
-        queueCompromise(app.store, notice, approved.heads),
+        queueCompromise(app.store, notice, copy.heads),
       );
+      if (!context.live()) return;
+      navigated = true;
       navigate("/identity");
       app.announce(
         "The compromise notice is saved and uploading. Ordinary actions from this key are disabled.",
       );
     } catch (error) {
-      app.announce(describe(error));
-      await load();
+      if (!context.live() || isAbort(error)) return;
+      if (!frozen) {
+        if (noticeApproval.owns(attempt)) app.announce(describe(error));
+        return;
+      }
+      app.announce(
+        error instanceof LifecycleConflictError ? CONFLICT : SAVE_FAILED,
+      );
     } finally {
-      signing = false;
-      renderActions();
+      noticeApproval.end(attempt);
+      if (noticeFrozen === attempt) noticeFrozen = null;
+      if (context.live() && !navigated && noticeApproval.idle()) renderActions();
     }
   };
   await load();
