@@ -1229,7 +1229,7 @@ function renderDeliveryCard(
   app: App,
   label: string,
   readError: string,
-  readAttr: string,
+  marker: "handover" | "notice",
   project: (
     rows: OutboxItem[],
     unreadable: boolean,
@@ -1247,11 +1247,18 @@ function renderDeliveryCard(
     "aria-label": label,
   });
   container.append(box);
-  const readWarning = el("p", {
-    class: "small notice",
-    [readAttr]: "",
-    text: readError,
-  });
+  const readWarning =
+    marker === "handover"
+      ? el("p", {
+          class: "small notice",
+          "data-handover-read-error": "",
+          text: readError,
+        })
+      : el("p", {
+          class: "small notice",
+          "data-notice-read-error": "",
+          text: readError,
+        });
   const statusLine = el("p", {
     class: "small",
     style: "font-weight:650;margin:0",
@@ -1332,7 +1339,7 @@ export function renderExisting(
     app,
     label,
     "This browser could not read the handover records. The last known state stays below.",
-    "data-handover-read-error",
+    "handover",
     (rows, unreadable) => {
       const [transfer, accept] = [record.transfer, record.accept].map((id) => {
         const row = rows.find((row) => row.id === id);
@@ -1361,7 +1368,7 @@ export function renderNotice(container: HTMLElement, app: App, id: string) {
     app,
     "Notice status",
     "This browser could not read the notice record. The last known state stays below.",
-    "data-notice-read-error",
+    "notice",
     (rows, unreadable) => {
       const row = rows.find((item) => item.id === id);
       const summary = row ? app.delivery.summary(row) : undefined;

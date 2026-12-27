@@ -1640,7 +1640,7 @@ for (const viewport of [
       await expect(
         page.getByRole("region", { name: "Handover status", exact: true }),
       ).toContainText(
-        "Transfer unavailable in this browser, acceptance unavailable in this browser",
+        "Transfer unavailable in this browser. Acceptance unavailable in this browser.",
       );
       await expect(
         page

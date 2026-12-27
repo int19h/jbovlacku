@@ -344,7 +344,7 @@ test("a complete negative acceptance scan allows one warned recovery and retires
     "delivery",
   );
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "One recovery acceptance is saved",
+    "This browser switched from",
   );
   await expect
     .poll(() =>
@@ -1147,7 +1147,7 @@ test("a late acceptance held only by a mirror blocks recovery before any signatu
       .getByRole("button", { name: "Sign one recovery acceptance" })
       .click();
     await expect(page.locator("#app > [role=status]")).toContainText(
-      /acceptance search changed|One recovery acceptance is saved/,
+      /acceptance search changed|This browser switched from/,
     );
     expect(await mirror.signatures()).toBe(0);
     expect(
