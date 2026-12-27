@@ -811,3 +811,76 @@ test("a held older page leaves a reader who scrolled or typed", async ({ page })
     expect(Math.abs((await page.evaluate(() => window.scrollY)) - typedAt)).toBeLessThan(2);
   }
 });
+
+test("a held Refresh or Try again leaves a reader who typed", async ({ page }) => {
+  let release = () => {};
+  let held = Promise.resolve();
+  let waiting = false;
+  let hold = false;
+  let fail = false;
+  const arm = () => {
+    held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    waiting = false;
+    hold = true;
+  };
+  const rows = pageBody(
+    Array.from({ length: 20 }, (_, index) => item(index + 1)),
+    CURSOR(40),
+  );
+  await page.route("**/api/v1/recent*", async (route) => {
+    if (!hold) {
+      await route.fulfill({ json: rows });
+      return;
+    }
+    waiting = true;
+    await held;
+    waiting = false;
+    if (!fail) {
+      await route.fulfill({ json: rows });
+      return;
+    }
+    await route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ code: "resource_unavailable", message: "boom" }),
+    });
+  });
+  await page.setViewportSize({ width: 360, height: 740 });
+  const search = page.getByRole("searchbox", { name: "Search words and meanings" });
+  const typeDuring = async (press: () => Promise<void>) => {
+    arm();
+    await press();
+    await expect.poll(() => waiting).toBe(true);
+    await search.click();
+    await search.fill("klama");
+    const parked = await page.evaluate(() => window.scrollY);
+    release();
+    return parked;
+  };
+  const stayed = async (parked: number) => {
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("klama");
+    expect(Math.abs((await page.evaluate(() => window.scrollY)) - parked)).toBeLessThan(2);
+  };
+  await page.goto("/recent");
+  await expect(page.getByText("word1", { exact: true })).toBeVisible();
+  fail = true;
+  let parked = await typeDuring(() =>
+    page.getByRole("button", { name: "Refresh" }).click(),
+  );
+  await expect(page.getByText("Could not load recent submissions. Try again.")).toBeVisible();
+  await stayed(parked);
+  parked = await typeDuring(() => page.getByRole("button", { name: "Try again" }).click());
+  await expect(page.getByText("Could not load recent submissions. Try again.")).toBeVisible();
+  await stayed(parked);
+  hold = false;
+  fail = false;
+  await page.goto("/recent");
+  await expect(page.getByText("word1", { exact: true })).toBeVisible();
+  parked = await typeDuring(() => page.getByRole("button", { name: "Refresh" }).click());
+  await expect(page.getByText("word20", { exact: true })).toBeVisible();
+  await expect(page.getByText("Could not load recent submissions. Try again.")).toHaveCount(0);
+  await stayed(parked);
+});

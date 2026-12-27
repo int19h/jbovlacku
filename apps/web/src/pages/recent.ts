@@ -201,7 +201,7 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
   let generation = 0;
   let busyAppend = false;
   let flight: AbortController | null = null;
-  let rows: Item[] = [];
+  const shown = new Set<string>();
 
   const query = (after: string | null) => {
     const params = new URLSearchParams();
@@ -210,15 +210,14 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
     const text = params.toString();
     return text ? `?${text}` : "";
   };
-  let focusedBefore: Element | null = null;
-  // The reader moved to another control during the wait. The page keeps that focus.
-  const readerLeft = () => {
+  // Body, or the message and button this answer replaces. Anything else stays.
+  const ownsFocus = () => {
     const active = document.activeElement;
-    if (!(active instanceof HTMLElement) || active === document.body) return false;
-    if (active === focusedBefore) return false;
-    return !status.contains(active) && !action.contains(active);
+    if (!(active instanceof Element) || active === document.body) return true;
+    return status.contains(active) || action.contains(active);
   };
-  const fail = (after: string | null, append: boolean) => {
+  const fail = (after: string | null) => {
+    const owned = ownsFocus();
     action.replaceChildren();
     status.replaceChildren(
       el("p", {
@@ -232,20 +231,12 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
       }),
     );
     const retry = status.querySelector("button");
-    const target = retry instanceof HTMLElement ? retry : null;
-    if (!target || (append && readerLeft())) return;
-    if (append) context.focus(target, { preventScroll: true });
-    else context.focus(target);
+    if (owned && retry instanceof HTMLElement) context.focus(retry, { preventScroll: true });
   };
-  const finish = (
-    next: string | null,
-    added: number,
-    first: HTMLElement | null,
-    append: boolean,
-    previous: Element | null,
-  ) => {
+  const finish = (next: string | null, added: number, first: HTMLElement | null) => {
+    const owned = ownsFocus();
     action.replaceChildren();
-    if (rows.length === 0 && next === null)
+    if (shown.size === 0 && next === null)
       status.replaceChildren(el("p", { text: "No submissions match this filter." }));
     else if (added === 0 && next !== null)
       status.replaceChildren(
@@ -261,22 +252,13 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
       );
     const fallback = action.querySelector("button") ?? status;
     const target = first ?? (fallback instanceof HTMLElement ? fallback : null);
-    if (append) {
-      if (target && !readerLeft()) context.focus(target, { preventScroll: true });
-    } else if (
-      target &&
-      previous instanceof HTMLElement &&
-      !previous.isConnected
-    )
-      context.focus(target);
+    if (owned && target) context.focus(target, { preventScroll: true });
   };
 
   async function load(after: string | null, mode: "replace" | "append") {
     if (mode === "append" && busyAppend) return;
     const token = ++generation;
     if (mode === "append") busyAppend = true;
-    const previous = document.activeElement;
-    focusedBefore = previous;
     const append = mode === "append";
     flight?.abort();
     const local = new AbortController();
@@ -291,42 +273,38 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
         text: append ? "Loading older submissions…" : "Loading recent submissions…",
       }),
     );
-    if (!append && previous instanceof HTMLElement && !previous.isConnected)
-      context.focus(status);
     try {
       const body = await api<unknown>(`/recent${query(after)}`, { signal }, LIMIT);
       if (!context.live() || token !== generation) return;
       const parsed = parseAnswer(body);
       if (!parsed) {
-        fail(after, append);
+        fail(after);
         return;
       }
       if (append) {
         const sent = after === null ? null : listNumber(after);
         const next = parsed.next === null ? null : listNumber(parsed.next);
-        const seen = new Set(rows.map((row) => row.event));
         if (
           sent === null ||
-          parsed.items.some((row) => seen.has(row.event)) ||
+          parsed.items.some((row) => shown.has(row.event)) ||
           (next !== null && next >= sent)
         ) {
-          fail(after, append);
+          fail(after);
           return;
         }
       }
       const nodes = parsed.items.map(renderItem);
-      if (append) {
-        rows = rows.concat(parsed.items);
-        list.append(...nodes);
-      } else {
-        rows = parsed.items;
+      if (append) list.append(...nodes);
+      else {
+        shown.clear();
         list.replaceChildren(...nodes);
       }
-      finish(parsed.next, parsed.items.length, nodes[0] ?? null, append, previous);
+      for (const row of parsed.items) shown.add(row.event);
+      finish(parsed.next, parsed.items.length, nodes[0] ?? null);
     } catch (error) {
       if (!context.live() || token !== generation) return;
       if (stopped(error, signal)) return;
-      fail(after, append);
+      fail(after);
     } finally {
       if (token === generation) busyAppend = false;
     }
