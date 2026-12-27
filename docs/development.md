@@ -384,7 +384,7 @@ Cold evaluation and checkpoint restore fill the envelope cache from these privat
 The first admission after a restart needs no retained envelope reads.
 
 An extraction format or body-validation change requires another projection of existing data.
-Compact extraction version 10 and semantic extraction version 6 apply the version 1 text, address, and reference count rules of the [format specification](format.md#3-bytes-identifiers-and-signatures).
+Compact extraction version 11 and semantic extraction version 7 apply the version 1 text, address, and reference count rules of the [format specification](format.md#3-bytes-identifiers-and-signatures).
 A stored row of an earlier version can hold an obsolete verdict, so the server derives it again from the original bytes.
 Restore requires the current checkpoint format for the saved state.
 The full checkpoint tag is `jvc-evaluation-checkpoint-v15`. The results checkpoint tag is `jvc-evaluation-results-v16`.

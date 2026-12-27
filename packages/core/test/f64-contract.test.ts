@@ -33,8 +33,8 @@ test("a schema admission change invalidates old projection and checkpoint bindin
       "utf8",
     ),
   );
-  assert.equal(hostRecordVersion(), 10);
-  assert.equal(semanticProjectionVersion(), 6);
+  assert.equal(hostRecordVersion(), 11);
+  assert.equal(semanticProjectionVersion(), 7);
   assert.equal(coreCheckpointVersion(), "jvc-evaluation-checkpoint-v15");
   for (const row of rows.filter((row) =>
     row.name.startsWith("f64-contract-"),
@@ -51,6 +51,7 @@ test("a schema admission change invalidates old projection and checkpoint bindin
     for (const [host, projection] of [
       [8, 4],
       [9, 5],
+      [10, 6],
     ]) {
       compact.version = host;
       semantic.version = projection;
