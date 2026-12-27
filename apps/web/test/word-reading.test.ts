@@ -1292,6 +1292,49 @@ test("a fast word does not show a row that leaves", async ({ page }) => {
     expect(watch.seen).not.toContain(id);
 });
 
+test("a fast word shows no loading row", async ({ page }) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    return [
+      make(81, 0, word, "en", { text: [["Fast English"]] }),
+      make(82, 1, word, "en", { text: [["Fast second"]] }),
+    ];
+  });
+  await page.addInitScript(() => {
+    let sawPending = false;
+    const watch = () => {
+      if (document.querySelector(".definition-list [data-state='pending']"))
+        sawPending = true;
+    };
+    (window as any).__sawPending = () => sawPending;
+    const start = () => {
+      if (!document.documentElement) return;
+      watch();
+      new MutationObserver(watch).observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-state"],
+      });
+    };
+    if (document.documentElement) start();
+    else document.addEventListener("DOMContentLoaded", start);
+  });
+  await serveWord(
+    page,
+    records,
+    wordPatch(
+      "brodatest",
+      records.map((record: any) => record.envelope.id),
+    ),
+  );
+  await page.goto("/word/brodatest?lang=en");
+  await expect(page.getByText("Fast English", { exact: true })).toBeVisible();
+  await expect(page.getByText("Fast second", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__sawPending())).toBe(false);
+});
+
 test("a slow body does nothing after the reader leaves the word", async ({
   page,
 }) => {

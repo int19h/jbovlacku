@@ -546,6 +546,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const readBody = (definition: string, generation: number) => {
     if (records.get(definition)?.body || bodyStarted.has(definition)) return;
     bodyStarted.add(definition);
+    if (blocks.get(definition)?.dataset.state !== "ready") waitPending();
     void loadDefinition(definition, word.snapshot).then(
       (record) => {
         if (!acceptTry(definition, generation)) return;
@@ -1105,12 +1106,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     records.delete(definition);
     bodyStarted.delete(definition);
     readDefinition(definition);
-    window.setTimeout(() => still(() => {
-      if (!retrying.has(definition)) return;
-      if (blocks.get(definition)?.dataset.state !== "failed") return;
-      blocks.set(definition, placeholder(definition));
-      arrange(shown);
-    }), 150);
   };
   const failureParts = (
     title: string,
@@ -1141,6 +1136,30 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     slot.dataset.key = definition;
     slot.dataset.state = "pending";
     return slot;
+  };
+  // A text that is still out after 150 ms gets a row. A failed row becomes
+  // that row while its retry is out. A fast word shows nothing that leaves.
+  // With no row at all, one message says that the page is still reading.
+  const revealPending = () => {
+    for (const definition of word.definitions) {
+      if (!visible.has(definition) || !headerLanguage.has(definition)) continue;
+      if (records.has(definition) || failures.has(definition)) continue;
+      const block = blocks.get(definition);
+      if (block && block.dataset.state !== "failed") continue;
+      blocks.set(definition, placeholder(definition));
+    }
+    arrange(shown);
+    if (list.querySelector(".definition") || !word.definitions.length) return;
+    reading.hidden = false;
+    if (!reading.isConnected) list.before(reading);
+  };
+  let pendingTimer = 0;
+  const waitPending = () => {
+    if (pendingTimer) return;
+    pendingTimer = window.setTimeout(() => {
+      pendingTimer = 0;
+      still(revealPending);
+    }, 150);
   };
   const cardFor = (
     definition: string,
@@ -1404,12 +1423,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const noteHeader = () => {
     considerFallback();
     syncVisible();
-    for (const definition of word.definitions) {
-      if (!visible.has(definition) || blocks.has(definition)) continue;
-      if (!headerLanguage.has(definition) || records.get(definition)?.body || failures.has(definition))
-        continue;
-      blocks.set(definition, placeholder(definition));
-    }
     for (const language of new Set(headerLanguage.values()))
       ensureLanguageTab(language);
     syncTabCounts();
@@ -1539,28 +1552,13 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   };
   considerFallback();
   syncVisible();
-  // A row waits until its language is known and matches this page. An
-  // unknown language is not painted, so a fast page never shows a row
-  // that then leaves. A known matching language whose body is still out
-  // gets a placeholder here if the header path has not added one.
-  const revealUnknown = window.setTimeout(() => {
-    still(() => {
-      for (const definition of word.definitions) {
-        if (blocks.has(definition) || !visible.has(definition)) continue;
-        const language = headerLanguage.get(definition);
-        if (language === undefined || !languageMatches(language)) continue;
-        blocks.set(definition, placeholder(definition));
-      }
-      arrange(shown);
-      if (list.querySelector(".definition") || !word.definitions.length) return;
-      reading.hidden = false;
-      if (!reading.isConnected) list.before(reading);
-    });
-  }, 150);
+  // A row waits until its language is known and matches this page, so a
+  // fast page never shows a row that then leaves.
+  waitPending();
   context.signal.addEventListener(
     "abort",
     () => {
-      window.clearTimeout(revealUnknown);
+      window.clearTimeout(pendingTimer);
       window.clearTimeout(authorTimer);
     },
     { once: true },
