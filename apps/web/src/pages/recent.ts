@@ -190,17 +190,13 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
   const retired = route.params.get("retired") === "1";
   context.title("Recent submissions");
   main.className = "surface-search";
-  const status = el("div", {
-    class: "meta",
-    role: "status",
-    "aria-live": "polite",
-    tabindex: "-1",
-  });
+  const above = el("div", { class: "meta", role: "status", "aria-live": "polite" });
+  const below = el("div", { class: "meta", role: "status", "aria-live": "polite" });
   const list = el("div");
-  const action = el("div");
   let generation = 0;
   let busyAppend = false;
   let flight: AbortController | null = null;
+  let pressed: HTMLElement | null = null;
   const shown = new Set<string>();
 
   const query = (after: string | null) => {
@@ -210,49 +206,65 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
     const text = params.toString();
     return text ? `?${text}` : "";
   };
-  // Body, or the message and button this answer replaces. Anything else stays.
-  const ownsFocus = () => {
+  const note = (node: EventTarget | null) => {
+    pressed = node instanceof HTMLElement && document.activeElement === node ? node : null;
+  };
+  const moved = () => {
     const active = document.activeElement;
-    if (!(active instanceof Element) || active === document.body) return true;
-    return status.contains(active) || action.contains(active);
+    const keep =
+      pressed !== null &&
+      (active === pressed || !(active instanceof Element) || active === document.body);
+    pressed = null;
+    return keep;
   };
   const fail = (after: string | null) => {
-    const owned = ownsFocus();
-    action.replaceChildren();
-    status.replaceChildren(
-      el("p", {
-        text:
-          after === null
-            ? "Could not load recent submissions. Try again."
-            : "Could not load older submissions. Try again.",
-      }),
-      button("Try again", () => {
-        void load(after, after === null ? "replace" : "append");
-      }),
-    );
-    const retry = status.querySelector("button");
-    if (owned && retry instanceof HTMLElement) context.focus(retry, { preventScroll: true });
+    const keep = moved();
+    const again = button("Try again", (event) => {
+      note(event.currentTarget);
+      void load(after, after === null ? "replace" : "append");
+    });
+    const message = el("p", {
+      text:
+        after === null
+          ? "Could not load recent submissions. Try again."
+          : "Could not load older submissions. Try again.",
+    });
+    const host = after === null ? above : below;
+    if (after === null) host.replaceChildren(message, again);
+    else host.replaceChildren(again, message);
+    if (keep) context.focus(again, { preventScroll: true });
   };
-  const finish = (next: string | null, added: number, first: HTMLElement | null) => {
-    const owned = ownsFocus();
-    action.replaceChildren();
-    if (shown.size === 0 && next === null)
-      status.replaceChildren(el("p", { text: "No submissions match this filter." }));
-    else if (added === 0 && next !== null)
-      status.replaceChildren(
-        el("p", { text: "No matching submissions in this part of the list." }),
-      );
-    else if (next === null) status.replaceChildren(el("p", { text: "End of the list." }));
-    else status.replaceChildren();
-    if (next !== null)
-      action.append(
-        button("Show older submissions", () => {
-          void load(next, "append");
-        }),
-      );
-    const fallback = action.querySelector("button") ?? status;
-    const target = first ?? (fallback instanceof HTMLElement ? fallback : null);
-    if (owned && target) context.focus(target, { preventScroll: true });
+  const finish = (
+    after: string | null,
+    next: string | null,
+    added: number,
+    first: HTMLElement | null,
+  ) => {
+    const keep = moved();
+    const whole = after === null;
+    const host = whole ? above : below;
+    if (whole) below.replaceChildren();
+    else above.replaceChildren();
+    const text =
+      whole && shown.size === 0 && next === null
+        ? "No submissions match this filter."
+        : !whole && added === 0 && next !== null
+          ? "No matching submissions in this part of the list."
+          : next === null
+            ? "End of the list."
+            : "";
+    if (text) host.replaceChildren(el("p", { text }));
+    else host.replaceChildren();
+    const older =
+      next === null
+        ? null
+        : button("Show older submissions", (event) => {
+            note(event.currentTarget);
+            void load(next, "append");
+          });
+    if (older) below.append(older);
+    const target = first ?? older;
+    if (keep && target) context.focus(target, { preventScroll: true });
   };
 
   async function load(after: string | null, mode: "replace" | "append") {
@@ -265,14 +277,13 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
     flight = local;
     const signal = AbortSignal.any([context.signal, local.signal]);
     if (append) {
-      const pressed = action.querySelector("button");
-      if (pressed instanceof HTMLButtonElement) pressed.disabled = true;
-    }
-    status.replaceChildren(
-      el("p", {
-        text: append ? "Loading older submissions…" : "Loading recent submissions…",
-      }),
-    );
+      const control = below.querySelector("button");
+      if (control instanceof HTMLButtonElement) control.disabled = true;
+      const loading = el("p", { text: "Loading older submissions…" });
+      const prior = below.querySelector("p");
+      if (prior) prior.replaceWith(loading);
+      else below.append(loading);
+    } else above.replaceChildren(el("p", { text: "Loading recent submissions…" }));
     try {
       const body = await api<unknown>(`/recent${query(after)}`, { signal }, LIMIT);
       if (!context.live() || token !== generation) return;
@@ -300,7 +311,7 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
         list.replaceChildren(...nodes);
       }
       for (const row of parsed.items) shown.add(row.event);
-      finish(parsed.next, parsed.items.length, nodes[0] ?? null);
+      finish(after, parsed.next, parsed.items.length, nodes[0] ?? null);
     } catch (error) {
       if (!context.live() || token !== generation) return;
       if (stopped(error, signal)) return;
@@ -330,9 +341,9 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
         void load(null, "replace");
       }),
     ),
+    above,
     list,
-    status,
-    action,
+    below,
   );
   main.append(column);
   await load(null, "replace");

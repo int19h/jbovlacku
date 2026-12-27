@@ -884,3 +884,283 @@ test("a held Refresh or Try again leaves a reader who typed", async ({ page }) =
   await expect(page.getByText("Could not load recent submissions. Try again.")).toHaveCount(0);
   await stayed(parked);
 });
+
+test("focus and messages follow each recent-list case", async ({ page }) => {
+  let release = () => {};
+  let held = Promise.resolve();
+  let waiting = false;
+  let hold = false;
+  let fail = false;
+  const rows = pageBody(
+    Array.from({ length: 20 }, (_, index) => item(index + 1)),
+    CURSOR(40),
+  );
+  const arm = () => {
+    held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    waiting = false;
+    hold = true;
+  };
+  await page.route("**/api/v1/recent*", async (route) => {
+    if (hold) {
+      waiting = true;
+      await held;
+      waiting = false;
+    }
+    if (fail) {
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ code: "resource_unavailable", message: "boom" }),
+      });
+      return;
+    }
+    const after = new URL(route.request().url()).searchParams.get("after");
+    await route.fulfill({
+      json: after ? pageBody([item(21)], null) : rows,
+    });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const search = page.getByRole("searchbox", { name: "Search words and meanings" });
+  const read = () =>
+    page.evaluate(() => {
+      const box = (node: Element | null) => {
+        if (!node) return null;
+        const rect = node.getBoundingClientRect();
+        return { top: rect.top, bottom: rect.bottom };
+      };
+      const buttonNamed = (name: string) =>
+        [...document.querySelectorAll("button")].find((node) => node.textContent?.trim() === name) ??
+        null;
+      const message = (needle: string) =>
+        [...document.querySelectorAll("[role=status]")].find((node) =>
+          node.textContent?.includes(needle),
+        ) ?? null;
+      const active = document.activeElement;
+      const field =
+        active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
+          ? active.value
+          : "";
+      return {
+        tag: active?.tagName ?? "",
+        text: (active?.textContent ?? "").replace(/\s+/g, " ").trim(),
+        value: field,
+        focus: box(active instanceof Element ? active : null),
+        height: window.innerHeight,
+        scroll: window.scrollY,
+        rows: document.querySelectorAll("article.hit").length,
+        refresh: box(buttonNamed("Refresh")),
+        older: box(buttonNamed("Show older submissions")),
+        again: box(buttonNamed("Try again")),
+        filter: box(document.querySelector("label.check")),
+        list: box(document.querySelector("article.hit")),
+        recent: box(message("Could not load recent submissions")),
+        olderNote: box(message("Could not load older submissions")),
+      };
+    });
+  type Spot = Awaited<ReturnType<typeof read>>;
+  const seen = (spot: { top: number; bottom: number } | null, height: number) =>
+    !!spot && spot.bottom > 1 && spot.top < height - 1;
+  const failures: string[] = [];
+  const cell = async (name: string, run: () => Promise<void>) => {
+    try {
+      await run();
+    } catch (error) {
+      const reason = error instanceof Error ? error.message.split("\n")[0] : String(error);
+      failures.push(`${name}: ${reason}`);
+    }
+  };
+  const want = (name: string, spot: Spot, text: string) => {
+    if (!spot.text.includes(text))
+      failures.push(`${name}: focused ${spot.tag} ${spot.text.slice(0, 80)}`);
+    if (!seen(spot.focus, spot.height))
+      failures.push(`${name}: focused element is outside the window (${spot.focus?.top})`);
+  };
+  const loadRows = async () => {
+    fail = false;
+    hold = false;
+    await page.goto("/recent");
+    await expect(page.getByText("word1", { exact: true })).toBeVisible();
+  };
+
+  await cell("open success", async () => {
+    await loadRows();
+    const spot = await read();
+    if (spot.tag !== "BODY") failures.push(`open success: tag ${spot.tag}`);
+    if (!seen(spot.focus, spot.height))
+      failures.push("open success: focused element is outside the window");
+  });
+  await cell("open by link success", async () => {
+    await page.goto("/");
+    await page.getByRole("link", { name: "Recent submissions", exact: true }).click();
+    await expect(page.getByText("word1", { exact: true })).toBeVisible();
+    const spot = await read();
+    want("open by link success", spot, "Recent submissions");
+    if (spot.tag !== "H1") failures.push(`open by link success: tag ${spot.tag}`);
+  });
+  await cell("open failure", async () => {
+    fail = true;
+    await page.goto("/recent");
+    await expect(page.getByText("Could not load recent submissions. Try again.")).toBeVisible();
+    const spot = await read();
+    want("open failure", spot, "Recent submissions");
+    if (!seen(spot.recent, spot.height)) failures.push("open failure: message is outside the window");
+    if (!spot.filter || !spot.recent || spot.recent.top < spot.filter.bottom - 2)
+      failures.push("open failure: message is not under the filter");
+  });
+  await cell("filter success", async () => {
+    await loadRows();
+    await page.getByRole("checkbox", { name: "Include retired results" }).click();
+    await expect(page).toHaveURL(/retired=1/);
+    await expect(page.getByText("word1", { exact: true })).toBeVisible();
+    const spot = await read();
+    want("filter success", spot, "Recent submissions");
+    if (spot.tag !== "H1") failures.push(`filter success: tag ${spot.tag}`);
+  });
+  await cell("filter failure", async () => {
+    await loadRows();
+    fail = true;
+    await page.getByRole("checkbox", { name: "Include retired results" }).click();
+    await expect(page.getByText("Could not load recent submissions. Try again.")).toBeVisible();
+    const spot = await read();
+    want("filter failure", spot, "Recent submissions");
+    if (!seen(spot.recent, spot.height)) failures.push("filter failure: message is outside the window");
+    if (!spot.filter || !spot.recent || spot.recent.top < spot.filter.bottom - 2)
+      failures.push("filter failure: message is not under the filter");
+  });
+  await cell("refresh failure", async () => {
+    await loadRows();
+    fail = true;
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect(page.getByText("Could not load recent submissions. Try again.")).toBeVisible();
+    const spot = await read();
+    want("refresh failure", spot, "Refresh");
+    if (spot.tag !== "BUTTON") failures.push(`refresh failure: tag ${spot.tag}`);
+    if (spot.rows !== 20) failures.push(`refresh failure: rows ${spot.rows}`);
+    if (!seen(spot.recent, spot.height))
+      failures.push("refresh failure: message is outside the window");
+    if (!spot.list || !spot.recent || !spot.refresh || !(spot.recent.top < spot.list.top))
+      failures.push("refresh failure: message is not above the list");
+    if (!spot.refresh || !spot.recent || spot.recent.top < spot.refresh.top - 2)
+      failures.push("refresh failure: message is not next to Refresh");
+  });
+  await cell("try again above failure", async () => {
+    const before = await read();
+    fail = true;
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByText("Could not load recent submissions. Try again.")).toBeVisible();
+    const spot = await read();
+    want("try again above failure", spot, "Try again");
+    if (spot.tag !== "BUTTON") failures.push(`try again above failure: tag ${spot.tag}`);
+    if (!before.again || !spot.again || Math.abs(spot.again.top - before.again.top) > 8)
+      failures.push("try again above failure: button moved");
+    if (Math.abs(spot.scroll - before.scroll) > 2)
+      failures.push("try again above failure: page scrolled");
+  });
+  await cell("try again above success", async () => {
+    const before = await read();
+    fail = false;
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByText("word1", { exact: true })).toBeVisible();
+    const spot = await read();
+    want("try again above success", spot, " word1 ");
+    if (spot.tag !== "ARTICLE") failures.push(`try again above success: tag ${spot.tag}`);
+    if (Math.abs(spot.scroll - before.scroll) > 2)
+      failures.push("try again above success: page scrolled");
+    const firstTop = await page.locator("article.hit").first().evaluate((node) => {
+      return node.getBoundingClientRect().top;
+    });
+    if (!spot.focus || Math.abs(spot.focus.top - firstTop) > 2)
+      failures.push("try again above success: focus is not the first row");
+  });
+  await cell("refresh success", async () => {
+    fail = false;
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect(page.getByText("word20", { exact: true })).toBeVisible();
+    const spot = await read();
+    want("refresh success", spot, "Refresh");
+    if (spot.tag !== "BUTTON") failures.push(`refresh success: tag ${spot.tag}`);
+  });
+  await cell("show older failure", async () => {
+    const button = page.getByRole("button", { name: "Show older submissions" });
+    await button.scrollIntoViewIfNeeded();
+    const before = await read();
+    fail = true;
+    await button.click();
+    await expect(page.getByText("Could not load older submissions. Try again.")).toBeVisible();
+    const spot = await read();
+    want("show older failure", spot, "Try again");
+    if (spot.tag !== "BUTTON") failures.push(`show older failure: tag ${spot.tag}`);
+    if (Math.abs(spot.scroll - before.scroll) > 2) failures.push("show older failure: page scrolled");
+    if (!before.older || !spot.again || Math.abs(spot.again.top - before.older.top) > 80)
+      failures.push("show older failure: Try again is not where Show older was");
+  });
+  await cell("try again below failure", async () => {
+    const before = await read();
+    fail = true;
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByText("Could not load older submissions. Try again.")).toBeVisible();
+    const spot = await read();
+    want("try again below failure", spot, "Try again");
+    if (spot.tag !== "BUTTON") failures.push(`try again below failure: tag ${spot.tag}`);
+    if (Math.abs(spot.scroll - before.scroll) > 2)
+      failures.push("try again below failure: page scrolled");
+    if (!before.again || !spot.again || Math.abs(spot.again.top - before.again.top) > 8)
+      failures.push("try again below failure: button moved");
+  });
+  await cell("try again below success", async () => {
+    const before = await read();
+    fail = false;
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByText("word21", { exact: true })).toBeVisible();
+    const spot = await read();
+    want("try again below success", spot, "word21");
+    if (spot.tag !== "ARTICLE") failures.push(`try again below success: tag ${spot.tag}`);
+    if (Math.abs(spot.scroll - before.scroll) > 2)
+      failures.push("try again below success: page scrolled");
+  });
+  await cell("show older success", async () => {
+    await loadRows();
+    const button = page.getByRole("button", { name: "Show older submissions" });
+    await button.scrollIntoViewIfNeeded();
+    const before = await read();
+    await button.click();
+    await expect(page.getByText("word21", { exact: true })).toBeVisible();
+    const spot = await read();
+    want("show older success", spot, "word21");
+    if (spot.tag !== "ARTICLE") failures.push(`show older success: tag ${spot.tag}`);
+    if (Math.abs(spot.scroll - before.scroll) > 2) failures.push("show older success: page scrolled");
+  });
+  const moved = async (name: string, press: () => Promise<void>, bad: boolean) => {
+    await loadRows();
+    if (name.includes("older")) {
+      await page.getByRole("button", { name: "Show older submissions" }).scrollIntoViewIfNeeded();
+    }
+    arm();
+    fail = bad;
+    await press();
+    await expect.poll(() => waiting).toBe(true);
+    await search.click();
+    await search.fill("klama");
+    const parked = await page.evaluate(() => window.scrollY);
+    release();
+    if (bad)
+      await expect(page.getByText(/Could not load (recent|older) submissions/)).toBeVisible();
+    else await expect(page.getByText("word1", { exact: true })).toBeVisible();
+    const spot = await read();
+    if (spot.tag !== "INPUT" || spot.value !== "klama")
+      failures.push(`${name}: focused ${spot.tag} ${spot.value}`);
+    if (!seen(spot.focus, spot.height))
+      failures.push(`${name}: focused element is outside the window`);
+    if (Math.abs(spot.scroll - parked) > 2) failures.push(`${name}: page scrolled`);
+    hold = false;
+  };
+  await cell("moved failure", () =>
+    moved("moved failure", () => page.getByRole("button", { name: "Refresh" }).click(), true),
+  );
+  await cell("moved success", () =>
+    moved("moved success", () => page.getByRole("button", { name: "Refresh" }).click(), false),
+  );
+  expect(failures, failures.join("\n")).toEqual([]);
+});
