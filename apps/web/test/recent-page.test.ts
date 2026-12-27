@@ -1062,6 +1062,7 @@ test("focus and messages follow each recent-list case", async ({ page }) => {
     const before = await read();
     fail = false;
     await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByText("Loading recent submissions…")).toBeHidden();
     await expect(page.getByText("word1", { exact: true })).toBeVisible();
     const spot = await read();
     want("try again above success", spot, " word1 ");

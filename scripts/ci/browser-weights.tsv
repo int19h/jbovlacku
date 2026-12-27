@@ -19,6 +19,13 @@ chromium	history.test.ts	14.644
 chromium	import-fidelity.test.ts	4.370
 chromium	inventory-pins.test.ts	0.553
 chromium	judgment-history-intent.test.ts	156.317
+chromium	key-approval.test.ts	19.1
+chromium	key-delivery.test.ts	19.1
+chromium	key-notice.test.ts	19.1
+chromium	key-pages-r2.test.ts	19.1
+chromium	key-pages-r3.test.ts	19.1
+chromium	key-pages-r4.test.ts	19.1
+chromium	key-recovery.test.ts	19.1
 chromium	keys.test.ts	10.060
 chromium	layout-audit.test.ts	114.595
 chromium	layout-source.test.ts	0.574
@@ -52,6 +59,7 @@ chromium	reading-review.test.ts	12.479
 chromium	reading-trust.test.ts	43.922
 chromium	reading.test.ts	31.052
 chromium	receipt-retry.test.ts	110.445
+chromium	recent-page.test.ts	0
 chromium	retire-definition.test.ts	136.929
 chromium	retire-presses.test.ts	23.776
 chromium	review-c-r3.test.ts	4.309
