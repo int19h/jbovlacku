@@ -292,6 +292,12 @@ test("a lost acceptance search shows authenticated peer evidence and blocks anot
   const recovery = page.getByRole("region", { name: "Acceptance recovery" });
   await expect(recovery).toContainText(data.accept!.id);
   await expect(recovery).toContainText("authenticated acceptance");
+  await expect(recovery).toContainText(
+    "An acceptance already exists. Use the new key's backup.",
+  );
+  await expect(recovery).toContainText(
+    "If you changed keys on another device, open the new backup in a fresh browser profile.",
+  );
   await expect(
     recovery.getByRole("button", { name: "Sign one recovery acceptance" }),
   ).toHaveCount(0);

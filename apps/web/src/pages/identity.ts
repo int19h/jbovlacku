@@ -217,20 +217,38 @@ export async function identityPage(
     main.append(resume);
   }
   // Lifecycle state: a handover that produced or retired this key, and retired keys kept here.
-  const handoverOf = await app.store.get<HandoverRecord>(
-    "keys",
-    `handover-of:${backup.identity}`,
-  );
-  const handoverFrom = await app.store.get<HandoverRecord>(
-    "keys",
-    `handover:${backup.identity}`,
-  );
-  const disabled = await session.signingDisabled(backup.identity);
-  const retiredKeys = await session.retiredBackups();
+  let handoverOf: HandoverRecord | null = null;
+  let handoverFrom: HandoverRecord | null = null;
+  let facts: Awaited<ReturnType<typeof session.keyFacts>> | null = null;
+  let disabled: string | null = null;
+  let keyCheckError = false;
+  let retiredKeys: Awaited<ReturnType<typeof session.retiredBackups>> = [];
+  try {
+    handoverOf =
+      (await app.store.get<HandoverRecord>(
+        "keys",
+        `handover-of:${backup.identity}`,
+      )) ?? null;
+    handoverFrom =
+      (await app.store.get<HandoverRecord>(
+        "keys",
+        `handover:${backup.identity}`,
+      )) ?? null;
+    facts = await session.keyFacts(backup.identity);
+    disabled = await session.signingDisabled(backup.identity);
+    retiredKeys = await session.retiredBackups();
+  } catch {
+    keyCheckError = true;
+  }
   if (!context.live()) return;
+  if (keyCheckError)
+    main.append(
+      p("Could not check this key.", "notice"),
+      button("Try again", () => location.reload(), { class: "btn" }),
+    );
   if (disabled) main.append(p(disabled, "notice"));
   if (handoverOf) renderExisting(main, app, handoverOf);
-  else if (handoverFrom) renderExisting(main, app, handoverFrom);
+  if (handoverFrom) renderExisting(main, app, handoverFrom);
   for (const retired of retiredKeys)
     main.append(
       el(
@@ -479,11 +497,19 @@ export async function identityPage(
           text: "The old key signs the handover and then retires.",
         }),
       ),
-      disabled || handoverFrom
+      keyCheckError || facts?.compromised || handoverFrom
         ? el("span", { class: "meta", text: "Unavailable for this key" })
-        : link("Start", "/identity/transfer", {
-            class: "btn",
-          }),
+        : facts?.transferKnown
+          ? link(
+              "Check existing transfer",
+              `/identity/transfer?key=${encodeURIComponent(backup.identity)}`,
+              { class: "btn" },
+            )
+          : link(
+              "Start",
+              `/identity/transfer?key=${encodeURIComponent(backup.identity)}`,
+              { class: "btn" },
+            ),
     ),
     el(
       "div",

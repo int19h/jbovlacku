@@ -284,17 +284,33 @@ export class Session {
     }
     return backups;
   }
+  /**
+   * Stored lifecycle facts for one key.
+   * `transferKnown` is the saved transfer id, or "conflicting-transfers".
+   */
+  async keyFacts(identity: string): Promise<{
+    compromised: boolean;
+    handover: boolean;
+    transferKnown: string | null;
+  }> {
+    const [compromised, learned, handover, transfer] = await Promise.all([
+      this.store.get("keys", `compromised:${identity}`),
+      this.store.get("keys", `compromise-known:${identity}`),
+      this.store.get("keys", `handover:${identity}`),
+      this.store.get<string>("keys", `transfer-known:${identity}`),
+    ]);
+    return {
+      compromised: Boolean(compromised || learned),
+      handover: Boolean(handover),
+      transferKnown: typeof transfer === "string" ? transfer : null,
+    };
+  }
   /** Why ordinary signing is disabled for an identity, or null. */
   async signingDisabled(identity: string): Promise<string | null> {
-    if (
-      (await this.store.get("keys", `compromised:${identity}`)) ||
-      (await this.store.get("keys", `compromise-known:${identity}`))
-    )
+    const facts = await this.keyFacts(identity);
+    if (facts.compromised)
       return "This key published a compromise notice. Ordinary actions from it are disabled.";
-    if (
-      (await this.store.get("keys", `handover:${identity}`)) ||
-      (await this.store.get("keys", `transfer-known:${identity}`))
-    )
+    if (facts.handover || facts.transferKnown)
       return "This key signed a handover and is retired. Ordinary actions from it are disabled.";
     return null;
   }
@@ -336,7 +352,7 @@ export class Session {
     const imported = parseBackup(await file.text());
     if (this.identity && imported.identity !== this.identity)
       throw new Error(
-        "This backup belongs to another identity. This browser keeps its selected key.",
+        "This backup is for a different key. This browser kept its key. If you changed keys on another device, open the new backup in a fresh browser profile. Keep this profile. Your drafts and unsent records stay here.",
       );
     const opened = await unlockKey(imported, passphrase);
     await this.install(imported, "restore");

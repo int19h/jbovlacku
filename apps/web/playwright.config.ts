@@ -97,8 +97,8 @@ export default defineConfig({
     },
     {
       name: "firefox-key-pages",
-      testMatch: /key-notice\.test\.ts/,
-      grep: /keyboard opens the older retired key|brodu branch and excludes the sibling/,
+      testMatch: /(?:key-notice|key-recovery)\.test\.ts/,
+      grep: /keyboard opens the older retired key|brodu branch and excludes the sibling|transfer learned on Trust|backup for another key/,
       use: { browserName: "firefox" },
     },
     {

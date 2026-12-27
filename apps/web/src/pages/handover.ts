@@ -108,7 +108,7 @@ function couldNotCheck(error: unknown): string {
   return `Could not check the history. ${describe(error)} Try again.`;
 }
 export async function handoverPage(
-  _route: Route,
+  route: Route,
   context: RenderContext,
   app: App,
 ) {
@@ -128,10 +128,52 @@ export async function handoverPage(
     return;
   }
   const old = session.backup;
-  const existing = await app.store.get<HandoverRecord>(
-    "keys",
-    `handover:${old.identity}`,
-  );
+  const requested = route.params.getAll("key");
+  if (
+    requested.length > 1 ||
+    (requested.length === 1 && requested[0] !== old.identity)
+  ) {
+    main.append(
+      p(SELECTED, "notice"),
+      link("Your key", "/identity", { class: "btn" }),
+    );
+    return;
+  }
+  let existing: HandoverRecord | null = null;
+  let retiredElsewhere: HandoverRecord | null = null;
+  let knownTransferId: string | null = null;
+  let compromised = false;
+  try {
+    const storedSelected = await app.store.get<KeyBackup>("keys", "selected");
+    if (storedSelected?.identity !== old.identity) {
+      if (!context.live()) return;
+      main.append(
+        p(SELECTED, "notice"),
+        link("Your key", "/identity", { class: "btn" }),
+      );
+      return;
+    }
+    existing =
+      (await app.store.get<HandoverRecord>(
+        "keys",
+        `handover:${old.identity}`,
+      )) ?? null;
+    retiredElsewhere =
+      (await app.store.get<HandoverRecord>(
+        "keys",
+        `handover-of:${old.identity}`,
+      )) ?? null;
+    const facts = await session.keyFacts(old.identity);
+    knownTransferId = facts.transferKnown;
+    compromised = facts.compromised;
+  } catch {
+    if (!context.live()) return;
+    main.append(
+      p("Could not check this key.", "notice"),
+      button("Try again", () => location.reload(), { class: "btn" }),
+    );
+    return;
+  }
   if (!context.live()) return;
   if (existing) {
     main.append(
@@ -143,16 +185,7 @@ export async function handoverPage(
     renderExisting(main, app, existing);
     return;
   }
-  const compromisedMark = await app.store.get<string>(
-    "keys",
-    `compromised:${old.identity}`,
-  );
-  const retiredElsewhere = await app.store.get<HandoverRecord>(
-    "keys",
-    `handover-of:${old.identity}`,
-  );
-  if (!context.live()) return;
-  if (compromisedMark) {
+  if (compromised) {
     main.append(
       p(
         "This key published a compromise notice. A transfer after a compromise never restores inherited continuity, so this page offers no handover.",
@@ -161,6 +194,7 @@ export async function handoverPage(
     );
     return;
   }
+  const recoveryOnly = Boolean(knownTransferId);
   if (retiredElsewhere)
     main.append(
       p(
@@ -168,18 +202,19 @@ export async function handoverPage(
         "meta",
       ),
     );
-  main.append(
-    el(
-      "div",
-      { class: "stack small", style: "margin:8px 0 16px" },
-      p(
-        "The old key signs a transfer naming the new key and then retires. Ordinary actions from the old key stop. The new key signs an acceptance as its first and only first event.",
+  if (!recoveryOnly)
+    main.append(
+      el(
+        "div",
+        { class: "stack small", style: "margin:8px 0 16px" },
+        p(
+          "The old key signs a transfer naming the new key and then retires. Ordinary actions from the old key stop. The new key signs an acceptance as its first and only first event.",
+        ),
+        p(
+          "Every branch that this browser or a configured peer reports is fetched, verified, and included, so known work keeps its authority. Conflicting transfers suspend automatic continuity. Old-key actions that nobody here has seen lose ordinary authority after the transfer. There is no grace period and no undo.",
+        ),
       ),
-      p(
-        "Every branch that this browser or a configured peer reports is fetched, verified, and included, so known work keeps its authority. Conflicting transfers suspend automatic continuity. Old-key actions that nobody here has seen lose ordinary authority after the transfer. There is no grace period and no undo.",
-      ),
-    ),
-  );
+    );
   // Step 1: the successor key.
   const step1 = el("section", { "aria-labelledby": "s1" });
   step1.append(
@@ -232,6 +267,20 @@ export async function handoverPage(
   main.append(step3);
   let gathered: Gathered | null = null;
   let gatherFailure: string | null = null;
+  const lostSight = () =>
+    Boolean(
+      knownTransferId &&
+        knownTransferId !== "conflicting-transfers" &&
+        gathered &&
+        gathered.existingTransfer?.id !== knownTransferId,
+    );
+  const limitToRecovery = () => {
+    const found = Boolean(gathered?.existingTransfer) && !lostSight();
+    const only = recoveryOnly || found;
+    step1.hidden = only;
+    step3.hidden = only;
+  };
+  if (recoveryOnly) limitToRecovery();
   const handoverFacts = (): ApprovalFacts => ({
     live: context.live(),
     ready: Boolean(
@@ -526,7 +575,7 @@ export async function handoverPage(
           "The successor already has history or an acceptance. Reuse its signed records. Recovery cannot sign another first event.";
       if (acceptances.length)
         recoveryBlocked =
-          "An authenticated acceptance exists. Reuse that record. Do not sign another acceptance.";
+          "An acceptance already exists. Use the new key's backup. If you changed keys on another device, open the new backup in a fresh browser profile. Keep this profile. Your drafts and unsent records stay here.";
     }
     const heads = [...history.frontier].sort();
     const digest = JSON.stringify({
@@ -567,10 +616,20 @@ export async function handoverPage(
     if (!gathered) {
       historyBox.append(
         p(
-          "Searching this browser and every configured peer for the old key's heads and lifecycle events…",
+          recoveryOnly
+            ? "Checking for an acceptance…"
+            : "Searching this browser and every configured peer for the old key's heads and lifecycle events…",
           "small",
         ),
       );
+      return;
+    }
+    if (lostSight()) {
+      historyBox.append(
+        p("Could not verify the transfer.", "notice"),
+        button("Try again", () => location.reload(), { class: "btn" }),
+      );
+      limitToRecovery();
       return;
     }
     const g = gathered;
@@ -634,10 +693,11 @@ export async function handoverPage(
           "notice",
         ),
       );
+    limitToRecovery();
   };
   const renderRecovery = () => {
     const g = gathered;
-    if (!g?.existingTransfer) return;
+    if (lostSight() || !g?.existingTransfer) return;
     const box = el("section", {
       class: "card",
       "aria-label": "Acceptance recovery",
@@ -723,6 +783,9 @@ export async function handoverPage(
     form.append(
       file.wrapper,
       pass.wrapper,
+      p(
+        `From ${fingerprintText(old.identity)} to ${fingerprintText(g.existingTransfer.successor)}`,
+      ),
       checkbox(
         `I checked the successor fingerprint ${fingerprintText(g.existingTransfer.successor)}.`,
         false,
@@ -892,6 +955,9 @@ export async function handoverPage(
       refresh();
     };
     approveBox.append(
+      p(
+        `From ${fingerprintText(old.identity)} to ${fingerprintText(successor.backup.identity)}`,
+      ),
       checkbox(
         `I checked the new key fingerprint ${fingerprintText(successor.backup.identity)}.`,
         acknowledgments.fingerprint,
