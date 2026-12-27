@@ -1283,7 +1283,7 @@ for (const viewport of [
       await createAuditIdentity(page);
       await open(page, "/new/publish");
       const backupTest = page.getByRole("link", {
-        name: "Test it",
+        name: "Test your key backup",
         exact: true,
       });
       await expect(backupTest).toBeVisible();
@@ -1293,7 +1293,7 @@ for (const viewport of [
       expect
         .soft(
           (await inventory(page)).entries.find(
-            (entry) => entry.name === "Test it",
+            (entry) => entry.name === "Test your key backup",
           )?.exception,
         )
         .toBeNull();

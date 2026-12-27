@@ -54,8 +54,12 @@ type Page = (
 function lazyPage(load: () => Promise<Page>): Page {
   return async (route, context, app) => {
     let page: Page;
+    let runDraftPage: typeof import("./pages/wizard/request.ts").runDraftPage;
     try {
-      page = await load();
+      [page, { runDraftPage }] = await Promise.all([
+        load(),
+        import("./pages/wizard/request.ts"),
+      ]);
     } catch (error) {
       if (!context.live()) return;
       context.title("This page did not load");
@@ -66,7 +70,7 @@ function lazyPage(load: () => Promise<Page>): Page {
       context.focus(heading);
       return;
     }
-    if (context.live()) await page(route, context, app);
+    if (context.live()) await runDraftPage(page, route, context, app);
   };
 }
 const meaningPage = lazyPage(() =>

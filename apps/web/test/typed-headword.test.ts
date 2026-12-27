@@ -227,7 +227,10 @@ test("missing package and offline lookup stay honest without passive draft uploa
   await page.goto("/new/meaning");
   await page.getByLabel("Lojban word", { exact: true }).fill("cukta");
   const panel = page.getByRole("region", { name: "Typed word", exact: true });
-  await expect(panel).toContainText("The word could not be checked.");
+  await expect(panel).toContainText(
+    "No usable local package is available for this language.",
+  );
+  await expect(panel).not.toContainText("could not be checked");
   expect(requests).toEqual([]);
   await context.setOffline(true);
   await panel

@@ -4286,7 +4286,10 @@ for (const path of ["replacement", "discard", "ordinary revise"] as const) {
     if (path === "replacement") {
       await page.goto("/new/meaning?word=brode");
       await page
-        .getByRole("button", { name: 'Start "brode" instead', exact: true })
+        .getByRole("button", {
+          name: /^Keep my draft and start a definition for ‘brode’/,
+          exact: true,
+        })
         .click();
       await expect
         .poll(async () => (await stored(page)).spelling)
@@ -4309,20 +4312,32 @@ for (const path of ["replacement", "discard", "ordinary revise"] as const) {
         .getByRole("region", { name: "Existing word", exact: true })
         .getByRole("link", { name: "cukta", exact: true })
         .click();
-      page.once("dialog", (dialog) => dialog.accept());
       await page
         .locator(
           `a[href="/new/editor?revise=${encodeURIComponent(fixture().definitions.cukta2)}"]`,
         )
         .filter({ hasText: /^Revise$/ })
         .click();
+      await page
+        .getByRole("button", {
+          name: /^Keep my draft and start a revision/,
+          exact: true,
+        })
+        .click();
       await expect
         .poll(async () => (await stored(page)).parents[0])
         .toBe(fixture().definitions.cukta2);
     }
     await page.reload();
+    // A replacement also saves the draft it replaces, as the latest row.
     await page
-      .getByRole("link", { name: "Return to the saved draft", exact: true })
+      .getByRole("link", {
+        name:
+          path === "discard"
+            ? "Return to the saved draft"
+            : `Open saved draft: ${original.spelling || "a new word"}`,
+        exact: true,
+      })
       .click();
     await expect
       .poll(async () => (await stored(page))?.spelling)
@@ -4338,8 +4353,11 @@ for (const path of ["replacement", "discard", "ordinary revise"] as const) {
         ),
       };
     });
+    // The replacement had no edits, so leaving it saves no row.
     expect(state.rows).toHaveLength(path === "discard" ? 0 : 1);
-    expect(state.index.map((entry: any) => entry.key)).toEqual(state.rows);
+    expect(state.index.map((entry: any) => entry.key).sort()).toEqual(
+      state.rows.sort(),
+    );
   });
 }
 

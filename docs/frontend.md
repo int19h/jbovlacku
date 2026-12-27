@@ -829,7 +829,8 @@ Conversion-shaped typed headwords also follow the [place conversion flow](#place
 The conversion offer reads “Use te vecnu” for either `te vecnu` or an unambiguous `tervecnu` analysis.
 The author can inspect the conversion, edit the base places, or write a different meaning through the ordinary lujvo or Other path.
 The offer never asserts semantic equivalence from spelling alone. An unavailable analysis preserves the draft and explains its missing evidence.
-The author can continue with another definition of that word. An unavailable check says that the word could not be checked.
+The author can continue with another definition of that word. Without a usable local package, the page says “No usable local package is available for this language.”
+That note stays true beside a server result. A failed server check says that the word could not be checked on this server.
 An in-app dialog asks before the server check, and a failed server check offers a retry without another dialog.
 A local package only establishes presence or absence in its named language and snapshot.
 
@@ -1428,6 +1429,11 @@ Imported text retains its source rights statement and provenance. This notice do
 The preview uses the word page layout and names the selected signing identity and delivery recipients.
 It says “Signed with your key, with your endorsement.” There is no endorsement checkbox.
 An untested backup warning appears above Publish until the local backup test passes.
+It links “Test your key backup” to Your key and says that the author can publish now and test the backup later.
+
+Known conflicts describe only the checks that ran. The page says that no competing rafsi claim is known only if a local package with claim data shows no conflict.
+Root conflicts count as new since a recorded run only if the draft holds an algorithmic run with candidates for the current spelling.
+A manual choice, an unknown method, or evidence for another spelling shows the same conflicts without such a comparison. Every known root conflict still needs an acknowledgment.
 
 Publish signs the definition and a separate author judgment with `value: "bless"`.
 Each selected rafsi creates a separate claim and a separate blessing of its word and rafsi pair.
@@ -1465,9 +1471,39 @@ Changing the chosen form invalidates morphology and conflict review. It marks fo
 A language change marks translations and language-specific glosses for review. It never relabels their text silently.
 Back navigation, mode changes, reloads, and failed provider calls preserve the draft. The author can export it at any step.
 
+“Add a definition”, “Add a translation”, “Add it”, and “Revise” ask the editor for one word, meaning, or parent. The form then shows exactly that request.
+Without a current draft, the requested draft opens directly. “Add a word” continues the current draft.
+The link also continues a current draft that already is the requested one:
+
+- “Revise” needs the same exact parent ID.
+- A word needs a draft without a parent, with the same language and the same spelling. The shared core prepares both spellings before the comparison.
+- A meaning needs a draft without a parent or a spelling, with exactly the same meaning and language.
+
+“Add a translation” always asks for a separate definition, because the link does not know the target language.
+A draft that a link or “Add a word” created, and that its author never changed, gives way without a question and leaves no saved row.
+The first edit ends this for good, also an edit that the author takes back. Moving between steps and automatic detection are not edits.
+The app proves this with a private mark that names the exact revision that the app itself wrote. An automatic save renews the mark only if the draft had no other change since that revision.
+Any other save makes the mark invalid, also a save that copies every field. A draft without a valid mark, such as a converted or restored draft, always counts as the author's work.
+For every other current draft, the page says “A draft is already saved” and offers “Continue my draft for …” or “Keep my draft and start …”.
+Each answer names its word, meaning, or language. For a revision, the page also links to the original definition.
+Continuing, or leaving with Back, writes nothing.
+Starting prepares the complete new draft first, with the parent body for a revision. One transaction then saves the current draft, the index, and the new draft.
+Both answers name the revision that the page showed. A newer edit or a removal in another tab stops them, and the page offers “Check the draft”.
+After the start, the address no longer contains the request, so a reload cannot repeat it. The new draft shows “Return to the saved draft”.
+
+A saved-draft link opens exactly the draft that it names. If another tab already opened that draft, the page says that it is no longer available at this link.
+The page then shows the present list and “Open the current draft”. It never opens another draft instead.
+A failed read or write never looks like an absent draft. The page says which draft could not be opened and offers “Try again”.
+The address and all stored drafts stay as they were. If a current draft can be read, the page also offers to open it.
+
+If a save finds a newer draft from another tab, the editor keeps its own copy on the page and offers “Keep both copies”.
+That choice makes this copy current and moves the other version to the saved drafts in one transaction. Another newer edit stops it and asks again.
+If the other tab published or discarded the draft, “keep this copy” saves this copy as the current draft.
+The controls that open a draft follow the rule for double presses in the [shared components](ui-design.md#shared-components).
+
 ## 6. Revisions, retirement, and rafsi
 
-“Revise” copies a publication into a new local draft with its exact parent ID.
+“Revise” copies a publication into a new local draft with its exact parent ID. It follows the [rules for an existing draft](#draft-state-and-invalidation).
 A reviewed revision uses native origin and omits legacy. An imported parent keeps its original legacy evidence unchanged.
 The draft preserves attribution through source references to that imported publication and its source. It does not claim to be the original extraction.
 

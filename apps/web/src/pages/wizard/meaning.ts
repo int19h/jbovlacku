@@ -11,10 +11,7 @@ import {
   nearbyTerms,
   rankNearby,
 } from "../../../../../packages/service/src/nearby.ts";
-import {
-  authorSpelling,
-  wordId,
-} from "../../../../../packages/core/src/browser.ts";
+import { wordId } from "../../../../../packages/core/src/browser.ts";
 import {
   changeTypedWord,
   continueWithWord,
@@ -51,20 +48,20 @@ import { placeholderCount, type Draft } from "../../model/draft.ts";
 import { countNodes, placeMarker } from "../../model/richtext.ts";
 import {
   actionBar,
-  formPath,
   DraftSaver,
   loadDraft,
-  startDraft,
   stepBar,
-  savedDraftLinks,
   discardDraft,
   DraftConflictError,
+  DraftOpenError,
   convertLegacyDraft,
   exportDraft,
   pendingLegacyDraft,
   DRAFT_KEY,
 } from "./common.ts";
+import { emptyRequest, openRequest, wordRequest } from "./request.ts";
 import { assistanceVisibility } from "../../components/assistance.ts";
+import { onePress } from "../../lib/double-press.ts";
 import { confirmSheet } from "../../components/confirm-sheet.ts";
 import { actsOn, redraw } from "../../lib/redraw.ts";
 import type {
@@ -111,6 +108,7 @@ export async function meaningPage(
     );
     return;
   }
+  const request = wordRequest(app, route.params);
   let draft = await loadDraft(app, { signal: context.signal });
   if (!context.live()) return;
   const legacy = draft ? null : pendingLegacyDraft();
@@ -118,117 +116,21 @@ export async function meaningPage(
     renderLegacyDraft(app, main, route, legacy);
     return;
   }
-  const params = route.params;
-  const typedWordParam = params.get("word");
-  const requestedWord = typedWordParam && authorSpelling(typedWordParam);
-  const requestedMeaning = params.get("meaning") ?? null;
-  const requestedLanguage = params.get("lang") ?? null;
-  if (!draft && !requestedWord && !requestedMeaning) {
-    const saved = await app.store.savedDrafts();
-    if (!context.live()) return;
-    if (saved.length) {
-      main.append(
-        el("h1", { class: "page", text: "Saved drafts" }),
-        savedDraftLinks(saved),
-        button(
-          "Start a new definition",
-          async () => {
-            await startDraft(
-              app,
-              { language: app.session.preferences.definitionLanguage },
-              "absent",
-            );
-            navigate("/new/meaning");
-          },
-          { class: "btn" },
-        ),
-      );
-      return;
-    }
-  }
+  const saved =
+    draft || request
+      ? []
+      : await app.store.savedDrafts().catch((error: unknown) => {
+          throw new DraftOpenError(error);
+        });
   if (!context.live()) return;
-  // A link that names a different word than the saved draft asks before replacing it.
-  const conflict =
-    draft &&
-    requestedWord &&
-    draft.spelling &&
-    draft.spelling !== requestedWord &&
-    (countNodes(draft.text) || draft.meaning.trim());
-  if (
-    !draft ||
-    (!conflict &&
-      requestedWord &&
-      !draft.spelling &&
-      !countNodes(draft.text) &&
-      !draft.meaning.trim())
-  ) {
-    try {
-      draft = await startDraft(
-        app,
-        {
-          spelling: requestedWord ?? "",
-          meaning: requestedMeaning ?? "",
-          language:
-            requestedLanguage ?? app.session.preferences.definitionLanguage,
-          step: 1,
-        },
-        draft ? { revision: draft.revision } : "absent",
-      );
-    } catch (error) {
-      if (!(error instanceof DraftConflictError)) throw error;
-      // Another tab started or changed the draft first. Show that draft once.
-      // A storage row that never loads as a draft must not reload without end.
-      reloadOnce(main, route);
-      return;
-    }
-  } else if (conflict) {
-    main.append(
-      el("h1", { class: "page", text: "A draft is already saved" }),
-      p(
-        `This browser holds a draft for "${draft.spelling}". Starting a definition for "${requestedWord}" replaces it. Export the saved draft first if you want to keep it.`,
-        "small",
-      ),
-      el(
-        "div",
-        { class: "actions", style: "margin-top:14px" },
-        link(
-          "Continue the saved draft",
-          draft.step === 3
-            ? formPath(draft)
-            : `/new/${["meaning", "type", "form", "places", "publish"][draft.step - 1]}`,
-          { class: "btn btn-primary" },
-        ),
-        button(
-          `Start "${requestedWord}" instead`,
-          async () => {
-            try {
-              await startDraft(
-                app,
-                {
-                  spelling: requestedWord,
-                  meaning: requestedMeaning ?? "",
-                  language:
-                    requestedLanguage ??
-                    app.session.preferences.definitionLanguage,
-                },
-                { revision: draft!.revision },
-              );
-            } catch (error) {
-              if (!(error instanceof DraftConflictError)) throw error;
-              // The saved draft changed in another tab. Ask again with the current draft.
-              reloadOnce(main, route);
-              return;
-            }
-            navigate("/new/meaning");
-          },
-          { class: "btn" },
-        ),
-      ),
-    );
-    return;
-  }
-  if (!context.live()) return;
-  conflictReloads = 0;
+  draft = await openRequest(
+    app,
+    context,
+    request ?? emptyRequest(app),
+    draft,
+    saved,
+  );
+  if (!draft) return;
   const saver = new DraftSaver(app, draft);
   main.append(stepBar(draft, 1));
   const columns = el("div", { class: "two-col" });
@@ -499,7 +401,7 @@ export async function meaningPage(
           button(
             "Add a definition",
             async () => {
-              continueWithWord(draft);
+              saver.autosave(() => continueWithWord(draft));
               if (await saver.flush()) navigate("/new/type");
             },
             { class: "btn" },
@@ -538,10 +440,7 @@ export async function meaningPage(
         );
     } else if (!packageInvalid)
       typedStatus.append(
-        p(
-          "The word could not be checked. No usable local package is available for this language.",
-          "small",
-        ),
+        p("No usable local package is available for this language.", "small"),
       );
     if (typedConsent !== key) {
       typedStatus.append(
@@ -1135,7 +1034,7 @@ export async function meaningPage(
       primary: {
         label: "New word",
         action: async () => {
-          continueWithWord(draft);
+          saver.autosave(() => continueWithWord(draft));
           if (!(await saver.flush())) return;
           navigate("/new/type");
         },
@@ -1148,7 +1047,12 @@ export async function meaningPage(
             try {
               await discardDraft(app, draft);
             } catch (error) {
-              if (!(error instanceof DraftConflictError)) throw error;
+              if (!(error instanceof DraftConflictError)) {
+                app.announce(
+                  `The draft could not be discarded. ${describe(error)} It is still saved. Try again.`,
+                );
+                return;
+              }
               // Another tab saved newer work. Show it, and ask again from that draft.
               saver.detach();
               navigate(route.path, { replace: true });
@@ -1167,28 +1071,8 @@ export async function meaningPage(
   void highlightPlaceholders;
 }
 
-let conflictReloads = 0;
-/**
- * Shows the page again after a storage conflict, at most twice in a row.
- * A row that never loads as a draft gets an explanation instead of a loop.
- */
-function reloadOnce(main: HTMLElement, route: Route) {
-  if (conflictReloads++ >= 2) {
-    main.replaceChildren(
-      el("h1", { class: "page", text: "Add a word" }),
-      p(
-        "The saved draft keeps changing while this page loads. Close other tabs of this site, then reload this page.",
-        "notice",
-      ),
-    );
-    return;
-  }
-  navigate(`${route.path}${route.params.size ? `?${route.params}` : ""}`, {
-    replace: true,
-  });
-}
 /** The choice for a draft saved by an older build: export, convert, or discard. */
-function renderLegacyDraft(
+export function renderLegacyDraft(
   app: App,
   main: HTMLElement,
   route: Route,
@@ -1235,7 +1119,11 @@ function renderLegacyDraft(
     navigate(`${route.path}${route.params.size ? `?${route.params}` : ""}`, {
       replace: true,
     });
-  const notice = el("div", { role: "status", "aria-live": "polite" });
+  const notice = el("div", {
+    role: "status",
+    "aria-live": "polite",
+    ...onePress,
+  });
   /**
    * Another tab changed the row after this page loaded it. Nothing was
    * changed here. The old copy this page shows stays available for export,
@@ -1259,46 +1147,44 @@ function renderLegacyDraft(
       ),
     );
   };
+  /**
+   * The exact old value is compared inside the transaction, so a newer draft
+   * from another tab is never replaced.
+   */
+  const replace = async (next: Draft | null) => {
+    try {
+      await app.store.replaceDraft(DRAFT_KEY, next, stored);
+    } catch (error) {
+      if (error instanceof DraftConflictError) conflict();
+      else
+        notice.replaceChildren(
+          p(
+            `The old draft could not be changed. ${describe(error)} It is still saved. Try again.`,
+            "notice",
+          ),
+        );
+      return;
+    }
+    reload();
+  };
   main.append(
     notice,
     el(
       "div",
-      { class: "actions", style: "margin-top:14px" },
+      { class: "actions", style: "margin-top:14px", ...onePress },
       button("Export the old draft", () => exportDraft(preview, stored), {
         class: "btn btn-quiet",
       }),
       button(
         "Convert it into a new draft",
-        async () => {
-          try {
-            // The exact old value is compared inside the transaction, so a
-            // newer draft from another tab is never replaced.
-            await app.store.replaceDraft(
-              DRAFT_KEY,
-              convertLegacyDraft(stored),
-              stored,
-            );
-          } catch (error) {
-            if (!(error instanceof DraftConflictError)) throw error;
-            conflict();
-            return;
-          }
-          reload();
-        },
+        () => replace(convertLegacyDraft(stored)),
         { class: "btn btn-primary" },
       ),
       button(
         "Discard the old draft",
-        async () => {
-          if (!confirm("Discard the old draft? This cannot be undone.")) return;
-          try {
-            await app.store.replaceDraft(DRAFT_KEY, null, stored);
-          } catch (error) {
-            if (!(error instanceof DraftConflictError)) throw error;
-            conflict();
-            return;
-          }
-          reload();
+        () => {
+          if (confirm("Discard the old draft? This cannot be undone."))
+            return replace(null);
         },
         { class: "btn btn-quiet" },
       ),
