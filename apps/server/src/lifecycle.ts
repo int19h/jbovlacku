@@ -44,6 +44,8 @@ export interface LifecycleServerOptions<
   corsOrigins: string[];
   servicePromise: Promise<T>;
   startedAtMs?: number;
+  /** Elapsed-time source for the hourly proxy warning. */
+  now?: () => number;
   onStartupFailed?: (error: unknown) => void;
   log?: (line: string) => void;
   logError?: (line: string) => void;
@@ -102,7 +104,8 @@ export function createLifecycleServer<
   const acceptedHosts = new Set(options.acceptedHosts);
   const activeRequests = new Set<Promise<void>>();
   let proxyDiagnosticCount = 0;
-  let loggedClientAddressMissing = false;
+  let lastClientAddressWarning: number | undefined;
+  const now = options.now ?? (() => Date.now());
   let currentState: ServerLifecycleState = "starting";
   const state = (): ServerLifecycleState => currentState;
   let readyService: T | undefined;
@@ -229,11 +232,17 @@ export function createLifecycleServer<
         if (
           !healthProbe &&
           options.trustedProxies.length > 0 &&
-          clientNetwork === "" &&
-          !loggedClientAddressMissing
+          clientNetwork === ""
         ) {
-          loggedClientAddressMissing = true;
-          log(JSON.stringify({ event: "client_address_missing" }));
+          // Once an hour while it happens, on the next qualifying request.
+          const at = now();
+          if (
+            lastClientAddressWarning === undefined ||
+            at - lastClientAddressWarning >= 3_600_000
+          ) {
+            lastClientAddressWarning = at;
+            log(JSON.stringify({ event: "client_address_missing" }));
+          }
         }
         const { url, decodedPathname } = target;
         if (!url.pathname.startsWith("/api/")) {

@@ -99,7 +99,9 @@ import {
 import {
   OPEN_WRITE_POLICY,
   WriteQueue,
+  WriteRates,
   type WritePolicy,
+  type WriteRateSetting,
 } from "./write-gate.ts";
 import {
   MemoryPartStore,
@@ -389,6 +391,8 @@ export interface ServiceOptions {
   allowPrototypeBatch?: boolean;
   /** The local write policy. Without it, writes are open and no key is refused. */
   writePolicy?: () => WritePolicy;
+  /** Window lengths for the HTTP write routes. Without them there are none. */
+  writeRates?: WriteRateSetting;
   /**
    * Lower response bounds, for tests of the cut states. A value above the
    * documented bound is ignored, so the contract never widens.
@@ -427,6 +431,7 @@ export class DictionaryService {
   private cachedPackages = new Map<string, MaterializedPackages>();
   private now: () => number;
   private writeQueue = new WriteQueue();
+  private writeRates?: WriteRates;
   private assistance: AssistanceService;
   private semantic?: SemanticSearch;
   private backgroundSemantic?: BackgroundSemanticIndexer;
@@ -523,6 +528,7 @@ export class DictionaryService {
         "sourceUrl must be an absolute HTTPS URL without credentials.",
       );
     this.now = options.now ?? (() => Date.now());
+    if (options.writeRates) this.writeRates = new WriteRates(options.writeRates);
     const rawParts = options.parts ?? new MemoryPartStore();
     this.parts = {
       get: (hash) => rawParts.get(hash),
@@ -2373,6 +2379,22 @@ export class DictionaryService {
   private writePolicy(): WritePolicy {
     return this.options.writePolicy?.() ?? OPEN_WRITE_POLICY;
   }
+  /** One rate slot, or the refusal that names the scope and the wait. */
+  private takeRate(scope: "key" | "network", id: string): void {
+    if (!this.writeRates) return;
+    const decision = this.writeRates.take(scope, id, this.now());
+    if (decision.kind === "ok") return;
+    if (decision.kind === "capacity")
+      throw new ApiError(503, "busy", "Admission is busy.", null, null, 60);
+    throw new ApiError(
+      429,
+      "write_limit",
+      `This ${decision.scope} reached the limit of ${decision.limit} records each ${decision.period} on this server. The browser sends the record again later.`,
+      null,
+      null,
+      decision.retryAfter,
+    );
+  }
   /** The stop and the refused keys, for one event or a whole batch. */
   private checkWritePolicy(prepared: readonly PreparedAdmission[]): void {
     const policy = this.writePolicy();
@@ -2418,8 +2440,10 @@ export class DictionaryService {
     network: string,
   ): Promise<Response> {
     this.checkWritePolicy([]);
+    this.takeRate("network", network);
     const prepared = prepareAdmission(await this.requestBytes(request));
     this.checkWritePolicy([prepared]);
+    this.takeRate("key", prepared.header.issuer);
     return this.queued(async () => {
       this.checkWritePolicy([prepared]);
       const result = await this.admitPrepared([prepared], true);

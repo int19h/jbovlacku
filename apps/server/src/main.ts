@@ -12,6 +12,7 @@ import {
 } from "../../../packages/importer/src/load-config.ts";
 import { lockDataDirectory } from "../../../packages/importer/src/load-lock.ts";
 import { eventLoopTurn } from "../../../packages/service/src/event-loop.ts";
+import { MAX_RATE_SETTING } from "../../../packages/service/src/write-gate.ts";
 import {
   DEFAULT_SOURCE_URL,
   isEmbeddingRoute,
@@ -84,6 +85,20 @@ if (!Number.isInteger(snapshotLimit) || snapshotLimit < 1 || snapshotLimit > 64)
   );
 if (process.env.JVC_STATE_TRAVERSAL_LIMIT !== undefined)
   stateTraversalLimit(process.env.JVC_STATE_TRAVERSAL_LIMIT);
+const writeLimit = (name: string, fallback: number): number | null => {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  if (raw === "off") return null;
+  if (!/^[1-9][0-9]*$/.test(raw) || Number(raw) > MAX_RATE_SETTING)
+    throw new Error(
+      `${name} must be a positive integer up to ${MAX_RATE_SETTING}, or off.`,
+    );
+  return Number(raw);
+};
+const writeRates = {
+  minute: writeLimit("JVC_WRITE_LIMIT_MINUTE", 30),
+  day: writeLimit("JVC_WRITE_LIMIT_DAY", 500),
+};
 const trustedProxies = trustedProxyAddresses(
   process.env.JVC_TRUSTED_PROXY_ADDRESSES ?? "",
 );
@@ -273,6 +288,7 @@ async function initializeService(
               claim_depth: 1024,
             },
       allowPrototypeBatch: process.env.JVC_PROTOTYPE_BATCH === "enabled",
+      writeRates,
       policyUrl,
       sourceUrl,
       publicOrigin,
