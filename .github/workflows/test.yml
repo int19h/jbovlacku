@@ -20,6 +20,7 @@ permissions:
 
 env:
   JVC_TOOL_CACHE_MODE: ${{ github.event.inputs.tool-cache || 'normal' }}
+  JVC_BROWSER_JOBS: chromium firefox
 
 concurrency:
   group: prototype-${{ github.workflow }}-${{ github.ref }}
@@ -279,7 +280,7 @@ jobs:
       - name: Build browser application
         run: npm run build:web
       - name: Test browser behavior
-        run: bash scripts/ci/run-browser-job.sh chromium ${{ strategy.job-total }} ${{ strategy.job-index }} chromium
+        run: node scripts/ci/browser-plan.mjs run --browser chromium --jobs ${{ strategy.job-total }} --index ${{ strategy.job-index }}
       - name: Upload failed browser test results
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -335,7 +336,7 @@ jobs:
       - name: Build browser application
         run: npm run build:web
       - name: Test Firefox editing and authoring
-        run: bash scripts/ci/run-browser-job.sh firefox ${{ strategy.job-total }} ${{ strategy.job-index }} firefox-editor firefox-authoring firefox-wizard firefox-offline firefox-ux firefox-ux-word firefox-ux-polish firefox-ux-polish-settings firefox-ux-trust firefox-identity firefox-publish firefox-format
+        run: node scripts/ci/browser-plan.mjs run --browser firefox --jobs ${{ strategy.job-total }} --index ${{ strategy.job-index }}
       - name: Upload failed browser test results
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -1249,30 +1249,37 @@ The container build installs its own copy and does not use this cache.
 For a fresh install, start a manual run and set tool-cache to bypass.
 That choice installs the binding tool and does not save the cache.
 
-The `chromium-browser` job runs the Chromium project in six jobs.
-The `firefox-editing-and-authoring` job runs the Firefox projects in four jobs.
+The `chromium-browser` job runs every Chromium project in six jobs.
+The `firefox-editing-and-authoring` job runs every Firefox project in four jobs.
+A new project runs in the jobs of its browser.
+The workflow does not name the projects.
+`JVC_BROWSER_JOBS` lists the browsers that have jobs.
+A project for a browser outside that list fails the plan.
 Each job uses one worker and its own server.
 A failed browser job uploads traces and error context for seven days.
 The jobs split whole test files by measured time.
 The weights are in `scripts/ci/browser-weights.tsv`.
 The file column is the path in the Playwright report.
 That path starts at the test directory.
-A row that starts with `test/` names the same file.
 A new test file gets the median time for that browser.
 The minimum for a new file is one second.
 When that browser has no weights, the file gets one second.
 Old weights keep every test.
 They can only make a job slower.
+Each browser job prints one `browser-seconds` line for each file.
 Refresh the weights each month and after a slow run.
-Collect three complete first attempts that passed.
-Run this command from the repository root.
+Save the log of one green run.
+Run these commands from the repository root.
 Review the changed file in the pull request.
 
 ```sh
-node scripts/ci/browser-plan.mjs write-weights a.json b.json c.json > scripts/ci/browser-weights.tsv
+gh run view RUN_ID --log > run.log
+node scripts/ci/browser-plan.mjs write-weights run.log > scripts/ci/browser-weights.tsv
 ```
 
-The JSON files are the Playwright reports from those attempts.
+Pass more than one log.
+The weight is the median of those runs.
+The last line for a file in one log is the sample from that run.
 After three months with no update, every test still runs once.
 The split can miss the time target.
 The `standalone-image` job continues to build and test the container separately.

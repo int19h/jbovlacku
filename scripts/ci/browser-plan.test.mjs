@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  assertCount,
   assertCovered,
   assertUnique,
+  casesForBrowser,
   casesFrom,
   filePattern,
+  listingText,
+  durationLines,
   planJobs,
-  weightTable,
+  weightTableFromLogs,
+  writeJobPlan,
 } from "./browser-plan.mjs";
 
 const script = new URL("./browser-plan.mjs", import.meta.url);
@@ -18,6 +23,48 @@ const script = new URL("./browser-plan.mjs", import.meta.url);
 function item(file, title, project = "chromium", line = 1) {
   return { project, file, line, column: 1, title, skip: false };
 }
+
+test("firefox-key-pages keeps its four tests without a workflow edit", () => {
+  const projects = [
+    { name: "chromium", browser: "chromium" },
+    { name: "firefox-editor", browser: "firefox" },
+    { name: "firefox-key-pages", browser: "firefox" },
+  ];
+  const cases = [
+    item("key-notice.test.ts", "keyboard opens the older retired key", "firefox-key-pages"),
+    item("key-notice.test.ts", "brodu branch and excludes the sibling", "firefox-key-pages", 2),
+    item("key-recovery.test.ts", "transfer learned on Trust", "firefox-key-pages"),
+    item("key-recovery.test.ts", "backup for another key", "firefox-key-pages", 2),
+    item("other.test.ts", "chromium only"),
+  ];
+  const firefox = casesForBrowser(projects, cases, "firefox", ["chromium", "firefox"]);
+  assert.equal(firefox.length, 4);
+  const groups = planJobs(firefox, "browser\tfile\tseconds\n", "firefox", 4);
+  assert.equal(new Set(groups.flat()).size, 2);
+  assert.ok(groups.flat().includes("key-notice.test.ts"));
+  assert.ok(groups.flat().includes("key-recovery.test.ts"));
+  assert.throws(
+    () => casesForBrowser(
+      [...projects, { name: "webkit-extra", browser: "webkit" }],
+      cases,
+      "chromium",
+      ["chromium", "firefox"],
+    ),
+    /No job serves webkit for webkit-extra/,
+  );
+});
+
+test("a failed listing shows the Playwright message", () => {
+  const only = JSON.stringify({
+    errors: [{ message: "Error: item focused with '.only' is not allowed due to the '--forbid-only' CLI flag: \"a.test.ts kept\"" }],
+  });
+  assert.match(listingText(only, ""), /forbid-only/);
+  const broken = JSON.stringify({
+    errors: [{ message: "Error: Cannot find module './missing-helper.ts'\nRequire stack:\n- t/broken.test.ts" }],
+  });
+  assert.match(listingText(broken, ""), /missing-helper\.ts/);
+  assert.match(listingText("", "Error: Cannot find module '@playwright/test'\n"), /@playwright\/test/);
+});
 
 test("a missing file fails the coverage check", () => {
   const cases = [item("test/a.test.ts", "one"), item("test/b.test.ts", "two")];
@@ -95,7 +142,7 @@ test("a skipped case stays in the job and is listed on its own", () => {
         specs: [
           {
             title: "later",
-            file: "test/a.test.ts",
+            file: "a.test.ts",
             line: 2,
             column: 1,
             tests: [{ projectName: "chromium", expectedStatus: "skipped", results: [] }],
@@ -104,23 +151,14 @@ test("a skipped case stays in the job and is listed on its own", () => {
       },
     ],
   };
-  const dir = mkdtempSync(join(tmpdir(), "browser-plan-"));
-  const list = join(dir, "list.json");
-  const out = join(dir, "out");
-  writeFileSync(list, JSON.stringify(report));
-  const weights = join(dir, "weights.tsv");
-  writeFileSync(weights, "browser\tfile\tseconds\n");
-  const result = spawnSync(process.execPath, [
-    script.pathname, "plan", "--browser", "chromium", "--jobs", "1", "--index", "0",
-    "--list", list, "--weights", weights, "--out", out,
-  ], { encoding: "utf8" });
-  assert.equal(result.status, 0, result.stderr);
+  const out = mkdtempSync(join(tmpdir(), "browser-plan-"));
+  writeJobPlan(casesFrom(report), "browser\tfile\tseconds\n", "chromium", 1, 0, out);
   assert.equal(readFileSync(join(out, "count"), "utf8").trim(), "1");
-  assert.match(readFileSync(join(out, "skips"), "utf8"), /^chromium test\/a\.test\.ts:2:1 later$/);
+  assert.match(readFileSync(join(out, "skips"), "utf8"), /^chromium a\.test\.ts:2:1 later$/);
 });
 
 test("write-weights keeps the median and expect rejects a short list", () => {
-  const report = (seconds, file = "test/a.test.ts") => ({
+  const report = (seconds, file = "a.test.ts") => ({
     suites: [
       {
         specs: [
@@ -141,38 +179,34 @@ test("write-weights keeps the median and expect rejects a short list", () => {
       },
     ],
   });
-  const table = weightTable([report(1), report(9), report(4)]);
-  assert.match(table, /chromium\ttest\/a\.test\.ts\t4\.000/);
-  const dir = mkdtempSync(join(tmpdir(), "browser-plan-"));
-  const list = join(dir, "list.json");
-  writeFileSync(list, JSON.stringify(report(1)));
-  const result = spawnSync(
-    process.execPath,
-    [script.pathname, "expect", "--list", list, "--count", "0"],
-    { encoding: "utf8" },
-  );
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /has 1 tests and the plan has 0/);
+  const browsers = new Map([["chromium", "chromium"]]);
+  const line = (seconds) => durationLines(report(seconds), browsers)[0];
+  const paired = report(1);
+  paired.suites[0].specs[0].tests.push({
+    projectName: "chromium", expectedStatus: "passed", results: [{ duration: 2000, status: "passed" }],
+  });
+  assert.match(durationLines(paired, browsers)[0], /browser-seconds\tchromium\ta\.test\.ts\t3\.000/);
+  const table = weightTableFromLogs([line(1), line(9), line(4)]);
+  assert.match(table, /chromium\ta\.test\.ts\t4\.000/);
+  assert.throws(() => assertCount(casesFrom(report(1)), 0), /has 1 tests and the plan has 0/);
 });
 
-test("a directory prefix uses the measured time", () => {
-  const cases = [item("heavy.test.ts", "heavy"), item("light.test.ts", "light")];
-  const weights = [
-    "browser\tfile\tseconds",
-    "chromium\ttest/heavy.test.ts\t50",
-    "chromium\tapps/web/test/light.test.ts\t1",
-  ].join("\n");
-  const groups = planJobs(cases, weights, "chromium", 2);
-  assert.deepEqual(groups[0], ["heavy.test.ts"]);
-  assert.deepEqual(groups[1], ["light.test.ts"]);
-});
-
-test("two names for one report path fail", () => {
+test("two weight rows for one file fail", () => {
   const cases = [item("a.test.ts", "one")];
-  const weights = "browser\tfile\tseconds\nchromium\ta.test.ts\t1\nchromium\ttest/a.test.ts\t2\n";
+  const weights = "browser\tfile\tseconds\nchromium\ta.test.ts\t1\nchromium\ta.test.ts\t2\n";
   assert.throws(() => planJobs(cases, weights, "chromium", 1), /Duplicate weight/);
-  const both = [item("a.test.ts", "one"), item("test/a.test.ts", "two")];
-  assert.throws(() => planJobs(both, "browser\tfile\tseconds\n", "chromium", 1), /share the weight path/);
+});
+
+test("write-weights reads browser-seconds lines from a log", () => {
+  const first = [
+    "chromium-browser (1)\tTest browser behavior\t2026-12-27T00:00:00.0000000Z browser-seconds\tchromium\ta.test.ts\t1.000",
+    "chromium-browser (1)\tTest browser behavior\t2026-12-27T00:00:01.0000000Z browser-seconds\tchromium\ta.test.ts\t9.000",
+    "noise",
+  ].join("\n");
+  const second = "firefox (2)\tTest\t2026-12-27T00:00:02.0000000Z browser-seconds\tchromium\ta.test.ts\t4.000\n";
+  assert.match(weightTableFromLogs([first]), /chromium\ta\.test\.ts\t9\.000/);
+  assert.match(weightTableFromLogs([first, second]), /chromium\ta\.test\.ts\t6\.500/);
+  assert.throws(() => weightTableFromLogs(["no weights here\n"]), /no browser-seconds/);
 });
 
 test("the saved weights cover every current file once", () => {
@@ -200,15 +234,48 @@ test("the saved weights cover every current file once", () => {
       .map((line) => line.split("\t"))
       .filter((row) => row[0] === browser);
     const seconds = new Map(rows.map((row) => [row[1], Number(row[2])]));
-    const prefixed = [
-      "browser\tfile\tseconds",
-      ...files.map((file) => `${browser}\ttest/${file}\t${seconds.get(file)}`),
-    ].join("\n");
     const measured = cases.filter((entry) => entry.file !== "test/unmeasured.test.ts");
     const measuredGroups = planJobs(measured, text, browser, jobs);
-    assert.deepEqual(planJobs(measured, prefixed, browser, jobs), measuredGroups);
     const loads = measuredGroups.map((group) => group.reduce((sum, file) => sum + Math.round(seconds.get(file) * 1000), 0));
     const limit = browser === "chromium" ? 713000 : 591000;
     assert.ok(Math.max(...loads) <= limit, `${browser} ${Math.max(...loads)}`);
+  }
+});
+
+test("the workflow does not name browser projects", () => {
+  const text = readFileSync(new URL("../../.github/workflows/test.yml", import.meta.url), "utf8");
+  assert.doesNotMatch(text, /--project/);
+  assert.match(text, /JVC_BROWSER_JOBS: chromium firefox/);
+});
+
+test("a failed Playwright list prints its message", () => {
+  const repo = new URL("../..", import.meta.url);
+  const dir = mkdtempSync(join(repo.pathname, "scripts/ci/.plan-test-"));
+  try {
+    writeFileSync(join(dir, "playwright.config.mjs"), [
+      "import { defineConfig } from '@playwright/test';",
+      "export default defineConfig({",
+      "  testDir: './t',",
+      "  projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],",
+      "});",
+      "",
+    ].join("\n"));
+    mkdirSync(join(dir, "t"));
+    writeFileSync(join(dir, "t/a.test.ts"), "import { test } from '@playwright/test'; test.only('kept', () => {});\n");
+    const result = spawnSync(process.execPath, [
+      script.pathname, "run",
+      "--browser", "chromium",
+      "--jobs", "1",
+      "--index", "0",
+      "--config", join(dir, "playwright.config.mjs"),
+    ], {
+      encoding: "utf8",
+      cwd: repo.pathname,
+      env: { ...process.env, JVC_BROWSER_JOBS: "chromium" },
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(`${result.stderr}`, /forbid-only/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
