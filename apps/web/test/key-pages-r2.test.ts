@@ -82,6 +82,11 @@ test("approval boxes stay 20 px at 390 px", async ({ page }) => {
   test.setTimeout(180000);
   await createIdentity(page);
   await page.getByText("Offline signing", { exact: true }).click();
+  await expect(
+    page.getByRole("checkbox", {
+      name: "Sign from history saved in this browser only",
+    }),
+  ).toBeVisible();
   await measure(page, 1);
 
   await page.getByRole("link", { name: /^Report ed25519 / }).click();
