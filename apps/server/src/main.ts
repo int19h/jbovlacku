@@ -100,6 +100,16 @@ const writeRates = {
   minute: writeLimit("JVC_WRITE_LIMIT_MINUTE", 30),
   day: writeLimit("JVC_WRITE_LIMIT_DAY", 500),
 };
+let storageQuotaBytes: number | undefined;
+if (process.env.JVC_STORAGE_QUOTA_BYTES !== undefined) {
+  const raw = process.env.JVC_STORAGE_QUOTA_BYTES;
+  const value = Number(raw);
+  if (!/^[1-9][0-9]*$/.test(raw) || !Number.isSafeInteger(value))
+    throw new Error(
+      "JVC_STORAGE_QUOTA_BYTES must be a positive safe integer in bytes.",
+    );
+  storageQuotaBytes = value;
+}
 const trustedProxies = trustedProxyAddresses(
   process.env.JVC_TRUSTED_PROXY_ADDRESSES ?? "",
 );
@@ -291,6 +301,7 @@ async function initializeService(
             },
       allowPrototypeBatch: process.env.JVC_PROTOTYPE_BATCH === "enabled",
       writeRates,
+      storageQuotaBytes,
       writePolicy: () => policy.current(),
       policyUrl,
       sourceUrl,

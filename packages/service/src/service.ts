@@ -362,6 +362,11 @@ interface KeptAdmissionState {
   bodiesFrozen: readonly string[];
   bodyCounts: Map<string, number>;
   retainedBodySizes: Map<string, number>;
+  /** Sum of the distinct retained body sizes, counted once per hash and size. */
+  retainedBodyBytes: number;
+  /** Canonical object size of each accepted selection, by hash. */
+  selectionSizes: Map<string, number>;
+  selectionBytes: number;
   missingBodyEvents: Map<string, Set<string>>;
   snapshotEvents: SnapshotEvents;
   inventoryScratch: Uint8Array;
@@ -394,6 +399,8 @@ export interface ServiceOptions {
   writePolicy?: () => WritePolicy;
   /** Window lengths for the HTTP write routes. Without them there are none. */
   writeRates?: WriteRateSetting;
+  /** Canonical bytes the accepted inventory may reach. Unset means no quota. */
+  storageQuotaBytes?: number;
   /**
    * Lower response bounds, for tests of the cut states. A value above the
    * documented bound is ignored, so the contract never widens.
@@ -1359,13 +1366,18 @@ export class DictionaryService {
     if (this.keptAdmission?.contentKey === this.coordinator.contentKey)
       return this.keptAdmission;
     this.keptAdmission = runThrough(
-      this.buildKeptState(state, this.coordinator.contentKey),
+      this.buildKeptState(
+        state,
+        this.coordinator.contentKey,
+        this.keptAdmission?.selectionSizes,
+      ),
     );
     return this.keptAdmission;
   }
   private *buildKeptState(
     state: State,
     contentKey: symbol,
+    priorSelections?: Map<string, number>,
   ): Parts<KeptAdmissionState> {
     const ids = sorted(Object.keys(state.events));
     const envelopes = yield* KeptByteList.create(
@@ -1399,6 +1411,13 @@ export class DictionaryService {
     const sortedBodies = Object.freeze(sorted([...bodyCounts.keys()]));
     const eventIdsJson = yield* KeptByteList.create(true, ids, jsonEntryString);
     const bodiesJson = yield* KeptByteList.create(true, sortedBodies, jsonEntryString);
+    let retainedBodyBytes = 0;
+    for (const key of retainedBodySizes.keys())
+      retainedBodyBytes += Number(key.slice(key.lastIndexOf("|") + 1));
+    const selectionSizes = priorSelections ?? new Map<string, number>();
+    let selectionBytes = 0;
+    for (const hash of state.selections)
+      selectionBytes += selectionSizes.get(hash) ?? 0;
     return {
       contentKey,
       envelopes,
@@ -1407,6 +1426,9 @@ export class DictionaryService {
       bodiesFrozen: sortedBodies,
       bodyCounts,
       retainedBodySizes,
+      retainedBodyBytes,
+      selectionSizes,
+      selectionBytes,
       missingBodyEvents,
       snapshotEvents,
       inventoryScratch: new Uint8Array(0),
@@ -1421,6 +1443,8 @@ export class DictionaryService {
     known?: Map<string, string>,
   ): Promise<{
     snapshot: Snapshot;
+    /** Canonical bytes of the accepted inventory after this staged change. */
+    bytes: number;
     commit: () => void;
     rollback: () => void;
   }> {
@@ -1492,6 +1516,41 @@ export class DictionaryService {
         prev: prevState.events[id],
         next: changedEvents[id],
       }));
+      // The quota counts the distinct objects of the accepted inventory only:
+      // envelopes without their line feeds, each retained body size once, and
+      // the selection objects. History, orphans and derived data stay out.
+      const pendingBodies = new Map<string, number>();
+      for (const { prev, next } of transitions) {
+        const pr = prev?.body_hash && prev.header.content ? `${prev.body_hash}|${prev.header.content.bytes}` : null;
+        const nr = next.body_hash && next.header.content ? `${next.body_hash}|${next.header.content.bytes}` : null;
+        if (pr === nr) continue;
+        if (pr) pendingBodies.set(pr, (pendingBodies.get(pr) ?? 0) - 1);
+        if (nr) pendingBodies.set(nr, (pendingBodies.get(nr) ?? 0) + 1);
+      }
+      let bodyBytesDelta = 0;
+      for (const [key, delta] of pendingBodies) {
+        const old = kept.retainedBodySizes.get(key) ?? 0;
+        const size = Number(key.slice(key.lastIndexOf("|") + 1));
+        if (old === 0 && old + delta > 0) bodyBytesDelta += size;
+        else if (old > 0 && old + delta <= 0) bodyBytesDelta -= size;
+      }
+      const addedSelections = selections.filter(
+        (hash) => !prevState.selections.includes(hash),
+      );
+      let selectionDelta = 0;
+      for (const hash of addedSelections)
+        selectionDelta += kept.selectionSizes.get(hash) ?? 0;
+      const bytes =
+        kept.envelopes.bytes().byteLength -
+        kept.envelopes.ids.length +
+        kept.retainedBodyBytes +
+        bodyBytesDelta +
+        kept.selectionBytes +
+        selectionDelta;
+      undo.push(() => {
+        kept.retainedBodyBytes -= bodyBytesDelta;
+        kept.selectionBytes -= selectionDelta;
+      });
       return {
         snapshot: {
           snapshot: contentHash(manifestBytes),
@@ -1501,8 +1560,11 @@ export class DictionaryService {
           bodies,
           import_selections: selections,
         },
+        bytes,
         rollback,
         commit: () => {
+          kept.retainedBodyBytes += bodyBytesDelta;
+          kept.selectionBytes += selectionDelta;
           for (const [bh, delta] of bodyDeltas) {
             const c = (kept.bodyCounts.get(bh) ?? 0) + delta;
             if (c > 0) kept.bodyCounts.set(bh, c);
@@ -2392,6 +2454,42 @@ export class DictionaryService {
           "/envelope/header/action/kind",
         );
   }
+  /** The accepted inventory bytes now, from the kept state. */
+  private keptBytes(kept: KeptAdmissionState): number {
+    return (
+      kept.envelopes.bytes().byteLength -
+      kept.envelopes.ids.length +
+      kept.retainedBodyBytes +
+      kept.selectionBytes
+    );
+  }
+  /** Refuse growth past the quota only. Equality and no growth always pass. */
+  private checkQuota(currentBytes: number, nextBytes: number): void {
+    const quota = this.options.storageQuotaBytes;
+    if (quota === undefined) return;
+    if (nextBytes > quota && nextBytes > currentBytes)
+      throw new ApiError(
+        503,
+        "storage_quota",
+        "This server has no room for more records at the moment. The browser sends the record again later.",
+        null,
+        null,
+        3600,
+      );
+  }
+  /** Read the canonical size of each accepted selection once, under the lock. */
+  private async learnSelectionSizes(
+    state: State,
+    kept: KeptAdmissionState,
+  ): Promise<void> {
+    for (const hash of state.selections) {
+      if (kept.selectionSizes.has(hash)) continue;
+      const raw = await this.objects.get(hash);
+      const size = raw?.byteLength ?? 0;
+      kept.selectionSizes.set(hash, size);
+      kept.selectionBytes += size;
+    }
+  }
   /** One rate slot, or the refusal that names the scope and the wait. */
   private takeRate(scope: "key" | "network", id: string): void {
     if (!this.writeRates) return;
@@ -2619,6 +2717,8 @@ export class DictionaryService {
             projections,
             semanticProjections,
           );
+        if (gated) await this.learnSelectionSizes(state, kept);
+        const beforeBytes = this.keptBytes(kept);
         const staged = await this.stageSnapshot(
           kept,
           state,
@@ -2629,6 +2729,7 @@ export class DictionaryService {
         );
         let committed = false;
         try {
+          if (gated) this.checkQuota(beforeBytes, staged.bytes);
           const { snapshot } = staged;
           const nextRevision = state.revision + 1;
           const committedState = await this.coordinator.applyAdmission(
@@ -3045,9 +3146,13 @@ export class DictionaryService {
               revision: state.revision + 1,
               selections: [...state.selections, selection.hash],
             };
+            await this.learnSelectionSizes(state, kept);
+            kept.selectionSizes.set(selection.hash, selection.bytes);
+            const beforeBytes = this.keptBytes(kept);
             const staged = await this.stageSnapshot(kept, state, {}, next.selections, []);
             let committed = false;
             try {
+              this.checkQuota(beforeBytes, staged.bytes);
               next.snapshot = staged.snapshot.snapshot;
               committed = await this.coordinator.compareAndSwap(state.revision, next, staged.snapshot, []);
               if (committed) {
