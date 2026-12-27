@@ -1493,9 +1493,28 @@ for (const viewport of [
       await open(page, "/identity/transfer");
       await expect(page.getByText(/0 known heads/)).toBeVisible();
       await check("handover-new-key");
-      await open(page, "/identity/compromise");
+      const identity = await page.evaluate(
+        () =>
+          new Promise<string>((resolve, reject) => {
+            const request = indexedDB.open("jbovlacku-browser-v1");
+            request.onerror = () => reject(request.error);
+            request.onsuccess = () => {
+              const db = request.result;
+              const get = db.transaction("keys").objectStore("keys").get("selected");
+              get.onerror = () => reject(get.error);
+              get.onsuccess = () => {
+                db.close();
+                resolve((get.result as { identity: string }).identity);
+              };
+            };
+          }),
+      );
+      await open(
+        page,
+        `/identity/compromise?key=${encodeURIComponent(identity)}`,
+      );
       await expect(
-        page.getByRole("heading", { name: "Preview", exact: true }),
+        page.getByRole("heading", { name: /Preview for / }),
       ).toBeVisible();
       await check("compromise-empty-frontier");
       await open(page, "/identity/transfer");
@@ -1535,10 +1554,10 @@ for (const viewport of [
       await unlock.getByRole("button", { name: "Unlock", exact: true }).click();
       await expect(
         page.getByRole("region", { name: "Handover status", exact: true }),
-      ).toContainText("Handover complete");
+      ).toContainText("Both events delivered.");
       await open(page, "/identity");
       await expect(
-        page.getByRole("link", { name: "Report it stolen", exact: true }),
+        page.getByRole("link", { name: /^Report it stolen / }),
       ).toBeVisible();
       await check("identity-after-handover");
       await open(page, "/outbox");
@@ -1621,7 +1640,7 @@ for (const viewport of [
       await expect(
         page.getByRole("region", { name: "Handover status", exact: true }),
       ).toContainText(
-        "Transfer unavailable in this browser, acceptance unavailable in this browser",
+        "Transfer unavailable in this browser. Acceptance unavailable in this browser.",
       );
       await expect(
         page

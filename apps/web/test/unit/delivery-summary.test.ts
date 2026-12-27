@@ -9,6 +9,7 @@ import {
   announce,
   groupSummary,
   handoverModel,
+  noticeModel,
   headerModel,
   judgmentLabel,
   outboxModel,
@@ -425,43 +426,48 @@ test("a handover is complete only with both saved acceptances", () => {
       ...(pairs.map((pair) => pair && one(...pair)) as [never, never]),
     ).headline;
   const receipt = unsaved(accepted);
-  assert.match(headline([accepted], [accepted]), /^Handover complete\./);
-  assert.match(headline([accepted], undefined), /unavailable in this browser/);
+  const pending = {
+    state: "accepted" as const,
+    receipt: { interpretation: "pending", reasons: ["index_lag"] },
+  } as Partial<PeerDelivery>;
+  assert.equal(headline([pending], [pending]), "Both events delivered.");
+  assert.doesNotMatch(headline([pending], [pending]), /active/);
+  assert.equal(headline([accepted], [accepted]), "Both events delivered.");
+  assert.equal(
+    headline([accepted], undefined),
+    "Transfer delivered. Acceptance unavailable in this browser.",
+  );
   assert.equal(
     headline([accepted], [SENT, receipt]),
-    "Both events were accepted. This browser still needs to save a receipt.",
+    "Transfer delivered. Acceptance accepted, saving the receipt.",
   );
   assert.equal(
     headline([SENT, receipt], [{}]),
-    "Old key retired locally. Transfer accepted, saving the receipt, acceptance waiting.",
+    "Transfer accepted, saving the receipt. Acceptance waiting.",
   );
-  assert.equal(
-    headline([{}], [{}]),
-    "Old key retired locally. Both events are waiting to upload.",
-  );
+  assert.equal(headline([{}], [{}]), "Transfer waiting. Acceptance waiting.");
   assert.equal(
     headline([accepted], [SENT]),
-    "Old key retired, acceptance unconfirmed.",
+    "Transfer delivered. Acceptance unconfirmed.",
   );
   assert.equal(
     headline([REFUSED], [accepted]),
-    "Acceptance delivered, transfer refused.",
+    "Transfer refused. Acceptance delivered.",
   );
-  const refusal = "Transfer refused, acceptance refused.";
   assert.equal(
     headline([REFUSED], [REFUSED]),
-    `Old key retired locally. ${refusal}`,
+    "Transfer refused. Acceptance refused.",
   );
-  assert.match(
+  assert.equal(
     headline([SENT, { work: "lookup" }], undefined),
-    /Transfer unconfirmed, acceptance unavailable in this browser/,
+    "Transfer unconfirmed. Acceptance unavailable in this browser.",
   );
   const empty = record({});
   assert.doesNotMatch(handoverModel(empty, empty).headline, /complete/);
   const stopped = record({ self: [{}] }, { stopped: true });
   assert.equal(
     handoverModel(stopped, stopped).headline,
-    "Old key retired locally. Transfer stopped, acceptance stopped.",
+    "Transfer stopped. Acceptance stopped.",
   );
   // The other recipient still waits.
   for (const saved of [accepted, SENT, REFUSED])
@@ -475,6 +481,13 @@ test("a handover is complete only with both saved acceptances", () => {
     "Transfer: self: Delivered.",
     "Acceptance: not in this browser's outbox.",
   ]);
+  assert.equal(noticeModel(one(accepted)).headline, "Notice delivered.");
+  assert.equal(
+    noticeModel(undefined).headline,
+    "Notice unavailable in this browser.",
+  );
+  assert.equal(noticeModel(one({})).headline, "Notice waiting.");
+  assert.match(noticeModel(one(accepted)).lines[0], /^Notice: self: /);
 });
 
 const member = (
