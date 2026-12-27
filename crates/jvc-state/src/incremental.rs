@@ -14248,6 +14248,171 @@ mod rebuild_tests {
     }
 
     #[test]
+    fn rafsi_gate_invalid_body_decides_nothing() {
+        let def_template: Value = serde_json::from_str(include_str!(
+            "../../jvc-core/tests/fixtures/definition.json"
+        ))
+        .unwrap();
+        let (view, view_body) = event(
+            3,
+            1,
+            json!({"kind":"view.publish","parents":[]}),
+            Some(json!({
+                "name":"no imports","description":[],"roots":[],
+                "rafsi_threshold":{"numerator":1,"denominator":1},
+                "H":{"numerator":3,"denominator":1},"alpha":{"numerator":1,"denominator":2},
+                "excluded":[],"calculation":"simple-routes-bounds-v1","work":10000,
+                "import_sets":[],"account_witnesses":[],"account_authority":false,"notes":[]
+            })),
+        );
+        let options = EvaluationOptions {
+            selected_view: view.id().into(),
+            overlay: None,
+            import_selections: BTreeMap::new(),
+            limits: Limits::default(),
+        };
+        let wa = json!({"language":"jbo","spelling":"bababa"});
+        let wb = json!({"language":"jbo","spelling":"babada"});
+        let aid = jvc_core::word_id(&wa).unwrap();
+        let pair_a = jvc_core::rafsi_pair_id(&aid, "bab").unwrap();
+        let body_a = json!({"word":wa.clone(),"rafsi":"bab","rationale":[["fixture"]],"sources":[],"legacy":null});
+        // A body that names another word: its hash matches the header, but the
+        // schema rejects it, so it can never become valid for this header.
+        let body_b =
+            json!({"word":wb,"rafsi":"bab","rationale":[["fixture"]],"sources":[],"legacy":null});
+        let mut d_body = def_template.clone();
+        d_body["word"] = wa.clone();
+        let mut d_body_b = def_template;
+        d_body_b["word"] = wb;
+        let base = |rows: &[(jvc_core::VerifiedEnvelope, Option<Vec<u8>>)]| {
+            let mut input = PreparedEvaluationInput::new(options.clone());
+            input.add_record(&view, view_body.as_deref());
+            for (ev, body) in rows {
+                input.add_record(ev, body.as_deref());
+            }
+            input.into_state()
+        };
+
+        // Claim gate: an active definition and a retired native claim close the
+        // claim gate. A stranger's invalid body decides nothing; a missing body
+        // stays unresolved. Both ID orders.
+        let (d_ev, d_bytes) = event(
+            10,
+            100,
+            json!({"kind":"definition.publish","word":aid,"language":"en","parents":[],"origin":"native"}),
+            Some(d_body),
+        );
+        let (c_ev, c_bytes) = event(
+            13,
+            10,
+            json!({"kind":"rafsi.publish","word":aid,"assignment":pair_a,"origin":"native"}),
+            Some(body_a.clone()),
+        );
+        let (s_ev, _) = event(
+            13,
+            11,
+            json!({"kind":"status.set","target":c_ev.id(),"value":"deprecated"}),
+            None,
+        );
+        let claim_rows = |stranger: &jvc_core::VerifiedEnvelope, body: Option<&Vec<u8>>| {
+            vec![
+                (d_ev.clone(), d_bytes.clone()),
+                (c_ev.clone(), c_bytes.clone()),
+                (s_ev.clone(), None),
+                (stranger.clone(), body.cloned()),
+            ]
+        };
+        for before in [true, false] {
+            let (stranger, s_body) = (1u8..=255)
+                .map(|n| {
+                    event(
+                        14,
+                        n,
+                        json!({"kind":"rafsi.publish","word":aid,"assignment":pair_a,"origin":"native"}),
+                        Some(body_b.clone()),
+                    )
+                })
+                .find(|(ev, _)| {
+                    if before {
+                        ev.id() < c_ev.id()
+                    } else {
+                        ev.id() > c_ev.id()
+                    }
+                })
+                .unwrap();
+            // Invalid body: the retired pair stays inactive.
+            let state = base(&claim_rows(&stranger, s_body.as_ref()));
+            assert_eq!(
+                state.evaluation().publications[c_ev.id()].eligible,
+                Eligibility::Inactive,
+                "invalid claim body, before={before}"
+            );
+            // Missing body: the pair stays unresolved.
+            let state = base(&claim_rows(&stranger, None));
+            assert_eq!(
+                state.evaluation().publications[c_ev.id()].eligible,
+                Eligibility::Unknown,
+                "missing claim body, before={before}"
+            );
+        }
+
+        // Definition gate: an active claim and retired definitions close the
+        // definition gate. A stranger's invalid definition body decides nothing;
+        // a missing body stays unresolved. Both ID orders.
+        let (dc_ev, dc_bytes) = event(
+            13,
+            20,
+            json!({"kind":"rafsi.publish","word":aid,"assignment":pair_a,"origin":"native"}),
+            Some(body_a),
+        );
+        let (sd_ev, _) = event(
+            10,
+            101,
+            json!({"kind":"status.set","target":d_ev.id(),"value":"deprecated"}),
+            None,
+        );
+        let def_rows = |stranger: &jvc_core::VerifiedEnvelope, body: Option<&Vec<u8>>| {
+            vec![
+                (d_ev.clone(), d_bytes.clone()),
+                (sd_ev.clone(), None),
+                (dc_ev.clone(), dc_bytes.clone()),
+                (stranger.clone(), body.cloned()),
+            ]
+        };
+        for before in [true, false] {
+            let (stranger, s_body) = (1u8..=255)
+                .map(|n| {
+                    event(
+                        15,
+                        n,
+                        json!({"kind":"definition.publish","word":aid,"language":"en","parents":[],"origin":"native"}),
+                        Some(d_body_b.clone()),
+                    )
+                })
+                .find(|(ev, _)| {
+                    if before {
+                        ev.id() < dc_ev.id()
+                    } else {
+                        ev.id() > dc_ev.id()
+                    }
+                })
+                .unwrap();
+            let state = base(&def_rows(&stranger, s_body.as_ref()));
+            assert_eq!(
+                state.evaluation().publications[dc_ev.id()].eligible,
+                Eligibility::Inactive,
+                "invalid definition body, before={before}"
+            );
+            let state = base(&def_rows(&stranger, None));
+            assert_eq!(
+                state.evaluation().publications[dc_ev.id()].eligible,
+                Eligibility::Unknown,
+                "missing definition body, before={before}"
+            );
+        }
+    }
+
+    #[test]
     fn fast_append_on_shared_fork_charges_copied_state_and_refuses_tight_budget() {
         let build_fixture = |count: usize, traversal: Option<usize>| {
             let mut prepared = base();

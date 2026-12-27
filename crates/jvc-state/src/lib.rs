@@ -1831,11 +1831,20 @@ fn rafsi_eligibilities<'a>(
                 || r.reasons.contains("outside_retained_history")
         })
     };
+    // An authenticated body that fails the schema can never become valid, because
+    // the header pins its hash. Such a record decides nothing: it neither opens a
+    // gate nor keeps one from closing. A missing body stays unresolved.
+    let invalid_body = |id: &str| {
+        receipts
+            .get(id)
+            .is_some_and(|r| r.body.starts_with("invalid:"))
+    };
     let missing_selection = result.reasons.contains("import_selection_unavailable")
         || result.reasons.contains("selection_publications_pending");
     let unknown_word = result.publications.values().any(|p| {
         p.kind == "definition.publish"
             && !excluded(&p.id)
+            && !invalid_body(&p.id)
             && p.word.is_empty()
             && *eligibility_of(p) == Eligibility::Unknown
     });
@@ -1848,8 +1857,9 @@ fn rafsi_eligibilities<'a>(
         RAFSI_GATE_PUBLICATION_VISITS.with(|count| count.set(count.get() + 1));
         if p.kind == "definition.publish" && *eligibility_of(p) != Eligibility::NotSelected {
             if !effective(id) {
-                // Missing evidence blocks an all-deprecated result. Excluded history does not.
-                if !excluded(id) {
+                // Missing evidence blocks an all-deprecated result. Excluded history
+                // and an authenticated invalid body do not.
+                if !excluded(id) && !invalid_body(id) {
                     uncertain_words.insert(p.word.clone());
                 }
                 continue;
@@ -1882,7 +1892,10 @@ fn rafsi_eligibilities<'a>(
             definition_gates.get(word).copied().unwrap_or_default();
         let all_deprecated =
             deprecated && !uncertain_words.contains(word) && !missing_selection && !unknown_word;
-        let retained_claims: Vec<_> = ids.iter().filter(|id| !excluded(id)).collect();
+        let retained_claims: Vec<_> = ids
+            .iter()
+            .filter(|id| !excluded(id) && !invalid_body(id))
+            .collect();
         let active_claim = retained_claims.iter().any(|id| {
             let p = &result.publications[id.as_str()];
             effective(id)

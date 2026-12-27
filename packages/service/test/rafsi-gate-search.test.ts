@@ -9,6 +9,9 @@ import {
   createEvent,
   wordId,
   rafsiPairId,
+  signHeader,
+  contentHash,
+  canonicalize,
   utf8,
 } from "../../core/src/index.ts";
 import { DictionaryService } from "../src/service.ts";
@@ -209,6 +212,108 @@ test("an unselected import does not return a retired rafsi to search", async () 
     importClaimBody,
   );
   await service.admitMany([utf8(JSON.stringify(importClaim))]);
+  assert.deepEqual(await previewRafsi(), []);
+  assert.equal(await assignmentStatus(), "inactive");
+  coordinator.close();
+});
+
+test("a stranger's invalid body does not return a retired rafsi to search", async () => {
+  const { objects, coordinator, options } = await instance();
+  const wid = wordId(word);
+  const pair = rafsiPairId(wid, "ban");
+  const definition = createEvent(
+    seed,
+    [],
+    "1".repeat(32),
+    {
+      kind: "definition.publish",
+      word: wid,
+      language: "en",
+      parents: [],
+      origin: "native",
+    },
+    definitionBody,
+  );
+  const claim = createEvent(
+    seed,
+    [],
+    "2".repeat(32),
+    { kind: "rafsi.publish", word: wid, assignment: pair, origin: "native" },
+    claimBody,
+  );
+  const view = createEvent(
+    seed,
+    [],
+    "3".repeat(32),
+    { kind: "view.publish", parents: [] },
+    {
+      name: "No imports",
+      description: [],
+      roots: [
+        { identity: identityFromSeed(seed), q: { numerator: 1, denominator: 1 } },
+      ],
+      rafsi_threshold: { numerator: 1, denominator: 1 },
+      H: { numerator: 3, denominator: 1 },
+      alpha: { numerator: 1, denominator: 2 },
+      excluded: [],
+      calculation: "simple-routes-bounds-v1",
+      work: 1000,
+      import_sets: [],
+      account_witnesses: [],
+      account_authority: false,
+      notes: [],
+    },
+  );
+  const service = new DictionaryService(objects, coordinator, {
+    ...options,
+    selectedView: view.envelope.id,
+  });
+  await service.admitMany(
+    [definition, claim, view].map((value) => utf8(JSON.stringify(value))),
+  );
+  const retire = createEvent(
+    seed,
+    [view.envelope.id],
+    "4".repeat(32),
+    { kind: "status.set", target: claim.envelope.id, value: "deprecated" },
+    null,
+  );
+  await service.admitMany([utf8(JSON.stringify(retire))]);
+
+  const previewRafsi = async () => {
+    const response = await service.fetch(
+      request("/search?q=language&language=en"),
+    );
+    const body: any = await response.json();
+    assert.equal(body.hits.length, 1);
+    return body.hits[0].preview.rafsi;
+  };
+  const assignmentStatus = async () => {
+    const response = await service.fetch(request(`/words/${wid}`));
+    const body: any = await response.json();
+    const assignment = body.assignments.find((a: any) => a.id === pair);
+    return assignment?.status;
+  };
+  assert.deepEqual(await previewRafsi(), []);
+  assert.equal(await assignmentStatus(), "inactive");
+
+  // A stranger signs a same-word claim header but supplies a body naming
+  // another word. The hash authenticates those exact bytes, so the body is
+  // invalid forever. It decides nothing: the retired pair stays inactive.
+  const strangerSeed = new Uint8Array(32).fill(25);
+  const badBody = { ...claimBody, word: { language: "jbo", spelling: "blanu" } };
+  const badBytes = utf8(canonicalize(utf8(JSON.stringify(badBody))));
+  const badEnvelope = signHeader(strangerSeed, {
+    version: 1,
+    issuer: identityFromSeed(strangerSeed),
+    previous: [view.envelope.id],
+    nonce: "6".repeat(32),
+    action: { kind: "rafsi.publish", word: wid, assignment: pair, origin: "native" },
+    content: { hash: contentHash(badBytes), bytes: badBytes.length },
+  });
+  await service.admitMany([
+    utf8(JSON.stringify({ envelope: badEnvelope, body: badBody })),
+  ]);
   assert.deepEqual(await previewRafsi(), []);
   assert.equal(await assignmentStatus(), "inactive");
   coordinator.close();
