@@ -29,7 +29,8 @@ Waiting records include offline failure, refusal, and unknown delivery. Stopped 
 Normal transient sends and accepted index lag remain excluded.
 Its details show independent outcomes for each peer. An ordinary transient send does not display it.
 
-The footer includes the active view link, Settings, About, and Source on every page.
+The footer includes the active view link, Recent, Settings, About, and Source on every page.
+Recent opens `/recent`.
 Settings opens `/preferences`. Its groups are Languages, Assistance, Search, Appearance, Servers, and Your data. Assistance has one checkbox, “Use AI assistance”. When it is off, every AI tagged button and suggestion panel disappears without leaving a gap.
 For a personal view, its label reads “Trust: personal view.” The label follows the actual selected mode.
 The footer uses 13px text, 14px vertical padding, and gaps of 6px by 18px.
@@ -217,6 +218,23 @@ Each group ends with its remaining count and “Show all.” The page then shows
 Lexical counts and these controls appear before meaning search finishes. Lexical expansion remains available while meaning work waits.
 A rafsi query shows its word relation, for example “cku ← cukta,” and retains assignment conflicts.
 No official badge appears. No identity, key prompt, or general activity feed precedes reading.
+
+## Recent submissions screen
+
+The page is `/recent`. The home page stays the search page.
+The main column uses the search width of 40rem.
+The heading, the introduction, the time note, and the delay note use the sentences in the frontend guide.
+The controls are the checkbox `Include retired results` and the button `Refresh`.
+The checkbox is off until the reader turns it on. The address is then `/recent?retired=1`.
+Back and Forward restore that choice.
+Each row links the kind, the spelling, and the signing key.
+A claim row also links the rafsi.
+The seen time uses `YYYY-MM-DD HH:mm UTC`.
+The receipt disclosure names the server and uses `YYYY-MM-DD HH:mm:ss.SSS UTC`.
+Long spellings wrap. The page fits a screen 360px wide.
+On a phone, the same column stays. The controls wrap onto the next line.
+The reader presses `Show older submissions` to load the next part.
+The page does not load that part by itself.
 
 ## Word screen
 

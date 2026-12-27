@@ -93,6 +93,14 @@ The table below lists every file and subdirectory in `JVC_DATA_DIR` and what los
 | `.node-data-lock.owner`      | The role and process ID of the last process that took the lock, for the error message   | Nothing                               |
 | `indexes.sqlite`             | Unused legacy search database. Delete it when the server is stopped                     | Nothing                               |
 
+`coordinator.sqlite` also holds the tables `submissions` and `submission_seq`.
+Those tables start empty in this release. The server does not fill them from older receipts.
+Each row stores the server clock at first acceptance. It does not store an author date.
+When text is withheld, this release does not delete the row.
+A restore keeps each saved number and server id.
+The next submission sorts above the highest restored number.
+A new server id applies only to rows accepted after the restore.
+
 An index in `semantic-vectors.sqlite` without layout version 1 stays unchanged.
 The server starts. Meaning search stays off. Word pages, exact search, and publication continue.
 

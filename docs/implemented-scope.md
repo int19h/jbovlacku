@@ -51,6 +51,9 @@ A lock of the operating system lets one process at a time use a data directory. 
 The [operator guide](operator.md) describes health checks, restarts, and the files of the data directory.
 
 The Node.js server uses local object files and SQLite for admission, receipts, snapshots, search packages, and dictionary API reads.
+`GET /api/v1/recent` serves rows recorded on the first public admission of a native definition or rafsi claim.
+The service can export and restore that log as an ordered member.
+The backup command for this member is not built yet. A policy that removes withheld text is not built yet.
 Derived search package parts live in `package-parts/`, package manifests are served from memory, and parts outside cached package sets are deleted 60 minutes after their last reference.
 The native `jvc` command reads, writes, validates, and merges dictionary carriers. It also reads exact committed Git trees locally.
 Carrier reads and `jvc` file inputs have no total size quota by default. Optional local quotas can be set with the carrier `*_with_limits` forms. The `jvc --input-limit BYTES` flag applies only to direct FILE arguments, including `--selection FILE` and `--policy FILE` arguments. Carrier DIRECTORY and REPOSITORY reads use `ReadLimits`, not that flag. Per-file and per-record bounds stay in force, and JSONL inputs are read one record at a time.
@@ -200,6 +203,10 @@ Remote search includes them through its retired-results filter and shows each pu
 Reads pinned to an earlier retained snapshot use that snapshot's state. Word pages and remote searches also use their requested view.
 The author of a native definition can retire and restore it from the word page and the definition page, also with a successor key after an accepted handover. One signed record settles a conflict between devices.
 The card shows the status to every reader and shows the author the saved choice, its delivery and the known result. Rafsi claims and imported definitions have no such controls yet.
+
+`/recent` shows that log to a reader with no key and no downloaded package.
+The footer and an empty search link to it. A local package does not remove that empty-search link.
+A nonempty query does not add that link. The page shows at most 20 matches, dates use UTC, and retired rows stay hidden until the reader asks for them.
 
 ## Keys, identities, and delivery
 
