@@ -506,42 +506,46 @@ export function outboxModel(records: RecordSummary[], own: Envelope[] | null) {
   };
 }
 
+/**
+ * The delivery state of one saved record.
+ * A delivered record is also accepted, so delivery comes first.
+ */
+export function memberState(record: RecordSummary | undefined): string {
+  if (!record) return "unavailable in this browser";
+  if (record.delivered) return "delivered";
+  if (record.accepted) return "accepted, saving the receipt";
+  if (record.saving)
+    return record.row.stopped
+      ? "stopped, saving a delivery result"
+      : "saving a delivery result";
+  if (record.row.stopped) return "stopped";
+  if (record.pairs.some(({ outcome }) => outcome === "refused"))
+    return "refused";
+  return record.unconfirmed ? "unconfirmed" : "waiting";
+}
+const memberLine = (name: string, record: RecordSummary | undefined) =>
+  record
+    ? `${name}: ${record.pairs.map(({ label, text }) => `${label}: ${text}`).join(" ")}`
+    : `${name}: not in this browser's outbox.`;
 /** Both events of a handover. A record is absent when its row is gone. */
 export function handoverModel(
   transfer: RecordSummary | undefined,
   accept: RecordSummary | undefined,
 ) {
-  const word = (record: RecordSummary | undefined) => {
-    if (!record) return "unavailable in this browser";
-    if (record.accepted) return "accepted, saving the receipt";
-    if (record.saving)
-      return record.row.stopped
-        ? "stopped, saving a delivery result"
-        : "saving a delivery result";
-    if (record.row.stopped) return "stopped";
-    if (record.pairs.some(({ outcome }) => outcome === "refused"))
-      return "refused";
-    return record.unconfirmed ? "unconfirmed" : "waiting";
-  };
-  const line = (name: string, record: RecordSummary | undefined) =>
-    record
-      ? `${name}: ${record.pairs.map(({ label, text }) => `${label}: ${text}`).join(" ")}`
-      : `${name}: not in this browser's outbox.`;
   const complete = Boolean(transfer?.delivered && accept?.delivered);
   return {
     complete,
     headline: complete
-      ? "Handover complete. The new key is active, and the old key is retired."
-      : transfer?.accepted && accept?.accepted
-        ? "Both events were accepted. This browser still needs to save a receipt."
-        : transfer?.delivered
-          ? `Old key retired, acceptance ${word(accept)}.`
-          : accept?.delivered
-            ? `Acceptance delivered, transfer ${word(transfer)}.`
-            : word(transfer) === "waiting" && word(accept) === "waiting"
-              ? "Old key retired locally. Both events are waiting to upload."
-              : `Old key retired locally. Transfer ${word(transfer)}, acceptance ${word(accept)}.`,
-    lines: [line("Transfer", transfer), line("Acceptance", accept)],
+      ? "Both events delivered."
+      : `Transfer ${memberState(transfer)}. Acceptance ${memberState(accept)}.`,
+    lines: [memberLine("Transfer", transfer), memberLine("Acceptance", accept)],
+  };
+}
+/** One saved theft notice. A missing row uses the same missing state. */
+export function noticeModel(record: RecordSummary | undefined) {
+  return {
+    headline: `Notice ${memberState(record)}.`,
+    lines: [memberLine("Notice", record)],
   };
 }
 

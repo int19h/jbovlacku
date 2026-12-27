@@ -1812,8 +1812,11 @@ The user approves the successor fingerprint before the app signs either event.
 After a successful handover, offer explicit migration of public heeds and root allocations. The user approves those actions separately.
 Explain that retired-key possession can still disrupt inherited references and contested status authority.
 The app signs the old-key transfer and the new-key acceptance locally, then stores both in the outbox before upload.
-Upload can be partial. The headline names the state of each event, for example “Old key retired, acceptance waiting”, “acceptance unconfirmed”, “refused” or “stopped”, until both events arrive at the selected peer. A missing handover record is unavailable in this browser. A failed read shows a notice beside the last known state until a newer read succeeds.
-The banner follows delivery notifications as the state changes. It offers no manual re-check. Its “Not delivered” link leads to the outbox, where Try now and Resume retry delivery.
+Upload can be partial. Your key shows delivery for each record. Before the first read the status says “Checking delivery…”. When both records are delivered the headline is “Both events delivered.” Otherwise it is “Transfer {state}. Acceptance {state}.” A finished record uses “delivered”. The other states stay, including “unavailable in this browser” when a row is missing. The page also says “Whether trust and votes carry over depends on the history each server knows.” The headline names delivery.
+A missing handover record is unavailable in this browser. A failed read shows a notice beside the last known state until a newer read succeeds.
+The banner follows delivery notifications as the state changes. It offers no manual re-check and it does not poll. Its “Not delivered” link leads to the outbox, where Try now and Resume retry delivery.
+After the signatures are saved the page says “This browser switched from A to B.” A learned transfer with no saved pair offers “Check existing transfer” for that key. Start names the same key. The search does not offer another transfer. A backup for a different key stays in this profile, with its drafts and unsent records.
+A saved notice uses its id and the same delivery summary. The headline is “Notice {state}.” A learned notice with no saved row says “A theft notice exists for K. Ordinary actions with K are disabled.” The address of the notice page names one key. The list, the counts, and the approval use one preview.
 
 It retains the new encrypted key and the acceptance event for retry.
 If new evidence withdraws known continuity, show that change and the responsible event IDs. Recompute inherited judgments and trust.
