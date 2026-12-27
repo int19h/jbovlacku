@@ -314,9 +314,11 @@ export class Session {
       learnedNotice,
     };
   }
-  /** Why ordinary signing is disabled for an identity, or null. */
-  async signingDisabled(identity: string): Promise<string | null> {
-    const facts = await this.keyFacts(identity);
+  /** Why ordinary signing is disabled, from facts already read, or null. */
+  signingSentence(
+    facts: Awaited<ReturnType<Session["keyFacts"]>>,
+    identity: string,
+  ): string | null {
     const name = shortIdentity(identity);
     if (facts.learnedNotice && !facts.savedNotice)
       return `A theft notice exists for ${name}. Ordinary actions with ${name} are disabled.`;
@@ -325,6 +327,10 @@ export class Session {
     if (facts.handover || facts.transferKnown)
       return "This key signed a handover and is retired. Ordinary actions from it are disabled.";
     return null;
+  }
+  /** Why ordinary signing is disabled for an identity, or null. */
+  async signingDisabled(identity: string): Promise<string | null> {
+    return this.signingSentence(await this.keyFacts(identity), identity);
   }
   async markBackupTested() {
     if (!this.backup) return;

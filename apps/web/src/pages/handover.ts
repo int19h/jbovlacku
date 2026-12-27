@@ -808,7 +808,6 @@ export async function handoverPage(
         recoveryApproval.end(attempt);
         return;
       }
-      const mark = `${chosen.name}\n${chosen.size}\n${chosen.lastModified}`;
       const copy = {
         transferId: g.existingTransfer!.id,
         successor: g.existingTransfer!.successor,
@@ -821,24 +820,16 @@ export async function handoverPage(
       let signing = false;
       let navigated = false;
       let returnFocus = false;
-      const currentFileMark = () => {
-        const liveFile = file.input.files?.[0];
-        return liveFile
-          ? `${liveFile.name}\n${liveFile.size}\n${liveFile.lastModified}`
-          : "";
-      };
       try {
         if (chosen.size > 16384) throw new Error("The backup exceeds 16 KiB.");
         const backup = parseBackup(await copy.file.text());
         if (!context.live() || !recoveryApproval.owns(attempt)) return;
-        if (currentFileMark() !== mark) return;
         if (backup.identity !== copy.successor)
           throw new Error(
             "This backup does not recover the transfer's successor key.",
           );
         const key = await unlockKey(backup, pass.input.value);
         if (!context.live() || !recoveryApproval.owns(attempt)) return;
-        if (currentFileMark() !== mark) return;
         let fresh: Gathered;
         returnFocus = document.activeElement === submit;
         submit.disabled = true;

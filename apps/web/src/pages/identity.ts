@@ -241,7 +241,7 @@ export async function identityPage(
         `handover:${backup.identity}`,
       )) ?? null;
     facts = await session.keyFacts(backup.identity);
-    disabled = await session.signingDisabled(backup.identity);
+    disabled = session.signingSentence(facts, backup.identity);
     retiredKeys = await session.retiredBackups();
   } catch {
     keyCheckError = true;

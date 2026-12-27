@@ -82,6 +82,11 @@ function plainOf(body: unknown, kind: string): string | null {
 function clip(plain: string): string {
   return plain.length > 60 ? `${plain.slice(0, 60)}…` : plain;
 }
+const TARGET_TEXT = new Set(["judgment.set", "status.set", "import.status"]);
+const EXPLAINED = new Set(["judgment.set", "status.set", "import.status", "report.set", "trust.set"]);
+function noteOf(body: unknown, kind: string): string {
+  return EXPLAINED.has(kind) ? plainOf(body, "definition.publish") ?? "" : "";
+}
 function headerText(envelope: Envelope): string {
   const action = envelope.header.action;
   const lines = [`Action ${action.kind}`];
@@ -191,13 +196,12 @@ export async function compromisePage(
   });
   main.append(keyField.wrapper);
   const historyBox = el("section", { "aria-labelledby": "h-history" });
-  historyBox.append(
-    el("h2", {
-      id: "h-history",
-      class: "section",
-      text: "Choose the last trusted records",
-    }),
-  );
+  const historyTitle = el("h2", {
+    id: "h-history",
+    class: "section",
+    text: "Choose the last trusted records",
+  });
+  historyBox.append(historyTitle);
   const listBox = el("div", { class: "stack", "aria-live": "polite" });
   historyBox.append(listBox);
   main.append(historyBox);
@@ -230,6 +234,7 @@ export async function compromisePage(
   let rowMarks: { id: string; mark: HTMLElement }[] = [];
   let textChain: Promise<void> = Promise.resolve();
   let signButton: HTMLButtonElement | null = null;
+  let formClosed = false;
   const noticeApproval = createApproval();
   const noticeFacts = (): ApprovalFacts => ({
     live: context.live(),
@@ -291,9 +296,12 @@ export async function compromisePage(
     const index = await localTransports(identity);
     if (generation !== loadGeneration || !context.live() || !history) return;
     const words = new Map<string, string>();
+    const localPlain = new Map<string, string>();
     for (const [id, transport] of index) {
       const spelling = spellingOf(transport.body);
       if (spelling) words.set(id, spelling);
+      const plain = plainOf(transport.body, transport.envelope.header.action.kind);
+      if (plain) localPlain.set(id, plain);
     }
     const { order } = causalOrder(history);
     if (!order.length)
@@ -330,12 +338,19 @@ export async function compromisePage(
         typeof envelope.header.action.target === "string"
           ? envelope.header.action.target
           : "";
+      const own =
+        loadedText.get(envelope.id) ?? plainOf(transport.body, kind) ?? "";
       const row = {
         id: envelope.id,
         subject: "",
         action: described.action,
         excerpt: "",
-        full: loadedText.get(envelope.id) ?? plainOf(transport.body, kind) ?? "",
+        full:
+          own ||
+          (TARGET_TEXT.has(kind) && target.startsWith("jve1:")
+            ? localPlain.get(target) ?? ""
+            : ""),
+        note: noteOf(transport.body, kind),
       };
       if (target.startsWith("jve1:")) row.subject = words.get(target) ?? "";
       else if (described.subject.startsWith("ed25519:"))
@@ -394,33 +409,37 @@ export async function compromisePage(
       const detail = el("div");
       detail.hidden = true;
       const textLine = el("p", { class: "small" });
+      const noteLine = el("p", { class: "small" });
+      noteLine.hidden = true;
       detail.append(
         el("p", { class: "fingerprint", text: envelope.id }),
         el("p", { class: "small", text: headerText(envelope) }),
         textLine,
+        noteLine,
       );
+      const showLines = () => {
+        textLine.textContent = row.full || "Text unavailable.";
+        noteLine.textContent = row.note;
+        noteLine.hidden = !row.note;
+      };
       const show = button(
         "Show record",
         () => {
           detail.hidden = !detail.hidden;
           show.setAttribute("aria-expanded", detail.hidden ? "false" : "true");
           if (detail.hidden) return;
-          if (row.full) {
-            textLine.textContent = row.full;
-            return;
-          }
+          const offline = app.offlineSigning.value;
+          if (row.full || row.note || offline) showLines();
+          if (offline || (row.full && (row.note || !EXPLAINED.has(kind)))) return;
           const shown = loadGeneration;
           textChain = textChain.then(async () => {
-            if (shown !== loadGeneration || !detail.isConnected || detail.hidden)
+            if (
+              shown !== loadGeneration ||
+              !detail.isConnected ||
+              detail.hidden ||
+              app.offlineSigning.value
+            )
               return;
-            if (row.full) {
-              textLine.textContent = row.full;
-              return;
-            }
-            if (app.offlineSigning.value) {
-              textLine.textContent = "Text unavailable.";
-              return;
-            }
             try {
               const loaded = await loadRecord(envelope.id);
               if (shown !== loadGeneration || !detail.isConnected) return;
@@ -437,29 +456,38 @@ export async function compromisePage(
                 !/^(?:jve1:|jvw1:|jvr1:|ed25519:)/.test(named.subject)
               )
                 row.subject = named.subject;
-              if (!row.subject && target.startsWith("jve1:")) {
+              if (!row.note) row.note = noteOf(loaded.body, kind);
+              const own = plainOf(loaded.body, kind) ?? "";
+              let targetPlain = "";
+              if (
+                target.startsWith("jve1:") &&
+                (!row.subject || (TARGET_TEXT.has(kind) && !own))
+              ) {
                 const targetRecord = await loadRecord(target);
                 if (shown !== loadGeneration || !detail.isConnected) return;
                 const targetSpelling = spellingOf(targetRecord.body);
-                if (targetSpelling) {
+                if (targetSpelling && !row.subject) {
                   row.subject = targetSpelling;
                   words.set(target, targetSpelling);
                 }
+                targetPlain =
+                  plainOf(
+                    targetRecord.body,
+                    targetRecord.envelope.header.action.kind,
+                  ) ?? "";
+                if (targetPlain) localPlain.set(target, targetPlain);
               }
-              const full = plainOf(loaded.body, kind) ?? "";
-              paintName();
-              if (!full) {
-                textLine.textContent = "Text unavailable.";
-                return;
+              const full = own || targetPlain;
+              if (full) {
+                row.full = full;
+                row.excerpt = clip(full);
+                loadedText.set(envelope.id, full);
               }
-              row.full = full;
-              row.excerpt = clip(full);
-              loadedText.set(envelope.id, full);
               paintName();
-              textLine.textContent = full;
+              showLines();
             } catch {
               if (shown !== loadGeneration || !detail.isConnected) return;
-              textLine.textContent = "Text unavailable.";
+              showLines();
             }
           });
         },
@@ -631,10 +659,40 @@ export async function compromisePage(
     previewBody.replaceChildren();
     actionBox.replaceChildren();
   };
+  const showSaved = (id: string) => {
+    formClosed = true;
+    history = null;
+    failure = null;
+    safe.clear();
+    acknowledge = false;
+    approveEmpty = false;
+    noticeApproval.cancel();
+    historyTitle.hidden = true;
+    previewBox.hidden = true;
+    actionBox.hidden = true;
+    signButton = null;
+    resetPreview();
+    listBox.replaceChildren(
+      noticeAction(
+        `This browser already saved a theft notice for ${compact(id)}.`,
+        link("Your key", "/identity"),
+      ),
+    );
+  };
   const load = async () => {
     const identity = keyField.input.value;
     if (!identity || !known.has(identity)) return;
     const generation = ++loadGeneration;
+    const saved = await app.store.get("keys", `compromised:${identity}`);
+    if (generation !== loadGeneration || !context.live()) return;
+    if (typeof saved === "string") {
+      showSaved(identity);
+      return;
+    }
+    formClosed = false;
+    historyTitle.hidden = false;
+    previewBox.hidden = false;
+    actionBox.hidden = false;
     if (indexedFor !== identity) {
       transportIndex = null;
       indexedFor = "";
@@ -864,8 +922,8 @@ export async function compromisePage(
         app.announce(SELECTED);
         return;
       }
-      if (mark) {
-        await showHistory(fresh);
+      if (typeof mark === "string") {
+        if (context.live()) showSaved(copy.identity);
         return;
       }
       if (!noticeApproval.freeze(noticeFacts(), attempt)) {
@@ -912,7 +970,8 @@ export async function compromisePage(
       );
     } finally {
       noticeApproval.end(attempt);
-      if (!context.live() || navigated || !noticeApproval.idle()) return;
+      if (!context.live() || navigated || formClosed || !noticeApproval.idle())
+        return;
       if (signing || !sign?.isConnected) {
         renderActions();
         focusIfBody(listBox, actionBox, keyField.input);
