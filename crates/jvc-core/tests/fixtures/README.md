@@ -39,7 +39,7 @@ Each case has a unique `name` and a `kind`. An expected error is a code, or a co
 | `address`  | `text`                                               | `address` and `origin`: the text is a signed address or a canonical origin.                                                          |
 | `language` | `text`                                               | `valid`: the text is a language tag.                                                                                                 |
 | `record`   | `key`, `header`, and `body` or `body_text`           | `error` for the envelope, or a verdict for `action` and `body`.                                                                      |
-| `state`    | `records`, `view`, and `without_bodies`              | Pairs of a path and the value at that path in the evaluation.                                                                        |
+| `state`    | `records`, `view`, `without_bodies`, and `selections` | Pairs of a path and the value at that path in the evaluation.                                                                        |
 | `import`   | `adapter`, `seed`, `roots`, `manifest`, and `source` | `carriers`: the `record` cases that the importer must write, in signing order. `unresolved`: the source records that it must report. |
 
 ## Record input
@@ -58,8 +58,13 @@ The script replaces these strings in a header, a body, and a state path:
 | `@id:CASE`                    | The event identifier of an earlier record.           |
 | `@word:SPELLING`              | The identifier of a plain spelling.                  |
 | `@pair:SPELLING/RAFSI`        | The identifier of a rafsi pair.                      |
-| `{"@sorted": [...]}`          | The listed strings in sorted order.                  |
+| `{"@sorted": [...]}`          | The listed ASCII strings in sorted order.            |
 | `{"@selection": [CASE, ...]}` | The hash of the sorted identifiers of these records. |
+
+A `state` case may name `selections`: a map of labels to lists of record names. The runner passes these
+selections to the evaluation unchanged, so a case can select some of an importer's publications and leave
+the rest unselected. Without `selections`, only the `import` cases use the short form where each import set
+selects every supplied publication of its importer.
 
 The importer nonces count from 1 in signing order. All records are synthetic.
 

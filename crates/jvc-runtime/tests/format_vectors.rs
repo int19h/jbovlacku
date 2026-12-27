@@ -162,26 +162,41 @@ fn record_case(name: &str, case: &Value) -> Record {
 }
 
 type Records = BTreeMap<String, Record>;
-fn evaluate(names: &BTreeSet<&str>, records: &Records, without: &[&str], view: &str) -> Value {
+fn evaluate(
+    names: &BTreeSet<&str>,
+    records: &Records,
+    without: &[&str],
+    view: &str,
+    explicit: Option<&Value>,
+) -> Value {
     let view = &records[view];
-    let policy: Value = serde_json::from_slice(view.body.as_deref().unwrap()).unwrap();
-    // Every import set in the vectors selects all supplied publications of its importer.
-    let selections = policy["import_sets"].as_array().unwrap().iter();
-    let selections: Map<String, Value> = selections
-        .filter_map(|set| {
-            let mut ids: Vec<_> = names
+    // A state case carries its selections; pass them through unchanged. The short
+    // form (every import set selects all supplied publications of its importer)
+    // remains only for the import cases.
+    let selections: Map<String, Value> = match explicit {
+        Some(selections) => selections.as_object().unwrap().clone(),
+        None => {
+            let policy: Value = serde_json::from_slice(view.body.as_deref().unwrap()).unwrap();
+            policy["import_sets"]
+                .as_array()
+                .unwrap()
                 .iter()
-                .map(|name| &records[*name])
-                .filter(|record| {
-                    record.header["issuer"] == set["importer"]
-                        && record.header["action"]["origin"] == "import"
+                .filter_map(|set| {
+                    let mut ids: Vec<_> = names
+                        .iter()
+                        .map(|name| &records[*name])
+                        .filter(|record| {
+                            record.header["issuer"] == set["importer"]
+                                && record.header["action"]["origin"] == "import"
+                        })
+                        .map(|record| record.id.as_str())
+                        .collect();
+                    ids.sort_unstable();
+                    (!ids.is_empty()).then(|| (text(&set["selection"]).to_owned(), json!(ids)))
                 })
-                .map(|record| record.id.as_str())
-                .collect();
-            ids.sort_unstable();
-            (!ids.is_empty()).then(|| (text(&set["selection"]).to_owned(), json!(ids)))
-        })
-        .collect();
+                .collect()
+        }
+    };
     let mut events = Vec::new();
     let mut bodies = Map::new();
     for name in names {
@@ -205,7 +220,13 @@ fn names(value: &Value) -> Vec<&str> {
 fn state_case(name: &str, case: &Value, records: &Records) {
     let view = text(&case["view"]);
     let set = names(&case["records"]).into_iter().chain([view]).collect();
-    let state = evaluate(&set, records, &names(&case["without_bodies"]), view);
+    let state = evaluate(
+        &set,
+        records,
+        &names(&case["without_bodies"]),
+        view,
+        Some(&case["derived"]["import_selections"]),
+    );
     let checks = case["derived"]["expect"].as_array().unwrap();
     assert!(!checks.is_empty());
     for check in checks {
@@ -221,7 +242,13 @@ fn state_case(name: &str, case: &Value, records: &Records) {
 fn import_case(name: &str, case: &Value, records: &Records) {
     let carriers = names(&case["expect"]["carriers"]);
     let view = *carriers.last().unwrap();
-    let state = evaluate(&carriers.iter().copied().collect(), records, &[], view);
+    let state = evaluate(
+        &carriers.iter().copied().collect(),
+        records,
+        &[],
+        view,
+        None,
+    );
     assert_eq!(state["available"], true, "{name}");
     for carrier in carriers {
         assert_eq!(

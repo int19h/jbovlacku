@@ -138,7 +138,13 @@ function resolve(value) {
   if (typeof value === "string") return token(value);
   if (Array.isArray(value)) return value.map(resolve);
   if (!value || typeof value !== "object") return value;
-  if (value["@sorted"]) return value["@sorted"].map(resolve).sort();
+  if (value["@sorted"]) {
+    const items = value["@sorted"].map(resolve);
+    // JavaScript's default order matches UTF-8 byte order only for ASCII.
+    if (items.some((item) => typeof item !== "string" || /[^\x00-\x7F]/u.test(item)))
+      throw new Error("@sorted accepts only ASCII strings");
+    return items.sort();
+  }
   if (value["@selection"]) return selection(value["@selection"]);
   return Object.fromEntries(
     Object.entries(value).map(([name, entry]) => [name, resolve(entry)]),
