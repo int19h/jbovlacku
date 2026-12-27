@@ -43,6 +43,7 @@ import {
   type ServerLifecycleState,
 } from "./lifecycle.ts";
 import { NodePatternScanner } from "./pattern-search.ts";
+import { POLICY_FILE, watchLocalPolicy, type PolicyHost } from "./policy.ts";
 import { semanticVectorLimits, SqliteVectorStore } from "./semantic.ts";
 import { NodeVectorScanner } from "./semantic-scanner.ts";
 import { shutdownHost } from "./shutdown.ts";
@@ -172,6 +173,7 @@ interface InitializedHost extends LifecycleService {
 
 async function initializeService(
   release: () => Promise<void>,
+  policy: PolicyHost,
 ): Promise<InitializedHost> {
   let coordinator: SqliteCoordinator | undefined;
   let assistanceBudget: SqliteAssistanceBudgetStore | undefined;
@@ -289,6 +291,7 @@ async function initializeService(
             },
       allowPrototypeBatch: process.env.JVC_PROTOTYPE_BATCH === "enabled",
       writeRates,
+      writePolicy: () => policy.current(),
       policyUrl,
       sourceUrl,
       publicOrigin,
@@ -302,6 +305,8 @@ async function initializeService(
     if (process.env.JVC_SEMANTIC_INDEXING === "enabled")
       service.startSemanticIndexing();
     await eventLoopTurn();
+    // A replacement during a long initialization applies before the first write.
+    await policy.refresh();
     return {
       fetch: (request, network) => service.fetch(request, network),
       service,
@@ -314,6 +319,7 @@ async function initializeService(
       release,
     };
   } catch (error) {
+    policy.close();
     await scanner?.close();
     await patternScanner?.close();
     vectors?.close();
@@ -359,10 +365,16 @@ try {
 }
 
 // Steps 4 & 5: Initialize the service and transition to ready or startup_failed.
-initializeService(release).then(resolveHost, rejectHost);
+// A bad first policy load keeps the process alive and unready until it is fixed.
+const policy = watchLocalPolicy(join(directory, POLICY_FILE));
+void (async () => {
+  await policy.firstLoad();
+  return initializeService(release, policy);
+})().then(resolveHost, rejectHost);
 const outcome = await lifecycle.settled;
 
 if (outcome.status === "failed") {
+  policy.close();
   for (const signal of ["SIGTERM", "SIGINT"] as const)
     process.off(signal, handleSignal);
   process.exitCode = 1;
@@ -389,6 +401,7 @@ if (outcome.status === "failed") {
       },
       stopEvaluation: () => evaluationRuntime.close(),
       closeStorage: async () => {
+        policy.close();
         await service.drainSemanticQueries();
         await scanner?.close();
         await patternScanner?.close();
