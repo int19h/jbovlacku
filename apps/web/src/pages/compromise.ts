@@ -889,6 +889,15 @@ export async function compromisePage(
         return;
       }
       if (!context.live() || !noticeApproval.owns(attempt)) return;
+      const savedNotice = await app.store.get(
+        "keys",
+        `compromised:${copy.identity}`,
+      );
+      if (!context.live() || !noticeApproval.owns(attempt)) return;
+      if (typeof savedNotice === "string") {
+        showSaved(copy.identity);
+        return;
+      }
       const same =
         fresh.digest === copy.digest &&
         [...fresh.heads].sort().join(" ") === copy.heads.join(" ") &&
@@ -910,6 +919,10 @@ export async function compromisePage(
       const storedNow =
         (await app.store.get<string[]>("heads", copy.identity)) ?? [];
       if (!context.live() || !noticeApproval.owns(attempt)) return;
+      if (typeof mark === "string") {
+        showSaved(copy.identity);
+        return;
+      }
       if ([...storedNow].sort().join(" ") !== copy.heads.join(" ")) {
         await showHistory(fresh);
         return;
@@ -920,10 +933,6 @@ export async function compromisePage(
           retired?.identity !== copy.identity)
       ) {
         app.announce(SELECTED);
-        return;
-      }
-      if (typeof mark === "string") {
-        if (context.live()) showSaved(copy.identity);
         return;
       }
       if (!noticeApproval.freeze(noticeFacts(), attempt)) {

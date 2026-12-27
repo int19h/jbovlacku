@@ -308,7 +308,10 @@ test("a saved notice replaces the form", async ({ page }) => {
   ).toHaveCount(0);
 });
 
-test("a notice saved in another tab replaces the form on Sign", async ({ page }) => {
+test("a notice saved in another tab replaces the form on Sign", async ({
+  page,
+  context,
+}) => {
   test.setTimeout(180000);
   const identity = await createIdentity(page);
   await openReport(page);
@@ -317,17 +320,44 @@ test("a notice saved in another tab replaces the form on Sign", async ({ page })
   await page
     .getByRole("checkbox", { name: "I approve disabling all authority of this key." })
     .check();
-  await page.evaluate(async (id) => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    await new LocalStore().put("keys", `compromised:${id}`, `jve1:${"ef".repeat(32)}`);
-  }, identity.identity);
+  const other = await context.newPage();
+  await other.goto(
+    `/identity/compromise?key=${encodeURIComponent(identity.identity)}`,
+  );
+  await expect(other.getByText("This key has no known records.")).toBeVisible();
+  await other.getByRole("checkbox", { name: /I'm reporting .+ as stolen/ }).check();
+  await other
+    .getByRole("checkbox", { name: "I approve disabling all authority of this key." })
+    .check();
+  await other.getByRole("button", { name: "Sign the notice" }).click();
+  const dialog = other.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel(/Passphrase for /).fill(PASSPHRASE);
+  await dialog.getByRole("button", { name: "Unlock", exact: true }).click();
+  await expect(other.locator("#app > [role=status]")).toContainText(
+    "saved a theft notice",
+  );
+  await expect(other.getByRole("region", { name: /Notice status/ })).toContainText(
+    "Notice delivered.",
+  );
   await page.getByRole("button", { name: "Sign the notice" }).click();
-  await expect(page.getByText(/This browser already saved a theft notice for /)).toBeVisible();
+  const unlock = page.getByRole("dialog");
+  if (await unlock.isVisible()) {
+    await unlock.getByLabel(/Passphrase for /).fill(PASSPHRASE);
+    await unlock.getByRole("button", { name: "Unlock", exact: true }).click();
+  }
+  await expect(
+    page.getByText(/This browser already saved a theft notice for /),
+  ).toBeVisible();
   await expect(page.getByRole("link", { name: "Your key" })).toBeVisible();
   await expect(page.locator("#app > [role=status]")).not.toContainText(
     "The history changed",
   );
   await expect(page.getByRole("button", { name: "Sign the notice" })).toHaveCount(0);
+  await expect(
+    page.getByRole("checkbox", { name: /I'm reporting .+ as stolen/ }),
+  ).toHaveCount(0);
+  await other.close();
 });
 
 test("a learned notice still allows an own notice", async ({ page }) => {
