@@ -527,24 +527,7 @@ pub fn inspect_body(event: &VerifiedEnvelope, bytes: Option<&[u8]>) -> BodyAvail
     let Some(bytes) = bytes else {
         return BodyAvailability::Missing;
     };
-    let result = (|| {
-        if bytes.len() > MAX_BODY_BYTES || bytes.len() as u64 != descriptor.bytes {
-            return Err(Error::new(
-                "body_length",
-                "body length does not match the descriptor",
-            ));
-        }
-        let body = parse_stored_json(bytes)?;
-        if hash_id("sha256:", b"", bytes) != descriptor.hash {
-            return Err(Error::new(
-                "body_hash",
-                "body hash does not match the descriptor",
-            ));
-        }
-        schema::validate_parsed_body(event.header(), &body)?;
-        Ok(body)
-    })();
-    match result {
+    match check_stored_body(descriptor, event.header(), bytes) {
         Ok(body) => BodyAvailability::Valid { body },
         Err(e) => BodyAvailability::Invalid {
             reason: e.to_string(),
@@ -552,22 +535,57 @@ pub fn inspect_body(event: &VerifiedEnvelope, bytes: Option<&[u8]>) -> BodyAvail
     }
 }
 
-/// Parse admitted private bytes without checking signatures, hashes, or canonical form.
-/// Only the host's trusted record store can supply these bytes.
-pub fn inspect_host_stored_body(header: &Header, bytes: Option<&[u8]>) -> BodyAvailability {
-    if header.content.is_none() {
-        return BodyAvailability::Absent;
+/// One order for every path that checks stored body bytes: length and hash
+/// first, then JSON, then the schema. The same bytes give the same label on the
+/// native, streamed, host-session, append and restore paths.
+fn check_stored_body(
+    descriptor: &ContentDescriptor,
+    header: &Header,
+    bytes: &[u8],
+) -> Result<Value> {
+    if bytes.len() > MAX_BODY_BYTES || bytes.len() as u64 != descriptor.bytes {
+        return Err(Error::new(
+            "body_length",
+            "body length does not match the descriptor",
+        ));
     }
+    if hash_id("sha256:", b"", bytes) != descriptor.hash {
+        return Err(Error::new(
+            "body_hash",
+            "body hash does not match the descriptor",
+        ));
+    }
+    let body = parse_stored_json(bytes)?;
+    schema::validate_parsed_body(header, &body)?;
+    Ok(body)
+}
+
+/// Parse admitted private bytes without checking signatures, hashes or canonical
+/// form. Only the host's trusted record store can supply these bytes, and a
+/// trusted migration may hold non-canonical bytes. Accept any valid JSON body;
+/// when the bytes are not JSON, use the public path's length-first label so the
+/// same invalid bytes give the same answer on every path.
+pub fn inspect_host_stored_body(header: &Header, bytes: Option<&[u8]>) -> BodyAvailability {
+    let Some(descriptor) = &header.content else {
+        return BodyAvailability::Absent;
+    };
     let Some(bytes) = bytes else {
         return BodyAvailability::Missing;
     };
-    let parsed = serde_json::from_slice(bytes)
-        .map_err(|e| Error::new("json", e.to_string()))
-        .and_then(|body| {
-            schema::validate_parsed_body(header, &body)?;
-            Ok(body)
-        });
-    match parsed {
+    let result = match serde_json::from_slice::<Value>(bytes) {
+        Ok(body) => schema::validate_parsed_body(header, &body).map(|_| body),
+        Err(json_error) => {
+            if bytes.len() > MAX_BODY_BYTES || bytes.len() as u64 != descriptor.bytes {
+                Err(Error::new(
+                    "body_length",
+                    "body length does not match the descriptor",
+                ))
+            } else {
+                Err(Error::new("json", json_error.to_string()))
+            }
+        }
+    };
+    match result {
         Ok(body) => BodyAvailability::Valid { body },
         Err(error) => BodyAvailability::Invalid {
             reason: error.to_string(),

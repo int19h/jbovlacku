@@ -498,6 +498,7 @@ impl Graph {
                 suspended: BTreeMap::new(),
                 retired: BTreeSet::new(),
                 compromised: BTreeSet::new(),
+                ignored_safe: BTreeMap::new(),
             }),
             cutoffs: Shared::default(),
             transfers: Shared::default(),
@@ -933,41 +934,40 @@ impl Graph {
                     .flatten()
                     .filter_map(|v| v.as_str().map(str::to_owned))
                     .collect();
-                let mut invalid = false;
-                for id in &safe {
-                    if !self.charge(1) {
-                        return;
-                    }
-                    match self.nodes.get(id) {
-                        Some(n) if n.issuer != node.issuer => invalid = true,
-                        Some(_) if !self.own[&node.id].ids.contains(id) || id == &node.id => {
-                            invalid = true
+                if self.own_complete(&node.id) {
+                    // A valid notice always applies. Keep only the safe entries
+                    // that name strict ancestors of the notice; ignore every other
+                    // entry, even an unseen one, and report them in signed order.
+                    let mut ignored = Vec::new();
+                    for id in safe {
+                        if !self.charge(1) {
+                            return;
                         }
-                        _ => {}
+                        if id == node.id || !self.own[&node.id].ids.contains(&id) {
+                            ignored.push(id);
+                            continue;
+                        }
+                        let c = self.closure(&[id], 0);
+                        // id is a strict ancestor of a complete notice, so its
+                        // closure carries no missing, invalid or resource flag;
+                        // only its IDs extend the retained set.
+                        if !self.charge(1) {
+                            return;
+                        }
+                        if !self.charge(
+                            1 + cutoff.ids.fresh_ranges.saturating_sub(1) + c.ids.fresh_ranges,
+                        ) {
+                            return;
+                        }
+                        cutoff.ids.extend(c.ids);
+                        cutoff.ids.fresh_ranges = self.fresh_range_count(&cutoff.ids);
                     }
-                }
-                if invalid {
-                    continue;
-                }
-                for id in safe {
-                    let c = self.closure(&[id], 0);
-                    if c.resource || !self.charge(1 + c.missing.len()) {
-                        return;
+                    if !ignored.is_empty() {
+                        self.lifecycle.ignored_safe.insert(node.id.clone(), ignored);
                     }
-                    if !self
-                        .charge(1 + cutoff.ids.fresh_ranges.saturating_sub(1) + c.ids.fresh_ranges)
-                    {
-                        return;
-                    }
-                    cutoff.ids.extend(c.ids);
-                    cutoff.ids.fresh_ranges = self.fresh_range_count(&cutoff.ids);
-                    if !c.missing.is_empty() {
-                        Rc::make_mut(&mut cutoff.missing).extend(c.missing.iter().cloned());
-                    }
-                    cutoff.invalid |= c.invalid;
-                    cutoff.resource |= c.resource;
-                }
-                if !self.own_complete(&node.id) {
+                } else {
+                    // A gap in the key's own history keeps the cutoff pending;
+                    // apply no partial retained set.
                     if !self.charge(self.own[&node.id].missing.len()) {
                         return;
                     }

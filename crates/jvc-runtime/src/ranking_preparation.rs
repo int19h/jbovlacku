@@ -738,7 +738,9 @@ impl SessionPreparation {
         let mut extra_targets_by_context: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut targets: BTreeMap<String, TargetEntry> = BTreeMap::new();
         for p in publications {
-            if p.eligible == jvc_state::Eligibility::NotSelected {
+            if p.eligible == jvc_state::Eligibility::NotSelected
+                || p.reasons.contains("not_selected")
+            {
                 continue;
             }
             let (id, context, status, definition, eligible, starting_kind) = if p.kind
