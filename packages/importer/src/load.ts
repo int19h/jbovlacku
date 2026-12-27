@@ -485,6 +485,7 @@ export async function loadImportProposal(options: {
     coordinator = new SqliteCoordinator(
       join(options.directory, "coordinator.sqlite"),
     );
+    await coordinator.ensureDerivedFormat();
     await coordinator.discardAbandonedVerifiedRecordStages();
     const objects = new FileObjectStore(join(options.directory, "objects"));
     const result = await admitImportProposal(

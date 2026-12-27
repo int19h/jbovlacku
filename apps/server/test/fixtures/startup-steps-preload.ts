@@ -41,6 +41,7 @@ if (isMainThread && log) {
     }
   };
   record(SqliteCoordinator.prototype, [
+    "ensureDerivedFormat",
     "discardAbandonedVerifiedRecordStages",
     "load",
     "getSnapshot",

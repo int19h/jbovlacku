@@ -21,6 +21,7 @@ import {
   type EmbeddingRoute,
 } from "../../../packages/service/src/inference.ts";
 import { qwenRequestRoute } from "../../../packages/service/src/semantic/profile.ts";
+import { UnsupportedVectorStoreError } from "../../../packages/service/src/semantic/sql-vector-store.ts";
 import { DictionaryService } from "../../../packages/service/src/service.ts";
 import {
   nodeAssistance,
@@ -179,6 +180,8 @@ async function initializeService(
       snapshotLimit,
     );
     await eventLoopTurn();
+    // The derived format decides before any other use of the directory.
+    await coordinator.ensureDerivedFormat();
     await coordinator.discardAbandonedVerifiedRecordStages();
     const objects = new FileObjectStore(join(directory, "objects"));
     const parts = new FilePartStore(join(directory, "package-parts"));
@@ -202,10 +205,7 @@ async function initializeService(
       try {
         vectors = new SqliteVectorStore(path, vectorLimits);
       } catch (error) {
-        if (
-          error instanceof Error &&
-          error.name === "UnsupportedVectorStoreError"
-        ) {
+        if (error instanceof UnsupportedVectorStoreError) {
           console.warn(
             JSON.stringify({
               event: "semantic_index_unavailable",

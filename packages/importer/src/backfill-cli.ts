@@ -34,6 +34,7 @@ async function main() {
   let coordinator: SqliteCoordinator | undefined;
   try {
     coordinator = new SqliteCoordinator(join(directory, "coordinator.sqlite"));
+    await coordinator.ensureDerivedFormat();
     const records = await backfillVerifiedRecords(
       coordinator,
       new FileObjectStore(join(directory, "objects")),

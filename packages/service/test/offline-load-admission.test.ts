@@ -32,7 +32,6 @@ import {
 import { publishProposal } from "../../importer/src/storage.ts";
 import type { EvaluationRuntime } from "../src/evaluation.ts";
 import { DictionaryService } from "../src/service.ts";
-import { serializeSnapshotCacheValue } from "../src/snapshot-cache.ts";
 import type { Snapshot } from "../src/storage.ts";
 import { buildReferenceSnapshot } from "./fixtures/reference-admission.ts";
 
@@ -617,7 +616,7 @@ test("Sequence 1: first request after offline load is a write (all 5 kinds, eval
   }
 });
 
-test("Sequence 2: cold evaluation without checkpoint after post-load write (all 5 kinds + main-damaged cache_schema 1 upgrade, held and finished)", async () => {
+test("Sequence 2: cold evaluation without checkpoint after post-load write (all 5 kinds + an older derived format, held and finished)", async () => {
   const base = await prepareBaseOfflineLoadedDir();
   try {
     for (const kind of WRITE_KINDS) {
@@ -721,8 +720,8 @@ test("Sequence 2: cold evaluation without checkpoint after post-load write (all 
       }
     }
 
-    // Also test a directory damaged by main (cache_schema: 1 header with full bodies list,
-    // missing offline-loaded rows in snapshot_event_versions, and no snapshot_version_state row)
+    // Also test a directory left by an older build: offline-loaded rows missing from
+    // snapshot_event_versions and a derived format number this build does not read.
     for (const evalMode of ["held", "finished"] as const) {
       const dir = await makeTempDir(`jvc-seq2-main-damaged-${evalMode}-`);
       try {
@@ -731,20 +730,14 @@ test("Sequence 2: cold evaluation without checkpoint after post-load write (all 
         await sendFirstWrite(first.service, "event", base);
         await first.service.flushMaterialization();
         const st = await first.coordinator.load();
-        const fullRef = buildReferenceSnapshot(st);
         await first.service.prepareEvaluationShutdown();
         first.coordinator.close();
 
-        // Rewrite SQLite rows to match main's exact damaged state after Sequence 1:
-        // cache_schema: 1 header with full bodies array, offline-loaded rows deleted from
-        // snapshot_event_versions, and snapshot_version_state removed.
+        // Rewrite SQLite rows to an older derived format: delete the offline-loaded
+        // version rows and remove the format number, so the open path must rebuild
+        // every open row from the accepted events.
         const db = new DatabaseSync(join(dir, "coordinator.sqlite"));
         try {
-          const revRow = db
-            .prepare(
-              "SELECT event_revision FROM snapshot_cache_revisions WHERE hash=?",
-            )
-            .get(st.snapshot!) as { event_revision: number };
           const preloadIds = new Set(Object.keys(base.preLoadPlain.events));
           const allIds = Object.keys(st.events);
           // Offline-loaded IDs are those present before the 5th write, i.e., imported IDs:
@@ -755,20 +748,7 @@ test("Sequence 2: cold evaluation without checkpoint after post-load write (all 
               ).run(id);
             }
           }
-          const { events: _ev, ...headerWithBodies } = fullRef;
-          const schema1Text = serializeSnapshotCacheValue({
-            cache_schema: 1,
-            event_revision: revRow.event_revision,
-            value: headerWithBodies,
-          });
-          db.prepare("DELETE FROM cached_snapshot_chunks WHERE hash=?").run(
-            st.snapshot!,
-          );
-          db.prepare("INSERT INTO cached_snapshot_chunks VALUES(?,0,?)").run(
-            st.snapshot!,
-            schema1Text,
-          );
-          db.exec("DROP TABLE IF EXISTS snapshot_version_state");
+          db.exec("DELETE FROM snapshot_format");
         } finally {
           db.close();
         }
@@ -976,7 +956,6 @@ async function prepareEarlierServerDir() {
     await sendFirstWrite(first.service, "second_signature", base);
     await first.service.flushMaterialization();
     const state = await first.coordinator.load();
-    const { events: _events, ...header } = buildReferenceSnapshot(state);
     await first.service.prepareEvaluationShutdown();
     first.coordinator.close();
 
@@ -990,28 +969,13 @@ async function prepareEarlierServerDir() {
       assert.equal(openValue(id), value);
     }
     const id = state.snapshot!;
-    const { event_revision } = db
-      .prepare(
-        "SELECT event_revision FROM snapshot_cache_revisions WHERE hash=?",
-      )
-      .get(id) as { event_revision: number };
-    const text = serializeSnapshotCacheValue({
-      cache_schema: 1,
-      event_revision,
-      value: header,
-    });
     assert.equal(
       db.prepare("SELECT hash FROM checkpoint_snapshot").get()!.hash,
       id,
     );
-    db.prepare("DELETE FROM cached_snapshot_chunks WHERE hash=?").run(id);
-    db.prepare("INSERT INTO cached_snapshot_chunks VALUES(?,0,?)").run(
-      id,
-      text,
-    );
-    db.exec("DELETE FROM checkpoint_snapshot_chunks");
-    db.prepare("INSERT INTO checkpoint_snapshot_chunks VALUES(0,?)").run(text);
-    db.exec("DROP TABLE snapshot_version_state");
+    // An older build leaves a derived format number this build does not read, so
+    // the open path rebuilds the stale open rows from the accepted events.
+    db.exec("DELETE FROM snapshot_format");
   } finally {
     db.close();
   }
