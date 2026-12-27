@@ -1151,3 +1151,171 @@ for (const result of [
       }
     }));
 }
+
+function guideArguments(line: string, job = "") {
+  const tokens = line
+    .trim()
+    .split(/\s+/)
+    .map((token) => token.replaceAll("$JVC_INDEX_JOB", job));
+  assert.deepEqual(tokens.slice(0, 5), [
+    "npx",
+    "tsx",
+    "apps/server/src/semantic-cli.ts",
+    "--data",
+    '"$JVC_DATA_DIR"',
+  ]);
+  return tokens.slice(5).map((token) => token.replaceAll('"', ""));
+}
+
+test("the operator guide lists every generation and retires the unused one", async () => {
+  const guide = await readFile(
+    fileURLToPath(new URL("../../../docs/operator.md", import.meta.url)),
+    "utf8",
+  );
+  const section = guide.slice(
+    guide.indexOf("## Meaning index limits"),
+    guide.indexOf("## What AI help can cost"),
+  );
+  const commands = [...section.matchAll(/```sh\n([\s\S]*?)```/g)].map((match) =>
+    match[1].trim(),
+  );
+  assert.equal(commands.length, 2);
+  assert.deepEqual(guideArguments(commands[0]), ["--command", "status"]);
+  const example = JSON.parse(section.match(/```json\n([\s\S]*?)```/)![1]);
+  assert.equal(example.event, "generations");
+  const keys = ["id", "state", "entries", "current", "previous", "built_by"];
+  assert.equal(example.generations.length, 3);
+  for (const row of example.generations)
+    assert.deepEqual(Object.keys(row), keys);
+  const sample = (current: boolean, previous: boolean, builtBy: string) =>
+    example.generations.find(
+      (row: { current: boolean; previous: boolean; built_by: string }) =>
+        row.current === current &&
+        row.previous === previous &&
+        row.built_by === builtBy,
+    );
+  assert.equal(sample(true, false, "server").state, "completed");
+  assert.equal(sample(true, false, "server").entries, 2);
+  assert.equal(sample(false, true, "server").state, "completed");
+  assert.equal(sample(false, true, "server").entries, 1);
+  assert.equal(sample(false, false, "operator").state, "paused");
+  assert.equal(sample(false, false, "operator").entries, 1);
+  assert.match(
+    section,
+    /After an update that changes the stored tables, `status` on a stopped server shows `indexed: 0` until the server started once\./,
+  );
+  const base = process.env.JVC_TEST_ROOT ?? tmpdir();
+  await mkdir(base, { recursive: true });
+  const directory = await mkdtemp(join(base, "operator-guide-"));
+  const coordinator = new SqliteCoordinator(
+    join(directory, "coordinator.sqlite"),
+  );
+  coordinator.close();
+  const vectors = new SqliteVectorStore(
+    join(directory, "semantic-vectors.sqlite"),
+  );
+  let open = true;
+  const closeVectors = () => {
+    if (!open) return;
+    open = false;
+    vectors.close();
+  };
+  const profile = createQwenProfile("19".repeat(16));
+  const view = hash(2, "jve1:");
+  let sequence = 0;
+  const document = () => {
+    sequence += 1;
+    return {
+      event: hash(sequence, "jve1:"),
+      envelope: hash(sequence + 100),
+      body: hash(sequence + 200),
+      word: hash(sequence + 300, "jvw1:"),
+      language: "en",
+      extraction_version: semanticProjectionVersion(),
+      input: null,
+      input_hash: null,
+      error: "operator-guide",
+    };
+  };
+  const make = async (eligible: number) => {
+    const created = await vectors.create(
+      {
+        snapshot: hash(1000 + sequence + eligible),
+        view,
+        profile: profileId(profile),
+        eligible,
+      },
+      profile,
+    );
+    const documents = Array.from({ length: eligible }, () => document());
+    await vectors.stage(created.id, null, {
+      documents,
+      next: documents.at(-1)!.event,
+      done: true,
+    });
+    return created.id;
+  };
+  try {
+    const previous = await make(1);
+    assert.equal(await vectors.publish(previous, null), true);
+    await vectors.setBackgroundGeneration(previous);
+    await vectors.start(previous);
+    await vectors.finish(previous);
+    const current = await make(2);
+    assert.equal(await vectors.publish(current, previous), true);
+    await vectors.setBackgroundGeneration(current);
+    await vectors.start(current);
+    await vectors.finish(current);
+    await make(1);
+    closeVectors();
+    const listed = await cli(directory, guideArguments(commands[0]));
+    const catalog = listed.at(-1);
+    assert.equal(catalog.event, "generations");
+    assert.equal(catalog.generations.length, 3);
+    const live = (currentFlag: boolean, previousFlag: boolean, builtBy: string) =>
+      catalog.generations.find(
+        (row: { current: boolean; previous: boolean; built_by: string }) =>
+          row.current === currentFlag &&
+          row.previous === previousFlag &&
+          row.built_by === builtBy,
+      );
+    const liveCurrent = live(true, false, "server");
+    const livePrevious = live(false, true, "server");
+    const unused = live(false, false, "operator");
+    assert.equal(liveCurrent.entries, 2);
+    assert.equal(liveCurrent.state, "completed");
+    assert.equal(liveCurrent.id, current);
+    assert.equal(livePrevious.entries, 1);
+    assert.equal(livePrevious.state, "completed");
+    assert.equal(livePrevious.id, previous);
+    assert.equal(unused.entries, 1);
+    assert.equal(unused.state, "paused");
+    const one = await cli(directory, [
+      "--command",
+      "status",
+      "--job",
+      liveCurrent.id,
+    ]);
+    assert.equal(one.at(-1).event, "status");
+    assert.equal(one.at(-1).generation.id, liveCurrent.id);
+    assert.equal(typeof one.at(-1).current, "string");
+    assert.equal(one.at(-1).current, liveCurrent.id);
+    const retired = await cli(directory, guideArguments(commands[1], unused.id));
+    assert.equal(retired.at(-1).event, "status");
+    assert.equal(retired.at(-1).generation.id, unused.id);
+    assert.equal(retired.at(-1).generation.state, "retired");
+    const after = (await cli(directory, guideArguments(commands[0]))).at(-1);
+    const row = (id: string) =>
+      after.generations.find((item: { id: string }) => item.id === id);
+    assert.equal(row(liveCurrent.id).state, "completed");
+    assert.equal(row(liveCurrent.id).current, true);
+    assert.equal(row(livePrevious.id).previous, true);
+    assert.equal(row(livePrevious.id).state, "completed");
+    assert.equal(row(unused.id).state, "retired");
+    assert.equal(row(unused.id).current, false);
+    assert.equal(row(unused.id).previous, false);
+  } finally {
+    closeVectors();
+    await rm(directory, { recursive: true });
+  }
+});

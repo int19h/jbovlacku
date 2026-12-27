@@ -118,6 +118,51 @@ A start also deletes projection rows of an older core version, in pages, even wh
 It records the two core versions when that work finishes, so a later start on a current directory does not read those rows again.
 Do not run an older server version on the same directory after an upgrade. An older writer can leave snapshot rows that the newer server trusts.
 
+## Meaning index limits
+
+`JVC_SEMANTIC_STORE_ASSOCIATIONS`, `JVC_SEMANTIC_STORE_VECTORS`, and `JVC_SEMANTIC_STORE_BYTES` are optional.
+Leave a variable unset to turn that limit off.
+A set value is a positive safe integer.
+The server and the operator indexing command use the same values.
+Limits on one request and the spending limits in the next section stay.
+
+After an update, the server builds a new generation.
+Meaning search is incomplete until that generation is complete.
+The previous generation stays available for rollback.
+
+The server removes only a generation that it built.
+A generation from the operator command stays until you retire it.
+Stop the server.
+From the repository root, list every generation.
+
+```sh
+npx tsx apps/server/src/semantic-cli.ts --data "$JVC_DATA_DIR" --command status
+```
+
+The command prints one JSON object.
+`entries` is the number of associations in that generation.
+`current` is true for the published generation.
+`previous` is true for the generation before it.
+`built_by` is `server` for a generation that the server built.
+`built_by` is `operator` for a generation that the operator command built.
+
+```json
+{"event":"generations","generations":[{"id":"current-id","state":"completed","entries":2,"current":true,"previous":false,"built_by":"server"},{"id":"previous-id","state":"completed","entries":1,"current":false,"previous":true,"built_by":"server"},{"id":"operator-id","state":"paused","entries":1,"current":false,"previous":false,"built_by":"operator"}]}
+```
+
+Retire a generation that nobody uses.
+That generation has `current` false and `previous` false.
+Set `JVC_INDEX_JOB` to its id.
+
+```sh
+npx tsx apps/server/src/semantic-cli.ts --data "$JVC_DATA_DIR" --command retire --job "$JVC_INDEX_JOB"
+```
+
+The retire command refuses a generation that is still current or the previous generation.
+With `--job`, status answers for that one generation.
+After an update that changes the stored tables, `status` on a stopped server shows `indexed: 0` until the server started once.
+The indexing guide states the store limits.
+
 ## What AI help can cost
 
 When `JVC_AI_ENABLED=enabled` is set, the server enforces five spending limits and one concurrency limit across all its paid provider calls.

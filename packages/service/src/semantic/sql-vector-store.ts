@@ -27,15 +27,10 @@ import type {
 
 import type { SqliteConnection } from "../sqlite.ts";
 export interface VectorLimits {
-  associations: number;
-  vectors: number;
-  bytes: number;
+  associations?: number;
+  vectors?: number;
+  bytes?: number;
 }
-export const DEFAULT_VECTOR_LIMITS: VectorLimits = {
-  associations: 300000,
-  vectors: 100000,
-  bytes: 2 * 1024 ** 3,
-};
 const fail = (code: string, message: string): never => {
   throw new SemanticError(409, code, message);
 };
@@ -98,7 +93,7 @@ export class SqlVectorStore implements VectorStore {
   }
   constructor(
     private sql: SqliteConnection,
-    private limits = DEFAULT_VECTOR_LIMITS,
+    private limits: VectorLimits = {},
   ) {
     if (Object.values(limits).some((n) => !Number.isSafeInteger(n) || n < 1))
       throw new Error("The vector store limits are invalid.");
@@ -118,35 +113,35 @@ export class SqlVectorStore implements VectorStore {
       );
     sql.transaction(() => {
     for (const statement of [
-      "CREATE TABLE IF NOT EXISTS semantic_profiles(id TEXT PRIMARY KEY, value BLOB NOT NULL)",
-      "CREATE TABLE IF NOT EXISTS semantic_profile_suspensions(profile TEXT PRIMARY KEY, reason TEXT NOT NULL)",
-      "CREATE TABLE IF NOT EXISTS semantic_probe_evidence(profile TEXT PRIMARY KEY,value TEXT NOT NULL)",
-      "CREATE TABLE IF NOT EXISTS semantic_profile_backoff(profile TEXT NOT NULL, route TEXT NOT NULL, retry_after INTEGER NOT NULL, PRIMARY KEY(profile,route))",
-      "CREATE TABLE IF NOT EXISTS semantic_generations(id TEXT PRIMARY KEY, snapshot TEXT NOT NULL, view TEXT NOT NULL, profile TEXT NOT NULL, eligible INTEGER NOT NULL, state TEXT NOT NULL, cursor TEXT, source_done INTEGER NOT NULL DEFAULT 0, error TEXT, claim_cursor TEXT NOT NULL DEFAULT '')",
-      "CREATE INDEX IF NOT EXISTS semantic_generation_scope ON semantic_generations(profile,view,id)",
-      "CREATE TABLE IF NOT EXISTS semantic_associations(generation TEXT NOT NULL, event TEXT NOT NULL, envelope TEXT NOT NULL, body TEXT NOT NULL, extraction_version INTEGER NOT NULL, word TEXT NOT NULL, language TEXT NOT NULL, input TEXT, error TEXT, PRIMARY KEY(generation,event))",
-      "CREATE INDEX IF NOT EXISTS semantic_association_inputs ON semantic_associations(generation,input)",
-      "CREATE INDEX IF NOT EXISTS semantic_association_input_lookup ON semantic_associations(input,generation)",
-      "CREATE INDEX IF NOT EXISTS semantic_association_language ON semantic_associations(generation,language,event)",
-      "CREATE TABLE IF NOT EXISTS semantic_inputs(profile TEXT NOT NULL, input TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(profile,input))",
-      "CREATE TABLE IF NOT EXISTS semantic_vectors(profile TEXT NOT NULL, input TEXT NOT NULL, bytes BLOB NOT NULL, operation TEXT NOT NULL, PRIMARY KEY(profile,input))",
-      "CREATE TABLE IF NOT EXISTS semantic_batches(id TEXT PRIMARY KEY, generation TEXT NOT NULL, state TEXT NOT NULL, operation TEXT, route TEXT, previous TEXT, inputs TEXT NOT NULL, error TEXT, usage TEXT, retry INTEGER NOT NULL DEFAULT 0)",
-      "CREATE INDEX IF NOT EXISTS semantic_batch_generation ON semantic_batches(generation,id)",
-      "CREATE INDEX IF NOT EXISTS semantic_batch_retry ON semantic_batches(generation,retry,id)",
-      "CREATE INDEX IF NOT EXISTS semantic_batch_active ON semantic_batches(generation,id) WHERE state IN ('prepared','sent')",
-      "CREATE TABLE IF NOT EXISTS semantic_batch_inputs(generation TEXT NOT NULL, input TEXT NOT NULL, batch TEXT NOT NULL, PRIMARY KEY(generation,input))",
-      "CREATE TABLE IF NOT EXISTS semantic_capacity_reservations(batch TEXT PRIMARY KEY, vectors INTEGER NOT NULL, bytes INTEGER NOT NULL)",
-      "CREATE TABLE IF NOT EXISTS semantic_coverage_progress(scope TEXT PRIMARY KEY, revision INTEGER NOT NULL)",
-      "CREATE TABLE IF NOT EXISTS semantic_retirements(generation TEXT PRIMARY KEY)",
-      "CREATE TABLE IF NOT EXISTS semantic_background_recovery(generation TEXT PRIMARY KEY, value TEXT NOT NULL)",
-      "CREATE TABLE IF NOT EXISTS semantic_background_waits(profile TEXT NOT NULL, view TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(profile,view))",
-      "CREATE TABLE IF NOT EXISTS semantic_background_inputs(profile TEXT NOT NULL, input TEXT NOT NULL, previous TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(profile,input))",
-      "CREATE INDEX IF NOT EXISTS semantic_background_input_deadline ON semantic_background_inputs(profile,json_extract(value,'$.next_attempt'),input)",
-      "CREATE TABLE IF NOT EXISTS semantic_background_owned(generation TEXT PRIMARY KEY)",
-      "CREATE TABLE IF NOT EXISTS semantic_background(profile TEXT NOT NULL, view TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(profile,view))",
-      "CREATE TABLE IF NOT EXISTS semantic_current(profile TEXT NOT NULL, view TEXT NOT NULL, generation TEXT NOT NULL, rollback TEXT, PRIMARY KEY(profile,view))",
-      "CREATE TABLE IF NOT EXISTS semantic_usage(id INTEGER PRIMARY KEY CHECK(id=1), associations INTEGER NOT NULL, vectors INTEGER NOT NULL, bytes INTEGER NOT NULL)",
-      "INSERT OR IGNORE INTO semantic_usage VALUES(1,0,0,0)",
+      "CREATE TABLE semantic_profiles(id TEXT PRIMARY KEY, value BLOB NOT NULL)",
+      "CREATE TABLE semantic_profile_suspensions(profile TEXT PRIMARY KEY, reason TEXT NOT NULL)",
+      "CREATE TABLE semantic_probe_evidence(profile TEXT PRIMARY KEY,value TEXT NOT NULL)",
+      "CREATE TABLE semantic_profile_backoff(profile TEXT NOT NULL, route TEXT NOT NULL, retry_after INTEGER NOT NULL, PRIMARY KEY(profile,route))",
+      "CREATE TABLE semantic_generations(id TEXT PRIMARY KEY, snapshot TEXT NOT NULL, view TEXT NOT NULL, profile TEXT NOT NULL, eligible INTEGER NOT NULL, state TEXT NOT NULL, cursor TEXT, source_done INTEGER NOT NULL DEFAULT 0, error TEXT, claim_cursor TEXT NOT NULL DEFAULT '')",
+      "CREATE INDEX semantic_generation_scope ON semantic_generations(profile,view,id)",
+      "CREATE TABLE semantic_associations(generation TEXT NOT NULL, event TEXT NOT NULL, envelope TEXT NOT NULL, body TEXT NOT NULL, extraction_version INTEGER NOT NULL, word TEXT NOT NULL, language TEXT NOT NULL, input TEXT, error TEXT, PRIMARY KEY(generation,event))",
+      "CREATE INDEX semantic_association_inputs ON semantic_associations(generation,input)",
+      "CREATE INDEX semantic_association_input_lookup ON semantic_associations(input,generation)",
+      "CREATE INDEX semantic_association_language ON semantic_associations(generation,language,event)",
+      "CREATE TABLE semantic_inputs(profile TEXT NOT NULL, input TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(profile,input))",
+      "CREATE TABLE semantic_vectors(profile TEXT NOT NULL, input TEXT NOT NULL, bytes BLOB NOT NULL, operation TEXT NOT NULL, PRIMARY KEY(profile,input))",
+      "CREATE TABLE semantic_batches(id TEXT PRIMARY KEY, generation TEXT NOT NULL, state TEXT NOT NULL, operation TEXT, route TEXT, previous TEXT, inputs TEXT NOT NULL, error TEXT, usage TEXT, retry INTEGER NOT NULL DEFAULT 0)",
+      "CREATE INDEX semantic_batch_generation ON semantic_batches(generation,id)",
+      "CREATE INDEX semantic_batch_retry ON semantic_batches(generation,retry,id)",
+      "CREATE INDEX semantic_batch_active ON semantic_batches(generation,id) WHERE state IN ('prepared','sent')",
+      "CREATE TABLE semantic_batch_inputs(generation TEXT NOT NULL, input TEXT NOT NULL, batch TEXT NOT NULL, PRIMARY KEY(generation,input))",
+      "CREATE TABLE semantic_capacity_reservations(batch TEXT PRIMARY KEY, vectors INTEGER NOT NULL, bytes INTEGER NOT NULL)",
+      "CREATE TABLE semantic_coverage_progress(scope TEXT PRIMARY KEY, revision INTEGER NOT NULL)",
+      "CREATE TABLE semantic_retirements(generation TEXT PRIMARY KEY)",
+      "CREATE TABLE semantic_background_recovery(generation TEXT PRIMARY KEY, value TEXT NOT NULL)",
+      "CREATE TABLE semantic_background_waits(profile TEXT NOT NULL, view TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(profile,view))",
+      "CREATE TABLE semantic_background_inputs(profile TEXT NOT NULL, input TEXT NOT NULL, previous TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(profile,input))",
+      "CREATE INDEX semantic_background_input_deadline ON semantic_background_inputs(profile,json_extract(value,'$.next_attempt'),input)",
+      "CREATE TABLE semantic_background_owned(generation TEXT PRIMARY KEY)",
+      "CREATE TABLE semantic_background(profile TEXT NOT NULL, view TEXT NOT NULL, generation TEXT NOT NULL, PRIMARY KEY(profile,view))",
+      "CREATE TABLE semantic_current(profile TEXT NOT NULL, view TEXT NOT NULL, generation TEXT NOT NULL, rollback TEXT, PRIMARY KEY(profile,view))",
+      "CREATE TABLE semantic_usage(id INTEGER PRIMARY KEY CHECK(id=1), associations INTEGER NOT NULL, vectors INTEGER NOT NULL, bytes INTEGER NOT NULL)",
+      "INSERT INTO semantic_usage VALUES(1,0,0,0)",
     ])
       sql.exec(statement);
     // Transactional counters also see writes from another connection. No payload scan is needed.
@@ -162,7 +157,7 @@ export class SqlVectorStore implements VectorStore {
       ["semantic_vectors", "INSERT", "NEW.profile", "profile"],
       ["semantic_vectors", "DELETE", "OLD.profile", "profile"],
     ]) {
-      sql.exec(`CREATE TRIGGER IF NOT EXISTS ${table}_${operation.toLowerCase()}_coverage
+      sql.exec(`CREATE TRIGGER ${table}_${operation.toLowerCase()}_coverage
         AFTER ${operation} ON ${table} BEGIN
         INSERT INTO semantic_coverage_progress VALUES('${scope}:' || ${owner},1)
         ON CONFLICT(scope) DO UPDATE SET revision=revision+1;
@@ -449,6 +444,34 @@ export class SqlVectorStore implements VectorStore {
       )
       .map((row) => this.generationRow(String(row.id)));
   }
+  async listGenerations(): Promise<
+    Array<{
+      id: string;
+      state: string;
+      entries: number;
+      current: boolean;
+      previous: boolean;
+      built_by: "server" | "operator";
+    }>
+  > {
+    return this.sql
+      .exec(
+        `SELECT g.id, g.state,
+        (SELECT COUNT(*) FROM semantic_associations a WHERE a.generation=g.id) AS entries,
+        EXISTS(SELECT 1 FROM semantic_current c WHERE c.generation=g.id) AS current,
+        EXISTS(SELECT 1 FROM semantic_current c WHERE c.rollback=g.id) AS previous,
+        EXISTS(SELECT 1 FROM semantic_background_owned o WHERE o.generation=g.id) AS owned
+       FROM semantic_generations g ORDER BY g.id`,
+      )
+      .map((row) => ({
+        id: String(row.id),
+        state: String(row.state),
+        entries: Number(row.entries),
+        current: Number(row.current) === 1,
+        previous: Number(row.previous) === 1,
+        built_by: Number(row.owned) === 1 ? "server" : "operator",
+      }));
+  }
   async published(view: string): Promise<IndexGeneration[]> {
     return this.sql
       .exec(
@@ -600,11 +623,20 @@ export class SqlVectorStore implements VectorStore {
     const reserved = this.sql.exec(
       "SELECT COALESCE(SUM(vectors),0) AS vectors,COALESCE(SUM(bytes),0) AS bytes FROM semantic_capacity_reservations",
     )[0];
+    const room = (used: number, add: number, limit: number | undefined) =>
+      limit === undefined || used + add <= limit;
     return (
-      Number(row.associations) + associations <= this.limits.associations &&
-      Number(row.vectors) + Number(reserved.vectors) + vectors <=
-        this.limits.vectors &&
-      Number(row.bytes) + Number(reserved.bytes) + bytes <= this.limits.bytes
+      room(Number(row.associations), associations, this.limits.associations) &&
+      room(
+        Number(row.vectors) + Number(reserved.vectors),
+        vectors,
+        this.limits.vectors,
+      ) &&
+      room(
+        Number(row.bytes) + Number(reserved.bytes),
+        bytes,
+        this.limits.bytes,
+      )
     );
   }
   private allocation(associations: number, vectors: number, bytes: number) {
@@ -634,7 +666,8 @@ export class SqlVectorStore implements VectorStore {
       !hash(context.view, "jve1:") ||
       !Number.isInteger(context.eligible) ||
       context.eligible < 0 ||
-      context.eligible > this.limits.associations
+      (this.limits.associations !== undefined &&
+        context.eligible > this.limits.associations)
     )
       fail("semantic_context", "The indexing context is invalid.");
     const id = crypto.randomUUID();

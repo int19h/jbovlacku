@@ -29,8 +29,8 @@ import {
   type IndexEmbedder,
 } from "../src/semantic/indexer.ts";
 import {
-  DEFAULT_VECTOR_LIMITS,
   SqlVectorStore,
+  type VectorLimits,
 } from "../src/semantic/sql-vector-store.ts";
 import {
   eligibleSemanticSource,
@@ -56,7 +56,7 @@ const usage = { inputTokens: 20, totalTokens: 20, costUsd: 0.0000002 };
 const base = process.env.JVC_TEST_ROOT ?? tmpdir();
 async function fixture(
   run: (store: SqliteVectorStore, path: string) => Promise<void>,
-  limits = DEFAULT_VECTOR_LIMITS,
+  limits: VectorLimits = {},
 ) {
   await mkdir(base, { recursive: true });
   const directory = await mkdtemp(join(base, "vectors-"));
@@ -245,6 +245,38 @@ test("a projection version bump reuses paid vectors for unchanged inputs", async
     assert.equal(provider.calls.length, 1);
     assert.equal((await store.coverage(next.id)).indexed, 3);
   }));
+
+test("an omitted store limit accepts work past the old totals and reuses vectors", async () =>
+  fixture(async (store, path) => {
+    const database = new DatabaseSync(path);
+    database
+      .prepare(
+        "UPDATE semantic_usage SET associations=300000, vectors=100000, bytes=? WHERE id=1",
+      )
+      .run(2 * 1024 ** 3);
+    database.close();
+    const rows = documents(1);
+    const job = await prepared(store, rows);
+    const provider = embedder();
+    const result = await new SemanticIndexer(store, provider).run(job.id);
+    assert.equal(result.generation.error, null);
+    assert.equal(result.coverage.indexed, 1);
+    assert.equal(provider.calls.length, 1);
+    const next = await prepared(store, rows, hash(2001));
+    await new SemanticIndexer(store, provider).run(next.id);
+    assert.equal(provider.calls.length, 1);
+    assert.equal((await store.coverage(next.id)).indexed, 1);
+  }));
+
+test("a set association limit still refuses before a provider call", async () =>
+  fixture(async (store, path) => {
+    const database = new DatabaseSync(path);
+    database
+      .prepare("UPDATE semantic_usage SET associations=1 WHERE id=1")
+      .run();
+    database.close();
+    await assert.rejects(prepared(store, documents(1)), /reached its capacity/);
+  }, { associations: 1 }));
 
 test("partial indexing resumes only unfinished inputs and uses bounded concurrent batches", async () =>
   fixture(async (store) => {
@@ -585,7 +617,7 @@ test("unpublish lets a suspended profile retire and frees capacity for its fresh
       assert.equal((await replacement.run(next.id)).coverage.indexed, 2);
       assert.equal(provider.calls.length, 1);
     },
-    { ...DEFAULT_VECTOR_LIMITS, vectors: 2 },
+    { vectors: 2 },
   ));
 
 test("unpublish keeps retirement guards for running jobs and prepared or sent batches", async () =>
@@ -684,7 +716,7 @@ test("vector capacity refuses the batch before a provider call", async () =>
         database.close();
       }
     },
-    { ...DEFAULT_VECTOR_LIMITS, vectors: 1 },
+    { vectors: 1 },
   ));
 
 test("model mismatch suspends the full profile across restart and generations", async () =>
@@ -1204,7 +1236,7 @@ test("active batches reserve vector capacity across workers and generations", as
         database.close();
       }
     },
-    { ...DEFAULT_VECTOR_LIMITS, vectors: 8 },
+    { vectors: 8 },
   ));
 
 test("reserved vector bytes block staging until an unsent batch releases them", async () => {
@@ -1238,7 +1270,7 @@ test("reserved vector bytes block staging until an unsent batch releases them", 
         database.close();
       }
     },
-    { ...DEFAULT_VECTOR_LIMITS, bytes: row.input!.byteLength + 4096 * 4 },
+    { bytes: row.input!.byteLength + 4096 * 4 },
   );
 });
 
@@ -1254,9 +1286,9 @@ test("byte capacity is refused before payment and completion retains its atomic 
       assert.equal(provider.calls.length, 0);
       assert.equal((await store.batches(job.id)).length, 0);
     },
-    { ...DEFAULT_VECTOR_LIMITS, bytes: inputBytes + 4096 * 4 },
+    { bytes: inputBytes + 4096 * 4 },
   );
-  const limits = { ...DEFAULT_VECTOR_LIMITS, vectors: 2 };
+  const limits = { vectors: 2 };
   await fixture(async (store, path) => {
     const job = await prepared(store, rows);
     await store.start(job.id);
