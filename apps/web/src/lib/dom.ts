@@ -204,6 +204,7 @@ export interface FieldOptions {
   multiline?: boolean;
   rows?: number;
   options?: { value: string; label: string }[];
+  suggestions?: string[];
   labelClass?: string;
   wrapperClass?: string;
   spellcheck?: boolean;
@@ -262,11 +263,22 @@ export function field(
     input.setAttribute("autocomplete", options.autocomplete);
   if (options.spellcheck === false) input.spellcheck = false;
   if (options.lang) input.lang = options.lang;
+  const suggestionsNode =
+    options.suggestions && input instanceof HTMLInputElement
+      ? el(
+          "datalist",
+          { id: `${id}-list` },
+          ...options.suggestions.map((value) => el("option", { value })),
+        )
+      : null;
+  if (suggestionsNode && input instanceof HTMLInputElement)
+    input.setAttribute("list", `${id}-list`);
   const wrapper = el(
     "div",
     { class: options.wrapperClass ?? "field-group" },
     labelNode,
     input,
+    suggestionsNode,
     options.hint ? el("p", { class: "hint", text: options.hint }) : null,
   );
   return { wrapper, input, label: labelNode };

@@ -1352,20 +1352,6 @@ export function replaceRetiredHintTag(hint: TypeHint, tag: string): TypeHint {
     });
   return result;
 }
-const ABSTRACTORS = new Set([
-  "nu",
-  "du'u",
-  "ka",
-  "ni",
-  "jei",
-  "li'i",
-  "si'o",
-  "su'u",
-  "mu'e",
-  "pu'u",
-  "za'i",
-  "zu'o",
-]);
 /** The tags to sign: trimmed, each custom tag in its signed form, in UTF-8 order. */
 export const signedTags = (tags: string[]): string[] =>
   [
@@ -1431,10 +1417,16 @@ function hintProblems(
           message: `${label} uses the tag "${tag}". A tag is one of the named kinds or an HTTPS URL. ${ADDRESS_RULE}`,
           blocking: true,
         });
-    if (a.abstractor && !ABSTRACTORS.has(a.abstractor))
+    if (
+      a.abstractor &&
+      (stripAcuteAccents(a.abstractor) !== a.abstractor ||
+        new TextEncoder().encode(a.abstractor).length > 64 ||
+        a.abstractor.includes(" ") ||
+        !lojbanWord.test(a.abstractor))
+    )
       problems.push({
         field,
-        message: `${label} uses the abstractor "${a.abstractor}", which the format does not list.`,
+        message: `${label} uses the abstractor "${a.abstractor}". An abstractor is one plain strict spelling of at most 64 bytes.`,
         blocking: true,
       });
   }

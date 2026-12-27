@@ -58,6 +58,7 @@ These levels depend only on the record itself. A rule about other records, such 
 Only declared open maps accept arbitrary keys. These include source originals, attribution date labels and derived-profile parameters. Their value and size rules still apply. A rule for a named field never applies to a key of an open map that has the same name. A reader never discards a field to make a record valid.
 Every new optional field must define absence. A new reader must preserve the meaning of every earlier omission.
 Invalid v1 bytes stay invalid in v1. Giving them effect, rejecting valid bytes or changing their meaning requires a new format version. Missing evidence, local refusal and unfinished work do not make bytes invalid.
+A later format version adds content through new action kinds in headers that keep `version: 1`. Header `version: 2` is only for a change of the envelope, the signature or the IDs. It ends the history of a key for v1 readers. A later version never gives a v1 kind name a second meaning. A new kind never replaces the value of a v1 register.
 
 Identifiers have these forms:
 
@@ -429,7 +430,7 @@ Source selections restrict only imports. View exclusions remove influence withou
 
 Retired definitions and rafsi assignments remain available for historical interpretation. Retirement does not rewrite existing compounds. Without an active definition, a view supplies no current meaning for use in new compounds.
 
-A report names `key-compromise`, `fabricated-identities`, `spam-flooding`, or `impersonation`.
+A report names `key-compromise`, `fabricated-identities`, `spam-flooding`, `impersonation`, or `other`.
 Its register key is actor, subject, and category. Values are `report` and `clear`.
 A report with an unavailable reason remains an allegation labeled “reason unavailable.” It supplies no automatic exclusion.
 Reports are allegations. They never revoke signatures, appoint successors, or automatically change influence in the baseline view.
@@ -742,8 +743,8 @@ Every place takes a plural reference: one thing, several things, or some stuff. 
 The tag tree does not merge signed type alternatives.
 An alternative with its own abstractor or relation arity keeps that information, even beside a broader tag.
 Validation accepts broader and narrower alternatives together when their interpreted objects are distinct.
-`abstractor` names a suggested Lojban abstraction form, or null.
-Standard abstractors are `nu`, `du'u`, `ka`, `ni`, `jei`, `li'i`, `si'o`, `su'u`, `mu'e`, `pu'u`, `za'i`, and `zu'o`.
+`abstractor` names a suggested Lojban abstraction form, or null. It is one plain strict spelling of at most 64 UTF-8 bytes, without acute accents.
+The standard abstractors are `nu`, `du'u`, `ka`, `ni`, `jei`, `li'i`, `si'o`, `su'u`, `mu'e`, `pu'u`, `za'i`, and `zu'o`; another plain spelling is allowed.
 A relation arity describes the value in one place. It does not change the outer definition's place count.
 
 Custom tags use an HTTPS URI. The client preserves unknown tags and does not fetch them automatically.
@@ -1169,6 +1170,7 @@ A `view.publish` body contains these fields:
 A rational is `{"numerator":n,"denominator":d}` in lowest terms, with positive denominator.
 The numerator and denominator are each at most 1,000,000,000. `0 <= H <= 100` and `0 <= alpha <= 9/10`.
 There are at most 10,000 roots. Zero allocations remain permitted but supply no starting influence.
+The 256 KiB body limit is the real ceiling for roots and exclusions together: one root is about 123 canonical bytes and one exclusion without evidence about 101, so a view body holds about 2,000 entries in total, fewer than the array limits.
 
 The work budget ranges from 1 through 10,000,000. Resource failures produce unavailable scores, never invented completed results.
 Roots and exclusions sort by identity, without duplicates. Evidence IDs sort lexicographically, without duplicates.

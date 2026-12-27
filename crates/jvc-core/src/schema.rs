@@ -233,6 +233,7 @@ fn action(h: &Header) -> Result<Context> {
                     "fabricated-identities",
                     "spam-flooding",
                     "impersonation",
+                    "other",
                 ],
             )?;
             oneof(&a["value"], &["report", "clear"])?;
@@ -457,14 +458,14 @@ fn type_hints(v: &Value, r: &mut Context) -> Result<()> {
                 }
             }
             nullable(&a["abstractor"], |v| {
-                oneof(
-                    v,
-                    &[
-                        "nu", "du'u", "ka", "ni", "jei", "li'i", "si'o", "su'u", "mu'e", "pu'u",
-                        "za'i", "zu'o",
-                    ],
-                )
-                .map(|_| ())
+                let s = string(v)?;
+                validate_spelling(s, 64)?;
+                if crate::strip_acute_accents(s) != s {
+                    return Err(bad(
+                        "abstractor requires a plain spelling without acute accents",
+                    ));
+                }
+                Ok(())
             })?;
             nullable(&a["relation_arity"], |v| arity(v, 65535).map(|_| ()))?;
             if a["tags"].as_array().unwrap().is_empty()

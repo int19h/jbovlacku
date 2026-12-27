@@ -286,11 +286,9 @@ function hintEditor(
           .join(","),
       );
       const abstractor = field(`Abstractor for alternative ${index + 1}`, {
-        options: [
-          { value: "", label: "none" },
-          ...standardAbstractors.map((a) => ({ value: a, label: a })),
-        ],
+        suggestions: standardAbstractors,
         value: alt.abstractor ?? "",
+        placeholder: "none",
         wrapperClass: "",
       });
       abstractor.input.addEventListener("change", () => {
