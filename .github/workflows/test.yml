@@ -318,7 +318,7 @@ jobs:
       - name: Build browser application
         run: npm run build:web
       - name: Test Firefox editing and authoring
-        run: npm run test:web -- --project firefox-editor --project firefox-authoring --project firefox-wizard --project firefox-offline --project firefox-ux --project firefox-ux-word --project firefox-ux-polish --project firefox-ux-polish-settings --project firefox-ux-trust --project firefox-identity --project firefox-publish --project firefox-format --shard=${{ matrix.shard }}/2
+        run: npm run test:web -- --project firefox-editor --project firefox-authoring --project firefox-wizard --project firefox-offline --project firefox-ux --project firefox-ux-word --project firefox-ux-polish --project firefox-ux-polish-settings --project firefox-ux-trust --project firefox-identity --project firefox-publish --project firefox-format --project firefox-recent --shard=${{ matrix.shard }}/2
       - name: Upload failed browser test results
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
