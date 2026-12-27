@@ -45,6 +45,7 @@ export class SqlRowsCoordinator {
   public contentKey = Symbol();
   private loaded?: State;
   private snapshotCache = new Map<string, Snapshot>();
+  private derivedFormat?: Promise<void>;
   constructor(
     private sql: SqliteConnection,
     private retainedSnapshots = 16,
@@ -57,8 +58,8 @@ export class SqlRowsCoordinator {
       throw new Error(
         "Snapshot retention must be an integer from 1 through 64.",
       );
-    // Refuse the legacy single-table blob without changing it. The authority
-    // tables below are the only supported layout.
+    // Refuse the legacy single-table blob. This build does not convert it.
+    // The authority tables below are the only supported layout.
     if (
       sql.exec(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='coordinator'",
@@ -110,20 +111,12 @@ export class SqlRowsCoordinator {
       "CREATE TABLE IF NOT EXISTS checkpoint_snapshot_chunks (position INTEGER PRIMARY KEY, value TEXT NOT NULL)",
     );
     sql.exec(
+      "CREATE TABLE IF NOT EXISTS projection_cleanup (id INTEGER PRIMARY KEY CHECK(id=1), host_version INTEGER NOT NULL, semantic_version INTEGER NOT NULL)",
+    );
+    sql.exec(
       "INSERT OR IGNORE INTO metadata VALUES(1,0,?)",
       JSON.stringify(this.metadata(emptyState())),
     );
-    // A new empty directory establishes the current format with an empty set.
-    // A directory with accepted events and an absent or different number is
-    // rebuilt by ensureDerivedFormat before any use.
-    if (
-      !sql.exec("SELECT format FROM snapshot_format WHERE id=1").length &&
-      !sql.exec("SELECT 1 FROM events LIMIT 1").length
-    )
-      sql.exec(
-        "INSERT INTO snapshot_format VALUES(1,?)",
-        SNAPSHOT_STORAGE_FORMAT,
-      );
   }
   /** The stored derived format matches the one this build writes. */
   protected snapshotFormatCurrent(): boolean {
@@ -136,28 +129,71 @@ export class SqlRowsCoordinator {
    * Bring the derived storage to the current shape before any use, under the
    * directory lock. An absent or different snapshot format invalidates all
    * derived snapshot tables together and rebuilds one open version row per
-   * accepted ID from authority. Projection rows of an older core version are
-   * dropped independently, even when the snapshot format is current. The
-   * rebuild is paged so the startup gate stays live and a stop signal can end
-   * it between pages; it never yields inside a write transaction. The format
-   * number is written only after the rows are durable, so an interrupted reset
-   * repeats from authority on the next open.
+   * accepted ID from authority. Projection rows of an older core version go
+   * independently, even when the snapshot format is current. Both work in pages
+   * with a turn of the event loop between them, so the startup gate stays live
+   * and a stop signal can end the start. Neither yields inside a transaction.
+   * One coordinator does the work once. A failed attempt is not remembered.
    */
   async ensureDerivedFormat(): Promise<void> {
-    if (!this.snapshotFormatCurrent()) await this.resetDerivedSnapshots();
-    // The cleanup is a bulk delete over both projection tables. A turn before
-    // it lets a stop signal end the start, as the other startup steps do.
+    // A turn first lets a stop signal end the start, as the other startup
+    // steps do, even when this coordinator already did the work.
     await eventLoopTurn();
+    await (this.derivedFormat ??= this.bringDerivedFormatCurrent().catch(
+      (error) => {
+        this.derivedFormat = undefined;
+        throw error;
+      },
+    ));
+  }
+  private async bringDerivedFormatCurrent(): Promise<void> {
+    if (!this.snapshotFormatCurrent()) await this.resetDerivedSnapshots();
+    const host = hostRecordVersion();
+    const semantic = semanticProjectionVersion();
+    const row = this.sql.exec(
+      "SELECT host_version,semantic_version FROM projection_cleanup WHERE id=1",
+    )[0];
+    // The marker is the only read of a current directory. Neither projection
+    // table is scanned once the pair matches.
+    if (
+      row !== undefined &&
+      Number(row.host_version) === host &&
+      Number(row.semantic_version) === semantic
+    )
+      return;
+    await this.deleteOldProjections("verified_records", host);
+    await this.deleteOldProjections("semantic_records", semantic);
     this.sql.transaction(() => {
       this.sql.exec(
-        "DELETE FROM verified_records WHERE version<>?",
-        hostRecordVersion(),
-      );
-      this.sql.exec(
-        "DELETE FROM semantic_records WHERE version<>?",
-        semanticProjectionVersion(),
+        "INSERT INTO projection_cleanup VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET host_version=excluded.host_version,semantic_version=excluded.semantic_version",
+        host,
+        semantic,
       );
     });
+  }
+  /**
+   * Delete the rows of one projection table that are not at the current core
+   * version. Pages are fixed rowid ranges up to the highest rowid, so a page
+   * visits a bounded number of rows and no page visits a cleaned row again.
+   * The whole pass is linear, and it needs no final scan to learn that it is
+   * done. The marker is written only after both tables are clean, so a stop
+   * between pages leaves the rest for the next start.
+   */
+  private async deleteOldProjections(table: string, version: number) {
+    const highest = Number(
+      this.sql.exec(`SELECT max(rowid) AS last FROM ${table}`)[0]?.last ?? 0,
+    );
+    for (let last = 0; last < highest; last += RESET_PAGE_ROWS) {
+      await eventLoopTurn();
+      this.sql.transaction(() => {
+        this.sql.exec(
+          `DELETE FROM ${table} WHERE version<>? AND rowid>? AND rowid<=?`,
+          version,
+          last,
+          last + RESET_PAGE_ROWS,
+        );
+      });
+    }
   }
   private async resetDerivedSnapshots(): Promise<void> {
     const revision = this.currentRevision();
@@ -168,6 +204,9 @@ export class SqlRowsCoordinator {
         "snapshot_cache_revisions",
         "checkpoint_snapshot",
         "checkpoint_snapshot_chunks",
+        // The number goes first, so a reset that stops at any point leaves
+        // no number over rows it did not finish.
+        "snapshot_format",
       ])
         this.sql.exec(`DELETE FROM ${table}`);
       // Dropping and recreating the large version table is far cheaper than

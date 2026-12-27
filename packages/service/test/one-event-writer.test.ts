@@ -12,7 +12,7 @@ import {
 import { runThrough } from "../src/event-loop.ts";
 import { serializeSnapshotCacheValue } from "../src/snapshot-cache.ts";
 import { SqlRowsCoordinator } from "../src/sql-coordinator.ts";
-import { sqliteConnection } from "../src/sqlite.ts";
+import { SqliteCoordinator } from "../../../apps/server/src/storage.ts";
 import {
   emptyState,
   SnapshotEvents,
@@ -70,13 +70,19 @@ async function fixture() {
   const database = new DatabaseSync(join(directory, "coordinator.sqlite"));
   const statements: string[] = [];
   let failMatch: string | undefined;
+  let failAfter = 0;
+  let failSeen = 0;
   const connection = {
     exec(
       sql: string,
       ...values: (string | number | null)[]
     ): Record<string, unknown>[] {
       statements.push(sql);
-      if (failMatch !== undefined && sql.includes(failMatch))
+      if (
+        failMatch !== undefined &&
+        sql.includes(failMatch) &&
+        failSeen++ >= failAfter
+      )
         throw new Error("injected storage failure");
       const statement = database.prepare(sql);
       if (statement.columns().length)
@@ -103,9 +109,11 @@ async function fixture() {
     connection,
     statements,
     directory,
-    /** Throw on the next statement that contains this text. */
-    fail(match: string | undefined) {
+    /** Throw on a statement that contains this text, after `after` matches. */
+    fail(match: string | undefined, after = 0) {
       failMatch = match;
+      failAfter = after;
+      failSeen = 0;
     },
     reopen() {
       return new SqlRowsCoordinator(connection);
@@ -467,9 +475,10 @@ for (const schema of [1, 2] as const) {
   }
 }
 
-test("7: projection rows of an older core version go on every open", async () => {
+test("7: old projection rows go in pages and a current directory is not scanned", async () => {
   const f = await fixture();
   try {
+    await f.coordinator.ensureDerivedFormat();
     await admit(
       f,
       await f.coordinator.load(),
@@ -479,68 +488,127 @@ test("7: projection rows of an older core version go on every open", async () =>
     );
     const host = hostRecordVersion();
     const semantic = semanticProjectionVersion();
-    const seed = () => {
-      for (const [table, column, current] of [
-        ["verified_records", "compact", host],
-        ["semantic_records", "projection", semantic],
-      ] as const)
-        for (const [version, text] of [
-          [current - 1, "old"],
-          [current, "current"],
-        ] as const)
+    const stale = () =>
+      f.database
+        .prepare(
+          "UPDATE projection_cleanup SET host_version=?,semantic_version=?",
+        )
+        .run(host - 1, semantic - 1);
+    const seed = (rows: number) => {
+      for (const [table, current] of [
+        ["verified_records", host],
+        ["semantic_records", semantic],
+      ] as const) {
+        f.database
+          .prepare(
+            `INSERT INTO ${table} VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING`,
+          )
+          .run("a", hash(1), hash(101), current, "current");
+        for (let i = 0; i < rows; i++)
           f.database
             .prepare(
               `INSERT INTO ${table} VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING`,
             )
-            .run("a", hash(1), hash(101), version, text);
+            .run(
+              `p${String(i).padStart(5, "0")}`,
+              hash(1),
+              hash(101),
+              current - 1,
+              "old",
+            );
+      }
     };
-    seed();
-    // The snapshot format is current, so this is a projection-only upgrade.
+    // More old rows than one page holds, and a stored pair from an older core.
+    seed(1200);
+    stale();
     f.statements.length = 0;
-    const reopened = f.reopen();
-    await reopened.ensureDerivedFormat();
+    await f.reopen().ensureDerivedFormat();
     assert.equal(drops(f), 0, "a current snapshot format needs no rebuild");
-    assert.deepEqual(
-      f.rows("verified_records").map((row) => [row.version, row.compact]),
-      [[host, "current"]],
-    );
-    assert.deepEqual(
-      f.rows("semantic_records").map((row) => [row.version, row.projection]),
-      [[semantic, "current"]],
-    );
+    for (const [table, column, current] of [
+      ["verified_records", "compact", host],
+      ["semantic_records", "projection", semantic],
+    ] as const)
+      assert.deepEqual(
+        f.rows(table).map((row) => [row.id, row.version, row[column]]),
+        [["a", current, "current"]],
+      );
+    assert.deepEqual(f.rows("projection_cleanup"), [
+      { id: 1, host_version: host, semantic_version: semantic },
+    ]);
+    const pages = f.statements.filter(
+      (sql) =>
+        sql.startsWith("DELETE FROM verified_records") ||
+        sql.startsWith("DELETE FROM semantic_records"),
+    ).length;
+    assert.ok(pages >= 6, `expected several pages, saw ${pages}`);
 
-    // Interrupt the cleanup: the whole transaction rolls back.
-    seed();
-    f.fail("DELETE FROM semantic_records");
+    // A start on a current directory reads the marker and nothing else.
+    f.statements.length = 0;
+    await f.reopen().ensureDerivedFormat();
+    assert.deepEqual(
+      f.statements.filter(
+        (sql) =>
+          (sql.includes("verified_records") ||
+            sql.includes("semantic_records")) &&
+          !sql.startsWith("CREATE"),
+      ),
+      [],
+    );
+    // One coordinator does the work once.
+    const once = f.reopen();
+    f.statements.length = 0;
+    await once.ensureDerivedFormat();
+    const first = f.statements.length;
+    await once.ensureDerivedFormat();
+    assert.equal(f.statements.length, first);
+
+    // A stop on the second page leaves the marker stale and the rest undone.
+    seed(1200);
+    stale();
+    f.fail("DELETE FROM semantic_records", 1);
     await assert.rejects(
       f.reopen().ensureDerivedFormat(),
       /injected storage failure/,
     );
     f.fail(undefined);
-    assert.equal(f.rows("verified_records").length, 2);
-    assert.equal(f.rows("semantic_records").length, 2);
-    // The next open finishes the cleanup and keeps the current bytes.
+    assert.deepEqual(
+      f.rows("verified_records").map((row) => row.version),
+      [host],
+    );
+    // The first semantic page committed and the second did not, so the current
+    // row survives, old rows remain, and the marker still names the old pair.
+    const left = f.rows("semantic_records");
+    assert.ok(left.some((row) => row.version === semantic));
+    assert.ok(left.some((row) => row.version === semantic - 1));
+    assert.ok(left.length < 1201, "the first page made progress");
+    assert.deepEqual(f.rows("projection_cleanup"), [
+      { id: 1, host_version: host - 1, semantic_version: semantic - 1 },
+    ]);
+    // The next start finishes the work and keeps the current bytes.
     await f.reopen().ensureDerivedFormat();
+    for (const [table, column, current] of [
+      ["verified_records", "compact", host],
+      ["semantic_records", "projection", semantic],
+    ] as const)
+      assert.deepEqual(
+        f.rows(table).map((row) => [row.id, row.version, row[column]]),
+        [["a", current, "current"]],
+      );
     assert.deepEqual(
-      f.rows("verified_records").map((row) => [row.version, row.compact]),
-      [[host, "current"]],
+      await f.coordinator.getVerifiedRecord({
+        id: "a",
+        envelope_hash: hash(1),
+        body_hash: hash(101),
+        version: host,
+      }),
+      {
+        id: "a",
+        envelope_hash: hash(1),
+        body_hash: hash(101),
+        version: host,
+        compact: "current",
+      },
     );
-    assert.deepEqual(
-      f.rows("semantic_records").map((row) => [row.version, row.projection]),
-      [[semantic, "current"]],
-    );
-    assert.deepEqual(await f.coordinator.getVerifiedRecord({
-      id: "a",
-      envelope_hash: hash(1),
-      body_hash: hash(101),
-      version: host,
-    }), {
-      id: "a",
-      envelope_hash: hash(1),
-      body_hash: hash(101),
-      version: host,
-      compact: "current",
-    });
   } finally {
     await f.close();
   }
@@ -609,58 +677,174 @@ test("6: an interrupted reset repeats from authority before any use", async () =
     assert.equal(f.rows("receipts").length, 1200);
     assert.equal((await reopened.load()).revision, state.revision);
 
-    // A stop after the number is published leaves only the cleanup to redo.
-    f.fail("DELETE FROM verified_records");
-    await assert.rejects(
-      f.reopen().ensureDerivedFormat(),
-      /injected storage failure/,
-    );
-    f.fail(undefined);
+    // A start on a current directory rebuilds nothing and scans no projection.
     f.statements.length = 0;
     await f.reopen().ensureDerivedFormat();
     assert.equal(drops(f), 0, "no second rebuild after the number is durable");
     assert.equal(versionInserts(f), 0);
+    assert.deepEqual(
+      f.statements.filter(
+        (sql) =>
+          (sql.includes("verified_records") ||
+            sql.includes("semantic_records")) &&
+          !sql.startsWith("CREATE"),
+      ),
+      [],
+    );
   } finally {
     await f.close();
   }
 });
 
-test("8: the legacy coordinator blob is refused without changing it", async () => {
+test("8: the legacy coordinator blob is refused", async () => {
   const root = process.env.JVC_TEST_ROOT ?? tmpdir();
   await mkdir(root, { recursive: true });
   const directory = await mkdtemp(join(root, "one-writer-blob-"));
   const path = join(directory, "coordinator.sqlite");
-  const blob = JSON.stringify({ revision: 3, events: { a: event(1) } });
   const seed = new DatabaseSync(path);
   seed.exec(
     "CREATE TABLE coordinator (id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL)",
   );
-  seed.prepare("INSERT INTO coordinator VALUES(1,?)").run(blob);
+  seed.prepare("INSERT INTO coordinator VALUES(1,?)").run("{}");
   seed.close();
   try {
     assert.throws(
-      () => new SqlRowsCoordinator(sqliteConnection(new DatabaseSync(path))),
-      /legacy coordinator blob/,
+      () => new SqliteCoordinator(path),
+      /This data directory uses the legacy coordinator blob, which is no longer supported\./,
     );
-    const after = new DatabaseSync(path);
-    try {
-      assert.equal(
-        (after.prepare("SELECT state FROM coordinator WHERE id=1").get() as {
-          state: string;
-        }).state,
-        blob,
-      );
-      assert.deepEqual(
-        after
-          .prepare("SELECT name FROM sqlite_master WHERE type='table'")
-          .all()
-          .map((row) => (row as { name: string }).name),
-        ["coordinator"],
-      );
-    } finally {
-      after.close();
-    }
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+for (const kind of ["bare", "schema1", "schema2"] as const) {
+  test(`9: a zero-event directory of the older layout is reset (${kind})`, async () => {
+    const f = await fixture();
+    try {
+      // An older server published an empty snapshot before any event existed.
+      const empty = await f.coordinator.load();
+      const next = { ...empty, revision: 1 };
+      const wrapper = snapshotOf(next, 1);
+      next.snapshot = wrapper.snapshot;
+      next.snapshots = [wrapper.snapshot];
+      assert.equal(
+        await f.coordinator.compareAndSwap(0, next, wrapper, []),
+        true,
+      );
+      const header = wrapper.snapshot;
+      const marker = hash(999);
+      const value = {
+        snapshot: header,
+        logical_inventory: marker,
+        manifest: wrapper.manifest,
+        import_selections: [],
+      };
+      const text =
+        kind === "bare"
+          ? JSON.stringify({ ...value, events: {}, bodies: [] })
+          : serializeSnapshotCacheValue({
+              cache_schema: kind === "schema1" ? 1 : 2,
+              event_revision: 1,
+              value: kind === "schema1" ? { ...value, bodies: [] } : value,
+            });
+      f.database
+        .prepare("DELETE FROM cached_snapshot_chunks WHERE hash=?")
+        .run(header);
+      f.database
+        .prepare("INSERT INTO cached_snapshot_chunks VALUES(?,0,?)")
+        .run(header, text);
+      f.database.exec("DELETE FROM checkpoint_snapshot_chunks");
+      f.database
+        .prepare("INSERT INTO checkpoint_snapshot_chunks VALUES(0,?)")
+        .run(text);
+      f.database
+        .prepare(
+          "INSERT INTO checkpoint_snapshot VALUES(1,?,1) ON CONFLICT(id) DO UPDATE SET hash=excluded.hash,event_revision=excluded.event_revision",
+        )
+        .run(header);
+      f.database.exec(
+        "CREATE TABLE IF NOT EXISTS snapshot_version_state (id INTEGER PRIMARY KEY CHECK(id=1), complete_revision INTEGER NOT NULL)",
+      );
+      f.database
+        .prepare("INSERT OR REPLACE INTO snapshot_version_state VALUES(1,1)")
+        .run();
+      f.database.exec("DELETE FROM snapshot_format");
+
+      const reopened = f.reopen();
+      await reopened.ensureDerivedFormat();
+      // The old header and its private copy go, even with zero events.
+      assert.equal(await reopened.getSnapshot(header), null);
+      assert.equal(await reopened.getCheckpointSnapshot(header), null);
+      assert.deepEqual(f.rows("cached_snapshots"), []);
+      assert.deepEqual(f.rows("snapshot_event_versions"), []);
+      assert.equal(
+        f.database
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='snapshot_version_state'",
+          )
+          .all().length,
+        0,
+      );
+      assert.deepEqual(f.rows("snapshot_format"), [{ id: 1, format: 1 }]);
+      // The next publication serves the current inventory, not the old marker.
+      const loaded = await reopened.load();
+      const after = { ...loaded, revision: loaded.revision + 1 };
+      const fresh = snapshotOf(after, 2);
+      after.snapshot = fresh.snapshot;
+      after.snapshots = [fresh.snapshot];
+      assert.equal(
+        await reopened.compareAndSwap(loaded.revision, after, fresh, []),
+        true,
+      );
+      const served = await reopened.getSnapshot(fresh.snapshot);
+      assert.ok(served);
+      assert.notEqual(served.logical_inventory, marker);
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+test("10: a stop in the second page of a reset from another number leaves no number", async () => {
+  const f = await fixture();
+  try {
+    const events: Record<string, StoredEvent> = {};
+    const journal: { position: number; id: string }[] = [];
+    for (let i = 0; i < 1200; i++) {
+      const id = `e${String(i).padStart(4, "0")}`;
+      events[id] = event(i + 1);
+      journal.push({ position: i + 1, id });
+    }
+    await offlineLoad(
+      f,
+      await f.coordinator.load(),
+      events,
+      Object.keys(events),
+      journal,
+    );
+    // A different number, as another build leaves it.
+    f.database.exec(
+      "CREATE TABLE IF NOT EXISTS snapshot_format (id INTEGER PRIMARY KEY CHECK(id=1), format INTEGER NOT NULL)",
+    );
+    f.database.exec(
+      "INSERT INTO snapshot_format VALUES(1,99) ON CONFLICT(id) DO UPDATE SET format=99",
+    );
+    f.fail("INSERT INTO snapshot_event_versions", 500);
+    await assert.rejects(
+      f.reopen().ensureDerivedFormat(),
+      /injected storage failure/,
+    );
+    f.fail(undefined);
+    assert.deepEqual(f.rows("snapshot_format"), []);
+    assert.equal(f.rows("snapshot_event_versions").length, 500);
+    assert.equal(f.rows("events").length, 1200);
+    // The next start repeats from authority and writes the number last.
+    await f.reopen().ensureDerivedFormat();
+    assert.deepEqual(f.rows("snapshot_format"), [{ id: 1, format: 1 }]);
+    assert.equal(f.rows("snapshot_event_versions").length, 1200);
+    for (const id of Object.keys(events))
+      assert.deepEqual(f.openVersion(id), f.accepted(id), id);
+  } finally {
+    await f.close();
   }
 });

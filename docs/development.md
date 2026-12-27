@@ -175,13 +175,17 @@ They read it before any other use of the directory.
 An absent or different number invalidates all derived snapshot tables together.
 The open path then rebuilds one open version row per accepted event.
 It works in pages of 500 rows and writes the number only after the rows are durable.
+The reset deletes the number in its first transaction, so a stop at any point leaves no number over rows it did not finish.
 An interrupted rebuild repeats from the accepted events at the next open.
+A new empty directory takes the same path, and its reset costs nothing.
 
 The format number is independent of the projection versions and of the checkpoint binding.
-Projection rows of an older core version go on every open, even when the snapshot format is current.
+Projection rows of an older core version go in pages, even when the snapshot format is current.
+A stored pair of core versions marks that work done, so a start on a current directory reads the marker and scans neither projection table.
+A stop between pages leaves the marker stale, and the next start finishes the work.
 Do not open one directory with two builds that write different version rows.
 An older loader can leave a row that a newer reader trusts.
-The server refuses the legacy single-table `coordinator` blob and leaves it unchanged.
+The server refuses the legacy single-table `coordinator` blob. It does not convert it.
 
 An older prototype database has no trusted snapshot publication order.
 The reset retires its headers and its private checkpoint copy. The first read publishes the current inventory again.

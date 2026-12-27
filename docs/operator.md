@@ -100,7 +100,8 @@ The server starts. Meaning search stays off. Word pages, exact search, and publi
 An upgrade that changes this number rebuilds those rows from the accepted records at the first start.
 The rebuild works in pages of 500 records. The server answers live health requests during it. A stop signal ends it.
 The next start repeats an interrupted rebuild. A start with the current number does no rebuild.
-The same start also deletes projection rows of an older core version. This happens even when the format number is current.
+A start also deletes projection rows of an older core version, in pages, even when the format number is current.
+It records the two core versions when that work finishes, so a later start on a current directory does not read those rows again.
 Do not run an older server version on the same directory after an upgrade. An older writer can leave snapshot rows that the newer server trusts.
 
 ## What AI help can cost
@@ -180,7 +181,7 @@ If a server, loader, or operator command ends with `The data directory is in use
 A `.node-data-lock` directory comes from an older server version. The server ignores it, and you can delete it.
 
 If a start ends with `This data directory uses the legacy coordinator blob, which is no longer supported.`, the directory comes from the first prototype.
-The server leaves that directory unchanged. Keep it for reference. Start with a directory that a later server wrote, or with a new empty directory.
+The server refuses that directory and does not convert it. Start with a directory that a later server wrote, or with a new empty directory.
 
 If every request returns HTTP 421, the proxy does not forward the reader `Host` header, and its own upstream name for the server is not a loopback name.
 Configure the proxy to forward the `Host` header, or add that upstream name to `JVC_ALLOWED_HOSTS`.

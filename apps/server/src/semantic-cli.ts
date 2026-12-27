@@ -113,7 +113,6 @@ async function withSemanticService<T>(
   const coordinator = new SqliteCoordinator(
     join(directory, "coordinator.sqlite"),
   );
-  await coordinator.ensureDerivedFormat();
   const core = await readFile(
     new URL(
       "../../../packages/core/generated/jvc_runtime_bg.wasm",
