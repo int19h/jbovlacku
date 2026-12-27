@@ -70,11 +70,11 @@ test("a planned handover persists both events and the new key before upload, sur
     "identity",
   );
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "Old key retired",
+    "This browser switched from",
   );
   await expect(
     page.getByRole("region", { name: "Handover status" }),
-  ).toContainText("Old key retired, acceptance unconfirmed.");
+  ).toContainText("Transfer delivered. Acceptance unconfirmed.");
   // Both events and the new key were saved together.
   const items = await outboxItems(page);
   const transfer = items.find((i: any) => i.label.action === "key handover");
@@ -121,7 +121,7 @@ test("a planned handover persists both events and the new key before upload, sur
   await page.goto("/identity");
   await expect(
     page.getByRole("region", { name: "Handover status" }),
-  ).toContainText("Handover complete");
+  ).toContainText("Both events delivered.");
   // The server reports the succession, and the old key's ordinary signing is disabled.
   await page.goto(`/identity/${encodeURIComponent(old.identity)}`);
   await expect(page.getByText(/Known successor/)).toBeVisible();
@@ -175,14 +175,9 @@ test("a compromise notice previews retained and excluded records, needs approval
   await expect(records.getByRole("checkbox")).toHaveCount(2);
   // The format limit for named safe records is shown before signing.
   await expect(page.locator("main")).toContainText("0 of 64 records named.");
-  await expect(page.locator("main")).toContainText(
-    "A notice names at most 64 records.",
-  );
-  const preview = page.getByRole("region", { name: "Cutoff preview" });
-  await expect(preview).toContainText("Retained: nothing");
-  await expect(preview).toContainText(
-    /Excluded: endorsement on .*; endorsement on/,
-  );
+  await expect(page.locator("main")).toContainText("You can choose up to 64.");
+  const preview = page.getByRole("region", { name: /Preview for / });
+  await expect(preview).toContainText("Kept 0 · Excluded 2");
   const sign = page.getByRole("button", { name: "Sign the notice" });
   await expect(sign).toBeDisabled();
   await expect(
@@ -190,13 +185,12 @@ test("a compromise notice previews retained and excluded records, needs approval
   ).toBeVisible();
   // Choose the first endorsement as the last trusted record.
   await records.getByRole("checkbox").first().check();
-  await expect(preview).toContainText(/Retained: endorsement on [^;]*\./);
-  await expect(preview).toContainText(/Excluded: endorsement on [^;]*\./);
+  await expect(preview).toContainText("Kept 1 · Excluded 1");
   await expect(
     page.getByRole("checkbox", { name: /disabling all authority/ }),
   ).toHaveCount(0);
   await page
-    .getByRole("checkbox", { name: /cannot prove which holder/ })
+    .getByRole("checkbox", { name: /I'm reporting .+ as stolen/ })
     .check();
   await expect(sign).toBeEnabled();
   await failLifecycleListener(page, "history");
@@ -206,11 +200,11 @@ test("a compromise notice previews retained and excluded records, needs approval
     "history",
   );
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "compromise notice is saved",
+    "saved a theft notice",
   );
-  await expect(
-    page.getByText(/Ordinary actions from this key are disabled/),
-  ).toBeVisible();
+  await expect(page.locator("#app > [role=status]")).toContainText(
+    "Ordinary actions with",
+  );
   const items = await outboxItems(page);
   const notice = items.find((i: any) => i.label.action === "compromise notice");
   const action = JSON.parse(notice.transport).envelope.header.action;
@@ -236,14 +230,14 @@ test("a compromise notice previews retained and excluded records, needs approval
     .getByRole("button", { name: "Endorse" })
     .click();
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "compromise notice. Ordinary actions from it are disabled",
+    "Ordinary actions with",
   );
 });
 
 test("missing history blocks a confident compromise preview", async ({
   page,
 }) => {
-  await createIdentity(page);
+  const me = await createIdentity(page);
   await endorseFirst(page, "cukta");
   await acceptFirstSignature(page);
   await expect(page.locator("#app > [role=status]")).toHaveText(
@@ -260,10 +254,12 @@ test("missing history blocks a confident compromise preview", async ({
       "jve1:" + "f".repeat(64),
     ]);
   });
-  await page.goto("/identity/compromise");
+  await page.goto(
+    `/identity/compromise?key=${encodeURIComponent(me.identity)}`,
+  );
   await expect(
     page.getByText(
-      /could not be established|no signed record for a remembered history reference/,
+      /Could not check the history\.|could not be established|no signed record for a remembered history reference/,
     ),
   ).toBeVisible();
   await expect(
@@ -326,7 +322,7 @@ test("a handover fetches a branch that only a second peer holds, blocks while th
   await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
   await unlock.getByRole("button", { name: "Unlock" }).click();
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "Old key retired",
+    "This browser switched from",
   );
   const transfer = (await outboxItems(page)).find(
     (i: any) => i.label.action === "key handover",
@@ -364,7 +360,7 @@ test("a handover is refused without saving or sending when another tab retired t
   }, old.identity);
   await page.getByRole("button", { name: "Sign the handover" }).click();
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "retired or reported stolen meanwhile. Nothing was saved or sent",
+    "The history changed. Review it and approve again.",
   );
   let items = await outboxItems(page);
   expect(
@@ -415,7 +411,7 @@ test("a handover is refused without saving or sending when another tab retired t
   await checking.click();
   await expect(checking).toHaveText("Checking the known history…");
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "Old key retired",
+    "This browser switched from",
   );
   items = await outboxItems(page);
   expect(
@@ -442,7 +438,7 @@ test("a retired key signs a compromise notice through a masked passphrase field"
   for (const box of await page.getByRole("checkbox").all()) await box.check();
   await page.getByRole("button", { name: "Sign the handover" }).click();
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "Old key retired",
+    "This browser switched from",
   );
   await expect
     .poll(async () =>
@@ -460,12 +456,12 @@ test("a retired key signs a compromise notice through a masked passphrase field"
   await expect(records.getByRole("checkbox")).toHaveCount(2);
   await records.getByRole("checkbox").first().check();
   await page
-    .getByRole("checkbox", { name: /cannot prove which holder/ })
+    .getByRole("checkbox", { name: /I'm reporting .+ as stolen/ })
     .check();
   await page.getByRole("button", { name: "Sign the notice" }).click();
-  const dialog = page.getByRole("dialog", { name: /Unlock the retired key/ });
+  const dialog = page.getByRole("dialog", { name: /^Unlock / });
   await expect(dialog).toBeVisible();
-  const pass = dialog.getByLabel("Passphrase of the retired key");
+  const pass = dialog.getByLabel(/^Passphrase for /);
   await expect(pass).toHaveAttribute("type", "password");
   await pass.fill("wrong passphrase here");
   await dialog.getByRole("button", { name: "Unlock" }).click();
@@ -473,7 +469,7 @@ test("a retired key signs a compromise notice through a masked passphrase field"
   await pass.fill(PASSPHRASE);
   await dialog.getByRole("button", { name: "Unlock" }).click();
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "compromise notice is saved",
+    "saved a theft notice",
   );
   const notice = (await outboxItems(page)).find(
     (i: any) => i.label.action === "compromise notice",
@@ -658,7 +654,7 @@ test("a branch fetched from a peer stays known after that peer stops answering, 
   await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
   await unlock.getByRole("button", { name: "Unlock" }).click();
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "Old key retired",
+    "This browser switched from",
   );
   const transfer = (await outboxItems(page)).find(
     (i: any) => i.label.action === "key handover",
@@ -749,11 +745,11 @@ test("a key restored into fresh storage signs a notice about its server history"
   await expect(records.getByRole("checkbox")).toHaveCount(1);
   await records.getByRole("checkbox").first().check();
   await restored
-    .getByRole("checkbox", { name: /cannot prove which holder/ })
+    .getByRole("checkbox", { name: /I'm reporting .+ as stolen/ })
     .check();
   await restored.getByRole("button", { name: "Sign the notice" }).click();
   await expect(restored.locator("#app > [role=status]")).toContainText(
-    "compromise notice is saved",
+    "saved a theft notice",
   );
   const items = await restored.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
@@ -995,7 +991,7 @@ test("one planned handover gives each failed record one turn", async ({
   });
   await sign.click();
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "Old key retired",
+    "This browser switched from",
   );
   await expect
     .poll(

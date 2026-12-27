@@ -936,13 +936,13 @@ test("the stopped publication, an empty group and the handover headline read one
   expect(texts.empty.headline).toBe("Saved. Delivery state unavailable.");
   expect(texts.empty.headline).not.toBe("Published.");
   expect(texts.handover).toBe(
-    "Both events were accepted. This browser still needs to save a receipt.",
+    "Transfer accepted, saving the receipt. Acceptance accepted, saving the receipt.",
   );
   expect(texts.savedAndPending).toBe(
-    "Both events were accepted. This browser still needs to save a receipt.",
+    "Transfer delivered. Acceptance accepted, saving the receipt.",
   );
   expect(texts.pendingAccept).toBe(
-    "Old key retired locally. Transfer accepted, saving the receipt, acceptance waiting.",
+    "Transfer accepted, saving the receipt. Acceptance waiting.",
   );
 });
 
@@ -1023,7 +1023,7 @@ test("a handover without its records shows the notice until a read works", async
   ]);
   // Without a read, nothing shows that the records are gone.
   const gone =
-    "Transfer unavailable in this browser, acceptance unavailable in this browser";
+    "Transfer unavailable in this browser. Acceptance unavailable in this browser.";
   expect(notices[0].text).not.toContain(gone);
   for (const { text } of notices.slice(1)) expect(text).toContain(gone);
 });
@@ -1230,7 +1230,7 @@ test("a handover whose results cannot be saved yet shows them on every page", as
   await page.getByRole("button", { name: "Sign the handover" }).click();
   const banner = page.getByRole("region", { name: "Handover status" });
   await expect(banner).toContainText(
-    "Both events were accepted. This browser still needs to save a receipt.",
+    "Transfer accepted, saving the receipt. Acceptance accepted, saving the receipt.",
   );
   expect(posts).toHaveLength(2);
   await page
@@ -1256,7 +1256,7 @@ test("a handover whose results cannot be saved yet shows them on every page", as
     0,
   );
   await page.getByRole("link", { name: /key (unlocked|locked)/ }).click();
-  await expect(banner).toContainText("Handover complete.");
+  await expect(banner).toContainText("Both events delivered.");
   expect(posts).toHaveLength(2);
 });
 
@@ -1647,7 +1647,7 @@ async function approvedNotice(page: Page, key: "selected" | "retired") {
     await page.getByRole("button", { name: "Sign the handover" }).click();
     await expect(
       page.getByRole("region", { name: "Handover status" }),
-    ).toContainText("Handover complete.");
+    ).toContainText("Both events delivered.");
     await expect
       .poll(async () =>
         (await readOutbox(page)).every(
@@ -1656,7 +1656,7 @@ async function approvedNotice(page: Page, key: "selected" | "retired") {
       )
       .toBe(true);
   }
-  await page.getByRole("link", { name: "Report", exact: true }).click();
+  await page.getByRole("link", { name: /^Report ed25519 / }).click();
   if (key === "retired")
     await page.getByLabel("Which key").selectOption(identity);
   await page
@@ -1665,20 +1665,18 @@ async function approvedNotice(page: Page, key: "selected" | "retired") {
     .first()
     .check();
   await page
-    .getByRole("checkbox", { name: /cannot prove which holder/ })
+    .getByRole("checkbox", { name: /I'm reporting .+ as stolen/ })
     .check();
   return async () => {
     await page.getByRole("button", { name: "Sign the notice" }).click();
     if (key === "retired") {
       const dialog = page.getByRole("dialog", {
-        name: /Unlock the retired key/,
+        name: /^Unlock /,
       });
-      await dialog.getByLabel("Passphrase of the retired key").fill(PASSPHRASE);
+      await dialog.getByLabel(/^Passphrase for /).fill(PASSPHRASE);
       await dialog.getByRole("button", { name: "Unlock" }).click();
     }
-    await expect(status).toContainText(
-      "The compromise notice is saved and uploading.",
-    );
+    await expect(status).toContainText("This browser saved a theft notice");
   };
 }
 const savedNotice = async (page: Page) =>
@@ -1803,7 +1801,7 @@ async function failedHandover(page: Page) {
   await page.getByRole("button", { name: "Sign the handover" }).click();
   const banner = page.getByRole("region", { name: "Handover status" });
   await expect(banner).toContainText(
-    "Transfer unconfirmed, acceptance unconfirmed.",
+    "Transfer unconfirmed. Acceptance unconfirmed.",
   );
   await expect.poll(() => attempts(page)).toEqual([1, 1]);
   return { server, banner };
@@ -1992,12 +1990,12 @@ test("the handover status announces its headline and no step of an attempt", asy
     expect(banner).toContainText("Checking whether the server already has"),
   );
   expect(await heard.jsonValue()).toEqual([
-    "Old key retired locally. Transfer unconfirmed, acceptance unconfirmed.",
+    "Transfer unconfirmed. Acceptance unconfirmed.",
   ]);
   server.busy = false;
   await page.clock.fastForward(31_000);
-  await expect(banner).toContainText("Handover complete.");
-  expect((await heard.jsonValue()).at(-1)).toMatch(/^Handover complete\./);
+  await expect(banner).toContainText("Both events delivered.");
+  expect((await heard.jsonValue()).at(-1)).toMatch(/^Both events delivered\./);
 });
 
 test("the link of a handover pressed with the mouse opens one page while its records change", async ({

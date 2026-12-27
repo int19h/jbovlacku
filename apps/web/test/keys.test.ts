@@ -379,7 +379,7 @@ test("another identity backup in this tab keeps the selected key unlocked", asyn
   await form.getByLabel("Backup passphrase").fill("another passphrase");
   await form.getByRole("button", { name: "Open backup locally" }).click();
   await expect(page.getByRole("status")).toContainText(
-    "This backup belongs to another identity. This browser keeps its selected key.",
+    "This backup is for a different key. This browser kept its key.",
   );
   await expect(page.getByRole("link", { name: /key unlocked/ })).toBeVisible();
   await expect(

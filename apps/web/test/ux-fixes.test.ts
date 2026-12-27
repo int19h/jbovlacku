@@ -1505,7 +1505,7 @@ test("held Enter: empty-field dialogs do not validate or insert lines on open, a
   });
   await records.getByRole("checkbox").first().check();
   await page
-    .getByRole("checkbox", { name: /cannot prove which holder/ })
+    .getByRole("checkbox", { name: /I'm reporting .+ as stolen/ })
     .check();
   const signNotice = page.getByRole("button", {
     name: "Sign the notice",
@@ -1513,7 +1513,7 @@ test("held Enter: empty-field dialogs do not validate or insert lines on open, a
   });
   await signNotice.focus();
   const retiredDialog = page.getByRole("dialog", {
-    name: /^Unlock the retired key/,
+    name: /^Unlock /,
   });
   await page.keyboard.down("Enter");
   await expect(retiredDialog).toBeVisible();
@@ -1526,7 +1526,7 @@ test("held Enter: empty-field dialogs do not validate or insert lines on open, a
     .toBe(0);
   await expect.soft(retiredDialog.getByRole("alert")).toBeHidden();
   await retiredDialog
-    .getByLabel("Passphrase of the retired key")
+    .getByLabel(/^Passphrase for /)
     .fill(PASSPHRASE);
   await page.keyboard.press("Enter");
   await expect(retiredDialog).toHaveCount(0);

@@ -292,6 +292,12 @@ test("a lost acceptance search shows authenticated peer evidence and blocks anot
   const recovery = page.getByRole("region", { name: "Acceptance recovery" });
   await expect(recovery).toContainText(data.accept!.id);
   await expect(recovery).toContainText("authenticated acceptance");
+  await expect(recovery).toContainText(
+    "An acceptance already exists. Use the new key's backup.",
+  );
+  await expect(recovery).toContainText(
+    "If you changed keys on another device, open the new backup in a fresh browser profile.",
+  );
   await expect(
     recovery.getByRole("button", { name: "Sign one recovery acceptance" }),
   ).toHaveCount(0);
@@ -338,7 +344,7 @@ test("a complete negative acceptance scan allows one warned recovery and retires
     "delivery",
   );
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "One recovery acceptance is saved",
+    "This browser switched from",
   );
   await expect
     .poll(() =>
@@ -802,7 +808,7 @@ for (const change of ["judgment", "transfer", "compromise"] as const) {
       await dialog.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
       await dialog.getByRole("button", { name: "Unlock", exact: true }).click();
       await expect(page.locator(".status")).toContainText(
-        "The known history changed",
+        "The history changed",
       );
       if (change === "transfer") {
         const recovery = page.getByRole("region", {
@@ -861,18 +867,20 @@ test("a peer compromise during the notice unlock wait resets approval before any
         ],
       });
     });
-    await page.goto("/identity/compromise");
+    await page.goto(
+      `/identity/compromise?key=${encodeURIComponent(old.identity)}`,
+    );
     const records = page.getByRole("list", {
       name: "Own records in causal order",
     });
     await expect(records.getByRole("checkbox")).toHaveCount(1);
     await records.getByRole("checkbox").check();
     await page
-      .getByRole("checkbox", { name: /cannot prove which holder/ })
+      .getByRole("checkbox", { name: /I'm reporting .+ as stolen/ })
       .check();
     await page.getByRole("button", { name: "Sign the notice" }).click();
     const dialog = page.getByRole("dialog", {
-      name: /^Unlock the retired key/,
+      name: /^Unlock /,
     });
     await expect(dialog).toBeVisible();
     mirror.hold();
@@ -897,10 +905,10 @@ test("a peer compromise during the notice unlock wait resets approval before any
       captured.completed,
     ]);
     await mirror.watchSignatures();
-    await dialog.getByLabel("Passphrase of the retired key").fill(PASSPHRASE);
+    await dialog.getByLabel(/^Passphrase for /).fill(PASSPHRASE);
     await dialog.getByRole("button", { name: "Unlock", exact: true }).click();
     await expect(page.locator("#app > [role=status]")).toContainText(
-      "The known history changed",
+      "The history changed",
     );
     await expect(records.getByRole("checkbox")).toHaveCount(2);
     for (const box of await page.getByRole("checkbox").all())
@@ -937,7 +945,7 @@ test("changing the compromise key during unlock cannot replace the approved prev
 }) => {
   const history = await acceptedHistoryFixture(page);
   try {
-    await createIdentity(page);
+    const me = await createIdentity(page);
     const retired = await page.evaluate(async (passphrase) => {
       const { createKey } = await import(String("/src/data/keys.ts"));
       const { LocalStore } = await import(String("/src/data/store.ts"));
@@ -949,12 +957,14 @@ test("changing the compromise key during unlock cannot replace the approved prev
       );
       return created.backup.identity;
     }, PASSPHRASE);
-    await page.goto("/identity/compromise");
+    await page.goto(
+      `/identity/compromise?key=${encodeURIComponent(me.identity)}`,
+    );
     await expect(page.getByRole("checkbox")).toHaveCount(2);
     for (const box of await page.getByRole("checkbox").all()) await box.check();
     await page.getByRole("button", { name: "Sign the notice" }).click();
     const dialog = page.getByRole("dialog", {
-      name: /^Unlock the retired key/,
+      name: /^Unlock /,
     });
     await expect(dialog).toBeVisible();
     await page
@@ -964,10 +974,10 @@ test("changing the compromise key during unlock cannot replace the approved prev
         node.dispatchEvent(new Event("change", { bubbles: true }));
       }, retired);
     await history.watchSignatures();
-    await dialog.getByLabel("Passphrase of the retired key").fill(PASSPHRASE);
+    await dialog.getByLabel(/^Passphrase for /).fill(PASSPHRASE);
     await dialog.getByRole("button", { name: "Unlock", exact: true }).click();
     await expect(page.locator("#app > [role=status]")).toContainText(
-      "The known history changed",
+      "The history changed",
     );
     for (const box of await page.getByRole("checkbox").all())
       await expect(box).not.toBeChecked();
@@ -1137,7 +1147,7 @@ test("a late acceptance held only by a mirror blocks recovery before any signatu
       .getByRole("button", { name: "Sign one recovery acceptance" })
       .click();
     await expect(page.locator("#app > [role=status]")).toContainText(
-      /acceptance search changed|One recovery acceptance is saved/,
+      /acceptance search changed|This browser switched from/,
     );
     expect(await mirror.signatures()).toBe(0);
     expect(
@@ -1321,7 +1331,7 @@ test("concurrent recovery writes save one acceptance and finish delivery with th
   await page.goto("/identity");
   await expect(
     page.getByRole("region", { name: "Handover status" }),
-  ).toContainText("Handover complete");
+  ).toContainText("Both events delivered.");
 });
 
 test("private rule labels use the loaded calculation continuity across a newer accepted handover", async ({
