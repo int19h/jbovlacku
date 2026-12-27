@@ -7,6 +7,7 @@ import {
   button,
   field,
   describe,
+  focusIfBody,
   icon,
   switchControl,
   download,
@@ -21,7 +22,7 @@ import {
   type Route,
 } from "../app/router.ts";
 import type { App } from "../app/context.ts";
-import { renderExisting } from "./handover.ts";
+import { renderExisting, renderNotice } from "./handover.ts";
 import type { HandoverRecord } from "../data/lifecycle.ts";
 import {
   identityProfile,
@@ -88,9 +89,11 @@ export async function identityPage(
   }
   let unsubscribePage = () => {};
   let cancelProfile = () => {};
+  let cancelDraw = () => {};
   const rerender = () => {
     unsubscribePage();
     cancelProfile();
+    cancelDraw();
     if (!context.live()) return;
     main.replaceChildren();
     void identityPage(route, context, app);
@@ -217,38 +220,135 @@ export async function identityPage(
     main.append(resume);
   }
   // Lifecycle state: a handover that produced or retired this key, and retired keys kept here.
-  const handoverOf = await app.store.get<HandoverRecord>(
-    "keys",
-    `handover-of:${backup.identity}`,
+  const drawController = new AbortController();
+  cancelDraw = () => drawController.abort();
+  const drawSignal = AbortSignal.any([context.signal, drawController.signal]);
+  let handoverOf: HandoverRecord | null = null;
+  let handoverFrom: HandoverRecord | null = null;
+  let facts: Awaited<ReturnType<typeof session.keyFacts>> | null = null;
+  let disabled: string | null = null;
+  let keyCheckError = false;
+  let retiredKeys: Awaited<ReturnType<typeof session.retiredBackups>> = [];
+  try {
+    handoverOf =
+      (await app.store.get<HandoverRecord>(
+        "keys",
+        `handover-of:${backup.identity}`,
+      )) ?? null;
+    handoverFrom =
+      (await app.store.get<HandoverRecord>(
+        "keys",
+        `handover:${backup.identity}`,
+      )) ?? null;
+    facts = await session.keyFacts(backup.identity);
+    disabled = session.signingSentence(facts, backup.identity);
+    retiredKeys = await session.retiredBackups();
+  } catch {
+    keyCheckError = true;
+  }
+  if (!context.live() || drawSignal.aborted) return;
+  const lifecycle = el("div", { class: "stack", style: "margin-top:20px" });
+  main.append(lifecycle);
+  if (keyCheckError)
+    lifecycle.append(
+      p("Could not check this key.", "notice"),
+      button("Try again", () => location.reload(), { class: "btn" }),
+    );
+  if (disabled) lifecycle.append(p(disabled, "notice"));
+  const seenTransfers = new Set<string>();
+  const showHandover = (
+    record: HandoverRecord | null,
+    box: HTMLElement,
+    label: string,
+  ) => {
+    if (!record || seenTransfers.has(record.transfer)) return;
+    seenTransfers.add(record.transfer);
+    renderExisting(box, app, record, label, drawSignal);
+  };
+  showHandover(handoverOf, lifecycle, "Handover status");
+  showHandover(handoverFrom, lifecycle, "Handover status");
+  if (facts?.savedNotice)
+    renderNotice(
+      lifecycle,
+      app,
+      facts.savedNotice,
+      `Notice status for ${shortIdentity(backup.identity)}`,
+      drawSignal,
+    );
+  const loaded = await Promise.all(
+    retiredKeys.map(async (retired) => {
+      const [outgoing, incoming, retiredFacts] = await Promise.all([
+        app.store.get<HandoverRecord>("keys", `handover:${retired.identity}`),
+        app.store.get<HandoverRecord>(
+          "keys",
+          `handover-of:${retired.identity}`,
+        ),
+        session.keyFacts(retired.identity),
+      ]);
+      return {
+        identity: retired.identity,
+        incoming: incoming ?? null,
+        outgoing: outgoing ?? null,
+        savedNotice: retiredFacts.savedNotice,
+        learnedNotice: retiredFacts.learnedNotice,
+      };
+    }),
   );
-  const handoverFrom = await app.store.get<HandoverRecord>(
-    "keys",
-    `handover:${backup.identity}`,
-  );
-  const disabled = await session.signingDisabled(backup.identity);
-  const retiredKeys = await session.retiredBackups();
-  if (!context.live()) return;
-  if (disabled) main.append(p(disabled, "notice"));
-  if (handoverOf) renderExisting(main, app, handoverOf);
-  else if (handoverFrom) renderExisting(main, app, handoverFrom);
-  for (const retired of retiredKeys)
-    main.append(
+  if (!context.live() || drawSignal.aborted) return;
+  const retiredRows = loaded.map((retired) => {
+    const row = el("div", { class: "stack" });
+    row.append(
       el(
         "p",
         { class: "small" },
         text(
           `Retired key ${shortIdentity(retired.identity)} stays in this browser for archive access and compromise notices. Ordinary actions from it are disabled. `,
         ),
-        link("Report it stolen", "/identity/compromise"),
+        link(
+          "Report it stolen",
+          `/identity/compromise?key=${encodeURIComponent(retired.identity)}`,
+          {
+            "aria-label": `Report it stolen ${fingerprintText(retired.identity)}`,
+          },
+        ),
       ),
     );
+    lifecycle.append(row);
+    showHandover(
+      retired.incoming,
+      row,
+      `Delivery for ${shortIdentity(retired.identity)}`,
+    );
+    return { ...retired, row };
+  });
+  for (const retired of retiredRows) {
+    showHandover(
+      retired.outgoing,
+      retired.row,
+      `Delivery for ${shortIdentity(retired.identity)}`,
+    );
+    if (retired.savedNotice)
+      renderNotice(
+        retired.row,
+        app,
+        retired.savedNotice,
+        `Notice status for ${shortIdentity(retired.identity)}`,
+        drawSignal,
+      );
+    else if (retired.learnedNotice)
+      retired.row.append(
+        p(
+          `A theft notice exists for ${shortIdentity(retired.identity)}. Ordinary actions with ${shortIdentity(retired.identity)} are disabled.`,
+          "small",
+        ),
+      );
+  }
   const tested = await session.backupTested();
-  if (!context.live()) return;
+  if (!context.live() || drawSignal.aborted) return;
   if (!tested) {
     const banner = el("div", {
       class: "notice",
-      style:
-        "margin-top:20px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px",
+      style: "display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px",
       role: "region",
       "aria-label": "Backup test",
     });
@@ -274,7 +374,7 @@ export async function identityPage(
         { class: "btn btn-quiet", style: "color:var(--warn)" },
       ),
     );
-    main.append(banner);
+    lifecycle.append(banner);
     const testForm = backupTestForm(app, (restoreFocus) => {
       // A passing test replaces the banner with the passed note and
       // removes the test form. The rest of the page is not replaced.
@@ -291,9 +391,9 @@ export async function identityPage(
       }
     });
     testForm.hidden = true;
-    main.append(testForm);
+    lifecycle.append(testForm);
   } else
-    main.append(
+    lifecycle.append(
       p(
         "Your backup test passed in this browser. This does not prove that you still keep a durable copy.",
         "meta",
@@ -303,6 +403,8 @@ export async function identityPage(
   // Lock state.
   const lockRow = el("div", { class: "row" });
   const renderLock = () => {
+    const active = document.activeElement;
+    const inside = active instanceof HTMLElement && lockRow.contains(active);
     lockRow.replaceChildren();
     lockRow.append(
       icon(session.unlocked ? "unlock" : "lock", "", 20),
@@ -390,6 +492,8 @@ export async function identityPage(
       });
       lockRow.append(form);
     }
+    if (inside)
+      focusIfBody(lockRow.querySelector(".lock-state") as HTMLElement | null);
   };
   renderLock();
   let shownLock = `${session.unlocked}|${session.keepUnlocked}`;
@@ -473,11 +577,19 @@ export async function identityPage(
           text: "The old key signs the handover and then retires.",
         }),
       ),
-      disabled || handoverFrom
+      keyCheckError || facts?.compromised || handoverFrom
         ? el("span", { class: "meta", text: "Unavailable for this key" })
-        : link("Start", "/identity/transfer", {
-            class: "btn",
-          }),
+        : facts?.transferKnown
+          ? link(
+              "Check existing transfer",
+              `/identity/transfer?key=${encodeURIComponent(backup.identity)}`,
+              { class: "btn" },
+            )
+          : link(
+              "Start",
+              `/identity/transfer?key=${encodeURIComponent(backup.identity)}`,
+              { class: "btn" },
+            ),
     ),
     el(
       "div",
@@ -490,9 +602,14 @@ export async function identityPage(
           text: "Publish a notice that cuts off everything after a point you choose.",
         }),
       ),
-      link("Report", "/identity/compromise", {
-        class: "btn btn-warn",
-      }),
+      link(
+        "Report",
+        `/identity/compromise?key=${encodeURIComponent(backup.identity)}`,
+        {
+          class: "btn btn-warn",
+          "aria-label": `Report ${fingerprintText(backup.identity)}`,
+        },
+      ),
     ),
   );
   main.append(rows);
@@ -699,7 +816,7 @@ function importBackupForm(
   mode: "restore",
 ): HTMLFormElement {
   const form = el("form", {
-    class: "card",
+    class: "card stack",
     style: "margin-top:16px",
     "aria-label": "Import an encrypted backup",
   });
@@ -801,7 +918,6 @@ function backupTestForm(
 ): HTMLFormElement {
   const form = el("form", {
     class: "card",
-    style: "margin-top:12px",
     "aria-label": "Test the backup",
   });
   form.append(

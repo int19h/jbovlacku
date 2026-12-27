@@ -126,13 +126,13 @@ for (const kind of ["identity.transfer", "identity.compromise"]) {
         { corePath, restored },
       );
       expect(result.online).toContain(
-        kind === "identity.transfer" ? "retired" : "compromise notice",
+        kind === "identity.transfer" ? "retired" : "theft notice",
       );
       expect(result.offline).toContain(
-        kind === "identity.transfer" ? "retired" : "compromise notice",
+        kind === "identity.transfer" ? "retired" : "theft notice",
       );
       expect(result.disabledInOtherTab).toContain(
-        kind === "identity.transfer" ? "retired" : "compromise notice",
+        kind === "identity.transfer" ? "retired" : "theft notice",
       );
       expect(result.fetched).toBe(1);
       expect(result.remembered).toBe(true);
@@ -265,11 +265,11 @@ for (const learned of [false, true]) {
     expect(result.localBefore).toBeUndefined();
     expect(result.knownBefore).toBe(learned ? result.firstId : undefined);
     if (learned) {
-      expect(result.disabledBefore).toContain("compromise notice");
-      expect(result.ordinarySigning).toContain("compromise notice");
+      expect(result.disabledBefore).toContain("theft notice");
+      expect(result.ordinarySigning).toContain("theft notice");
       expect(result.ordinaryGroup).toContain("compromise notice");
     } else expect(result.disabledBefore).toBeNull();
-    expect(result.disabledAfter).toContain("compromise notice");
+    expect(result.disabledAfter).toContain("Ordinary actions with");
     expect(result.localAfter).toBe(result.secondId);
     expect(result.duplicate).toContain(
       "This key already has a compromise notice in this browser. Nothing was saved or sent.",

@@ -1240,23 +1240,49 @@ It runs the application builds, the adapter tests, and the browser model tests.
 The `importer` job runs the importer tests in parallel with that job.
 Its command is `npx tsx --test --test-timeout=180000 packages/importer/test/*.test.ts`.
 The importer job uses Node.js 24.21.0, `npm ci`, the shared test directory, and the WebAssembly build.
-Jobs that build WebAssembly restore `wasm-bindgen` 0.2.105 from a cache.
-The cache key is the operating system, the architecture, the runner image in `ImageOS`, the Rust channel in `rust-toolchain.toml`, and the tool version in `crates/jvc-core/Cargo.toml`.
-For a new binding tool version, change `crates/jvc-core/Cargo.toml`, `crates/jvc-runtime/Cargo.toml`, `scripts/build-core.sh`, and the Containerfile.
-The workflow does not restore a different key by a shared prefix.
-A cache miss installs 0.2.105 with Cargo into a fresh directory.
-A cache service failure does the same install, and that failure does not fail the job.
-A restored tool that reports another version gets the same fresh install.
-The job puts that directory first on `PATH` and requires `wasm-bindgen 0.2.105` before the build.
-The `rust-native` job does not install this tool. Its tests do not run it.
-The container build installs its own copy. It does not use this cache.
-The parity job builds the shared WebAssembly and installs Chromium for the parity scripts.
-The TypeScript job and the importer job also build the shared WebAssembly.
+Jobs that build WebAssembly restore the binding tool from one exact cache key.
+The key uses the operating system, the architecture, the runner image in `ImageOS`, the Rust channel in `rust-toolchain.toml`, and the tool version in `crates/jvc-core/Cargo.toml`.
+For a new tool version, change `crates/jvc-core/Cargo.toml`, `crates/jvc-runtime/Cargo.toml`, `scripts/build-core.sh`, and the Containerfile.
+A miss, a cache failure, or a different restored version installs that version into a fresh directory.
+The `rust-native` job does not install this tool.
+The container build installs its own copy and does not use this cache.
+For a fresh install, start a manual run and set tool-cache to bypass.
+That choice installs the binding tool and does not save the cache.
 
-The `chromium-browser` job runs `--project=chromium` across a four-shard matrix with `--shard=1/4` through `--shard=4/4` and one worker per shard.
-Each shard starts its own local server, installs Chromium only, and builds the shared WebAssembly and browser assets.
-The `firefox-editing-and-authoring` job runs the `firefox-editor`, `firefox-authoring`, `firefox-wizard`, `firefox-offline`, `firefox-ux`, `firefox-ux-word`, `firefox-ux-polish`, `firefox-ux-polish-settings`, `firefox-ux-trust`, `firefox-identity`, and `firefox-publish` projects across a two-shard matrix.
-When a browser shard fails, it uploads the traces and error context files of the failed tests for seven days.
+The `chromium-browser` job runs every Chromium project in six jobs.
+The `firefox-editing-and-authoring` job runs every Firefox project in four jobs.
+A new project runs in the jobs of its browser.
+The workflow does not name the projects.
+`JVC_BROWSER_JOBS` lists the browsers that have jobs.
+A browser in `JVC_BROWSER_JOBS` needs a job in the workflow.
+A project for a browser outside that list fails the plan.
+Each job uses one worker and its own server.
+A failed browser job uploads traces and error context for seven days.
+The jobs split whole test files by measured time.
+The weights are in `scripts/ci/browser-weights.tsv`.
+The file column is the path in the Playwright report.
+That path starts at the test directory.
+A new test file gets the median time for that browser.
+The minimum for a new file is one second.
+When that browser has no weights, the file gets one second.
+Old weights keep every test.
+They can only make a job slower.
+Each browser job prints one `browser-seconds` line for each file.
+Refresh the weights each month and after a slow run.
+Save the log of one green run.
+Run these commands from the repository root.
+Review the changed file in the pull request.
+
+```sh
+gh run view RUN_ID --log > run.log
+node scripts/ci/browser-plan.mjs write-weights run.log > scripts/ci/browser-weights.tsv
+```
+
+Pass more than one log.
+The weight is the median of those runs.
+The last line for a file in one log is the sample from that run.
+After three months with no update, every test still runs once.
+The split can miss the time target.
 The `standalone-image` job continues to build and test the container separately.
 
 Put a new step in the job that matches its work. Rust-only checks go in `rust-native`.
@@ -1268,8 +1294,7 @@ Any other step that starts a browser goes in the matching browser job, `chromium
 The Rust job allows 30 minutes.
 The parity job allows 20 minutes.
 The TypeScript job and the importer job each allow 40 minutes.
-Each Chromium shard and each Firefox shard allows 40 minutes, and the container job allows 15 minutes.
-The shard counts and timeouts keep every job under 30 minutes on a normal runner.
+Each browser job allows 40 minutes, and the container job allows 15 minutes.
 Each timeout leaves about twice the normal time for runner speed variation.
 
 On 2026-12-25 and 2026-12-26, runs `51857393010` to `51870924865` measured the unsharded and unoptimized job times.
