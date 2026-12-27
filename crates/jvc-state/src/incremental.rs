@@ -6,8 +6,10 @@ mod account_checks;
 
 // v15/v16: the rafsi gate keys claims by word and assignment and leaves
 // unselected imports out, so a saved eligibility can differ from v14/v15.
-pub const CHECKPOINT_VERSION: &str = "jvc-evaluation-checkpoint-v15";
-const RESULTS_CHECKPOINT_VERSION: &str = "jvc-evaluation-results-v16";
+// v16/v17: a judgment of a rafsi claim is inert and an import status may not
+// name a cleared claim, so a saved receipt or register can differ.
+pub const CHECKPOINT_VERSION: &str = "jvc-evaluation-checkpoint-v16";
+const RESULTS_CHECKPOINT_VERSION: &str = "jvc-evaluation-results-v17";
 pub const MAX_INCREMENTAL_RECORDS: usize = 64;
 const APPENDS_BEFORE_REBASE: usize = MAX_INCREMENTAL_RECORDS;
 
@@ -899,15 +901,17 @@ impl EvaluatedState {
             if !graph.charge(heads) {
                 return Err("work_budget");
             }
-            let known = if target.starts_with("jvr1:") {
-                self.rafsi_assignments.contains(target)
-            } else if target.starts_with("jvv1:") {
+            // The fast path needs the conversion body, so it declines a
+            // virtual target whose base body is missing. Every other target
+            // shares the judgment reason with full evaluation and restore.
+            let known = if target.starts_with("jvv1:") {
                 virtual_judgment_target(node.action.view(), &graph.nodes)
                     == VirtualJudgmentTarget::ValidWithConversion
             } else {
-                graph.nodes.get(target).is_some_and(|n| {
-                    n.semantic && matches!(n.kind.as_str(), "definition.publish" | "rafsi.publish")
+                judgment_target_reason(node.action.view(), &graph.nodes, |target| {
+                    self.rafsi_assignments.contains(target)
                 })
+                .is_none()
             };
             if !known {
                 return Err("target_unresolved");
@@ -3421,20 +3425,12 @@ fn check_saved_state(
         let target = action.index("target");
         let target = target.as_str().unwrap_or_default();
         let target_reason = match node.kind.as_str() {
-            "judgment.set" if target.starts_with("jvr1:") => {
-                let index =
-                    assignments.get_or_insert_with(|| assignment_index(&evaluation.publications));
-                (!index.contains_key(target)).then_some("target_pending")
-            }
-            "judgment.set" if target.starts_with("jvv1:") => {
-                match virtual_judgment_target(action, nodes) {
-                    VirtualJudgmentTarget::Pending => Some("target_pending"),
-                    VirtualJudgmentTarget::Invalid => Some("invalid_target"),
-                    VirtualJudgmentTarget::ValidWithConversion
-                    | VirtualJudgmentTarget::MissingBody => None,
-                }
-            }
-            "judgment.set" | "bridge.set" => match nodes.get(target) {
+            "judgment.set" => judgment_target_reason(action, nodes, |target| {
+                assignments
+                    .get_or_insert_with(|| assignment_index(&evaluation.publications))
+                    .contains_key(target)
+            }),
+            "bridge.set" => match nodes.get(target) {
                 None => Some("target_pending"),
                 Some(n)
                     if !n.semantic
@@ -3442,7 +3438,7 @@ fn check_saved_state(
                 {
                     Some("invalid_target")
                 }
-                Some(n) if node.kind == "bridge.set" => {
+                Some(n) => {
                     let n_action = n.action.view();
                     let actor = saved_actor(lifecycle, &node.issuer);
                     if n.kind != "definition.publish"
@@ -3468,7 +3464,6 @@ fn check_saved_state(
                         None
                     }
                 }
-                Some(_) => None,
             },
             _ => None,
         };
@@ -9210,8 +9205,8 @@ mod rebuild_tests {
 
         let full_json: Value = serde_json::from_slice(&full_bytes).unwrap();
         let result_json: Value = serde_json::from_slice(&result_bytes).unwrap();
-        assert_eq!(full_json["version"], json!("jvc-evaluation-checkpoint-v15"));
-        assert_eq!(result_json["version"], json!("jvc-evaluation-results-v16"));
+        assert_eq!(full_json["version"], json!("jvc-evaluation-checkpoint-v16"));
+        assert_eq!(result_json["version"], json!("jvc-evaluation-results-v17"));
         assert_eq!(full_json["record_count"], json!(1));
         assert_eq!(result_json["record_count"], json!(1));
         assert!(result_json.get("nodes").is_none());
@@ -14491,6 +14486,73 @@ mod rebuild_tests {
             full.evaluation().publications[c_ev.id()].eligible,
             Eligibility::Eligible
         );
+    }
+
+    #[test]
+    fn judgment_of_rafsi_claim_append_matches_full() {
+        // C2: a judgment naming a rafsi claim is inert (invalid_target); the append
+        // agrees with a fresh build and writes no register.
+        let def_template: Value = serde_json::from_str(include_str!(
+            "../../jvc-core/tests/fixtures/definition.json"
+        ))
+        .unwrap();
+        let (view, view_body) = event(
+            3,
+            1,
+            json!({"kind":"view.publish","parents":[]}),
+            Some(json!({
+                "name":"no imports","description":[],"roots":[],
+                "rafsi_threshold":{"numerator":1,"denominator":1},
+                "H":{"numerator":3,"denominator":1},"alpha":{"numerator":1,"denominator":2},
+                "excluded":[],"calculation":"simple-routes-bounds-v1","work":10000,
+                "import_sets":[],"account_witnesses":[],"account_authority":false,"notes":[]
+            })),
+        );
+        let options = EvaluationOptions {
+            selected_view: view.id().into(),
+            overlay: None,
+            import_selections: BTreeMap::new(),
+            limits: Limits::default(),
+        };
+        let wa = json!({"language":"jbo","spelling":"bababa"});
+        let aid = jvc_core::word_id(&wa).unwrap();
+        let pair_a = jvc_core::rafsi_pair_id(&aid, "bab").unwrap();
+        let body_a = json!({"word":wa.clone(),"rafsi":"bab","rationale":[["fixture"]],"sources":[],"legacy":null});
+        let (c_ev, c_bytes) = event(
+            13,
+            10,
+            json!({"kind":"rafsi.publish","word":aid,"assignment":pair_a,"origin":"native"}),
+            Some(body_a),
+        );
+        let mut d_body = def_template;
+        d_body["word"] = wa;
+        let (d_ev, d_bytes) = event(
+            15,
+            100,
+            json!({"kind":"definition.publish","word":aid,"language":"en","parents":[],"origin":"native"}),
+            Some(d_body),
+        );
+        let (j_ev, _) = event(
+            14,
+            11,
+            json!({"kind":"judgment.set","target":c_ev.id(),"value":"bless"}),
+            None,
+        );
+        let mut hist = PreparedEvaluationInput::new(options.clone());
+        hist.add_record(&view, view_body.as_deref());
+        hist.add_record(&c_ev, c_bytes.as_deref());
+        hist.add_record(&d_ev, d_bytes.as_deref());
+        let state = hist.clone().into_state();
+        let mut delta = PreparedEvaluationInput::new(options.clone());
+        delta.add_record(&j_ev, None);
+        let next = state.advance(delta, &[]);
+        hist.add_record(&j_ev, None);
+        let full = hist.into_state();
+        assert_eq!(next.evaluation(), full.evaluation());
+        let receipt = &full.evaluation().receipts[j_ev.id()];
+        assert_eq!(receipt.interpretation, Interpretation::Inert);
+        assert!(receipt.reasons.contains("invalid_target"));
+        assert!(full.evaluation().judgments.is_empty());
     }
 
     #[test]

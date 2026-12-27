@@ -9,16 +9,29 @@ rust=${JVC_BINDGEN_RUST:?}
 expected="wasm-bindgen ${version}"
 outcome=${JVC_TOOL_CACHE_OUTCOME:-failure}
 hit=${JVC_TOOL_CACHE_HIT:-}
+mode=${JVC_TOOL_CACHE_MODE:-normal}
 use_cache=0
 save=false
 
-if [[ $outcome == success && $hit == true ]]; then
-  if [[ -x $tool_dir/bin/wasm-bindgen ]]; then
-    actual=$("$tool_dir/bin/wasm-bindgen" --version 2>/dev/null || true)
-  else
-    actual='<missing>'
+# A hit needs an executable, a zero exit, and the exact version string.
+read_version() {
+  local bin=$1 actual status
+  if [[ ! -x $bin ]]; then
+    printf '<missing>'
+    return 1
   fi
-  if [[ $actual == "$expected" ]]; then
+  actual=$("$bin" --version 2>/dev/null) && status=0 || status=$?
+  if [[ $status -ne 0 || -z $actual ]]; then
+    printf '<empty>'
+    return 1
+  fi
+  printf '%s' "$actual"
+}
+
+if [[ $mode == bypass ]]; then
+  echo "binding-tool-cache: bypass"
+elif [[ $outcome == success && $hit == true ]]; then
+  if actual=$(read_version "$tool_dir/bin/wasm-bindgen") && [[ $actual == "$expected" ]]; then
     use_cache=1
     echo "binding-tool-cache: hit"
     echo "binding-tool-source: cache"
@@ -43,20 +56,19 @@ if [[ $use_cache -eq 0 ]]; then
   rm -rf "$tool_dir"
   mkdir -p "$tool_dir"
   cargo install wasm-bindgen-cli --version "$version" --locked --jobs 2 --root "$tool_dir"
-  actual=$("$tool_dir/bin/wasm-bindgen" --version)
-  if [[ $actual != "$expected" ]]; then
-    echo "Installed wasm-bindgen reported '$actual'." >&2
+  if ! actual=$(read_version "$tool_dir/bin/wasm-bindgen") || [[ $actual != "$expected" ]]; then
+    echo "Installed wasm-bindgen reported '${actual:-<empty>}'." >&2
     exit 1
   fi
   echo "binding-tool-source: install"
-  if [[ $outcome == success && $hit != true ]]; then
+  if [[ $mode != bypass && $outcome == success && $hit != true ]]; then
     save=true
   fi
 fi
 
-if [[ -n ${GITHUB_PATH:-} ]]; then
+echo "binding-tool-version: $actual"
+
+if [[ -n ${GITHUB_PATH:-} && -n ${GITHUB_OUTPUT:-} ]]; then
   echo "$tool_dir/bin" >> "$GITHUB_PATH"
-fi
-if [[ -n ${GITHUB_OUTPUT:-} ]]; then
   echo "save=$save" >> "$GITHUB_OUTPUT"
 fi

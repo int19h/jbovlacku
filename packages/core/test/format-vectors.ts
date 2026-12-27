@@ -73,7 +73,12 @@ type Other =
       records: string[];
       view: string;
       without_bodies?: string[];
-      derived: { expect: [string[], unknown][] };
+      selections?: Record<string, string[]>;
+      derived: {
+        selected_view: string;
+        import_selections: Record<string, string[]>;
+        expect: [string[], unknown][];
+      };
     };
 export type Case = RecordCase | ImportCase | (Other & { name: string });
 
@@ -291,6 +296,7 @@ const run: {
       [...test.records, test.view],
       test.view,
       test.without_bodies,
+      test.derived.import_selections,
     );
     for (const [path, expected] of test.derived.expect)
       assert.deepEqual(
@@ -358,26 +364,36 @@ function evaluate(
   names: string[],
   view: string,
   without: string[] = [],
+  explicit?: Record<string, string[]>,
 ) {
   const records = names.map((name) => ({
     name,
     ...carrier(recordCases.get(name)!),
   }));
   const policy = records.find(({ name }) => name === view)!;
-  const parsed = records.map(({ envelope }) => JSON.parse(envelope));
-  // Every import set in the vectors selects all supplied publications of its importer.
-  const selections = JSON.parse(policy.body!).import_sets.flatMap(
-    ({ importer, selection }: { importer: string; selection: string }) => {
-      const ids = parsed
-        .filter(
-          ({ header }) =>
-            header.issuer === importer && header.action.origin === "import",
-        )
-        .map(({ id }) => id)
-        .sort();
-      return ids.length ? [[selection, ids]] : [];
-    },
-  );
+  // A state case carries its selections; pass them through unchanged. The short
+  // form (every import set selects all supplied publications of its importer)
+  // remains only for the import cases.
+  let selections: Record<string, string[]>;
+  if (explicit) {
+    selections = explicit;
+  } else {
+    const parsed = records.map(({ envelope }) => JSON.parse(envelope));
+    selections = Object.fromEntries(
+      JSON.parse(policy.body!).import_sets.flatMap(
+        ({ importer, selection }: { importer: string; selection: string }) => {
+          const ids = parsed
+            .filter(
+              ({ header }) =>
+                header.issuer === importer && header.action.origin === "import",
+            )
+            .map(({ id }) => id)
+            .sort();
+          return ids.length ? [[selection, ids]] : [];
+        },
+      ),
+    );
+  }
   return entry.evaluate({
     events: records.map(({ envelope }) => envelope),
     bodies: Object.fromEntries(
@@ -386,7 +402,7 @@ function evaluate(
       ),
     ),
     selected_view: policy.id,
-    import_selections: Object.fromEntries(selections),
+    import_selections: selections,
   });
 }
 
