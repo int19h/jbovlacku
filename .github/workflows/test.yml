@@ -139,7 +139,8 @@ jobs:
   typescript-and-applications:
     runs-on: ubuntu-24.04
     # On 2026-12-25 and 2026-12-26, 14 passed runs from 51857393010 to
-    # 51870924865 took 14 to 20 minutes.
+    # 51870924865 took 14 to 20 minutes. The importer tests run in the
+    # importer job.
     timeout-minutes: 40
     env:
       CARGO_BUILD_JOBS: "2"
@@ -173,11 +174,10 @@ jobs:
         run: npm run test:morphology
       - name: Shared lexical search tests
         run: npm run test:search
-      - name: Test storage and import
+      - name: Test storage and the server
         run: |
           npm run test:service
           npx tsx --test --test-timeout=180000 apps/server/test/*.test.ts
-          npx tsx --test --test-timeout=180000 packages/importer/test/*.test.ts
       - name: Test synthetic activity kit
         run: npm run test:synthetic
       - name: Build standalone and browser applications
@@ -188,6 +188,35 @@ jobs:
         run: npm run test:adapters
       - name: Test browser model units
         run: npm run test:web-unit
+
+  importer:
+    runs-on: ubuntu-24.04
+    # Each importer test stops after 180 seconds, as in the application job.
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_TARGET_DIR: /build/jbovlacku/target
+      JVC_TEST_ROOT: /build/jbovlacku/tests
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24.21.0"
+          cache: npm
+      - name: Prepare test files
+        run: |
+          sudo mkdir -p /build/jbovlacku
+          sudo chown "$(id -u):$(id -g)" /build/jbovlacku
+      - name: Install Rust tools
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --version 0.2.105 --locked --jobs 2
+      - name: Install JavaScript packages
+        run: npm ci --no-audit --no-fund
+      - name: Build shared WebAssembly
+        run: npm run build:core
+      - name: Test the importer
+        run: npx tsx --test --test-timeout=180000 packages/importer/test/*.test.ts
 
   chromium-browser:
     runs-on: ubuntu-24.04

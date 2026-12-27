@@ -1200,8 +1200,15 @@ The `rust-native` job runs the Rust format check, the Rust lint, and the full Ru
 Cargo builds the test binaries with `opt-level = 2` and keeps `debug-assertions` and `overflow-checks` enabled.
 The Rust tests write the native parity corpora, and the job uploads them as a build artifact.
 The `wasm-and-browser-parity` job runs only after the Rust job passes, downloads the corpora, and runs all parity comparisons.
-The `typescript-and-applications` job runs the TypeScript check, the core, morphology, and search tests, the service and importer tests, the synthetic activity kit, the application builds, the adapter tests, and the browser model tests.
-The parity and TypeScript jobs each build the shared WebAssembly, and the parity job installs Chromium for the parity scripts.
+The `typescript-and-applications` job runs the checks that do not start a browser.
+It runs the TypeScript check, the core tests, the morphology tests, and the search tests.
+It runs the service tests, the server tests, and the synthetic activity kit.
+It runs the application builds, the adapter tests, and the browser model tests.
+The `importer` job runs the importer tests in parallel with that job.
+Its command is `npx tsx --test --test-timeout=180000 packages/importer/test/*.test.ts`.
+The importer job uses Node.js 24.21.0, `npm ci`, the shared test directory, and the WebAssembly build.
+The parity job builds the shared WebAssembly and installs Chromium for the parity scripts.
+The TypeScript job and the importer job also build the shared WebAssembly.
 
 The `chromium-browser` job runs `--project=chromium` across a four-shard matrix with `--shard=1/4` through `--shard=4/4` and one worker per shard.
 Each shard starts its own local server, installs Chromium only, and builds the shared WebAssembly and browser assets.
@@ -1212,9 +1219,12 @@ The `standalone-image` job continues to build and test the container separately.
 Put a new step in the job that matches its work. Rust-only checks go in `rust-native`.
 A step that reads the native corpora or compares native code with WebAssembly goes in `wasm-and-browser-parity`.
 TypeScript, service, and application steps that run without a browser go in `typescript-and-applications`.
+Importer tests go in the `importer` job.
 Any other step that starts a browser goes in the matching browser job, `chromium-browser` or `firefox-editing-and-authoring`.
 
-The Rust job allows 30 minutes, the parity job allows 20 minutes, and the TypeScript job allows 40 minutes.
+The Rust job allows 30 minutes.
+The parity job allows 20 minutes.
+The TypeScript job and the importer job each allow 40 minutes.
 Each Chromium shard and each Firefox shard allows 40 minutes, and the container job allows 15 minutes.
 The shard counts and timeouts keep every job under 30 minutes on a normal runner.
 Each timeout leaves about twice the normal time for runner speed variation.
