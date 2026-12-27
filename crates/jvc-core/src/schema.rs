@@ -457,16 +457,7 @@ fn type_hints(v: &Value, r: &mut Context) -> Result<()> {
                     https(tag)?;
                 }
             }
-            nullable(&a["abstractor"], |v| {
-                let s = string(v)?;
-                validate_spelling(s, 64)?;
-                if crate::strip_acute_accents(s) != s {
-                    return Err(bad(
-                        "abstractor requires a plain spelling without acute accents",
-                    ));
-                }
-                Ok(())
-            })?;
+            nullable(&a["abstractor"], |v| crate::validate_claim_rafsi(string(v)?))?;
             nullable(&a["relation_arity"], |v| arity(v, 65535).map(|_| ()))?;
             if a["tags"].as_array().unwrap().is_empty()
                 && a["abstractor"].is_null()

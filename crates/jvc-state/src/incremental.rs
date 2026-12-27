@@ -901,17 +901,17 @@ impl EvaluatedState {
             if !graph.charge(heads) {
                 return Err("work_budget");
             }
-            let known = if target.starts_with("jvr1:") {
-                self.rafsi_assignments.contains(target)
-            } else if target.starts_with("jvv1:") {
+            // The fast path needs the conversion body, so it declines a
+            // virtual target whose base body is missing. Every other target
+            // shares the judgment reason with full evaluation and restore.
+            let known = if target.starts_with("jvv1:") {
                 virtual_judgment_target(node.action.view(), &graph.nodes)
                     == VirtualJudgmentTarget::ValidWithConversion
             } else {
-                // Only a valid definition publication is a judgment target.
-                graph
-                    .nodes
-                    .get(target)
-                    .is_some_and(|n| n.semantic && n.kind == "definition.publish")
+                judgment_target_reason(node.action.view(), &graph.nodes, |target| {
+                    self.rafsi_assignments.contains(target)
+                })
+                .is_none()
             };
             if !known {
                 return Err("target_unresolved");
@@ -3425,20 +3425,12 @@ fn check_saved_state(
         let target = action.index("target");
         let target = target.as_str().unwrap_or_default();
         let target_reason = match node.kind.as_str() {
-            "judgment.set" if target.starts_with("jvr1:") => {
-                let index =
-                    assignments.get_or_insert_with(|| assignment_index(&evaluation.publications));
-                (!index.contains_key(target)).then_some("target_pending")
-            }
-            "judgment.set" if target.starts_with("jvv1:") => {
-                match virtual_judgment_target(action, nodes) {
-                    VirtualJudgmentTarget::Pending => Some("target_pending"),
-                    VirtualJudgmentTarget::Invalid => Some("invalid_target"),
-                    VirtualJudgmentTarget::ValidWithConversion
-                    | VirtualJudgmentTarget::MissingBody => None,
-                }
-            }
-            "judgment.set" | "bridge.set" => match nodes.get(target) {
+            "judgment.set" => judgment_target_reason(action, nodes, |target| {
+                assignments
+                    .get_or_insert_with(|| assignment_index(&evaluation.publications))
+                    .contains_key(target)
+            }),
+            "bridge.set" => match nodes.get(target) {
                 None => Some("target_pending"),
                 Some(n)
                     if !n.semantic
@@ -3446,10 +3438,7 @@ fn check_saved_state(
                 {
                     Some("invalid_target")
                 }
-                Some(n) if node.kind == "judgment.set" && n.kind != "definition.publish" => {
-                    Some("invalid_target")
-                }
-                Some(n) if node.kind == "bridge.set" => {
+                Some(n) => {
                     let n_action = n.action.view();
                     let actor = saved_actor(lifecycle, &node.issuer);
                     if n.kind != "definition.publish"
@@ -3475,7 +3464,6 @@ fn check_saved_state(
                         None
                     }
                 }
-                Some(_) => None,
             },
             _ => None,
         };

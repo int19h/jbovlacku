@@ -2068,6 +2068,35 @@ pub(crate) fn virtual_judgment_target(
     }
 }
 
+/// The reason a `judgment.set` target is not suitable: `target_pending` while
+/// it is unresolved, `invalid_target` when it can never suit. `None` means a
+/// suitable target. Only a valid definition publication is a judgment target;
+/// a rafsi claim is inert, never redirected to a pair. Full evaluation, fast
+/// append and restore share this decision so they cannot disagree.
+pub(crate) fn judgment_target_reason(
+    action: ValueView<'_>,
+    nodes: &BTreeMap<String, graph::Node>,
+    rafsi_known: impl FnOnce(&str) -> bool,
+) -> Option<&'static str> {
+    let target_field = action.index("target");
+    let target = target_field.as_str().unwrap_or_default();
+    if target.starts_with("jvr1:") {
+        return (!rafsi_known(target)).then_some("target_pending");
+    }
+    if target.starts_with("jvv1:") {
+        return match virtual_judgment_target(action, nodes) {
+            VirtualJudgmentTarget::Pending => Some("target_pending"),
+            VirtualJudgmentTarget::Invalid => Some("invalid_target"),
+            VirtualJudgmentTarget::ValidWithConversion | VirtualJudgmentTarget::MissingBody => None,
+        };
+    }
+    match nodes.get(target) {
+        Some(n) if n.semantic && n.kind == "definition.publish" => None,
+        Some(_) => Some("invalid_target"),
+        None => Some("target_pending"),
+    }
+}
+
 fn action_targets(graph: &graph::Graph, result: &mut Evaluation) {
     action_targets_for(graph, result, None);
 }
@@ -2123,17 +2152,15 @@ fn action_targets_for(graph: &graph::Graph, result: &mut Evaluation, only: Optio
         let target = target.as_str().unwrap_or_default();
         let mut pending = false;
         let mut invalid = false;
-        if node.kind == "judgment.set" && target.starts_with("jvr1:") {
-            let matched = assignments
-                .get_or_insert_with(|| assignment_index(&result.publications))
-                .get(target);
-            pending = matched.is_none();
-        } else if node.kind == "judgment.set" && target.starts_with("jvv1:") {
-            match virtual_judgment_target(node.action.view(), &graph.nodes) {
-                VirtualJudgmentTarget::Pending => pending = true,
-                VirtualJudgmentTarget::Invalid => invalid = true,
-                VirtualJudgmentTarget::ValidWithConversion | VirtualJudgmentTarget::MissingBody => {
-                }
+        if node.kind == "judgment.set" {
+            match judgment_target_reason(node.action.view(), &graph.nodes, |target| {
+                assignments
+                    .get_or_insert_with(|| assignment_index(&result.publications))
+                    .contains_key(target)
+            }) {
+                Some("target_pending") => pending = true,
+                Some("invalid_target") => invalid = true,
+                _ => {}
             }
         } else {
             match graph.nodes.get(target) {
@@ -2141,11 +2168,6 @@ fn action_targets_for(graph: &graph::Graph, result: &mut Evaluation, only: Optio
                 Some(n) => {
                     invalid = !n.semantic
                         || !matches!(n.kind.as_str(), "definition.publish" | "rafsi.publish");
-                    if node.kind == "judgment.set" {
-                        // Only a valid definition publication is a judgment target;
-                        // a rafsi claim is inert, never redirected to a pair.
-                        invalid |= n.kind != "definition.publish";
-                    }
                     if node.kind == "status.set" {
                         invalid |= n.action.view().index("origin") != "native"
                             || !graph.structurally_connected(&n.issuer, &node.issuer, id);
