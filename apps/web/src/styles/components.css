@@ -68,6 +68,17 @@
     padding-inline-start: 0;
   }
 }
+/* These labels name a word or a meaning, so they wrap. */
+.draft-choices {
+  margin-top: 14px;
+}
+.draft-choices > .btn {
+  min-width: 0;
+  max-width: 100%;
+  padding-block: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 /* Fields */
 .field-label {

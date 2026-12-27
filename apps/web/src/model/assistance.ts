@@ -123,10 +123,12 @@ export function draftFingerprint(draft: Draft): string {
     retainedWordIpaNullSources,
     savedDrafts,
     revisionNotice,
+    untouched,
     ...fields
   } = draft;
   void savedDrafts;
   void revisionNotice;
+  void untouched;
   void revision;
   void updatedAt;
   void ai;

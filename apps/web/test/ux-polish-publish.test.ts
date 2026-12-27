@@ -121,7 +121,7 @@ test("U13/U29/U63/U64: outbox shows the word, the missing connection, exact seco
   const definitionRow = page.locator(`[data-outbox-record="${DEF_ID}"]`);
   await definitionRow.getByRole("button", { name: "Stop retrying" }).click();
   await expect(page.getByRole("status")).toContainText(
-    "Stop affects only this record. Records that depend on it keep their own state; use the controls on their rows.",
+    "Stop affects only this record. Records that depend on it keep their own state. This does not retract a public record or cancel a request already in flight.",
   );
   await expect(
     definitionRow.getByText("Stopped", { exact: true }),
@@ -149,7 +149,7 @@ test("U64: stopping a record with an already stopped dependent leaves both stopp
   const definitionRow = page.locator(`[data-outbox-record="${DEF_ID}"]`);
   await definitionRow.getByRole("button", { name: "Stop retrying" }).click();
   await expect(page.getByRole("status")).toContainText(
-    "Stop affects only this record. Records that depend on it keep their own state; use the controls on their rows.",
+    "Stop affects only this record. Records that depend on it keep their own state. This does not retract a public record or cancel a request already in flight.",
   );
   expect(await stoppedFlags(page)).toEqual({ 0: true, 1: true });
 });
@@ -161,7 +161,7 @@ test("U64: stopping a record with a refused dependent leaves it refused and unst
   const definitionRow = page.locator(`[data-outbox-record="${DEF_ID}"]`);
   await definitionRow.getByRole("button", { name: "Stop retrying" }).click();
   await expect(page.getByRole("status")).toContainText(
-    "Stop affects only this record. Records that depend on it keep their own state; use the controls on their rows.",
+    "Stop affects only this record. Records that depend on it keep their own state. This does not retract a public record or cancel a request already in flight.",
   );
   expect(await stoppedFlags(page)).toEqual({ 0: true, 1: false });
   const endorsement = await page.evaluate(async (endId) => {
@@ -210,7 +210,7 @@ test("U13: Recent activity shows the target word for an endorsement", async ({
   await expect(target).toHaveText("cukta");
 });
 
-test("U65: Test it stays inside its sentence when the backup warning wraps", async ({
+test("U65: Test your key backup stays inside its sentence when the backup warning wraps", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 360, height: 800 });
@@ -234,12 +234,12 @@ test("U65: Test it stays inside its sentence when the backup warning wraps", asy
   });
   await page.goto("/new/publish");
   const warning = page.locator("p.notice", {
-    hasText: "your key backup is untested",
+    hasText: "Test your key backup",
   });
   await expect(warning).toHaveText(
-    /^Test it — your key backup is untested\. Publish now and test later if you need to\./,
+    "Test your key backup. It is untested. You can publish now and test it later. Losing this key without a backup makes this identity unusable.",
   );
-  const link = warning.getByRole("link", { name: "Test it" });
+  const link = warning.getByRole("link", { name: "Test your key backup" });
   await expect(link).toBeVisible();
   const pBox = (await warning.boundingBox())!;
   const lBox = (await link.boundingBox())!;
@@ -251,13 +251,13 @@ test("U65: Test it stays inside its sentence when the backup warning wraps", asy
     const linkRect = anchor.getClientRects()[0];
     const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
     let found = walker.nextNode();
-    while (found && !found.textContent!.includes("your"))
+    while (found && !found.textContent!.startsWith(". It"))
       found = walker.nextNode();
     if (!found) return false;
-    const start = found.textContent!.indexOf("your");
+    // The period stays on the line of the link.
     const range = document.createRange();
-    range.setStart(found, start);
-    range.setEnd(found, start + 4);
+    range.setStart(found, 0);
+    range.setEnd(found, 1);
     const wordRect = range.getClientRects()[0];
     return linkRect.top < wordRect.bottom && wordRect.top < linkRect.bottom;
   });
@@ -549,9 +549,7 @@ test("CC0 1.0 notice appears before signing on all four own-text forms, wraps at
   ).toHaveCount(0);
 
   // 4. Report identity abuse dialog (/identity/<author>)
-  await page
-    .getByRole("button", { name: "Report abuse", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Report abuse", exact: true }).click();
   const reportDialog = page.getByRole("dialog", {
     name: "Report identity abuse",
     exact: true,

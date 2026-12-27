@@ -794,9 +794,8 @@ test("Places Back and saved draft continuation return to the matching builder", 
     page.getByRole("link", { name: "Back", exact: true }),
   ).toHaveAttribute("href", "/new/lujvo");
   await open(page, "/new/meaning?word=broda");
-  await expect(
-    page.getByRole("link", { name: "Continue the saved draft", exact: true }),
-  ).toHaveAttribute("href", "/new/lujvo");
+  await page.getByRole("button", { name: /^Continue my draft for / }).click();
+  await expect(page).toHaveURL(/\/new\/lujvo$/);
 });
 
 test("both builders label cut rafsi inventories as unknown coverage", async ({
@@ -938,9 +937,11 @@ test("Publish does not reuse conflicts of a different historical generated form"
     .getByRole("button", { name: "Publish", exact: true });
   await expect(
     page.getByRole("region", { name: "Known conflicts" }),
-  ).toContainText(
-    "New since the recorded run: final-vowel conflict with cukta",
-  );
+  ).toContainText("final-vowel conflict with cukta");
+  // The evidence describes another form, so it cannot show what is new.
+  await expect(
+    page.getByRole("region", { name: "Known conflicts" }),
+  ).not.toContainText("since the recorded run");
   await expect(publish).toBeDisabled();
   await page
     .getByLabel(/I publish cukti although the local package shows/)

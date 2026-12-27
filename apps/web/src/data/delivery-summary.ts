@@ -596,7 +596,7 @@ export const announce = {
   stop: ({ error }: ActionResult): string =>
     error
       ? `Stop did not take effect. ${describe(error.error)}`
-      : "Stopped. The signed record and its receipts stay in this browser. Stop affects only this record. Records that depend on it keep their own state; use the controls on their rows. This does not retract a public record or cancel a request already in flight.",
+      : "Stopped. The signed record and its receipts stay in this browser. Stop affects only this record. Records that depend on it keep their own state. This does not retract a public record or cancel a request already in flight.",
   discard: ({ error }: ActionResult): string =>
     error
       ? describe(error.error)

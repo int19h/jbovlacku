@@ -232,6 +232,8 @@ for (const failure of ["draft", "metadata", "outbox"]) {
     await expect(page.locator("main")).toContainText("could not read");
     await expect(page.locator("main")).not.toContainText("no longer available");
     await expect(page.locator("main")).not.toContainText("Start a new draft");
+    if (failure !== "outbox")
+      await expect(page.locator("main h1")).toHaveText("Publish");
     await expect(
       page.getByRole("button", { name: "Publish", exact: true }),
     ).toHaveCount(0);

@@ -120,11 +120,10 @@ export async function lujvoPage(
   }
   const saver = new DraftSaver(app, draft);
   // Changes made while opening the builder are saved like any other edit.
-  if (!confirmKindChange(draft, "lujvo")) {
+  if (!saver.autosave(() => confirmKindChange(draft, "lujvo"))) {
     navigate("/new/type", { replace: true });
     return;
   }
-  saver.touch();
   const notice = packageChangeNotice(app, context, saver);
   const saved = await savedPackages(app.store);
   if (!context.live()) return;
@@ -158,8 +157,7 @@ export async function lujvoPage(
   }
   let state;
   try {
-    state = prepareLujvoBuilder(draft, cached);
-    saver.touch();
+    state = saver.autosave(() => prepareLujvoBuilder(draft, cached));
   } catch (error) {
     main.append(p(String(error), "notice"));
     return;
@@ -1347,6 +1345,7 @@ export async function lujvoPage(
     )
       return;
     selectLujvoCandidate(draft, result, candidate, withMetadata);
+    saver.touch();
     if (!(await saver.flush())) return;
     navigate("/new/places");
   };
