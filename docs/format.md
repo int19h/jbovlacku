@@ -343,7 +343,7 @@ A native rafsi body still requires explicit legacy null. An imported body requir
 Imported definitions permit import.status through accepted source-author links under section 11. An importer signature alone grants no withdrawal authority.
 Imported rafsi claims have no author status control. The pair rule below covers both native and imported claims.
 
-Definition parents must name definitions for the same word and language. A different-word derivation belongs in source references.
+A definition parent must name a definition with the same word ID and definition language. A wrong parent invalidates only that edge. Use a source reference for a derivation from another word.
 Missing parents keep lineage unresolved. They do not block a complete publication body or its judgments.
 
 An identity profile contains `name`, `bio`, and `links`. The name is at most 80 Unicode scalar values. It has no other rule, so it can contain unassigned scalars.
