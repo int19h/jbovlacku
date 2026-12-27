@@ -786,6 +786,79 @@ A newer-base notice links to the newer target without moving keyboard focus or c
 Conversion selection uses the noninterrupting status region and preserves browser Back.
 All mappings, candidate states, source links, review details, and edit actions remain reachable at 360 CSS pixels and under zoom.
 
+### Recent submissions
+
+The footer link `Recent` opens `/recent`.
+When a local package is present, an empty search still shows the link `Recent submissions`.
+A failed or empty result for a nonempty query does not show that link.
+`/recent/more` is unavailable. `/review` stays reserved. `/` stays the search page.
+
+```text
+Recent submissions
+This list shows new definitions, revisions and rafsi claims in all languages. The newest arrivals appear first.
+Seen shows when this server first accepted the record. The list does not use a date from the author. Bulk loads do not appear here.
+New submissions can take time to appear.
+Include retired results
+Refresh
+New definition
+Revision
+Rafsi claim
+RAFSI for WORD
+Signed by KEY
+Seen YYYY-MM-DD HH:mm UTC
+Receipt details
+Received by SERVER at TIME.
+Retired
+Status conflict
+Status uncertain
+Status unavailable
+Loading recent submissions…
+Loading older submissions…
+No submissions match this filter.
+No matching submissions in this part of the list.
+Show older submissions
+End of the list.
+Could not load recent submissions. Try again.
+Could not load older submissions. Try again.
+Try again
+```
+
+A claim row shows the rafsi, then `for`, then the word spelling.
+An active row has no status badge.
+Lojban spellings and rafsi use `lang="jbo"`.
+`Show older submissions` keeps the reading place.
+Focus moves to the first new row.
+On the last page, focus moves to the first new row of that page.
+A failed older page keeps the rows and the place.
+
+`GET /api/v1/recent` returns the newest qualifying rows for the completed snapshot and the site view.
+The filter in the page address is `retired=1`.
+The request sends `retired` only when that filter is on.
+It sends `after` only for an older page.
+Any other address parameter stays on the page and is not sent.
+`retired` with a value other than `1` leaves the filter off.
+`after` is the list number. A bad value returns HTTP 400 with code `bad_cursor`.
+The response fields are `items` and `next`.
+Each item has `event`, `kind`, `spelling`, `language`, `rafsi`, `issuer`, `status`, `admitted_at`, and `server`.
+`kind` is `definition`, `revision`, or `rafsi`.
+`next` is a list number or null.
+One response holds at most 20 items.
+The server examines at most 100 log rows for that response.
+The response sets `Cache-Control` to `no-store`.
+A reader with no key can call this route.
+The kind links to `/definition/E`, also for a rafsi claim.
+When the item has a language, the word link uses that language.
+The rafsi links to `/rafsi/RAFSI`.
+The key link does not load a profile.
+The page draws a spelling that the server accepted.
+A failed older page keeps the rows already shown and retries the same list number.
+A malformed page does the same.
+The page never shows the raw error. It does not call that failure an empty list.
+Each page shows the present status of its rows.
+A new row that arrives between pages does not repeat or skip a row, and the page shows no extra message.
+Refresh loads the list from the start and does not add a history entry.
+The page does not poll. It does not store rows in a search package. It does not invent rows while offline.
+
 ## 5. Add a definition
 
 The app offers a guided wizard and an advanced editor over the same local draft.
@@ -1973,6 +2046,7 @@ Public reads need no account. Public event admission follows published quotas an
 | `GET /bodies/HASH`                                                | Immutable canonical body, or explicit missing/withheld result.                                                                                                                                                       |
 | `GET /changes?after=CURSOR&limit=N`                               | Local receipt positions and event IDs, without causal-order claims.                                                                                                                                                  |
 | `POST /events`                                                    | One envelope plus a canonical body object or null, encoded as UTF-8 JSON.                                                                                                                                            |
+| `GET /recent?retired=1&after=N`                                   | Newest qualifying submissions for the completed snapshot and the site view. Optional `retired=1`. `after` is a list number.                                                                                            |
 | `GET /receipts/ID`                                                | This server's receipt and interpretation outcome for that event.                                                                                                                                                     |
 | `GET /package-parts/HASH`                                         | Canonical derived search-part bytes, with a 4 MiB uncompressed limit.                                                                                                                                                |
 | `GET /packages/LANGUAGE?snapshot=S&version=N`                     | Version 3 search package manifest and content hashes, including stored and virtual candidate rows.                                                                                                                   |
