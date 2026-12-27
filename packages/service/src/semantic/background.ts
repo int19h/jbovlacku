@@ -21,9 +21,7 @@ export class BackgroundSemanticIndexer {
   private timer?: ReturnType<typeof setTimeout>;
   private initialized?: string;
   /** This process has used its one capacity retry. */
-  private capacityOpened = false;
-  /** This cycle opened a future capacity wait. The next cycle keeps it closed. */
-  private capacityOpen = false;
+  private capacityRetried = false;
   constructor(
     private options: {
       store: VectorStore;
@@ -61,8 +59,6 @@ export class BackgroundSemanticIndexer {
     }));
   }
   private async run() {
-    if (this.capacityOpen) this.capacityOpened = true;
-    this.capacityOpen = false;
     const { store, profile: identity, view } = this.options;
     if (this.stop.signal.aborted || (await store.compatibility(identity)))
       return;
@@ -70,6 +66,18 @@ export class BackgroundSemanticIndexer {
       (g) => g.profile === identity,
     );
     if (!current) return;
+    const allowCapacityRetry = !this.capacityRetried;
+    const attemptAt = (recovery: BackgroundRecovery | null | undefined) => {
+      if (
+        !allowCapacityRetry ||
+        recovery?.reason !== "semantic_capacity" ||
+        recovery.not_before > this.now() ||
+        recovery.next_attempt <= this.now()
+      )
+        return recovery?.next_attempt ?? 0;
+      this.capacityRetried = true;
+      return this.now();
+    };
     const profile = await store.profile(current.id);
     const requestRoute =
       qwenRequestRoute(profile, this.options.route) ?? undefined;
@@ -78,23 +86,21 @@ export class BackgroundSemanticIndexer {
       !recovery.route ||
       recovery.route === requestRoute;
     const wait = await store.backgroundWait(identity, view);
-    this.admitCapacity(wait);
     const waiting =
       wait &&
       applies(wait) &&
-      Math.max(wait.next_attempt, wait.not_before) > this.now();
+      Math.max(attemptAt(wait), wait.not_before) > this.now();
     if (waiting && wait.reason !== "semantic_rebuild_pending") return;
     let job = await store.backgroundGeneration(identity, view);
     // An unfinished operator job can contain failed or ambiguous sends. Do not adopt or replay it.
     if (!job && current.state !== "completed") return;
     await store.pruneBackgroundGenerations(identity, view);
-    this.admitCapacity(job?.background_recovery);
     if (
       job?.background_recovery &&
       ["semantic_capacity", "snapshot_expired"].includes(
         job.background_recovery.reason,
       ) &&
-      job.background_recovery.next_attempt > this.now()
+      attemptAt(job.background_recovery) > this.now()
     )
       return;
     if (job && job.state !== "completed") {
@@ -102,7 +108,6 @@ export class BackgroundSemanticIndexer {
         this.initialized = job.id;
         await store.recoverBackground(job.id);
         job = await store.generation(job.id, true);
-        this.admitCapacity(job.background_recovery);
       }
       const recovery =
         job.background_recovery && applies(job.background_recovery)
@@ -110,7 +115,7 @@ export class BackgroundSemanticIndexer {
           : undefined;
       if (
         Math.max(
-          recovery?.next_attempt ?? 0,
+          attemptAt(recovery),
           recovery?.not_before ?? 0,
           (await store.retryAfter(identity, requestRoute)) ?? 0,
         ) > this.now()
@@ -332,19 +337,6 @@ export class BackgroundSemanticIndexer {
   private now() {
     return this.options.now?.() ?? Date.now();
   }
-  /** A start retries a wait that is only `semantic_capacity`. Provider floors stay. */
-  private admitCapacity(recovery: BackgroundRecovery | null | undefined) {
-    if (
-      this.capacityOpened ||
-      recovery?.reason !== "semantic_capacity" ||
-      recovery.not_before > this.now()
-    )
-      return;
-    if (recovery.next_attempt > this.now()) {
-      recovery.next_attempt = this.now();
-      this.capacityOpen = true;
-    }
-  }
   private code(failure: unknown) {
     return failure instanceof Error && "code" in failure
       ? String(failure.code)
@@ -375,7 +367,7 @@ export class BackgroundSemanticIndexer {
     const reason = beforeJob
       ? this.code(failure)
       : (job.error ?? this.code(failure));
-    if (reason === "semantic_capacity") this.capacityOpened = true;
+    if (reason === "semantic_capacity") this.capacityRetried = true;
     // Only explicit local refusals prove that an untracked probe did not dispatch.
     const unsent =
       /^(billing_|embedding_busy$|embedding_disabled$|embedding_configuration$|embedding_input$|embedding_network$|feature_disabled$|inference_disabled$|index_paused$|semantic_capacity$|semantic_context$|semantic_progress$|semantic_profile_suspended$|semantic_profile$|snapshot_expired$)/.test(
