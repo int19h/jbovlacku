@@ -444,6 +444,34 @@ export class SqlVectorStore implements VectorStore {
       )
       .map((row) => this.generationRow(String(row.id)));
   }
+  async listGenerations(): Promise<
+    Array<{
+      id: string;
+      state: string;
+      entries: number;
+      current: boolean;
+      previous: boolean;
+      built_by: "server" | "operator";
+    }>
+  > {
+    return this.sql
+      .exec(
+        `SELECT g.id, g.state,
+        (SELECT COUNT(*) FROM semantic_associations a WHERE a.generation=g.id) AS entries,
+        EXISTS(SELECT 1 FROM semantic_current c WHERE c.generation=g.id) AS current,
+        EXISTS(SELECT 1 FROM semantic_current c WHERE c.rollback=g.id) AS previous,
+        EXISTS(SELECT 1 FROM semantic_background_owned o WHERE o.generation=g.id) AS owned
+       FROM semantic_generations g ORDER BY g.id`,
+      )
+      .map((row) => ({
+        id: String(row.id),
+        state: String(row.state),
+        entries: Number(row.entries),
+        current: Number(row.current) === 1,
+        previous: Number(row.previous) === 1,
+        built_by: Number(row.owned) === 1 ? "server" : "operator",
+      }));
+  }
   async published(view: string): Promise<IndexGeneration[]> {
     return this.sql
       .exec(

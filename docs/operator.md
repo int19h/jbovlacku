@@ -111,17 +111,35 @@ The previous generation stays available for rollback.
 The server removes only a generation that it built.
 A generation from the operator command stays until you retire it.
 Stop the server.
-From the repository root, list generations with `status`, then retire one with `retire`.
-`current` in the status output is the published generation.
+From the repository root, list every generation.
 
 ```sh
-npx tsx apps/server/src/semantic-cli.ts --data "$JVC_DATA_DIR" --command status --job "$JVC_INDEX_JOB"
+npx tsx apps/server/src/semantic-cli.ts --data "$JVC_DATA_DIR" --command status
+```
+
+The command prints one JSON object.
+`entries` is the number of associations in that generation.
+`current` is true for the published generation.
+`previous` is true for the generation before it.
+`built_by` is `server` for a generation that the server built.
+`built_by` is `operator` for a generation that the operator command built.
+
+```json
+{"event":"generations","generations":[{"id":"current-id","state":"completed","entries":2,"current":true,"previous":false,"built_by":"server"},{"id":"previous-id","state":"completed","entries":1,"current":false,"previous":true,"built_by":"server"},{"id":"operator-id","state":"paused","entries":1,"current":false,"previous":false,"built_by":"operator"}]}
+```
+
+Retire a generation that nobody uses.
+That generation has `current` false and `previous` false.
+Set `JVC_INDEX_JOB` to its id.
+
+```sh
 npx tsx apps/server/src/semantic-cli.ts --data "$JVC_DATA_DIR" --command retire --job "$JVC_INDEX_JOB"
 ```
 
-Set `JVC_INDEX_JOB` to the generation you want to read or retire.
-The retire command refuses a generation that is still current or the rollback generation.
-The indexing guide states the same commands and the store limits.
+The retire command refuses a generation that is still current or the previous generation.
+With `--job`, status answers for that one generation.
+After an update that changes the stored tables, `status` on a stopped server shows `indexed: 0` until the server started once.
+The indexing guide states the store limits.
 
 ## What AI help can cost
 

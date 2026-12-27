@@ -246,7 +246,8 @@ async function main() {
   )
     throw new Error(usage);
   const job = args.get("job");
-  if (command !== "prepare" && !job) throw new Error(usage);
+  if (command !== "prepare" && command !== "status" && !job)
+    throw new Error(usage);
   if (args.has("all") && command !== "retry")
     throw new Error("Use --all only with retry.");
   if (command === "retry" && args.has("all") === args.has("batch"))
@@ -300,6 +301,14 @@ async function main() {
       join(directory, "semantic-vectors.sqlite"),
       semanticVectorLimits(),
     );
+    if (command === "status" && !job) {
+      output({
+        event: "generations",
+        generations: await vectors.listGenerations(),
+      });
+      vectors.checkpoint();
+      return;
+    }
     let id = job;
     if (command === "prepare")
       id = (
