@@ -146,6 +146,20 @@ The Node adapter accepts these environment variables:
 | `JVC_POLICY_URL`                  | Operator policy URL. The prototype placeholder is not a published policy.                                                         |
 | `JVC_SOURCE_URL`                  | Source code URL for the running software. The default is `https://github.com/int19h/jbovlacku`.                                   |
 | `JVC_PROTOTYPE_BATCH`             | Set `enabled` only for authorized local batch fixtures. The default disables batch admission.                                     |
+| `JVC_WRITE_LIMIT_MINUTE`          | Records per minute for each signing key and each client network. The default is 30. A whole number from 1 through 100000, or `off`. |
+| `JVC_WRITE_LIMIT_DAY`             | Records per day for the same two scopes. The default is 500. The same range, or `off`. An invalid value stops the start.            |
+| `JVC_STORAGE_QUOTA_BYTES`         | Unset by default. When set, a positive safe integer of bytes for the accepted inventory.                                           |
+
+The write controls apply to HTTP only. Direct service admission, the offline loader and the maintenance commands take no rate slot, no queue place and no quota check.
+One setting applies to both scopes. Disabling one window leaves the other intact, and two disabled windows allocate no histories.
+The windows count charges in `(now - window, now]` over elapsed time, with durations of 60 and 86400 seconds. Counts live in memory and reset on restart.
+The first failing scope wins, the network before the key. When both windows bind, the longer wait wins and a tie goes to the day. The delay rounds up to whole seconds, at least one.
+A refusal charges nothing and never moves its own deadline. An earlier successful charge stands after a later rejection, cancellation, duplicate or storage failure.
+The history store holds at most 200000 live charges for all identities together. It expires old charges before it reports capacity, and it removes an identity once its last charge expires. A full store answers 503 `busy` with `Retry-After: 60`.
+One active admission and 64 waiting places cover all three HTTP write routes. A request refused at the queue stores no object.
+The public server accepts only action kinds that the one core catalog knows. A missing, non-string or unknown kind answers 422 `unknown_kind` at `/envelope/header/action/kind`. A known kind with an invalid action keeps its existing diagnostic.
+`local-policy.json` in the data directory holds the write state and the refused keys. The [operator guide](operator.md#stop-writes-or-refuse-one-key) describes the file, its reload and its recovery.
+The server receives complete headers within 15 seconds and the whole request within 60 seconds of its start. Both timers end at complete receipt. A timeout answers 408 or closes the connection.
 
 Use the [operator guide](operator.md) for public server setup and proxy configuration.
 The adapter always answers for `localhost`, `127.0.0.1`, and `[::1]`, plus the host name of `JVC_PUBLIC_ORIGIN` and any `JVC_ALLOWED_HOSTS` entries.

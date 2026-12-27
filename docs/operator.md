@@ -23,6 +23,10 @@ An empty `JVC_CLIENT_IP_HEADER` stops the start.
 | `JVC_CLIENT_IP_HEADER`            | The header that the proxy sets for the client IP address. The default is `x-real-ip`               | See the proxy setup steps below                                                                              |
 | `JVC_PROXY_DIAGNOSTIC`            | Unset. Set `enabled` only during proxy setup                                                       | Its log lines record client IP addresses                                                                     |
 | `JVC_DATA_DIR`                    | A directory on the persistent disk                                                                 | Holds accepted records, SQLite databases, and caches                                                         |
+| `JVC_WRITE_LIMIT_MINUTE`          | Records per minute for each signing key and each client network. The default is `30`. Use `off` to disable this window | A shared network shares one allowance. Raising this also raises each key's allowance          |
+| `JVC_WRITE_LIMIT_DAY`             | Records per day for the same two scopes. The default is `500`. Use `off` to disable this window    | Both windows accept a whole number from 1 through 100000, or `off`. An invalid value stops the start         |
+| `JVC_STORAGE_QUOTA_BYTES`         | Unset. When set, a positive whole number of bytes                                                  | Limits the accepted inventory only. It is not a promise of free disk space                                   |
+| `JVC_PROTOTYPE_BATCH`             | Unset on a public server                                                                           | `enabled` opens the batch and selection routes. They take no rate slot. Never enable them on a public server |
 | `JVC_SERVER_ID`, `JVC_POLICY_URL` | The server name used in cursors, and the URL of the operator policy                                | Shown to readers on the About page                                                                           |
 
 ## Proxy and TLS
@@ -45,6 +49,11 @@ curl -H 'X-Forwarded-For: 192.0.2.1' -H 'X-Real-IP: 192.0.2.1' https://dict.exam
 4. In each `proxy_diagnostic` line, `peer` is the IP address that connected directly to the server, which is the proxy. Put that `peer` address or its CIDR range into `JVC_TRUSTED_PROXY_ADDRESSES`.
 5. Choose a header for `JVC_CLIENT_IP_HEADER` that holds your real IP address. Make sure that the forged `192.0.2.1` does not appear to the right of your address. Prefer a header that the proxy overwrites with one address. With a list header, add every proxy between the client and the server to `JVC_TRUSTED_PROXY_ADDRESSES`.
 6. Deploy with both variables set. Make sure that `client_network` in the log matches your own network. Remove `JVC_PROXY_DIAGNOSTIC` and deploy again.
+
+Write limits count one client network as one writer. A wrong or missing proxy trust puts every writer behind one shared limit.
+With no trust list, the server sees the proxy address as the client network, so all writers share the 30 per minute and 500 per day allowance.
+With a trust list but a missing or wrong client header, the network value is empty. All writers then share one empty bucket, and the server logs `client_address_missing` on the first such request and again at most once an hour while it happens.
+An unrecognized proxy that forwards no client header can look like one ordinary client. That case produces no warning, so check `client_network` in the diagnostic lines during setup.
 
 ## Start and check the server
 
@@ -85,6 +94,7 @@ The table below lists every file and subdirectory in `JVC_DATA_DIR` and what los
 | `coordinator.sqlite`         | Accepted records, their order, receipts, and derived snapshot rows                      | Loss of the dictionary                |
 | `objects/`                   | Signed envelopes, bodies, and import selections                                         | Loss of the dictionary                |
 | `loaded-view.json`           | The selected view and the work budget that the loader recorded                          | Must be configured again by hand      |
+| `local-policy.json`          | The local write policy: the write state and the refused signing keys                    | The policy is lost at the next start  |
 | `assistance-spending.sqlite` | Spending records for AI assistance and embeddings                                       | The spending windows start again      |
 | `semantic-vectors.sqlite`    | The meaning-search vector index                                                         | Paid provider work to build it again  |
 | `package-parts/`             | Derived search package parts. The server deletes unreferenced old parts                 | Built again at the next start         |
@@ -103,6 +113,41 @@ The next start repeats an interrupted rebuild. A start with the current number d
 A start also deletes projection rows of an older core version, in pages, even when the format number is current.
 It records the two core versions when that work finishes, so a later start on a current directory does not read those rows again.
 Do not run an older server version on the same directory after an upgrade. An older writer can leave snapshot rows that the newer server trusts.
+
+### Stop writes or refuse one key
+
+`local-policy.json` in the data directory controls writes without a restart. Write a complete new file beside it and rename it over the old name. A rename is atomic, so the server never reads a half-written file.
+This empty policy clears every restriction:
+
+```json
+{"version":1,"writes":"open","refused_keys":[],"refused_bodies":[]}
+```
+
+Set `"writes":"stopped"` to refuse all new dictionary writes. Reads, search and AI help keep working. Internal publication and checkpoints continue.
+To refuse one signing key, add an entry to `refused_keys`. Each entry has exactly `key`, `reason` and `since`. The key is `ed25519:` followed by 64 lowercase hexadecimal digits. The reason is private text of up to 500 characters, and the server never prints or serves it. The `since` value is a UTC timestamp such as `2026-12-27T10:00:00Z`. It records the decision and never schedules it.
+Leave `refused_bodies` out or empty. This version refuses a file that lists bodies.
+
+The server compares the file contents every two seconds, so a valid replacement applies within ten seconds even when the size and the file time do not change. It reads the file again at the end of a long start.
+On application it logs `policy_loaded` with the write state and the counts. On a bad file it logs `policy_rejected` with the file name and the failing field, and it repeats that line only when the error changes.
+A bad file never stops the server and never opens it. While the server runs it keeps the last good policy, even if the file vanishes. Only the valid empty policy clears the restrictions.
+
+If the file is absent at the first start, writes are open and the server logs `policy_absent`. Deleting the file therefore loses the policy at the next start. Keep the file.
+If the first file is invalid, the process stays alive and unready. Live health checks answer 200 and other API calls answer 503 `starting`. Correct the file and the start continues without a restart.
+
+A writer that reaches a limit keeps its signed record. The browser sends it again later by itself. A refusal answers 429 `write_limit` with `Retry-After` in seconds, or 503 `writes_stopped` with 300, or 403 `admission_refused` for a refused key.
+
+### Give the dictionary more room
+
+`JVC_STORAGE_QUOTA_BYTES` counts the canonical bytes of the distinct objects that the accepted inventory references: envelopes, retained bodies and import selections. It does not count history, unreferenced files, projections or search packages. It is not a promise of free disk space.
+A write that would grow past the quota answers 503 `storage_quota` with `Retry-After: 3600`. A change with no net growth still passes, even when you lower the quota below the current usage.
+To relieve it, raise the setting and restart, or remove the setting. Nothing else limits the size of the dictionary.
+
+### Raise the shared write settings
+
+Each signing key and each client network has its own allowance. A shared network shares both limits.
+Count envelopes, not exercises. A definition and a judgment about it are two envelopes. Sixteen students who each publish one definition and one judgment need 32 slots. Thirty students doing nine such exercises need 540.
+The default day limit of 500 fits a class of 30 students with nine exercises only if you raise it. Raise both settings together when a whole class works behind one network address.
+A minute limit delays the remaining records rather than losing them. Raising the minute limit also raises each key's allowance, because one setting applies to both scopes.
 
 ## Meaning index limits
 
@@ -232,3 +277,10 @@ If every request returns HTTP 421, the proxy does not forward the reader `Host` 
 Configure the proxy to forward the `Host` header, or add that upstream name to `JVC_ALLOWED_HOSTS`.
 
 If the log shows `{"event":"client_address_missing"}` after the proxy setup, the proxy configuration no longer matches what the host proxy sends.
+Every writer then shares one empty network bucket. Follow the proxy setup steps again.
+
+If writers get HTTP 429 `write_limit` while the dictionary is small, one network or one key reached its window. The answer carries `Retry-After` in seconds and the browser retries by itself. Raise both shared settings for a class behind one address.
+If writers get HTTP 503 `writes_stopped`, the local policy stops writes. If they get 403 `admission_refused`, the policy refuses that key. Read `policy_loaded` in the log for the current state and counts.
+If writers get HTTP 503 `storage_quota`, raise or remove `JVC_STORAGE_QUOTA_BYTES` and restart. If they get 503 `busy`, the server is holding its waiting places or its rate history is full. Both answer with a short `Retry-After`.
+
+If a slow upload ends with HTTP 408 or a closed connection, the client took more than 15 seconds to send the headers or more than 60 seconds to send the whole request. The server ends that timer when it has the complete request, so a slow answer never cancels a write already in progress.
