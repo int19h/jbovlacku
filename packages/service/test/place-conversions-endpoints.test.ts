@@ -656,7 +656,7 @@ test("W5: every base state gives its status and reasons on both routes, and a mi
     [missingBody, "active", "unavailable", "body_unavailable"],
     [uncertain, "uncertain", "unavailable", "incomplete_group"],
     [pending, "uncertain", "unavailable", "own_history_pending"],
-    [outside, "active", "unavailable", "outside_retained_history"],
+    [outside, "unavailable", "unavailable", "outside_retained_history"],
     [unselected, "active", "unavailable", "not_selected"],
     [unresolved, "active", "unavailable", "import_selection_unavailable"],
   ] as const) {
