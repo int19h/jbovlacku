@@ -79,6 +79,12 @@ for (const view of ["site", "personal"] as const)
         };
       });
       await openInApp(page, "/about");
+      // Leave after the about page finishes its own read. An aborted
+      // capabilities read must not stay open on the word page.
+      await expect(
+        page.getByRole("heading", { name: "About jbovlacku", exact: true }),
+      ).toBeVisible();
+      await quiet(page);
       await openInApp(page, `/word/${spelling}`);
     }
     await action(entry, "Retire").click();
