@@ -356,8 +356,7 @@ An explanation body contains exactly `text`, as rich text. It does not affect th
 The judgment register key is actor plus target ID. Values are `bless`, `curse`, and `clear`.
 A stored definition target is its exact publication ID. A virtual definition target is its exact `jvv1:` ID.
 A rafsi target is its immutable pair ID, shared by all publications asserting that pair.
-A judgment can also name the event ID of a rafsi publication. It then has its own register, but it does not assess the pair and gives no score.
-A judgment of any other known event is inert, also if that event is a publication with an invalid action.
+A valid judgment that names an event stays pending until the target envelope arrives. Only a valid `definition.publish` action makes an event a suitable target. For every other event, including a rafsi publication, the judgment is inert (`invalid_target`), even if the voter's history has a gap. It writes no register and affects no score. Never redirect it to a pair.
 A target that is not an event ID, a pair ID, or a virtual ID makes the judgment action invalid.
 
 `target` remains a string. For a virtual target, the action requires `virtual`, the descriptor defined in section 7.
@@ -443,6 +442,7 @@ Version 1 contains no account-age oracle and no recursive voting system for decl
 ## 6. Transfer and compromise
 
 A transfer retires one key in favor of a fresh key. It needs a transfer event and an acceptance event.
+A transfer to the issuer's own key is an invalid action. It retires no key and creates no transfer conflict.
 The old key publishes `identity.transfer`. The new key publishes `identity.accept` as its only first event.
 
 Acceptance names the exact transfer. The transfer names that new key. Neither event proves the holder's real-world identity.

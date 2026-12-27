@@ -905,9 +905,11 @@ impl EvaluatedState {
                 virtual_judgment_target(node.action.view(), &graph.nodes)
                     == VirtualJudgmentTarget::ValidWithConversion
             } else {
-                graph.nodes.get(target).is_some_and(|n| {
-                    n.semantic && matches!(n.kind.as_str(), "definition.publish" | "rafsi.publish")
-                })
+                // Only a valid definition publication is a judgment target.
+                graph
+                    .nodes
+                    .get(target)
+                    .is_some_and(|n| n.semantic && n.kind == "definition.publish")
             };
             if !known {
                 return Err("target_unresolved");
@@ -3440,6 +3442,9 @@ fn check_saved_state(
                     if !n.semantic
                         || !matches!(n.kind.as_str(), "definition.publish" | "rafsi.publish") =>
                 {
+                    Some("invalid_target")
+                }
+                Some(n) if node.kind == "judgment.set" && n.kind != "definition.publish" => {
                     Some("invalid_target")
                 }
                 Some(n) if node.kind == "bridge.set" => {
@@ -14491,6 +14496,73 @@ mod rebuild_tests {
             full.evaluation().publications[c_ev.id()].eligible,
             Eligibility::Eligible
         );
+    }
+
+    #[test]
+    fn judgment_of_rafsi_claim_append_matches_full() {
+        // C2: a judgment naming a rafsi claim is inert (invalid_target); the append
+        // agrees with a fresh build and writes no register.
+        let def_template: Value = serde_json::from_str(include_str!(
+            "../../jvc-core/tests/fixtures/definition.json"
+        ))
+        .unwrap();
+        let (view, view_body) = event(
+            3,
+            1,
+            json!({"kind":"view.publish","parents":[]}),
+            Some(json!({
+                "name":"no imports","description":[],"roots":[],
+                "rafsi_threshold":{"numerator":1,"denominator":1},
+                "H":{"numerator":3,"denominator":1},"alpha":{"numerator":1,"denominator":2},
+                "excluded":[],"calculation":"simple-routes-bounds-v1","work":10000,
+                "import_sets":[],"account_witnesses":[],"account_authority":false,"notes":[]
+            })),
+        );
+        let options = EvaluationOptions {
+            selected_view: view.id().into(),
+            overlay: None,
+            import_selections: BTreeMap::new(),
+            limits: Limits::default(),
+        };
+        let wa = json!({"language":"jbo","spelling":"bababa"});
+        let aid = jvc_core::word_id(&wa).unwrap();
+        let pair_a = jvc_core::rafsi_pair_id(&aid, "bab").unwrap();
+        let body_a = json!({"word":wa.clone(),"rafsi":"bab","rationale":[["fixture"]],"sources":[],"legacy":null});
+        let (c_ev, c_bytes) = event(
+            13,
+            10,
+            json!({"kind":"rafsi.publish","word":aid,"assignment":pair_a,"origin":"native"}),
+            Some(body_a),
+        );
+        let mut d_body = def_template;
+        d_body["word"] = wa;
+        let (d_ev, d_bytes) = event(
+            15,
+            100,
+            json!({"kind":"definition.publish","word":aid,"language":"en","parents":[],"origin":"native"}),
+            Some(d_body),
+        );
+        let (j_ev, _) = event(
+            14,
+            11,
+            json!({"kind":"judgment.set","target":c_ev.id(),"value":"bless"}),
+            None,
+        );
+        let mut hist = PreparedEvaluationInput::new(options.clone());
+        hist.add_record(&view, view_body.as_deref());
+        hist.add_record(&c_ev, c_bytes.as_deref());
+        hist.add_record(&d_ev, d_bytes.as_deref());
+        let state = hist.clone().into_state();
+        let mut delta = PreparedEvaluationInput::new(options.clone());
+        delta.add_record(&j_ev, None);
+        let next = state.advance(delta, &[]);
+        hist.add_record(&j_ev, None);
+        let full = hist.into_state();
+        assert_eq!(next.evaluation(), full.evaluation());
+        let receipt = &full.evaluation().receipts[j_ev.id()];
+        assert_eq!(receipt.interpretation, Interpretation::Inert);
+        assert!(receipt.reasons.contains("invalid_target"));
+        assert!(full.evaluation().judgments.is_empty());
     }
 
     #[test]

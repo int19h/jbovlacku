@@ -147,7 +147,7 @@ function resolve(value) {
   }
   if (value["@selection"]) return selection(value["@selection"]);
   return Object.fromEntries(
-    Object.entries(value).map(([name, entry]) => [name, resolve(entry)]),
+    Object.entries(value).map(([name, entry]) => [token(name), resolve(entry)]),
   );
 }
 const expand = (parts) =>

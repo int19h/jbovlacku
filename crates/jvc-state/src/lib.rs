@@ -2141,6 +2141,11 @@ fn action_targets_for(graph: &graph::Graph, result: &mut Evaluation, only: Optio
                 Some(n) => {
                     invalid = !n.semantic
                         || !matches!(n.kind.as_str(), "definition.publish" | "rafsi.publish");
+                    if node.kind == "judgment.set" {
+                        // Only a valid definition publication is a judgment target;
+                        // a rafsi claim is inert, never redirected to a pair.
+                        invalid |= n.kind != "definition.publish";
+                    }
                     if node.kind == "status.set" {
                         invalid |= n.action.view().index("origin") != "native"
                             || !graph.structurally_connected(&n.issuer, &node.issuer, id);

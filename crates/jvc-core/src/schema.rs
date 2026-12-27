@@ -173,7 +173,12 @@ fn action(h: &Header) -> Result<Context> {
     let mut r = Context::default();
     match kind {
         "identity.merge" | "identity.profile" => {}
-        "identity.transfer" => identity(&a["successor"])?,
+        "identity.transfer" => {
+            identity(&a["successor"])?;
+            if string(&a["successor"])? == h.issuer.as_str() {
+                return Err(bad("a key cannot transfer to itself"));
+            }
+        }
         "identity.accept" => r.event(&a["transfer"])?,
         "identity.compromise" => r.events(&a["safe"], 64)?,
         "definition.publish" => {
