@@ -242,19 +242,18 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
   ) => {
     const keep = moved();
     const whole = after === null;
-    const host = whole ? above : below;
-    if (whole) below.replaceChildren();
+    const empty = whole && shown.size === 0 && next === null;
+    const gap = !whole && added === 0 && next !== null;
+    if (empty)
+      above.replaceChildren(el("p", { text: "No submissions match this filter." }));
     else above.replaceChildren();
-    const text =
-      whole && shown.size === 0 && next === null
-        ? "No submissions match this filter."
-        : !whole && added === 0 && next !== null
-          ? "No matching submissions in this part of the list."
-          : next === null
-            ? "End of the list."
-            : "";
-    if (text) host.replaceChildren(el("p", { text }));
-    else host.replaceChildren();
+    if (gap)
+      below.replaceChildren(
+        el("p", { text: "No matching submissions in this part of the list." }),
+      );
+    else if (next === null && !empty)
+      below.replaceChildren(el("p", { text: "End of the list." }));
+    else below.replaceChildren();
     const older =
       next === null
         ? null

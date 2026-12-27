@@ -328,11 +328,14 @@ test("B10 renders every row kind, wraps a narrow screen and records the page", a
   await expect(page.getByText("End of the list.")).toBeVisible();
   expect(
     await page.locator("main").evaluate((main) => {
-      const list = main.querySelector(".stack");
-      const status = main.querySelector("[role=status]");
-      if (!list || !status) return false;
+      const rows = main.querySelectorAll("article");
+      const row = rows[rows.length - 1];
+      const end = [...main.querySelectorAll("p")].find(
+        (node) => node.textContent === "End of the list.",
+      );
+      if (!row || !end) return false;
       return Boolean(
-        list.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING,
+        row.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING,
       );
     }),
   ).toBe(true);
