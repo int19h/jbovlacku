@@ -130,6 +130,11 @@ export interface Coordinator {
   exportSubmissions?(): Promise<SubmissionMember>;
   /** Install a member into an empty log. Replay must not create these rows. */
   restoreSubmissions?(member: SubmissionMember): Promise<void>;
+  /**
+   * Bring derived storage to the current format before any use, if the store
+   * has a derived format. An in-memory test double without one omits it.
+   */
+  ensureDerivedFormat?(): Promise<void>;
 }
 export interface Snapshot {
   snapshot: string;

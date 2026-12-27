@@ -179,6 +179,8 @@ async function initializeService(
       snapshotLimit,
     );
     await eventLoopTurn();
+    // The derived format decides before any other use of the directory.
+    await coordinator.ensureDerivedFormat();
     await coordinator.discardAbandonedVerifiedRecordStages();
     const objects = new FileObjectStore(join(directory, "objects"));
     const parts = new FilePartStore(join(directory, "package-parts"));

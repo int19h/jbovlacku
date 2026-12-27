@@ -87,7 +87,7 @@ The table below lists every file and subdirectory in `JVC_DATA_DIR` and what los
 
 | Path                         | Content                                                                                 | Result of loss                        |
 | ---------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------- |
-| `coordinator.sqlite`         | Accepted records, their order, receipts, and snapshots                                  | Loss of the dictionary                |
+| `coordinator.sqlite`         | Accepted records, their order, receipts, the submission list, and derived snapshot rows | Loss of the dictionary                |
 | `objects/`                   | Signed envelopes, bodies, and import selections                                         | Loss of the dictionary                |
 | `loaded-view.json`           | The selected view and the work budget that the loader recorded                          | Must be configured again by hand      |
 | `assistance-spending.sqlite` | Spending records for AI assistance and embeddings                                       | The spending windows start again      |
@@ -109,6 +109,14 @@ A new server id applies only to rows accepted after the restore.
 
 An index in `semantic-vectors.sqlite` without layout version 1 stays unchanged.
 The server starts. Meaning search stays off. Word pages, exact search, and publication continue.
+
+`coordinator.sqlite` holds one derived format number. It covers the snapshot headers and the event version rows.
+An upgrade that changes this number rebuilds those rows from the accepted records at the first start.
+The rebuild works in pages of 500 records. The server answers live health requests during it. A stop signal ends it.
+The next start repeats an interrupted rebuild. A start with the current number does no rebuild.
+A start also deletes projection rows of an older core version, in pages, even when the format number is current.
+It records the two core versions when that work finishes, so a later start on a current directory does not read those rows again.
+Do not run an older server version on the same directory after an upgrade. An older writer can leave snapshot rows that the newer server trusts.
 
 ## What AI help can cost
 
@@ -185,6 +193,9 @@ Both `JVC_POLICY_URL` and `JVC_SOURCE_URL` require an absolute `https://` addres
 
 If a server, loader, or operator command ends with `The data directory is in use by ROLE (process PID)`, stop the process that the message names first.
 A `.node-data-lock` directory comes from an older server version. The server ignores it, and you can delete it.
+
+If a start ends with `This data directory uses the legacy coordinator blob, which is no longer supported.`, the directory comes from the first prototype.
+The server refuses that directory and does not convert it. Start with a directory that a later server wrote, or with a new empty directory.
 
 If every request returns HTTP 421, the proxy does not forward the reader `Host` header, and its own upstream name for the server is not a loopback name.
 Configure the proxy to forward the `Host` header, or add that upstream name to `JVC_ALLOWED_HOSTS`.

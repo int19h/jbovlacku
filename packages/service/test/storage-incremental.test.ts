@@ -1,10 +1,11 @@
 import { runThrough } from "../src/event-loop.ts";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import test from "node:test";
+import { before, test } from "node:test";
+import { initializeCore } from "../../core/src/index.ts";
 import { SqlRowsCoordinator } from "../src/sql-coordinator.ts";
 import {
   emptyState,
@@ -14,6 +15,14 @@ import {
   type StoredEvent,
 } from "../src/storage.ts";
 import { serializeSnapshotCache } from "../src/snapshot-cache.ts";
+
+before(async () => {
+  await initializeCore(
+    await readFile(
+      new URL("../../core/generated/jvc_runtime_bg.wasm", import.meta.url),
+    ),
+  );
+});
 
 const hash = (n: number) => "sha256:" + n.toString(16).padStart(64, "0");
 const event = (n: number, position = n): StoredEvent => ({
@@ -324,7 +333,7 @@ test("snapshot retention refreshes an existing ID and prunes expired version ran
   }
 });
 
-test("a snapshot of an earlier format counts as absent until it is published again", async () => {
+test("an old derived format is reset on open and published again", async () => {
   const f = await fixture(2);
   try {
     let state: State = {
@@ -349,10 +358,22 @@ test("a snapshot of an earlier format counts as absent until it is published aga
     f.database
       .prepare("UPDATE metadata SET revision=1,state=?")
       .run(JSON.stringify(metadata));
-    assert.equal(await f.coordinator.getSnapshot(legacy.snapshot), null);
-    const loaded = await f.coordinator.load();
+    // An older build leaves a format number this build does not read.
+    f.database.prepare("UPDATE snapshot_format SET format=0").run();
+    const reopened = new SqlRowsCoordinator(f.connection, 2);
+    await reopened.ensureDerivedFormat();
+    // The reset invalidates the old header and rebuilds the open row from authority.
+    assert.equal(await reopened.getSnapshot(legacy.snapshot), null);
+    const open = f.database
+      .prepare(
+        "SELECT value FROM snapshot_event_versions WHERE event='a' AND end_revision IS NULL",
+      )
+      .get() as { value: string };
+    const { position: _position, ...accepted } = state.events.a;
+    assert.deepEqual(JSON.parse(open.value), accepted);
+    const loaded = await reopened.load();
     assert.equal(
-      await f.coordinator.compareAndSwap(
+      await reopened.compareAndSwap(
         1,
         { ...loaded, revision: 2 },
         legacy,
@@ -360,7 +381,6 @@ test("a snapshot of an earlier format counts as absent until it is published aga
       ),
       true,
     );
-    const reopened = new SqlRowsCoordinator(f.connection, 2);
     assert.deepEqual(await reopened.getSnapshot(legacy.snapshot), legacy);
   } finally {
     await f.close();

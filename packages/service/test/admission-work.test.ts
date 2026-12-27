@@ -301,6 +301,9 @@ async function measureOneJudgmentAdmission(
       true,
     );
 
+    // The opening path establishes the derived format before any admission.
+    // Its one-time reset is not admission work, so it runs before the count.
+    await coordinator.ensureDerivedFormat();
     const service = new DictionaryService(objects, coordinator, {
       serverId: "work-count-test",
       policyUrl: "https://example.invalid/policy",
