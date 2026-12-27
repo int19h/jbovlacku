@@ -383,7 +383,7 @@ test("4.6.2 SIGTERM during startup exits 0 within 2s and both SIGTERM and SIGKIL
       .map((line) => JSON.parse(line));
     assert.deepEqual(
       lines.map((line) => line.event),
-      ["listening", "ready"],
+      ["listening", "policy_absent", "ready"],
     );
     assert.deepEqual(lines[0].hosts, [
       "localhost",
