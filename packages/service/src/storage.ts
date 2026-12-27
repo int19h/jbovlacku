@@ -4,7 +4,7 @@ import type {
   VerifiedRecordBinding,
 } from "./verified-records.ts";
 import type { Header } from "../../core/src/index.ts";
-import type { SubmissionFact } from "./submissions.ts";
+import type { SubmissionFact, SubmissionMember } from "./submissions.ts";
 import type {
   SemanticRecordBinding,
   StoredSemanticRecord,
@@ -126,6 +126,10 @@ export interface Coordinator {
     below: number | null,
     limit: number,
   ): Promise<(SubmissionFact & { number: number })[]>;
+  /** Ordered member for a later backup. This is not a public route. */
+  exportSubmissions?(): Promise<SubmissionMember>;
+  /** Install a member into an empty log. Replay must not create these rows. */
+  restoreSubmissions?(member: SubmissionMember): Promise<void>;
 }
 export interface Snapshot {
   snapshot: string;

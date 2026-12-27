@@ -1,3 +1,5 @@
+import { canonicalize, contentHash, utf8 } from "../../core/src/index.ts";
+
 /** One local fact that a qualifying event first arrived through the public write route. */
 export interface SubmissionFact {
   event: string;
@@ -20,6 +22,12 @@ export const RECENT_RANGE_SQL =
   "SELECT number, event, admitted_at, server FROM submissions WHERE number < ? ORDER BY number DESC LIMIT ?";
 export const RECENT_HEAD_SQL =
   "SELECT number, event, admitted_at, server FROM submissions WHERE number < 9223372036854775807 ORDER BY number DESC LIMIT ?";
+/** Rows at or below a captured list number, in admission order. */
+export const SUBMISSION_EXPORT_SQL =
+  "SELECT number, event, admitted_at, server FROM submissions WHERE number <= ? ORDER BY number ASC";
+
+const SERVER_ID = /^[\x21-\x7e]{1,128}$/;
+const EVENT_ID = /^jve1:[0-9a-f]{64}$/;
 
 const RETIRED_STATUS = new Set([
   "deprecated",
@@ -228,4 +236,141 @@ export function isSubmissionAction(
   if (!actionValid || action?.origin !== "native") return false;
   if (action.kind === "rafsi.publish") return true;
   return action.kind === "definition.publish" && Array.isArray(action.parents);
+}
+
+/** Versioned submission log. The digest covers version, count and rows. */
+export interface SubmissionMember {
+  version: 1;
+  count: number;
+  digest: string;
+  rows: SubmissionRow[];
+}
+
+export class SubmissionMemberError extends Error {
+  constructor(
+    readonly code:
+      | "version"
+      | "missing"
+      | "damaged"
+      | "duplicate"
+      | "disordered"
+      | "dangling"
+      | "action"
+      | "time"
+      | "server"
+      | "occupied",
+  ) {
+    super(
+      code === "occupied"
+        ? "The submission log is not empty."
+        : code === "dangling"
+          ? "A submission event is not in the restored set."
+          : code === "action"
+            ? "A submission event is not a qualifying action."
+            : code === "damaged"
+              ? "The submission member digest does not match."
+              : code === "time"
+                ? "A submission time is not valid."
+                : code === "server"
+                  ? "A submission server is not valid."
+                  : code === "duplicate"
+                    ? "The submission member repeats a number or an event."
+                    : code === "disordered"
+                      ? "Submission numbers are not in increasing order."
+                      : code === "version"
+                        ? "The submission member version is not supported."
+                        : "The submission member is missing a field.",
+    );
+  }
+}
+
+function copyRow(row: SubmissionRow): SubmissionRow {
+  return {
+    number: row.number,
+    event: row.event,
+    admitted_at: row.admitted_at,
+    server: row.server,
+  };
+}
+
+/** Integrity of the member body. The digest field itself stays outside this value. */
+export function submissionDigest(rows: readonly SubmissionRow[]): string {
+  return contentHash(
+    utf8(
+      canonicalize(
+        utf8(
+          JSON.stringify({
+            version: 1,
+            count: rows.length,
+            rows: rows.map(copyRow),
+          }),
+        ),
+      ),
+    ),
+  );
+}
+
+function memberError(code: SubmissionMemberError["code"]): never {
+  throw new SubmissionMemberError(code);
+}
+
+function parseRow(value: unknown): SubmissionRow {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    memberError("missing");
+  const row = value as Record<string, unknown>;
+  if (Object.keys(row).sort().join(",") !== "admitted_at,event,number,server")
+    memberError("missing");
+  if (
+    !Number.isSafeInteger(row.number) ||
+    typeof row.event !== "string" ||
+    !Number.isSafeInteger(row.admitted_at) ||
+    typeof row.server !== "string"
+  )
+    memberError("missing");
+  return copyRow(row as unknown as SubmissionRow);
+}
+
+function assertRows(rows: readonly SubmissionRow[]) {
+  const events = new Set<string>();
+  const numbers = new Set<number>();
+  let previous = 0;
+  for (const row of rows) {
+    if (row.number < 1 || !EVENT_ID.test(row.event)) memberError("missing");
+    if (row.admitted_at < 0) memberError("time");
+    if (!SERVER_ID.test(row.server)) memberError("server");
+    if (numbers.has(row.number) || events.has(row.event)) memberError("duplicate");
+    if (row.number <= previous) memberError("disordered");
+    numbers.add(row.number);
+    events.add(row.event);
+    previous = row.number;
+  }
+}
+
+/** Check the member. Return the rows in stored order. */
+export function parseSubmissionMember(value: unknown): SubmissionRow[] {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    memberError("missing");
+  const member = value as Record<string, unknown>;
+  if (Object.keys(member).sort().join(",") !== "count,digest,rows,version")
+    memberError("missing");
+  if (member.version !== 1) memberError("version");
+  if (!Array.isArray(member.rows) || member.count !== member.rows.length)
+    memberError("missing");
+  const rows = member.rows.map(parseRow);
+  if (typeof member.digest !== "string" || member.digest !== submissionDigest(rows))
+    memberError("damaged");
+  assertRows(rows);
+  return rows;
+}
+
+/** Build a member from rows that already passed the same checks. */
+export function submissionMember(rows: readonly SubmissionRow[]): SubmissionMember {
+  const copy = rows.map(copyRow);
+  assertRows(copy);
+  return {
+    version: 1,
+    count: copy.length,
+    digest: submissionDigest(copy),
+    rows: copy,
+  };
 }

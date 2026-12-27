@@ -6,7 +6,15 @@ import {
   type Snapshot,
   type Coordinator,
 } from "../../src/storage.ts";
-import type { SubmissionFact, SubmissionRow } from "../../src/submissions.ts";
+import {
+  isSubmissionAction,
+  parseSubmissionMember,
+  submissionMember,
+  SubmissionMemberError,
+  type SubmissionFact,
+  type SubmissionMember,
+  type SubmissionRow,
+} from "../../src/submissions.ts";
 
 export type { SubmissionRow };
 
@@ -108,6 +116,27 @@ export class MemoryCoordinator implements Coordinator {
       .sort((left, right) => right.number - left.number)
       .slice(0, limit)
       .map((row) => ({ ...row }));
+  }
+  async exportSubmissions(): Promise<SubmissionMember> {
+    return submissionMember(
+      [...this.submissionRows]
+        .sort((left, right) => left.number - right.number)
+        .map((row) => ({ ...row })),
+    );
+  }
+  async restoreSubmissions(member: SubmissionMember): Promise<void> {
+    const rows = parseSubmissionMember(member);
+    if (this.nextSubmission !== 1 || this.submissionRows.length > 0)
+      throw new SubmissionMemberError("occupied");
+    for (const row of rows) {
+      const stored = this.state.events[row.event];
+      if (!stored) throw new SubmissionMemberError("dangling");
+      if (!isSubmissionAction(stored.header, true))
+        throw new SubmissionMemberError("action");
+    }
+    this.submissionRows = rows.map((row) => ({ ...row }));
+    this.nextSubmission =
+      rows.reduce((max, row) => Math.max(max, row.number), 0) + 1;
   }
   async markMaterialized(snapshot: string, position: number) {
     if (this.state.snapshot !== snapshot || this.state.position !== position)
