@@ -1326,7 +1326,10 @@ mod tests {
         assert!(known_action_kind("definition.publish"));
         assert!(!known_action_kind("definition.publishes"));
         assert!(!known_action_kind(""));
-        let error = action(&header(json!({ "kind": "not.a.kind" }))).unwrap_err();
+        let error = match action(&header(json!({ "kind": "not.a.kind" }))) {
+            Err(error) => error,
+            Ok(_) => panic!("an unknown kind must be refused"),
+        };
         assert_eq!(error.message, "unknown action kind");
     }
 }
