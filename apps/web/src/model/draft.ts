@@ -25,6 +25,7 @@ import {
   urlTarget,
 } from "./address.ts";
 import {
+  abstractorProblem,
   checkRecord,
   invalidUnicode,
   rafsiClaim,
@@ -1372,7 +1373,7 @@ function hintProblems(
 ): TypeHint {
   const alternatives = hint.alternatives.map((a) => ({
     tags: signedTags(a.tags),
-    abstractor: a.abstractor?.trim() || null,
+    abstractor: a.abstractor ? authorSpelling(a.abstractor) || null : null,
     relation_arity: a.relation_arity,
   }));
   if (!alternatives.length)
@@ -1417,18 +1418,21 @@ function hintProblems(
           message: `${label} uses the tag "${tag}". A tag is one of the named kinds or an HTTPS URL. ${ADDRESS_RULE}`,
           blocking: true,
         });
-    if (
-      a.abstractor &&
-      (stripAcuteAccents(a.abstractor) !== a.abstractor ||
-        new TextEncoder().encode(a.abstractor).length > 64 ||
-        a.abstractor.includes(" ") ||
-        !lojbanWord.test(a.abstractor))
-    )
-      problems.push({
-        field,
-        message: `${label} uses the abstractor "${a.abstractor}". An abstractor is one plain strict spelling of at most 64 bytes.`,
-        blocking: true,
-      });
+    if (a.abstractor) {
+      const problem = abstractorProblem(a.abstractor);
+      if (problem)
+        problems.push({
+          field,
+          message: `${label} uses the abstractor "${a.abstractor}". It ${problem}`,
+          blocking: true,
+        });
+      else if (!lojbanWord.test(stripAcuteAccents(a.abstractor)))
+        problems.push({
+          field,
+          message: `${label} uses the abstractor "${a.abstractor}". An abstractor normally uses Lojban letters, apostrophes, periods, commas, and single spaces.`,
+          blocking: false,
+        });
+    }
   }
   return { alternatives, note: hint.note };
 }

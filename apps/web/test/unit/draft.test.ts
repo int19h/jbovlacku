@@ -919,6 +919,57 @@ test("retired alias pairs remain admissible without folding signed tag strings",
   }
 });
 
+test("the abstractor follows the core: valid unusual spellings sign, only invalid ones block", () => {
+  const withAbstractor = (abstractor: string) => {
+    const hint: TypeHint = {
+      alternatives: [{ tags: [], abstractor, relation_arity: null }],
+      note: [],
+    };
+    const draft = newDraft({
+      spelling: "broda",
+      kind: "gismu",
+      text: [[1]],
+      frameMode: "fixed",
+      places: [{ ...newPlace(1), kind: "custom", hint }],
+      numberingApproved: true,
+    });
+    const built = draftToBody(draft);
+    return {
+      built,
+      problems: built.problems.filter((problem) => problem.field === "places.1"),
+    };
+  };
+  // The core accepts these unusual spellings, so they sign without a blocking problem.
+  for (const abstractor of ["kai\u2019u", "nu kei", "123", "Kai'u"]) {
+    const { built, problems } = withAbstractor(abstractor);
+    assert.ok(!problems.some((problem) => problem.blocking), abstractor);
+    assert.ok(admissible(built.body), abstractor);
+  }
+  // A curly apostrophe is valid but unusual: advice that does not block.
+  assert.ok(
+    withAbstractor("kai\u2019u").problems.some((problem) => !problem.blocking),
+    "curly apostrophe gives non-blocking advice",
+  );
+  // An accented abstractor blocks and names the accent.
+  const accented = withAbstractor("k\u00e1");
+  assert.ok(
+    accented.problems.some(
+      (problem) => problem.blocking && problem.message.includes("acute accents"),
+    ),
+    "accent blocks with the real reason",
+  );
+  assert.ok(!admissible(accented.built.body));
+  // A too-long abstractor blocks and names the byte limit.
+  const tooLong = withAbstractor("a".repeat(65));
+  assert.ok(
+    tooLong.problems.some(
+      (problem) => problem.blocking && problem.message.includes("64 bytes"),
+    ),
+    "byte limit blocks with the real reason",
+  );
+  assert.ok(!admissible(tooLong.built.body));
+});
+
 test("retired-tag replacement is explicit and preserves every other annotation", () => {
   const hint: TypeHint = {
     alternatives: [
