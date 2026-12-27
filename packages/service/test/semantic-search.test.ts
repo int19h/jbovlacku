@@ -532,6 +532,17 @@ test("query cache enforces byte and entry limits without retaining query text", 
           throw e;
         }
       },
+      readTransaction(fn) {
+        database.exec("BEGIN");
+        try {
+          const value = fn();
+          database.exec("COMMIT");
+          return value;
+        } catch (e) {
+          database.exec("ROLLBACK");
+          throw e;
+        }
+      },
     },
     32768,
     2,

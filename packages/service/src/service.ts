@@ -6,6 +6,16 @@ import {
 import { BackgroundSemanticIndexer } from "./semantic/background.ts";
 import { languageTag } from "./language.ts";
 import { prepareAdmissionRecords } from "./admission-records.ts";
+import {
+  collectRecent,
+  isSubmissionAction,
+  recentItem,
+  recentRequest,
+  SERVER_NAME,
+  submissionVisible,
+  RetainedBodyError,
+  type SubmissionFact,
+} from "./submissions.ts";
 import { eligibleSemanticSource } from "./semantic/source.ts";
 import type { EmbeddingProfile } from "./semantic/types.ts";
 import { SemanticError } from "./semantic/types.ts";
@@ -503,6 +513,10 @@ export class DictionaryService {
     public coordinator: Coordinator,
     public options: ServiceOptions,
   ) {
+    if (!SERVER_NAME.test(options.serverId))
+      throw new Error(
+        "JVC_SERVER_ID must be 1 to 128 characters from ASCII ! through ~.",
+      );
     if (!isPublicHttpsUrl(options.policyUrl))
       throw new Error(
         "policyUrl must be an absolute HTTPS URL without credentials.",
@@ -2360,14 +2374,14 @@ export class DictionaryService {
       body_hash: event.body_hash,
     };
   }
-  async admit(bytes: Uint8Array): Promise<Response> {
-    const result = await this.admitMany([bytes]);
+  async admit(bytes: Uint8Array, recordSubmissions = false): Promise<Response> {
+    const result = await this.admitMany([bytes], recordSubmissions);
     return json(
       result.receipts[0],
       result.receipts[0].admission === "accepted" ? 201 : 200,
     );
   }
-  async admitMany(requests: Uint8Array[]) {
+  async admitMany(requests: Uint8Array[], recordSubmissions = false) {
     if (this.options.asyncMaterialization) await this.initialize();
     if (requests.length < 1 || requests.length > 3000)
       throw new ApiError(
@@ -2410,6 +2424,7 @@ export class DictionaryService {
         const batchBodies = new Set<string>();
         const batchWaiters = new Map<string, Set<string>>();
         const appended: { position: number; id: string }[] = [];
+        const submissions: SubmissionFact[] = [];
         let nextPosition = state.position;
         const admissions: string[] = [];
         let changed = false;
@@ -2446,7 +2461,15 @@ export class DictionaryService {
           if (!old || preferred || old.body_hash !== bodyHash) {
             changed = true;
             changedIds.add(p.id);
-            if (!old) appended.push({ position: ++nextPosition, id: p.id });
+            if (!old) {
+              appended.push({ position: ++nextPosition, id: p.id });
+              if (recordSubmissions && isSubmissionAction(p.header, p.action_valid))
+                submissions.push({
+                  event: p.id,
+                  admitted_at: this.now(),
+                  server: this.options.serverId,
+                });
+            }
             overrides.set(p.id, {
               envelope_hash: preferred ? p.envelope_hash : old.envelope_hash,
               body_hash: bodyHash,
@@ -2531,6 +2554,7 @@ export class DictionaryService {
             snapshot,
             verified,
             semanticRecords,
+            submissions,
           );
           committed = committedState !== null;
           if (committed && committedState) {
@@ -2758,6 +2782,71 @@ export class DictionaryService {
       throw new ApiError(400, "path", "Request path encoding is invalid.");
     }
   }
+  private async recent(url: URL): Promise<Response> {
+    const parsed = recentRequest(url.searchParams);
+    if (!parsed.ok)
+      throw new ApiError(parsed.status, parsed.code, parsed.message);
+    if (!this.coordinator.readSubmissions)
+      throw new ApiError(
+        503,
+        "resource_unavailable",
+        "The recent list is unavailable.",
+      );
+    const snapshot = await this.interpretedSnapshot(null);
+    const view = this.options.selectedView ?? zeroView;
+    this.identifier(view, "jve1:");
+    await this.requireView(snapshot, view);
+    const evaluation = await this.evaluation(snapshot, view);
+    if (!evaluation.available)
+      throw new ApiError(
+        503,
+        "resource_unavailable",
+        "Selected view cannot be evaluated.",
+      );
+    const read = this.coordinator.readSubmissions.bind(this.coordinator);
+    let collected;
+    try {
+      collected = await collectRecent(
+        read,
+        parsed.after,
+        (row) => {
+          const event = snapshot.events.get(row.event);
+          return submissionVisible(
+            event,
+            evaluation.receipts[row.event],
+            evaluation.publications[row.event],
+            parsed.retired,
+          );
+        },
+        async (row) => {
+          await eventLoopTurn();
+          const event = snapshot.events.get(row.event);
+          const status = evaluation.publications[row.event]?.status;
+          if (!event?.body_hash || !status) throw new RetainedBodyError(row.event);
+          const bytes = await this.objects.get(event.body_hash);
+          return recentItem(
+            row,
+            event.header,
+            status,
+            inspectHostStoredBody(event.header, bytes),
+          );
+        },
+      );
+    } catch (error) {
+      if (error instanceof RetainedBodyError)
+        throw new ApiError(
+          503,
+          "storage_unavailable",
+          error.message,
+          error.event,
+        );
+      throw error;
+    }
+    return json({
+      items: collected.items,
+      next: collected.next === null ? null : String(collected.next),
+    });
+  }
   private async route(request: Request, network: string): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/api/health/live")
@@ -2887,7 +2976,7 @@ export class DictionaryService {
       );
     }
     if (request.method === "POST" && path === "/events")
-      return this.admit(await this.requestBytes(request));
+      return this.admit(await this.requestBytes(request), true);
     if (request.method === "POST" && path === "/import-selections") {
       const selection = prepareSelection(
         await this.requestBytes(request, 16 * 1024 * 1024),
@@ -2984,6 +3073,7 @@ export class DictionaryService {
       !(request.method === "POST" && path === "/search")
     )
       throw new ApiError(405, "method", "Method is not supported.");
+    if (path === "/recent") return this.recent(url);
     if (path === "/embedding-profiles") {
       if (
         [...url.searchParams.keys()].some(
