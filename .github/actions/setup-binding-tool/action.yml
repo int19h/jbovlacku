@@ -1,6 +1,12 @@
 name: Set up the binding tool
 description: Restore the pinned binding tool from an exact cache key, or install it.
 
+inputs:
+  cache:
+    description: normal restores the exact key. bypass installs and does not save.
+    required: false
+    default: normal
+
 runs:
   using: composite
   steps:
@@ -19,6 +25,7 @@ runs:
 
     - name: Restore the binding tool
       id: tool-cache
+      if: inputs.cache != 'bypass'
       # A cache service failure must not fail the job. The next step installs the tool.
       continue-on-error: true
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -35,6 +42,7 @@ runs:
         JVC_BINDGEN_RUST: ${{ steps.tool.outputs.rust }}
         JVC_TOOL_CACHE_OUTCOME: ${{ steps.tool-cache.outcome }}
         JVC_TOOL_CACHE_HIT: ${{ steps.tool-cache.outputs.cache-hit }}
+        JVC_TOOL_CACHE_MODE: ${{ inputs.cache }}
       run: bash scripts/ci/install-wasm-bindgen.sh
 
     - name: Require the binding tool

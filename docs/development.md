@@ -1223,11 +1223,32 @@ For a new tool version, change `crates/jvc-core/Cargo.toml`, `crates/jvc-runtime
 A miss, a cache failure, or a different restored version installs that version into a fresh directory.
 The `rust-native` job does not install this tool.
 The container build installs its own copy and does not use this cache.
+For a fresh install, start a manual run and set tool-cache to bypass.
+That choice installs the binding tool and does not save the cache.
 
-The `chromium-browser` job runs `--project=chromium` across a four-shard matrix with `--shard=1/4` through `--shard=4/4` and one worker per shard.
-Each shard starts its own local server, installs Chromium only, and builds the shared WebAssembly and browser assets.
-The `firefox-editing-and-authoring` job runs the `firefox-editor`, `firefox-authoring`, `firefox-wizard`, `firefox-offline`, `firefox-ux`, `firefox-ux-word`, `firefox-ux-polish`, `firefox-ux-polish-settings`, `firefox-ux-trust`, `firefox-identity`, and `firefox-publish` projects across a two-shard matrix.
-When a browser shard fails, it uploads the traces and error context files of the failed tests for seven days.
+The `chromium-browser` job runs the Chromium project in six jobs.
+The `firefox-editing-and-authoring` job runs the Firefox projects in four jobs.
+Each job uses one worker and its own server.
+A failed browser job uploads traces and error context for seven days.
+The jobs split whole test files by measured time.
+The weights are in `scripts/ci/browser-weights.tsv`.
+A new test file gets the median time for that browser.
+The minimum for a new file is one second.
+When that browser has no weights, the file gets one second.
+Old weights keep every test.
+They can only make a job slower.
+Refresh the weights each month and after a slow run.
+Collect three complete first attempts that passed.
+Run this command from the repository root.
+Review the changed file in the pull request.
+
+```sh
+node scripts/ci/browser-plan.mjs write-weights a.json b.json c.json > scripts/ci/browser-weights.tsv
+```
+
+The JSON files are the Playwright reports from those attempts.
+After three months with no update, every test still runs once.
+The split can miss the time target.
 The `standalone-image` job continues to build and test the container separately.
 
 Put a new step in the job that matches its work. Rust-only checks go in `rust-native`.
@@ -1239,8 +1260,7 @@ Any other step that starts a browser goes in the matching browser job, `chromium
 The Rust job allows 30 minutes.
 The parity job allows 20 minutes.
 The TypeScript job and the importer job each allow 40 minutes.
-Each Chromium shard and each Firefox shard allows 40 minutes, and the container job allows 15 minutes.
-The shard counts and timeouts keep every job under 30 minutes on a normal runner.
+Each browser job allows 40 minutes, and the container job allows 15 minutes.
 Each timeout leaves about twice the normal time for runner speed variation.
 
 On 2026-12-25 and 2026-12-26, runs `51857393010` to `51870924865` measured the unsharded and unoptimized job times.

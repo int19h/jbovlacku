@@ -9,6 +9,7 @@ rust=${JVC_BINDGEN_RUST:?}
 expected="wasm-bindgen ${version}"
 outcome=${JVC_TOOL_CACHE_OUTCOME:-failure}
 hit=${JVC_TOOL_CACHE_HIT:-}
+mode=${JVC_TOOL_CACHE_MODE:-normal}
 use_cache=0
 save=false
 
@@ -27,7 +28,9 @@ read_version() {
   printf '%s' "$actual"
 }
 
-if [[ $outcome == success && $hit == true ]]; then
+if [[ $mode == bypass ]]; then
+  echo "binding-tool-cache: bypass"
+elif [[ $outcome == success && $hit == true ]]; then
   if actual=$(read_version "$tool_dir/bin/wasm-bindgen") && [[ $actual == "$expected" ]]; then
     use_cache=1
     echo "binding-tool-cache: hit"
@@ -58,7 +61,7 @@ if [[ $use_cache -eq 0 ]]; then
     exit 1
   fi
   echo "binding-tool-source: install"
-  if [[ $outcome == success && $hit != true ]]; then
+  if [[ $mode != bypass && $outcome == success && $hit != true ]]; then
     save=true
   fi
 fi
