@@ -1198,7 +1198,10 @@ fn required_semantic<'de, D: serde::Deserializer<'de>>(
 // Do not reuse them.
 // Version 11: conversion mapping fields must be strict JSON Pointers, so a body
 // verdict cached by version 10 can be stale.
-pub const HOST_RECORD_VERSION: u32 = 11;
+// Version 12: a self-transfer is an invalid action, the abstractor opens to any
+// plain strict spelling and the report category accepts other, so a cached
+// action or body verdict can be stale.
+pub const HOST_RECORD_VERSION: u32 = 12;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HostRecord {
@@ -1277,7 +1280,8 @@ fn decode_host_record(bytes: &[u8]) -> Result<HostRecord> {
 }
 
 // Version 7 rides with host record version 11: the same body-validation change.
-pub const SEMANTIC_PROJECTION_VERSION: u32 = 7;
+// Version 8 rides with host record version 12.
+pub const SEMANTIC_PROJECTION_VERSION: u32 = 8;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HostSemanticRecord {
