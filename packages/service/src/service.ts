@@ -1745,6 +1745,14 @@ export class DictionaryService {
         this.packageBases.delete(snapshot);
       }
   }
+  /** A package build uses only the evaluation of its snapshot in this view. */
+  private usedByPackageBuild(key: string): boolean {
+    const [snapshot, view] = key.split("|");
+    return (
+      view === (this.options.selectedView ?? zeroView) &&
+      this.inFlightPackages.has(snapshot)
+    );
+  }
   private evictablePackages(): string | undefined {
     return [...this.packageCache.keys()].find(
       (key) =>
@@ -1881,7 +1889,7 @@ export class DictionaryService {
       const queued = this.options.asyncMaterialization;
       const captured = this.snapshotPositions.get(snapshot.snapshot);
       const revision = async (id: string | null) =>
-        (id && (await this.coordinator.getSnapshotRevision(id))) || -1;
+        (id ? await this.coordinator.getSnapshotRevision(id) : null) ?? -1;
       const publishable = async (metadata: StateMetadata) =>
         metadata.snapshot === snapshot.snapshot ||
         (queued &&
@@ -2143,7 +2151,7 @@ export class DictionaryService {
         key !== current &&
         key.endsWith("|" + configured) &&
         !this.inFlightEvaluations.has(key) &&
-        !this.inFlightPackages.has(key.split("|")[0])
+        !this.usedByPackageBuild(key)
       )
         this.retiredSessions.add(key);
     this.releaseRetiredSessions();
@@ -2156,11 +2164,10 @@ export class DictionaryService {
         (this.options.selectedView ?? zeroView),
     );
     for (const key of this.retiredSessions) {
-      const snapshot = key.split("|")[0];
       if (
         this.sessionUses.has(key) ||
         this.inFlightEvaluations.has(key) ||
-        this.inFlightPackages.has(snapshot)
+        this.usedByPackageBuild(key)
       )
         continue;
       this.sessions.get(key)?.free();
@@ -2312,7 +2319,7 @@ export class DictionaryService {
       (candidate) =>
         !this.inFlightEvaluations.has(candidate) &&
         !this.sessionUses.has(candidate) &&
-        !this.inFlightPackages.has(candidate.split("|")[0]) &&
+        !this.usedByPackageBuild(candidate) &&
         candidate !== current &&
         candidate !== protectedKey,
     );

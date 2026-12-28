@@ -309,3 +309,102 @@ test("an evaluation for an old page delays the next build and does not cancel it
     await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(h.published.at(-1)![0], last);
 });
+
+for (const path of ["identities", "words"] as const)
+  test(`a read of the newest state under another view does not stop its build (${path})`, async (t) => {
+    const h = await host(t);
+    const other = sign(
+      0xffe,
+      { kind: "view.publish", parents: [] },
+      { ...viewBody(seed), name: "Another view" },
+    );
+    const first = await h.admit(other);
+    await h.service.flushMaterialization();
+    // The build of `target` holds its slot until its last step ends.
+    const entered = deferred();
+    const gate = deferred();
+    const collect = h.internal.collectParts;
+    h.internal.collectParts = async function () {
+      h.internal.collectParts = collect;
+      entered.resolve();
+      await gate.promise;
+      return collect.call(this);
+    };
+    const target = await h.admit(definition(2));
+    await entered.promise;
+    const last = await h.admit(definition(3));
+    const name =
+      path === "words" ? wordId(word) : (other.envelope as any).header.issuer;
+    const view = (other.envelope as any).id;
+    const reading = h.service.fetch(
+      new Request(
+        `http://localhost/api/v1/${path}/${encodeURIComponent(name)}?snapshot=${last}&view=${view}`,
+      ),
+    );
+    // The word page can wait for the build that the gate holds.
+    await Promise.race([
+      reading,
+      new Promise((resolve) => setTimeout(resolve, 200)),
+    ]);
+    gate.resolve();
+    assert.equal((await reading).status, 200);
+    await h.service.flushMaterialization();
+    assert.deepEqual(
+      h.published.map(([id]) => id),
+      [first, target, last],
+    );
+  });
+
+test("the queue and the build agree about a free slot in every state", async (t) => {
+  const h = await host(t);
+  const { internal } = h;
+  const view = internal.options.selectedView;
+  const target = { snapshot: "target" };
+  const pending = new Promise(() => {});
+  const names = ["old", "completed", "target"];
+  const keys = names.flatMap((name) => [`${name}|${view}`, `${name}|other`]);
+  const pick = (items: string[]) => [
+    [],
+    ...items.map((item) => [item]),
+    ...items.flatMap((left, i) => items.slice(i + 1).map((right) => [left, right])),
+  ];
+  const subsets = (items: string[]) =>
+    items.reduce<string[][]>(
+      (sets, item) => sets.concat(sets.map((set) => [...set, item])),
+      [[]],
+    );
+  internal.completed = { snapshot: { snapshot: "completed" }, position: 1 };
+  internal.computeEvaluation = () => pending;
+  let free = 0;
+  let states = 0;
+  for (const packages of pick(names))
+    for (const building of subsets(packages))
+      for (const cached of pick(keys))
+        for (const running of subsets(cached))
+          for (const used of subsets(cached))
+            // A session retires only while its evaluation does not run.
+            for (const retired of subsets(
+              cached.filter((key) => key.endsWith(view) && !running.includes(key)),
+            )) {
+              internal.packageCache = new Map(packages.map((key) => [key, pending]));
+              internal.inFlightPackages = new Set(building);
+              internal.evaluationCache = new Map(cached.map((key) => [key, pending]));
+              internal.inFlightEvaluations = new Set(running);
+              internal.sessionUses = new Map(used.map((key) => [key, 1]));
+              internal.retiredSessions = new Set(retired);
+              const expected = internal.canBuild(target);
+              const refused = Symbol();
+              // The build takes or refuses its slots before its first wait.
+              const answer = await Promise.race([
+                internal.packages(target).catch(() => refused),
+                new Promise((resolve) => setImmediate(resolve)),
+              ]);
+              const state = JSON.stringify({ packages, building, cached, running, used, retired });
+              // A cached package needs no slot, but the queue may still wait for one.
+              if (!packages.includes("target"))
+                assert.equal(expected, answer !== refused, state);
+              states++;
+              if (expected) free++;
+            }
+  assert.ok(free > 100 && states - free > 100);
+});

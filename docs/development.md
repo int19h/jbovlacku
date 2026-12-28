@@ -207,7 +207,7 @@ New admissions store wrappers in bounded coordinator rows and create no more leg
 
 At most two distinct evaluation jobs and two package jobs run at once.
 Requests for the same snapshot and view share evaluation work.
-An evaluation keeps its cache slot until its package publication finishes.
+The evaluation that a package build uses keeps its cache slot until the publication finishes. An evaluation of the same snapshot under another view does not.
 An unknown or invalid requested view is rejected before full evaluation.
 Alternate views cannot evict the most recent configured-view evaluation.
 The coordinator revision defines that order, including snapshots with equal event positions after a late body arrives.
