@@ -177,6 +177,18 @@ const json = (
 ): Response => jsonResponse(JSON.stringify(value), status, headers);
 const ACCOUNT_CONTROL_RESPONSE_BYTES = 16 * 1024 * 1024;
 const sorted = (values: readonly string[]) => [...values].sort();
+/** Whether a reader can get the body of a record from this server. */
+const bodyStatus = (
+  event: { body_hash: string | null; header: { content: unknown } },
+  invalid = false,
+): "none" | "present" | "missing" | "invalid" =>
+  invalid
+    ? "invalid"
+    : event.body_hash
+      ? "present"
+      : event.header.content
+        ? "missing"
+        : "none";
 const compareBytes = (a: number[], b: number[]): number => {
   for (let i = 0; i < Math.min(a.length, b.length); i++) {
     if (a[i] !== b[i]) return a[i] - b[i];
@@ -2496,14 +2508,10 @@ export class DictionaryService {
       id,
       admission,
       interpretation: derived?.interpretation ?? "unavailable",
-      body_status:
-        bodyInvalid || derived?.body.startsWith("invalid:")
-          ? "invalid"
-          : event.body_hash
-            ? "present"
-            : event.header.content
-              ? "missing"
-              : "none",
+      body_status: bodyStatus(
+        event,
+        bodyInvalid || derived?.body.startsWith("invalid:"),
+      ),
       cursor: this.cursor(
         acceptedPosition ?? (await this.coordinator.load()).events[id].position,
       ),
@@ -3773,7 +3781,7 @@ export class DictionaryService {
           "Selected view cannot be evaluated.",
         );
       const packages = await this.packages(snapshot);
-      const { publications, groups, virtuals } = collectWord(
+      const { publications, excluded, waiting, groups, virtuals } = collectWord(
         id,
         spelling,
         snapshot,
@@ -3890,6 +3898,8 @@ export class DictionaryService {
         word,
         definitions,
         rafsi,
+        outside_retained_history: excluded,
+        cutoff_pending: waiting,
         ...(spelling !== null
           ? {
               virtuals: virtuals.map((virtual) => virtual.reference),
@@ -4138,16 +4148,26 @@ export class DictionaryService {
           snapshot: snapshot.snapshot,
           ...(accepted ? { history: "accepted" } : { view }),
           identity,
-          items: page.map((id) => ({
-            id,
-            action: snapshot.events.get(id)!.header.action,
-            interpretation: evaluation?.available
-              ? (evaluation.receipts[id]?.interpretation ?? "unavailable")
-              : "unavailable",
-            seen: state.events[id]
-              ? this.cursor(state.events[id].position)
-              : null,
-          })),
+          items: page.map((id) => {
+            const event = snapshot.events.get(id)!;
+            const known = evaluation?.available ? evaluation : null;
+            const receipt = known?.receipts[id];
+            const ignoredSafe = known?.lifecycle.ignored_safe[id];
+            return {
+              id,
+              action: event.header.action,
+              interpretation: receipt?.interpretation ?? "unavailable",
+              body_status: bodyStatus(
+                event,
+                receipt?.body.startsWith("invalid:"),
+              ),
+              reasons: receipt?.reasons ?? [],
+              ...(ignoredSafe ? { ignored_safe: ignoredSafe } : {}),
+              seen: state.events[id]
+                ? this.cursor(state.events[id].position)
+                : null,
+            };
+          }),
           next: remaining.length > page.length ? page.at(-1) : null,
         });
       }

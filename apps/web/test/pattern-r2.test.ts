@@ -32,6 +32,8 @@ const emptyWord = {
   assignments: [],
   scores: [],
   status_version: 3,
+  outside_retained_history: { definitions: [], rafsi: [] },
+  cutoff_pending: { definitions: [], rafsi: [] },
   statuses: [],
   layers: [],
   unavailable_scores: [],

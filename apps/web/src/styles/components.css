@@ -661,6 +661,13 @@ details.disclosure > .body {
 .definition-status > * {
   margin-top: 8px;
 }
+.cutoff-note,
+.excluded-record {
+  margin-top: 8px;
+}
+.excluded-record + .excluded-record {
+  margin-top: 16px;
+}
 .judgment-details .retired-note {
   margin-bottom: 8px;
 }
