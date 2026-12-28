@@ -271,7 +271,8 @@ export function parseSubmissionMember(value: unknown): SubmissionRow[] {
       typeof row.admitted_at !== "number" ||
       !Number.isSafeInteger(row.admitted_at) ||
       row.admitted_at < 0 ||
-      typeof row.server !== "string"
+      typeof row.server !== "string" ||
+      !SERVER_NAME.test(row.server)
     )
       badMember();
     previous = row.number;

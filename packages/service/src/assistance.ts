@@ -152,6 +152,82 @@ export interface AssistanceBudgetStore {
   load(): Promise<AssistanceBudgetSnapshot | null>;
   save(snapshot: AssistanceBudgetSnapshot): Promise<void>;
 }
+/** The complete check of a stored spending record. A backup uses it too. */
+export function parseSpendingRecord(loaded: unknown): AssistanceBudgetSnapshot {
+  if (
+    !isObject(loaded) ||
+    loaded.version !== 3 ||
+    Object.keys(loaded).sort().join(",") !==
+      "days,entries,networkHashKey,version"
+  )
+    throw new AssistanceError(
+      503,
+      "billing_unavailable",
+      "The spending record version is not supported. Paid calls stay off. The server did not change the record.",
+    );
+  const snapshot = loaded as AssistanceBudgetSnapshot;
+  if (
+    !Array.isArray(snapshot.entries) ||
+    snapshot.entries.length > 16384 ||
+    typeof snapshot.networkHashKey !== "string" ||
+    !/^[a-f0-9]{64}$/.test(snapshot.networkHashKey) ||
+    !Array.isArray(snapshot.days) ||
+    snapshot.days.length > 64
+  )
+    throw new Error("Invalid private spending state.");
+  const ids = new Set<string>();
+  for (const rawEntry of snapshot.entries) {
+    const entry: Record<string, any> = rawEntry;
+    if (
+      !isObject(entry) ||
+      Object.keys(entry).sort().join(",") !==
+        "active,at,costKnown,deadline,id,networkHashes,reservedUsd,settledUsd" ||
+      typeof entry.id !== "string" ||
+      !entry.id ||
+      entry.id.length > 128 ||
+      ids.has(entry.id) ||
+      typeof entry.active !== "boolean" ||
+      !Number.isSafeInteger(entry.at) ||
+      entry.at < 0 ||
+      ![entry.reservedUsd, entry.settledUsd].every(
+        (value) =>
+          typeof value === "number" &&
+          Number.isFinite(value) &&
+          value >= 0,
+      ) ||
+      !Number.isSafeInteger(entry.deadline) ||
+      entry.deadline < 0 ||
+      typeof entry.costKnown !== "boolean" ||
+      !Array.isArray(entry.networkHashes) ||
+      entry.networkHashes.length > 2 ||
+      new Set(entry.networkHashes).size !==
+        entry.networkHashes.length ||
+      !entry.networkHashes.every(
+        (hash: unknown) =>
+          typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash),
+      )
+    )
+      throw new Error("Invalid private spending state.");
+    ids.add(entry.id);
+  }
+  const days = new Set<number>();
+  for (const rawDay of snapshot.days) {
+    const row: Record<string, any> = rawDay;
+    if (
+      !isObject(row) ||
+      Object.keys(row).sort().join(",") !== "day,settledUsd" ||
+      !Number.isSafeInteger(row.day) ||
+      row.day < 0 ||
+      days.has(row.day) ||
+      typeof row.settledUsd !== "number" ||
+      !Number.isFinite(row.settledUsd) ||
+      row.settledUsd <= 0
+    )
+      throw new Error("Invalid private spending state.");
+    days.add(row.day);
+  }
+  return snapshot;
+}
 const allOperations: Operation[] = [
   "type",
   "lujvo",
@@ -2028,61 +2104,10 @@ export class AssistanceService {
         const loaded: unknown = await this.options.budgetStore?.load();
         let changed = false;
         if (loaded !== null && loaded !== undefined) {
-          if (
-            !isObject(loaded) ||
-            loaded.version !== 3 ||
-            Object.keys(loaded).sort().join(",") !==
-              "days,entries,networkHashKey,version"
-          )
-            throw new AssistanceError(
-              503,
-              "billing_unavailable",
-              "The spending record version is not supported. Paid calls stay off. The server did not change the record.",
-            );
-          const snapshot = loaded as AssistanceBudgetSnapshot;
-          if (
-            !Array.isArray(snapshot.entries) ||
-            snapshot.entries.length > 16384 ||
-            typeof snapshot.networkHashKey !== "string" ||
-            !/^[a-f0-9]{64}$/.test(snapshot.networkHashKey) ||
-            !Array.isArray(snapshot.days) ||
-            snapshot.days.length > 64
-          )
-            throw new Error("Invalid private spending state.");
+          const snapshot = parseSpendingRecord(loaded);
           const entries = new Map<string, AssistanceBudgetEntry>();
-          for (const rawEntry of snapshot.entries) {
-            const entry: Record<string, any> = rawEntry;
-            if (
-              !isObject(entry) ||
-              Object.keys(entry).sort().join(",") !==
-                "active,at,costKnown,deadline,id,networkHashes,reservedUsd,settledUsd" ||
-              typeof entry.id !== "string" ||
-              !entry.id ||
-              entry.id.length > 128 ||
-              entries.has(entry.id) ||
-              typeof entry.active !== "boolean" ||
-              !Number.isSafeInteger(entry.at) ||
-              entry.at < 0 ||
-              ![entry.reservedUsd, entry.settledUsd].every(
-                (value) =>
-                  typeof value === "number" &&
-                  Number.isFinite(value) &&
-                  value >= 0,
-              ) ||
-              !Number.isSafeInteger(entry.deadline) ||
-              entry.deadline < 0 ||
-              typeof entry.costKnown !== "boolean" ||
-              !Array.isArray(entry.networkHashes) ||
-              entry.networkHashes.length > 2 ||
-              new Set(entry.networkHashes).size !==
-                entry.networkHashes.length ||
-              !entry.networkHashes.every(
-                (hash: unknown) =>
-                  typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash),
-              )
-            )
-              throw new Error("Invalid private spending state.");
-            // A restart loses private jobs. Keep their full outstanding charge.
+          // A restart loses private jobs. Keep their full outstanding charge.
+          for (const entry of snapshot.entries)
             entries.set(entry.id, {
               id: entry.id,
               reservedUsd: entry.reservedUsd,
@@ -2097,23 +2122,9 @@ export class AssistanceService {
                 : entry.at,
               active: false,
             });
-          }
-          const days = new Map<number, number>();
-          for (const rawDay of snapshot.days) {
-            const row: Record<string, any> = rawDay;
-            if (
-              !isObject(row) ||
-              Object.keys(row).sort().join(",") !== "day,settledUsd" ||
-              !Number.isSafeInteger(row.day) ||
-              row.day < 0 ||
-              days.has(row.day) ||
-              typeof row.settledUsd !== "number" ||
-              !Number.isFinite(row.settledUsd) ||
-              row.settledUsd <= 0
-            )
-              throw new Error("Invalid private spending state.");
-            days.set(row.day, row.settledUsd);
-          }
+          const days = new Map(
+            snapshot.days.map((row) => [row.day, row.settledUsd]),
+          );
           this.budgetEntries = entries;
           this.budgetDays = days;
           this.networkHashKey = snapshot.networkHashKey;
