@@ -4,6 +4,7 @@ import {
   createIdentity,
   createSuccessor,
   hold,
+  settledWord,
   transferFixture,
 } from "./helpers.ts";
 
@@ -326,6 +327,7 @@ test("changing the trusted records after approval disables the notice", async ({
       .getByRole("link", { name: word, exact: true })
       .first()
       .click();
+    await settledWord(page);
     await page
       .locator("article.definition")
       .first()

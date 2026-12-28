@@ -469,6 +469,15 @@ The optional [browser measurement](../apps/web/test/search-measure.test.ts) meas
 Within a class, use lexical relevance and stable word-ID order. Search ordering does not consume editorial scores.
 The word page uses the format's definition layers and attributed score calculations. Show alternative definitions instead of collapsing them into one word-level score.
 In the personal view, the word page shows its definitions before the local ranking finishes. When the ranking finishes, the page updates the existing definitions in place. It never rebuilds a definition, a judgment control, or a disclosure. A personal result always belongs to the snapshot and view of the word content.
+The word page shows the spelling immediately. If the word answer is still waiting after one second, the page says “Reading definitions…”. A fast answer does not show that sentence.
+The address names the language to read. If the address has no language, the page uses the saved definition language. When the signed header says that the language matches, the page reads that definition body. It does not read another language until the reader chooses that language or All.
+The order on the page is the order of the whole word, limited to the chosen language. Each definition keeps one place in that order. The page shows a text only after it checks the signature, the hash, the size and the format.
+A failed definition stays in its place. That place says “Could not load this definition.” It also shows a short record id, the reason, and “Retry reading”. A failed claim stays in its pair and says “Could not load this claim.” with the same parts. Retry uses the same path as the first read. A definition retry reads the header first. When the signed language matches the page, that retry reads the body. If the body is missing from the snapshot, or the snapshot has expired, retry reads the whole word again.
+If the word answer fails, the page says “Could not load this word.” and the reason, and it offers “Retry reading”. It does not offer to add a definition. A successful word with no definitions still offers that link. A word that the server is still preparing keeps its own “Refresh the word” action.
+A loaded card shows its kind. The page does not show a word-wide kind line, or a line about composition, until every definition body on the word is valid. “See also” uses only the texts on the page. Its heading stays “See also”.
+The All count is the number of definitions on the word. A language count stays hidden until every definition header has arrived. The count includes a definition whose body failed. If every header arrives and none use the chosen language, the page changes to All and reads the remaining texts.
+After the page knows the rafsi and the word spelling, it offers a vote on that pair. A pair that the page cannot name has no vote.
+A text that arrives later does not rebuild a card that is already shown. The reader keeps focus, a selection and an open disclosure. A press in the scored part of the page holds the next layout change until the press ends. After the header of a revision arrives, an open History gains a link to that revision.
 
 The personal view on the word page and the definition page has three states: scores not ready, ranked, and personal scores unavailable. While scores are not ready, a note appears after 1 second and offers “Use the site view.” When personal scores are unavailable, a note appears at once with the reason and offers “Try again” and “Use the site view.” In the personal view, a search row and a rafsi card show their judgment control before the ranking ends. They update the score in place when the ranking finishes.
 The page applies the score order by itself only while the reader has not focused, selected, pressed, typed, or scrolled into the definitions since the page was shown. A reorder moves the existing nodes and never removes the focused one from the page.
@@ -579,11 +588,11 @@ Rafsi lookup does not silently pick an unresolved assignment.
 A single unreviewed definition remains visible. A lack of endorsements is not a negative judgment.
 A rejected or deprecated result remains available through an explicit filter and its permanent publication link.
 
-A word page groups definitions by language. Each publication retains its own frame and attribution.
+A word page shows one language at a time. The reader changes language with the tabs or with All. Each publication retains its own frame and attribution.
 Ranking selects a presentation layer, not one universal meaning. The UI does not call a lower-ranked sense false because another sense exists.
 The full definition block shows notes, etymology, glosses, places, examples, sources, parent revisions, and history.
 Reading language lists show names instead of raw tags, including Lojban, Klingon, Tok Pisin, and Guaspi. The lists omit the test tag unless it is the active language.
-Language tabs show counts. Each block includes a permanent revision link, reviewer disclosure, place strip, and “Revise” action.
+Language tabs show a count after every definition header has arrived. Until then each count stays hidden. Each block includes a permanent revision link, reviewer disclosure, place strip, and “Revise” action.
 A proposed revision includes a notice and “Compare.” A place strip without descriptions offers “Add descriptions.”
 After the definitions, offer “Add a definition,” “Add a translation,” and related word links.
 A closed Source and scores disclosure follows the word content. It contains snapshot and view IDs.
@@ -1627,7 +1636,7 @@ For other authors, offer “Oppose” and “Propose a revision.” Neither acti
 A word with only known deprecated definitions reads “No active definitions in this view.”
 The pages say “retired” for the record value `deprecated`. The word page never claims that every server considers the word retired.
 
-Rafsi claims appear in a separate section on the word page.
+Rafsi claims appear in a separate section on the word page. Each claim loads on its own. A claim whose text fails stays in the pair with “Retry reading”.
 “Assign a rafsi” asks for the spelling, rationale, and optional source references.
 It shows current claims for that spelling across words and the shared CC0 1.0 notice before signing.
 A conflict is permitted and prominently labeled.
@@ -2127,6 +2136,7 @@ HTTP 413 reports size limits. HTTP 429 reports a quota and retry interval.
 HTTP 403 reports local admission refusal. HTTP 503 reports temporary service failure or unavailable computation.
 While the server is still loading its dictionary at startup, every `/api/` route except `GET /api/health/live` returns HTTP 503 with code `starting` and `Retry-After: 5`.
 After an HTTP 503 read failure, a word or search page keeps the reason visible and offers “Retry reading”.
+On the word page, a failed word read says “Could not load this word.” The page does not treat that failure as an empty word.
 The retry preserves the route, language, and selected view. It replaces the current history entry and performs no signed write.
 If a retry fails, the page shows its retry number and keeps the current error reason visible.
 It announces the retry number and reason through the shell status region, even when the new failure differs from HTTP 503.

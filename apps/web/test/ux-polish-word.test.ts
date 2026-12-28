@@ -8,6 +8,7 @@ import {
   fixture,
   openWord,
   PASSPHRASE,
+  settledWord,
 } from "./helpers.ts";
 
 /** A synthetic definition record signed with a disposable seed. */
@@ -108,6 +109,7 @@ test("endorse without a key returns to the word after the key is created", async
   page,
 }) => {
   await page.goto("/word/cukta");
+  await settledWord(page);
   const first = page.locator("article.definition").first();
   await first.getByRole("button", { name: "Endorse" }).click();
   await expect(page).toHaveURL(/\/identity$/);
@@ -120,6 +122,7 @@ test("endorse without a key returns to the word after the key is created", async
   await expect(page.getByRole("status")).toContainText(
     "Your endorsement is published.",
   );
+  await settledWord(page);
   await expect(
     page
       .locator("article.definition")
@@ -171,7 +174,9 @@ test("phone language tabs stay on one row and a lujvo without compound evidence 
     unavailable_scores: [],
     scores: ids.map(zeroScore),
   });
-  await page.goto("/word/jbobautest?lang=en");
+  // Every definition body has to be valid before the page can say that
+  // the lujvo has no structured composition. All reads every body.
+  await page.goto("/word/jbobautest?lang=all");
   await expect(
     page.getByText("No structured composition is recorded for this lujvo.", {
       exact: true,
@@ -193,7 +198,14 @@ test("phone language tabs stay on one row and a lujvo without compound evidence 
 
 test("the Place table header stays on one line", async ({ page }) => {
   await page.goto("/word/cukta");
-  const article = page.locator("article.definition").first();
+  // A later text can become the first article while this disclosure opens.
+  // The header belongs to the card that was opened.
+  await settledWord(page);
+  const key = await page
+    .locator("article.definition")
+    .first()
+    .getAttribute("data-key");
+  const article = page.locator(`article.definition[data-key="${key}"]`);
   await article.getByText("Places in detail", { exact: true }).click();
   const header = article.locator(".places-table th").first();
   await expect(header).toHaveText("Place");
@@ -1140,7 +1152,9 @@ test("a lujvo with a definition that did not load makes no claim about its compo
     (route) => route.fulfill({ status: 404, body: "missing" }),
   );
   await page.goto("/word/jbobautest");
-  await expect(page.getByText(/is unavailable:/)).toBeVisible();
+  await expect(
+    page.getByText("Could not load this definition.", { exact: true }),
+  ).toBeVisible();
   await expect(page.locator("article.definition")).toHaveCount(2);
   // The line says nothing at all, in either wording.
   await expect(page.locator(".composition-line")).toBeHidden();
@@ -1212,27 +1226,47 @@ async function heldSmall(page: Page, word = "cukta") {
   return release;
 }
 
-test("a reader who focused a control and wheeled back to the top stays at the top", async ({
+test("a reader who focused a control and wheeled back to the top keeps that control still", async ({
   page,
 }) => {
   const release = await heldSmall(page);
-  const first = page.locator("article.definition").first();
-  const key = await first.getAttribute("data-key");
+  const key = await page
+    .locator("article.definition")
+    .first()
+    .getAttribute("data-key");
+  const first = block(page, key!);
   await first.getByRole("button", { name: "Endorse" }).focus();
+  // The not-ready note is inserted above the cards after one second.
+  // A focused card stays still, so that insert moves the scroll.
+  // Return to the top after the note is on the page.
+  await expect(
+    page.getByText(/^Personal scores are not ready yet\./),
+  ).toBeVisible();
   await page.mouse.move(12, 105);
   for (let i = 0; i < 10 && (await page.evaluate(() => scrollY)) > 0; i++) {
     await page.mouse.wheel(0, -650);
     await page.waitForTimeout(200);
   }
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+  const endorse = block(page, key!).getByRole("button", { name: "Endorse" });
+  // The wheel can drop focus. Put it back without moving the page.
+  await endorse.evaluate((node) => {
+    if (node instanceof HTMLElement) node.focus({ preventScroll: true });
+  });
+  await expect(endorse).toBeFocused();
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  const before = await endorse.evaluate((node) =>
+    Math.round(node.getBoundingClientRect().top),
+  );
   release();
   await scored(page, key!);
   await page.waitForTimeout(300);
-  expect(await page.evaluate(() => scrollY)).toBe(0);
-  await expect(page.locator("main h1")).toBeInViewport();
-  await expect(
-    block(page, key!).getByRole("button", { name: "Endorse" }),
-  ).toBeFocused();
+  // The focused card stays. A score offer above the list can move the scroll.
+  const after = await endorse.evaluate((node) =>
+    Math.round(node.getBoundingClientRect().top),
+  );
+  expect(Math.abs(after - before)).toBeLessThanOrEqual(2);
+  await expect(endorse).toBeFocused();
 });
 
 test("a press that started before the scores still opens the summary on release", async ({
@@ -1289,11 +1323,11 @@ test("a text selection in a definition survives the scores", async ({
   page,
 }) => {
   const release = await heldSmall(page);
-  const prose = page.locator("article.definition .prose").first();
   const key = await page
     .locator("article.definition")
     .first()
     .getAttribute("data-key");
+  const prose = block(page, key!).locator(".prose");
   await prose.click({ clickCount: 3 });
   const selection = () => page.evaluate(() => getSelection()?.toString() ?? "");
   const before = await selection();
@@ -1689,7 +1723,12 @@ test("a press that starts while the definitions load holds back the reorder", as
   await page.goto("/word/cukta");
   const copy = page.getByRole("button", { name: "Copy cukta" });
   await expect(copy).toBeVisible();
-  await expect(page.locator("article.definition")).toHaveCount(0);
+  // The other definitions can be on the page. The held one is not.
+  await expect(
+    page.locator(
+      `article.definition[data-key="${f.definitions.cukta1}"]`,
+    ),
+  ).toHaveCount(0);
   await copy.hover();
   await page.mouse.down();
   let before: (string | undefined)[] = [];
@@ -1738,11 +1777,15 @@ test("a word whose definitions all fail to load shows only the failure notices",
   });
   await page.goto("/word/cukta");
   await expect.poll(() => definitions.has(f.definitions.cukta1)).toBe(true);
-  await expect(page.getByText(/^Definition .* is unavailable:/)).toHaveCount(
+  await expect(
+    page.getByText("Could not load this definition.", { exact: true }),
+  ).toHaveCount(definitions.size);
+  const list = page.locator(".definition-list");
+  // Each failure stays in its own place in the list. No definition card is shown.
+  await expect(list.locator(":scope > .definition")).toHaveCount(
     definitions.size,
   );
-  const list = page.locator(".definition-list");
-  expect(await list.evaluate((node) => node.childNodes.length)).toBe(0);
+  await expect(list.locator("article.definition")).toHaveCount(0);
   await expect(page.locator("main")).not.toContainText("undefined");
 });
 

@@ -231,7 +231,9 @@ for (const surface of ["word", "search"] as const)
       await expect(main).not.toContainText(
         "The selected view is temporarily unavailable.",
       );
-      await expect(retry).toHaveCount(0);
+      // A word failure still offers another read. A search failure does
+      // not, once the answer is no longer a temporary view failure.
+      await expect(retry).toHaveCount(surface === "word" ? 1 : 0);
       await expect(main.locator("h1")).toBeFocused();
       expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(
         url,

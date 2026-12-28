@@ -648,7 +648,10 @@ for (const [name, href, laterEdit] of [
       await expect(saved(other)).toBeVisible();
       await other.close();
       const before = await storage(page);
-      await button(page, KEEP).click();
+      // The new message has the same words, and it brings a new button.
+      const pressed = (await button(page, KEEP).elementHandle())!;
+      await pressed.click();
+      await page.waitForFunction((node) => !node.isConnected, pressed);
       await expect(status).toContainText(
         "Not saved: The draft changed in another tab.",
       );

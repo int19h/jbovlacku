@@ -11,7 +11,7 @@ import type {
   Envelope,
   IdentityResponse,
 } from "../model/types.ts";
-import { getIdentity } from "../data/api.ts";
+import { getIdentity, getPreferredView } from "../data/api.ts";
 
 const profileCache = new Map<string, { response: IdentityResponse }>();
 const profileRequests = new Map<string, Promise<IdentityResponse>>();
@@ -62,6 +62,35 @@ export function forgetProfile(identity: string) {
   profileVersions.set(identity, Symbol());
   profileCache.delete(identity);
   profileRequests.delete(identity);
+}
+const pinnedReads = new Map<
+  string,
+  { read: Promise<IdentityResponse>; owner?: AbortSignal }
+>();
+/**
+ * One read per author, snapshot and view. A page joins its own read, and the
+ * next page joins the read of a page that is gone, so the number of reads does
+ * not depend on how far a page got before the reader left. A live page keeps
+ * its own read: a reader does not borrow another's. A caller without a page
+ * reads for itself. A failed read leaves the cache, so a retry asks.
+ */
+export function pinnedIdentity(
+  identity: string,
+  snapshot: string,
+  view?: string,
+  owner?: AbortSignal,
+): Promise<IdentityResponse> {
+  const key = `${identity}|${snapshot}|${view ?? getPreferredView() ?? ""}`;
+  const entry = pinnedReads.get(key);
+  if (entry && owner && (entry.owner === owner || entry.owner?.aborted))
+    return entry.read;
+  const read = getIdentity(identity, { snapshot, view });
+  pinnedReads.set(key, { read, owner });
+  const clear = () => {
+    if (pinnedReads.get(key)?.read === read) pinnedReads.delete(key);
+  };
+  void read.then(() => setTimeout(clear, 60000), clear);
+  return read;
 }
 /** The display name of a known, unconflicted profile, or null. */
 export function profileName(response: IdentityResponse | null): string | null {
@@ -117,6 +146,7 @@ export function attribution(
   envelope: Envelope,
   body: DefinitionBody | null,
   names?: Map<string, string>,
+  options: { resolve?: boolean } = {},
 ): Attribution {
   const node = el("span", { class: "attribution" });
   const legacy = body?.legacy as LegacyShape | null;
@@ -157,12 +187,16 @@ export function attribution(
     } else node.append(text(`${legacy.source ?? "Imported"} author unknown`));
     node.append(
       text(" · imported by "),
-      identityLink(envelope.header.issuer, names?.get(envelope.header.issuer)),
+      identityLink(envelope.header.issuer, names?.get(envelope.header.issuer), {
+        resolve: options.resolve,
+      }),
     );
     return { node, date: sourceDate(body) };
   }
   node.append(
-    identityLink(envelope.header.issuer, names?.get(envelope.header.issuer)),
+    identityLink(envelope.header.issuer, names?.get(envelope.header.issuer), {
+      resolve: options.resolve,
+    }),
   );
   return { node, date: null };
 }

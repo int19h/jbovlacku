@@ -66,6 +66,17 @@ export async function acceptFirstSignature(page: Page, label = "Continue") {
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: label, exact: true }).click();
 }
+/**
+ * Waits until every definition place on the word page has settled.
+ * A later text can appear above an earlier card, so the first card is
+ * stable only after every header has arrived and no row is still loading.
+ */
+export async function settledWord(page: Page) {
+  const list = page.locator(".definition-list");
+  await expect(list).toBeAttached();
+  await expect(list).toHaveAttribute("data-headers", "ready");
+  await expect(list.locator(":scope > .definition[data-state='pending']")).toHaveCount(0);
+}
 /** Navigates inside the app, keeping the in-memory key, by using the header search. */
 export async function openWord(page: Page, spelling: string) {
   await page.getByLabel("Search words and meanings").fill(spelling);
@@ -76,6 +87,7 @@ export async function openWord(page: Page, spelling: string) {
     .first()
     .click();
   await expect(page).toHaveTitle(`${spelling} · jbovlacku`);
+  await settledWord(page);
 }
 export function fingerprintText(identity: string): string {
   const [prefix, hex] = identity.split(":");

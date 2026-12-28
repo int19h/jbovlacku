@@ -12,6 +12,13 @@ const VIEW = `jve1:${HEX(2)}`;
 const ISSUER = `ed25519:${HEX(3)}`;
 const SEEN = Date.UTC(2026, 2, 15, 13, 4, 5, 6);
 
+/**
+ * Waits until the answer to a press has replaced the list. The old rows stay
+ * until then, so their text does not show that the new list is there.
+ */
+const listReplaced = (page: Page) =>
+  expect(page.getByText("Loading recent submissions…")).toHaveCount(0);
+
 test.beforeAll(async ({ request }) => {
   await startCore();
   const present = await request.get("/api/v1/recent");
@@ -883,6 +890,7 @@ test("a held Refresh or Try again leaves a reader who typed", async ({ page }) =
   await page.goto("/recent");
   await expect(page.getByText("word1", { exact: true })).toBeVisible();
   parked = await typeDuring(() => page.getByRole("button", { name: "Refresh" }).click());
+  await listReplaced(page);
   await expect(page.getByText("word20", { exact: true })).toBeVisible();
   await expect(page.getByText("Could not load recent submissions. Try again.")).toHaveCount(0);
   await stayed(parked);
@@ -1065,7 +1073,7 @@ test("focus and messages follow each recent-list case", async ({ page }) => {
     const before = await read();
     fail = false;
     await page.getByRole("button", { name: "Try again" }).click();
-    await expect(page.getByText("Loading recent submissions…")).toBeHidden();
+    await listReplaced(page);
     await expect(page.getByText("word1", { exact: true })).toBeVisible();
     const spot = await read();
     want("try again above success", spot, " word1 ");
@@ -1081,6 +1089,7 @@ test("focus and messages follow each recent-list case", async ({ page }) => {
   await cell("refresh success", async () => {
     fail = false;
     await page.getByRole("button", { name: "Refresh" }).click();
+    await listReplaced(page);
     await expect(page.getByText("word20", { exact: true })).toBeVisible();
     const spot = await read();
     want("refresh success", spot, "Refresh");
@@ -1151,7 +1160,10 @@ test("focus and messages follow each recent-list case", async ({ page }) => {
     release();
     if (bad)
       await expect(page.getByText(/Could not load (recent|older) submissions/)).toBeVisible();
-    else await expect(page.getByText("word1", { exact: true })).toBeVisible();
+    else {
+      await listReplaced(page);
+      await expect(page.getByText("word1", { exact: true })).toBeVisible();
+    }
     const spot = await read();
     if (spot.tag !== "INPUT" || spot.value !== "klama")
       failures.push(`${name}: focused ${spot.tag} ${spot.value}`);
