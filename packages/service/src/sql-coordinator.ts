@@ -611,7 +611,9 @@ export class SqlRowsCoordinator {
     // These private objects are immutable after publication. The service replaces changed records.
     freezeSnapshotCache(snapshot);
     this.snapshotCache.set(snapshot.snapshot, snapshot);
-    while (this.snapshotCache.size > this.retainedSnapshots)
+    // One more place, because the last completed snapshot stays stored beside the
+    // newest ones. Readers use it, and a second read from the rows is slow.
+    while (this.snapshotCache.size > this.retainedSnapshots + 1)
       this.snapshotCache.delete(this.snapshotCache.keys().next().value!);
   }
   private cacheSnapshot(snapshot: Snapshot, revision: number) {

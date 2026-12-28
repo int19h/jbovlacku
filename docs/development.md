@@ -340,6 +340,7 @@ Sliced work reads immutable snapshots and frozen states only. A `State` from `co
 When the server stops, a package build ends at its next turn. The next start builds the accepted state.
 
 One step still has no turn inside: one row, one part of at most 4 MiB, a sort of all event or publication IDs, a SQLite transaction, and a collection by V8.
+The first read of a stored snapshot that is not in memory is also one step. It can take seconds on a large dictionary. The newest 16 snapshots and the last completed one stay in memory, so only a read of a snapshot from before a restart meets this.
 The start of the server does not use these slices everywhere yet.
 
 Use a separate data directory for each test service. Do not point a disposable test at another service's database.

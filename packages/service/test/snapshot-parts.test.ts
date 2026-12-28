@@ -233,6 +233,38 @@ async function createPublishingFixture(
   };
 }
 
+test("readers keep the last completed snapshot in memory while more writes arrive than the store retains", async () => {
+  const fx = await createPublishingFixture({ retainedSnapshots: 2 });
+  const internals = fx.service as any;
+  const compute = internals.computeEvaluation.bind(fx.service);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  try {
+    const completed = (await fx.coordinator.loadMetadata())
+      .materialized_snapshot!;
+    const kept = await fx.coordinator.getSnapshot(completed);
+    assert.ok(kept);
+    internals.computeEvaluation = async (...input: unknown[]) => {
+      await gate;
+      return compute(...input);
+    };
+    for (let i = 1; i <= 5; i++) {
+      await fx.service.admit(
+        utf8(JSON.stringify(makeDefinitionEvent(i, "en"))),
+      );
+      // Another object means that the read decoded every event again.
+      assert.equal(await fx.coordinator.getSnapshot(completed), kept);
+    }
+    release();
+    await fx.service.flushMaterialization();
+    assert.equal(await fx.coordinator.getSnapshot(completed), null);
+  } finally {
+    release();
+    await fx.service.flushMaterialization();
+    await fx.cleanup();
+  }
+});
+
 test("5.9.1 twenty sequential definitions add only envelope and body to objects with no manifests or parts", async () => {
   const fx = await createPublishingFixture({ maxRows: 4 });
   try {
