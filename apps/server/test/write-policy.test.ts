@@ -47,7 +47,9 @@ function post(port: number, path: string, body: string) {
         res.on("data", (chunk) => {
           text += String(chunk);
         });
-        res.on("end", () => resolve({ status: res.statusCode ?? 0, body: text }));
+        res.on("end", () =>
+          resolve({ status: res.statusCode ?? 0, body: text }),
+        );
       },
     );
     req.on("error", reject);

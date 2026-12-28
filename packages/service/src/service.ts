@@ -848,9 +848,7 @@ export class DictionaryService {
     return (this.initialized ??= (async () => {
       await this.coordinator.ensureDerivedFormat?.();
       await this.initializeCheckpoint();
-      const state = await this.coordinator.load();
-      if (state.selections.length > 0)
-        await this.learnSelectionSizes(state, this.ensureKeptState(state));
+      await this.loadKeptState();
     })());
   }
   private touchPart(hash: string, at = this.now()) {
@@ -1587,12 +1585,7 @@ export class DictionaryService {
         kept.selectionSizes.set(pendingSelection.hash, pendingSelection.bytes);
         undo.push(() => kept.selectionSizes.delete(pendingSelection.hash));
       }
-      const addedSelections = selections.filter(
-        (hash) => !prevState.selections.includes(hash),
-      );
-      let selectionDelta = 0;
-      for (const hash of addedSelections)
-        selectionDelta += kept.selectionSizes.get(hash) ?? 0;
+      const selectionDelta = pendingSelection?.bytes ?? 0;
       // Staged now and taken back on rollback, so a refusal or a failed
       // commit leaves every field of the kept state as it was.
       kept.retainedBodyBytes += bodyBytesDelta;
@@ -2426,10 +2419,6 @@ export class DictionaryService {
       if (this.backgroundError && !this.background)
         this.queueMaterialization(snapshot);
       const complete = this.completed;
-      const key =
-        complete?.snapshot.snapshot +
-        "|" +
-        (this.options.selectedView ?? zeroView);
       const previous = complete?.snapshot.events.get(id);
       if (
         previous?.envelope_hash === event.envelope_hash &&
@@ -2513,6 +2502,15 @@ export class DictionaryService {
       envelope_hash: event.envelope_hash,
       body_hash: event.body_hash,
     };
+  }
+  /** The batch cap, shared by the offline and the HTTP batch routes. */
+  private batchLength(count: number): void {
+    if (count < 1 || count > 3000)
+      throw new ApiError(
+        413,
+        "size",
+        "Batch must contain 1 through 3000 events.",
+      );
   }
   private writePolicy(): WritePolicy {
     return this.options.writePolicy?.() ?? OPEN_WRITE_POLICY;
@@ -2645,12 +2643,7 @@ export class DictionaryService {
     );
   }
   async admitMany(requests: Uint8Array[], recordSubmissions = false) {
-    if (requests.length < 1 || requests.length > 3000)
-      throw new ApiError(
-        413,
-        "size",
-        "Batch must contain 1 through 3000 events.",
-      );
+    this.batchLength(requests.length);
     const { prepared, outcome } = await this.admitPrepared(
       requests.map(prepareAdmission),
       false,
@@ -3184,12 +3177,7 @@ export class DictionaryService {
         : text.split("\n");
       if (lines.some((line) => line.length === 0))
         throw new ApiError(400, "transport", "Batch contains a blank line.");
-      if (lines.length < 1 || lines.length > 3000)
-        throw new ApiError(
-          413,
-          "size",
-          "Batch must contain 1 through 3000 events.",
-        );
+      this.batchLength(lines.length);
       const prepared = lines.map((line) => prepareAdmission(utf8(line)));
       this.checkKnownKinds(prepared);
       this.checkWritePolicy(prepared);
