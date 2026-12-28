@@ -193,9 +193,7 @@ export async function personPage(
     if (profile.state === "none")
       main.append(
         p(
-          response.compromised || response.retired || response.suspended
-            ? "This server shows no profile for this key."
-            : "No signed profile claim is known for this key.",
+          "This server shows no profile for this key.",
           "small",
         ),
       );

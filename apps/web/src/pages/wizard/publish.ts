@@ -457,7 +457,7 @@ export async function publishPage(
       else if (!existing.definitions.length)
         existingLine.append(
           text(
-            `No existing definition of this word in the selected view.${uncounted(existing)}`,
+            `The server lists no definition of this word in this view.${uncounted(existing)}`,
           ),
         );
     } catch (error) {

@@ -180,6 +180,22 @@ const read = async (service: DictionaryService, path: string): Promise<any> => {
   return response.json();
 };
 const answer = (service: DictionaryService) => read(service, `/words/${id}`);
+/** The records that the ranking inputs keep as context, and whether each counts. */
+const context = async (service: DictionaryService) =>
+  new Map<string, boolean>(
+    (
+      await read(service, `/words/${id}?inputs=1`)
+    ).ranking_inputs.publications.map((item: any) => [item.id, item.effective]),
+  );
+/** No ordinary list of a word answer names these records. */
+const unlisted = (word: any, ...events: string[]) => {
+  const { definitions, rafsi, assignments, statuses, scores, layers } = word;
+  const lists = JSON.stringify([
+    [definitions, rafsi, assignments],
+    [statuses, scores, layers],
+  ]);
+  for (const event of events) assert.ok(!lists.includes(event), event);
+};
 const receipt = (service: DictionaryService, event: Signed) =>
   read(service, `/receipts/${event.envelope.id}`);
 const activity = async (service: DictionaryService, who: Key) =>
@@ -222,8 +238,12 @@ test("a word answer names its cut-off records, keeps the others, and does not ch
       assert.deepEqual(after.assignments, [
         { id: pair, status: "eligible", claims: ids(otherClaim) },
       ]);
-      assert.ok(!JSON.stringify(after.scores).includes(definition.envelope.id));
-      assert.ok(!JSON.stringify(after.layers).includes(definition.envelope.id));
+      unlisted(after, ...ids(definition, claim));
+      const inputs = await context(current);
+      for (const event of ids(definition, claim))
+        assert.equal(inputs.get(event), false);
+      for (const event of ids(other, otherClaim))
+        assert.equal(inputs.get(event), true);
       for (const event of [definition, claim]) {
         const state = await receipt(current, event);
         assert.equal(state.interpretation, "inert");
@@ -345,6 +365,10 @@ test("a notice that waits for a record leaves the records of its key pending, an
     assert.deepEqual(waiting.definitions, []);
     assert.deepEqual(waiting.rafsi, []);
     assert.deepEqual(waiting.assignments, []);
+    unlisted(waiting, ...ids(definition, claim));
+    const inputs = await context(service);
+    for (const event of ids(definition, claim))
+      assert.equal(inputs.get(event), false);
     // The profile waits too, and the answer says that the key is suspended.
     const identity = await read(service, `/identities/${a.identity}`);
     assert.equal(identity.profile.state, "none");

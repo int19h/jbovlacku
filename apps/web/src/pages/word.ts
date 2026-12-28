@@ -309,7 +309,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   ) {
     main.append(
       p(
-        "No definitions are available for this word in the selected view.",
+        "The server lists no definition of this word in this view.",
         "small",
       ),
     );
@@ -364,7 +364,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   rafsiLine.append(text("rafsi: "));
   if (!word.assignments.length)
     rafsiLine.append(
-      text(hasUncounted(word, "rafsi") ? "none counts now" : "none yet", "meta"),
+      text(hasUncounted(word, "rafsi") ? "none counts now" : "none listed", "meta"),
     );
   else
     word.assignments.forEach((assignment, index) => {

@@ -18,7 +18,7 @@ import {
 } from "../../model/typed-headword.ts";
 import { currentDraft } from "../../model/assistance.ts";
 import { assistanceAction } from "../../components/assistance.ts";
-import { hasUncounted, uncounted } from "../../components/cutoff.ts";
+import { uncounted } from "../../components/cutoff.ts";
 /**
  * Step 3A: the lujvo builder. Ordered component rows with rafsi choices and
  * locks, the scored candidates of the shared morphology core, recovered parts,
@@ -1202,17 +1202,17 @@ export async function lujvoPage(
         .then((word) => {
           if (!context.live() || chosenCandidate()?.spelling !== checked)
             return;
-          // A word response without definitions means the server knows no definition of this spelling.
+          // The server can still hold a definition that its answer does not list.
           availability.textContent += word.definitions.length
             ? ` The server defines ${checked} in snapshot ${word.snapshot.slice(7, 19)}….`
-            : ` The server ${hasUncounted(word, "definitions") ? "counts" : "has"} no definition of ${checked} in snapshot ${word.snapshot.slice(7, 19)}….${uncounted(word)}`;
+            : ` The server lists no definition of ${checked} in this view, snapshot ${word.snapshot.slice(7, 19)}….${uncounted(word)}`;
         })
         .catch((error: unknown) => {
           if (!context.live() || chosenCandidate()?.spelling !== checked)
             return;
           availability.textContent +=
             error instanceof RequestError && error.status === 404
-              ? ` The server has no definition of ${checked} now.`
+              ? ` The server lists no definition of ${checked} in this view.`
               : ` Server availability is unknown: ${describe(error)}.`;
         });
     if (candidate.unlisted.length)

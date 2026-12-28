@@ -35,7 +35,7 @@ const IGNORED =
   "This notice took effect. It skipped the listed IDs because they do not belong to the history leading to this notice.";
 const NOTHING_KEPT = "No record from this key keeps its authority.";
 const SELF = "Choose a different key. A key cannot take over from itself.";
-const EMPTY = "No definitions are available for this word";
+const LISTS_NONE = "The server lists no definition of this word in this view";
 
 test.use({ actionTimeout: 30_000 });
 test.beforeAll(startCore);
@@ -190,7 +190,7 @@ test("C1: a word whose records are all cut off still shows them, and each page o
     await expect(recordRow(page, idOf(definition))).toContainText(
       "is a test of",
     );
-    await expect(main(page)).not.toContainText(EMPTY);
+    await expect(main(page)).not.toContainText(LISTS_NONE);
     await expect(main(page)).not.toContainText("Ranking is unavailable");
     await expect(main(page)).not.toContainText("outside_retained_history");
     await noOverflow(page);
@@ -487,9 +487,9 @@ for (const keeps of ["the view", "nothing"] as const)
         "waits for",
       );
       await says(recordRow(page, idOf(definition)), PENDING);
-      await expect(main(page)).not.toContainText(EMPTY);
+      await expect(main(page)).not.toContainText(LISTS_NONE);
       await expect(main(page)).not.toContainText("do not count");
-      await expect(page.locator(".rafsi-line")).toContainText("none yet");
+      await expect(page.locator(".rafsi-line")).toContainText("none listed");
       await noOverflow(page);
     }
     for (const event of [definition, view, cutoff]) {
@@ -618,7 +618,7 @@ async function checkTyped(page: Page, spelling: string) {
     .getByRole("dialog", { name: "Check this word on this server?" })
     .getByRole("button", { name: "Check", exact: true })
     .click();
-  await expect(panel).toContainText("no definition of this word");
+  await expect(panel).toContainText(LISTS_NONE);
   return panel;
 }
 
@@ -645,26 +645,23 @@ test("a page speaks about a definition or a claim only when such a record exists
   // Only a definition is cut off, so nothing says that a claim exists.
   await page.goto(`/word/${text}`);
   await says(recordRow(page, idOf(definition)), EXCLUDED, DEFINITION);
-  await expect(page.locator(".rafsi-line")).toContainText("rafsi: none yet");
+  await expect(page.locator(".rafsi-line")).toContainText("rafsi: none listed");
   await expect(await checkTyped(page, text)).toContainText(
-    "This server counts no definition of this word",
+    "This word has records that do not count.",
   );
 
-  // Only a claim is cut off, so the word has no definition at all.
+  // Only a claim is cut off, so no list names a definition.
   await page.goto(`/word/${claimed}`);
   await says(recordRow(page, idOf(claim)), EXCLUDED, CLAIM);
-  await expect(main(page)).toContainText(EMPTY);
+  await expect(main(page)).toContainText(LISTS_NONE);
   const panel = await checkTyped(page, claimed);
-  await expect(panel).toContainText(
-    "This server has no definition of this word",
-  );
   await expect(panel).toContainText("This word has records that do not count.");
 
   // The definition counts and the claim does not.
   await page.goto(`/word/${both}`);
   await says(recordRow(page, idOf(lostClaim)), EXCLUDED, CLAIM);
   await expect(page.locator(".rafsi-line")).toContainText("none counts now");
-  await expect(main(page)).not.toContainText(EMPTY);
+  await expect(main(page)).not.toContainText(LISTS_NONE);
 });
 
 test("a late header does not change what a page says a cut-off record is", async ({
@@ -889,7 +886,7 @@ test("after a person moves to a new key, no page of this browser shows the older
   for (const target of [second, page]) {
     await openInApp(target, person);
     await expect(main(target)).toContainText(
-      "No signed profile claim is known",
+      "This server shows no profile for this key",
     );
     await expect(main(target)).not.toContainText("Known successor");
   }
@@ -910,4 +907,92 @@ test("after a person moves to a new key, no page of this browser shows the older
     await openInApp(target, person);
     await expect(main(target)).toContainText("Known successor");
   }
+});
+
+/** What the last step of the editor says about other definitions of a word. */
+async function previewOf(page: Page, spelling: string) {
+  await page.goto("/about");
+  await page.evaluate(async (spelling) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { newDraft } = await import(String("/src/model/draft.ts"));
+    await new LocalStore().put(
+      "drafts",
+      "current",
+      newDraft({
+        spelling,
+        kind: "gismu",
+        meaning: "A disposable test meaning.",
+        text: "A disposable test meaning.",
+        structured: false,
+        frameMode: "none",
+        step: 5,
+      }),
+    );
+  }, spelling);
+  await page.goto("/new/publish");
+  return page.getByRole("region", { name: "Known conflicts" });
+}
+const DOES_NOT_COUNT = "This word has records that do not count.";
+const WAITS = "This word has records that wait for a decision.";
+for (const [state, notices] of [
+  ["is cut off", [DOES_NOT_COUNT]],
+  ["waits for a decision", [WAITS]],
+  ["follows a missing record of its own key", []],
+] as const)
+  test(`where a definition ${state}, no page says that the word has none`, async ({
+    page,
+  }) => {
+    const spelling =
+      state === "is cut off"
+        ? spellingFor("mungo", "mongu")
+        : state === "waits for a decision"
+          ? spellingFor("ganlu", "genlu")
+          : spellingFor("kinzu", "konzu");
+    const [author, other] = [new Signatory(), new Signatory()];
+    const target = "jve1:" + "2".repeat(64);
+    // The server never gets this record.
+    if (!notices.length) vote(author, target, "bless");
+    const definition = define(author, spelling, "is not listed for");
+    await deliver(page, definition);
+    if (state === "is cut off") await deliver(page, notice(author));
+    if (state === "waits for a decision") {
+      vote(author, target, "bless");
+      await deliver(page, notice(author));
+    }
+    await deliver(page, other.bless(idOf(definition)));
+
+    for (const open of [previewOf, checkTyped]) {
+      const panel = await open(page, spelling);
+      await expect(panel).toContainText(LISTS_NONE);
+      await expect(panel).not.toContainText("No existing definition");
+      for (const text of [DOES_NOT_COUNT, WAITS])
+        if (notices.some((said) => said === text))
+          await expect(panel).toContainText(text);
+        else await expect(panel).not.toContainText(text);
+    }
+    await page.goto(`/word/${spelling}`);
+    if (notices.length)
+      await expect(recordRow(page, idOf(definition))).toBeVisible();
+    else await expect(main(page)).toContainText(LISTS_NONE);
+    await expect(main(page)).not.toContainText("none yet");
+    await expect(main(page)).not.toContainText("No definitions are available");
+  });
+
+test("the lujvo builder says only what the server lists", async ({ page }) => {
+  page.on("dialog", (dialog) => void dialog.accept());
+  await page.goto("/new/meaning");
+  await page.getByRole("textbox", { name: "Meaning" }).fill("A test meaning.");
+  await page.getByRole("button", { name: "New word" }).click();
+  await page.getByRole("radio", { name: /lujvo/ }).check();
+  await page.getByRole("button", { name: "Build the lujvo" }).click();
+  for (const part of ["cukta", "sinxa"]) {
+    await page.getByLabel("Add a part").fill(part);
+    await page
+      .getByRole("button", { name: `Add ${part} as entered`, exact: true })
+      .click();
+  }
+  const result = page.getByRole("region", { name: "Result" });
+  await expect(result).toContainText(
+    /The server lists no definition of [a-z']+ in this view(?:, snapshot [0-9a-f]{12}…)?\./,
+  );
 });

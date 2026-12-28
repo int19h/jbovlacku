@@ -243,7 +243,7 @@ Focus moves to the first new row.
 The word surface corresponds to `/word/<word-id>?lang=en`.
 Its heading shows the 44px headword, Crisa rendering beside it, type, and accessible copy control.
 A lujvo composition line shows source words, component rafsi, and descriptive glosses when known.
-The rafsi line shows assignments or “none yet,” with “claim one.” Language tabs show definition counts.
+The rafsi line shows assignments or “none listed,” with “claim one.” Language tabs show definition counts.
 Reading language lists use readable names, including Lojban, Klingon, Tok Pisin, and Guaspi. They omit the test tag unless it is the active language.
 
 Each definition block shows 21px prose, glosses, author, date, permanent event link, and judgment controls.

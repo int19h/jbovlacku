@@ -354,7 +354,7 @@ export interface WordResponse {
   word: WordObject | null;
   definitions: string[];
   rafsi: string[];
-  /** Publications that a transfer or a compromise notice cuts off. They count nowhere. */
+  /** Publications that a transfer or a compromise notice cuts off. Only the ranking inputs keep them, as context. */
   outside_retained_history: UncountedRecords;
   /** Publications that wait until the server can decide a cutoff of their key. */
   cutoff_pending: UncountedRecords;
