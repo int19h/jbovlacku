@@ -151,14 +151,16 @@ The Node adapter accepts these environment variables:
 | `JVC_STORAGE_QUOTA_BYTES`         | Unset by default. When set, a positive safe integer of bytes for the accepted inventory.                                           |
 
 The write controls apply to HTTP only. Direct service admission, the offline loader and the maintenance commands take no rate slot, no queue place and no quota check.
-One setting applies to both scopes. Disabling one window leaves the other intact, and two disabled windows allocate no histories.
+One setting applies to both scopes. Disabling one window leaves the other intact, and two disabled windows create no rate store at all.
 The windows count charges in `(now - window, now]` over elapsed time, with durations of 60 and 86400 seconds. Counts live in memory and reset on restart.
+The windows and the hourly proxy warning read a monotonic clock, so a wall-clock step back cannot hold a window or repeat the warning. The arrival time of a submission stays wall-clock time.
 The first failing scope wins, the network before the key. When both windows bind, the longer wait wins and a tie goes to the day. The delay rounds up to whole seconds, at least one.
 A refusal charges nothing and never moves its own deadline. An earlier successful charge stands after a later rejection, cancellation, duplicate or storage failure.
 The history store holds at most 200000 live charges for all identities together. It expires old charges before it reports capacity, and it removes an identity once its last charge expires. A full store answers 503 `busy` with `Retry-After: 60`.
 Measured on one host, 20000 charges cost 4.0 MiB of incremental heap and external buffers when 40 identities hold 500 each, and 11.6 MiB when 20000 identities hold one each. Both return to the starting level after expiry.
-One active admission and 64 waiting places cover all three HTTP write routes. A request refused at the queue stores no object.
-The public server accepts only action kinds that the one core catalog knows. A missing, non-string or unknown kind answers 422 `unknown_kind` at `/envelope/header/action/kind`. A known kind with an invalid action keeps its existing diagnostic.
+One active admission and 64 waiting places cover all three HTTP write routes. A request refused at the queue stores no object. The answer is built after the queue releases, so a receipt that waits for an evaluation holds no place.
+The public server accepts only action kinds that the one core catalog knows. A missing, non-string or unknown kind answers 422 `unknown_kind` at `/envelope/header/action/kind`. A signed action that is not an object, such as `null`, is the same refusal and never a 5xx. One helper reads the kind of a header, and reads still work when such a record came in offline. A known kind with an invalid action keeps its existing diagnostic.
+The local test servers open the development routes and disable the shared windows, because one network sends a whole test activity: the browser fixture server in `apps/web/playwright.config.ts`, the synthetic activity server, and the adapter comparison in `scripts/test-adapters.ts`. `scripts/measure-service-io.ts` opens the development routes because it posts an import selection. A developer who starts these scripts gets the same local settings. The public defaults have their own test in `apps/server/test/write-warning.test.ts`.
 `local-policy.json` in the data directory holds the write state and the refused keys. The [operator guide](operator.md#stop-writes-or-refuse-one-key) describes the file, its reload and its recovery.
 The server receives complete headers within 15 seconds and the whole request within 60 seconds of its start. Both timers end at complete receipt. A timeout answers 408 or closes the connection.
 

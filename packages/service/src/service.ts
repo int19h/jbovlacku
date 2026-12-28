@@ -1593,13 +1593,6 @@ export class DictionaryService {
       let selectionDelta = 0;
       for (const hash of addedSelections)
         selectionDelta += kept.selectionSizes.get(hash) ?? 0;
-      const bytes =
-        kept.envelopes.bytes().byteLength -
-        kept.envelopes.ids.length +
-        kept.retainedBodyBytes +
-        bodyBytesDelta +
-        kept.selectionBytes +
-        selectionDelta;
       // Staged now and taken back on rollback, so a refusal or a failed
       // commit leaves every field of the kept state as it was.
       kept.retainedBodyBytes += bodyBytesDelta;
@@ -1608,6 +1601,7 @@ export class DictionaryService {
         kept.retainedBodyBytes -= bodyBytesDelta;
         kept.selectionBytes -= selectionDelta;
       });
+      const bytes = this.keptBytes(kept);
       return {
         snapshot: {
           snapshot: contentHash(manifestBytes),
