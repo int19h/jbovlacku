@@ -157,8 +157,8 @@ The windows and the hourly proxy warning read a monotonic clock, so a wall-clock
 The first failing scope wins, the network before the key. When both windows bind, the longer wait wins and a tie goes to the day. The delay rounds up to whole seconds, at least one.
 A refusal charges nothing and never moves its own deadline. An earlier successful charge stands after a later rejection, cancellation, duplicate or storage failure.
 The history store holds at most 200000 live charges for all identities together. It expires old charges before it reports capacity, and it removes an identity once its last charge expires. A full store answers 503 `busy` with `Retry-After: 60`.
-The shared expiry list is cut when half of its entries are expired, so it holds fewer than twice the live count. That bound on live charges is what bounds the memory: each charge is one timestamp in its identity and one entry in the shared list, and each identity adds its key string and a map entry.
-Measured on one host with a full store of 200000 live charges, as incremental heap and external buffers after garbage collection. A dense fill, four identities holding 50000 charges each, keeps 11.2 MiB. A sparse fill, one network and 100000 distinct keys, keeps 67.4 MiB while the expiry list equals the live count, and 102.8 MiB once the list has grown to 300000 entries with 200000 still live. A rolling fill that keeps expiring while it fills keeps 89.1 MiB. The sampled peaks, which include allocations the collector has not yet freed, are 46.0, 119.2 and 171.6 MiB in that order. Every fill returns to the starting level once its charges expire.
+The shared expiry list is cut when more than 1024 of its entries are expired and they are at least half of it, so it holds fewer than 400000 entries. That bound is what bounds the memory: each charge is one timestamp in its identity and one entry in the shared list, and each identity adds its key string and a map entry.
+Measured on one host, as incremental heap and external buffers after garbage collection. The first two fills reached the full store of 200000 live charges. A dense fill, four identities holding 50000 charges each, keeps 11.2 MiB. A sparse fill, one network and 100000 distinct keys, keeps 67.4 MiB while the expiry list equals the live count, and 102.8 MiB once the list has grown to 300000 entries with 200000 still live. A rolling fill that keeps expiring while it fills had 86400 live charges and keeps 89.1 MiB. The sampled peaks, which include allocations the collector has not yet freed, are 46.0, 119.2 and 171.6 MiB in that order. The dense and the sparse fill return to the starting level once their last charge expires. The rolling run did not measure that.
 One active admission and 64 waiting places cover all three HTTP write routes. A request refused at the queue stores no object. The answer is built after the queue releases, so a receipt that waits for an evaluation holds no place.
 The public server accepts only action kinds that the one core catalog knows. A missing, non-string or unknown kind answers 422 `unknown_kind` at `/envelope/header/action/kind`. A signed action that is not an object, such as `null`, is the same refusal and never a 5xx. One helper reads the kind of a header, and reads still work when such a record came in offline. A known kind with an invalid action keeps its existing diagnostic.
 The local test servers open the development routes and disable the shared windows, because one network sends a whole test activity: the browser fixture server in `apps/web/playwright.config.ts`, the synthetic activity server, and the adapter comparison in `scripts/test-adapters.ts`. `scripts/measure-service-io.ts` opens the development routes because it posts an import selection. A developer who starts these scripts gets the same local settings. The public defaults have their own test in `apps/server/test/write-warning.test.ts`.
@@ -281,6 +281,9 @@ Cancellation stops these waits without removing accepted delivery evidence.
 A checkpoint is a saved evaluated state.
 The Node adapter keeps one pinned checkpoint under `evaluation-cache` in `JVC_DATA_DIR`.
 The file contains compressed Node binary data for evaluated results and search packages. It contains no original envelopes or compact record inputs.
+The data is a list of frames. Each frame decodes by itself and holds a bounded number of rows, so neither a save nor a load works on the whole payload in one step.
+The load checks the digest of the whole file before it decodes a frame. It accepts only the exact order of the fields and their exact row counts.
+The file name carries the version of this format. A file of an earlier version counts as missing, so the first start after such an upgrade evaluates the dictionary again. The next save removes the old file.
 An independent SQLite row pins its digest and calculation context.
 That context includes the exact snapshot, logical inventory, event position, selected view, work limits, and Wasm artifact digest.
 The pin also retains one private base wrapper. This wrapper does not extend public snapshot retention.
@@ -320,8 +323,24 @@ A failed live core export can retry once immediately. This bounded retry is an e
 
 Shutdown bypasses the interval and saves the latest completed state before stopping its worker.
 Core evaluation, checkpoint export, and checkpoint restore run in evaluation threads.
-Binary serialization of the enclosing checkpoint, package construction, and SQLite operations still use the main thread.
-The capture interval limits serialization frequency, not its duration.
+Reading the evaluated state, package construction, and serialization of the enclosing checkpoint use the main thread in short slices.
+SQLite operations also use the main thread, without slices.
+The capture interval limits serialization frequency.
+
+### Work after an accepted write
+
+The server answers 201 before it evaluates the new record. The work that follows runs in slices of about 8 ms, and the event loop gets a turn between two slices.
+So other requests get answers while a build runs. `Slices` in `packages/service/src/event-loop.ts` holds the budget. All stages of one build share one budget.
+The slices cover the evaluated state from the evaluation thread, the search packages of both versions, the search index, and the checkpoint.
+The evaluation thread finds the places where the main thread can cut the state. The main thread then parses one range at a time.
+
+A reader keeps the last completed result until a build ends. A new write during a build is durable, and the server then builds the newest accepted state.
+A build of a snapshot that is no longer the newest does not become current.
+Sliced work reads immutable snapshots and frozen states only. A `State` from `coordinator.load()` changes with each admission. Use it across a turn only under the admission lock.
+When the server stops, a package build ends at its next turn. The next start builds the accepted state.
+
+One step still has no turn inside: one row, one part of at most 4 MiB, a sort of all event or publication IDs, a SQLite transaction, and a collection by V8.
+The start of the server does not use these slices everywhere yet.
 
 Use a separate data directory for each test service. Do not point a disposable test at another service's database.
 A selected view and explicit import selection determine which imported publications appear.
@@ -570,8 +589,7 @@ The main thread applies matching deltas to immutable maps and shares unchanged o
 
 The fifteen-second browser wait can end before a full-dictionary evaluation finishes.
 A later refresh uses the same accepted record and creates no extra signature.
-Admission, package construction, enclosing checkpoint serialization, and state parsing still use the main thread.
-The checkpoint interval limits capture frequency, not the duration of these operations.
+Admission, package construction, enclosing checkpoint serialization, and state parsing use the main thread. All but admission run in [short slices](#work-after-an-accepted-write).
 
 These runs differ in inventory, filesystem state, and concurrent work. They do not isolate the effect of one fix.
 Ancestry uses interval storage, so a complete history chain costs one range per record and range metadata is capped at 64 MiB plus 1,024 bytes per record.
