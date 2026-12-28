@@ -17,7 +17,12 @@ import {
   wordAnswer,
   type Signed,
 } from "./retire-rig.ts";
-import { createSuccessor, tickHandoverApprovals } from "./helpers.ts";
+import {
+  createIdentity,
+  createSuccessor,
+  tickHandoverApprovals,
+} from "./helpers.ts";
+import { typeRichText } from "./rich-helpers.ts";
 
 /** The words of the specification, each used once for a record. */
 const EXCLUDED =
@@ -864,6 +869,84 @@ test("the page of a key shows one snapshot from its name to its last record", as
   await page.goto(person);
   await says(activityRow(page, idOf(definition)), EXCLUDED, DEFINITION);
   await expect(main(page)).toContainText(HAS_NOTICE);
+});
+
+/** Holds the first activity read. The server then no longer has the snapshot. */
+async function lateActivity(page: Page) {
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  let first = true;
+  await page.route("**/api/v1/identities/*/activity*", async (route) => {
+    if (!first) return route.continue();
+    first = false;
+    await held;
+    await route.fulfill({
+      status: 410,
+      json: {
+        code: "snapshot_expired",
+        message: "Snapshot is not published or retained.",
+      },
+    });
+  });
+  return release;
+}
+const LOSES =
+  "The refresh draws this page again. It drops text and choices here that you did not save or sign.";
+/** Presses the refresh of the page of a key and expects the focus on its name. */
+async function refreshKey(page: Page) {
+  await expect(main(page)).toContainText(LOSES);
+  await page
+    .getByRole("button", { name: "Refresh the profile" })
+    .press("Enter");
+  await expect(main(page).getByRole("heading", { level: 1 })).toBeFocused();
+  await expect(main(page)).not.toContainText("Activity is unavailable");
+}
+
+test("a late activity answer keeps what a person typed in the profile editor", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  const release = await lateActivity(page);
+  await page.getByRole("link", { name: "Edit public profile" }).click();
+  const editor = page.getByRole("region", { name: "Edit public profile" });
+  const name = editor.getByLabel("Name", { exact: true });
+  const bio = editor.getByRole("textbox", { name: "Biography" });
+  const links = editor.getByLabel("Links", { exact: true });
+  await name.fill("la .alis.");
+  await typeRichText(bio, "mi tavla bau la lojban");
+  await links.fill("https://example.org/alice");
+  await editor
+    .getByRole("button", { name: "Preview the signed claim" })
+    .click();
+  const preview = page.getByRole("region", { name: "Profile preview" });
+  await expect(preview).toContainText("la .alis.");
+  release();
+  await expect(main(page)).toContainText("Activity is unavailable");
+  await expect(name).toHaveValue("la .alis.");
+  await expect(bio).toContainText("mi tavla bau la lojban");
+  await expect(links).toHaveValue("https://example.org/alice");
+  await expect(preview).toContainText("la .alis.");
+  await refreshKey(page);
+  await expect(name).toHaveValue("");
+});
+
+test("a late activity answer keeps an open trust panel, and the refresh then shows the records", async ({
+  page,
+}) => {
+  const author = new Signatory();
+  const definition = define(author, spellingFor("tundo", "tindo"), "is by");
+  await deliver(page, definition);
+  await createIdentity(page);
+  const release = await lateActivity(page);
+  await openInApp(page, `/identity/${encodeURIComponent(author.id)}`);
+  await page.getByRole("button", { name: "Trust their judgments" }).click();
+  const panel = main(page).getByRole("region", { name: /^Trust / });
+  await expect(panel).toBeVisible();
+  release();
+  await expect(main(page)).toContainText("Activity is unavailable");
+  await expect(panel).toBeVisible();
+  await refreshKey(page);
+  await expect(activityRow(page, idOf(definition))).toBeVisible();
 });
 
 /** Waits until the server shows the records of this browser in its view. */

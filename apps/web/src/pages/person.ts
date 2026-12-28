@@ -482,17 +482,26 @@ export async function personPage(
         );
     } catch (error) {
       if (!context.live()) return;
-      const refresh = () => {
-        main.replaceChildren();
-        void personPage(route, context, app, true);
-      };
-      // The server dropped the snapshot of a saved profile answer.
-      if (snapshotExpired(error) && !fresh && !after) return refresh();
       more.replaceChildren(
         p(`Activity is unavailable: ${describe(error)}`, "notice"),
       );
+      // The server dropped the snapshot of the profile. Only a press draws the
+      // page again, because a person can already type or decide here.
       if (snapshotExpired(error))
-        more.append(button("Refresh the profile", refresh, { class: "btn" }));
+        more.append(
+          p(
+            "The refresh draws this page again. It drops text and choices here that you did not save or sign.",
+            "small",
+          ),
+          button(
+            "Refresh the profile",
+            () => {
+              main.replaceChildren();
+              void personPage(route, context, app, true, true);
+            },
+            { class: "btn" },
+          ),
+        );
     }
   };
   await loadMore();
