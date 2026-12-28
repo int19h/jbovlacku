@@ -912,6 +912,27 @@ test("the open problems follow each edit and each Remove", async ({ page }) => {
   await expect(go("Operand 1 ID")).toHaveCount(0);
 });
 
+test("a calculation takes no focus from a source row", async ({ page }) => {
+  await page.goto("/about");
+  await openDraft(page, "/new/gismu", {
+    gismu: generator(null, [{ ...source("a", "eng", "run"), input: "ran" }]),
+  });
+  const candidates = page.getByRole("region", { name: "Candidates" });
+  await expect(candidates.getByRole("row").nth(1)).toBeVisible();
+  for (const label of [
+    "Language tag of row 1",
+    "Weight numerator of row 1",
+    /^Scoring letters for/,
+  ]) {
+    const field = page.getByLabel(label);
+    await field.focus();
+    await page.keyboard.press("End");
+    await page.keyboard.type(label === "Weight numerator of row 1" ? "2" : "a");
+    await page.waitForTimeout(500);
+    await expect(field).toBeFocused();
+  }
+});
+
 test("a line break in a source word of the original stays", async ({
   page,
 }) => {

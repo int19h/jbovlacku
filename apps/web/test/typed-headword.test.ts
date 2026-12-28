@@ -620,6 +620,9 @@ for (const [version, spelling, sources, locks, incompatible] of [
     page,
   }) => {
     await typed(page, spelling);
+    await expect(
+      page.getByText("Saved in this browser", { exact: true }),
+    ).toBeVisible();
     await page.evaluate(
       async ({ version, sources, locks, incompatible }) => {
         const { LocalStore } = await import(String("/src/data/store.ts"));

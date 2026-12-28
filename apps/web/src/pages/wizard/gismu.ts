@@ -491,7 +491,10 @@ export async function gismuPage(
   const complete = () =>
     state.rows.length > 0 &&
     state.rows.every((r) => r.input.trim() && r.weight && r.language.trim());
+  /** Shows the part of each weight in the sum. */
+  let shares: (() => void)[] = [];
   const renderRows = () => {
+    shares = [];
     cleanupRows();
     const activeKeys = new Set(state.rows.map(sourceRowKey));
     for (const [key, control] of sourceControls)
@@ -615,18 +618,21 @@ export async function gismuPage(
       }
       const weightCell = el("td", { class: "right num" });
       if (preset) {
-        const normalized = result?.languages.find(
-          (l) => l.language === row.language,
-        )?.normalized;
+        const share = text("", "meta");
+        shares.push(() => {
+          const normalized = result?.languages.find(
+            (l) => l.language === row.language,
+          )?.normalized;
+          share.textContent = normalized ? ` → ${decimal(normalized, 3)}` : "";
+        });
         weightCell.append(
           text(
             row.weight
               ? `${row.weight.numerator}/${row.weight.denominator}`
               : "none",
           ),
+          share,
         );
-        if (normalized)
-          weightCell.append(text(` → ${decimal(normalized, 3)}`, "meta"));
       } else {
         const top = `Weight numerator of row ${index + 1}`;
         const bottom = `Weight denominator of row ${index + 1}`;
@@ -974,6 +980,7 @@ export async function gismuPage(
         "meta",
       ),
     );
+    for (const show of shares) show();
     syncSourceVisibility();
   };
   const chosen = (): GismuCandidate | null => {
@@ -1353,7 +1360,8 @@ export async function gismuPage(
           : describe(error);
     }
     if (result && state.selected && !chosen()) state.selected = null;
-    renderRows();
+    // The rows stay, because the author can be typing in one.
+    for (const show of shares) show();
     renderCandidates();
     renderSelected();
   };
