@@ -10,13 +10,13 @@ test("a search row judgment names the whole definition, not the shortened previe
 }) => {
   const author = new Signatory();
   const long =
-    "A meaning of brodu that is long enough to pass the preview bound. " +
+    "A meaning of zgike that is long enough to pass the preview bound. " +
     " filler".repeat(40) +
     " FINAL_ENDING_MARKER.";
-  const event = author.define("brodu", long);
+  const event = author.define("zgike", long);
   await deliver(page, event);
   await signIn(page, author, { firstSignatureAcknowledged: false });
-  await openInApp(page, "/search?q=brodu&lang=en");
+  await openInApp(page, "/search?q=zgike&lang=en");
   const row = page.locator("article.hit").first();
   await expect(row).toBeVisible();
   // The row loads the whole body; wait until the ending is on screen.
@@ -43,9 +43,9 @@ test("no rafsi warning when every pair of the word is already inactive", async (
 }) => {
   test.setTimeout(120_000);
   const author = new Signatory();
-  const definition = author.define("brodi", "A test meaning of brodi.");
+  const definition = author.define("sfasa", "A test meaning of sfasa.");
   const id = definition.envelope.id;
-  const claim = author.claim("brodi", "bro");
+  const claim = author.claim("sfasa", "sfa");
   // Retiring the claim leaves the pair inactive.
   const retireClaim = author.status(claim.envelope.id, "deprecated");
   // Two independent status heads make the definition conflicted. With every
@@ -54,8 +54,8 @@ test("no rafsi warning when every pair of the word is already inactive", async (
   const restoreDef = author.status(id, "active", [retireClaim.envelope.id]);
   await deliver(page, definition, claim, retireClaim, retireDef, restoreDef);
   await signIn(page, author);
-  await openInApp(page, "/word/brodi");
-  const wId = wordId({ language: "jbo", spelling: "brodi" });
+  await openInApp(page, "/word/sfasa");
+  const wId = wordId({ language: "jbo", spelling: "sfasa" });
   const answer = await page.evaluate(async (id) => {
     const { getWord } = await import(String("/src/data/api.ts"));
     const word = await getWord(id);
