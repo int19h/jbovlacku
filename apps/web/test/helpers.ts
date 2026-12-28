@@ -58,13 +58,19 @@ export async function createIdentity(page: Page, passphrase = PASSPHRASE) {
     return new LocalStore().get("keys", "selected");
   });
 }
-/** Accepts the one-time first-signature explanation when it appears. */
-export async function acceptFirstSignature(page: Page) {
+/**
+ * Accepts the one-time first-signature explanation when it appears. Without a
+ * label it presses whichever signing button the action shows. A test about the
+ * button's name passes that name.
+ */
+export async function acceptFirstSignature(page: Page, label?: string) {
   const dialog = page.getByRole("dialog", {
     name: "Before your first public signature",
   });
   await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Continue" }).click();
+  const name =
+    label ?? /^(Continue|Sign endorsement|Sign opposition|Clear judgment)$/;
+  await dialog.getByRole("button", { name, exact: true }).click();
 }
 /**
  * Waits until every definition place on the word page has settled.
@@ -121,7 +127,7 @@ export async function establishOwnHistory(page: Page) {
   await openWord(page, "cukta");
   const first = page.locator("article.definition").first();
   await first.getByRole("button", { name: "Endorse" }).click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.getByRole("status")).toContainText(
     "Your endorsement is published.",
   );

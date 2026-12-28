@@ -95,15 +95,25 @@ for (const view of ["site", "personal"] as const)
         /in your personal view$/,
       );
     }
+    await expect(
+      retire.getByText(`${spelling} · English`, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      retire.getByText(`A test meaning of ${spelling}.`, { exact: true }),
+    ).toBeVisible();
     for (const line of [
-      "The definition stays public. Its stored judgments stop counting while it is retired. You can restore it later.",
-      "This changes only this definition. Your choice is a public signed record.",
+      "Readers still see this definition below the others, marked Retired. Search hides it unless readers include retired results. Its votes stop counting.",
+      "Your choice is a public signed record. This signed record is permanent.",
       "If the connection fails, this browser can use saved history. It can miss changes from other devices.",
     ])
       await expect(retire.getByText(line, { exact: true })).toBeVisible();
+    // Another active definition of this word keeps its rafsi as they are.
+    await expect(retire).not.toContainText("rafsi");
+    await retire
+      .locator("details.disclosure > summary")
+      .filter({ hasText: "Details" })
+      .click();
     for (const [name, value] of [
-      ["Definition", spelling],
-      ["Language", "English"],
       ["Record", id],
       ["Signing key", author.id],
     ])
@@ -138,8 +148,14 @@ for (const view of ["site", "personal"] as const)
     await action(entry, "Restore").click();
     const restore = sheet(page, "Restore");
     await expect(
+      restore.getByText(`${spelling} · English`, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      restore.getByText("Its votes can count again.", { exact: true }),
+    ).toBeVisible();
+    await expect(
       restore.getByText(
-        "The stored judgments can count again. The reviewers do not need to vote again.",
+        "Your choice is a public signed record. This signed record is permanent.",
         { exact: true },
       ),
     ).toBeVisible();
@@ -1124,4 +1140,126 @@ test("A10: the sheet asks once, gives the focus back and fits a narrow page", as
   await expect(entry).toBeFocused();
   expect(await saved(page)).toHaveLength(1);
   expect(sent).toHaveLength(1);
+});
+
+test("A11: two revisions that differ only at the end retire by their own sentence", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const base =
+    "This is a long definition of brodu used to check that the retirement dialog shows the ending of the sentence. ";
+  const author = new Signatory();
+  const first = author.define(
+    "brodu",
+    `${base}The original ending of this definition.`,
+  );
+  const second = author.define(
+    "brodu",
+    `${base}The corrected ending of this definition.`,
+    [first.envelope.id],
+  );
+  await deliver(page, first, second);
+  await signIn(page, author);
+  await openInApp(page, "/word/brodu");
+  const firstCard = card(page, first.envelope.id);
+  const secondCard = card(page, second.envelope.id);
+  const firstName = await action(firstCard, "Retire").getAttribute("aria-label");
+  const secondName = await action(secondCard, "Retire").getAttribute(
+    "aria-label",
+  );
+  expect(firstName).not.toEqual(secondName);
+  expect(firstName).toContain("original ending");
+  expect(secondName).toContain("corrected ending");
+  await action(firstCard, "Retire").click();
+  const firstSheet = sheet(page, "Retire");
+  await expect(
+    firstSheet.getByText(/original ending of this definition/),
+  ).toBeVisible();
+  await expect(firstSheet).not.toContainText("corrected ending");
+  await action(firstSheet, "Cancel").click();
+  await action(secondCard, "Retire").click();
+  const secondSheet = sheet(page, "Retire");
+  await expect(
+    secondSheet.getByText(/corrected ending of this definition/),
+  ).toBeVisible();
+  await expect(secondSheet).not.toContainText("original ending");
+  await action(secondSheet, "Cancel").click();
+});
+
+test("A11: retiring the last active definition warns about the word's rafsi", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const author = new Signatory();
+  const definition = author.define("zbasu", "A test meaning of zbasu.");
+  const id = definition.envelope.id;
+  await deliver(page, definition, author.claim("zbasu", "zba"));
+  await signIn(page, author);
+  await openInApp(page, "/word/zbasu");
+  const answer = await wordAnswer(page, "zbasu");
+  expect(answer.assignments.map((a: any) => a.status)).toEqual(["eligible"]);
+  const entry = card(page, id);
+  await action(entry, "Retire").click();
+  const retire = sheet(page, "Retire");
+  await expect(
+    retire.getByText(
+      "Retiring the last active definition also makes the word's rafsi inactive.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await action(retire, "Cancel").click();
+});
+
+test("A11: another active definition keeps the rafsi warning away", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const author = new Signatory();
+  const first = author.define("jbena", "A test meaning of jbena.");
+  const second = author.define("jbena", "Another meaning of jbena.", [
+    first.envelope.id,
+  ]);
+  await deliver(page, first, second, author.claim("jbena", "jbe"));
+  await signIn(page, author);
+  await openInApp(page, "/word/jbena");
+  await action(card(page, first.envelope.id), "Retire").click();
+  const retire = sheet(page, "Retire");
+  await expect(retire).not.toContainText("rafsi");
+  await action(retire, "Cancel").click();
+});
+
+test("A11: a word without a rafsi pair gets no rafsi warning", async ({
+  page,
+}) => {
+  const { author, id, path } = await publishOne(page, "plita");
+  await signIn(page, author);
+  await openInApp(page, path);
+  await action(card(page, id), "Retire").click();
+  const retire = sheet(page, "Retire");
+  await expect(retire).not.toContainText("rafsi");
+  await action(retire, "Cancel").click();
+});
+
+test("A11: a change to the rafsi evidence before signing reopens the choice", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const author = new Signatory();
+  const definition = author.define("tanru", "A test meaning of tanru.");
+  const id = definition.envelope.id;
+  await deliver(page, definition, author.claim("tanru", "tan"));
+  await signIn(page, author);
+  await openInApp(page, "/word/tanru");
+  const entry = card(page, id);
+  const sent = posts(page);
+  await action(entry, "Retire").click();
+  const retire = sheet(page, "Retire");
+  await expect(
+    retire.getByText(/Retiring the last active definition/),
+  ).toBeVisible();
+  // Another active definition arrives while the sheet is open.
+  await deliver(page, author.define("tanru", "Another meaning of tanru.", [id]));
+  await action(retire, "Retire").click();
+  await refused(page, id);
+  expect(sent).toHaveLength(0);
 });

@@ -117,7 +117,7 @@ test("endorse without a key returns to the word after the key is created", async
   await page.getByLabel("New passphrase", { exact: true }).fill(PASSPHRASE);
   await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
   await page.getByRole("button", { name: "Create a key" }).click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page).toHaveURL(/\/word\/cukta/, { timeout: 15000 });
   await expect(page.getByRole("status")).toContainText(
     "Your endorsement is published.",
@@ -501,7 +501,7 @@ test("a page path with a doubled slash never becomes another origin after the ke
   await page.getByLabel("New passphrase", { exact: true }).fill(PASSPHRASE);
   await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
   await page.getByRole("button", { name: "Create a key" }).click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.getByRole("status")).toContainText(
     "Your endorsement is published.",
     { timeout: 15000 },
@@ -1036,7 +1036,7 @@ test("Continue in the first-signature notice still publishes when the scores arr
   release();
   // Let the ranking finish while the notice is open.
   await scored(page, f.definitions.cukta1);
-  await dialog.getByRole("button", { name: "Continue" }).click();
+  await dialog.getByRole("button", { name: "Sign endorsement" }).click();
   await expect(page.getByRole("status")).toContainText(
     "Your endorsement is published.",
     { timeout: 15000 },
@@ -1211,7 +1211,7 @@ test("a judgment in flight keeps both buttons disabled when scores arrive, so on
     const entry = block(page, target);
     const endorse = entry.getByRole("button", { name: "Endorse" });
     await endorse.click();
-    await acceptFirstSignature(page);
+    await acceptFirstSignature(page, "Sign endorsement");
     await expect.poll(() => signed.length).toBe(1);
     await expect(endorse).toBeDisabled();
     allowScore();
@@ -1518,7 +1518,7 @@ async function endorsedAndHeld(page: Page) {
   const entry = block(page, target);
   const endorse = entry.getByRole("button", { name: "Endorse" });
   await endorse.click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.getByRole("status")).toContainText(
     "Your endorsement is published.",
   );
@@ -1667,7 +1667,7 @@ test("after Clear my judgment succeeds, no second clear is offered before the hi
   const entry = block(page, target);
   const endorse = entry.getByRole("button", { name: "Endorse" });
   await endorse.click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.getByRole("status")).toContainText(
     "Your endorsement is published.",
   );
@@ -1902,7 +1902,7 @@ for (const path of ["reopened Score details", "the Endorse arrow"] as const)
     const summary = entry.locator("details.judgment-details > summary");
     const clear = entry.getByRole("button", { name: "Clear my judgment" });
     await endorse.click();
-    await acceptFirstSignature(page);
+    await acceptFirstSignature(page, "Sign endorsement");
     await expect(page.getByRole("status")).toContainText(
       "Your endorsement is published.",
     );
@@ -1994,7 +1994,7 @@ test("Score details opened and closed during a history read stop redrawing after
   await openWord(page, "cukta");
   const other = block(page, cukta2).getByRole("button", { name: "Endorse" });
   await other.click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(other).toHaveAttribute("aria-pressed", "true", {
     timeout: 20000,
   });
@@ -2261,7 +2261,7 @@ for (const [arrow, value, noun] of [
     const history = await holdJudgmentHistory(page, target, 2);
     try {
       await press.click();
-      await acceptFirstSignature(page);
+      await acceptFirstSignature(page, `Sign ${noun}`);
       const status = page.getByRole("status");
       await expect(status).toHaveText(`Your ${noun} is published.`);
       await history.waitForCapture();
@@ -2291,7 +2291,7 @@ test("delayed judgment history cannot turn Endorse after Score details Clear int
   const status = page.getByRole("status");
   try {
     await endorse.click();
-    await acceptFirstSignature(page);
+    await acceptFirstSignature(page, "Sign endorsement");
     await expect(endorse).toHaveAttribute("aria-pressed", "true");
     await entry.locator("details.judgment-details > summary").click();
     const clear = entry.getByRole("button", { name: "Clear my judgment" });
@@ -2326,7 +2326,7 @@ test("delayed judgment history cannot overwrite a newer arrow or Score details",
   const history = await holdJudgmentHistory(page, cukta2, 2);
   try {
     await block(page, cukta2).getByRole("button", { name: "Endorse" }).click();
-    await acceptFirstSignature(page);
+    await acceptFirstSignature(page, "Sign endorsement");
     await expect(page.getByRole("status")).toHaveText(
       "Your endorsement is published.",
     );
@@ -2366,7 +2366,7 @@ test("delayed judgment history in newly opened Score details follows later own h
   await openWord(page, "cukta");
   const other = block(page, cukta2);
   await other.getByRole("button", { name: "Endorse" }).click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.getByRole("status")).toHaveText(
     "Your endorsement is published.",
   );
@@ -2494,7 +2494,7 @@ test("a later clear replaces an earlier pending endorsement on the word page", a
     { times: 1 },
   );
   await endorse.click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   const label = entry.locator(".own-judgment");
   await expect(label).toHaveText(
     "Delivery of your endorsement is not confirmed. See Not delivered.",

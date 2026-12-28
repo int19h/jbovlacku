@@ -5,6 +5,7 @@ import {
   createEvent,
   identityFromSeed,
   initializeCore,
+  rafsiPairId,
   wordId,
 } from "../../../packages/core/src/index.ts";
 import { createIdentity, PASSPHRASE } from "./helpers.ts";
@@ -79,6 +80,25 @@ export class Signatory {
   }
   status(target: string, value: Value, previous = this.heads) {
     return this.sign({ kind: "status.set", target, value }, null, previous);
+  }
+  claim(spelling: string, rafsi: string) {
+    const word = { language: "jbo" as const, spelling };
+    const id = wordId(word);
+    return this.sign(
+      {
+        kind: "rafsi.publish",
+        word: id,
+        assignment: rafsiPairId(id, rafsi),
+        origin: "native",
+      },
+      {
+        word,
+        rafsi,
+        rationale: [["A test claim."]],
+        sources: [],
+        legacy: null,
+      },
+    );
   }
   bless(target: string) {
     return this.sign({ kind: "judgment.set", target, value: "bless" });
@@ -165,8 +185,13 @@ export const definitionPath = (id: string) =>
   `/definition/${encodeURIComponent(id)}`;
 export const card = (page: Page, id: string) =>
   page.locator(`article.definition[aria-labelledby="def-${id.slice(5, 17)}"]`);
+/** A button by its first word: a status button also names its definition. */
 export const action = (entry: Locator, name: string) =>
-  entry.getByRole("button", { name, exact: true });
+  entry.getByRole("button", {
+    name: new RegExp(
+      `^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|$)`,
+    ),
+  });
 export const sheet = (page: Page, verb: string) =>
   page.getByRole("dialog", { name: `${verb} this definition?`, exact: true });
 
@@ -182,7 +207,7 @@ export async function publishOne(
   return { author, id: event.envelope.id, path: `/word/${spelling}` };
 }
 export const actionsOf = (page: Page, id: string) =>
-  card(page, id).getByRole("button", { name: /^(Retire|Restore)$/ });
+  card(page, id).getByRole("button", { name: /^(Retire|Restore)(\s|$)/ });
 /**
  * Waits until the card has read whether this key controls its definition.
  * This is only for a test that expects no action. The page shows nothing to a

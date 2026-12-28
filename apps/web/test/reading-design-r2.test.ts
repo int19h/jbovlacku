@@ -306,7 +306,7 @@ test("a zero reviewer count has a neutral score disclosure label", async ({
     document.querySelector("main")!.append(
       scoreDetails(
         {} as any,
-        { id: "test", word: null, describe: () => "test" },
+        { id: "test", word: null, choice: { name: "test", sentence: null, details: [] } },
         {
           unavailable: false,
           score: {

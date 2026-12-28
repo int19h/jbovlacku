@@ -28,7 +28,7 @@ test("an endorsement from the word page signs, delivers, and shows known pressed
   const endorse = firstEndorse(page);
   await expect(endorse).toHaveAttribute("aria-pressed", "false");
   await endorse.click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.getByRole("status")).toHaveText(
     "Your endorsement is published.",
   );
@@ -72,7 +72,7 @@ test("a judgment without a key resumes the exact target after key creation", asy
   await expect(page).toHaveURL(/\/identity$/);
   await expect(
     page.getByText(
-      "Endorsing cukta will continue after you create or import a key.",
+      "Endorsing cukta · English will continue after you create or import a key.",
     ),
   ).toBeVisible();
   await page
@@ -80,7 +80,7 @@ test("a judgment without a key resumes the exact target after key creation", asy
     .fill("resume passphrase");
   await page.getByLabel("Repeat passphrase").fill("resume passphrase");
   await page.getByRole("button", { name: "Create a key" }).click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.getByRole("status")).toContainText(
     "Your endorsement is published.",
   );
@@ -108,7 +108,7 @@ test("an unknown delivery outcome asks for the receipt before any retry and neve
   });
   await openWord(page, "cukta");
   await firstEndorse(page).click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.getByRole("status")).toContainText(
     "Delivery is not finished.",
   );
@@ -272,7 +272,7 @@ test("a permanent refusal pauses retries, Retry-After schedules the next try, an
   );
   await openWord(page, "cukta");
   await firstEndorse(page).click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(
     page.getByRole("link", { name: "1 not delivered" }),
   ).toBeVisible();
@@ -337,7 +337,7 @@ test("the delivery export contains the exact signed transport lines", async ({
   await page.route("**/api/v1/events", (route) => route.abort("failed"));
   await openWord(page, "cukta");
   await firstEndorse(page).click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.getByRole("status")).toContainText(
     "Delivery is not finished.",
   );

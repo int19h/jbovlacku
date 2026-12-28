@@ -39,6 +39,8 @@ import {
   signedAddressList,
 } from "../components/signed-addresses.ts";
 import { authorText } from "../../../../packages/core/src/browser.ts";
+import { createApproval } from "../lib/approval.ts";
+import { signingTurn } from "../app/signing-turn.ts";
 import { routes, type RenderContext, type Route } from "../app/router.ts";
 import type { App } from "../app/context.ts";
 import {
@@ -480,17 +482,26 @@ export async function personPage(
         );
     } catch (error) {
       if (!context.live()) return;
-      const refresh = () => {
-        main.replaceChildren();
-        void personPage(route, context, app, true);
-      };
-      // The server dropped the snapshot of a saved profile answer.
-      if (snapshotExpired(error) && !fresh && !after) return refresh();
       more.replaceChildren(
         p(`Activity is unavailable: ${describe(error)}`, "notice"),
       );
+      // The server dropped the snapshot of the profile. Only a press draws the
+      // page again, because a person can already type or decide here.
       if (snapshotExpired(error))
-        more.append(button("Refresh the profile", refresh, { class: "btn" }));
+        more.append(
+          p(
+            "The refresh draws this page again. It drops text and choices here that you did not save or sign.",
+            "small",
+          ),
+          button(
+            "Refresh the profile",
+            () => {
+              main.replaceChildren();
+              void personPage(route, context, app, true, true);
+            },
+            { class: "btn" },
+          ),
+        );
     }
   };
   await loadMore();
@@ -768,10 +779,26 @@ async function profileEditor(
     problems,
     el("div", { class: "actions" }, submit),
   );
-  bio.input.addEventListener("input", () => {
-    previewBox.replaceChildren();
+  const approval = createApproval();
+  let generation = 0;
+  const changed = el("p", {
+    class: "notice",
+    text: "Changed. Preview again.",
   });
-  section.append(form, previewBox);
+  changed.hidden = true;
+  section.append(form, changed, previewBox);
+  // Any edit ends the preview, including one that restores the old text.
+  form.addEventListener("input", () => {
+    const showing = previewBox.childElementCount > 0 || !changed.hidden;
+    generation += 1;
+    approval.advance();
+    approval.cancel();
+    previewBox.replaceChildren();
+    section.inert = false;
+    if (app.session.pending?.description === "Publishing your profile")
+      app.session.pending = null;
+    changed.hidden = !showing;
+  });
   /** Builds the body, or lists every problem. */
   const build = (): { body: ProfileBody | null; errors: string[] } => {
     const errors: string[] = [];
@@ -817,6 +844,7 @@ async function profileEditor(
   };
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    changed.hidden = true;
     previewBox.replaceChildren();
     const { body, errors } = build();
     problems.replaceChildren(...errors.map((e) => el("li", { text: e })));
@@ -865,31 +893,27 @@ async function profileEditor(
     const sign = button(
       "Sign and publish the profile",
       async () => {
-        sign.disabled = true;
-        try {
-          await app.session.requireUnlocked(
-            "Publishing your profile",
-            async () => {
-              if (!(await app.session.firstSignatureDisclosure())) return;
-              const result = await app.signer.publish([
-                { action: { kind: "identity.profile" }, body },
-              ]);
-              forgetProfile(identity);
-              app.announce(
-                announce.signed(
-                  result,
-                  "The profile is signed and published.",
-                  "The profile is signed and saved here. Delivery is not finished. See Not delivered.",
-                ),
-              );
-              onSigned();
-            },
-          );
-        } catch (error) {
-          app.announce(describe(error));
-        } finally {
-          sign.disabled = false;
-        }
+        await signingTurn({
+          app,
+          approval,
+          generation: () => generation,
+          facts: () => ({
+            live: section.isConnected,
+            ready: true,
+            approved: preview.isConnected,
+          }),
+          inert: section,
+          button: sign,
+          description: "Publishing your profile",
+          records: [{ action: { kind: "identity.profile" }, body }],
+          success: "The profile is signed and published.",
+          saved:
+            "The profile is signed and saved here. Delivery is not finished. See Not delivered.",
+          forget: () => forgetProfile(identity),
+          after: () => {
+            if (section.isConnected) onSigned();
+          },
+        });
       },
       { class: "btn btn-primary" },
     );

@@ -170,7 +170,7 @@ test("the personal view adds the signing identity as a root so its own endorseme
   });
   try {
     await third.getByRole("button", { name: "Endorse" }).click();
-    await acceptFirstSignature(page);
+    await acceptFirstSignature(page, "Sign endorsement");
     await expect(page.getByRole("status")).toHaveText(
       "Your endorsement is published.",
     );
@@ -326,7 +326,7 @@ test("a restored key with no local history in offline signing shows unknown evid
     .first()
     .getByRole("button", { name: "Endorse" })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.getByRole("status")).toHaveText(
     "Your endorsement is published.",
   );

@@ -3,7 +3,6 @@
  * known assignments of a rafsi across words from this server's version 2
  * search package. `/claim/<word>` signs a claim with its pair blessing.
  */
-import { announce } from "../data/delivery-summary.ts";
 import {
   authorSpelling,
   rafsiPairId,
@@ -42,7 +41,9 @@ import {
   savedRowReader,
   savedSpellingChecks,
 } from "../data/saved-package.ts";
-import { getWord, loadRecord } from "../data/api.ts";
+import { forgetWord, getWord, loadRecord } from "../data/api.ts";
+import { createApproval } from "../lib/approval.ts";
+import { signingTurn } from "../app/signing-turn.ts";
 import type { PackageEntryV2, RafsiBody } from "../model/types.ts";
 import { identityLink } from "../components/attribution.ts";
 import {
@@ -51,6 +52,7 @@ import {
   wantsRankingInputs,
 } from "../components/localview.ts";
 import { scoreSlot } from "../components/judgment.ts";
+import { pairTarget } from "../components/choice-description.ts";
 import { uncountedClaims } from "../components/cutoff.ts";
 import { renderRichText } from "../model/richtext.ts";
 import { editorLoadError } from "../components/editor-load-error.ts";
@@ -270,8 +272,7 @@ async function pairCard(
     const target = {
       id: pair,
       word: id,
-      describe: (value: string) =>
-        `${value === "bless" ? "Endorsing" : value === "curse" ? "Opposing" : "Clearing your judgment on"} rafsi ${rafsi} for ${w.spelling}`,
+      choice: pairTarget(rafsi, w.spelling, pair),
     };
     if (personal) {
       const live = { reason: PERSONAL_NOT_READY_REASON as string | undefined };
@@ -586,9 +587,35 @@ export async function claimPage(
   );
   main.append(form);
   const previewBox = el("div");
-  main.append(previewBox);
+  const approval = createApproval();
+  let generation = 0;
+  const changed = el("p", {
+    class: "notice",
+    text: "Changed. Preview again.",
+  });
+  changed.hidden = true;
+  main.append(changed, previewBox);
+  // Any edit ends the lookup and the preview, including one that restores the old spelling.
+  form.addEventListener("input", () => {
+    const showing =
+      previewBox.childElementCount > 0 ||
+      competition.childElementCount > 0 ||
+      !changed.hidden;
+    generation += 1;
+    approval.advance();
+    approval.cancel();
+    previewBox.replaceChildren();
+    competition.replaceChildren();
+    form.inert = false;
+    submit.disabled = false;
+    if (app.session.pending?.description.startsWith("Claiming "))
+      app.session.pending = null;
+    changed.hidden = !showing;
+  });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    const seen = generation;
+    changed.hidden = true;
     previewBox.replaceChildren();
     const value = authorSpelling(rafsi.input.value);
     if (!value) return;
@@ -603,6 +630,7 @@ export async function claimPage(
       app.announce(problem);
       return;
     }
+    if (seen !== generation) return;
     submit.disabled = true;
     competition.replaceChildren(p("Checking retained claims…", "meta"));
     try {
@@ -612,7 +640,7 @@ export async function claimPage(
       const others = lookup.filter(
         (w) => deriveWordId({ language: "jbo", spelling: w.spelling }) !== id,
       );
-      if (!context.live()) return;
+      if (seen !== generation || !context.live()) return;
       competition.replaceChildren();
       if (lookup.invalid)
         competition.append(p(INVALID_PACKAGE_MESSAGE, "notice"));
@@ -673,50 +701,48 @@ export async function claimPage(
       const go = button(
         "Sign and publish the claim",
         async () => {
-          go.disabled = true;
-          try {
-            await app.session.requireUnlocked(
-              `Claiming ${value} for ${spelling}`,
-              async () => {
-                if (!(await app.session.firstSignatureDisclosure())) return;
-                const requests = navigationCount();
-                const result = await app.signer.publish([
-                  claim,
-                  {
-                    action: {
-                      kind: "judgment.set",
-                      target: pair,
-                      value: "bless",
-                    },
-                    body: null,
-                  },
-                ]);
-                // The word page opens only if the reader did not go elsewhere.
-                if (navigationCount() === requests)
-                  navigate(`${routes.word(spelling)}?fresh=1`);
-                app.announce(
-                  announce.signed(
-                    result,
-                    `Published the claim ${value} for ${spelling} with your endorsement.`,
-                    "The claim is signed and saved here. Delivery is not finished. See Not delivered.",
-                  ),
-                );
+          await signingTurn({
+            app,
+            approval,
+            generation: () => generation,
+            facts: () => ({
+              live: form.isConnected,
+              ready: true,
+              approved: preview.isConnected,
+            }),
+            inert: form,
+            button: go,
+            description: `Claiming ${value} for ${spelling} and endorsing that pair`,
+            records: [
+              { ...claim },
+              {
+                action: { kind: "judgment.set", target: pair, value: "bless" },
+                body: null,
               },
-            );
-          } catch (error) {
-            app.announce(describe(error));
-          } finally {
-            go.disabled = false;
-          }
+            ],
+            success: `Published the claim ${value} for ${spelling} with your endorsement.`,
+            saved:
+              "The claim is signed and saved here. Delivery is not finished. See Not delivered.",
+            forget: () => {
+              if (typeof claim.action.word === "string")
+                forgetWord(claim.action.word);
+            },
+            // The word page opens only if the reader did not go elsewhere.
+            after: (_result, navigationBefore) => {
+              if (navigationCount() === navigationBefore)
+                navigate(`${routes.word(spelling)}?fresh=1`);
+            },
+          });
         },
         { class: "btn btn-primary" },
       );
       preview.append(el("div", { class: "actions" }, go));
       previewBox.append(preview);
     } catch (error) {
+      if (seen !== generation || !context.live()) return;
       competition.replaceChildren(p(describe(error), "notice"));
     } finally {
-      submit.disabled = false;
+      if (seen === generation) submit.disabled = false;
     }
   });
 }

@@ -1216,7 +1216,9 @@ for (const viewport of [
       await page
         .getByRole("button", { name: "Check claims and preview", exact: true })
         .click();
-      await expect(page.locator("main .notice")).toContainText("Conflict: cku");
+      await expect(page.locator("main .notice:visible")).toContainText(
+        "Conflict: cku",
+      );
       await expect(
         page.getByRole("heading", { name: "Preview", exact: true }),
       ).toBeVisible();
@@ -2079,7 +2081,7 @@ for (const viewport of [
         name: "Before your first public signature",
       });
       await firstSignature
-        .getByRole("button", { name: "Continue", exact: true })
+        .getByRole("button", { name: "Sign endorsement", exact: true })
         .click();
       await expect(
         page.getByRole("link", { name: /not delivered/ }),

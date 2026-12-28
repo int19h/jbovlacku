@@ -23,7 +23,8 @@ import type {
   WordResponse,
 } from "../model/types.ts";
 import { attribution, identityLink, pinnedIdentity } from "./attribution.ts";
-import { scoreSlot, type ScoreSlot } from "./judgment.ts";
+import { scoreSlot, scoreDetails, type ScoreSlot } from "./judgment.ts";
+import { definitionTarget } from "./choice-description.ts";
 import { definitionStatus } from "./status.ts";
 import { cutoffOf, recordNote, unreadNote } from "./cutoff.ts";
 import type { App } from "../app/context.ts";
@@ -463,13 +464,15 @@ export function definitionBlock(
   byline.append(metaLine, el("span", { class: "spacer" }));
   if (options.status === "deprecated")
     byline.append(text("Retired", "meta"));
+  // A card with no definition text draws no Endorse or Oppose: there is no
+  // sentence to judge. Clear stays for a judgment of one's own, so taking back
+  // stays possible even when the body cannot be read.
   if (!options.preview) {
     const target = {
       id,
       word: envelope.header.action.word as string,
       spelling: body?.word.spelling,
-      describe: (value: string) =>
-        `${value === "bless" ? "Endorsing" : value === "curse" ? "Opposing" : "Clearing your judgment on"} ${body?.word.spelling ?? "this definition"}`,
+      choice: definitionTarget(body, id),
     };
     const judgmentOptions = {
       score: options.score,
@@ -485,16 +488,21 @@ export function definitionBlock(
       large: true,
       onChange: options.onChange,
     };
-    slots.set(
-      article,
-      scoreSlot(
-        app,
-        target,
-        judgmentOptions,
-        byline,
-        options.deferScoreDetails,
-      ),
-    );
+    if (body)
+      slots.set(
+        article,
+        scoreSlot(
+          app,
+          target,
+          judgmentOptions,
+          byline,
+          options.deferScoreDetails,
+        ),
+      );
+    else
+      byline.append(
+        scoreDetails(app, target, { ...judgmentOptions, unavailable: true }),
+      );
   }
   article.append(byline);
   const status =

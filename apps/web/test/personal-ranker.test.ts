@@ -2168,7 +2168,7 @@ test("B22: when 65 reviewers exist with the reader's own key sorting last, Score
   );
   await expect(card65First).toBeVisible();
   await card65First.getByRole("button", { name: "Endorse" }).click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(
     card65First.getByRole("button", { name: "Endorse" }),
   ).toHaveAttribute("aria-pressed", "true", { timeout: 20000 });
