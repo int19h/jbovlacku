@@ -43,7 +43,11 @@ class Key {
   constructor(readonly seed: Uint8Array) {
     this.identity = identityFromSeed(seed);
   }
-  sign(action: Record<string, unknown>, body: unknown = null, previous = this.last) {
+  sign(
+    action: Record<string, unknown>,
+    body: unknown = null,
+    previous = this.last,
+  ) {
     const event = createEvent(
       this.seed,
       [...previous].sort(),
@@ -56,7 +60,13 @@ class Key {
   }
   define(text: string, previous?: string[]) {
     return this.sign(
-      { kind: "definition.publish", word: id, language: "en", parents: [], origin: "native" },
+      {
+        kind: "definition.publish",
+        word: id,
+        language: "en",
+        parents: [],
+        origin: "native",
+      },
       {
         word,
         language: "en",
@@ -88,7 +98,9 @@ const view = () =>
     {
       name: "Cutoff test view",
       description: [],
-      roots: [{ identity: key(2).identity, q: { numerator: 1, denominator: 1 } }],
+      roots: [
+        { identity: key(2).identity, q: { numerator: 1, denominator: 1 } },
+      ],
       rafsi_threshold: { numerator: 1, denominator: 1 },
       H: { numerator: 3, denominator: 1 },
       alpha: { numerator: 1, denominator: 2 },
@@ -111,9 +123,14 @@ async function withService(
   ) => Promise<void>,
 ) {
   const directory = await mkdtemp(join(tmpdir(), "cutoffs-"));
-  const coordinator = new SqliteCoordinator(join(directory, "coordinator.sqlite"));
+  const coordinator = new SqliteCoordinator(
+    join(directory, "coordinator.sqlite"),
+  );
   const objects = new FileObjectStore(join(directory, "objects"));
-  const files = new FileCheckpointStore(join(directory, "evaluation-cache"), coordinator);
+  const files = new FileCheckpointStore(
+    join(directory, "evaluation-cache"),
+    coordinator,
+  );
   const selected = view();
   let restored = 0;
   const checkpoints: CheckpointStore = {
@@ -179,7 +196,11 @@ test("a word answer names its cut-off records, keeps the others, and does not ch
       target: definition.envelope.id,
       value: "bless",
     });
-    const pairVote = b.sign({ kind: "judgment.set", target: pair, value: "bless" });
+    const pairVote = b.sign({
+      kind: "judgment.set",
+      target: pair,
+      value: "bless",
+    });
     const service = open();
     await send(service, definition, claim, vote, pairVote, other, otherClaim);
     const before = await answer(service);
@@ -215,7 +236,10 @@ test("a word answer names its cut-off records, keeps the others, and does not ch
     // The restored state also takes a late record into account.
     const late = a.define("A late text.", []);
     await send(again, late);
-    assert.deepEqual((await answer(again))[outside], ids(definition, claim, late));
+    assert.deepEqual(
+      (await answer(again))[outside],
+      ids(definition, claim, late),
+    );
     await again.prepareEvaluationShutdown();
   }));
 
@@ -318,8 +342,12 @@ test("a notice that waits for a record leaves the records of its key pending, an
     assert.equal(identity.profile.state, "none");
     assert.equal(identity.suspended, true);
     const rows = await activity(service, a);
-    assert.ok(rows.get(definition.envelope.id).reasons.includes("cutoff_pending"));
-    assert.ok(rows.get(notice.envelope.id).reasons.includes("own_history_pending"));
+    assert.ok(
+      rows.get(definition.envelope.id).reasons.includes("cutoff_pending"),
+    );
+    assert.ok(
+      rows.get(notice.envelope.id).reasons.includes("own_history_pending"),
+    );
     await send(service, middle);
     const decided = await answer(service);
     assert.deepEqual(decided[outside], ids(definition, claim));

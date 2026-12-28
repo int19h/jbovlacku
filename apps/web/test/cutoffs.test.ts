@@ -183,7 +183,9 @@ test("C1: a word whose records are all cut off still shows them, and each page o
     await expect(page.locator(".excluded-record")).toHaveCount(2);
     await says(recordRow(page, idOf(definition)), EXCLUDED, DEFINITION);
     await says(recordRow(page, idOf(claim)), EXCLUDED, CLAIM);
-    await expect(recordRow(page, idOf(definition))).toContainText("is a test of");
+    await expect(recordRow(page, idOf(definition))).toContainText(
+      "is a test of",
+    );
     await expect(main(page)).not.toContainText(EMPTY);
     await expect(main(page)).not.toContainText("Ranking is unavailable");
     await expect(main(page)).not.toContainText("outside_retained_history");
@@ -214,7 +216,9 @@ test("C1: a word whose records are all cut off still shows them, and each page o
 
   await page.goto(`/identity/${encodeURIComponent(author.id)}`);
   await says(activityRow(page, idOf(definition)), EXCLUDED, DEFINITION);
-  await expect(activityRow(page, idOf(cutoff)).locator(".cutoff-note")).toHaveCount(0);
+  await expect(
+    activityRow(page, idOf(cutoff)).locator(".cutoff-note"),
+  ).toHaveCount(0);
   await noOverflow(page);
   await page.goto(`/identity/${encodeURIComponent(reviewer.id)}`);
   await expect(
@@ -231,7 +235,9 @@ test("C1: a word with another definition and claim keeps them, and lists the cut
   const [author, other] = [new Signatory(), new Signatory()];
   const definition = define(author, spelling, "is the old text of");
   const claim = claimFor(author, spelling);
-  const kept = define(other, spelling, "is the new text of", [idOf(definition)]);
+  const kept = define(other, spelling, "is the new text of", [
+    idOf(definition),
+  ]);
   const keptClaim = claimFor(other, spelling);
   await deliver(page, definition, claim, kept, keptClaim, notice(author));
   await page.goto(`/word/${spelling}`);
@@ -438,9 +444,7 @@ for (const keeps of ["the view", "nothing"] as const)
       {
         name: `View of ${spelling}`,
         description: [],
-        roots: [
-          { identity: author.id, q: { numerator: 1, denominator: 1 } },
-        ],
+        roots: [{ identity: author.id, q: { numerator: 1, denominator: 1 } }],
         rafsi_threshold: { numerator: 1, denominator: 1 },
         H: { numerator: 3, denominator: 1 },
         alpha: { numerator: 1, denominator: 2 },
@@ -466,7 +470,9 @@ for (const keeps of ["the view", "nothing"] as const)
       await expect(
         page.getByRole("heading", { name: "Records that wait for a decision" }),
       ).toBeVisible();
-      await expect(recordRow(page, idOf(definition))).toContainText("waits for");
+      await expect(recordRow(page, idOf(definition))).toContainText(
+        "waits for",
+      );
       await says(recordRow(page, idOf(definition)), PENDING);
       await expect(main(page)).not.toContainText(EMPTY);
       await expect(main(page)).not.toContainText("do not count");

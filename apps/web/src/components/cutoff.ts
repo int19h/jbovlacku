@@ -14,11 +14,7 @@ import {
   RequestError,
   type LoadedRecord,
 } from "../data/api.ts";
-import {
-  cutoffLines,
-  IGNORED,
-  type CutoffFacts,
-} from "../model/cutoff.ts";
+import { cutoffLines, IGNORED, type CutoffFacts } from "../model/cutoff.ts";
 import { plainText } from "../model/richtext.ts";
 import type {
   DefinitionBody,
@@ -225,15 +221,17 @@ export async function uncountedClaims(
   pair: string,
 ): Promise<HTMLElement[]> {
   const found = await Promise.all(
-    REASONS.flatMap((reason) =>
-      word[reason].map((id) => ({ id, reason })),
-    ).map(async ({ id, reason }) => {
-      const envelope = await loadEnvelope(id, word.snapshot).catch(() => null);
-      if (envelope?.header.action.assignment !== pair) return null;
-      const { node, settled } = uncountedRecord(id, reason, word.snapshot);
-      await settled;
-      return node;
-    }),
+    REASONS.flatMap((reason) => word[reason].map((id) => ({ id, reason }))).map(
+      async ({ id, reason }) => {
+        const envelope = await loadEnvelope(id, word.snapshot).catch(
+          () => null,
+        );
+        if (envelope?.header.action.assignment !== pair) return null;
+        const { node, settled } = uncountedRecord(id, reason, word.snapshot);
+        await settled;
+        return node;
+      },
+    ),
   );
   return found.filter((node) => node !== null);
 }

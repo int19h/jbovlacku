@@ -44,24 +44,104 @@ for (const [name, given, lines] of [
   ["a conversion of it", { conversion: true }, [EXCLUDED, CONVERSION]],
   ["a missing body", { body: "missing" }, [EXCLUDED, MISSING]],
   ["a withheld body", { action: claim, body: "withheld" }, [EXCLUDED, MISSING]],
-  ["a missing body of a conversion", { body: "missing", conversion: true }, [EXCLUDED, MISSING]],
+  [
+    "a missing body of a conversion",
+    { body: "missing", conversion: true },
+    [EXCLUDED, MISSING],
+  ],
   ["a body that was not read", { body: "unknown" }, [EXCLUDED]],
   ["a record that was not read", { action: null, body: "unknown" }, [EXCLUDED]],
   ["a cut-off vote", { action: vote, body: "none" }, [EXCLUDED]],
-  ["a cut-off definition that also waits", { reasons: ["outside_retained_history", "own_history_pending"] }, [EXCLUDED, DEFINITION]],
-  ["a definition that waits for the cutoff", { reasons: ["cutoff_pending"] }, [PENDING]],
-  ["a view that waits for the cutoff", { action: { kind: "view.publish" }, reasons: ["cutoff_pending", "own_history_pending"] }, [PENDING]],
-  ["a notice that waits for its history", { action: notice([event("1")]), body: "none", reasons: ["own_history_pending"] }, [PENDING]],
-  ["another record that waits for its history", { action: vote, body: "none", reasons: ["own_history_pending"] }, []],
-  ["a vote in a group with a missing record", { action: vote, body: "none", reasons: ["incomplete_group"] }, []],
-  ["a notice that skips one of two IDs", { action: notice([event("1"), event("2")]), body: "none", reasons: ["safe_entries_ignored"], ignoredSafe: [event("2")] }, [IGNORED]],
-  ["a notice that skips every ID", { action: notice([event("2")]), body: "none", reasons: ["safe_entries_ignored"], ignoredSafe: [event("2")] }, [IGNORED, NOTHING_KEPT]],
-  ["a notice that keeps nothing by choice", { action: notice([]), body: "none", reasons: [] }, []],
-  ["a transfer to its own key", { action: { kind: "identity.transfer", successor: issuer }, body: "none", reasons: ["invalid_action"] }, [SELF]],
-  ["a transfer to another key", { action: { kind: "identity.transfer", successor: "ed25519:" + "b".repeat(64) }, body: "none", reasons: ["invalid_action"] }, []],
+  [
+    "a cut-off definition that also waits",
+    { reasons: ["outside_retained_history", "own_history_pending"] },
+    [EXCLUDED, DEFINITION],
+  ],
+  [
+    "a definition that waits for the cutoff",
+    { reasons: ["cutoff_pending"] },
+    [PENDING],
+  ],
+  [
+    "a view that waits for the cutoff",
+    {
+      action: { kind: "view.publish" },
+      reasons: ["cutoff_pending", "own_history_pending"],
+    },
+    [PENDING],
+  ],
+  [
+    "a notice that waits for its history",
+    {
+      action: notice([event("1")]),
+      body: "none",
+      reasons: ["own_history_pending"],
+    },
+    [PENDING],
+  ],
+  [
+    "another record that waits for its history",
+    { action: vote, body: "none", reasons: ["own_history_pending"] },
+    [],
+  ],
+  [
+    "a vote in a group with a missing record",
+    { action: vote, body: "none", reasons: ["incomplete_group"] },
+    [],
+  ],
+  [
+    "a notice that skips one of two IDs",
+    {
+      action: notice([event("1"), event("2")]),
+      body: "none",
+      reasons: ["safe_entries_ignored"],
+      ignoredSafe: [event("2")],
+    },
+    [IGNORED],
+  ],
+  [
+    "a notice that skips every ID",
+    {
+      action: notice([event("2")]),
+      body: "none",
+      reasons: ["safe_entries_ignored"],
+      ignoredSafe: [event("2")],
+    },
+    [IGNORED, NOTHING_KEPT],
+  ],
+  [
+    "a notice that keeps nothing by choice",
+    { action: notice([]), body: "none", reasons: [] },
+    [],
+  ],
+  [
+    "a transfer to its own key",
+    {
+      action: { kind: "identity.transfer", successor: issuer },
+      body: "none",
+      reasons: ["invalid_action"],
+    },
+    [SELF],
+  ],
+  [
+    "a transfer to another key",
+    {
+      action: {
+        kind: "identity.transfer",
+        successor: "ed25519:" + "b".repeat(64),
+      },
+      body: "none",
+      reasons: ["invalid_action"],
+    },
+    [],
+  ],
   ["a record that counts", { reasons: [] }, []],
   ["a refused record", { reasons: ["invalid_body"], body: "invalid" }, []],
-  ["an answer without a result", { reasons: ["index_lag", "evaluation_pending"] }, []],
+  [
+    "an answer without a result",
+    { reasons: ["index_lag", "evaluation_pending"] },
+    [],
+  ],
   ["an unselected import", { reasons: ["not_selected"] }, []],
 ] as [string, Partial<CutoffFacts>, string[]][])
   test(`the text of ${name}`, () =>
