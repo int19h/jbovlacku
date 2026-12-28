@@ -339,9 +339,10 @@ for (const kind of ["profile", "claim"] as const)
   test(`a key change in another tab does not end or repeat the signing of a ${kind}`, async ({
     page,
   }) => {
+    // The claim is published, so it has a word that no other test reads.
     await createIdentity(page);
     if (kind === "profile") await previewProfile(page, "Kept Name", "");
-    else await previewClaim(page, "cukta", "cuk");
+    else await previewClaim(page, "kumfa", "kum");
     const held = await park(page, "**/api/v1/identity-heads/**");
     // The other tab tells every tab to drop its saved answers.
     const forget = () =>
@@ -361,7 +362,7 @@ for (const kind of ["profile", "claim"] as const)
       await expect(status(page)).toContainText(
         kind === "profile"
           ? "The profile is signed and published."
-          : "Published the claim cuk for cukta with your endorsement.",
+          : "Published the claim kum for kumfa with your endorsement.",
       );
       await forget();
       expect(await outboxBodies(page)).toHaveLength(kind === "profile" ? 1 : 2);
