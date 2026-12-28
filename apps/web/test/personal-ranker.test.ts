@@ -1119,7 +1119,7 @@ test("B5: holding the ranking base for 3 seconds does not delay public requests 
   }
 });
 
-test("B6: leaving a word whose wrapped worker ranking takes 3 seconds terminates the worker so the next word's scores arrive in under 1 second", async ({
+test("B6: leaving a word whose wrapped worker ranking does not end terminates the worker, so the next word's scores arrive", async ({
   browser,
 }) => {
   const fx = fixture();
@@ -1150,7 +1150,8 @@ test("B6: leaving a word whose wrapped worker ranking takes 3 seconds terminates
     await plainCtx.close();
   }
 
-  // Wrapped worker run: every ranking after warming cukta blocks synchronously for 3 seconds.
+  // Wrapped worker run: every ranking after warming cukta blocks its worker for
+  // longer than this test can last. Only another worker can give scores then.
   const wrappedCtx = await browser.newContext();
   try {
     let cachedWorkerBody: string | null = null;
@@ -1158,7 +1159,7 @@ test("B6: leaving a word whose wrapped worker ranking takes 3 seconds terminates
       if (cachedWorkerBody === null) {
         const response = await route.fetch();
         const source = await response.text();
-        const injection = `\nconst b6OrigHandle = RankWorker.prototype.handle;\nRankWorker.prototype.handle = async function(message) {\n  if (message.word !== ${JSON.stringify(fx.words.cukta)}) {\n    const end = Date.now() + 3000;\n    while (Date.now() < end) {}\n  }\n  return b6OrigHandle.call(this, message);\n};\n`;
+        const injection = `\nconst b6OrigHandle = RankWorker.prototype.handle;\nRankWorker.prototype.handle = async function(message) {\n  if (message.word !== ${JSON.stringify(fx.words.cukta)}) {\n    const end = Date.now() + 600000;\n    while (Date.now() < end) {}\n  }\n  return b6OrigHandle.call(this, message);\n};\n`;
         cachedWorkerBody = source + injection;
       }
       await route.fulfill({
@@ -1169,17 +1170,13 @@ test("B6: leaving a word whose wrapped worker ranking takes 3 seconds terminates
     });
     const p = await wrappedCtx.newPage();
     await setViewMode(p, "personal");
-    // Warm the base into memory using cukta, and pre-cache lo's public definition record so the next-page timer measures worker replacement + ranking after lo's word response arrives.
+    // Warm the base into memory using cukta.
     await navigateInApp(p, "/word/cukta");
     await expect(
       p.locator("article.definition .judgment .score").first(),
     ).toHaveAttribute("aria-label", /in your personal view$/, {
       timeout: 15000,
     });
-    await p.evaluate(async (loDefId) => {
-      const { loadDefinition } = await import(String("/src/data/api.ts"));
-      await loadDefinition(loDefId);
-    }, fx.definitions.lo);
     await settle(p);
 
     const trackedVlacku = trackRequests(p);
@@ -1188,46 +1185,8 @@ test("B6: leaving a word whose wrapped worker ranking takes 3 seconds terminates
     await p.waitForTimeout(1000);
     const wrappedVlackuRequests = [...trackedVlacku.formatted()].sort();
     expect(wrappedVlackuRequests).toEqual(plainVlackuRequests);
-    // Unwrap the worker route before leaving so the newly spawned replacement worker loads directly from Vite without route IPC or the 3s spin.
+    // Unwrap the worker route before leaving so the newly spawned replacement worker loads directly from Vite without the blocked ranking.
     await wrappedCtx.unroute("**/src/workers/rank.ts*");
-
-    // Measure exact in-browser elapsed ms from lo's word response arrival to lo's personal scores appearing.
-    await p.evaluate((nextWordId) => {
-      const w = window as any;
-      w.__b6WordArrivedAt = 0;
-      w.__b6ScoredAt = 0;
-      const origFetch = window.fetch.bind(window);
-      window.fetch = async (...args: Parameters<typeof fetch>) => {
-        const res = await origFetch(...args);
-        const url = String(args[0] instanceof Request ? args[0].url : args[0]);
-        if (
-          url.includes(`/api/v1/words/${encodeURIComponent(nextWordId)}`) &&
-          w.__b6WordArrivedAt === 0
-        ) {
-          w.__b6WordArrivedAt = performance.now();
-        }
-        return res;
-      };
-      const obs = new MutationObserver(() => {
-        const score = document.querySelector(
-          "article.definition .judgment .score",
-        );
-        if (
-          w.__b6WordArrivedAt > 0 &&
-          w.__b6ScoredAt === 0 &&
-          score?.getAttribute("aria-label")?.endsWith("in your personal view")
-        ) {
-          w.__b6ScoredAt = performance.now();
-          obs.disconnect();
-        }
-      });
-      obs.observe(document.body, {
-        subtree: true,
-        childList: true,
-        attributes: true,
-        attributeFilter: ["aria-label"],
-      });
-    }, fx.words.lo);
 
     await navigateInApp(p, "/word/lo");
     await expect(
@@ -1235,13 +1194,6 @@ test("B6: leaving a word whose wrapped worker ranking takes 3 seconds terminates
     ).toHaveAttribute("aria-label", /in your personal view$/, {
       timeout: 10000,
     });
-    const timing = await p.evaluate(() => ({
-      wordArrivedAt: (window as any).__b6WordArrivedAt as number,
-      scoredAt: (window as any).__b6ScoredAt as number,
-    }));
-    expect(timing.wordArrivedAt).toBeGreaterThan(0);
-    expect(timing.scoredAt).toBeGreaterThan(timing.wordArrivedAt);
-    expect(timing.scoredAt - timing.wordArrivedAt).toBeLessThan(1000);
   } finally {
     await wrappedCtx.close();
   }

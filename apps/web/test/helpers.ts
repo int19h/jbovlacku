@@ -261,7 +261,6 @@ export async function createSuccessor(page: Page) {
 /** Ticks the three handover approvals after the history has drawn them. */
 export async function tickHandoverApprovals(page: Page) {
   const boxes = page.getByRole("checkbox");
-  await boxes.nth(2).waitFor();
   await expect(boxes).toHaveCount(3);
   for (const box of await boxes.all()) await box.check();
 }

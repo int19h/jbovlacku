@@ -240,7 +240,7 @@ export function definitionStatus(
     queueMicrotask(() => context.focus(article));
   }
   if (!word || !status || !record.body) {
-    own.dataset.ownReady = "1";
+    own.dataset.ownRead = "";
     return parts;
   }
 
@@ -423,7 +423,7 @@ export function definitionStatus(
   let released = false;
   const read = async ({ restated }: OwnChange = {}) => {
     const current = ++reads;
-    delete own.dataset.ownReady;
+    delete own.dataset.ownRead;
     const identity = app.session.identity;
     if (signing && restated?.has(id)) {
       saved = true;
@@ -447,7 +447,8 @@ export function definitionStatus(
     sent = "none";
     if (branches.children.length) paintBranches();
     paint();
-    if (current === reads) own.dataset.ownReady = "1";
+    // A card without a choice looks the same before and after this read.
+    own.dataset.ownRead = "";
   };
 
   /** Reads the page and the own history again, then draws the whole page. */

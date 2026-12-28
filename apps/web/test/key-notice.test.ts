@@ -39,24 +39,13 @@ async function handOver(page: Page) {
   await page.getByRole("button", { name: "Sign the handover" }).click();
   await expect(status(page)).toContainText("This browser switched from");
   await expect(page).toHaveURL(/\/identity$/);
-  // The next handover reads this history. Wait until both records are stored,
-  // so a late acceptance is not a change that clears the next approval.
-  await page.waitForFunction(async () => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const items = (await new LocalStore().list("outbox")) as {
-      label: { action: string };
-      peers: { self: { state: string } };
-    }[];
-    const rows = items.filter(
-      (item) =>
-        item.label.action === "key handover" ||
-        item.label.action === "handover acceptance",
-    );
-    return (
-      rows.length >= 2 &&
-      rows.every((item) => item.peers.self.state === "accepted")
-    );
-  });
+  // The next handover follows these records. A late acceptance would change the
+  // history that it shows, and the page would ask for the approval again.
+  const cards = page.getByRole("region", { name: "Handover status" });
+  await expect(cards.first()).toBeVisible();
+  await expect(
+    cards.filter({ hasNotText: "Both events delivered." }),
+  ).toHaveCount(0);
   return successor;
 }
 

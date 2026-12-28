@@ -10,9 +10,9 @@ import {
   deliver,
   openInApp,
   own,
+  ownRead,
   posts,
   publishOne,
-  quiet,
   saved,
   settled,
   sheet,
@@ -85,7 +85,10 @@ for (const view of ["site", "personal"] as const)
     const retire = sheet(page, "Retire");
     if (view === "personal") {
       await page.evaluate(() => (window as any).rankNow());
-      await quiet(page);
+      await expect(entry.locator(".judgment .score").first()).toHaveAttribute(
+        "aria-label",
+        /in your personal view$/,
+      );
     }
     for (const line of [
       "The definition stays public. Its stored judgments stop counting while it is retired. You can restore it later.",
@@ -112,8 +115,10 @@ for (const view of ["site", "personal"] as const)
     await expect(card(page, other)).not.toContainText(RETIRED);
     // If the focus is on the card first, a personal order is only an offer.
     if (view === "personal") {
-      await quiet(page);
       const offer = page.getByRole("button", { name: "Show in score order" });
+      await expect
+        .poll(async () => (await offer.count()) > 0 || (await order())[0])
+        .not.toBe(id);
       if (await offer.count()) await offer.click();
     }
     await expect.poll(order).toEqual([other, id]);
@@ -219,7 +224,7 @@ test("A4: only the key that controls a definition gets actions", async ({
   const { author, id, path } = await publishOne(page, spelling);
   await page.goto(path);
   await expect(card(page, id)).toBeVisible();
-  await quiet(page);
+  await ownRead(page);
   await expect(actionsOf(page, id)).toHaveCount(0);
 
   /** Opens both pages in a new browser of the key. */
@@ -248,7 +253,7 @@ test("A4: only the key that controls a definition gets actions", async ({
     expect(action(card(tab, id), "Retire")).toBeVisible(),
   );
   const none = (target: string) => async (tab: Page) => {
-    await quiet(tab);
+    await ownRead(tab);
     await expect(actionsOf(tab, target)).toHaveCount(0);
     await expect(card(tab, target)).not.toContainText(UNCONFIRMED);
   };
@@ -309,18 +314,18 @@ test("A4: a card without sure facts gives no action", async ({ page }) => {
   await page.waitForTimeout(16_000);
   await openInApp(page, definitionPath(id));
   await expect(entry).toContainText("The status is unavailable in this view.");
-  await quiet(page);
+  await ownRead(page);
   await expect(actionsOf(page, id)).toHaveCount(0);
   await page.unroute("**/api/v1/words/**");
 
   const { definitions, claim } = fixture();
   await openInApp(page, definitionPath(definitions.imported));
+  // A card without a status part never reads one.
   await expect(card(page, definitions.imported)).toBeVisible();
-  await quiet(page);
   await expect(actionsOf(page, definitions.imported)).toHaveCount(0);
   await expect(page.locator(".definition-status")).toHaveCount(0);
   await openInApp(page, definitionPath(claim));
-  await quiet(page);
+  await expect(page.locator("main")).toContainText(/Rafsi \S+ claimed for/);
   const anywhere = page.getByRole("button", { name: /^(Retire|Restore)$/ });
   await expect(anywhere).toHaveCount(0);
 
@@ -329,14 +334,12 @@ test("A4: a card without sure facts gives no action", async ({ page }) => {
   await deliver(page, { envelope, body: null });
   await openInApp(page, definitionPath(envelope.id));
   await expect(page.locator("main")).toContainText(/body/i);
-  await quiet(page);
   await expect(anywhere).toHaveCount(0);
 
   await openInApp(page, `/new/editor?revise=${encodeURIComponent(id)}`);
   await expect(page.getByLabel("Headword")).toHaveValue("xalka");
   await openInApp(page, "/new/publish");
   await expect(page.locator("article.definition").first()).toBeVisible();
-  await quiet(page);
   await expect(anywhere).toHaveCount(0);
   await expect(page.locator(".definition-status")).toHaveCount(0);
 });
@@ -373,7 +376,7 @@ for (const verb of ["Retire", "Restore"] as const)
             "href",
             definitionPath(choice),
           );
-        await quiet(stranger);
+        await ownRead(stranger);
         await expect(actionsOf(stranger, id)).toHaveCount(0);
       }
     } finally {
@@ -549,9 +552,7 @@ test("A7: of two tabs only one saves a choice", async ({ page, context }) => {
   });
   const sent = posts(page);
   await page.evaluate(() => (window as any).signNow());
-  await expect(own(card(page, id))).not.toHaveText("");
-  await quiet(page);
-  expect(await saved(page)).toHaveLength(1);
+  await refused(page, id, 1);
   expect(sent).toHaveLength(0);
   await expect(actionsOf(page, id)).toHaveCount(0);
 });
@@ -581,9 +582,7 @@ for (const change of ["key", "handover"] as const)
       await deliver(page, ...author.handOver(new Signatory()));
     }
     await action(sheet(page, "Retire"), "Retire").click();
-    if (change === "handover") await refused(page, id);
-    await quiet(page);
-    expect(await saved(page)).toHaveLength(0);
+    await refused(page, id);
   });
 
 const REFUSE = { status: 503, json: { message: "Temporary failure." } };
@@ -990,7 +989,7 @@ test("A10: a failed save keeps nothing, a failed receipt keeps the record", asyn
   await choose(page, entry, "Retire");
   await expect.poll(() => sent.length, { timeout: 30_000 }).toBe(1);
   await expect(own(entry)).toContainText(RETIRING);
-  await quiet(page);
+  await ownRead(page);
   await expect(action(entry, "Retire")).toHaveCount(0);
   expect(await saved(page)).toHaveLength(1);
   expect(sent).toHaveLength(1);
@@ -1034,7 +1033,7 @@ test("A10: the sheet asks once, gives the focus back and fits a narrow page", as
   await expect(page).toHaveTitle(/About/);
   await expect(dialog).toHaveCount(0);
   await openInApp(page, path);
-  await quiet(page);
+  await expect(retire).toBeVisible();
   expect(await saved(page)).toHaveLength(0);
 
   const gate = await hold(page, events);

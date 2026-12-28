@@ -245,7 +245,7 @@ async function expandDetails(page: Page) {
     await page.waitForFunction((node) => {
       const summaryNode = node as HTMLElement;
       if (!summaryNode.isConnected) return true;
-      const details = summaryNode.parentElement;
+      const details = summaryNode.parentElement as HTMLDetailsElement | null;
       if (!details?.open) return false;
       const body = details.querySelector(":scope > .body");
       if (!body) return true;
@@ -1555,7 +1555,6 @@ for (const viewport of [
       await expect(
         page.locator("main").getByRole("status").last(),
       ).toContainText("recovers the new key");
-      await page.getByRole("checkbox").nth(2).waitFor();
       await expect(page.getByRole("checkbox")).toHaveCount(3);
       await check("handover-successor-ready");
       await tickHandoverApprovals(page);

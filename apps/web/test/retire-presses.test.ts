@@ -9,7 +9,6 @@ import {
   openInApp,
   posts,
   publishOne,
-  quiet,
   saved,
   sheet,
   signIn,
@@ -132,9 +131,7 @@ for (const { verb, place, spelling, ...rest } of cases)
     const opener = action(card(page, id), verb);
     const dialog = sheet(page, verb);
     await expect(opener).toBeVisible();
-    await quiet(page);
     await openTwice(page, opener, dialog);
-    await quiet(page);
     expect(await saved(page)).toHaveLength(0);
     expect(sent).toHaveLength(0);
     await expect(dialog).toBeVisible();
@@ -170,7 +167,6 @@ test("a double click on the approval opens no link under the sheet", async ({
   const retire = action(entry, "Retire");
   const dialog = sheet(page, "Retire");
   await expect(retire).toBeVisible();
-  await quiet(page);
   const [approval] = await sheetButtons(page, retire, dialog);
   const revise = entry.getByRole("link", { name: "Revise", exact: true });
   const point = await overlap(page, revise, [approval]);
@@ -223,9 +219,7 @@ for (const [name, open, title, approval, url] of [
     const opener = page.getByRole("button", { name: open, exact: true });
     const dialog = page.getByRole("dialog", { name: title, exact: true });
     await expect(opener).toBeVisible();
-    await quiet(page);
     await openTwice(page, opener, dialog);
-    await quiet(page);
     expect(requests).toBe(0);
     await expect(dialog).toBeVisible();
     await action(dialog, approval).click();
