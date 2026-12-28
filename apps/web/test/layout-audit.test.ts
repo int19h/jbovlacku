@@ -1236,7 +1236,9 @@ for (const viewport of [
       await check("rafsi-pair");
       await open(page, "/claim/vlacku");
       await expect(
-        page.getByRole("link", { name: "Your key", exact: true }),
+        page
+          .getByRole("main")
+          .getByRole("link", { name: "Your key", exact: true }),
       ).toBeVisible();
       await check("claim-needs-key");
       await open(
