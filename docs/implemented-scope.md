@@ -284,7 +284,7 @@ Ordinary own-history loads on word, person, and trust pages use the last complet
 When that load fails, these pages show the choices from the history saved in this browser. The word pages and the Trust page mark an absent choice as unknown. An identity page shows only the choices that it found.
 If an accepted snapshot expires, the browser starts the scan again, with at most three attempts under the original limits.
 Repeated expiry leaves the peer scan incomplete and blocks the signature.
-Only a successful scan restores discarded server records. Lifecycle commits compare its stored heads and reject discarded predecessors or later head changes.
+Only a successful scan restores discarded server records. Lifecycle commits compare its stored heads and reject discarded predecessors or later head changes. If the stored heads change while an own-history load reads the saved records, the load reads them again. The reported heads always belong to the records.
 
 After publication, the browser shows a pending notice until the accepted records reach the evaluated word view.
 After a profile publication, the profile page waits for that evaluated view before it requests the new claim.
