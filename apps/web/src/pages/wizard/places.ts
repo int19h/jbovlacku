@@ -2350,23 +2350,42 @@ function glossChips(
       placeholder: "add a gloss, Enter to add",
       style: "width:14rem;min-height:44px",
     });
-    add.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter") return;
-      event.preventDefault();
+    // The typed gloss is in the draft at once. Enter only makes its chip, so
+    // leaving the field moves nothing under a press.
+    let typed: DraftGloss | null = null;
+    const store = () => {
       const value = add.value.trim();
-      if (!value) return;
+      if (!value) {
+        if (typed) glosses.splice(glosses.indexOf(typed), 1);
+        typed = null;
+        changed();
+        return;
+      }
       const languageMatch = value.match(
         /^([a-z]{2,8}(?:-[a-z0-9]{1,8})*):\s*(.+)$/u,
       );
       const language = languageMatch ? languageMatch[1] : definitionLanguage();
       const rest = languageMatch ? languageMatch[2] : value;
       const [textPart, sense] = rest.split(/\s*\(([^)]*)\)\s*$/);
-      glosses.push({
+      const gloss = {
         language,
         text: textPart.trim(),
         sense: sense?.trim() || null,
-      });
+      };
+      if (typed) Object.assign(typed, gloss);
+      else glosses.push((typed = gloss));
       changed();
+    };
+    add.addEventListener("input", store);
+    add.addEventListener("keydown", (event) => {
+      if (event.isComposing) return;
+      if (event.key === "Escape" && typed) {
+        add.value = "";
+        store();
+      }
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      if (!typed) return;
       render();
       row.querySelector<HTMLInputElement>("input")?.focus();
     });

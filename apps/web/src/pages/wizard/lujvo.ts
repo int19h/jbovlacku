@@ -292,6 +292,12 @@ export async function lujvoPage(
     wrapperClass: "",
   });
   addField.input.style.flex = "1 1 200px";
+  addField.input.value = state.unaddedPart ?? "";
+  const setPart = (value: string) => {
+    addField.input.value = value;
+    if (value.trim()) state.unaddedPart = value;
+    else delete state.unaddedPart;
+  };
   const addResults = el("ul", {
     class: "similar",
     style: "list-style:none;margin:6px 0 0;padding:0",
@@ -492,7 +498,7 @@ export async function lujvoPage(
             locked: null,
           }),
         );
-        addField.input.value = "";
+        setPart("");
         addField.input.focus();
         addResults.replaceChildren();
         shown = null;
@@ -611,7 +617,7 @@ export async function lujvoPage(
             locked: null,
           }),
         );
-        addField.input.value = "";
+        setPart("");
         addField.input.focus();
         addResults.replaceChildren();
         shown = null;
@@ -640,6 +646,8 @@ export async function lujvoPage(
     shown = { query, failed, rows };
   };
   addField.input.addEventListener("input", () => {
+    setPart(addField.input.value);
+    saver.touch();
     partSearch++;
     shown = null;
     clearTimeout(searchTimer);

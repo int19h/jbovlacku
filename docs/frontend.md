@@ -894,6 +894,9 @@ It preselects a recognized form when the type is empty or follows automatic dete
 An explicit type choice stays selected after spelling changes. Skipping a builder never skips publication validation.
 Each step saves the draft in this browser and exposes its save state.
 “Saved in this browser” means that storage holds exactly the text on the page. An edit during a save is saved next, also if the author takes it back.
+A typed gloss is in the draft and in the preview at once. Enter makes its chip and empties the field. Escape or an empty field takes the gloss out again.
+Text in “Add a part” of the lujvo builder stays in the draft until the author adds or removes it. Review warns that it is not a part of the word.
+Some fields act only when the author leaves them, because each step of the typing would rebuild or renumber rows: a language or weight of a source, a source word or rafsi of a part, and the number of a place. They also act when the author leaves the page.
 
 ### Step 1: meaning and nearby definitions
 

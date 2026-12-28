@@ -134,3 +134,25 @@ test("a derivation keeps its number after an unused row", () => {
     ],
   );
 });
+
+test("text in “Add a part” that is not a part gives a warning", () => {
+  const draft = newDraft({ spelling: "bajra", kind: "lujvo", text: "runs" });
+  draft.lujvo = {
+    profile: "cll",
+    components: [],
+    selected: null,
+    acknowledged: [],
+    unaddedPart: "klama",
+  };
+  assert.deepEqual(
+    draftToBody(draft).problems.filter(({ row }) => row),
+    [
+      {
+        field: "etymology",
+        row: "Add a part",
+        message: "“klama” in “Add a part” is not a part of this word.",
+        blocking: false,
+      },
+    ],
+  );
+});

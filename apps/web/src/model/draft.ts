@@ -705,6 +705,8 @@ export function declaredPlaceCount(
     (draft.frameMode === "variadic" && draft.tail !== null ? 1 : 0)
   );
 }
+/** The search field of the lujvo builder. */
+export const ADD_PART = "Add a part";
 export interface DraftProblem {
   field: string;
   message: string;
@@ -2264,6 +2266,13 @@ export function draftToBody(input: Draft): {
         message: `Label "${label.slice(0, 20)}…" exceeds 80 characters.`,
         blocking: true,
       });
+  if (draft.kind === "lujvo" && draft.lujvo?.unaddedPart)
+    problems.push({
+      field: "etymology",
+      row: ADD_PART,
+      message: `“${draft.lujvo.unaddedPart.trim()}” in “${ADD_PART}” is not a part of this word.`,
+      blocking: false,
+    });
   if (
     draft.frameMode === "none" &&
     draft.places.some((p) => countNodes(p.description) || p.glosses.length)

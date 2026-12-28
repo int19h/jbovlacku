@@ -398,3 +398,163 @@ test("Review and the editor lead to an unfinished row", async ({ page }) => {
   await page.getByRole("button", { name: "Go to Example 2" }).click();
   await expect(row).toBeFocused();
 });
+
+test("a typed gloss counts without Enter, and Review takes the first press", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  await openDraft(page, "/new/places", { frameMode: "fixed", places: [place] });
+  const gloss = page.getByLabel("Add a gloss", { exact: true });
+  await gloss.click();
+  await page.keyboard.type("dropped");
+  await page.keyboard.press("Escape");
+  await expect(gloss).toHaveValue("");
+  await page.keyboard.type("emptied");
+  await gloss.fill("");
+  await page.keyboard.type("first (in a race)");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("fr: second");
+  await page.getByLabel("Add a gloss for place 1").click();
+  await page.keyboard.type("runner");
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(page).toHaveURL(/\/new\/publish$/);
+  await expect(page.locator(".preview-card")).toContainText("first");
+  await expect(page.locator(".preview-card")).toContainText("second");
+  await expect(page.locator(".preview-card")).toContainText("runner");
+  const draft = await stored(page);
+  expect([draft.glosses, draft.places[0].glosses]).toEqual([
+    [
+      { language: "en", text: "first", sense: "in a race" },
+      { language: "fr", text: "second", sense: null },
+    ],
+    [{ language: "en", text: "runner", sense: null }],
+  ]);
+});
+
+test("text in “Add a part” stays, and Review names it", async ({ page }) => {
+  await page.goto("/about");
+  await openDraft(page, "/new/lujvo", { kind: "lujvo", spelling: "" });
+  const part = page.getByLabel("Add a part", { exact: true });
+  await part.fill("klama");
+  await expect(indicator(page)).toHaveText("Saved in this browser");
+  await page.reload();
+  await expect(part).toHaveValue("klama");
+  await page.getByRole("link", { name: "Publish" }).click();
+  await expect(page.locator("main")).toContainText(
+    "Warning: “klama” in “Add a part” is not a part of this word.",
+  );
+  await page.getByRole("link", { name: "Go to Add a part" }).click();
+  await part.click();
+  await part.press("Enter");
+  await expect(part).toHaveValue("");
+  await expect
+    .poll(async () => {
+      const { lujvo } = await stored(page);
+      return [lujvo.components.length, lujvo.unaddedPart];
+    })
+    .toEqual([1, undefined]);
+});
+
+const source = (id: string, language: string, word: string) => ({
+  id,
+  language,
+  name: language,
+  word,
+  input: "",
+  aiNoteGroup: [],
+  weight: { numerator: "1", denominator: "2" },
+});
+const generator = (preset: string | null, rows: object[]) => ({
+  preset,
+  rows,
+  candidates: "source-letters",
+  selected: null,
+  manual: "",
+  acknowledged: [],
+  reason: "",
+  window: 12,
+});
+/** Goes back in the history, which takes no focus from the field. */
+const leave = async (page: Page) => {
+  await page.goBack();
+  await expect(page).not.toHaveURL(/\/new\//);
+};
+
+test("a field that acts when the author leaves it also acts when the page goes away", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  await openDraft(page, "/new/gismu", {
+    gismu: generator(null, [source("a", "eng", "run")]),
+  });
+  await page.getByLabel("Language tag of row 1").fill("swe");
+  await leave(page);
+  expect((await stored(page)).gismu.rows[0].language).toBe("swe");
+  await openDraft(page, "/new/gismu", {
+    gismu: generator(null, [source("a", "eng", "run")]),
+  });
+  await page.getByLabel("Weight numerator of row 1").fill("7");
+  await leave(page);
+  expect((await stored(page)).gismu.rows[0].weight.numerator).toBe("7");
+
+  await openDraft(page, "/new/lujvo", {
+    kind: "lujvo",
+    lujvo: {
+      profile: "cll",
+      components: ["klama", "bajra"].map((spelling, id) => ({
+        id: `part-${id}`,
+        spelling,
+        kind: "gismu",
+        definition: null,
+        gloss: "",
+        claims: [],
+        locked: null,
+      })),
+      selected: null,
+      acknowledged: [],
+    },
+  });
+  await page.getByLabel("Other rafsi you know").first().fill("kla");
+  await leave(page);
+  expect((await stored(page)).lujvo.components[0].claims[0].rafsi).toBe("kla");
+
+  const places = [place, { ...place, index: 2, description: [["a track"]] }];
+  await openDraft(page, "/new/places", { frameMode: "context", places });
+  await page.getByLabel("Place number 1", { exact: true }).focus();
+  // Half of the number does nothing while the author types.
+  await page.keyboard.press("End");
+  await page.keyboard.type("2");
+  await page.waitForTimeout(500);
+  expect((await stored(page)).places.map((p: any) => p.index)).toEqual([1, 2]);
+  await expect(
+    page.getByLabel("Place number 1", { exact: true }),
+  ).toBeFocused();
+  await leave(page);
+  expect((await stored(page)).places.map((p: any) => p.index)).toEqual([2, 12]);
+});
+
+test("text that the page still takes after “Full editor” is in the editor", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  await openDraft(page, "/new/places");
+  const text = page.getByRole("textbox", { name: "Definition text" });
+  await text.click();
+  await page.keyboard.press("Control+End");
+  // A slow save leaves time to type after the press.
+  await holdStore(page, "saveDraft");
+  await page.keyboard.type(" One");
+  await held(page);
+  await page.evaluate(() => {
+    [...document.querySelectorAll("a")]
+      .find((link) => link.textContent === "Full editor")!
+      .click();
+  });
+  await page.keyboard.type(" two");
+  await expect(text).toHaveText(/One two$/);
+  await expect(page).toHaveURL(/\/new\/places$/);
+  await allow(page);
+  await expect(page).toHaveURL(/\/new\/editor$/);
+  await expect(text).toHaveText("First meaning. One two");
+});

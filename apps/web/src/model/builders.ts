@@ -80,6 +80,8 @@ export interface LujvoState {
   /** Exact spelling keys retain profiles across visits to other typed words. */
   restoredEvidenceHistory?: { spelling: string; profile: MorphologyProfile }[];
   components: LujvoComponentState[];
+  /** The text in “Add a part” that the author did not add yet. */
+  unaddedPart?: string;
   /** The chosen candidate spelling, when the author chose one. */
   selected: string | null;
   /** Conflict keys bound to the chosen spelling, snapshot, and competing claims. */

@@ -23,6 +23,7 @@ import {
 } from "../../app/router.ts";
 import type { App } from "../../app/context.ts";
 import {
+  ADD_PART,
   formationFieldsFor,
   newDraft,
   newPlace,
@@ -53,9 +54,11 @@ export function formPath(draft: Draft): string {
   if (draft.kind === "gismu") return "/new/gismu";
   return "/new/form";
 }
-/** The editor page that shows and focuses the control of an unfinished row. */
+/** The page that shows the control of an unfinished row. The editor also focuses it. */
 export function rowPath(row: string): string {
-  return `/new/editor?row=${encodeURIComponent(row)}`;
+  return row === ADD_PART
+    ? "/new/lujvo"
+    : `/new/editor?row=${encodeURIComponent(row)}`;
 }
 export function stepPath(step: number): string {
   return steps.find((s) => s.number === step)?.path ?? "/new/meaning";
@@ -197,11 +200,40 @@ let pendingSaver: DraftSaver | null = null;
 export function commitDraftNavigation() {
   pendingSaver?.detach();
 }
+/** A one-line field with an edit that no change event reported yet. */
+let editedField: HTMLInputElement | null = null;
+window.addEventListener(
+  "input",
+  ({ target }) => {
+    editedField = target instanceof HTMLInputElement ? target : null;
+  },
+  true,
+);
+window.addEventListener("change", () => (editedField = null), true);
+/**
+ * Some fields act only when the author leaves them, because each step of the
+ * typing would rebuild or renumber rows. Leaving the page counts as leaving.
+ */
+function finishField() {
+  const field = editedField;
+  editedField = null;
+  if (pendingSaver && field?.isConnected)
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+}
+// A phone can end a hidden page without another event. A half typed number
+// waits, because the author can come back to it.
+window.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "hidden" || editedField?.type === "number")
+    return;
+  finishField();
+  void pendingSaver?.flush();
+});
 /**
  * A page unload cannot be refused by the router. The browser asks before
  * it leaves while the active saver holds edits that storage did not take.
  */
 window.addEventListener("beforeunload", (event) => {
+  finishField();
   if (pendingSaver?.hasUnsaved) {
     event.preventDefault();
     event.returnValue = "";
@@ -218,6 +250,7 @@ export function guardDraftNavigation(
   const saver = pendingSaver;
   // Without a saver the verdict is synchronous, so ordinary navigation stays synchronous.
   if (!saver) return true;
+  finishField();
   const path = new URL(target, location.href).pathname;
   const forward = [
     "/new/lujvo",
