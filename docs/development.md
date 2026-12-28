@@ -337,7 +337,7 @@ The evaluation thread finds the places where the main thread can cut the state. 
 A reader keeps the last completed result until a build ends. A new write during a build is durable, and the server then builds the newest accepted state.
 A build of a snapshot that is no longer the newest does not become current.
 Sliced work reads immutable snapshots and frozen states only. A `State` from `coordinator.load()` changes with each admission. Use it across a turn only under the admission lock.
-When the server stops, a package build ends at its next turn. The next start builds the accepted state.
+When the server stops, a running build has up to ten seconds to finish. After that it ends at its next turn, and the next start builds the accepted state.
 
 One step still has no turn inside: one row, one part of at most 4 MiB, a sort of all event or publication IDs, a SQLite transaction, and a collection by V8.
 The first read of a stored snapshot that is not in memory is also one step. It can take seconds on a large dictionary. The newest 16 snapshots and the last completed one stay in memory, so only a read of a snapshot from before a restart meets this.
