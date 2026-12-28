@@ -3769,7 +3769,7 @@ export class DictionaryService {
           "Selected view cannot be evaluated.",
         );
       const packages = await this.packages(snapshot);
-      const { publications, excluded, groups, virtuals } = collectWord(
+      const { publications, excluded, waiting, groups, virtuals } = collectWord(
         id,
         spelling,
         snapshot,
@@ -3887,6 +3887,7 @@ export class DictionaryService {
         definitions,
         rafsi,
         outside_retained_history: excluded,
+        cutoff_pending: waiting,
         ...(spelling !== null
           ? {
               virtuals: virtuals.map((virtual) => virtual.reference),

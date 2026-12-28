@@ -63,6 +63,7 @@ const status = {
 const wordResponse = (pin: { snapshot: string; view: string }) => ({
   status_version: 3,
   outside_retained_history: [],
+  cutoff_pending: [],
   ...pin,
   word: { language: "jbo", spelling: "cukta" },
   definitions: [event],

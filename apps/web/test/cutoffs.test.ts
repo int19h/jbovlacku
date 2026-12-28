@@ -456,13 +456,28 @@ for (const keeps of ["the view", "nothing"] as const)
     const middle = vote(author, idOf(definition), "bless");
     const cutoff = notice(author, keeps === "nothing" ? [] : [view]);
     await deliver(page, definition, view, cutoff);
-    expect(
-      (await wordAnswer(page, spelling)).outside_retained_history,
-    ).toEqual([]);
+    const answer = await wordAnswer(page, spelling);
+    expect(answer.outside_retained_history).toEqual([]);
+    expect(answer.cutoff_pending).toEqual([idOf(definition)]);
+    // The word does not look empty, and no text says that the record is lost.
+    for (const query of ["", "?conversion=se"]) {
+      await page.setViewportSize({ width: 360, height: 800 });
+      await page.goto(`/word/${spelling}${query}`);
+      await expect(
+        page.getByRole("heading", { name: "Records that wait for a decision" }),
+      ).toBeVisible();
+      await expect(recordRow(page, idOf(definition))).toContainText("waits for");
+      await says(recordRow(page, idOf(definition)), PENDING);
+      await expect(main(page)).not.toContainText(EMPTY);
+      await expect(main(page)).not.toContainText("do not count");
+      await expect(main(page)).toContainText("none counts now");
+      await noOverflow(page);
+    }
     for (const event of [definition, view, cutoff]) {
       await page.goto(definitionPath(idOf(event)));
       await received(page);
       await says(main(page), PENDING);
+      await expect(main(page)).not.toContainText("not among the definitions");
     }
     await page.goto(`/identity/${encodeURIComponent(author.id)}`);
     const rows = page
@@ -470,6 +485,22 @@ for (const keeps of ["the view", "nothing"] as const)
       .locator("li.row");
     await expect(rows).toHaveCount(3);
     await expect(rows.getByText(PENDING, { exact: true })).toHaveCount(3);
+
+    // Another key adds a definition that counts and one that is cut off.
+    const [other, lost] = [new Signatory(), new Signatory()];
+    const counted = define(other, spelling, "counts beside");
+    const outside = define(lost, spelling, "is cut off beside");
+    await deliver(page, counted, outside, notice(lost));
+    await page.goto(`/word/${spelling}`);
+    await expect(page.locator("article.definition")).toHaveCount(1);
+    await expect(page.locator("article.definition")).toContainText(
+      "counts beside",
+    );
+    await says(recordRow(page, idOf(definition)), PENDING);
+    await says(recordRow(page, idOf(outside)), EXCLUDED, DEFINITION);
+    await expect(
+      page.locator(".definition-list ~ .excluded-records"),
+    ).toHaveCount(2);
 
     await deliver(page, middle);
     for (const [event, lines] of [

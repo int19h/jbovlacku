@@ -220,6 +220,7 @@ test("reading language lists show names and hide the test tag", async ({
           unavailable_scores: ids,
           status_version: 3,
           outside_retained_history: [],
+          cutoff_pending: [],
           statuses: statusFixtures(ids),
         },
       }),

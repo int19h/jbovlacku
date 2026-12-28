@@ -51,7 +51,7 @@ import {
   wantsRankingInputs,
 } from "../components/localview.ts";
 import { scoreSlot } from "../components/judgment.ts";
-import { excludedClaims } from "../components/cutoff.ts";
+import { uncountedClaims } from "../components/cutoff.ts";
 import { renderRichText } from "../model/richtext.ts";
 import { editorLoadError } from "../components/editor-load-error.ts";
 import {
@@ -361,7 +361,7 @@ async function pairCard(
         card.append(row);
       } catch {}
     }
-    card.append(...(await excludedClaims(word, pair)));
+    card.append(...(await uncountedClaims(word, pair)));
   } catch (error) {
     card.append(
       p(

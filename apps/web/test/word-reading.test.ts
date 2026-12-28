@@ -88,6 +88,7 @@ function wordPatch(
     layers: [ids],
     status_version: 3,
     outside_retained_history: [],
+    cutoff_pending: [],
     statuses: statusFixtures(ids),
     unavailable_scores: [],
     scores: ids.map(zeroScore),
@@ -422,6 +423,7 @@ test("the page keeps the ranked order for ties, a retirement and an own judgment
     layers: [[ids[2], ids[1]], [ids[0]]],
     status_version: 3,
     outside_retained_history: [],
+    cutoff_pending: [],
     statuses: statusFixtures(ids, (index) =>
       ids[index] === ids[0] ? "deprecated" : "active",
     ),

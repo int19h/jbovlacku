@@ -73,9 +73,9 @@ const serve = (value: unknown) => {
 };
 const snapshot = "sha256:" + "c".repeat(64);
 
-test("a word answer needs a sorted list of cut-off records without repeats", async () => {
+test("a word answer needs sorted lists of the records that a cutoff touches, without repeats", async () => {
   const word = "jvw1:" + "b".repeat(64);
-  const answer = (list: unknown) => ({
+  const answer = (name: string, list: unknown) => ({
     snapshot,
     view: event("d"),
     calculation: null,
@@ -88,22 +88,30 @@ test("a word answer needs a sorted list of cut-off records without repeats", asy
     statuses: [],
     layers: [],
     unavailable_scores: [],
-    ...(list === undefined ? {} : { outside_retained_history: list }),
+    outside_retained_history: [],
+    cutoff_pending: [],
+    // JSON leaves an undefined field out.
+    [name]: list,
   });
-  for (const list of [
-    undefined,
-    null,
-    [event("2"), event("1")],
-    [event("1"), event("1")],
-    ["bangu"],
-  ]) {
-    serve(answer(list));
-    await assert.rejects(getWord(word, { fresh: true }), JSON.stringify(list));
-  }
-  for (const list of [[], [event("1"), event("2")]]) {
-    serve(answer(list));
-    const read = await getWord(word, { fresh: true });
-    assert.deepEqual(read.outside_retained_history, list);
+  for (const name of ["outside_retained_history", "cutoff_pending"] as const) {
+    for (const list of [
+      undefined,
+      null,
+      [event("2"), event("1")],
+      [event("1"), event("1")],
+      ["bangu"],
+    ]) {
+      serve(answer(name, list));
+      await assert.rejects(
+        getWord(word, { fresh: true }),
+        `${name} ${JSON.stringify(list)}`,
+      );
+    }
+    for (const list of [[], [event("1"), event("2")]]) {
+      serve(answer(name, list));
+      const read = await getWord(word, { fresh: true });
+      assert.deepEqual(read[name], list);
+    }
   }
 });
 

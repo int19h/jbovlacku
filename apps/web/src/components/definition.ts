@@ -25,7 +25,7 @@ import type {
 import { attribution, identityLink, pinnedIdentity } from "./attribution.ts";
 import { scoreSlot, type ScoreSlot } from "./judgment.ts";
 import { definitionStatus } from "./status.ts";
-import { cutOff, excludedLink, excludedNote } from "./cutoff.ts";
+import { cutoffOf, recordNote, unreadNote } from "./cutoff.ts";
 import type { App } from "../app/context.ts";
 import { routes, type RenderContext } from "../app/router.ts";
 import { isZeiCompound } from "../model/builders.ts";
@@ -229,6 +229,10 @@ export function historyBody(
   word?: WordResponse | null,
 ): Node[] {
   const nodes: Node[] = [];
+  const parentNote = (parent: string) => {
+    const reason = cutoffOf(word, parent);
+    return reason && unreadNote(reason);
+  };
   const parents =
     (envelope.header.action.parents as string[] | undefined) ?? [];
   nodes.push(
@@ -252,7 +256,7 @@ export function historyBody(
           link(parent, routes.definition(parent), {
             class: "fingerprint touch-link",
           }),
-          cutOff(word, parent) && excludedLink(),
+          parentNote(parent),
         ),
       );
     nodes.push(list);
@@ -503,7 +507,8 @@ export function definitionBlock(
           options.context,
         )
       : null;
-  if (cutOff(options.word, id)) article.append(excludedNote(record));
+  const cutoff = cutoffOf(options.word, id);
+  if (cutoff) article.append(recordNote(record, cutoff));
   else if (status) article.append(status.notes);
   if (body) {
     const reviseHref = routes.revise(id);

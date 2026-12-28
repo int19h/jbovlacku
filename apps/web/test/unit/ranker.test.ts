@@ -1013,6 +1013,7 @@ test("U11: getWord adds inputs=1 for the home peer only with separate cache entr
     const template = {
       status_version: 3,
       outside_retained_history: [],
+      cutoff_pending: [],
       snapshot: hash("1"),
       view: event("a"),
       calculation: null,

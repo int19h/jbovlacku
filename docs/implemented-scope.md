@@ -270,8 +270,10 @@ Canceling an unlock discards its pending key after decryption. Lock, page closur
 Authenticated own history also disables ordinary signing after a backup restore or discovery in another tab.
 Malformed lifecycle actions do not disable signing.
 A compromise notice previews the retained and excluded records of a chosen causal frontier, blocks on missing history, and needs explicit approval for an empty frontier. Ordinary signing from a retired or compromised key is refused.
-A word answer lists the definitions and rafsi claims that a transfer or a compromise notice cuts off in `outside_retained_history`. The word page shows them under “Records that do not count”, also when no definition counts. The record page, the recent activity of a key, the rafsi card and the History disclosure say that such a record does not count and why. They also name a cutoff that still waits for records and the IDs that a notice skipped. See the [text table](frontend.md#records-that-a-cutoff-touches).
-If every definition of a word waits for an undecided cutoff, the word page still says that no definitions are available.
+A word answer lists the definitions and rafsi claims that a transfer or a compromise notice cuts off in `outside_retained_history`. It lists those that wait for an undecided cutoff in `cutoff_pending`. The word page shows both lists, also when no definition counts. The record page, the recent activity of a key, the rafsi card and the History disclosure say why such a record does not count now. They also name the IDs that a notice skipped. See the [text table](frontend.md#records-that-a-cutoff-touches).
+Search results, recent changes and saved packages leave both kinds of records out and do not say so. A rafsi page and a pair link find only words and pairs with a claim that counts.
+A definition can also wait because an earlier record of its own key is missing. The word answer does not list it if it does not wait for a cutoff decision, and only its record page gives the reason code.
+A word answer for a converted spelling lists the records of that word itself. It does not list the source definitions of its conversions.
 
 Before lifecycle signatures, peer history scans include accepted records that still wait for evaluation.
 The browser pins each scan to the peer's accepted snapshot and authenticates its signed lifecycle evidence.

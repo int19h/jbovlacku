@@ -1936,12 +1936,12 @@ A resolved transfer or compromise notice can leave a record outside the history 
 A page shows the first text and then the text for the type of the record. If the body is missing, that text replaces the text for the type. A record without a type text shows only the first text. The texts for an undecided cutoff and for a transfer to the same key stand alone. A notice shows the skipped IDs as links.
 Each text appears once for a record. Raw reason codes stay in a disclosure.
 
-The word page lists the records of `outside_retained_history` under “Records that do not count”, after the definitions and claims that count. If no definition counts, this section takes the place of the definitions, and the page does not say that the word has no definitions. A cut-off definition is in no language tab and in no count.
-The record page and the recent activity of a key show the text beside the record. The rafsi card shows it for the cut-off claims of its pair. The History disclosure of a definition shows it beside a cut-off source revision.
-The word checks of the editor say that the word has records that no longer count.
+The word page lists the records of `outside_retained_history` under “Records that do not count”, and the records of `cutoff_pending` under “Records that wait for a decision”. A waiting record can still count later, so its section shows only the text for an undecided cutoff. Both sections stand after the definitions and claims that count. If no definition counts, they take the place of the definitions, and the page does not say that the word has no definitions. These definitions are in no language tab and in no count.
+The record page and the recent activity of a key show the text beside the record. The rafsi card shows it for such claims of its pair. The History disclosure of a definition shows it beside such a source revision.
+The word checks of the editor say that the word has records that do not count or that wait for a decision.
 
 A page takes these facts only from an answer of the home server. The definition page uses a receipt only if it is for the snapshot of its word answer. A failed read, an answer for another snapshot, or an ID that is absent from a list never produces one of these texts. If a cut-off record cannot be read, the page shows the first text and says that the record did not load.
-A word answer with an empty list causes no additional request.
+A word answer with empty lists causes no additional request.
 
 ## 10. Offline work, conflicts, and delivery
 
@@ -2415,7 +2415,7 @@ PublicationStatus = {
 WordResponse = {
   status_version: 3, snapshot: ID, view: event-ID, calculation: Calculation | null,
   word: WordObject | null, definitions: [event-ID], rafsi: [event-ID],
-  outside_retained_history: [event-ID],
+  outside_retained_history: [event-ID], cutoff_pending: [event-ID],
   virtuals?: [VirtualReference], virtual_statuses?: [VirtualStatus],
   assignments: [{id: rafsi-pair-ID, claims: [event-ID], status: pair-status}],
   scores: [Score], statuses: [PublicationStatus], layers: [[candidate-ID]],
@@ -2451,9 +2451,9 @@ VirtualResponse = {snapshot: ID, view: event-ID, id: virtual-ID, descriptor: Vir
 Error = {code: string, message: string, event: event-ID | null, field: string | null}
 ```
 
-`outside_retained_history` in a word answer names the definitions and rafsi claims of the word that a key transfer or a compromise notice cuts off. The list is sorted and has no repeats. It is empty when there is none.
-These records are in no other part of the answer: no definition list, status, assignment, score, layer or ranking input. An import that the view does not select, and a record with an invalid body, are not in the list. A record with a missing body is.
-A client rejects a word answer without this list.
+`outside_retained_history` in a word answer names the definitions and rafsi claims of the word that a key transfer or a compromise notice cuts off. `cutoff_pending` names those that wait because the server cannot decide a cutoff of their key yet. Each list is sorted and has no repeats. It is empty when there is none. No record is in both lists.
+These records are in no other part of the answer: no definition list, status, assignment, score, layer or ranking input. An import that the view does not select, and a record with an invalid body, are in neither list. A record with a missing body can be in one.
+A client rejects a word answer without these lists.
 `ignored_safe` in a receipt and in an activity item names the entries of `safe` that a compromise notice skipped, in signed order. It is absent when the notice skipped none.
 
 Reviewer details appear only when the request asks for them. Each list is bounded to 64 entries, and `reviewers_complete` says whether the list is complete.

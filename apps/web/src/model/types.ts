@@ -351,6 +351,8 @@ export interface WordResponse {
   rafsi: string[];
   /** Publications that a transfer or a compromise notice cuts off. They count nowhere. */
   outside_retained_history: string[];
+  /** Publications that wait until the server can decide a cutoff of their key. */
+  cutoff_pending: string[];
   assignments: {
     id: string;
     claims: string[];

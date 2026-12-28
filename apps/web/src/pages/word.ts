@@ -44,7 +44,11 @@ import {
   MaterializationPendingError,
   type LoadedRecord,
 } from "../data/api.ts";
-import { excludedSection, excludedSpelling } from "../components/cutoff.ts";
+import {
+  hasUncounted,
+  uncountedSections,
+  uncountedSpelling,
+} from "../components/cutoff.ts";
 import { snapshotExpired } from "../data/history.ts";
 import {
   wordIdValid,
@@ -246,11 +250,10 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   stopReading();
   pendingNotice?.remove();
   if (waiting) app.own.invalidate();
-  const excluded = word.outside_retained_history;
   const namedSpelling =
     word.word?.spelling ??
     spellingHint ??
-    (await excludedSpelling(excluded, word.snapshot));
+    (await uncountedSpelling(word));
   if (!context.live()) return;
   const spelling = namedSpelling ?? "Word unavailable";
   context.title(spelling);
@@ -299,7 +302,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     style: "margin-top:4px",
   });
   main.append(composition, rafsiLine);
-  if (!word.word && !word.definitions.length && !excluded.length) {
+  if (!word.word && !word.definitions.length && !hasUncounted(word)) {
     main.append(
       p(
         "No definitions are available for this word in the selected view.",
@@ -354,7 +357,10 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     slot: ScoreSlot | null;
   }[] = [];
   rafsiLine.append(text("rafsi: "));
-  if (!word.assignments.length) rafsiLine.append(text("none yet", "meta"));
+  if (!word.assignments.length)
+    rafsiLine.append(
+      text(hasUncounted(word) ? "none counts now" : "none yet", "meta"),
+    );
   else
     word.assignments.forEach((assignment, index) => {
       if (index) rafsiLine.append(text(", "));
@@ -872,10 +878,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   // Headers are still arriving. A card can move up when a higher one arrives.
   list.dataset.headers = "pending";
   part.append(orderSlot, list);
-  const excludedPart = excluded.length
-    ? excludedSection(excluded, word.snapshot, conversion)
-    : null;
-  if (excludedPart && !word.definitions.length) part.append(excludedPart);
+  const uncountedParts = uncountedSections(word, conversion);
+  if (!word.definitions.length) part.append(...uncountedParts);
   // A late height, such as the score offer after its line is laid out,
   // moves the remembered card. Put that card back. A new window width or
   // height remembers the place and leaves the scroll to the browser.
@@ -1635,7 +1639,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     }
     part.append(section);
   }
-  if (excludedPart && word.definitions.length) part.append(excludedPart);
+  if (word.definitions.length) part.append(...uncountedParts);
   part.append(sourceDetails);
   syncSummaries();
   syncRelated();

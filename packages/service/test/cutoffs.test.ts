@@ -184,6 +184,7 @@ test("a word answer names its cut-off records, keeps the others, and does not ch
     await send(service, definition, claim, vote, pairVote, other, otherClaim);
     const before = await answer(service);
     assert.deepEqual(before[outside], []);
+    assert.deepEqual(before.cutoff_pending, []);
     assert.deepEqual(before.definitions, ids(definition, other));
 
     await send(service, a.notice(), c.notice());
@@ -292,6 +293,11 @@ test("a notice that waits for a record leaves the records of its key pending, an
   withService(async (open, send) => {
     const [a, subject] = [key(10), key(11)];
     const definition = a.define("A language.");
+    const claim = a.claim();
+    const profile = a.sign(
+      { kind: "identity.profile" },
+      { name: "Author", bio: [], links: [] },
+    );
     const middle = a.sign({
       kind: "trust.set",
       subject: subject.identity,
@@ -300,12 +306,23 @@ test("a notice that waits for a record leaves the records of its key pending, an
     });
     const notice = a.notice();
     const service = open();
-    await send(service, definition, notice);
-    assert.deepEqual((await answer(service))[outside], []);
+    await send(service, definition, claim, profile, notice);
+    const waiting = await answer(service);
+    assert.deepEqual(waiting[outside], []);
+    assert.deepEqual(waiting.cutoff_pending, ids(definition, claim));
+    assert.deepEqual(waiting.definitions, []);
+    assert.deepEqual(waiting.rafsi, []);
+    assert.deepEqual(waiting.assignments, []);
+    // The profile waits too, and the answer says that the key is suspended.
+    const identity = await read(service, `/identities/${a.identity}`);
+    assert.equal(identity.profile.state, "none");
+    assert.equal(identity.suspended, true);
     const rows = await activity(service, a);
     assert.ok(rows.get(definition.envelope.id).reasons.includes("cutoff_pending"));
     assert.ok(rows.get(notice.envelope.id).reasons.includes("own_history_pending"));
     await send(service, middle);
-    assert.deepEqual((await answer(service))[outside], ids(definition));
+    const decided = await answer(service);
+    assert.deepEqual(decided[outside], ids(definition, claim));
+    assert.deepEqual(decided.cutoff_pending, []);
     await service.prepareEvaluationShutdown();
   }));

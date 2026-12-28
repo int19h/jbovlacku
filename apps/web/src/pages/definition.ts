@@ -35,7 +35,7 @@ import {
 } from "../components/definition.ts";
 import { personalReasonText } from "../components/judgment.ts";
 import { renderRichText } from "../model/richtext.ts";
-import { cutOff, receiptLines } from "../components/cutoff.ts";
+import { cutoffOf, receiptLines } from "../components/cutoff.ts";
 import { identityLink } from "../components/attribution.ts";
 import {
   PERSONAL_NOT_READY_REASON,
@@ -83,7 +83,8 @@ export async function definitionPage(
       if (receipt.id !== id)
         throw new Error("The server returned a receipt for another record.");
       const explained =
-        cutOff(word, id) || (word !== null && receipt.snapshot !== word.snapshot);
+        cutoffOf(word, id) !== null ||
+        (word !== null && receipt.snapshot !== word.snapshot);
       main.append(...receiptLines(receipt, record.envelope, explained));
     } catch (error) {
       if (!context.live()) return;
@@ -180,7 +181,8 @@ export async function definitionPage(
     );
   if (!context.live()) return;
   const inWord = word?.definitions.includes(id) ?? false;
-  const status = cutOff(word, id)
+  const cutoff = cutoffOf(word, id);
+  const status = cutoff === "outside_retained_history"
     ? "excluded"
     : word?.statuses.find((s) => s.event === id)?.state;
   if (!personal) {
@@ -273,7 +275,7 @@ export async function definitionPage(
       }
     });
   }
-  if (word && !inWord && !cutOff(word, id))
+  if (word && !inWord && !cutoff)
     main.append(
       p(
         "This revision is not among the definitions that the selected view shows for its word.",

@@ -16,7 +16,6 @@ import {
 } from "../data/api.ts";
 import {
   cutoffLines,
-  EXCLUDED,
   IGNORED,
   type CutoffFacts,
 } from "../model/cutoff.ts";
@@ -83,9 +82,14 @@ export function receiptLines(
   ].filter((node) => node !== null);
 }
 
-/** Whether this word answer names the record as cut off. */
-export const cutOff = (word: WordResponse | null | undefined, id: string) =>
-  word?.outside_retained_history.includes(id) ?? false;
+type CutoffReason = "outside_retained_history" | "cutoff_pending";
+const REASONS: CutoffReason[] = ["outside_retained_history", "cutoff_pending"];
+/** The list of this word answer that names the record, or null. */
+export const cutoffOf = (word: WordResponse | null | undefined, id: string) =>
+  REASONS.find((reason) => word?.[reason].includes(id)) ?? null;
+/** Whether the word has records that a cutoff keeps from counting now. */
+export const hasUncounted = (word: WordResponse) =>
+  REASONS.some((reason) => word[reason].length > 0);
 
 /** The body state of a verified record. A read that failed leaves it unknown. */
 function bodyOf(record: LoadedRecord): CutoffFacts["body"] {
@@ -98,22 +102,28 @@ function bodyOf(record: LoadedRecord): CutoffFacts["body"] {
     ? "missing"
     : "unknown";
 }
-/** The note for a record that the word answer of the page names as cut off. */
-export const excludedNote = (record: LoadedRecord, conversion = false) =>
+/** The note for a record that the word answer of the page names. */
+export const recordNote = (
+  record: LoadedRecord,
+  reason: CutoffReason,
+  conversion = false,
+) =>
   cutoffNote({
     action: record.envelope.header.action,
     issuer: record.envelope.header.issuer,
-    reasons: ["outside_retained_history"],
+    reasons: [reason],
     body: bodyOf(record),
     conversion,
   })!;
 
-/** Beside a link to a cut-off record that the page has not read. */
-export const excludedLink = () => p(EXCLUDED, "cutoff-note meta");
+/** The note for a record that the page has not read. */
+export const unreadNote = (reason: CutoffReason) =>
+  cutoffNote({ action: null, issuer: "", reasons: [reason], body: "unknown" })!;
 
-/** One cut-off record: its exact link, what it is, and why it does not count. */
-export function excludedRecord(
+/** One such record: its exact link, what it is, and why it does not count now. */
+function uncountedRecord(
   id: string,
+  reason: CutoffReason,
   snapshot: string,
   conversion: string | null = null,
 ): { node: HTMLElement; settled: Promise<void> } {
@@ -123,11 +133,7 @@ export function excludedRecord(
   });
   const about = el("p", {}, open);
   const node = el("div", { class: "excluded-record" }, about);
-  let note: HTMLElement = el(
-    "div",
-    { class: "cutoff-note small" },
-    p(EXCLUDED),
-  );
+  let note = unreadNote(reason);
   node.append(note);
   const show = (record: LoadedRecord) => {
     const { action } = record.envelope.header;
@@ -146,8 +152,9 @@ export function excludedRecord(
         text(" · "),
         el("span", { lang: "jbo", text: (body as RafsiBody).rafsi }),
       );
-    const next = excludedNote(
+    const next = recordNote(
       record,
+      reason,
       conversion !== null &&
         definition &&
         body !== null &&
@@ -164,31 +171,38 @@ export function excludedRecord(
   return { node, settled: loadRecord(id, snapshot).then(show, unread) };
 }
 
-/** The records of a word that a cutoff leaves without a rank or a count. */
-export function excludedSection(
-  ids: readonly string[],
-  snapshot: string,
+/**
+ * One section for each list of the word answer that names a record. A record
+ * that waits can still count later, so its section says only that it waits.
+ */
+export const uncountedSections = (
+  word: WordResponse,
   conversion: string | null,
-): HTMLElement {
-  return el(
-    "section",
-    { "aria-labelledby": "excluded-h", class: "excluded-records" },
-    el("h2", {
-      id: "excluded-h",
-      class: "section",
-      text: "Records that do not count",
-    }),
-    ...ids.map((id) => excludedRecord(id, snapshot, conversion).node),
+): HTMLElement[] =>
+  REASONS.filter((reason) => word[reason].length).map((reason) =>
+    el(
+      "section",
+      { "aria-labelledby": reason, class: "excluded-records" },
+      el("h2", {
+        id: reason,
+        class: "section",
+        text:
+          reason === "cutoff_pending"
+            ? "Records that wait for a decision"
+            : "Records that do not count",
+      }),
+      ...word[reason].map(
+        (id) => uncountedRecord(id, reason, word.snapshot, conversion).node,
+      ),
+    ),
   );
-}
 
-/** The spelling that the cut-off records of a word give, when one can be read. */
-export async function excludedSpelling(
-  ids: readonly string[],
-  snapshot: string,
+/** The spelling that such records of a word give, when one can be read. */
+export async function uncountedSpelling(
+  word: WordResponse,
 ): Promise<string | null> {
-  for (const id of ids) {
-    const record = await loadRecord(id, snapshot).catch(() => null);
+  for (const id of REASONS.flatMap((reason) => word[reason])) {
+    const record = await loadRecord(id, word.snapshot).catch(() => null);
     const body = record?.body as DefinitionBody | RafsiBody | null | undefined;
     if (body) return body.word.spelling;
   }
@@ -197,20 +211,26 @@ export async function excludedSpelling(
 
 /** Says beside "no definition" that the word still has records to read. */
 export const uncounted = (word: WordResponse) =>
-  word.outside_retained_history.length
-    ? " This word has records that no longer count. Open the word to read them."
-    : "";
+  (word.outside_retained_history.length
+    ? " This word has records that do not count."
+    : "") +
+  (word.cutoff_pending.length
+    ? " This word has records that wait for a decision."
+    : "") +
+  (hasUncounted(word) ? " Open the word to read them." : "");
 
-/** The cut-off claims of one rafsi pair. An unread header names no pair. */
-export async function excludedClaims(
+/** Such claims of one rafsi pair. An unread header names no pair. */
+export async function uncountedClaims(
   word: WordResponse,
   pair: string,
 ): Promise<HTMLElement[]> {
   const found = await Promise.all(
-    word.outside_retained_history.map(async (id) => {
+    REASONS.flatMap((reason) =>
+      word[reason].map((id) => ({ id, reason })),
+    ).map(async ({ id, reason }) => {
       const envelope = await loadEnvelope(id, word.snapshot).catch(() => null);
       if (envelope?.header.action.assignment !== pair) return null;
-      const { node, settled } = excludedRecord(id, word.snapshot);
+      const { node, settled } = uncountedRecord(id, reason, word.snapshot);
       await settled;
       return node;
     }),

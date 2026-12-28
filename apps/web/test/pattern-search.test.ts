@@ -628,6 +628,7 @@ const emptyRafsiWord = () => ({
   scores: [],
   status_version: 3,
   outside_retained_history: [],
+  cutoff_pending: [],
   statuses: [],
   layers: [],
   unavailable_scores: [],

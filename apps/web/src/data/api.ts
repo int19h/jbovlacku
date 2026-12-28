@@ -883,6 +883,7 @@ export function validateWord(value: unknown, id: string): WordResponse {
     !Array.isArray(value.rafsi) ||
     !value.rafsi.every(eventId) ||
     !sortedIds(value.outside_retained_history) ||
+    !sortedIds(value.cutoff_pending) ||
     !Array.isArray(value.assignments) ||
     !Array.isArray(value.scores) ||
     !Array.isArray(value.statuses) ||
