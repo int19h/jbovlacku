@@ -26,6 +26,7 @@ import {
 } from "../data/store.ts";
 import { navigate, navigationCount, returnPath } from "./router.ts";
 import { applyTheme } from "./theme.ts";
+import type { ChoiceDescription } from "../components/choice-description.ts";
 
 export const IDLE_LOCK_MS = 15 * 60 * 1000;
 export const PREFERENCE_NAVIGATION_WAIT_MS = 2000;
@@ -56,6 +57,8 @@ export class Session {
   /** A pending action to resume after the key is created or unlocked. */
   pending: {
     description: string;
+    /** The target of the choice, when it names a record. */
+    choice?: ChoiceDescription;
     run: () => Promise<void>;
     /**
      * The same-origin page the reader came from, so a resumed action that
@@ -425,7 +428,12 @@ export class Session {
    * Makes sure that a working key is available, then runs the action.
    * Without a key, the action waits at /identity and resumes after creation or unlock.
    */
-  async requireUnlocked(description: string, run: () => Promise<void>) {
+  async requireUnlocked(
+    description: string | ChoiceDescription,
+    run: () => Promise<void>,
+  ) {
+    const choice: ChoiceDescription =
+      typeof description === "string" ? { label: description } : description;
     if (this.unlocked) {
       await run();
       return;
@@ -436,7 +444,8 @@ export class Session {
       );
     if (!this.backup) {
       this.pending = {
-        description,
+        description: choice.label,
+        choice,
         run,
         returnTo: returnPath(
           location.pathname + location.search + location.hash,
@@ -445,7 +454,7 @@ export class Session {
       navigate("/identity");
       return;
     }
-    const unlocked = await this.unlockDialog(description);
+    const unlocked = await this.unlockDialog(choice);
     if (unlocked) await run();
   }
   /** Runs the pending action after a key is available. */
@@ -476,10 +485,12 @@ export class Session {
     }
     return true;
   }
-  private unlockDialog(description: string): Promise<boolean> {
+  private unlockDialog(choice: ChoiceDescription): Promise<boolean> {
     return new Promise((resolve) => {
       const attempt = new AbortController();
       const opener = document.activeElement as HTMLElement | null;
+      const origin = document.querySelector("main")?.firstElementChild;
+      const originLive = () => !origin || origin.isConnected;
       const dialog = el("dialog", {
         class: "sheet",
         "aria-labelledby": "unlock-title",
@@ -511,9 +522,10 @@ export class Session {
         form,
         el("h2", { id: "unlock-title", text: "Unlock your key" }),
         p(
-          `${description} needs your signature. Unlock the key stored in this browser.`,
+          `${choice.label} needs your signature. Unlock the key stored in this browser.`,
           "small",
         ),
+        ...(choice.detail ? [choice.detail()] : []),
         pass.wrapper,
         error,
         el("div", { class: "actions" }, submit, cancel),
@@ -542,9 +554,9 @@ export class Session {
       dialog.addEventListener("cancel", () => attempt.abort());
       dialog.addEventListener("close", () => {
         attempt.abort();
-        resolve(dialog.returnValue === "unlocked");
+        resolve(dialog.returnValue === "unlocked" && originLive());
         dialog.remove();
-        opener?.focus();
+        if (originLive()) opener?.focus();
       });
       dialog.append(form);
       document.body.append(dialog);
@@ -553,8 +565,12 @@ export class Session {
     });
   }
   /** The one-time explanation before the first public signature. */
-  async firstSignatureDisclosure(detail?: string): Promise<boolean> {
+  async firstSignatureDisclosure(
+    detail?: string | ChoiceDescription,
+  ): Promise<boolean> {
     if (this.preferences.firstSignatureAcknowledged) return true;
+    const choice = typeof detail === "object" ? detail : undefined;
+    const detailText = typeof detail === "string" ? detail : undefined;
     return new Promise((resolve) => {
       const opener = document.activeElement as HTMLElement | null;
       const dialog = el("dialog", {
@@ -568,7 +584,7 @@ export class Session {
       const current = () => dialog.isConnected && dialog.open;
       let saving = false;
       const proceed = button(
-        "Continue",
+        choice?.confirm ?? "Continue",
         async () => {
           if (saving) return;
           saving = true;
@@ -610,7 +626,11 @@ export class Session {
           p(
             "Judgments and public trust choices are signed public records. Other servers can copy them.",
           ),
-          ...(detail ? [p(detail)] : []),
+          ...(choice
+            ? [p(choice.label), ...(choice.detail ? [choice.detail()] : [])]
+            : detailText
+              ? [p(detailText)]
+              : []),
           p("Undo adds a record. It does not erase the earlier public record."),
           p("Keep a backup. Losing this key can make this identity unusable."),
           p(

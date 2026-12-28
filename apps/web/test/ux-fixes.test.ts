@@ -1358,7 +1358,7 @@ test("held Enter: Endorse stops at Before your first public signature and signs 
   await page.waitForTimeout(100);
   await expect(firstSign).toBeVisible();
   await expect(
-    firstSign.getByRole("button", { name: "Continue", exact: true }),
+    firstSign.getByRole("button", { name: "Sign endorsement", exact: true }),
   ).toBeFocused();
   expect(posted).toBe(0);
   expect(

@@ -35,6 +35,11 @@ export interface GroupItem {
   body: unknown | null;
   /** Checks the approved action against the history that supplies the parents. */
   checkHistory?: (history: OwnHistory) => void | Promise<void>;
+  /**
+   * One synchronous check after the history read and the key check.
+   * It runs before the first signature. A throw signs nothing.
+   */
+  confirm?: () => void;
   /** Fills references to earlier items of the group, by index. */
   dependsOn?: (ids: string[]) => Record<string, unknown>;
   label?: Partial<OutboxLabel>;
@@ -159,6 +164,8 @@ export class Signer {
     }
     // A check can read from the server, and the key can change meanwhile.
     requireKey();
+    // The page confirms the preview it still shows. This is not a history read.
+    for (const item of items) item.confirm?.();
     let previous = history.frontier;
     const group = crypto.randomUUID();
     const signed: OutboxItem[] = [];

@@ -262,7 +262,7 @@ test("an ordinary signature keeps the personal scores on the open word page", as
     .first()
     .getByRole("button", { name: "Endorse" });
   await firstEndorse.click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.locator("#app > [role=status]")).toContainText("published");
   await expect(firstEndorse).toHaveAttribute("aria-pressed", "true");
   await expect

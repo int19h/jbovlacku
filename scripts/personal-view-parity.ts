@@ -23,9 +23,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, relative } from "node:path";
+import { Readable } from "node:stream";
 import { parseArgs } from "node:util";
 import { deserialize } from "node:v8";
 import { gunzipSync } from "node:zlib";
+import { decodeFrames } from "../apps/server/src/checkpoint-frames.ts";
+import { Slices } from "../packages/service/src/event-loop.ts";
 
 const { values: flags, positionals } = parseArgs({
   allowPositionals: true,
@@ -53,11 +56,14 @@ const cache = join(dataDirectory, "evaluation-cache");
 const files = readdirSync(cache).filter((name) => name.endsWith(".bin.gz"));
 if (files.length !== 1)
   throw new Error(`Expected one cached evaluation, found ${files.length}.`);
-const checkpoint = JSON.parse(
-  Buffer.from(
-    deserialize(gunzipSync(readFileSync(join(cache, files[0])))).payload.core,
-  ).toString(),
+const frames = gunzipSync(readFileSync(join(cache, files[0])));
+const header = deserialize(frames.subarray(4, 4 + frames.readUInt32LE(0)));
+const { core } = await decodeFrames(
+  Readable.from([frames]),
+  header.binding,
+  new Slices(),
 );
+const checkpoint = JSON.parse(Buffer.from(core).toString());
 const evaluation = checkpoint.evaluation;
 
 type Scope = { kind: string; word: string; language: string };

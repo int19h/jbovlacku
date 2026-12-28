@@ -111,6 +111,7 @@ Pinned reads load this revision before any unpinned current read.
 Node also retains this order when newer accepted records wait behind a completed checkpoint.
 
 Evaluation threads transfer state bytes without retaining another parsed JavaScript state. Judgment updates share unchanged result objects on the main thread.
+After an accepted write, the main thread reads the new state, builds the search packages, and saves the checkpoint in [short slices](development.md#work-after-an-accepted-write). Other requests get answers between two slices.
 
 The adapter normally captures at most one checkpoint per minute. A failed live export can retry once immediately.
 Shutdown closes idle connections and grants up to ten seconds for evaluation.
@@ -844,7 +845,7 @@ The repaired host peaked at 3.94 GiB. All 96 sampled dictionary reads completed 
 Between its first write and final visible result, 89 of 90 health probes succeeded. One reached its one-second deadline.
 
 These runs differ in inventory and concurrent work. They do not isolate the effect of one fix.
-Admission, package construction, and enclosing checkpoint serialization still use the main thread.
+These runs predate the short slices of the work after a write.
 Interval ancestry stores a complete history chain as one range per record, with range metadata capped at 64 MiB plus 1,024 bytes per record. Overlapping runtimes still require several GiB. These measurements do not establish a latency guarantee.
 
 [Issue 9](https://github.com/int19h/jbovlacku/issues/9) tracks ranking CPU limits.

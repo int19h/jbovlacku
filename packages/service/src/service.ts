@@ -45,6 +45,7 @@ import {
   PART_SIZE,
   runThrough,
   runWithTurns,
+  Slices,
   type Parts,
 } from "./event-loop.ts";
 import type { EvaluationRuntime, EvaluationSession } from "./evaluation.ts";
@@ -1100,7 +1101,7 @@ export class DictionaryService {
                   (this.options.selectedView ?? zeroView) ||
                 !sameSearchDefinitions(
                   payload.packages.searchDefinitions,
-                  this.searchDefinitionStatuses(session.state),
+                  runThrough(this.searchDefinitionStatuses(session.state)),
                 ) ||
                 !sameEffectiveDefinitions(
                   payload.packages.effectiveDefinitions,
@@ -1124,7 +1125,7 @@ export class DictionaryService {
                   true,
                   effectiveDefinitions,
                   undefined,
-                  this.searchDefinitionStatuses(session.state),
+                  runThrough(this.searchDefinitionStatuses(session.state)),
                   this.options.selectedView ?? zeroView,
                   this.parts,
                   this.options.packageSplitLimits,
@@ -1710,9 +1711,20 @@ export class DictionaryService {
     let previous: MaterializedPackages | undefined;
     const pending = this.evaluation(snapshot)
       .then(async (evaluation) => {
+        // After a stop, nothing can publish the result of this work.
+        const slices = new Slices(() => {
+          if (this.evaluationStopping)
+            throw new Error("The package build stopped with the server.");
+        });
         const effectiveDefinitions = this.packageDefinitionIds(evaluation);
+        await slices.pause();
         const effectiveClaims = this.packageClaimIds(evaluation);
+        await slices.pause();
         const excludedClaims = this.packageExcludedClaimIds(evaluation);
+        await slices.pause();
+        const searchDefinitions = await slices.run(
+          this.searchDefinitionStatuses(evaluation),
+        );
         const base = this.packageBases.get(snapshot.snapshot);
         previous = base
           ? await this.packageCache.get(base.snapshot)
@@ -1722,10 +1734,7 @@ export class DictionaryService {
           base &&
           !base.changed.length &&
           previous.searchView === (this.options.selectedView ?? zeroView) &&
-          sameSearchDefinitions(
-            previous.searchDefinitions,
-            this.searchDefinitionStatuses(evaluation),
-          ) &&
+          sameSearchDefinitions(previous.searchDefinitions, searchDefinitions) &&
           sameEffectiveDefinitions(
             previous.effectiveDefinitions,
             effectiveDefinitions,
@@ -1745,13 +1754,14 @@ export class DictionaryService {
           true,
           effectiveDefinitions,
           undefined,
-          this.searchDefinitionStatuses(evaluation),
+          searchDefinitions,
           this.options.selectedView ?? zeroView,
           this.parts,
           this.options.packageSplitLimits,
           (hash) => this.touchPart(hash),
           effectiveClaims,
           excludedClaims,
+          slices,
         );
       })
       .then(async (built) => {
@@ -1846,21 +1856,23 @@ export class DictionaryService {
     if (this.completed?.snapshot.snapshot !== snapshot.snapshot)
       await this.publishPackages(snapshot, built);
   }
-  private searchDefinitionStatuses(
+  private *searchDefinitionStatuses(
     evaluation: Evaluation,
-  ): Record<string, "active" | "retired"> {
+  ): Parts<Record<string, "active" | "retired">> {
     const publications = Object.values(evaluation.publications);
     // This walk also prepares the word reads.
     publicationsByWord(evaluation.publications, publications);
-    return Object.fromEntries(
-      publications.flatMap(({ id, kind, eligible, status }) =>
+    const statuses: Record<string, "active" | "retired"> = {};
+    for (const { id, kind, eligible, status } of publications) {
+      yield;
+      if (
         kind === "definition.publish" &&
         eligible === "eligible" &&
         evaluation.receipts[id]?.interpretation === "effective"
-          ? [[id, status === "active" ? "active" : "retired"]]
-          : [],
-      ),
-    );
+      )
+        statuses[id] = status === "active" ? "active" : "retired";
+    }
+    return statuses;
   }
   private packageDefinitionIds(evaluation: Evaluation): string[] | null {
     return this.packagePublicationIds(evaluation, "definition.publish");

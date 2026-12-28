@@ -621,6 +621,18 @@ export function prepareIndex<T extends LexicalEntry>(
   metrics?: SearchMetrics,
   budget?: SearchBudgetOptions,
 ): SearchIndex<T> {
+  const work = prepareIndexParts(entries, metrics, budget);
+  for (;;) {
+    const part = work.next();
+    if (part.done) return part.value;
+  }
+}
+/** The same work, one entry at a time. A server gives other requests a turn between entries. */
+export function* prepareIndexParts<T extends LexicalEntry>(
+  entries: readonly T[],
+  metrics?: SearchMetrics,
+  budget?: SearchBudgetOptions,
+): Generator<void, SearchIndex<T>, void> {
   const previous = preparedIndexes.get(entries);
   if (previous) return previous as SearchIndex<T>;
   const measured = metrics ?? searchMetrics();
@@ -629,7 +641,8 @@ export function prepareIndex<T extends LexicalEntry>(
   // the whole-array result is cached only when no row was limited by one,
   // like the per-spelling and per-entry caches below.
   let cacheable = true;
-  const rows = entries.map((entry) => {
+  const rows: SearchIndex<T>["rows"] = [];
+  for (const entry of entries) {
     // Building one row costs one unit on top of its content work and its
     // parser work, charged before the row is built so an exhausted budget
     // builds nothing. The unit is ensured before measuring, so an
@@ -643,8 +656,9 @@ export function prepareIndex<T extends LexicalEntry>(
     const indexed = prepareEntry(entry, units, measured, allowance);
     if (indexed.limited && allowance < SEARCH_HEADWORD_WORK_LIMIT)
       cacheable = false;
-    return { entry, indexed };
-  });
+    rows.push({ entry, indexed });
+    yield;
+  }
   limit.check("prepare");
   const index = { rows };
   if (cacheable) preparedIndexes.set(entries, index);

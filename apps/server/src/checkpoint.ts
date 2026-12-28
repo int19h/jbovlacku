@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { link, open, readFile, readdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
-import { serialize, deserialize } from "node:v8";
-import { gzip, gunzip } from "node:zlib";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { createGunzip, createGzip } from "node:zlib";
 import {
   checkpointBindingKey,
   parseCheckpointBinding,
@@ -11,23 +11,35 @@ import {
   type CheckpointStore,
   type ServiceCheckpoint,
 } from "../../../packages/service/src/checkpoint.ts";
+import { Slices } from "../../../packages/service/src/event-loop.ts";
+import { decodeFrames, encodeFrames } from "./checkpoint-frames.ts";
 import {
   durableDirectory,
   syncDirectory,
   type CheckpointPin,
 } from "./storage.ts";
 
-const compress = promisify(gzip);
-const decompress = promisify(gunzip);
-const legacyFile = /^evaluation-[a-f0-9]{64}\.json\.gz$/;
-const binaryFile = /^evaluation-v2-[a-f0-9]{64}\.bin\.gz$/;
-const ownedFile = (name: string) =>
-  legacyFile.test(name) || binaryFile.test(name);
+const currentFile = /^evaluation-v3-[a-f0-9]{64}\.bin\.gz$/;
+/** Files of earlier formats. The store never reads them, only removes them. */
+const earlierFile =
+  /^evaluation-(?:[a-f0-9]{64}\.json|v2-[a-f0-9]{64}\.bin)\.gz$/;
 const MAX_COMPRESSED_BYTES = 256 * 1024 * 1024;
 const MAX_PAYLOAD_BYTES = 768 * 1024 * 1024;
 const pendingFile = /^\.evaluation-pending-[a-f0-9-]{36}$/;
-const hash = (bytes: Uint8Array) =>
-  createHash("sha256").update(bytes).digest("hex");
+const CHUNK_BYTES = 1024 * 1024;
+/** The bytes in parts, so that no step works on the whole file. */
+function* chunksOf(bytes: Buffer): Generator<Buffer, void, void> {
+  for (let at = 0; at < bytes.length; at += CHUNK_BYTES)
+    yield bytes.subarray(at, at + CHUNK_BYTES);
+}
+async function hash(bytes: Buffer, slices: Slices): Promise<string> {
+  const digest = createHash("sha256");
+  for (const chunk of chunksOf(bytes)) {
+    digest.update(chunk);
+    await slices.pause();
+  }
+  return digest.digest("hex");
+}
 const bindingBytes = checkpointBindingKey;
 
 export interface CheckpointPins {
@@ -53,7 +65,12 @@ export class FileCheckpointStore implements CheckpointStore {
   private async clean(): Promise<void> {
     const retained = this.pins.checkpointPin()?.file;
     for (const name of await readdir(this.directory)) {
-      if (name !== retained && (ownedFile(name) || pendingFile.test(name)))
+      if (
+        name !== retained &&
+        (currentFile.test(name) ||
+          earlierFile.test(name) ||
+          pendingFile.test(name))
+      )
         await unlink(join(this.directory, name));
     }
   }
@@ -73,37 +90,32 @@ export class FileCheckpointStore implements CheckpointStore {
       if (
         !pin ||
         pin.binding !== expected ||
-        !ownedFile(pin.file) ||
+        !currentFile.test(pin.file) ||
         !/^[a-f0-9]{64}$/.test(pin.hash)
       )
         return null;
       const bytes = await readFile(join(this.directory, pin.file));
-      if (bytes.length > MAX_COMPRESSED_BYTES || hash(bytes) !== pin.hash)
-        return null;
-      const decoded = await decompress(bytes, {
-        maxOutputLength: MAX_PAYLOAD_BYTES,
-      });
-      const binary = binaryFile.test(pin.file);
-      const value = binary
-        ? deserialize(decoded)
-        : JSON.parse(decoded.toString("utf8"));
-      if (value.binding !== expected || (binary && value.cache_schema !== 2))
-        return null;
-      const payload = value.payload;
+      const slices = new Slices();
       if (
-        !Array.isArray(payload.packages?.entries) ||
-        !payload.packages.packages ||
-        !payload.packages.packages2
+        bytes.length > MAX_COMPRESSED_BYTES ||
+        (await hash(bytes, slices)) !== pin.hash
       )
         return null;
-      if (binary)
-        return payload.core instanceof Uint8Array
-          ? (payload as ServiceCheckpoint)
-          : null;
-      if (typeof payload.core !== "string") return null;
-      const core = Buffer.from(payload.core, "base64");
-      if (core.toString("base64") !== payload.core) return null;
-      return { ...payload, core: new Uint8Array(core) } as ServiceCheckpoint;
+      let size = 0;
+      return await pipeline(
+        Readable.from(chunksOf(bytes)),
+        createGunzip({ chunkSize: CHUNK_BYTES }),
+        async function* (decoded: AsyncIterable<Buffer>) {
+          for await (const chunk of decoded) {
+            size += chunk.length;
+            if (size > MAX_PAYLOAD_BYTES)
+              throw new Error("The checkpoint exceeds its limit.");
+            yield chunk;
+          }
+        },
+        (limited: AsyncIterable<Buffer>) =>
+          decodeFrames(limited, expected, slices),
+      );
     } catch {
       // A missing, damaged, or stale cache always returns to ordinary evaluation.
       return null;
@@ -120,36 +132,58 @@ export class FileCheckpointStore implements CheckpointStore {
   ): Promise<void> {
     await this.initialize();
     const expected = bindingBytes(binding);
-    const encoded = serialize({ cache_schema: 2, binding: expected, payload });
-    if (encoded.length > MAX_PAYLOAD_BYTES)
-      throw new Error("The checkpoint payload exceeds its local cache limit.");
-    const bytes = await compress(encoded, { level: 1 });
-    if (bytes.length > MAX_COMPRESSED_BYTES)
-      throw new Error(
-        "The compressed checkpoint exceeds its local cache limit.",
-      );
-    const digest = hash(bytes);
-    const name = `evaluation-v2-${digest}.bin.gz`;
-    const target = join(this.directory, name);
     const temporary = join(
       this.directory,
       `.evaluation-pending-${randomUUID()}`,
     );
     let created = false;
+    let target = "";
+    let name = "";
     try {
       const file = await open(temporary, "wx", 0o600);
+      const slices = new Slices();
+      const digests = createHash("sha256");
+      let size = 0;
+      let compressed = 0;
       try {
-        await file.writeFile(bytes);
+        await pipeline(
+          async function* () {
+            for (const frame of encodeFrames(expected, payload)) {
+              size += frame.length;
+              if (size > MAX_PAYLOAD_BYTES)
+                throw new Error(
+                  "The checkpoint payload exceeds its local cache limit.",
+                );
+              yield frame;
+              if (slices.over()) await slices.pause();
+            }
+          },
+          createGzip({ level: 1, chunkSize: CHUNK_BYTES }),
+          async (output: AsyncIterable<Buffer>) => {
+            for await (const chunk of output) {
+              compressed += chunk.length;
+              if (compressed > MAX_COMPRESSED_BYTES)
+                throw new Error(
+                  "The compressed checkpoint exceeds its local cache limit.",
+                );
+              digests.update(chunk);
+              await file.writeFile(chunk);
+            }
+          },
+        );
         await file.sync();
       } finally {
         await file.close();
       }
+      const digest = digests.digest("hex");
+      name = `evaluation-v3-${digest}.bin.gz`;
+      target = join(this.directory, name);
       try {
         await link(temporary, target);
         created = true;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        if (hash(await readFile(target)) !== digest)
+        if ((await hash(await readFile(target), slices)) !== digest)
           throw new Error("Checkpoint cache collision.");
       }
       await unlink(temporary);

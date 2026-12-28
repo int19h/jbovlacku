@@ -498,6 +498,9 @@ The arrows show the signed choice in every state of its delivery. A line beside 
 A delivery outcome changes only this line. Only a history read changes the judgment that a page shows. A saved clear removes the obsolete Clear action.
 If the history for signing is incomplete, the app refuses the judgment. The app can sign from the history saved in this browser. An arrow for a target with no judgment in that history then signs the value of the arrow. The page shows that judgment as unknown before the press.
 A status choice for an own definition uses the same history, the same signing path and the same rules for saved history.
+A judgment names its target through the waiting page, the unlock prompt and the first-signature notice. A definition shows its word, language and sentence, excerpted when long with the full text one press away; a rafsi pair shows its rafsi and word. The exact IDs stay under “Details”. The notice button reads “Sign endorsement”, “Sign opposition” or “Clear judgment”. A definition card with no readable text draws no Endorse or Oppose, even when own judgments conflict, but keeps Clear for a judgment of one's own, so taking back stays possible.
+A search row names the whole definition text once the row holds it. Where only a shortened preview is there, the choice says so and never calls it the full text. Reading the whole text adds no request for a person who only searches.
+For a profile or a rafsi claim — what a person writes and previews — an edit, Cancel, leaving the page, going back or a newer attempt ends the signing attempt, and nothing of an ended attempt is signed at any step: the history read, the unlock prompt, the first-signature notice, or the wait for a new key. While the unlock prompt or the first-signature notice is open, leaving signs nothing. A pressed judgment arrow is itself the decision: its target and value cannot change afterwards, so the judgment is signed even if the reader goes on to the next page at once. The one exception to the leaving rule: a person sent away to create a key, who did not cancel, returns to sign the same reviewed copy. It holds as long as the person stays on the key page; leaving that page ends the attempt like any other.
 The card shows a saved choice that the snapshot of the page does not contain yet. It never changes the public status, the score or the order for that choice, and it offers no second signature.
 The card also names an unfinished delivery of the latest own status record, with a link to the outbox. That line follows the outbox alone, so it stays when the home server already shows the choice and another server still lacks the record.
 A judgment never needs information about trusted people.
@@ -1648,15 +1651,16 @@ If the key could control the definition but a read failed, the card says so and 
 
 The latest own status records of the definition must match the public ones before the card offers the opposite status.
 When they conflict, the card offers both choices. One new record follows every branch that the author saw. Equal values on two branches are one choice.
-The confirmation shows the definition, its language, the record and the signing key. For a conflict it also shows each status record and its choice.
-The signer compares the status, the controller, the handover path and the own records again with the history that supplies the parents. When that history has another snapshot, the signer reads the word and the key again at that snapshot.
+The confirmation names the definition by its word and language and shows its sentence. A long sentence shows its first 80 and last 40 characters, with the full text one press away under “Full definition”. The exact record and signing key stay under “Details”. It says the signed record is permanent. Retire says that readers still see the definition below the others, marked Retired, that search hides it unless readers include retired results, and that its votes stop counting. Restore says that its votes can count again. For a conflict it also shows each status record and its choice.
+When retiring the last active definition of a word with eligible rafsi pairs, the confirmation says that the word's rafsi become inactive. With incomplete evidence it says they may become inactive. Another active definition, no eligible pair, or every pair already inactive omits this sentence.
+The signer compares the status, the controller, the handover path, the own records and the rafsi evidence again with the history that supplies the parents. When that history has another snapshot, the signer reads the word and the key again at that snapshot.
 If one of them changed, the app signs nothing, says so and asks for a new choice.
 
 Retire and restore controls appear for controlled native definitions and imported definitions authorized through a source-account link.
 Imported controls require the selected view to enable account_authority and require numeric source-author evidence. A username match never enables them.
 The preview identifies the exact publication, source account, controller period, and witnesses. The app signs import.status with that period's claim ID.
 
-Retirement affects that publication only. Later source revisions start with their own status, while source reversions reuse existing publication status.
+Retirement affects that publication, except that retiring the last active definition also makes the word's eligible rafsi inactive until a definition is restored. Later source revisions start with their own status, while source reversions reuse existing publication status.
 Batch retirement lists every affected publication and signs separate actions. Partial delivery remains visible.
 The status page distinguishes the publication's state from disputes or missing evidence about its controller.
 
@@ -1748,6 +1752,8 @@ After Refresh, focus the connected heading on success or the error notice on fai
 
 “Edit public profile” opens name, biography, and HTTPS link fields for the current identity.
 Its preview states that this is a public signed claim with retained history and shows the shared CC0 1.0 notice before signing.
+An edit of the name, the biography, or a link clears the profile preview. The editor says “Changed. Preview again.” The same rule applies to a rafsi spelling during claim lookup. A signature uses the preview that is still on the page. After the last history check, and before the first signature, the signer runs one more check. When the preview changed, the page says “Review the changes before signing.” and signs nothing.
+A claim that waits for a new key names the rafsi, the word, and the endorsement of that pair. Reloading the page drops that wait.
 The full fingerprint appears on the local and public identity pages.
 Elsewhere, each identity name links to its public page, and the link title contains its fingerprint.
 Authority previews provide that fingerprint link so that a display name alone never establishes authority.
@@ -1976,7 +1982,7 @@ The record page and the recent activity of a key show the text beside the record
 The word page says that no rafsi claim counts now only if these lists name a rafsi claim. Without one, it says that none is listed.
 The word checks of the editor say that the word has records that do not count or that wait for a decision. An answer without definitions does not show that none exists. The server can hold one that no list names, for example one that follows a missing record of its own key. So a page says only that the server lists no definition of the word in this view.
 
-A page takes these facts only from an answer of the home server. The page of a definition uses only its word answer. If that answer failed, or if it does not list the record, the page shows none of these texts. The page of another record uses its receipt, and only if the receipt is for the view that the reader chose. In every other case the reason codes in the disclosure are the only sign of a cutoff. The page of a key shows its state and its recent activity from one snapshot and one view. A failed read, an answer for another snapshot, or an ID that is absent from a list never produces one of these texts. If a cut-off record cannot be read, the page shows the first text and says that the record did not load.
+A page takes these facts only from an answer of the home server. The page of a definition uses only its word answer. If that answer failed, or if it does not list the record, the page shows none of these texts. The page of another record uses its receipt, and only if the receipt is for the view that the reader chose. In every other case the reason codes in the disclosure are the only sign of a cutoff. The page of a key shows its state and its recent activity from one snapshot and one view. If the server no longer has that snapshot, the page says that the activity is unavailable and offers “Refresh the profile”. It does not draw itself again for that reason without a press, because a person can already type or decide on it. The page says that the refresh drops text and choices that are not saved or signed. After the press, the focus goes to the heading. A failed read, an answer for another snapshot, or an ID that is absent from a list never produces one of these texts. If a cut-off record cannot be read, the page shows the first text and says that the record did not load.
 A word answer with empty lists causes no additional request.
 
 After the home server accepts a transfer, an acceptance or a compromise notice from this browser, every open tab drops its saved word and profile answers. The tabs drop them again when the server shows the new record in its view. Until then, the tab that sent the record uses no saved answer.
@@ -2981,6 +2987,7 @@ Provider output and retrieved definitions remain untrusted data. They cannot exe
 Suggestions include model, provider, prompt-recipe version, and optional usage information.
 The app validates each proposal against the permitted task fields and the current draft revision before showing an apply action.
 If the draft changed meanwhile, show a stale suggestion comparison. Never overwrite newer edits automatically.
+An edit after a suggestion comparison, including an edit that returns the old text, asks for a new comparison. The panel says “The draft changed. Compare again.” The checkbox, Use this, and Add stay off until that comparison. Saving the draft without an edit leaves the comparison valid.
 
 An undo record survives draft reload and mode changes.
 

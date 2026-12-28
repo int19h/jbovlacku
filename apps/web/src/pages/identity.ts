@@ -201,6 +201,8 @@ export async function identityPage(
     resume.append(
       text(`${session.pending.description} is waiting for your key. `),
     );
+    if (session.pending.choice?.detail)
+      resume.append(session.pending.choice.detail());
     if (session.unlocked)
       resume.append(
         button(
@@ -675,13 +677,16 @@ export async function identityPage(
 function renderCreate(main: HTMLElement, app: App, rerender: () => void) {
   const { session } = app;
   main.append(el("h1", { class: "page", text: "Your key" }));
-  if (session.pending)
+  if (session.pending) {
     main.append(
       p(
         `${session.pending.description} will continue after you create or import a key.`,
         "notice",
       ),
     );
+    if (session.pending.choice?.detail)
+      main.append(session.pending.choice.detail());
+  }
   main.append(
     el(
       "div",

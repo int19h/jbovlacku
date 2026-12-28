@@ -336,7 +336,7 @@ test("changing the trusted records after approval disables the notice", async ({
     if (word === "cukta") {
       await page
         .getByRole("dialog", { name: "Before your first public signature" })
-        .getByRole("button", { name: "Continue" })
+        .getByRole("button", { name: "Sign endorsement" })
         .click();
     }
     await expect(status(page)).toContainText("Your endorsement is published.");

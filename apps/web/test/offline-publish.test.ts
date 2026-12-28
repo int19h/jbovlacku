@@ -32,7 +32,7 @@ async function establishHistory(page: Page) {
     .first()
     .getByRole("button", { name: "Endorse" })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.getByRole("status")).toContainText(
     "Your endorsement is published.",
   );
@@ -264,7 +264,7 @@ test("Try now while offline keeps a refused record refused", async ({
     .first()
     .getByRole("button", { name: "Endorse" })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   const peerOf = async () => (await outboxItems(page))[0]?.peers.self;
   await expect.poll(async () => (await peerOf())?.state).toBe("refused");
   const refused = await peerOf();
@@ -305,7 +305,7 @@ test("a key with no history in this browser does not sign while unreachable", as
     .first()
     .getByRole("button", { name: "Endorse" })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.getByRole("status")).toContainText(
     "Publishing needs a connection the first time this key publishes in this browser.",
   );
@@ -333,7 +333,7 @@ test("Resume while offline resumes a stopped record and it delivers when the net
     .first()
     .getByRole("button", { name: "Endorse" })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   const itemOf = async () => (await outboxItems(page))[0];
   await expect
     .poll(async () => (await itemOf())?.peers.self.state, {
@@ -501,7 +501,7 @@ test("a record is delivered while the browser reports offline but the server ans
     .first()
     .getByRole("button", { name: "Endorse" })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.getByRole("status")).toContainText(
     "Your endorsement is published.",
   );
@@ -554,7 +554,7 @@ test("a POST that reached the server and timed out while the browser reports off
     .first()
     .getByRole("button", { name: "Endorse" })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   const peerOf = async () => (await outboxItems(page))[0]?.peers.self;
   // The outcome is unknown from the start of the POST. The timeout then
   // records its own failure.
@@ -612,7 +612,7 @@ test("a connection that drops after the server took the POST makes delivery unkn
     .first()
     .getByRole("button", { name: "Endorse" })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   const peerOf = async () => (await outboxItems(page))[0]?.peers.self;
   await expect
     .poll(async () => (await peerOf())?.failure, { timeout: 30000 })
@@ -768,7 +768,7 @@ test("a denied receipt lookup while the browser reports offline does not refuse 
     .first()
     .getByRole("button", { name: "Endorse" })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   // The lookup only checks the connection for a record that was never sent.
   // The server answered, so the POST goes ahead.
   await expect(page.getByRole("status")).toContainText(
@@ -803,7 +803,7 @@ test("a denied receipt lookup for a refused record is retried and is not a refus
     .first()
     .getByRole("button", { name: "Endorse" })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   const peerOf = async () => (await outboxItems(page))[0]?.peers.self;
   await expect.poll(async () => (await peerOf())?.state).toBe("refused");
   await page.unroute("**/api/v1/events");
@@ -846,7 +846,7 @@ for (const initial of ["queued", "refused"] as const)
         .first()
         .getByRole("button", { name: "Endorse" })
         .click();
-      await acceptFirstSignature(page);
+      await acceptFirstSignature(page, "Sign endorsement");
     };
     if (initial === "refused") {
       await page.route("**/api/v1/events", (route) =>
@@ -911,7 +911,7 @@ test("explicit local-only signing does not sign a first event for a key without 
     .first()
     .getByRole("button", { name: "Endorse" })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.getByRole("status")).toContainText(
     "Publishing needs a connection the first time this key publishes in this browser.",
   );
@@ -961,7 +961,7 @@ const endorseFirst = async (page: Page) => {
     .first()
     .getByRole("button", { name: "Endorse" })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
 };
 const selfPeer = async (page: Page) => (await outboxItems(page))[0]?.peers.self;
 /** Counts the event POSTs that one page sends. */

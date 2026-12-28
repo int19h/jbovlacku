@@ -2680,6 +2680,98 @@ test("partial mappings require stale review and recheck later edits", async ({
   ).toHaveValue("klama");
 });
 
+test("an edit between the shown comparison and the review tick is not replaced", async ({
+  page,
+}) => {
+  const mock = await mockAssistant(page, { delay: true });
+  await draft(page, { kind: "lujvo", spelling: "ckusni" }, "/new/lujvo");
+  await page
+    .getByRole("button", {
+      name: "Draft definition for this form",
+      exact: true,
+    })
+    .click();
+  await allow(page);
+  await expect.poll(() => mock.calls.length).toBe(1);
+  const field = page.getByLabel("Current definition", { exact: true });
+  await typeRichText(field, "Shown human prose.");
+  mock.release();
+  const panel = page.getByRole("region", {
+    name: "Draft definition for this form suggestion",
+  });
+  await expect(panel).toContainText("The draft changed");
+  await expect(panel).toContainText("Shown human prose.");
+  await typeRichText(field, "Unseen human prose.");
+  await panel
+    .getByRole("checkbox", {
+      name: "I reviewed the newer fields and want to replace them",
+    })
+    .click();
+  await expect(
+    panel.getByRole("button", { name: "Use this", exact: true }),
+  ).toBeDisabled();
+  await expectRichText(field, "Unseen human prose.");
+  await expect(panel).toContainText("The draft changed. Compare again.");
+  await expect(
+    panel.getByRole("checkbox", {
+      name: "I reviewed the newer fields and want to replace them",
+    }),
+  ).not.toBeChecked();
+});
+
+test("an edit between the place comparison and Add is not applied, including one before the tick", async ({
+  page,
+}) => {
+  const mock = await mockAssistant(page, { delay: true });
+  await draft(
+    page,
+    {
+      kind: "lujvo",
+      spelling: "ckusni",
+      frameMode: "fixed",
+      places: [
+        {
+          index: 1,
+          description: [["Original place."]],
+          glosses: [],
+          kind: "unspecified",
+          hint: null,
+          derivations: [],
+          defaults: [],
+          constraints: [],
+        },
+      ],
+    },
+    "/new/places",
+  );
+  await page
+    .getByRole("button", { name: "Suggest places and glosses", exact: true })
+    .click();
+  await allow(page);
+  await expect.poll(() => mock.calls.length).toBe(1);
+  const field = page.getByLabel("Description for place 1", { exact: true });
+  await typeRichText(field, "Shown place.");
+  mock.release();
+  const panel = page.getByRole("region", {
+    name: "Suggest places and glosses suggestion",
+  });
+  const add = panel.getByRole("button", {
+    name: "Add klama 2 to place 1",
+    exact: true,
+  });
+  await expect(add).toBeDisabled();
+  await typeRichText(field, "Unseen place.");
+  await panel
+    .getByRole("checkbox", {
+      name: "I reviewed the newer fields and want to replace them",
+    })
+    .click();
+  await expect(add).toBeDisabled();
+  expect((await stored(page)).places[0].derivations).toHaveLength(0);
+  await expect(panel).toContainText("The draft changed. Compare again.");
+  await expectRichText(field, "Unseen place.");
+});
+
 test("failed log Markdown matches the dialog and preserves string requests and code fences", async ({
   page,
 }) => {
