@@ -307,11 +307,20 @@ test("SQLite pins permit only the exact last materialized snapshot", async () =>
     );
     assert.equal(
       await coordinator.markMaterialized(binding.snapshot, binding.position),
-      false,
+      true,
+    );
+    assert.equal(
+      (await coordinator.loadMetadata()).revision,
+      accepted.revision,
     );
     assert.equal(
       await coordinator.markMaterialized(accepted.snapshot, 8),
       true,
+    );
+    // The pointer never goes back.
+    assert.equal(
+      await coordinator.markMaterialized(binding.snapshot, binding.position),
+      false,
     );
   } finally {
     coordinator.close();
