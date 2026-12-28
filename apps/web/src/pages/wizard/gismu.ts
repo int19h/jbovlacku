@@ -591,6 +591,7 @@ export async function gismuPage(
           row.language = code.value.trim();
           row.name = row.language;
           saveSources();
+          schedule();
         });
         // The labels that name the language wait for the end of the typing.
         let previousName = row.name || row.language;
@@ -609,7 +610,6 @@ export async function gismuPage(
           }
           previousName = row.name;
           syncSourceVisibility();
-          schedule();
         });
         languageCell.append(code);
       }

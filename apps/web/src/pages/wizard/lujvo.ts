@@ -72,7 +72,6 @@ import {
   summarizeHitEntries,
 } from "../../data/package-search.ts";
 import { keepTyped } from "../../model/typed-fields.ts";
-import type { LujvoComponentState } from "../../model/builders.ts";
 import { plural } from "../../lib/format.ts";
 import {
   savedInventory,
