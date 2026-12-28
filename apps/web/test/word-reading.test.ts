@@ -2386,6 +2386,102 @@ test("a late rafsi pair states the reason when personal scores are unavailable",
   await expect(details).toContainText("personal view");
 });
 
+/** A lujvo whose compound names two other words, with one text held. */
+async function compoundWord(page: Page) {
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "jbobautest" };
+    return [
+      make(81, 0, word, "en", { kind: "gismu", text: [["English gismu"]] }),
+      make(82, 1, word, "fr", {
+        kind: "lujvo",
+        text: [["French lujvo"]],
+        etymology: {
+          text: [],
+          formation: null,
+          compound: {
+            components: [
+              { word: { language: "jbo", spelling: "valsi" }, definition: null, rafsi: "vla" },
+              { word: { language: "jbo", spelling: "cukta" }, definition: null, rafsi: "cku" },
+            ],
+            morphology: { id: "https://jbovlacku.invalid/morphology/cll", version: "test" },
+            scoring: { id: "https://jbovlacku.invalid/scoring/cll", version: "test" },
+            score: 7917,
+            notes: [],
+          },
+        },
+      }),
+    ];
+  });
+  return serveWord(
+    page,
+    records,
+    wordPatch("jbobautest", records.map((record: any) => record.envelope.id)),
+    (record) => record.body.language === "en",
+  );
+}
+
+test("an arriving text keeps the focus on a related link and on a language tab", async ({
+  page,
+}) => {
+  for (const target of ["related", "tab"] as const) {
+    await page.goto("/");
+    const release = await compoundWord(page);
+    try {
+      await page.goto("/word/jbobautest?lang=all");
+      const related = page.locator(".related-words a");
+      await expect(related.first()).toBeVisible();
+      const focus =
+        target === "related"
+          ? related.last()
+          : page.getByRole("link", { name: /^English/ });
+      if (target === "related") {
+        await related.first().focus();
+        await page.keyboard.press("Tab");
+      } else await focus.focus();
+      await expect(focus).toBeFocused();
+      // The placeholder of the held text arrives, then the text itself.
+      await expect(page.locator(".definition[data-state='pending']")).toBeVisible();
+      await expect(focus).toBeFocused();
+      release();
+      await expect(page.getByText("English gismu", { exact: true })).toBeVisible();
+      await expect(focus).toBeFocused();
+      if (target === "related")
+        await expect(page.locator(".related-words")).toContainText("valsi");
+    } finally {
+      release();
+    }
+  }
+});
+
+test("an arriving text keeps the focus on a rafsi control", async ({ page }) => {
+  await page.goto("/");
+  let heldOnce = false;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/v1/bodies/**", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json().catch(() => null);
+    if (!heldOnce && body && typeof body.rafsi !== "string") {
+      heldOnce = true;
+      await gate;
+    }
+    await route.fulfill({ response }).catch(() => {});
+  });
+  try {
+    await page.goto("/word/cukta?lang=en");
+    const vote = pairCard(page).getByRole("button", { name: "Endorse" });
+    await expect(vote).toBeVisible();
+    await vote.focus();
+    await expect(page.locator(".definition[data-state='pending']")).toBeVisible();
+    await expect(vote).toBeFocused();
+    release();
+    await expect(page.locator(".definition[data-state='pending']")).toHaveCount(0);
+    await expect(vote).toBeFocused();
+  } finally {
+    release();
+  }
+});
+
 test("a slow text shows a placeholder on the first read", async ({ page }) => {
   await page.goto("/");
   const records = await build(page, definitionRecord, (make) => {

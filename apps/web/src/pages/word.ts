@@ -1277,20 +1277,10 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   };
   const syncRelated = () => {
     const spellings = relatedSpellings();
-    const selection = getSelection();
-    const inside = Boolean(
-      relatedSection &&
-        selection &&
-        selection.rangeCount &&
-        !selection.isCollapsed &&
-        relatedSection.contains(selection.anchorNode),
-    );
     if (!spellings.length) {
-      if (relatedSection && !inside) {
-        relatedSection.remove();
-        relatedSection = null;
-        relatedLine = null;
-      }
+      relatedSection?.remove();
+      relatedSection = null;
+      relatedLine = null;
       return;
     }
     if (!relatedSection || !relatedLine) {
@@ -1311,17 +1301,30 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       part.insertBefore(relatedSection, sourceDetails);
     }
     const line = relatedLine;
-    // A selection in the line keeps the links that are already there.
-    if (!inside) line.replaceChildren();
-    const have = new Set(
-      [...line.querySelectorAll("a")].map((anchor) => anchor.textContent),
+    const have = new Map(
+      [...line.querySelectorAll("a")].map((a) => [a.textContent ?? "", a]),
     );
+    const gaps = [...line.childNodes].filter(
+      (node) => node.nodeType === Node.TEXT_NODE,
+    );
+    const wanted: Node[] = [];
     for (const spellingText of spellings) {
-      if (have.has(spellingText)) continue;
-      if (line.childNodes.length) line.append(text(" · "));
-      line.append(
-        link(spellingText, routes.word(spellingText), { lang: "jbo" }),
+      if (wanted.length) wanted.push(gaps.shift() ?? text(" · "));
+      wanted.push(
+        have.get(spellingText) ??
+          link(spellingText, routes.word(spellingText), { lang: "jbo" }),
       );
+    }
+    // A link that stays keeps its node, so focus and selection stay with it.
+    // Only a link that is no longer related goes, and new ones go in order.
+    const keep = new Set<Node>(wanted);
+    for (const child of [...line.childNodes])
+      if (!keep.has(child)) child.remove();
+    let at = 0;
+    for (const node of wanted) {
+      if (line.childNodes[at] !== node)
+        line.insertBefore(node, line.childNodes[at] ?? null);
+      at++;
     }
   };
   const ensureLanguageTab = (language: string) => {
