@@ -227,8 +227,8 @@ The browser keeps the same shared core and inline evaluation path.
 Without an explicit snapshot, word, search, identity, account, and package reads use the last completed snapshot.
 The manifest also names that completed snapshot. Interpreted results name their snapshot and view.
 Raw replication reads can expose the newer accepted inventory and name its snapshot.
-Ordinary own-history loads use the manifest's completed snapshot, including loads on word, person, and trust pages.
-Only final own-history scans before handover, compromise, and acceptance recovery select the accepted snapshot.
+Every own-history load uses the accepted snapshot, so the parents of a new record never wait for an evaluation.
+Only the handovers of the own key come from the completed snapshot. While the server has no evaluation, the browser uses the handovers that the server confirmed before.
 
 Lifecycle safety scans discover a peer's accepted snapshot through the first unpinned identity-heads page.
 They pin later head pages, activity pages, and signed envelopes to that snapshot.
@@ -289,7 +289,8 @@ It restores record inputs from the private compact store, then reads new or chan
 The core applies its ordinary rules for incremental updates and full rebuilds from retained authenticated records.
 If the pin differs from the durable materialized snapshot, startup uses it only for calculation, even when public retention still includes it.
 Startup does not publish that base's index or mark it as completed.
-Without a current completed state, interpreted reads wait for catch-up. Recovery never moves the served snapshot or its materialized cursor backward.
+Without a current completed state, interpreted reads of the API answer HTTP 503 with code `starting`, and catch-up goes on.
+If an attempt fails, the next read gets its error and starts a new attempt. Host tools wait for catch-up. Recovery never moves the served snapshot or its materialized cursor backward.
 An expired private base also supports calculation only and remains unavailable through public snapshot routes.
 
 The server listens before it opens its stores, and answers `starting` until the start ends.
@@ -332,6 +333,8 @@ A build of a snapshot that is no longer the newest does not become current.
 The two evaluation slots do not reach far back, so an open page can ask for a snapshot whose evaluation is gone. For the identity answer without activity, `KeptIdentities` in `packages/service/src/kept-identities.ts` keeps the needed fields of the last four published snapshots under the selected view.
 These fields are the lifecycle maps that the answer reads and the profile registers. The server fills them when it publishes a build and when a start restores the completed state. They hold no evaluation, session, or snapshot.
 Add a field there only with a measurement of its memory on a full dictionary.
+
+For the next page of a search, `KeptSearches` in `packages/service/src/kept-searches.ts` keeps the ordered hits of recent searches, with a limit on their total size. Each hit and each definition ID in a hit counts as one, so a word with many definitions costs more. A search that is too large alone is not kept. They answer only while the server retains the snapshot, as every read of a snapshot does. The search that nobody used for the longest time goes first.
 
 Sliced work reads immutable snapshots and frozen states only. A `State` from `coordinator.load()` changes with each admission. Use it across a turn only under the admission lock.
 When the server stops, a running build has up to ten seconds to finish. After that it ends at its next turn, and the next start builds the accepted state.

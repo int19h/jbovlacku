@@ -19,6 +19,8 @@ import {
   MaterializationPendingError,
   viewPending,
   type LoadedRecord,
+  getManifest,
+  RequestError,
 } from "../data/api.ts";
 import { savedPeer, type DeliveryNews } from "../data/delivery.ts";
 import { announce } from "../data/delivery-summary.ts";
@@ -607,15 +609,23 @@ export function definitionStatus(
   };
   /**
    * The decision on the history that supplies the new parents. Online, the
-   * status and the key come from the snapshot of that history. Offline, they
-   * are the ones that the card already established.
+   * status and the key come from the last evaluated snapshot. Offline, or
+   * while the server has no evaluation, the card already established them.
    */
   const decideAt = async (history: OwnHistory, identity: string) => {
-    const { snapshot } = history;
-    const at =
-      snapshot && snapshot !== word.snapshot
-        ? await getWord(wordKey, { snapshot, view: word.view })
-        : word;
+    const at = history.snapshot
+      ? await getManifest()
+          .then(({ snapshot }) =>
+            snapshot === word.snapshot
+              ? word
+              : getWord(wordKey, { snapshot, view: word.view }),
+          )
+          .catch((error) => {
+            if (error instanceof RequestError && error.code === "starting")
+              return word;
+            throw error;
+          })
+      : word;
     const now = statusOf(at, id);
     return (
       now && decide(record, now, history, await actorOf(identity, at), at)

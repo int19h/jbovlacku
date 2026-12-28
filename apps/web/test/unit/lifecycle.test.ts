@@ -430,35 +430,20 @@ function emptyHistory() {
   };
 }
 
-test("ordinary own history pins the completed manifest while accepted history is an explicit choice", async () => {
-  for (const accepted of [false, true]) {
-    let manifests = 0;
-    const captures: (string | null)[] = [];
-    serve({
-      "/api/v1/manifest": () => {
-        manifests++;
-        return { snapshot, packages: [] };
-      },
-      "/api/v1/identity-heads/": (url) => {
-        const pinned = url.searchParams.get("snapshot");
-        captures.push(pinned);
-        return {
-          snapshot: pinned ?? nextSnapshot,
-          identity: identity(),
-          heads: [],
-          next: null,
-        };
-      },
-    });
-    const history = await loadOwnHistory(
-      emptyHistory() as any,
-      identity(),
-      accepted ? { peer, accepted } : { peer },
-    );
-    assert.equal(history.snapshot, accepted ? nextSnapshot : snapshot);
-    assert.equal(manifests, accepted ? 0 : 1);
-    assert.deepEqual(captures, [accepted ? null : snapshot]);
-  }
+test("own history captures the accepted heads and asks for no evaluated snapshot", async () => {
+  const captures: (string | null)[] = [];
+  serve({
+    "/api/v1/manifest": () => assert.fail("The history needs no evaluation."),
+    "/api/v1/identity-heads/": (url) => {
+      captures.push(url.searchParams.get("snapshot"));
+      return { snapshot, identity: identity(), heads: [], next: null };
+    },
+  });
+  const history = await loadOwnHistory(emptyHistory() as any, identity(), {
+    peer,
+  });
+  assert.equal(history.snapshot, snapshot);
+  assert.deepEqual(captures, [null]);
 });
 
 for (const stage of ["heads", "activity", "envelope"] as const) {
@@ -617,7 +602,6 @@ for (const stage of ["heads", "envelope"] as const) {
     });
     const history = await loadOwnHistory(store as any, identity(), {
       peer,
-      accepted: true,
     });
     assert.equal(captures, 2);
     assert.deepEqual([...history.events.keys()], [fresh.id]);
@@ -650,7 +634,7 @@ test("accepted own history bounds expiry retries and does not retry other errors
       "/api/v1/events/": () => expired(status, code),
     });
     await assert.rejects(
-      loadOwnHistory(store as any, identity(), { peer, accepted: true }),
+      loadOwnHistory(store as any, identity(), { peer }),
       attempts === 3 ? /incomplete.*Retry before signing/ : /Snapshot expired/,
     );
     assert.equal(captures, attempts);
@@ -907,7 +891,7 @@ test("accepted own-history retries share the head-page budget and original deadl
         ),
     });
     await assert.rejects(
-      loadOwnHistory(store as any, identity(), { peer, accepted: true }),
+      loadOwnHistory(store as any, identity(), { peer }),
       /browser work limit/,
     );
     assert.equal(captures, 2);

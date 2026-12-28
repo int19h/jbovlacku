@@ -616,12 +616,11 @@ export async function compromisePage(
       ),
     );
   };
-  const gather = async (identity: string, accepted = false) => {
+  const gather = async (identity: string) => {
     const offline = app.offlineSigning.value;
     const { peers } = configuredPeers(app);
     const current = await loadOwnHistory(app.store, identity, {
       offline,
-      accepted,
       signal: context.signal,
     });
     if (!current.complete)
@@ -884,7 +883,7 @@ export async function compromisePage(
       }
       let fresh: Awaited<ReturnType<typeof gather>>;
       try {
-        fresh = await gather(copy.identity, true);
+        fresh = await gather(copy.identity);
       } catch (error) {
         if (!context.live() || isAbort(error)) return;
         if (!noticeApproval.owns(attempt)) return;

@@ -85,6 +85,7 @@ import {
 import { claimCounts, collectWord, lojbanWordId, virtualTarget } from "./conversions.ts";
 import { publicationsByWord } from "./word-publications.ts";
 import { identityFields, KeptIdentities } from "./kept-identities.ts";
+import { KeptSearches } from "./kept-searches.ts";
 import {
   authorSpelling,
   canonicalize,
@@ -794,6 +795,7 @@ export class DictionaryService {
   >();
   private completed?: { snapshot: Snapshot; position: number };
   private keptIdentities = new KeptIdentities();
+  private keptSearches = new KeptSearches();
   private snapshotPositions = new Map<string, number>();
   private snapshotRevisions = new Map<string, number>();
   private snapshotDeltas = new Map<
@@ -956,8 +958,8 @@ export class DictionaryService {
     for (const hash of await this.parts.list()) this.touchPart(hash, startupAt);
     const metadata = await this.metadata();
     const id = metadata.materialized_snapshot ?? metadata.snapshot;
+    await eventLoopTurn();
     if (id && this.options.checkpoints && this.options.coreVersion) {
-      await eventLoopTurn();
       const currentBase = await this.coordinator.getSnapshot(id);
       let candidate = currentBase
         ? {
@@ -1375,6 +1377,32 @@ export class DictionaryService {
     const { snapshot } = await this.current();
     await this.materialize(snapshot);
     return snapshot;
+  }
+  /**
+   * The snapshot of an HTTP read that needs an evaluation. A start can end
+   * before the first evaluation does. Such a read then answers at once with
+   * the answer of a start, or with the error that ended the last attempt.
+   */
+  private async readSnapshot(value: string | null): Promise<Snapshot> {
+    if (this.options.asyncMaterialization) {
+      await this.initialize();
+      if (!this.completed) {
+        if (!this.background) {
+          const error = this.backgroundError;
+          this.queueMaterialization((await this.current()).snapshot);
+          if (error) throw error;
+        }
+        throw new ApiError(
+          503,
+          "starting",
+          "The server is starting. Try again soon.",
+          null,
+          null,
+          5,
+        );
+      }
+    }
+    return this.interpretedSnapshot(value);
   }
   private hashJson(value: unknown) {
     return contentHash(utf8(canonicalize(utf8(JSON.stringify(value)))));
@@ -3128,7 +3156,7 @@ export class DictionaryService {
         "resource_unavailable",
         "The recent list is unavailable.",
       );
-    const snapshot = await this.interpretedSnapshot(null);
+    const snapshot = await this.readSnapshot(null);
     const view = this.options.selectedView ?? zeroView;
     this.identifier(view, "jve1:");
     await this.requireView(snapshot, view);
@@ -3307,6 +3335,7 @@ export class DictionaryService {
       const language = this.language(fields.language);
       this.identifier(fields.snapshot, "sha256:");
       this.identifier(fields.profile, "sha256:");
+      await this.readSnapshot(fields.snapshot);
       const context = await this.semanticContext(fields.snapshot, fields.view);
       if (!this.semantic)
         throw new ApiError(
@@ -3464,6 +3493,7 @@ export class DictionaryService {
       const language = url.searchParams.has("language")
         ? this.language(url.searchParams.get("language"))
         : undefined;
+      await this.readSnapshot(url.searchParams.get("snapshot"));
       const context = await this.semanticContext(
         url.searchParams.get("snapshot"),
         url.searchParams.get("view") ?? this.options.selectedView ?? zeroView,
@@ -3511,7 +3541,7 @@ export class DictionaryService {
       });
     }
     if (path === "/manifest") {
-      const snapshot = await this.interpretedSnapshot(null);
+      const snapshot = await this.readSnapshot(null);
       const packages = await this.packages(snapshot);
       const packagesAvailable = packages.effectiveDefinitions !== null;
       const state = await this.metadata();
@@ -3634,7 +3664,7 @@ export class DictionaryService {
     }
     if (path.startsWith("/packages/")) {
       const language = this.language(this.decodePath(path.slice(10)));
-      const snapshot = await this.interpretedSnapshot(
+      const snapshot = await this.readSnapshot(
         url.searchParams.get("snapshot"),
       );
       const version = url.searchParams.get("version") ?? "1";
@@ -3680,20 +3710,9 @@ export class DictionaryService {
           "Query must contain 1 through 16384 bytes.",
         );
       const language = this.language(url.searchParams.get("language"));
-      const snapshot = await this.interpretedSnapshot(
-        url.searchParams.get("snapshot"),
-      );
       const view =
         url.searchParams.get("view") ?? this.options.selectedView ?? zeroView;
       this.identifier(view, "jve1:");
-      await this.requireView(snapshot, view);
-      const evaluation = await this.evaluation(snapshot, view);
-      if (!evaluation.available)
-        throw new ApiError(
-          503,
-          "resource_unavailable",
-          "Selected view cannot be evaluated.",
-        );
       // Retired results are excluded unless the caller asks for them with retired=1.
       const retiredFlag = url.searchParams.get("retired");
       if (retiredFlag !== null && retiredFlag !== "1")
@@ -3710,33 +3729,68 @@ export class DictionaryService {
           "group",
           "Search group must be lojban or definitions.",
         );
-      const packages = await this.packages(snapshot);
-      const ordered = await lexicalSearchAsync(
-        packages.entries,
-        query,
-        language,
-        evaluation,
-        includeRetired,
-        packages.searchRafsi,
-        this.options.patternScanner,
-        request.signal,
-        { patterns: !literal, ...(group ? { group } : {}) },
-        packages.searchMeta,
-      );
-      const cursorHash = this.hashJson({
-        search: "patterns-v3",
-        query,
-        language,
-        snapshot: snapshot.snapshot,
-        view,
-        retired: includeRetired,
-        literal,
-        group,
-      }).slice(7);
+      const cursorHash = (snapshot: string) =>
+        this.hashJson({
+          search: "patterns-v3",
+          query,
+          language,
+          snapshot,
+          view,
+          retired: includeRetired,
+          literal,
+          group,
+        }).slice(7);
+      const size = this.limit(url, 100);
       const after = url.searchParams.get("after");
+      const snapshot = await this.readSnapshot(
+        url.searchParams.get("snapshot"),
+      );
+      await this.requireView(snapshot, view);
+      const hash = cursorHash(snapshot.snapshot);
+      let result = after?.startsWith(hash + ".")
+        ? this.keptSearches.get(hash, Number(after.slice(hash.length + 1)), size)
+        : undefined;
+      if (!result) {
+        const evaluation = await this.evaluation(snapshot, view);
+        if (!evaluation.available)
+          throw new ApiError(
+            503,
+            "resource_unavailable",
+            "Selected view cannot be evaluated.",
+          );
+        const packages = await this.packages(snapshot);
+        const ordered = await lexicalSearchAsync(
+          packages.entries,
+          query,
+          language,
+          evaluation,
+          includeRetired,
+          packages.searchRafsi,
+          this.options.patternScanner,
+          request.signal,
+          { patterns: !literal, ...(group ? { group } : {}) },
+          packages.searchMeta,
+        );
+        // Rafsi follow the claim states of the served view, as on the word
+        // route. The lists are prepared once per evaluated snapshot and view,
+        // so each hit reads one prepared list.
+        const rafsiByWord = packages.searchRafsiClaims
+          ? previewRafsiByWord(packages.searchRafsiClaims, evaluation)
+          : null;
+        if (rafsiByWord)
+          for (const hit of ordered)
+            hit.preview.rafsi = rafsiByWord.get(hit.word_id) ?? [];
+        result = {
+          hits: ordered,
+          segmentation: ordered.segmentation,
+          allLojban: ordered.allLojban,
+          total: ordered.length,
+        };
+        if (ordered.length > size) this.keptSearches.set(hash, result);
+      }
       let offset = 0;
       if (after !== null) {
-        const prefix = cursorHash + ".";
+        const prefix = hash + ".";
         if (
           !after.startsWith(prefix) ||
           !/^\d+$/.test(after.slice(prefix.length))
@@ -3749,41 +3803,23 @@ export class DictionaryService {
         offset = Number(after.slice(prefix.length));
         if (
           !Number.isSafeInteger(offset) ||
-          offset > ordered.length ||
+          offset > result.total ||
           prefix + offset !== after
         )
           throw new ApiError(400, "bad_cursor", "Search cursor is invalid.");
       }
-      // Rafsi follow the claim states of the served view, as on the word
-      // route. The lists are prepared once per evaluated snapshot and view,
-      // so each hit of this page reads one prepared list.
-      const rafsiByWord = packages.searchRafsiClaims
-        ? previewRafsiByWord(packages.searchRafsiClaims, evaluation)
-        : null;
-      const page = ordered
-        .slice(offset, offset + this.limit(url, 100))
-        .map((hit) =>
-          rafsiByWord
-            ? {
-                ...hit,
-                preview: {
-                  ...hit.preview,
-                  rafsi: rafsiByWord.get(hit.word_id) ?? [],
-                },
-              }
-            : hit,
-        );
+      const page = result.hits.slice(offset, offset + size);
       return json({
         snapshot: snapshot.snapshot,
         view,
         query,
-        segmentation: ordered.segmentation,
-        all_lojban: ordered.allLojban,
+        segmentation: result.segmentation,
+        all_lojban: result.allLojban,
         language,
         hits: page,
         next:
-          offset + page.length < ordered.length
-            ? cursorHash + "." + (offset + page.length)
+          offset + page.length < result.total
+            ? hash + "." + (offset + page.length)
             : null,
       });
     }
@@ -3797,7 +3833,7 @@ export class DictionaryService {
           "spelling",
           "Spelling does not match the requested word identifier.",
         );
-      const snapshot = await this.interpretedSnapshot(
+      const snapshot = await this.readSnapshot(
         url.searchParams.get("snapshot"),
       );
       const view =
@@ -3972,7 +4008,7 @@ export class DictionaryService {
           "The descriptor does not match the requested virtual definition.",
         );
       const { base, conversion } = descriptor;
-      const snapshot = await this.interpretedSnapshot(
+      const snapshot = await this.readSnapshot(
         url.searchParams.get("snapshot"),
       );
       const view =
@@ -4046,7 +4082,7 @@ export class DictionaryService {
       });
     }
     if (path === "/ranking-base") {
-      const snapshot = await this.interpretedSnapshot(
+      const snapshot = await this.readSnapshot(
         url.searchParams.get("snapshot"),
       );
       const view =
@@ -4147,7 +4183,7 @@ export class DictionaryService {
         );
       const snapshot = accepted
         ? await this.snapshot(url.searchParams.get("snapshot"))
-        : await this.interpretedSnapshot(url.searchParams.get("snapshot"));
+        : await this.readSnapshot(url.searchParams.get("snapshot"));
       const view =
         url.searchParams.get("view") ?? this.options.selectedView ?? zeroView;
       if (!accepted) {
@@ -4322,7 +4358,7 @@ export class DictionaryService {
           "account",
           "Account must be a positive safe integer.",
         );
-      const snapshot = await this.interpretedSnapshot(
+      const snapshot = await this.readSnapshot(
         url.searchParams.get("snapshot"),
       );
       const view =
