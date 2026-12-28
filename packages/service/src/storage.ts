@@ -4,6 +4,7 @@ import type {
   VerifiedRecordBinding,
 } from "./verified-records.ts";
 import type { Header } from "../../core/src/index.ts";
+import type { SubmissionFact, SubmissionMember } from "./submissions.ts";
 import type {
   SemanticRecordBinding,
   StoredSemanticRecord,
@@ -118,7 +119,17 @@ export interface Coordinator {
     snapshot: Snapshot,
     verifiedRecords: StoredVerifiedRecord[],
     semanticRecords: StoredSemanticRecord[],
+    submissions?: readonly SubmissionFact[],
   ): Promise<State | null>;
+  /** Indexed read of the local admission log. `below` is exclusive. */
+  readSubmissions?(
+    below: number | null,
+    limit: number,
+  ): Promise<(SubmissionFact & { number: number })[]>;
+  /** Ordered member for a later backup. This is not a public route. */
+  exportSubmissions?(): Promise<SubmissionMember>;
+  /** Install a member into an empty log. Replay must not create these rows. */
+  restoreSubmissions?(member: SubmissionMember): Promise<void>;
   /**
    * Bring derived storage to the current format before any use, if the store
    * has a derived format. An in-memory test double without one omits it.

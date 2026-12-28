@@ -403,6 +403,10 @@ pub fn valid_claim_rafsi(rafsi: &str) -> bool {
     jvc_core::validate_claim_rafsi(rafsi).is_ok()
 }
 #[wasm_bindgen]
+pub fn known_action_kind(kind: &str) -> bool {
+    jvc_core::known_action_kind(kind)
+}
+#[wasm_bindgen]
 pub fn is_https_address(text: &str) -> bool {
     jvc_core::is_https_address(text)
 }
@@ -650,7 +654,10 @@ fn rank_word_with_limits(
         if context_words.contains(publication.word.as_str()) {
             members.push(publication);
         }
-        if publication.word == word && publication.eligible != jvc_state::Eligibility::NotSelected {
+        if publication.word == word
+            && publication.eligible != jvc_state::Eligibility::NotSelected
+            && !publication.reasons.contains("not_selected")
+        {
             if publication.kind == "definition.publish" {
                 if evaluation
                     .receipts

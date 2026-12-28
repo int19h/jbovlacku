@@ -114,6 +114,10 @@ export async function startServer(directory: string, port: number, selectedView?
     const traversal = rich ? stateTraversalLimit(loadedView?.state_traversal_limit) : undefined;
     const service = new DictionaryService(objects, coordinator, {
       serverId: "synthetic-test", policyUrl: "https://example.invalid/policy",
+      // A local test harness: the development routes are open, and one network
+      // sends the whole activity, so the shared windows are off here.
+      allowPrototypeBatch: true,
+      writeRates: { minute: null, day: null },
       parts: new FilePartStore(join(directory, "package-parts")),
       selectedView: selectedView ?? options.selectedView ?? loadedView?.view,
       ...(rich ? {

@@ -146,6 +146,24 @@ The Node adapter accepts these environment variables:
 | `JVC_POLICY_URL`                  | Operator policy URL. The prototype placeholder is not a published policy.                                                         |
 | `JVC_SOURCE_URL`                  | Source code URL for the running software. The default is `https://github.com/int19h/jbovlacku`.                                   |
 | `JVC_PROTOTYPE_BATCH`             | Set `enabled` only for authorized local batch fixtures. The default disables batch admission.                                     |
+| `JVC_WRITE_LIMIT_MINUTE`          | Records per minute for each signing key and each client network. The default is 30. A whole number from 1 through 100000, or `off`. |
+| `JVC_WRITE_LIMIT_DAY`             | Records per day for the same two scopes. The default is 500. The same range, or `off`. An invalid value stops the start.            |
+| `JVC_STORAGE_QUOTA_BYTES`         | Unset by default. When set, a positive safe integer of bytes for the accepted inventory.                                           |
+
+The write controls apply to HTTP only. Direct service admission, the offline loader and the maintenance commands take no rate slot, no queue place and no quota check.
+One setting applies to both scopes. Disabling one window leaves the other intact, and two disabled windows create no rate store at all.
+The windows count charges in `(now - window, now]` over elapsed time, with durations of 60 and 86400 seconds. Counts live in memory and reset on restart.
+The windows and the hourly proxy warning read a monotonic clock, so a wall-clock step back cannot hold a window or repeat the warning. The arrival time of a submission stays wall-clock time.
+The first failing scope wins, the network before the key. When both windows bind, the longer wait wins and a tie goes to the day. The delay rounds up to whole seconds, at least one.
+A refusal charges nothing and never moves its own deadline. An earlier successful charge stands after a later rejection, cancellation, duplicate or storage failure.
+The history store holds at most 200000 live charges for all identities together. It expires old charges before it reports capacity, and it removes an identity once its last charge expires. A full store answers 503 `busy` with `Retry-After: 60`.
+The shared expiry list is cut when half of its entries are expired, so it holds fewer than twice the live count. That bound on live charges is what bounds the memory: each charge is one timestamp in its identity and one entry in the shared list, and each identity adds its key string and a map entry.
+Measured on one host with a full store of 200000 live charges, as incremental heap and external buffers after garbage collection. A dense fill, four identities holding 50000 charges each, keeps 11.2 MiB. A sparse fill, one network and 100000 distinct keys, keeps 67.4 MiB while the expiry list equals the live count, and 102.8 MiB once the list has grown to 300000 entries with 200000 still live. A rolling fill that keeps expiring while it fills keeps 89.1 MiB. The sampled peaks, which include allocations the collector has not yet freed, are 46.0, 119.2 and 171.6 MiB in that order. Every fill returns to the starting level once its charges expire.
+One active admission and 64 waiting places cover all three HTTP write routes. A request refused at the queue stores no object. The answer is built after the queue releases, so a receipt that waits for an evaluation holds no place.
+The public server accepts only action kinds that the one core catalog knows. A missing, non-string or unknown kind answers 422 `unknown_kind` at `/envelope/header/action/kind`. A signed action that is not an object, such as `null`, is the same refusal and never a 5xx. One helper reads the kind of a header, and reads still work when such a record came in offline. A known kind with an invalid action keeps its existing diagnostic.
+The local test servers open the development routes and disable the shared windows, because one network sends a whole test activity: the browser fixture server in `apps/web/playwright.config.ts`, the synthetic activity server, and the adapter comparison in `scripts/test-adapters.ts`. `scripts/measure-service-io.ts` opens the development routes because it posts an import selection. A developer who starts these scripts gets the same local settings. The public defaults have their own test in `apps/server/test/write-warning.test.ts`.
+`local-policy.json` in the data directory holds the write state and the refused keys. The [operator guide](operator.md#stop-writes-or-refuse-one-key) describes the file, its reload and its recovery.
+The server receives complete headers within 15 seconds and the whole request within 60 seconds of its start. Both timers end at complete receipt. A timeout answers 408 or closes the connection.
 
 Use the [operator guide](operator.md) for public server setup and proxy configuration.
 The adapter always answers for `localhost`, `127.0.0.1`, and `[::1]`, plus the host name of `JVC_PUBLIC_ORIGIN` and any `JVC_ALLOWED_HOSTS` entries.
@@ -413,7 +431,7 @@ An extraction format or body-validation change requires another projection of ex
 Compact extraction version 12 and semantic extraction version 8 apply the version 1 text, address, and reference count rules of the [format specification](format.md#3-bytes-identifiers-and-signatures).
 A stored row of an earlier version can hold an obsolete verdict, so the server derives it again from the original bytes.
 Restore requires the current checkpoint format for the saved state.
-The full checkpoint tag is `jvc-evaluation-checkpoint-v16`. The results checkpoint tag is `jvc-evaluation-results-v17`.
+The full checkpoint tag is `jvc-evaluation-checkpoint-v17`. The results checkpoint tag is `jvc-evaluation-results-v18`.
 Both restore paths derive the layout guard from records before they admit an append.
 The evaluator defines the full and results format versions in [incremental.rs](../crates/jvc-state/src/incremental.rs).
 Earlier derived rows require backfill before reuse. Original signed records remain unchanged.
@@ -694,6 +712,46 @@ It preserves batches, retry selections, spending charges, and profile suspension
 The next `run` uses operator admission and keeps earlier failed batches available for explicit retry selection.
 
 The [semantic index guide](semantic-search.md#handle-provider-rate-limits) describes backoff, explicit retries, and command output.
+
+## Recent submissions
+
+The coordinator keeps the list in `submissions` inside `coordinator.sqlite`.
+A new database creates that table empty.
+The server does not fill it from older receipts.
+`submissions` stores `number`, `event`, `admitted_at`, and `server`.
+`number` is the primary key and the arrival order.
+SQLite assigns the next number when a row omits it.
+`event` is unique.
+`admitted_at` is the server clock as UTC epoch milliseconds.
+`server` is the id of the server that accepted the row.
+The server checks `JVC_SERVER_ID` before it accepts records.
+The name is 1 to 128 characters from ASCII `!` through `~`.
+Only `POST /api/v1/events` adds a row, and only on the first admission of a qualifying native definition or rafsi claim.
+The insert uses the same transaction as the receipt.
+If the insert fails, the admission fails and the receipt is not kept.
+A bulk load, a report, a profile, a judgment, and a status change add no row.
+A later copy of the same event does not move the row.
+A read uses the completed snapshot.
+It does not scan the event table or the dictionary.
+The first page and each later page use an index range on `number`.
+One page shows at most 20 matches and examines at most 100 rows.
+`after` is the list number of the last row the previous page examined.
+The response does not name the snapshot or the view.
+A new row that arrives between pages does not repeat or skip an older row.
+Export reads with `SUBMISSION_EXPORT_SQL` inside one deferred read transaction.
+The statement selects `number`, `event`, `admitted_at`, and `server` from `submissions` in increasing order.
+A backup cut must run that statement inside its own transaction.
+`exportSubmissions` starts a separate transaction. It cannot join a wider cut.
+The member fields are `version`, `count`, `digest`, and `rows`.
+`version` is 1.
+`digest` is the content hash of the canonical JSON of `version`, `count`, and `rows`.
+The `digest` field is outside that JSON.
+Each row keeps its number, event id, arrival time, and server id.
+Restore writes into an empty list only.
+A damaged member, a list that is not empty, or a missing event stops the restore.
+It keeps the saved numbers and server ids.
+The next new row uses a number above the restored maximum.
+Restore does not change the dictionary manifest.
 
 ## Tests and evidence
 

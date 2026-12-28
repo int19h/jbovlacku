@@ -107,6 +107,11 @@ export default defineConfig({
         /(?:ux-polish-trust|private-names|personal-ranker(?:-states)?|store-upgrade-v7)\.test\.ts/,
       use: { browserName: "firefox" },
     },
+    {
+      name: "firefox-recent",
+      testMatch: /recent-page\.test\.ts/,
+      use: { browserName: "firefox" },
+    },
   ],
   outputDir: resolve(testRoot, "results"),
   use: {
@@ -127,6 +132,13 @@ export default defineConfig({
         JVC_SERVER_ID: "browser-test",
         JVC_PUBLIC_ORIGIN: `http://127.0.0.1:${webPort}`,
         JVC_FIXTURE: "seeded",
+        // Every test of a job shares this one server and one client network.
+        // The seed posts import selections, and the job sends far more than
+        // the public allowance, so the development routes are open and the
+        // shared windows are off here. The public defaults have their own test.
+        JVC_PROTOTYPE_BATCH: "enabled",
+        JVC_WRITE_LIMIT_MINUTE: "off",
+        JVC_WRITE_LIMIT_DAY: "off",
         JVC_FIXTURE_OUT: process.env.JVC_FIXTURE_FILE,
         JVC_FIXTURE_DELAY_MS: process.env.JVC_FIXTURE_DELAY_MS ?? "0",
       },

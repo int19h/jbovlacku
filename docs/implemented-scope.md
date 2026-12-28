@@ -51,6 +51,9 @@ A lock of the operating system lets one process at a time use a data directory. 
 The [operator guide](operator.md) describes health checks, restarts, and the files of the data directory.
 
 The Node.js server uses local object files and SQLite for admission, receipts, snapshots, search packages, and dictionary API reads.
+`GET /api/v1/recent` serves rows recorded on the first public admission of a native definition or rafsi claim.
+The service can export and restore that log as an ordered member.
+The backup command for this member is not built yet. A policy that removes withheld text is not built yet.
 Derived search package parts live in `package-parts/`, package manifests are served from memory, and parts outside cached package sets are deleted 60 minutes after their last reference.
 The native `jvc` command reads, writes, validates, and merges dictionary carriers. It also reads exact committed Git trees locally.
 Carrier reads and `jvc` file inputs have no total size quota by default. Optional local quotas can be set with the carrier `*_with_limits` forms. The `jvc --input-limit BYTES` flag applies only to direct FILE arguments, including `--selection FILE` and `--policy FILE` arguments. Carrier DIRECTORY and REPOSITORY reads use `ReadLimits`, not that flag. Per-file and per-record bounds stay in force, and JSONL inputs are read one record at a time.
@@ -80,6 +83,14 @@ A new empty directory takes the same path.
 Projection rows of an older core version go in pages, independently of that number.
 A stored pair of core versions marks that work done, so a start on a current directory scans neither projection table.
 The server refuses the legacy single-table coordinator blob. It does not convert it.
+
+HTTP dictionary writes carry a fair share for each signing key and each client network. The defaults are 30 envelopes a minute and 500 a day, and one setting applies to both scopes.
+A writer that reaches a limit keeps its signed record, and the browser sends it again later. A refusal charges nothing and never moves its own deadline.
+One active admission and 64 waiting places cover the three HTTP write routes, and a request refused there stores no object.
+The public server accepts only action kinds from the one core catalog. Direct offline admission still retains unknown signed records.
+`local-policy.json` lets the operator stop writes or refuse a key within ten seconds without a restart. Reads, search and AI help continue during a stop.
+An optional `JVC_STORAGE_QUOTA_BYTES` counts the canonical bytes of the distinct objects the accepted inventory references. It is off by default, and nothing else limits the size of the dictionary.
+The server receives complete headers within 15 seconds and the whole request within 60 seconds. A slow answer never cancels a write already in progress.
 
 The [trust boundaries](frontend.md#trust-boundaries) state the trust assumption. The [development guide](development.md#initial-lensisku-data) explains the offline backfill command.
 
@@ -212,6 +223,10 @@ Remote search includes them through its retired-results filter and shows each pu
 Reads pinned to an earlier retained snapshot use that snapshot's state. Word pages and remote searches also use their requested view.
 The author of a native definition can retire and restore it from the word page and the definition page, also with a successor key after an accepted handover. One signed record settles a conflict between devices.
 The card shows the status to every reader and shows the author the saved choice, its delivery and the known result. Rafsi claims and imported definitions have no such controls yet.
+
+`/recent` shows that log to a reader with no key and no downloaded package.
+The footer and an empty search link to it. A local package does not remove that empty-search link.
+A nonempty query does not add that link. The page shows at most 20 matches, dates use UTC, and retired rows stay hidden until the reader asks for them.
 
 ## Keys, identities, and delivery
 

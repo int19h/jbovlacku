@@ -8,8 +8,8 @@ mod account_checks;
 // unselected imports out, so a saved eligibility can differ from v14/v15.
 // v16/v17: a judgment of a rafsi claim is inert and an import status may not
 // name a cleared claim, so a saved receipt or register can differ.
-pub const CHECKPOINT_VERSION: &str = "jvc-evaluation-checkpoint-v16";
-const RESULTS_CHECKPOINT_VERSION: &str = "jvc-evaluation-results-v17";
+pub const CHECKPOINT_VERSION: &str = "jvc-evaluation-checkpoint-v17";
+const RESULTS_CHECKPOINT_VERSION: &str = "jvc-evaluation-results-v18";
 pub const MAX_INCREMENTAL_RECORDS: usize = 64;
 const APPENDS_BEFORE_REBASE: usize = MAX_INCREMENTAL_RECORDS;
 
@@ -2163,13 +2163,18 @@ fn check_saved_state(
                     | "account_authority_disabled"
                     | "lineage_pending"
                     | "lineage_invalid"
+                    | "safe_entries_ignored"
             ) {
                 return Err("receipt_reason");
             }
         }
+        let is_publication = matches!(node.kind.as_str(), "definition.publish" | "rafsi.publish");
+        let outside = receipt.reasons.contains("outside_retained_history");
         if receipt.reasons.contains("invalid_action") != !node.semantic
             || receipt.reasons.contains("own_history_pending")
-                != (node.semantic && !complete.contains(id.as_str()))
+                != (node.semantic
+                    && !complete.contains(id.as_str())
+                    && !(is_publication && outside))
             || receipt.reasons.contains("body_unavailable")
                 != (node.semantic
                     && node.body.is_none()
@@ -2368,10 +2373,8 @@ fn check_saved_state(
     let mut root_nodes: std::collections::HashMap<&str, Vec<&Node>> =
         std::collections::HashMap::new();
     let mut issuers = std::collections::HashSet::new();
-    let mut required_compromises = std::collections::HashSet::new();
-    let mut possible_compromises = std::collections::HashSet::new();
-    let mut required_pending_cutoffs = std::collections::HashSet::new();
-    let mut possible_pending_cutoffs = std::collections::HashSet::new();
+    let mut compromises = std::collections::HashSet::new();
+    let mut pending_cutoffs = std::collections::HashSet::new();
     let mut register_node_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut observed_claims_by_account: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut account_sets_by_key = std::collections::HashMap::new();
@@ -2410,41 +2413,14 @@ fn check_saved_state(
                         .push(node);
                 }
                 "identity.compromise" => {
-                    let mut definitely_valid = true;
-                    let mut possible = true;
-                    let mut pending = !complete.contains(node.id.as_str());
-                    for safe in node
-                        .action
-                        .view()
-                        .index("safe")
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                    {
-                        let Some(safe) = safe.as_str() else { continue };
-                        pending |= !complete.contains(safe);
-                        if let Some(prior) = nodes.get(safe) {
-                            if prior.issuer != node.issuer || prior.id == node.id {
-                                possible = false;
-                                break;
-                            }
-                            // A direct predecessor is in the own closure.
-                            // Other local IDs require a reachability test.
-                            definitely_valid &= complete.contains(node.id.as_str())
-                                && node.previous.binary_search(&prior.id).is_ok();
-                        }
-                    }
-                    if possible {
-                        possible_compromises.insert(node.issuer.as_str());
-                        if definitely_valid {
-                            required_compromises.insert(node.issuer.as_str());
-                        }
-                        if pending {
-                            possible_pending_cutoffs.insert(node.issuer.as_str());
-                            if definitely_valid {
-                                required_pending_cutoffs.insert(node.issuer.as_str());
-                            }
-                        }
+                    // A valid notice always applies; wrong safe entries are ignored,
+                    // so they neither invalidate the notice nor keep it pending. The
+                    // cutoff is pending exactly while the notice's own history is
+                    // incomplete.
+                    let pending = !complete.contains(node.id.as_str());
+                    compromises.insert(node.issuer.as_str());
+                    if pending {
+                        pending_cutoffs.insert(node.issuer.as_str());
                     }
                 }
                 "status.set" => {
@@ -2502,10 +2478,8 @@ fn check_saved_state(
             .get(actor)
             .is_some_and(|set| set.contains(&node.id));
         let incomplete = !complete.contains(node.id.as_str());
-        if ((incomplete || required_pending_cutoffs.contains(node.issuer.as_str())) && !suspended)
-            || (suspended
-                && !incomplete
-                && !possible_pending_cutoffs.contains(node.issuer.as_str()))
+        if ((incomplete || pending_cutoffs.contains(node.issuer.as_str())) && !suspended)
+            || (suspended && !incomplete && !pending_cutoffs.contains(node.issuer.as_str()))
         {
             return Err("lifecycle_suspended_history");
         }
@@ -2521,8 +2495,8 @@ fn check_saved_state(
     if lifecycle
         .compromised
         .iter()
-        .any(|key| !possible_compromises.contains(key.as_str()))
-        || required_compromises
+        .any(|key| !compromises.contains(key.as_str()))
+        || compromises
             .iter()
             .any(|key| !lifecycle.compromised.contains(*key))
     {
@@ -2627,10 +2601,8 @@ fn check_saved_state(
         return Err("publications_len");
     }
     let live_native = live_native_keys(lifecycle);
-    let keys_with_pending_cutoff = keys_reaching(
-        &lifecycle.successor,
-        required_pending_cutoffs.iter().copied(),
-    );
+    let keys_with_pending_cutoff =
+        keys_reaching(&lifecycle.successor, pending_cutoffs.iter().copied());
     let imports = saved
         .evaluation
         .policy
@@ -2683,8 +2655,14 @@ fn check_saved_state(
         {
             return Err("publication_fields");
         }
+        let excluded = saved.evaluation.receipts[id]
+            .reasons
+            .contains("outside_retained_history");
         let source_conflict = source_conflicts.contains(id);
         let mut expected_reasons = publication_reasons.remove(id.as_str()).unwrap();
+        if excluded {
+            expected_reasons.insert("outside_retained_history".into());
+        }
         if source_conflict {
             expected_reasons.insert("source_selection_conflict".into());
         }
@@ -2782,12 +2760,16 @@ fn check_saved_state(
             if contested {
                 expected_reasons.insert("contested_status_authority".into());
             }
-            let expected_status = if suspended || contested {
+            let expected_status = if excluded {
+                Status::Unavailable
+            } else if suspended || contested {
                 Status::Uncertain
             } else {
                 frontier_status
             };
-            if p.status != expected_status || (suspended && !p.status_frontier.is_empty()) {
+            if p.status != expected_status
+                || (suspended && !excluded && !p.status_frontier.is_empty())
+            {
                 return Err("publication_native_status");
             }
             // With no local cutoff, an unsuspended same-issuer command
@@ -2967,6 +2949,11 @@ fn check_saved_state(
                 } else {
                     frontier_status
                 };
+                let expected_status = if excluded {
+                    Status::Unavailable
+                } else {
+                    expected_status
+                };
                 // A carried frontier can belong to multiple candidates.
                 let can_be_conflicted = !standalone
                     && expected_status == Status::Deprecated
@@ -2980,12 +2967,14 @@ fn check_saved_state(
                 if !import_account_fields_empty(p) {
                     return Err("publication_import_account_fields");
                 }
-                let expected_status =
-                    if source_conflict || (!has_policy && p.kind == "definition.publish") {
-                        Status::Unavailable
-                    } else {
-                        Status::Active
-                    };
+                let expected_status = if excluded
+                    || source_conflict
+                    || (!has_policy && p.kind == "definition.publish")
+                {
+                    Status::Unavailable
+                } else {
+                    Status::Active
+                };
                 if p.status != expected_status {
                     return Err("publication_import_status");
                 }
@@ -3003,53 +2992,64 @@ fn check_saved_state(
         let receipt = &saved.evaluation.receipts[id];
         let own_pending = !complete.contains(id.as_str());
         let publication = saved.evaluation.publications.get(id);
+        let is_publication = matches!(node.kind.as_str(), "definition.publish" | "rafsi.publish");
+        let is_view = node.kind == "view.publish";
         let group_suspended = lifecycle
             .suspended
             .contains_key(saved_actor(lifecycle, &node.issuer));
         let outside = receipt.reasons.contains("outside_retained_history");
         let cutoff_pending = receipt.reasons.contains("cutoff_pending");
-        let incomplete_group =
-            !own_pending && group_suspended && publication.is_none() && node.kind != "view.publish";
+        let incomplete_group = !own_pending
+            && group_suspended
+            && publication.is_none()
+            && !is_view
+            && node.kind != "identity.compromise";
         if receipt.reasons.contains("incomplete_group") != incomplete_group
             || (outside
-                && (own_pending
+                && ((own_pending && !is_publication)
                     || (publication.is_none()
-                        && (incomplete_group || node.kind.starts_with("identity.")))
+                        && (incomplete_group
+                            || matches!(
+                                node.kind.as_str(),
+                                "identity.merge"
+                                    | "identity.transfer"
+                                    | "identity.accept"
+                                    | "identity.compromise"
+                            )))
                     || !(lifecycle.retired.contains(&node.issuer)
                         || lifecycle.compromised.contains(&node.issuer))))
             || (cutoff_pending
-                && (publication.is_none()
+                && ((publication.is_none() && !is_view)
                     || own_pending
                     || outside
-                    || !possible_pending_cutoffs.contains(node.issuer.as_str())))
-            || (publication.is_some()
+                    || !pending_cutoffs.contains(node.issuer.as_str())))
+            || ((publication.is_some() || is_view)
                 && !outside
                 && !own_pending
                 && !cutoff_pending
-                && required_pending_cutoffs.contains(node.issuer.as_str()))
+                && pending_cutoffs.contains(node.issuer.as_str()))
         {
             return Err("receipt_history");
         }
         let mut reasons = BTreeSet::new();
-        let mut interpretation = if own_pending {
+        if outside && is_publication {
+            reasons.insert("outside_retained_history".into());
+        } else if own_pending {
             reasons.insert("own_history_pending".to_owned());
-            Interpretation::Pending
         } else if incomplete_group {
             reasons.insert("incomplete_group".into());
-            Interpretation::Suspended
         } else if outside {
             reasons.insert("outside_retained_history".into());
-            Interpretation::Inert
         } else if cutoff_pending {
             reasons.insert("cutoff_pending".into());
-            Interpretation::Suspended
-        } else {
-            Interpretation::Effective
-        };
+        }
         if receipt.reasons.contains("body_unavailable") {
             reasons.insert("body_unavailable".into());
-            interpretation = Interpretation::Unavailable;
         }
+        if lifecycle.ignored_safe.contains_key(id) {
+            reasons.insert("safe_entries_ignored".into());
+        }
+        let mut interpretation = receipt_interpretation(&reasons, is_publication);
         if let Some(publication) = publication {
             for state in publication
                 .lineage
@@ -3120,6 +3120,11 @@ fn check_saved_state(
         rafsi_eligibilities(&saved.evaluation, |p| &expected_eligibility[&p.id])
     {
         expected_eligibility.insert(id, eligibility);
+    }
+    for (id, receipt) in &saved.evaluation.receipts {
+        if receipt.reasons.contains("outside_retained_history") {
+            expected_eligibility.insert(id.clone(), Eligibility::Inactive);
+        }
     }
     if saved
         .evaluation
@@ -3413,11 +3418,7 @@ fn check_saved_state(
             || lifecycle.compromised.contains(&node.issuer);
         let outside = receipt.reasons.contains("outside_retained_history");
         if receipt.reasons.contains("incomplete_group") != (history_complete && suspended)
-            || (outside
-                && (!history_complete
-                    || suspended
-                    || !local_cutoff
-                    || node.kind == "identity.profile"))
+            || (outside && (!history_complete || suspended || !local_cutoff))
         {
             return Err("receipt_register_history");
         }
@@ -3476,21 +3477,23 @@ fn check_saved_state(
                 return Err("receipt_register_target");
             }
         }
-        let initial_interpretation = if !history_complete {
-            Interpretation::Pending
-        } else if suspended {
-            Interpretation::Suspended
-        } else if outside {
-            Interpretation::Inert
-        } else {
-            Interpretation::Effective
-        };
-        let interpretation = match target_reason {
-            Some("invalid_target") => Interpretation::Inert,
-            Some(_) => Interpretation::Pending,
-            None if receipt.reasons.contains("body_unavailable") => Interpretation::Unavailable,
-            None => initial_interpretation,
-        };
+        let mut register_reasons = BTreeSet::new();
+        if !history_complete {
+            register_reasons.insert("own_history_pending".to_owned());
+        }
+        if history_complete && suspended {
+            register_reasons.insert("incomplete_group".to_owned());
+        }
+        if outside {
+            register_reasons.insert("outside_retained_history".to_owned());
+        }
+        if let Some(reason) = target_reason {
+            register_reasons.insert(reason.to_owned());
+        }
+        if receipt.reasons.contains("body_unavailable") {
+            register_reasons.insert("body_unavailable".to_owned());
+        }
+        let interpretation = receipt_interpretation(&register_reasons, false);
         let expected_reason_count = usize::from(!history_complete)
             + usize::from(history_complete && suspended)
             + usize::from(outside)
@@ -9205,8 +9208,8 @@ mod rebuild_tests {
 
         let full_json: Value = serde_json::from_slice(&full_bytes).unwrap();
         let result_json: Value = serde_json::from_slice(&result_bytes).unwrap();
-        assert_eq!(full_json["version"], json!("jvc-evaluation-checkpoint-v16"));
-        assert_eq!(result_json["version"], json!("jvc-evaluation-results-v17"));
+        assert_eq!(full_json["version"], json!("jvc-evaluation-checkpoint-v17"));
+        assert_eq!(result_json["version"], json!("jvc-evaluation-results-v18"));
         assert_eq!(full_json["record_count"], json!(1));
         assert_eq!(result_json["record_count"], json!(1));
         assert!(result_json.get("nodes").is_none());

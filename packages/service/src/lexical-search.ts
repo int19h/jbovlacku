@@ -23,6 +23,7 @@ import {
   PREVIEW_RAFSI_COUNT,
   PREVIEW_RAFSI_LENGTH,
 } from "../../search/src/preview-row.ts";
+import { claimCounts, rafsiInUse } from "./conversions.ts";
 
 /**
  * The fields a hit preview carries for its row: rafsi spellings for the
@@ -61,27 +62,35 @@ function wordRafsi(
 ): string[] {
   const assignments = new Map<
     string,
-    { first: [string, string | null]; shown: boolean }
+    { first: [string, string | null] | null; shown: boolean }
   >();
   for (const claim of claims) {
     const publication = evaluation.publications[claim[0]];
-    if (!publication?.assignment || publication.eligible === "not_selected")
+    if (
+      !publication?.assignment ||
+      publication.eligible === "not_selected" ||
+      publication.reasons?.includes("not_selected")
+    )
       continue;
-    const assignment = assignments.get(publication.assignment);
-    if (!assignment)
-      assignments.set(publication.assignment, {
-        first: claim,
-        shown: publication.eligible !== "inactive",
-      });
-    else {
-      if (claim[0] < assignment.first[0]) assignment.first = claim;
-      if (publication.eligible !== "inactive") assignment.shown = true;
+    // A claim that does not count (excluded, inert or bodyless) never hides
+    // one that counts: only counting claims become the first of an assignment.
+    // A preview shows the rafsi only when a claim is in use now (counts and is
+    // not retired), not merely when it counts.
+    const assignment = assignments.get(publication.assignment) ?? {
+      first: null,
+      shown: false,
+    };
+    if (claimCounts(evaluation, claim[0])) {
+      if (rafsiInUse(evaluation, claim[0])) assignment.shown = true;
+      if (!assignment.first || claim[0] < assignment.first[0])
+        assignment.first = claim;
     }
+    assignments.set(publication.assignment, assignment);
   }
   const spellings = new Set<string>();
   for (const { first, shown } of assignments.values()) {
-    const spelling = first[1];
-    if (shown && spelling !== null && spelling.length <= PREVIEW_RAFSI_LENGTH)
+    const spelling = first?.[1];
+    if (shown && spelling != null && spelling.length <= PREVIEW_RAFSI_LENGTH)
       spellings.add(spelling);
   }
   return [...spellings].sort().slice(0, PREVIEW_RAFSI_COUNT);

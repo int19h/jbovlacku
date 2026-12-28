@@ -6,6 +6,16 @@ import {
 import { BackgroundSemanticIndexer } from "./semantic/background.ts";
 import { languageTag } from "./language.ts";
 import { prepareAdmissionRecords } from "./admission-records.ts";
+import {
+  collectRecent,
+  isSubmissionAction,
+  recentItem,
+  recentRequest,
+  SERVER_NAME,
+  submissionVisible,
+  RetainedBodyError,
+  type SubmissionFact,
+} from "./submissions.ts";
 import { eligibleSemanticSource } from "./semantic/source.ts";
 import type { EmbeddingProfile } from "./semantic/types.ts";
 import { SemanticError } from "./semantic/types.ts";
@@ -71,7 +81,7 @@ import {
   type PackageRecord,
   type PackageSplitLimits,
 } from "./packages.ts";
-import { collectWord, lojbanWordId, virtualTarget } from "./conversions.ts";
+import { claimCounts, collectWord, lojbanWordId, virtualTarget } from "./conversions.ts";
 import { publicationsByWord } from "./word-publications.ts";
 import {
   authorSpelling,
@@ -85,6 +95,8 @@ import {
   inspectHostStoredBody,
   interpretDefinition,
   isHttpsOrigin,
+  actionKind,
+  knownActionKind,
   stripAcuteAccents,
   virtualDefinitionId,
   wordId,
@@ -94,7 +106,15 @@ import {
   type Evaluation,
   type EvaluationRequest,
   type VirtualDescriptor,
+  type PreparedAdmission,
 } from "../../core/src/index.ts";
+import {
+  OPEN_WRITE_POLICY,
+  WriteQueue,
+  WriteRates,
+  type WritePolicy,
+  type WriteRateSetting,
+} from "./write-gate.ts";
 import {
   MemoryPartStore,
   SnapshotEvents,
@@ -131,6 +151,7 @@ export class ApiError extends Error {
     message: string,
     public event: string | null = null,
     public field: string | null = null,
+    public retryAfter: number | null = null,
   ) {
     super(message);
   }
@@ -352,6 +373,11 @@ interface KeptAdmissionState {
   bodiesFrozen: readonly string[];
   bodyCounts: Map<string, number>;
   retainedBodySizes: Map<string, number>;
+  /** Sum of the distinct retained body sizes, counted once per hash and size. */
+  retainedBodyBytes: number;
+  /** Canonical object size of each accepted selection, by hash. */
+  selectionSizes: Map<string, number>;
+  selectionBytes: number;
   missingBodyEvents: Map<string, Set<string>>;
   snapshotEvents: SnapshotEvents;
   inventoryScratch: Uint8Array;
@@ -380,6 +406,14 @@ export interface ServiceOptions {
   reportError?: (error: unknown) => void;
   reportSemanticStatus?: (message: string) => void;
   allowPrototypeBatch?: boolean;
+  /** The local write policy. Without it, writes are open and no key is refused. */
+  writePolicy?: () => WritePolicy;
+  /** Window lengths for the HTTP write routes. Without them there are none. */
+  writeRates?: WriteRateSetting;
+  /** Monotonic milliseconds for the rate windows. Defaults to performance.now. */
+  elapsed?: () => number;
+  /** Canonical bytes the accepted inventory may reach. Unset means no quota. */
+  storageQuotaBytes?: number;
   /**
    * Lower response bounds, for tests of the cut states. A value above the
    * documented bound is ignored, so the contract never widens.
@@ -417,6 +451,10 @@ export class DictionaryService {
   private partReferences = new Map<string, number>();
   private cachedPackages = new Map<string, MaterializedPackages>();
   private now: () => number;
+  /** Monotonic source for the rate windows. The wall clock can step back. */
+  private elapsed: () => number;
+  private writeQueue = new WriteQueue();
+  private writeRates?: WriteRates;
   private assistance: AssistanceService;
   private semantic?: SemanticSearch;
   private backgroundSemantic?: BackgroundSemanticIndexer;
@@ -503,6 +541,10 @@ export class DictionaryService {
     public coordinator: Coordinator,
     public options: ServiceOptions,
   ) {
+    if (!SERVER_NAME.test(options.serverId))
+      throw new Error(
+        "JVC_SERVER_ID must be 1 to 128 characters from ASCII ! through ~.",
+      );
     if (!isPublicHttpsUrl(options.policyUrl))
       throw new Error(
         "policyUrl must be an absolute HTTPS URL without credentials.",
@@ -513,6 +555,13 @@ export class DictionaryService {
         "sourceUrl must be an absolute HTTPS URL without credentials.",
       );
     this.now = options.now ?? (() => Date.now());
+    this.elapsed = options.elapsed ?? (() => performance.now());
+    // Two disabled windows allocate no history at all.
+    if (
+      options.writeRates &&
+      (options.writeRates.minute !== null || options.writeRates.day !== null)
+    )
+      this.writeRates = new WriteRates(options.writeRates);
     const rawParts = options.parts ?? new MemoryPartStore();
     this.parts = {
       get: (hash) => rawParts.get(hash),
@@ -554,7 +603,7 @@ export class DictionaryService {
               "A selected definition is unavailable.",
             );
           const header = JSON.parse(new TextDecoder().decode(envelope)).header;
-          if (header.action.kind !== "definition.publish")
+          if (actionKind(header) !== "definition.publish")
             throw new AssistanceError(
               400,
               "context",
@@ -799,6 +848,7 @@ export class DictionaryService {
     return (this.initialized ??= (async () => {
       await this.coordinator.ensureDerivedFormat?.();
       await this.initializeCheckpoint();
+      await this.loadKeptState();
     })());
   }
   private touchPart(hash: string, at = this.now()) {
@@ -1024,6 +1074,8 @@ export class DictionaryService {
               const effectiveDefinitions = this.packageDefinitionIds(
                 session.state,
               );
+              const effectiveClaims = this.packageClaimIds(session.state);
+              const excludedClaims = this.packageExcludedClaimIds(session.state);
               if (
                 !payload.packages.searchRafsi ||
                 !payload.packages.searchMeta ||
@@ -1042,6 +1094,14 @@ export class DictionaryService {
                   payload.packages.effectiveDefinitions,
                   effectiveDefinitions,
                 ) ||
+                !sameEffectiveDefinitions(
+                  payload.packages.effectiveClaims,
+                  effectiveClaims,
+                ) ||
+                !sameEffectiveDefinitions(
+                  payload.packages.excludedClaims,
+                  excludedClaims,
+                ) ||
                 !(await this.hasAllPackageParts(payload.packages))
               )
                 payload.packages = await buildPackages(
@@ -1057,6 +1117,8 @@ export class DictionaryService {
                   this.parts,
                   this.options.packageSplitLimits,
                   (hash) => this.touchPart(hash),
+                  effectiveClaims,
+                  excludedClaims,
                 );
             } catch (error) {
               session.free();
@@ -1331,7 +1393,14 @@ export class DictionaryService {
       const kept =
         this.keptAdmission?.contentKey === contentKey
           ? this.keptAdmission
-          : await runWithTurns(this.buildKeptState(state, contentKey));
+          : await runWithTurns(
+              this.buildKeptState(
+                state,
+                contentKey,
+                this.keptAdmission?.selectionSizes,
+              ),
+            );
+      await this.learnSelectionSizes(state, kept);
       // The stored state can change during the turns.
       if (this.coordinator.contentKey !== contentKey) continue;
       this.keptAdmission = kept;
@@ -1342,13 +1411,18 @@ export class DictionaryService {
     if (this.keptAdmission?.contentKey === this.coordinator.contentKey)
       return this.keptAdmission;
     this.keptAdmission = runThrough(
-      this.buildKeptState(state, this.coordinator.contentKey),
+      this.buildKeptState(
+        state,
+        this.coordinator.contentKey,
+        this.keptAdmission?.selectionSizes,
+      ),
     );
     return this.keptAdmission;
   }
   private *buildKeptState(
     state: State,
     contentKey: symbol,
+    priorSelections?: Map<string, number>,
   ): Parts<KeptAdmissionState> {
     const ids = sorted(Object.keys(state.events));
     const envelopes = yield* KeptByteList.create(
@@ -1358,6 +1432,7 @@ export class DictionaryService {
     );
     const bodyCounts = new Map<string, number>();
     const retainedBodySizes = new Map<string, number>();
+    let retainedBodyBytes = 0;
     const missingBodyEvents = new Map<string, Set<string>>();
     const snapshotEvents = yield* SnapshotEvents.fromStateEvents(state.events, ids);
     for (let i = 0; i < ids.length; i++) {
@@ -1368,6 +1443,9 @@ export class DictionaryService {
         bodyCounts.set(ev.body_hash, (bodyCounts.get(ev.body_hash) ?? 0) + 1);
         if (ev.header.content) {
           const k = `${ev.body_hash}|${ev.header.content.bytes}`;
+          // Count each distinct body size once, in the pass that already runs.
+          if (!retainedBodySizes.has(k))
+            retainedBodyBytes += ev.header.content.bytes;
           retainedBodySizes.set(k, (retainedBodySizes.get(k) ?? 0) + 1);
         }
       }
@@ -1382,6 +1460,10 @@ export class DictionaryService {
     const sortedBodies = Object.freeze(sorted([...bodyCounts.keys()]));
     const eventIdsJson = yield* KeptByteList.create(true, ids, jsonEntryString);
     const bodiesJson = yield* KeptByteList.create(true, sortedBodies, jsonEntryString);
+    const selectionSizes = priorSelections ?? new Map<string, number>();
+    let selectionBytes = 0;
+    for (const hash of state.selections)
+      selectionBytes += selectionSizes.get(hash) ?? 0;
     return {
       contentKey,
       envelopes,
@@ -1390,6 +1472,9 @@ export class DictionaryService {
       bodiesFrozen: sortedBodies,
       bodyCounts,
       retainedBodySizes,
+      retainedBodyBytes,
+      selectionSizes,
+      selectionBytes,
       missingBodyEvents,
       snapshotEvents,
       inventoryScratch: new Uint8Array(0),
@@ -1402,8 +1487,11 @@ export class DictionaryService {
     nextSelections: string[],
     changedIds: readonly string[],
     known?: Map<string, string>,
+    pendingSelection?: { hash: string; bytes: number },
   ): Promise<{
     snapshot: Snapshot;
+    /** Canonical bytes of the accepted inventory after this staged change. */
+    bytes: number;
     commit: () => void;
     rollback: () => void;
   }> {
@@ -1475,6 +1563,38 @@ export class DictionaryService {
         prev: prevState.events[id],
         next: changedEvents[id],
       }));
+      // The quota counts the distinct objects of the accepted inventory only:
+      // envelopes without their line feeds, each retained body size once, and
+      // the selection objects. History, orphans and derived data stay out.
+      const pendingBodies = new Map<string, number>();
+      for (const { prev, next } of transitions) {
+        const pr = prev?.body_hash && prev.header.content ? `${prev.body_hash}|${prev.header.content.bytes}` : null;
+        const nr = next.body_hash && next.header.content ? `${next.body_hash}|${next.header.content.bytes}` : null;
+        if (pr === nr) continue;
+        if (pr) pendingBodies.set(pr, (pendingBodies.get(pr) ?? 0) - 1);
+        if (nr) pendingBodies.set(nr, (pendingBodies.get(nr) ?? 0) + 1);
+      }
+      let bodyBytesDelta = 0;
+      for (const [key, delta] of pendingBodies) {
+        const old = kept.retainedBodySizes.get(key) ?? 0;
+        const size = Number(key.slice(key.lastIndexOf("|") + 1));
+        if (old === 0 && old + delta > 0) bodyBytesDelta += size;
+        else if (old > 0 && old + delta <= 0) bodyBytesDelta -= size;
+      }
+      if (pendingSelection && !kept.selectionSizes.has(pendingSelection.hash)) {
+        kept.selectionSizes.set(pendingSelection.hash, pendingSelection.bytes);
+        undo.push(() => kept.selectionSizes.delete(pendingSelection.hash));
+      }
+      const selectionDelta = pendingSelection?.bytes ?? 0;
+      // Staged now and taken back on rollback, so a refusal or a failed
+      // commit leaves every field of the kept state as it was.
+      kept.retainedBodyBytes += bodyBytesDelta;
+      kept.selectionBytes += selectionDelta;
+      undo.push(() => {
+        kept.retainedBodyBytes -= bodyBytesDelta;
+        kept.selectionBytes -= selectionDelta;
+      });
+      const bytes = this.keptBytes(kept);
       return {
         snapshot: {
           snapshot: contentHash(manifestBytes),
@@ -1484,6 +1604,7 @@ export class DictionaryService {
           bodies,
           import_selections: selections,
         },
+        bytes,
         rollback,
         commit: () => {
           for (const [bh, delta] of bodyDeltas) {
@@ -1491,17 +1612,12 @@ export class DictionaryService {
             if (c > 0) kept.bodyCounts.set(bh, c);
             else kept.bodyCounts.delete(bh);
           }
+          for (const [key, delta] of pendingBodies) {
+            const c = (kept.retainedBodySizes.get(key) ?? 0) + delta;
+            if (c > 0) kept.retainedBodySizes.set(key, c);
+            else kept.retainedBodySizes.delete(key);
+          }
           for (const { id, prev, next } of transitions) {
-            const pr = prev?.body_hash && prev.header.content ? `${prev.body_hash}|${prev.header.content.bytes}` : null;
-            const nr = next.body_hash && next.header.content ? `${next.body_hash}|${next.header.content.bytes}` : null;
-            if (pr !== nr) {
-              if (pr) {
-                const c = (kept.retainedBodySizes.get(pr) ?? 0) - 1;
-                if (c > 0) kept.retainedBodySizes.set(pr, c);
-                else kept.retainedBodySizes.delete(pr);
-              }
-              if (nr) kept.retainedBodySizes.set(nr, (kept.retainedBodySizes.get(nr) ?? 0) + 1);
-            }
             const pw = prev?.header.content && prev.body_hash !== prev.header.content.hash ? `${prev.header.content.hash}|${prev.header.content.bytes}` : null;
             const nw = next.header.content && next.body_hash !== next.header.content.hash ? `${next.header.content.hash}|${next.header.content.bytes}` : null;
             if (pw !== nw) {
@@ -1583,6 +1699,8 @@ export class DictionaryService {
     const pending = this.evaluation(snapshot)
       .then(async (evaluation) => {
         const effectiveDefinitions = this.packageDefinitionIds(evaluation);
+        const effectiveClaims = this.packageClaimIds(evaluation);
+        const excludedClaims = this.packageExcludedClaimIds(evaluation);
         const base = this.packageBases.get(snapshot.snapshot);
         previous = base
           ? await this.packageCache.get(base.snapshot)
@@ -1600,6 +1718,8 @@ export class DictionaryService {
             previous.effectiveDefinitions,
             effectiveDefinitions,
           ) &&
+          sameEffectiveDefinitions(previous.effectiveClaims, effectiveClaims) &&
+          sameEffectiveDefinitions(previous.excludedClaims, excludedClaims) &&
           (await this.hasAllPackageParts(previous))
         ) {
           this.touchPackageSet(previous);
@@ -1618,6 +1738,8 @@ export class DictionaryService {
           this.parts,
           this.options.packageSplitLimits,
           (hash) => this.touchPart(hash),
+          effectiveClaims,
+          excludedClaims,
         );
       })
       .then(async (built) => {
@@ -1729,13 +1851,33 @@ export class DictionaryService {
     );
   }
   private packageDefinitionIds(evaluation: Evaluation): string[] | null {
+    return this.packagePublicationIds(evaluation, "definition.publish");
+  }
+  private packageClaimIds(evaluation: Evaluation): string[] | null {
+    return this.packagePublicationIds(evaluation, "rafsi.publish");
+  }
+  /** Excluded rafsi claims, for the missing-evidence question apart from counting. */
+  private packageExcludedClaimIds(evaluation: Evaluation): string[] | null {
+    if (evaluation.reasons.includes("resource_unavailable")) return null;
+    return sorted(
+      Object.keys(evaluation.publications).filter(
+        (id) =>
+          evaluation.publications[id].kind === "rafsi.publish" &&
+          evaluation.receipts[id]?.reasons.includes("outside_retained_history"),
+      ),
+    );
+  }
+  /** A publication counts under one condition: an effective receipt. */
+  private packagePublicationIds(
+    evaluation: Evaluation,
+    kind: "definition.publish" | "rafsi.publish",
+  ): string[] | null {
     if (evaluation.reasons.includes("resource_unavailable")) return null;
     // A missing selected view does not invalidate graph and body receipts.
     return sorted(
       Object.keys(evaluation.publications).filter(
         (id) =>
-          evaluation.publications[id].kind === "definition.publish" &&
-          evaluation.receipts[id]?.interpretation === "effective",
+          evaluation.publications[id].kind === kind && claimCounts(evaluation, id),
       ),
     );
   }
@@ -1830,7 +1972,7 @@ export class DictionaryService {
   }
   private async requireView(snapshot: Snapshot, view: string): Promise<void> {
     const event = snapshot.events.get(view);
-    if (!event || event.header.action.kind !== "view.publish")
+    if (!event || actionKind(event.header) !== "view.publish")
       throw new ApiError(
         404,
         "view_unavailable",
@@ -2182,7 +2324,7 @@ export class DictionaryService {
             await builder.removeRecord(id);
             if (
               ["definition.publish", "rafsi.publish"].includes(
-                String(baseSnapshot.events.get(id)!.header.action.kind),
+                String(actionKind(baseSnapshot.events.get(id)!.header)),
               )
             ) {
               const records = mutableRecords();
@@ -2213,7 +2355,7 @@ export class DictionaryService {
         if (
           record ||
           ["definition.publish", "rafsi.publish"].includes(
-            String(baseSnapshot?.events.get(id)?.header.action.kind),
+            String(actionKind(baseSnapshot?.events.get(id)?.header ?? {})),
           )
         ) {
           const records = mutableRecords();
@@ -2268,6 +2410,7 @@ export class DictionaryService {
     const event = snapshot.events.get(id);
     if (!event) throw new ApiError(404, "missing", "Event is unavailable.", id);
     let derived: Evaluation["receipts"][string] | undefined;
+    let ignoredSafe: string[] | undefined;
     let reasons = ["evaluation_unavailable"];
     let bodyInvalid = false;
     let receiptSnapshot: string | null = snapshot.snapshot;
@@ -2276,10 +2419,6 @@ export class DictionaryService {
       if (this.backgroundError && !this.background)
         this.queueMaterialization(snapshot);
       const complete = this.completed;
-      const key =
-        complete?.snapshot.snapshot +
-        "|" +
-        (this.options.selectedView ?? zeroView);
       const previous = complete?.snapshot.events.get(id);
       if (
         previous?.envelope_hash === event.envelope_hash &&
@@ -2298,6 +2437,7 @@ export class DictionaryService {
           reasons = ["evaluation_resource_unavailable"];
         }
         derived = state?.receipts[id];
+        ignoredSafe = state?.lifecycle.ignored_safe[id];
       } else {
         receiptSnapshot = null;
         reasons = ["index_lag", "evaluation_pending"];
@@ -2317,7 +2457,9 @@ export class DictionaryService {
       }
     } else
       try {
-        derived = (await this.evaluation(snapshot)).receipts[id];
+        const state = await this.evaluation(snapshot);
+        derived = state.receipts[id];
+        ignoredSafe = state.lifecycle.ignored_safe[id];
       } catch (error) {
         if (
           !(error instanceof ApiError) ||
@@ -2356,26 +2498,170 @@ export class DictionaryService {
       snapshot: receiptSnapshot,
       view: this.options.selectedView ?? zeroView,
       reasons: derived?.reasons ?? reasons,
+      ...(ignoredSafe ? { ignored_safe: ignoredSafe } : {}),
       envelope_hash: event.envelope_hash,
       body_hash: event.body_hash,
     };
   }
-  async admit(bytes: Uint8Array): Promise<Response> {
-    const result = await this.admitMany([bytes]);
-    return json(
-      result.receipts[0],
-      result.receipts[0].admission === "accepted" ? 201 : 200,
-    );
-  }
-  async admitMany(requests: Uint8Array[]) {
-    if (this.options.asyncMaterialization) await this.initialize();
-    if (requests.length < 1 || requests.length > 3000)
+  /** The batch cap, shared by the offline and the HTTP batch routes. */
+  private batchLength(count: number): void {
+    if (count < 1 || count > 3000)
       throw new ApiError(
         413,
         "size",
         "Batch must contain 1 through 3000 events.",
       );
-    const prepared = requests.map(prepareAdmission);
+  }
+  private writePolicy(): WritePolicy {
+    return this.options.writePolicy?.() ?? OPEN_WRITE_POLICY;
+  }
+  /** The public server accepts only kinds the one core catalog knows. */
+  private checkKnownKinds(prepared: readonly PreparedAdmission[]): void {
+    for (const p of prepared)
+      if (!knownActionKind(actionKind(p.header)))
+        throw new ApiError(
+          422,
+          "unknown_kind",
+          "This server does not accept this action kind.",
+          p.id,
+          "/envelope/header/action/kind",
+        );
+  }
+  /** The accepted inventory bytes now, from the kept state. */
+  private keptBytes(kept: KeptAdmissionState): number {
+    return (
+      kept.envelopes.bytes().byteLength -
+      kept.envelopes.ids.length +
+      kept.retainedBodyBytes +
+      kept.selectionBytes
+    );
+  }
+  /** Refuse growth past the quota only. Equality and no growth always pass. */
+  private checkQuota(currentBytes: number, nextBytes: number): void {
+    const quota = this.options.storageQuotaBytes;
+    if (quota === undefined) return;
+    if (nextBytes > quota && nextBytes > currentBytes)
+      throw new ApiError(
+        503,
+        "storage_quota",
+        "This server has no room for more records at the moment. The browser sends the record again later.",
+        null,
+        null,
+        3600,
+      );
+  }
+  /** Read the canonical size of each accepted selection once, under the lock. */
+  private async learnSelectionSizes(
+    state: State,
+    kept: KeptAdmissionState,
+  ): Promise<void> {
+    for (const hash of state.selections) {
+      if (kept.selectionSizes.has(hash)) continue;
+      const raw = await this.objects.get(hash);
+      const size = raw?.byteLength ?? 0;
+      kept.selectionSizes.set(hash, size);
+      kept.selectionBytes += size;
+    }
+  }
+  /** One rate slot, or the refusal that names the scope and the wait. */
+  private takeRate(scope: "key" | "network", id: string): void {
+    if (!this.writeRates) return;
+    const decision = this.writeRates.take(scope, id, this.elapsed());
+    if (decision.kind === "ok") return;
+    if (decision.kind === "capacity")
+      throw new ApiError(503, "busy", "Admission is busy.", null, null, 60);
+    throw new ApiError(
+      429,
+      "write_limit",
+      `This ${decision.scope} reached the limit of ${decision.limit} records each ${decision.period} on this server. The browser sends the record again later.`,
+      null,
+      null,
+      decision.retryAfter,
+    );
+  }
+  /** The stop and the refused keys, for one event or a whole batch. */
+  private checkWritePolicy(prepared: readonly PreparedAdmission[]): void {
+    const policy = this.writePolicy();
+    if (policy.writes === "stopped")
+      throw new ApiError(
+        503,
+        "writes_stopped",
+        "This server does not accept new records at the moment. The browser sends the record again later.",
+        null,
+        null,
+        300,
+      );
+    for (const p of prepared)
+      if (policy.refusedKeys.has(p.header.issuer))
+        throw new ApiError(
+          403,
+          "admission_refused",
+          "This server does not accept records from this key.",
+          p.id,
+        );
+  }
+  /** One active place and 64 waiting places, released on every exit. */
+  private async queued<T>(op: () => Promise<T>): Promise<T> {
+    const release = await this.writeQueue.enter();
+    if (!release)
+      throw new ApiError(
+        503,
+        "busy",
+        "Admission is busy.",
+        null,
+        null,
+        1,
+      );
+    try {
+      return await op();
+    } finally {
+      release();
+    }
+  }
+  /** The HTTP single-event route. Direct admission stays independent. */
+  private async httpEvent(
+    request: Request,
+    network: string,
+  ): Promise<Response> {
+    this.checkWritePolicy([]);
+    this.takeRate("network", network);
+    const prepared = prepareAdmission(await this.requestBytes(request));
+    this.checkKnownKinds([prepared]);
+    this.checkWritePolicy([prepared]);
+    this.takeRate("key", prepared.header.issuer);
+    const { outcome } = await this.queued(() =>
+      this.admitPrepared([prepared], true, true),
+    );
+    const [receipt] = await this.receiptsFor([prepared], outcome);
+    return json(receipt, receipt.admission === "accepted" ? 201 : 200);
+  }
+  async admit(bytes: Uint8Array, recordSubmissions = false): Promise<Response> {
+    const result = await this.admitMany([bytes], recordSubmissions);
+    return json(
+      result.receipts[0],
+      result.receipts[0].admission === "accepted" ? 201 : 200,
+    );
+  }
+  async admitMany(requests: Uint8Array[], recordSubmissions = false) {
+    this.batchLength(requests.length);
+    const { prepared, outcome } = await this.admitPrepared(
+      requests.map(prepareAdmission),
+      false,
+      recordSubmissions,
+    );
+    return {
+      snapshot: outcome.snapshot.snapshot,
+      receipts: await this.receiptsFor(prepared, outcome),
+    };
+  }
+  /** Store prepared records and commit them. Only the HTTP routes gate this. */
+  private async admitPrepared(
+    prepared: PreparedAdmission[],
+    gated: boolean,
+    recordSubmissions = false,
+  ) {
+    if (this.options.asyncMaterialization) await this.initialize();
+    if (gated) this.checkWritePolicy(prepared);
     const projections = new Map<string, StoredVerifiedRecord>();
     const semanticProjections = new Map<string, StoredSemanticRecord>();
     const preparedEnvelopes = new Map<string, string>();
@@ -2404,12 +2690,14 @@ export class DictionaryService {
     }
     const outcome = await this.withAdmissionLock(async () => {
       for (let attempt = 0; attempt < 20; attempt++) {
+        if (gated) this.checkWritePolicy(prepared);
         const state = await this.coordinator.load();
         const kept = this.ensureKeptState(state);
         const overrides = new Map<string, StoredEvent>();
         const batchBodies = new Set<string>();
         const batchWaiters = new Map<string, Set<string>>();
         const appended: { position: number; id: string }[] = [];
+        const submissions: SubmissionFact[] = [];
         let nextPosition = state.position;
         const admissions: string[] = [];
         let changed = false;
@@ -2446,7 +2734,15 @@ export class DictionaryService {
           if (!old || preferred || old.body_hash !== bodyHash) {
             changed = true;
             changedIds.add(p.id);
-            if (!old) appended.push({ position: ++nextPosition, id: p.id });
+            if (!old) {
+              appended.push({ position: ++nextPosition, id: p.id });
+              if (recordSubmissions && isSubmissionAction(p.header, p.action_valid))
+                submissions.push({
+                  event: p.id,
+                  admitted_at: this.now(),
+                  server: this.options.serverId,
+                });
+            }
             overrides.set(p.id, {
               envelope_hash: preferred ? p.envelope_hash : old.envelope_hash,
               body_hash: bodyHash,
@@ -2505,6 +2801,7 @@ export class DictionaryService {
             projections,
             semanticProjections,
           );
+        const beforeBytes = this.keptBytes(kept);
         const staged = await this.stageSnapshot(
           kept,
           state,
@@ -2515,6 +2812,7 @@ export class DictionaryService {
         );
         let committed = false;
         try {
+          if (gated) this.checkQuota(beforeBytes, staged.bytes);
           const { snapshot } = staged;
           const nextRevision = state.revision + 1;
           const committedState = await this.coordinator.applyAdmission(
@@ -2531,6 +2829,7 @@ export class DictionaryService {
             snapshot,
             verified,
             semanticRecords,
+            submissions,
           );
           committed = committedState !== null;
           if (committed && committedState) {
@@ -2560,14 +2859,22 @@ export class DictionaryService {
       }
       throw new ApiError(503, "busy", "Admission is busy.");
     });
-    return {
-      snapshot: outcome.snapshot.snapshot,
-      receipts: await Promise.all(
-        prepared.map((p, i) =>
-          this.receipt(p.id, outcome.admissions[i], outcome.snapshot, outcome.positions[i]),
-        ),
+    return { prepared, outcome };
+  }
+  /** Building a receipt can wait for an evaluation, so it runs outside the queue. */
+  private async receiptsFor(
+    prepared: readonly PreparedAdmission[],
+    outcome: {
+      snapshot: Snapshot;
+      admissions: string[];
+      positions: number[];
+    },
+  ) {
+    return Promise.all(
+      prepared.map((p, i) =>
+        this.receipt(p.id, outcome.admissions[i], outcome.snapshot, outcome.positions[i]),
       ),
-    };
+    );
   }
   /** A configured bound, never above the documented one. */
   private bound(
@@ -2691,19 +2998,21 @@ export class DictionaryService {
             field: error instanceof ApiError ? error.field : null,
           },
           error.status,
-          error instanceof PatternError && error.code === "search_busy"
-            ? { "Retry-After": "1" }
-            : (error instanceof AssistanceError ||
-                  error instanceof SemanticError) &&
-                typeof error.retryAfterMs === "number" &&
-                Number.isFinite(error.retryAfterMs) &&
-                error.retryAfterMs > 0
-              ? {
-                  "Retry-After": String(
-                    Math.max(1, Math.ceil(error.retryAfterMs / 1000)),
-                  ),
-                }
-              : {},
+          error instanceof ApiError && error.retryAfter !== null
+            ? { "Retry-After": String(error.retryAfter) }
+            : error instanceof PatternError && error.code === "search_busy"
+              ? { "Retry-After": "1" }
+              : (error instanceof AssistanceError ||
+                    error instanceof SemanticError) &&
+                  typeof error.retryAfterMs === "number" &&
+                  Number.isFinite(error.retryAfterMs) &&
+                  error.retryAfterMs > 0
+                ? {
+                    "Retry-After": String(
+                      Math.max(1, Math.ceil(error.retryAfterMs / 1000)),
+                    ),
+                  }
+                : {},
         );
       else if (isAbortError(request.signal, error))
         response = json(
@@ -2758,6 +3067,71 @@ export class DictionaryService {
       throw new ApiError(400, "path", "Request path encoding is invalid.");
     }
   }
+  private async recent(url: URL): Promise<Response> {
+    const parsed = recentRequest(url.searchParams);
+    if (!parsed.ok)
+      throw new ApiError(parsed.status, parsed.code, parsed.message);
+    if (!this.coordinator.readSubmissions)
+      throw new ApiError(
+        503,
+        "resource_unavailable",
+        "The recent list is unavailable.",
+      );
+    const snapshot = await this.interpretedSnapshot(null);
+    const view = this.options.selectedView ?? zeroView;
+    this.identifier(view, "jve1:");
+    await this.requireView(snapshot, view);
+    const evaluation = await this.evaluation(snapshot, view);
+    if (!evaluation.available)
+      throw new ApiError(
+        503,
+        "resource_unavailable",
+        "Selected view cannot be evaluated.",
+      );
+    const read = this.coordinator.readSubmissions.bind(this.coordinator);
+    let collected;
+    try {
+      collected = await collectRecent(
+        read,
+        parsed.after,
+        (row) => {
+          const event = snapshot.events.get(row.event);
+          return submissionVisible(
+            event,
+            evaluation.receipts[row.event],
+            evaluation.publications[row.event],
+            parsed.retired,
+          );
+        },
+        async (row) => {
+          await eventLoopTurn();
+          const event = snapshot.events.get(row.event);
+          const status = evaluation.publications[row.event]?.status;
+          if (!event?.body_hash || !status) throw new RetainedBodyError(row.event);
+          const bytes = await this.objects.get(event.body_hash);
+          return recentItem(
+            row,
+            event.header,
+            status,
+            inspectHostStoredBody(event.header, bytes),
+          );
+        },
+      );
+    } catch (error) {
+      if (error instanceof RetainedBodyError)
+        throw new ApiError(
+          503,
+          "storage_unavailable",
+          error.message,
+          error.event,
+        );
+      throw error;
+    }
+    return json({
+      items: collected.items,
+      next: collected.next === null ? null : String(collected.next),
+    });
+  }
   private async route(request: Request, network: string): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/api/health/live")
@@ -2780,6 +3154,7 @@ export class DictionaryService {
         },
       });
     if (request.method === "POST" && path === "/prototype/batch") {
+      this.checkWritePolicy([]);
       if (!this.options.allowPrototypeBatch)
         throw new ApiError(
           503,
@@ -2802,7 +3177,23 @@ export class DictionaryService {
         : text.split("\n");
       if (lines.some((line) => line.length === 0))
         throw new ApiError(400, "transport", "Batch contains a blank line.");
-      return json(await this.admitMany(lines.map(utf8)), 201);
+      this.batchLength(lines.length);
+      const prepared = lines.map((line) => prepareAdmission(utf8(line)));
+      this.checkKnownKinds(prepared);
+      this.checkWritePolicy(prepared);
+      const admitted = await this.queued(() =>
+        this.admitPrepared(prepared, true),
+      );
+      return json(
+        {
+          snapshot: admitted.outcome.snapshot.snapshot,
+          receipts: await this.receiptsFor(
+            admitted.prepared,
+            admitted.outcome,
+          ),
+        },
+        201,
+      );
     }
     const assistance = await this.assistance.route(
       request,
@@ -2887,42 +3278,65 @@ export class DictionaryService {
       );
     }
     if (request.method === "POST" && path === "/events")
-      return this.admit(await this.requestBytes(request));
+      return this.httpEvent(request, network);
     if (request.method === "POST" && path === "/import-selections") {
+      this.checkWritePolicy([]);
+      if (!this.options.allowPrototypeBatch)
+        throw new ApiError(
+          403,
+          "selection_refused",
+          "This server does not accept import selections.",
+        );
       const selection = prepareSelection(
         await this.requestBytes(request, 16 * 1024 * 1024),
       );
-      await this.objects.put(selection.hash, utf8(selection.canonical));
-      this.importSelections.set(selection.hash, selection.ids);
-      return this.withAdmissionLock(async () => {
-        for (let attempt = 0; attempt < 20; attempt++) {
-          const state = await this.coordinator.load();
-          const kept = this.ensureKeptState(state);
-          if (state.selections.includes(selection.hash)) {
-            return json({ hash: selection.hash, bytes: selection.bytes, count: selection.count });
-          }
-          const next = {
-            ...state,
-            revision: state.revision + 1,
-            selections: [...state.selections, selection.hash],
-          };
-          const staged = await this.stageSnapshot(kept, state, {}, next.selections, []);
-          let committed = false;
-          try {
-            next.snapshot = staged.snapshot.snapshot;
-            committed = await this.coordinator.compareAndSwap(state.revision, next, staged.snapshot, []);
-            if (committed) {
-              staged.commit();
-              this.snapshotRevisions.set(staged.snapshot.snapshot, next.revision);
-              this.rememberDelta(staged.snapshot.snapshot, state.snapshot, []);
-              if (this.options.asyncMaterialization) this.queueMaterialization(staged.snapshot);
-              return json({ hash: selection.hash, bytes: selection.bytes, count: selection.count }, 201);
+      return this.queued(async () => {
+        this.checkWritePolicy([]);
+        await this.objects.put(selection.hash, utf8(selection.canonical));
+        return this.withAdmissionLock(async () => {
+          for (let attempt = 0; attempt < 20; attempt++) {
+            this.checkWritePolicy([]);
+            const state = await this.coordinator.load();
+            const kept = this.ensureKeptState(state);
+            if (state.selections.includes(selection.hash)) {
+              this.importSelections.set(selection.hash, selection.ids);
+              return json({ hash: selection.hash, bytes: selection.bytes, count: selection.count });
             }
-          } finally {
-            if (!committed) staged.rollback();
+            const next = {
+              ...state,
+              revision: state.revision + 1,
+              selections: [...state.selections, selection.hash],
+            };
+            const beforeBytes = this.keptBytes(kept);
+            const staged = await this.stageSnapshot(
+              kept,
+              state,
+              {},
+              next.selections,
+              [],
+              undefined,
+              { hash: selection.hash, bytes: selection.bytes },
+            );
+            let committed = false;
+            try {
+              this.checkQuota(beforeBytes, staged.bytes);
+              next.snapshot = staged.snapshot.snapshot;
+              committed = await this.coordinator.compareAndSwap(state.revision, next, staged.snapshot, []);
+              if (committed) {
+                staged.commit();
+                // The cache names a selection only once it is committed.
+                this.importSelections.set(selection.hash, selection.ids);
+                this.snapshotRevisions.set(staged.snapshot.snapshot, next.revision);
+                this.rememberDelta(staged.snapshot.snapshot, state.snapshot, []);
+                if (this.options.asyncMaterialization) this.queueMaterialization(staged.snapshot);
+                return json({ hash: selection.hash, bytes: selection.bytes, count: selection.count }, 201);
+              }
+            } finally {
+              if (!committed) staged.rollback();
+            }
           }
-        }
-        throw new ApiError(503, "busy", "Selection admission is busy.");
+          throw new ApiError(503, "busy", "Selection admission is busy.");
+        });
       });
     }
     if (request.method === "POST" && path === "/search") {
@@ -2984,6 +3398,7 @@ export class DictionaryService {
       !(request.method === "POST" && path === "/search")
     )
       throw new ApiError(405, "method", "Method is not supported.");
+    if (path === "/recent") return this.recent(url);
     if (path === "/embedding-profiles") {
       if (
         [...url.searchParams.keys()].some(
@@ -3802,7 +4217,7 @@ export class DictionaryService {
         other: 0,
       };
       for (const id of own) {
-        const kind = snapshot.events.get(id)!.header.action.kind;
+        const kind = actionKind(snapshot.events.get(id)!.header);
         if (kind === "definition.publish") counts.definitions++;
         else if (kind === "rafsi.publish") counts.rafsi++;
         else if (kind === "judgment.set") counts.judgments++;

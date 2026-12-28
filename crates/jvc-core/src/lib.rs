@@ -21,7 +21,9 @@ pub use json::{
     parse_transport_json,
 };
 pub use record::*;
-pub use schema::{is_language_tag, validate_action, validate_body, validate_scope};
+pub use schema::{
+    is_language_tag, known_action_kind, validate_action, validate_body, validate_scope,
+};
 use serde::{Deserialize, Serialize};
 pub use signature::{identity_from_seed, sshsig_armor, sshsig_from_armor, verify_ed25519_profile};
 use std::fmt;

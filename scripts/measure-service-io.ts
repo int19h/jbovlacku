@@ -81,6 +81,8 @@ try {
     serverId: "measurement",
     policyUrl: "https://example.invalid/policy",
     selectedView: process.env.JVC_ADAPTER_VIEW,
+    // A local measurement posts an import selection through the HTTP route.
+    allowPrototypeBatch: true,
   });
   sample("before_batch");
   const started = performance.now();
