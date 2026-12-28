@@ -227,8 +227,8 @@ The browser keeps the same shared core and inline evaluation path.
 Without an explicit snapshot, word, search, identity, account, and package reads use the last completed snapshot.
 The manifest also names that completed snapshot. Interpreted results name their snapshot and view.
 Raw replication reads can expose the newer accepted inventory and name its snapshot.
-Ordinary own-history loads use the manifest's completed snapshot, including loads on word, person, and trust pages.
-Only final own-history scans before handover, compromise, and acceptance recovery select the accepted snapshot.
+Every own-history load uses the accepted snapshot, so the parents of a new record never wait for an evaluation.
+Only the handovers of the own key come from the completed snapshot. While the server has no evaluation, the browser uses the handovers that the server confirmed before.
 
 Lifecycle safety scans discover a peer's accepted snapshot through the first unpinned identity-heads page.
 They pin later head pages, activity pages, and signed envelopes to that snapshot.

@@ -276,9 +276,9 @@ A word answer for a converted spelling lists the records of that word itself. It
 
 Before lifecycle signatures, peer history scans include accepted records that still wait for evaluation.
 The browser pins each scan to the peer's accepted snapshot and authenticates its signed lifecycle evidence.
-These raw history reads start no evaluation. Final handover, compromise, and recovery scans also load accepted own history.
-Ordinary own-history loads on word, person, and trust pages use the last completed snapshot.
-When that load fails, these pages show the choices from the history saved in this browser. The word pages and the Trust page mark an absent choice as unknown. An identity page shows only the choices that it found.
+These raw history reads start no evaluation. Own-history loads also use the accepted snapshot, on every page and before every signature.
+Only the check of earlier handovers of the own key reads the last completed snapshot.
+When an own-history load fails, these pages show the choices from the history saved in this browser. The word pages and the Trust page mark an absent choice as unknown. An identity page shows only the choices that it found.
 If an accepted snapshot expires, the browser starts the scan again, with at most three attempts under the original limits.
 Repeated expiry leaves the peer scan incomplete and blocks the signature.
 Only a successful scan restores discarded server records. Lifecycle commits compare its stored heads and reject discarded predecessors or later head changes. If the stored heads change while an own-history load reads the saved records, the load reads them again. The reported heads always belong to the records.
