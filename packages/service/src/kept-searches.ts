@@ -11,7 +11,10 @@ export type SearchResult = {
 
 /** A results page shows at most this many hits of one search. */
 const SEARCH_HITS = 1000;
-const TOTAL_HITS = 20000;
+/** Each hit and each definition ID that a hit names counts as one. */
+const TOTAL_SIZE = 20000;
+const sizeOf = (hits: SearchResult["hits"]) =>
+  hits.reduce((size, hit) => size + 1 + hit.definitions.length, 0);
 
 /**
  * The hits of the last searches that had more than one page.
@@ -20,8 +23,8 @@ const TOTAL_HITS = 20000;
  */
 export class KeptSearches {
   private kept = new Map<string, SearchResult>();
-  private hits = 0;
-  constructor(private limit = TOTAL_HITS) {}
+  private size = 0;
+  constructor(private limit = TOTAL_SIZE) {}
   /** The search, if the kept part holds a page of this size at this offset. */
   get(key: string, offset: number, size: number): SearchResult | undefined {
     const found = this.kept.get(key);
@@ -34,12 +37,15 @@ export class KeptSearches {
   set(key: string, result: SearchResult): void {
     this.drop(key);
     const hits = result.hits.slice(0, SEARCH_HITS);
+    const size = sizeOf(hits);
+    // Do not drop every other search for one that is too large alone.
+    if (size > this.limit) return;
     this.kept.set(key, { ...result, hits });
-    this.hits += hits.length;
-    while (this.hits > this.limit) this.drop(this.kept.keys().next().value!);
+    this.size += size;
+    while (this.size > this.limit) this.drop(this.kept.keys().next().value!);
   }
   private drop(key: string): void {
-    this.hits -= this.kept.get(key)?.hits.length ?? 0;
+    this.size -= sizeOf(this.kept.get(key)?.hits ?? []);
     this.kept.delete(key);
   }
 }

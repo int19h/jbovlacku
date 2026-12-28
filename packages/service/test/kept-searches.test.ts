@@ -16,7 +16,8 @@ before(async () =>
   ),
 );
 
-test("the rest of a search keeps its snapshot, order and hits after other people wrote", async () => {
+/** A service with a view, and searches for "water" that find each definition. */
+async function waterSearches() {
   const seed = new Uint8Array(32).fill(64);
   let nonce = 0;
   const sign = (action: Record<string, unknown>, body: unknown) =>
@@ -80,10 +81,6 @@ test("the rest of a search keeps its snapshot, order and hits after other people
     await service.admitMany(records.map((r) => utf8(JSON.stringify(r))));
     await service.flushMaterialization();
   };
-  await write(
-    view,
-    ...["bacru", "cadzu", "djica", "klama", "tavla"].map(define),
-  );
   const search = async (query: Record<string, string>) => {
     const response = await service.fetch(
       new Request(
@@ -93,11 +90,28 @@ test("the rest of a search keeps its snapshot, order and hits after other people
     assert.equal(response.status, 200, await response.clone().text());
     return response.json();
   };
+  const internal = service as any;
+  // `packages` runs only for a search that the kept part does not answer.
+  let orders = 0;
+  const packages = internal.packages.bind(service);
+  internal.packages = (...args: any[]) => {
+    orders++;
+    return packages(...args);
+  };
+  return { service, internal, coordinator, view, define, write, search, orders: () => orders };
+}
+
+test("the rest of a search keeps its snapshot, order and hits after other people wrote", async () => {
+  const { service, internal, coordinator, view, define, write, search } =
+    await waterSearches();
+  await write(
+    view,
+    ...["bacru", "cadzu", "djica", "klama", "tavla"].map(define),
+  );
   const all = await search({ limit: "100" });
   assert.equal(all.hits.length, 5);
   const first = await search({ limit: "2" });
   const evaluated: string[] = [];
-  const internal = service as any;
   const compute = internal.computeEvaluation.bind(service);
   internal.computeEvaluation = (snapshot: any, ...rest: any[]) => {
     evaluated.push(snapshot.snapshot);
@@ -143,26 +157,80 @@ test("the rest of a search keeps its snapshot, order and hits after other people
   }
 });
 
-test("kept searches stay within their limits", () => {
-  const search = (count: number): SearchResult => ({
-    hits: Array.from({ length: count }, () => ({}) as SearchResult["hits"][0]),
+test("kept searches stay within their limits, with every definition ID counted", () => {
+  const search = (hits: number, definitions = 1): SearchResult => ({
+    hits: Array.from(
+      { length: hits },
+      () =>
+        ({
+          definitions: Array.from({ length: definitions }, (_, n) => `${n}`),
+        }) as SearchResult["hits"][0],
+    ),
     segmentation: "complete",
     allLojban: false,
-    total: count,
+    total: hits,
   });
-  const kept = new KeptSearches(2500);
+  // A hit with one definition counts as two.
+  const kept = new KeptSearches(5000);
   kept.set("large", search(1500));
   assert.equal(kept.get("large", 980, 20)!.hits.length, 1000);
   assert.equal(kept.get("large", 990, 20), undefined);
   kept.set("small", search(30));
   assert.equal(kept.get("small", 20, 20)!.hits.length, 30);
-  kept.set("other", search(1000));
+  // The same number of hits, but with many definitions.
+  kept.set("other", search(20, 99));
   assert.ok(kept.get("large", 0, 20));
   kept.set("small", search(30));
   // The search that nobody used for the longest time goes first.
-  kept.set("last", search(900));
+  kept.set("last", search(10, 99));
   assert.equal(kept.get("other", 0, 20), undefined);
   assert.ok(kept.get("large", 0, 20));
   assert.ok(kept.get("small", 0, 20));
-  assert.ok(kept.get("last", 0, 20));
+  assert.ok(kept.get("last", 0, 10));
+  // A search that is too large alone does not push out the others.
+  kept.set("huge", search(2, 5000));
+  assert.equal(kept.get("huge", 0, 1), undefined);
+  assert.ok(kept.get("large", 0, 20));
+  // A new result replaces the old one, also when it is too large.
+  kept.set("last", search(2, 5000));
+  assert.equal(kept.get("last", 0, 1), undefined);
+  kept.set("small", search(20, 99));
+  assert.ok(kept.get("large", 0, 20));
+  assert.equal(kept.get("small", 0, 20)!.hits.length, 20);
+  kept.set("full", search(10, 99));
+  assert.ok(kept.get("large", 0, 20));
+  assert.ok(kept.get("small", 0, 20));
+  assert.ok(kept.get("full", 0, 10));
+});
+
+test("a search beyond the kept part comes from the evaluation", async () => {
+  const h = await waterSearches();
+  const define = h.define;
+  // 3 words with 3 definitions each count as 12.
+  h.internal.keptSearches = new KeptSearches(11);
+  await h.write(
+    h.view,
+    ...["bacru", "cadzu", "djica"].flatMap((word) => [1, 2, 3].map(() => define(word))),
+  );
+  const all = await h.search({ limit: "100" });
+  assert.deepEqual(
+    all.hits.map((hit: any) => hit.definitions.length),
+    [3, 3, 3],
+  );
+  const read = async () => {
+    const first = await h.search({ limit: "2" });
+    const orders = h.orders();
+    const rest = await h.search({
+      limit: "2",
+      after: first.next,
+      snapshot: first.snapshot,
+      view: first.view,
+    });
+    assert.deepEqual([...first.hits, ...rest.hits], all.hits);
+    assert.equal(rest.next, null);
+    return h.orders() - orders;
+  };
+  assert.equal(await read(), 1);
+  h.internal.keptSearches = new KeptSearches(12);
+  assert.equal(await read(), 0);
 });

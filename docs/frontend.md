@@ -2642,7 +2642,7 @@ Changes cursors are server-specific and never transferable between peers. Empty 
 
 An empty-string cursor is invalid. A request without a changes cursor starts from that server's earliest retained receipt. An empty initial log returns its opaque initial cursor. Retention gaps require snapshot reconciliation through HTTP 410.
 Search accepts an optional `after` cursor tied to the same query, language, retired flag, view, and snapshot.
-The server keeps the first 1,000 hits of recent searches that have more than one page, up to 20,000 hits in total. The next page of such a search needs no evaluation, also when others wrote after the first page.
+The server keeps the first 1,000 hits of recent searches that have more than one page. All kept hits and the definition IDs in them together count at most 20,000. A search that is larger alone is not kept. The next page of such a search needs no evaluation, also when others wrote after the first page.
 If the server no longer retains the snapshot, the next page returns HTTP 410. If only the kept search and the evaluation are gone, it can return HTTP 503. A cursor never moves to another snapshot.
 
 Match kinds are `headword`, `gloss`, `sequence-exact`, `sequence-contiguous`, `headword-prefix`, `gloss-prefix`, `sequence-subsequence`, `token`, and `component`, in that relevance order.
