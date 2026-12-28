@@ -540,12 +540,27 @@ test("a failed definition stays in its place and can be read again", async ({
   });
   const events = counts.event;
   const bodies = counts.body;
+  const row = page.locator(
+    `.definition-list > [data-key="${failed.envelope.id}"]`,
+  );
+  // Read the place inside the page, so a row that the page swaps between the
+  // lookup and the read cannot leave a detached node behind.
+  const place = () =>
+    page.evaluate((key) => {
+      const list = document.querySelector(".definition-list");
+      const found = list?.querySelector(`[data-key="${key}"]`);
+      return list && found ? [...list.children].indexOf(found) : -1;
+    }, failed.envelope.id);
+  const placeBefore = await place();
   holdRetry = true;
   retryGate = new Promise<void>((resolve) => {
     releaseRetry = resolve;
   });
   await retry.click();
-  await expect(retry).toBeDisabled();
+  // The row of this definition stays in its place: the failed row with its
+  // disabled button, or the loading row that takes its place after 150 ms.
+  await expect(row).toHaveAttribute("data-state", /^(failed|pending)$/);
+  expect(await place()).toBe(placeBefore);
   failBody = false;
   releaseRetry();
   const arrived = page.locator("article.definition").filter({
