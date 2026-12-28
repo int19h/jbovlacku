@@ -69,20 +69,18 @@ export async function loadOwnHistory(
   options: {
     offline?: boolean;
     registers?: boolean;
-    accepted?: boolean;
     signal?: AbortSignal;
     peer?: Peer;
   } = {},
 ): Promise<OwnHistory> {
-  if (options.registers && (options.peer || options.accepted))
-    throw new Error(
-      "Register history needs the home server’s completed snapshot.",
-    );
+  if (options.registers && options.peer)
+    throw new Error("Register history needs the home server.");
   const peer = options.peer ?? selfPeer;
   const historyTimeout = AbortSignal.timeout(120000);
   const signal = options.signal
     ? AbortSignal.any([options.signal, historyTimeout])
     : historyTimeout;
+  const request = { signal, peer };
   const check = () => signal.throwIfAborted();
   // A browser storage read that never finishes still ends at the deadline or on cancellation.
   const timed = <T>(read: Promise<T>): Promise<T> =>
@@ -133,16 +131,10 @@ export async function loadOwnHistory(
   for (let attempt = 0; ; attempt++) {
     const known = new Set(localHeads);
     try {
-      const completed =
-        options.offline || options.accepted
-          ? null
-          : await getManifest({ signal, peer });
+      // The accepted records, and no evaluation, decide the next parents.
       const firstPage = options.offline
         ? null
-        : await identityHeads(identity, completed?.snapshot ?? null, null, {
-            signal,
-            peer,
-          });
+        : await identityHeads(identity, null, null, request);
       const snapshot = firstPage?.snapshot ?? null;
       const verified = new Map<string, Envelope>();
       const invalidActions = new Set<string>();
@@ -161,7 +153,7 @@ export async function loadOwnHistory(
         let envelope = local.get(id) ?? null;
         const fromServer = !envelope && Boolean(snapshot);
         if (!envelope && snapshot)
-          envelope = await getEnvelope(id, snapshot, { signal, peer });
+          envelope = await getEnvelope(id, snapshot, request);
         if (!envelope) {
           complete = false;
           return null;
@@ -185,10 +177,7 @@ export async function loadOwnHistory(
           const page: IdentityHeadsPage =
             pages === 1
               ? firstPage!
-              : await identityHeads(identity, snapshot, after, {
-                  signal,
-                  peer,
-                });
+              : await identityHeads(identity, snapshot, after, request);
           if (page.next !== null && cursors.has(page.next))
             throw new Error(
               "Own-history pagination repeated a cursor. Export the outbox or retry with another server.",
@@ -261,6 +250,33 @@ export async function loadOwnHistory(
         );
         let root = roots.length === 1 ? roots[0] : undefined;
         const issuers = new Set([identity]);
+        let evaluated: ReturnType<typeof getManifest> | undefined;
+        const recognized = async (
+          retired: string,
+          root: Envelope,
+        ): Promise<"valid" | "refused" | "unknown"> => {
+          const { snapshot, view } = await (evaluated ??= getManifest(request));
+          // The root can precede its appearance in the evaluated snapshot.
+          try {
+            await getEnvelope(root.id, snapshot, request);
+          } catch (error) {
+            if (!(error instanceof RequestError && error.status === 404))
+              throw error;
+            return "unknown";
+          }
+          const status = await getIdentity(retired, {
+            snapshot,
+            view,
+            ...request,
+          });
+          if (
+            !(status.successor === null || identityId(status.successor)) ||
+            typeof status.suspended !== "boolean"
+          )
+            throw new Error("The server returned invalid continuity state.");
+          if (status.successor !== root.header.issuer) return "refused";
+          return status.suspended ? "unknown" : "valid";
+        };
         /**
          * Keeps a record of an earlier key at once, so a read that ends early
          * does not fetch it again. A saved record proves no link.
@@ -272,6 +288,7 @@ export async function loadOwnHistory(
         while (root?.header.action.kind === "identity.accept") {
           const transferId = root.header.action.transfer;
           if (!eventId(transferId) || invalidActions.has(root.id)) break;
+          // An offline history uses only the links that a server confirmed.
           if (!snapshot && links.get(root.id) !== transferId) {
             complete = false;
             break;
@@ -297,37 +314,17 @@ export async function loadOwnHistory(
             break;
           }
           if (snapshot) {
-            // A saved root can precede its appearance in the snapshot.
-            if (local.has(root.id))
-              try {
-                await getEnvelope(root.id, snapshot, { signal, peer });
-              } catch (error) {
-                if (!(error instanceof RequestError && error.status === 404))
-                  throw error;
-                verified.delete(transferId);
-                complete = false;
-                break;
-              }
-            // The signed pair supplies the link. The evaluated answer tells
-            // us if the server still recognizes continuity at this snapshot.
-            const status = await getIdentity(retired, {
-              snapshot,
-              view: completed?.view,
-              signal,
-              peer,
+            // The signed pair supplies the link. The last evaluation tells us
+            // if the server still recognizes it. While the server has no
+            // evaluation, a link that it confirmed before counts.
+            const link = await recognized(retired, root).catch((error) => {
+              if (!(error instanceof RequestError && error.status === 503))
+                throw error;
+              return links.get(root!.id) === transferId ? "valid" : "unknown";
             });
-            if (
-              !(status.successor === null || identityId(status.successor)) ||
-              typeof status.suspended !== "boolean"
-            )
-              throw new Error("The server returned invalid continuity state.");
-            if (status.successor !== root.header.issuer) {
+            if (link !== "valid") {
               verified.delete(transferId);
-              break;
-            }
-            if (status.suspended) {
-              verified.delete(transferId);
-              complete = false;
+              if (link === "unknown") complete = false;
               break;
             }
           }
@@ -410,7 +407,7 @@ export async function loadOwnHistory(
         complete,
       };
     } catch (error) {
-      if (!options.accepted || !snapshotExpired(error)) throw error;
+      if (options.offline || !snapshotExpired(error)) throw error;
       if (attempt + 1 >= SNAPSHOT_SCAN_ATTEMPTS)
         throw new Error(
           "Own history is incomplete because the server snapshots kept expiring. Retry before signing.",

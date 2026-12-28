@@ -2225,6 +2225,8 @@ HTTP 400 reports malformed transport. HTTP 422 reports a rejected envelope or bo
 HTTP 413 reports size limits. HTTP 429 reports a quota and retry interval.
 HTTP 403 reports local admission refusal. HTTP 503 reports temporary service failure or unavailable computation.
 While the server is still loading its dictionary at startup, every `/api/` route except `GET /api/health/live` returns HTTP 503 with code `starting` and `Retry-After: 5`.
+After that, a read that needs an evaluation gets the same answer until the first evaluation is complete. Other reads and writes do not wait for it.
+The parents of a new record come from the accepted records of the key. The browser reads them without an evaluation.
 After an HTTP 503 read failure, a word or search page keeps the reason visible and offers “Retry reading”.
 On the word page, a failed word read says “Could not load this word.” The page does not treat that failure as an empty word.
 The retry preserves the route, language, and selected view. It replaces the current history entry and performs no signed write.
@@ -2660,6 +2662,8 @@ Changes cursors are server-specific and never transferable between peers. Empty 
 
 An empty-string cursor is invalid. A request without a changes cursor starts from that server's earliest retained receipt. An empty initial log returns its opaque initial cursor. Retention gaps require snapshot reconciliation through HTTP 410.
 Search accepts an optional `after` cursor tied to the same query, language, retired flag, view, and snapshot.
+The server keeps the first 1,000 hits of recent searches that have more than one page. All kept hits and the definition IDs in them together count at most 20,000. A search that is larger alone is not kept. The next page of such a search needs no evaluation, also when others wrote after the first page.
+If the server no longer retains the snapshot, the next page returns HTTP 410. If only the kept search and the evaluation are gone, it can return HTTP 503. A cursor never moves to another snapshot.
 
 Match kinds are `headword`, `gloss`, `sequence-exact`, `sequence-contiguous`, `headword-prefix`, `gloss-prefix`, `sequence-subsequence`, `token`, and `component`, in that relevance order.
 Pattern queries return only `headword-pattern` and `rafsi-pattern`, in that order, with normalized spelling order and a final word-ID tie break within each class.

@@ -436,10 +436,9 @@ export async function handoverPage(
     keyBox.append(card);
   };
   /** Loads the old key's history, asks every peer, fetches reported branches, and computes the frontier. */
-  const gather = async (accepted = false): Promise<Gathered> => {
+  const gather = async (): Promise<Gathered> => {
     const history = await loadOwnHistory(app.store, old.identity, {
       offline: app.offlineSigning.value,
-      accepted,
       signal: context.signal,
     });
     let existingTransfer: Gathered["existingTransfer"] = null;
@@ -555,7 +554,7 @@ export async function handoverPage(
       const successorHistory = await loadOwnHistory(
         app.store,
         existingTransfer.successor,
-        { signal: context.signal, accepted },
+        { signal: context.signal },
       );
       for (const event of successorHistory.events.values())
         if (
@@ -834,7 +833,7 @@ export async function handoverPage(
         returnFocus = document.activeElement === submit;
         submit.disabled = true;
         try {
-          fresh = await gather(true);
+          fresh = await gather();
         } catch (error) {
           if (!context.live() || isAbort(error)) return;
           if (!recoveryApproval.owns(attempt)) return;
@@ -1090,7 +1089,7 @@ export async function handoverPage(
         sign.disabled = true;
         let fresh: Gathered;
         try {
-          fresh = await gather(true);
+          fresh = await gather();
         } catch (error) {
           if (!context.live() || isAbort(error)) return;
           if (!handoverApproval.owns(attempt)) return;

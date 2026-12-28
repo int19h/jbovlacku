@@ -47,6 +47,7 @@ Word requests without `spelling` omit virtuals, and no browser page displays vir
 ## Server and storage
 
 The Node server listens before it loads the dictionary. Until it is ready, the API answers HTTP 503 with code `starting`, and readers get the browser application.
+A ready server gives the same answer to each read that needs an evaluation until its first evaluation is complete.
 A lock of the operating system lets one process at a time use a data directory. It ends with its process, so a crash never blocks the next start.
 The [operator guide](operator.md) describes health checks, restarts, and the files of the data directory.
 
@@ -118,7 +119,7 @@ A faulted worker leaves completed results available on the main thread.
 Word responses can report unavailable scores while a replacement restores in the background.
 
 After a crash, the adapter can restore an older valid checkpoint and evaluate the later records.
-If the checkpoint predates the stored materialized snapshot, interpreted reads wait for catch-up.
+If the checkpoint predates the stored materialized snapshot, interpreted API reads answer `starting` until catch-up ends.
 Recovery does not expose that older checkpoint as the current public snapshot.
 The [development guide](development.md#initial-lensisku-data) describes state reuse, checkpoint costs, and the measurement limits.
 
@@ -275,9 +276,9 @@ A word answer for a converted spelling lists the records of that word itself. It
 
 Before lifecycle signatures, peer history scans include accepted records that still wait for evaluation.
 The browser pins each scan to the peer's accepted snapshot and authenticates its signed lifecycle evidence.
-These raw history reads start no evaluation. Final handover, compromise, and recovery scans also load accepted own history.
-Ordinary own-history loads on word, person, and trust pages use the last completed snapshot.
-When that load fails, these pages show the choices from the history saved in this browser. The word pages and the Trust page mark an absent choice as unknown. An identity page shows only the choices that it found.
+These raw history reads start no evaluation. Own-history loads also use the accepted snapshot, on every page and before every signature.
+Only the check of earlier handovers of the own key reads the last completed snapshot.
+When an own-history load fails, these pages show the choices from the history saved in this browser. The word pages and the Trust page mark an absent choice as unknown. An identity page shows only the choices that it found.
 If an accepted snapshot expires, the browser starts the scan again, with at most three attempts under the original limits.
 Repeated expiry leaves the peer scan incomplete and blocks the signature.
 Only a successful scan restores discarded server records. Lifecycle commits compare its stored heads and reject discarded predecessors or later head changes. If the stored heads change while an own-history load reads the saved records, the load reads them again. The reported heads always belong to the records.

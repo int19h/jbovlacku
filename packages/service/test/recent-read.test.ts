@@ -525,6 +525,7 @@ test("B6 a paused evaluation hides a new row until restart and packages leave th
   const view = writer.sign(root, { kind: "view.publish", parents: [] }, viewBody(root));
   (service.options as { selectedView?: string }).selectedView = view.envelope.id;
   await writer.post(service, view, 50_000);
+  await service.flushMaterialization();
   const probe = await readRecent(service);
   assert.equal(probe.response.status, 200, JSON.stringify(probe.payload));
   const first = writer.define(author, "jbovlackub6first", "first place");
@@ -583,6 +584,8 @@ test("B6 a paused evaluation hides a new row until restart and packages leave th
     ...options,
     selectedView: view.envelope.id,
   });
+  await service.initialize();
+  await service.flushMaterialization();
   const cold = await readRecent(service);
   assert.deepEqual(cold.payload.items, resumed.payload.items);
 

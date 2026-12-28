@@ -1282,8 +1282,12 @@ export function loadRafsiSpellings(
           try {
             const record = await loadDefinition(claim, snapshot);
             const body = record.body as unknown as { rafsi?: string } | null;
-            if (body?.rafsi) spellings.add(body.rafsi);
-          } catch {}
+            if (!body) throw new Error("The claim is unavailable.");
+            if (body.rafsi) spellings.add(body.rafsi);
+          } catch {
+            // The next visit asks again.
+            rafsiCache.delete(key);
+          }
         }
       }
       return [...spellings].sort();

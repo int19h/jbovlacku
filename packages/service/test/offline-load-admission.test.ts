@@ -34,6 +34,7 @@ import type { EvaluationRuntime } from "../src/evaluation.ts";
 import { DictionaryService } from "../src/service.ts";
 import type { Snapshot } from "../src/storage.ts";
 import { buildReferenceSnapshot } from "./fixtures/reference-admission.ts";
+import { startedRead } from "./fixtures/started-read.ts";
 
 before(async () => {
   const wasmBytes = await readFile(
@@ -828,8 +829,8 @@ test("Sequence 3: restart with matching checkpoint after offline reload queues b
     // catch-up materialization so materialized_cursor reaches accepted_cursor.
     ({ service, coordinator } = await openServer(dir, true));
     await service.flushMaterialization();
-    const manifestRes = await service.fetch(
-      new Request("http://localhost/api/v1/manifest"),
+    const manifestRes = await startedRead(() =>
+      service.fetch(new Request("http://localhost/api/v1/manifest")),
     );
     assert.equal(manifestRes.status, 200);
     const manifestJson = (await manifestRes.json()) as {
@@ -866,8 +867,11 @@ async function restartAndCompare(
     await service.flushMaterialization();
     // The first request publishes a snapshot when the pointer is absent.
     assert.equal(
-      (await service.fetch(new Request("http://localhost/api/v1/manifest")))
-        .status,
+      (
+        await startedRead(() =>
+          service.fetch(new Request("http://localhost/api/v1/manifest")),
+        )
+      ).status,
       200,
     );
     await service.flushMaterialization();
@@ -982,7 +986,11 @@ test("Sequence 6: the server listens at each start after an offline load, and SI
         });
         if (signalAt === "request")
           assert.equal(
-            (await fetch(`http://127.0.0.1:${port}/api/v1/manifest`)).status,
+            (
+              await startedRead(() =>
+                fetch(`http://127.0.0.1:${port}/api/v1/manifest`),
+              )
+            ).status,
             200,
           );
       }

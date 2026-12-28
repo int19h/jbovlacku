@@ -467,6 +467,34 @@ test("a partial online read lasts for one page", async () => {
   assert.equal(second?.rows[0].heads[0].subject, subject(31));
 });
 
+test("without an evaluation the history has the newest record and a link that the server confirmed before", async () => {
+  const [old, current] = [author(24), author(25)];
+  old.trust(subject(31));
+  const transfer = old.sign({
+    kind: "identity.transfer",
+    successor: current.identity,
+  });
+  current.sign({ kind: "identity.accept", transfer: transfer.id });
+  const server = home(current);
+  server.events = [...old.events, ...current.events];
+  server.successors.set(old.identity, current.identity);
+  const local = browser(current, current.events);
+  const read = (store = local.store) =>
+    loadOwnHistory(store, current.identity, { registers: true });
+  assert.equal((await read()).complete, true);
+  // Another device signs, and the server starts again.
+  const newer = current.judge("bless");
+  server.events = [...old.events, ...current.events];
+  server.actorsDown = true;
+  const confirmed = await read();
+  assert.deepEqual(confirmed.frontier, [newer.id]);
+  assert.equal(confirmed.complete, true);
+  // A browser that never saw a confirmation keeps the frontier and says so.
+  const other = await read(browser(current).store);
+  assert.deepEqual(other.frontier, [newer.id]);
+  assert.equal(other.complete, false);
+});
+
 test("a caller that waits across an identity change gets no choices", async () => {
   const reader = author(27);
   reader.judge("bless");
