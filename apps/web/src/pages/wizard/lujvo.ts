@@ -725,7 +725,7 @@ export async function lujvoPage(
           item.append(
             link(
               component.spelling,
-              `/word/${encodeURIComponent(component.spelling)}`,
+              routes.word(component.spelling),
               { lang: "jbo" },
             ),
           );
@@ -1270,7 +1270,7 @@ export async function lujvoPage(
               text(`${conflict.rafsi} is also claimed by `),
               link(
                 conflict.spelling,
-                `/word/${encodeURIComponent(conflict.spelling)}`,
+                routes.word(conflict.spelling),
                 { lang: "jbo" },
               ),
               text(". I keep this form."),

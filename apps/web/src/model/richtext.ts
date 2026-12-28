@@ -3,6 +3,7 @@ import { CIRCLED, circledPlace } from "./place-glyphs.ts";
  * Shared rich-text rendering and plain-text imports.
  * Rendering never evaluates markup. Every string renders inside a bidi isolate.
  */
+import { wordLink } from "../app/word-link.ts";
 import { markRichProse, el, link, sr, text } from "../lib/dom.ts";
 import { placeGlyph } from "../lib/format.ts";
 import type { RichNode, RichText } from "./types.ts";
@@ -92,7 +93,7 @@ export function renderInline(
       const label = String(node.label ?? node.word.spelling);
       const anchor = link(
         el("bdi", { text: label }),
-        `/word/${encodeURIComponent(node.word.spelling)}`,
+        wordLink(node.word.spelling),
       );
       anchor.lang = "jbo";
       anchor.title = node.word.spelling;

@@ -1467,8 +1467,14 @@ fn pending_cutoff_keeps_explicit_view_adoption_and_ordinary_incomplete_content_r
         jvc_state::Interpretation::Effective
     );
     assert_eq!(result.publications[&definition].status, Status::Uncertain);
+    // C7: a pending cutoff alone suspends the view, but the explicitly adopted
+    // view stays usable (the policy above is still present).
+    assert_eq!(
+        result.receipts[&selected].interpretation,
+        jvc_state::Interpretation::Suspended
+    );
     assert!(
-        !result.receipts[&selected]
+        result.receipts[&selected]
             .reasons
             .contains("cutoff_pending")
     );
@@ -1567,13 +1573,12 @@ fn incomplete_transfer_does_not_make_a_pending_cutoff_publication_certainly_excl
 }
 
 #[test]
-fn rafsi_gate_complete_empty_cutoff_with_missing_predecessor_is_unknown_now() {
+fn rafsi_gate_complete_empty_cutoff_with_missing_predecessor_is_inactive() {
     // Spec row 10 (Carbon 3): an active claim and a retired definition, plus another
     // key's definition B with a missing predecessor and that key's complete empty
-    // compromise cutoff on a separate branch. B is certainly outside retained history,
-    // but the core reports only own_history_pending, so the definition gate stays
-    // unresolved and the pair is unknown now. A2 will give the resolved exclusion
-    // priority over the missing predecessor; do not freeze that wait.
+    // compromise cutoff on a separate branch. The resolved exclusion wins over the
+    // missing predecessor: B is outside retained history from the start, so the
+    // definition gate closes on the retired definition and the pair is inactive.
     let mut f = native_rafsi_fixture();
     let (claim, _) = rafsi(&mut f, 3);
     let d = native(&mut f, 4);
@@ -1593,15 +1598,18 @@ fn rafsi_gate_complete_empty_cutoff_with_missing_predecessor_is_unknown_now() {
     );
     f.compromise(5, vec![], vec![]);
     let result = evaluate_observed(&f.input);
-    assert!(result.receipts[&b].reasons.contains("own_history_pending"));
+    assert_eq!(
+        result.receipts[&b].interpretation,
+        jvc_state::Interpretation::Inert
+    );
     assert!(
-        !result.receipts[&b]
+        result.receipts[&b]
             .reasons
             .contains("outside_retained_history")
     );
     assert_eq!(
         result.publications[&claim].eligible,
-        jvc_state::Eligibility::Unknown
+        jvc_state::Eligibility::Inactive
     );
 }
 
@@ -1699,13 +1707,11 @@ fn rafsi_gate_ignores_inert_claims_without_losing_missing_claim_uncertainty() {
             result.receipts[&hidden].interpretation,
             jvc_state::Interpretation::Inert
         );
+        // C1: an excluded claim is inactive in its own right; the pair's
+        // eligibility is never copied back to it.
         assert_eq!(
             result.publications[&hidden].eligible,
-            if deprecated {
-                jvc_state::Eligibility::Inactive
-            } else {
-                jvc_state::Eligibility::Unknown
-            }
+            jvc_state::Eligibility::Inactive
         );
         if deprecated {
             let (missing, _) = rafsi(&mut f, 7);
@@ -1713,11 +1719,232 @@ fn rafsi_gate_ignores_inert_claims_without_losing_missing_claim_uncertainty() {
             let result = evaluate_observed(&f.input);
             assert_eq!(
                 result.publications[&hidden].eligible,
+                jvc_state::Eligibility::Inactive
+            );
+            // The missing-body claim still keeps its own pair unresolved.
+            assert_eq!(
+                result.publications[&missing].eligible,
                 jvc_state::Eligibility::Unknown
             );
         }
     }
 }
+#[test]
+fn compromise_ignores_non_ancestor_safe_entries_and_names_them() {
+    // C4/C5: a vote S, a clear M after S, then a notice whose safe names S and a
+    // sibling that is not an ancestor. The notice takes effect, retains S alone,
+    // and names the ignored sibling. The clear M falls outside retained history.
+    for sibling_first in [false, true] {
+        let mut f = native_rafsi_fixture();
+        let d = native(&mut f, 3);
+        let s = f.event(
+            3,
+            vec![d.clone()],
+            json!({"kind":"judgment.set","target":d,"value":"bless"}),
+            None,
+        );
+        let m = f.event(
+            3,
+            vec![s.clone()],
+            json!({"kind":"judgment.set","target":d,"value":"clear"}),
+            None,
+        );
+        let sibling = f.event(3, vec![], json!({"kind":"identity.merge"}), None);
+        let notice = f.compromise(3, vec![m.clone()], vec![s.clone(), sibling.clone()]);
+        if !sibling_first {
+            // Deliver the sibling after the notice rather than before it.
+            let events = &mut f.input.events;
+            let pos = events.iter().position(|e| e.id() == sibling).unwrap();
+            let ev = events.remove(pos);
+            events.push(ev);
+        }
+        let result = evaluate_observed(&f.input);
+        assert_eq!(
+            result.receipts[&notice].interpretation,
+            jvc_state::Interpretation::Effective
+        );
+        assert!(
+            result.receipts[&notice]
+                .reasons
+                .contains("safe_entries_ignored")
+        );
+        assert_eq!(
+            result.lifecycle.ignored_safe.get(&notice),
+            Some(&vec![sibling.clone()])
+        );
+        // The retained vote stays effective; the excluded clear is inert.
+        assert_eq!(
+            result.receipts[&s].interpretation,
+            jvc_state::Interpretation::Effective
+        );
+        assert_eq!(
+            result.receipts[&m].interpretation,
+            jvc_state::Interpretation::Inert
+        );
+        assert!(
+            result.receipts[&m]
+                .reasons
+                .contains("outside_retained_history")
+        );
+    }
+}
+
+#[test]
+fn compromise_with_only_wrong_safe_entries_retains_nothing() {
+    // C4/C5: with only a foreign ID in safe, the notice still takes effect but
+    // retains nothing; supplying the foreign envelope later changes nothing.
+    let mut f = native_rafsi_fixture();
+    let d = native(&mut f, 3);
+    let foreign = f.event(9, vec![], json!({"kind":"identity.merge"}), None);
+    let notice = f.compromise(3, vec![d.clone()], vec![foreign.clone()]);
+    let result = evaluate_observed(&f.input);
+    assert_eq!(
+        result.receipts[&notice].interpretation,
+        jvc_state::Interpretation::Effective
+    );
+    assert!(
+        result.receipts[&notice]
+            .reasons
+            .contains("safe_entries_ignored")
+    );
+    assert_eq!(
+        result.lifecycle.ignored_safe.get(&notice),
+        Some(&vec![foreign.clone()])
+    );
+    // The definition is excluded: nothing from the key keeps its authority.
+    assert_eq!(
+        result.receipts[&d].interpretation,
+        jvc_state::Interpretation::Inert
+    );
+    assert!(
+        result.receipts[&d]
+            .reasons
+            .contains("outside_retained_history")
+    );
+}
+
+/// Finding 1: a missing or invalid body is `unavailable` for a publication,
+/// view, profile or observation; only an excluded publication (definition or
+/// rafsi claim) skips that row and stays inert. The expected column is written
+/// by hand from docs/format.md section 4. evaluate_observed also checks both
+/// checkpoint restarts and the incremental append.
+#[test]
+fn body_missing_or_invalid_is_unavailable_except_for_an_excluded_publication() {
+    use jvc_state::Interpretation::{Effective, Inert, Pending, Suspended, Unavailable};
+    fn cell(kind: &str, body: &str, state: &str, late: bool) -> jvc_state::Interpretation {
+        let mut f = native_rafsi_fixture();
+        let mut prev = vec![];
+        if late {
+            let p = f.event(3, vec![], json!({"kind":"identity.merge"}), None);
+            f.input.events.retain(|e| e.id() != p);
+            prev = vec![p];
+        }
+        let mut def_body: Value = serde_json::from_slice(&f.input.bodies[&f.d]).unwrap();
+        def_body["legacy"] = Value::Null;
+        let view_body: Value = serde_json::from_slice(&f.input.bodies[&f.base_view]).unwrap();
+        let (action, content): (Value, Option<Value>) = match kind {
+            "definition" => (
+                json!({"kind":"definition.publish","word":word_id(&def_body["word"]).unwrap(),"language":"en","parents":[],"origin":"native"}),
+                Some(def_body),
+            ),
+            "rafsi" => {
+                let w = json!({"language":"jbo","spelling":"bangu"});
+                let wid = word_id(&w).unwrap();
+                let pair = jvc_core::rafsi_pair_id(&wid, "ban").unwrap();
+                (
+                    json!({"kind":"rafsi.publish","word":wid,"assignment":pair,"origin":"native"}),
+                    Some(
+                        json!({"word":w,"rafsi":"ban","rationale":[["x"]],"sources":[],"legacy":null}),
+                    ),
+                )
+            }
+            "view" => (json!({"kind":"view.publish","parents":[]}), Some(view_body)),
+            "profile" => (
+                json!({"kind":"identity.profile"}),
+                Some(json!({"name":"a","bio":[],"links":[]})),
+            ),
+            "observe" => (
+                json!({"kind":"account.observe","origin":ORIGIN,"account":41,"claim":null,"result":"absent"}),
+                Some(
+                    json!({"origin":ORIGIN,"account":41,"username":"author","field_hash":fake("sha256:"),"markers":[],"method":"lensisku-public-profile-v1","observed_at":"2026-10-11T00:00:00Z"}),
+                ),
+            ),
+            _ => unreachable!(),
+        };
+        let id = f.event(3, prev, action, content);
+        match body {
+            "missing" => {
+                f.input.bodies.remove(&id);
+            }
+            "invalid" => {
+                f.input.bodies.insert(id.clone(), b"{".to_vec());
+            }
+            _ => {}
+        }
+        match state {
+            // A resolved empty cutoff on a separate branch excludes the key.
+            "excluded" => {
+                f.compromise(3, vec![], vec![]);
+            }
+            // A notice with a missing predecessor keeps the cutoff pending.
+            "pending" => {
+                let m = f.event(3, vec![], json!({"kind":"identity.merge"}), None);
+                f.input.events.retain(|e| e.id() != m);
+                f.compromise(3, vec![m], vec![]);
+            }
+            _ => {}
+        }
+        let result = evaluate_observed(&f.input);
+        result.receipts[&id].interpretation.clone()
+    }
+    // [present, missing, invalid] by (state, late), from the section 4 table.
+    let publication = |state: &str, late: bool| match (state, late) {
+        ("included", false) => [Effective, Unavailable, Unavailable],
+        ("included", true) => [Pending, Unavailable, Unavailable],
+        ("excluded", _) => [Inert, Inert, Inert],
+        ("pending", false) => [Suspended, Unavailable, Unavailable],
+        ("pending", true) => [Pending, Unavailable, Unavailable],
+        _ => unreachable!(),
+    };
+    let view = |state: &str, late: bool| match (state, late) {
+        ("included", false) => [Effective, Unavailable, Unavailable],
+        ("included", true) => [Pending, Unavailable, Unavailable],
+        ("excluded", false) => [Inert, Unavailable, Unavailable],
+        ("excluded", true) => [Pending, Unavailable, Unavailable],
+        ("pending", false) => [Suspended, Unavailable, Unavailable],
+        ("pending", true) => [Pending, Unavailable, Unavailable],
+        _ => unreachable!(),
+    };
+    let register = |state: &str, late: bool| match (state, late) {
+        ("included", false) => [Effective, Unavailable, Unavailable],
+        ("included", true) => [Pending, Unavailable, Unavailable],
+        ("excluded", false) => [Inert, Unavailable, Unavailable],
+        ("excluded", true) => [Pending, Unavailable, Unavailable],
+        ("pending", false) => [Suspended, Unavailable, Unavailable],
+        ("pending", true) => [Pending, Unavailable, Unavailable],
+        _ => unreachable!(),
+    };
+    for kind in ["definition", "rafsi", "view", "profile", "observe"] {
+        let table = match kind {
+            "definition" | "rafsi" => publication,
+            "view" => view,
+            _ => register,
+        };
+        for state in ["included", "excluded", "pending"] {
+            for late in [false, true] {
+                let expected = table(state, late);
+                for (i, body) in ["present", "missing", "invalid"].iter().enumerate() {
+                    assert_eq!(
+                        cell(kind, body, state, late),
+                        expected[i],
+                        "{kind} {body} {state} late={late}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn native_post_transfer_old_key_status_is_inert() {
     let mut f = Fixture::new();

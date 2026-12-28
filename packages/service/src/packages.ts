@@ -104,6 +104,10 @@ export interface MaterializedPackages {
   searchRafsiClaims?: SearchRafsiClaims;
   /** Private cache metadata. Null means that publication receipts are unavailable. */
   effectiveDefinitions?: string[] | null;
+  /** Retained rafsi claims that count, under the same condition as definitions. */
+  effectiveClaims?: string[] | null;
+  /** Excluded rafsi claims; an unexcluded claim without a body makes the list incomplete. */
+  excludedClaims?: string[] | null;
   /** Eligible active and retired definitions under the selected view. */
   searchDefinitions?: Record<string, "active" | "retired">;
   searchView?: string;
@@ -298,6 +302,8 @@ export async function buildPackages(
   partStore?: PackagePartWriter,
   splitLimits?: PackageSplitLimits,
   onPartReferenced?: (hash: string) => void,
+  effectiveClaims?: string[] | null,
+  excludedClaims?: string[] | null,
 ): Promise<MaterializedPackages> {
   const targetParts: PackagePartWriter = partStore ?? objects;
   const entries: SearchEntry[] = [];
@@ -306,6 +312,14 @@ export async function buildPackages(
     effectiveDefinitions === undefined
       ? undefined
       : new Set(effectiveDefinitions ?? []);
+  // Q1 "does the claim count?": an effective receipt, as for a definition. An
+  // excluded, inert or bodyless claim is left out of the spelling indexes.
+  const includedClaims =
+    effectiveClaims === undefined ? undefined : new Set(effectiveClaims ?? []);
+  // Q3 "is evidence missing?" needs the excluded claims apart from the counting
+  // ones: an unexcluded claim whose body is not here makes the list incomplete.
+  const excludedClaimsSet =
+    excludedClaims === undefined ? undefined : new Set(excludedClaims ?? []);
   // Rafsi spellings from retained claim bodies, by word ID.
   const rafsiByWord = new Map<string, Set<string>>();
   const incompleteRafsi = new Set<string>();
@@ -394,11 +408,18 @@ export async function buildPackages(
   }
   for await (const record of records("rafsi.publish")) {
     const word = String(record.word);
+    // Q3 "is evidence missing?": an unexcluded claim whose body is not here
+    // makes the word's rafsi list incomplete, even though the claim does not
+    // count. This is asked before the counting filter, which would skip it.
+    if (!excludedClaimsSet?.has(record.id) && !record.body)
+      incompleteRafsi.add(word);
+    // Q1 "does the claim count?": only effective claims index spellings and
+    // feed the previews.
+    if (includedClaims && !includedClaims.has(record.id)) continue;
     const claims = Object.hasOwn(rafsiClaims, word)
       ? rafsiClaims[word]
       : (rafsiClaims[word] = []);
     if (!record.body) {
-      incompleteRafsi.add(word);
       claims.push([record.id, null]);
       continue;
     }
@@ -500,6 +521,23 @@ export async function buildPackages(
           )
             changedLanguages.add(entry.language);
     }
+    // A cutoff that changes only claims must still rebuild the rafsi metadata.
+    // The reuse follows all three questions: counting claims (effectiveClaims)
+    // and missing evidence (excludedClaims, which drives incompleteRafsi).
+    if (
+      reuse &&
+      effectiveClaims !== undefined &&
+      !sameEffectiveDefinitions(reuse.previous.effectiveClaims, effectiveClaims)
+    )
+      for (const entry of reuse.previous.entries)
+        changedLanguages.add(entry.language);
+    if (
+      reuse &&
+      excludedClaims !== undefined &&
+      !sameEffectiveDefinitions(reuse.previous.excludedClaims, excludedClaims)
+    )
+      for (const entry of reuse.previous.entries)
+        changedLanguages.add(entry.language);
     if (version === 2 && reuse && searchDefinitions)
       for (const entry of entries)
         if (
@@ -598,6 +636,8 @@ export async function buildPackages(
       ),
       searchRafsiClaims: rafsiClaims,
       ...(effectiveDefinitions !== undefined ? { effectiveDefinitions } : {}),
+      ...(effectiveClaims !== undefined ? { effectiveClaims } : {}),
+      ...(excludedClaims !== undefined ? { excludedClaims } : {}),
       ...(searchDefinitions ? { searchDefinitions, searchView } : {}),
       packages: await build(entries, 1),
       packages2: await build(entries2, 2),

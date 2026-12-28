@@ -14,7 +14,12 @@ import {
 } from "../../components/assistance.ts";
 /** Step 2: the word type, with manual entry for authors who already have the spelling. */
 import { el, p, text, link, button } from "../../lib/dom.ts";
-import { navigate, type RenderContext, type Route } from "../../app/router.ts";
+import {
+  navigate,
+  routes,
+  type RenderContext,
+  type Route,
+} from "../../app/router.ts";
 import type { App } from "../../app/context.ts";
 import type { Draft } from "../../model/draft.ts";
 import type { LexicalKind } from "../../model/types.ts";
@@ -224,7 +229,7 @@ export async function typePage(
               ),
               link(
                 conflict.spelling,
-                `/word/${encodeURIComponent(conflict.word)}`,
+                routes.word(conflict.spelling),
               ),
             ),
           );
