@@ -1612,6 +1612,8 @@ The address and all stored drafts stay as they were. If a current draft can be r
 If a save finds a newer draft from another tab, the editor keeps its own copy on the page and offers “Keep both copies”.
 That choice makes this copy current and moves the other version to the saved drafts in one transaction. Another newer edit stops it and asks again.
 If the other tab published or discarded the draft, “keep this copy” saves this copy as the current draft.
+The end of a publication or a discard stops only the saves of the page that started it. A page that the author opened in the meantime keeps its text and its saves.
+Discard waits for a running save of its page. If another tab changed the draft, a page without unsaved edits shows the newer draft. A page with unsaved edits stays, and offers “Keep both copies”.
 The controls that open a draft follow the rule for double presses in the [shared components](ui-design.md#shared-components).
 
 ## 6. Revisions, retirement, and rafsi

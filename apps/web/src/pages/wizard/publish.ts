@@ -66,7 +66,6 @@ import {
   DRAFT_KEY,
   DraftSaver,
   exportDraft,
-  forgetDraft,
   loadDraft,
   stepBar,
 } from "./common.ts";
@@ -777,10 +776,13 @@ export async function publishPage(
   const outcome = el("div");
   let saved = false;
   let bar: HTMLElement | null = null;
-  /** The page now belongs to a committed group. The publish controls go away and the saver stops. */
+  /**
+   * The page now belongs to a committed group. The publish controls go away and
+   * its saver stops. A page that the author opened since then keeps its own.
+   */
   const bindSaved = () => {
     saved = true;
-    forgetDraft();
+    saver.detach();
     refreshPublish();
     publish.remove();
     bar?.remove();

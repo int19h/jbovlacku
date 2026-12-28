@@ -394,9 +394,10 @@ export class DraftSaver {
         this.draft.savedDrafts = kept.savedDrafts;
         ({ revision } = kept);
         content = contentKey(kept);
-        document
-          .querySelector(".saved-drafts")
-          ?.replaceWith(savedDraftLinks(kept.savedDrafts ?? []));
+        if (!this.detached)
+          document
+            .querySelector(".saved-drafts")
+            ?.replaceWith(savedDraftLinks(kept.savedDrafts ?? []));
       } else await this.app.store.saveDraft(DRAFT_KEY, snapshot, expected);
       this.draft.revision = revision;
       // An edit during the write already removed the mark.
@@ -484,6 +485,31 @@ export class DraftSaver {
     if (!(await this.run(this.write(expected)))) return false;
     // Edits made while that write ran are written next.
     return this.flush();
+  }
+  /**
+   * Deletes the draft of this page, with its unsaved edits. A running save ends
+   * first, and a navigation waits. Newer work that another tab saved stays.
+   */
+  async discard(): Promise<void> {
+    while (this.saving) await this.saving;
+    clearTimeout(this.timer);
+    let failure: unknown;
+    const removed = this.app.store
+      .deleteDraft(DRAFT_KEY, { revision: this.savedRevision })
+      .then(
+        () => {
+          this.detach();
+          return true;
+        },
+        (error: unknown) => {
+          failure = error;
+          return false;
+        },
+      );
+    if (await this.run(removed)) return;
+    // The edits stay. Their save shows the state and the choices.
+    if (this.hasUnsaved) void this.flush();
+    throw failure;
   }
   get hasFailed() {
     return this.failed;
@@ -583,18 +609,6 @@ export function actionBar(
   right.append(primary);
   bar.append(left, right);
   return bar;
-}
-/**
- * Deletes the draft this page shows. Newer work that another tab saved
- * stays, and the caller shows that draft for a new choice.
- */
-export async function discardDraft(app: App, draft: Draft) {
-  await app.store.deleteDraft(DRAFT_KEY, { revision: draft.revision });
-  pendingSaver?.detach();
-}
-/** Stops the active saver without touching storage, after a commit removed the draft. */
-export function forgetDraft() {
-  pendingSaver?.detach();
 }
 const PACKAGE_CHANGE_MESSAGE =
   "The saved search packages changed in another tab. This step still uses the packages from when it opened.";
