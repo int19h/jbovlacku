@@ -194,6 +194,32 @@ export function plainDefinitionText(value: unknown): string {
 }
 const canonical = (value: unknown) =>
   utf8(canonicalize(utf8(JSON.stringify(value))));
+const BLOCK_BYTES = 1024 * 1024;
+/**
+ * Makes the same bytes as `canonical`, but many rows share one buffer. V8 counts
+ * each buffer as outside memory, and one for each row made it collect the whole
+ * heap several more times in a build.
+ */
+function rowEncoder(): (row: unknown) => Uint8Array {
+  const encoder = new TextEncoder();
+  let input = new Uint8Array(64 * 1024);
+  let block = new Uint8Array(0);
+  let used = 0;
+  // One UTF-16 unit takes at most three bytes.
+  return (row) => {
+    const json = JSON.stringify(row);
+    if (input.length < json.length * 3) input = new Uint8Array(json.length * 3);
+    const size = encoder.encodeInto(json, input).written;
+    const text = canonicalize(input.subarray(0, size));
+    if (block.length - used < text.length * 3) {
+      block = new Uint8Array(Math.max(BLOCK_BYTES, text.length * 3));
+      used = 0;
+    }
+    const start = used;
+    used += encoder.encodeInto(text, block.subarray(start)).written;
+    return block.subarray(start, used);
+  };
+}
 
 export const DEFAULT_PART_MAX_ROWS = 2000;
 export const DEFAULT_PART_MAX_BYTES = 4194304;
@@ -241,6 +267,7 @@ function* splitPackageParts<T extends { event: string }>(
     throw new Error("maxRows must be a positive integer.");
   if (!Number.isInteger(maxBytes) || maxBytes < 1)
     throw new Error("maxBytes must be a positive integer.");
+  const encode = rowEncoder();
   const encoded: Uint8Array[] = new Array(selected.length);
   const prefixBytes = new Float64Array(selected.length + 1);
   for (let i = 0; i < selected.length; i++) {
@@ -249,7 +276,7 @@ function* splitPackageParts<T extends { event: string }>(
       throw new Error(`Invalid package row event ID: ${id}`);
     if (i > 0 && !(selected[i - 1].event < id))
       throw new Error("Package rows must be strictly sorted by event ID.");
-    const bytes = canonical(selected[i]);
+    const bytes = encode(selected[i]);
     encoded[i] = bytes;
     prefixBytes[i + 1] = prefixBytes[i] + bytes.length;
     yield;

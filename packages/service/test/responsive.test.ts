@@ -9,6 +9,7 @@ import { FileCheckpointStore } from "../../../apps/server/src/checkpoint.ts";
 import { NodeEvaluationRuntime } from "../../../apps/server/src/evaluation.ts";
 import type { CheckpointPin } from "../../../apps/server/src/storage.ts";
 import {
+  canonicalize,
   createEvent,
   identityFromSeed,
   initializeCore,
@@ -17,7 +18,11 @@ import {
 } from "../../core/src/index.ts";
 import * as stateExport from "../../core/src/state-export.ts";
 import type { CheckpointBinding } from "../src/checkpoint.ts";
-import { buildPackages, type PackageRecord } from "../src/packages.ts";
+import {
+  buildPackages,
+  splitPackageEntries,
+  type PackageRecord,
+} from "../src/packages.ts";
 import { DictionaryService } from "../src/service.ts";
 import {
   MemoryPartStore,
@@ -147,6 +152,26 @@ test("a package build gives a turn between the rows of each phase and keeps ever
     "two rows shared a turn",
   );
   assert.equal(sliced, whole);
+});
+
+test("package parts hold exactly the canonical bytes of their rows", () => {
+  const texts = ["", "行く 🦊", 'a "b" \\ \u0000', "é".repeat(400_000), "x"];
+  // Enough rows to fill more than one shared block.
+  const rows = Array.from({ length: 3000 }, (_, i) => ({
+    event: "jve1:" + i.toString(16).padStart(64, "0"),
+    z: i,
+    a: texts[i % 700 < 5 ? i % 700 : 4].padEnd(500, "é"),
+  }));
+  const parts = splitPackageEntries(rows, { maxRows: 100 });
+  const text = parts.map(({ bytes }) => Buffer.from(bytes).toString());
+  assert.deepEqual(
+    text.flatMap((part) => JSON.parse(part)),
+    rows,
+  );
+  assert.equal(
+    text.map((part) => part.slice(1, -1)).join(),
+    rows.map((row) => canonicalize(utf8(JSON.stringify(row)))).join(),
+  );
 });
 
 /** A state with every shape that a cut must respect. */
