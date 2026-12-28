@@ -5,6 +5,7 @@ import {
   createIdentity,
   fixture,
   openWord,
+  settledWord,
 } from "./helpers.ts";
 
 async function outboxItems(page: Page) {
@@ -66,6 +67,7 @@ test("a judgment without a key resumes the exact target after key creation", asy
   page,
 }) => {
   await page.goto("/word/cukta");
+  await settledWord(page);
   await firstEndorse(page).click();
   await expect(page).toHaveURL(/\/identity$/);
   await expect(

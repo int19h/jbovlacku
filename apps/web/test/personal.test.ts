@@ -6,6 +6,7 @@ import {
   fixture,
   openWord,
   PASSPHRASE,
+  settledWord,
 } from "./helpers.ts";
 
 const firstScore = (page: Page) =>
@@ -222,7 +223,13 @@ test("the breakdown follows both root routes to one reviewer, and a privately bl
   const short = (identity: string) =>
     identity.slice(8, 12) + "…" + identity.slice(-4);
   await page.goto("/word/cukta");
-  const first = page.locator("article.definition").first();
+  // A later text can become the first article while the details open.
+  await settledWord(page);
+  const key = await page
+    .locator("article.definition")
+    .first()
+    .getAttribute("data-key");
+  const first = page.locator(`article.definition[data-key="${key}"]`);
   await first.getByText(/^\d+ reviewers?$/).click();
   const curatorRow = first.locator("tbody tr", {
     has: page.getByRole("link", { name: short(f.identities.curator) }),
@@ -339,7 +346,13 @@ test("a restored key with no local history in offline signing shows unknown evid
     .getByLabel("Sign from history saved in this browser only")
     .check();
   await openWord(restored, "vlacku");
-  const control = restored.locator("article.definition").first();
+  const restoredKey = await restored
+    .locator("article.definition")
+    .first()
+    .getAttribute("data-key");
+  const control = restored.locator(
+    `article.definition[data-key="${restoredKey}"]`,
+  );
   // The local history is empty. Offline, that proves nothing about the server's history.
   await expect(control.getByRole("button", { name: "Endorse" })).toBeVisible();
   await expect(

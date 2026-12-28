@@ -1,4 +1,4 @@
-import { typeRichText } from "./rich-helpers.ts";
+import { expectRichText, typeRichText } from "./rich-helpers.ts";
 import { test, expect, type Page } from "@playwright/test";
 import {
   corePath,
@@ -531,10 +531,10 @@ test("wizard blocks accented rafsi before Publish and preserves the entered spel
     .click();
   await page.getByRole("button", { name: "Use dján", exact: true }).click();
   await page.getByRole("link", { name: "Full editor", exact: true }).click();
-  await typeRichText(
-    page.getByLabel("Definition text", { exact: true }),
-    "A synthetic signed name.",
-  );
+  await expect(page).toHaveURL(/\/new\/editor$/);
+  const definitionText = page.getByLabel("Definition text", { exact: true });
+  await typeRichText(definitionText, "A synthetic signed name.");
+  await expectRichText(definitionText, "A synthetic signed name.");
   await page
     .getByRole("button", { name: "Add a rafsi claim", exact: true })
     .click();
@@ -565,8 +565,13 @@ test("wizard blocks accented rafsi before Publish and preserves the entered spel
   ).toEqual({ rafsi: "djá", outbox: 0 });
   await page.getByRole("link", { name: "Edit", exact: true }).click();
   await page.getByRole("link", { name: "Full editor", exact: true }).click();
+  await expect(page).toHaveURL(/\/new\/editor$/);
   await expect(page.getByLabel("Rafsi 1", { exact: true })).toHaveValue("djá");
   await page.getByLabel("Rafsi 1", { exact: true }).fill("dja");
+  await expectRichText(
+    page.getByLabel("Definition text", { exact: true }),
+    "A synthetic signed name.",
+  );
   await page.getByRole("button", { name: "Review", exact: true }).click();
   const publish = page
     .locator("aside")

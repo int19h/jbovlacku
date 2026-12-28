@@ -22,12 +22,11 @@ import type {
   Calculation,
   WordResponse,
 } from "../model/types.ts";
-import { attribution, identityLink } from "./attribution.ts";
+import { attribution, identityLink, pinnedIdentity } from "./attribution.ts";
 import { scoreSlot, type ScoreSlot } from "./judgment.ts";
 import { definitionStatus } from "./status.ts";
 import type { App } from "../app/context.ts";
 import { routes, type RenderContext } from "../app/router.ts";
-import { getIdentity } from "../data/api.ts";
 import { isZeiCompound } from "../model/builders.ts";
 import type { LoadedRecord } from "../data/api.ts";
 import { stripAcuteAccents } from "../../../../packages/core/src/browser.ts";
@@ -51,6 +50,11 @@ export interface DefinitionBlockOptions {
   /** Omits the score-details disclosure until scores are known; an update adds it. */
   deferScoreDetails?: boolean;
   placeAnchorPrefix?: string;
+  /**
+   * When false, the byline does not read the author profile. The word page
+   * reads authors in the order of the word.
+   */
+  resolveAuthor?: boolean;
 }
 export function placeGloss(place: Place, language: string): string | null {
   const gloss =
@@ -256,19 +260,8 @@ export function historyBody(
   );
   if (children.length) {
     const list = el("ul", { class: "small" });
-    for (const child of children)
-      list.append(
-        el(
-          "li",
-          {},
-          text("Revision proposed by "),
-          identityLink(child.envelope.header.issuer),
-          text(": "),
-          link(child.envelope.id, routes.definition(child.envelope.id), {
-            class: "fingerprint touch-link",
-          }),
-        ),
-      );
+    list.dataset.revisions = "true";
+    for (const child of children) list.append(revisionItem(child));
     nodes.push(list);
   }
   nodes.push(
@@ -278,6 +271,115 @@ export function historyBody(
     ),
   );
   return nodes;
+}
+function revisionNotice(
+  issuer: string,
+  child: LoadedRecord<DefinitionBody>,
+  parentId: string,
+  snapshot: string | undefined,
+  owner?: AbortSignal,
+): HTMLElement {
+  const notice = el("div", { class: "revision-notice" });
+  const same = child.envelope.header.issuer === issuer;
+  const authorNote = text(same ? ", the author." : ", a different key.");
+  if (!same && snapshot) {
+    void Promise.all([
+      pinnedIdentity(issuer, snapshot, undefined, owner),
+      pinnedIdentity(child.envelope.header.issuer, snapshot, undefined, owner),
+    ])
+      .then(([original, revision]) => {
+        if (
+          original.snapshot !== snapshot ||
+          revision.snapshot !== snapshot ||
+          original.suspended ||
+          revision.suspended
+        )
+          return;
+        if (original.actor === revision.actor)
+          authorNote.textContent =
+            ", the author through accepted key continuity.";
+      })
+      .catch(() => {});
+  }
+  notice.append(
+    el(
+      "span",
+      {},
+      text("Revision proposed by "),
+      identityLink(child.envelope.header.issuer),
+      authorNote,
+    ),
+    link(
+      "Compare",
+      `${routes.definition(child.envelope.id)}?compare=${encodeURIComponent(parentId)}`,
+    ),
+  );
+  return notice;
+}
+function revisionItem(child: LoadedRecord<DefinitionBody>): HTMLElement {
+  return el(
+    "li",
+    {},
+    text("Revision proposed by "),
+    identityLink(child.envelope.header.issuer),
+    text(": "),
+    link(child.envelope.id, routes.definition(child.envelope.id), {
+      class: "fingerprint touch-link",
+    }),
+  );
+}
+function sameHref(anchor: HTMLAnchorElement, href: string) {
+  return anchor.getAttribute("href") === href;
+}
+/**
+ * Adds Compare and History links for revisions that arrived after the card
+ * was drawn. Existing nodes stay, including an open History and a selection.
+ */
+export function refreshRevisionLinks(
+  article: HTMLElement,
+  record: LoadedRecord<DefinitionBody>,
+  revisions: LoadedRecord<DefinitionBody>[] | undefined,
+  snapshot: string | undefined,
+  owner?: AbortSignal,
+) {
+  const id = record.envelope.id;
+  const children = (revisions ?? []).filter((item) =>
+    ((item.envelope.header.action.parents as string[]) ?? []).includes(id),
+  );
+  const tools = article.querySelector(":scope > .tools");
+  if (!tools) return;
+  for (const child of children) {
+    const compareHref = `${routes.definition(child.envelope.id)}?compare=${encodeURIComponent(id)}`;
+    const present = [...article.querySelectorAll("a")].some((anchor) =>
+      sameHref(anchor, compareHref),
+    );
+    if (!present)
+      tools.before(
+        revisionNotice(record.envelope.header.issuer, child, id, snapshot, owner),
+      );
+  }
+  const history = [...tools.querySelectorAll(":scope > details")].find(
+    (details) => details.querySelector("summary")?.textContent?.includes("History"),
+  );
+  if (!(history instanceof HTMLDetailsElement) || !history.open) return;
+  const body = history.querySelector(":scope > .body");
+  if (!body) return;
+  let list = body.querySelector<HTMLElement>(":scope > ul[data-revisions]");
+  for (const child of children) {
+    const href = routes.definition(child.envelope.id);
+    const present = [...body.querySelectorAll("a")].some((anchor) =>
+      sameHref(anchor, href),
+    );
+    if (present) continue;
+    if (!list) {
+      list = el("ul", { class: "small" });
+      list.dataset.revisions = "true";
+      const issuerLine = body.querySelector(":scope > p.meta");
+      if (issuerLine) issuerLine.before(list);
+      else body.append(list);
+    }
+    list.append(revisionItem(child));
+  }
 }
 /** The score slot of each definition block, for a page that updates scores in place. */
 const slots = new WeakMap<HTMLElement, ScoreSlot>();
@@ -303,7 +405,9 @@ export function definitionBlock(
     "aria-labelledby": `def-${id.slice(5, 17)}`,
   });
   const prefix = options.placeAnchorPrefix ?? `place-${id.slice(5, 13)}-`;
-  const author = attribution(envelope, body);
+  const author = attribution(envelope, body, undefined, {
+    resolve: options.resolveAuthor,
+  });
   article.append(
     el("h2", {
       id: `def-${id.slice(5, 17)}`,
@@ -481,45 +585,16 @@ export function definitionBlock(
     const children = (options.revisions ?? []).filter((r) =>
       ((r.envelope.header.action.parents as string[]) ?? []).includes(id),
     );
-    for (const child of children) {
-      const notice = el("div", { class: "revision-notice" });
-      const same = child.envelope.header.issuer === envelope.header.issuer;
-      const authorNote = text(same ? ", the author." : ", a different key.");
-      const snapshot = options.word?.snapshot;
-      if (!same && snapshot) {
-        void Promise.all([
-          getIdentity(envelope.header.issuer, { snapshot }),
-          getIdentity(child.envelope.header.issuer, { snapshot }),
-        ])
-          .then(([original, revision]) => {
-            if (
-              original.snapshot !== snapshot ||
-              revision.snapshot !== snapshot ||
-              original.suspended ||
-              revision.suspended
-            )
-              return;
-            if (original.actor === revision.actor)
-              authorNote.textContent =
-                ", the author through accepted key continuity.";
-          })
-          .catch(() => {});
-      }
-      notice.append(
-        el(
-          "span",
-          {},
-          text("Revision proposed by "),
-          identityLink(child.envelope.header.issuer),
-          authorNote,
-        ),
-        link(
-          "Compare",
-          `${routes.definition(child.envelope.id)}?compare=${encodeURIComponent(id)}`,
+    for (const child of children)
+      article.append(
+        revisionNotice(
+          envelope.header.issuer,
+          child,
+          id,
+          options.word?.snapshot,
+          options.context?.signal,
         ),
       );
-      article.append(notice);
-    }
     const source = disclosure(
       "Source",
       () => sourceDisclosureBody(envelope, body),

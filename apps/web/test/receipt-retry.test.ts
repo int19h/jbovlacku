@@ -680,7 +680,11 @@ test("a judgment whose outcome save fails still reports a saved record, and no o
   await openWord(page, "cukta");
   await abortOutboxWrites(page, "accepted", 1000);
   const { posts } = deliveryRequests(page);
-  const entry = page.locator("article.definition").first();
+  const key = await page
+    .locator("article.definition")
+    .first()
+    .getAttribute("data-key");
+  const entry = page.locator(`article.definition[data-key="${key}"]`);
   const endorse = entry.getByRole("button", { name: "Endorse" });
   await endorse.click();
   await acceptFirstSignature(page);
