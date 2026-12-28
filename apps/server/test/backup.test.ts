@@ -382,7 +382,7 @@ test("every damaged part fails its own check, the same for check and restore", a
   const record = lines.findIndex((line) => line.body);
   const selection = lines.findIndex((line) => line.selection);
   const other = lines.findLastIndex((line) => typeof line.body === "string");
-  const ledgerOf = (change: (value: any) => void) => head((value) => change(value.spending.ledger));
+  const ledgerOf = (change: (value: any) => void) => head((value) => change(value.spending));
   const cases: Record<string, [string, Line[]][]> = {
     "format and version": [
       ["other version", head((value) => { value.version = 2; })],
@@ -697,6 +697,27 @@ test("a stop at any step leaves nothing that a server or a command accepts", asy
     await assert.rejects(
       () => restoreArchive(archive, target),
       (error: Error) => error.message.includes(tree) && /you can delete it/.test(error.message),
+    );
+    await rm(tree, { recursive: true });
+  }
+  // Rows that differ from the archive end the restore.
+  for (const statement of [
+    "UPDATE events SET value=json_set(value,'$.body_hash',NULL) WHERE json_extract(value,'$.body_hash') IS NOT NULL",
+    "DELETE FROM events WHERE id=(SELECT max(id) FROM events)",
+    "UPDATE receipts SET position=position+1000 WHERE position=1",
+    "INSERT INTO receipts VALUES(9999,'extra')",
+    "DELETE FROM selections",
+    "DELETE FROM submissions",
+  ]) {
+    await assert.rejects(
+      () => restoreArchive(archive, target, undefined, (step) => {
+        if (step !== "committed") return;
+        const db = new DatabaseSync(join(tree, "coordinator.sqlite"));
+        db.exec(statement);
+        db.close();
+      }),
+      /The new directory differs from the archive/,
+      statement,
     );
     await rm(tree, { recursive: true });
   }

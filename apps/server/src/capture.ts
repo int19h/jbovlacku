@@ -90,7 +90,6 @@ export async function captureStore(
     submissions: all(SUBMISSION_EXPORT_SQL) as SubmissionRow[],
   }));
   const spending = join(directory, "assistance-spending.sqlite");
-  const spendingAt = new Date().toISOString();
   const ledger = existsSync(spending)
     ? readDatabase(
         spending,
@@ -107,18 +106,15 @@ export async function captureStore(
       override_limit: env.JVC_STATE_TRAVERSAL_LIMIT ?? null,
     },
     policy,
-    spending: {
-      captured_at: spendingAt,
-      ledger: ledger ? JSON.parse(ledger.snapshot) : null,
-    },
+    spending: ledger ? JSON.parse(ledger.snapshot) : null,
     submissions: submissionMember(cut.submissions),
   };
   return { ...cut, head };
 }
-export type Capture = Awaited<ReturnType<typeof captureStore>>;
+type Capture = Awaited<ReturnType<typeof captureStore>>;
 
 /** Read the records one by one, in archive order, and feed the inventory. */
-export async function* captureRecords(
+async function* captureRecords(
   directory: string,
   capture: Capture,
   inventory: Inventory,

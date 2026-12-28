@@ -44,7 +44,7 @@ export interface ArchiveHead {
     override_limit: string | null;
   };
   policy: string | null;
-  spending: { captured_at: string; ledger: AssistanceBudgetSnapshot | null };
+  spending: AssistanceBudgetSnapshot | null;
   submissions: SubmissionMember;
 }
 /** `body` is a text once, true for a text that came before, null if missing. */
@@ -159,8 +159,7 @@ export async function readArchive(path: string, visitor?: ArchiveVisitor) {
       if (value.policy !== null) parseLocalPolicy(value.policy);
     });
     verify("AI spending", () => {
-      if (value.spending.ledger !== null)
-        parseSpendingRecord(value.spending.ledger);
+      if (value.spending !== null) parseSpendingRecord(value.spending);
     });
     const rows = verify("recent submissions", () =>
       parseSubmissionMember(value.submissions),

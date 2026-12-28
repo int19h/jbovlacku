@@ -12,14 +12,9 @@ import {
 } from "../../../packages/importer/src/load-config.ts";
 import { utf8 } from "../../../packages/core/src/index.ts";
 import { emptyState } from "../../../packages/service/src/storage.ts";
-import { Inventory, readArchive } from "./archive.ts";
+import { readArchive } from "./archive.ts";
 import { SqliteAssistanceBudgetStore } from "./assistance.ts";
-import {
-  captureRecords,
-  captureStore,
-  refuseExisting,
-  type StepHook,
-} from "./capture.ts";
+import { captureStore, refuseExisting, type StepHook } from "./capture.ts";
 import { parseLocalPolicy, POLICY_FILE } from "./policy.ts";
 import {
   FileObjectStore,
@@ -109,11 +104,11 @@ export async function restoreArchive(
     }
     coordinator.close();
     await onStep("committed");
-    if (content.spending.ledger) {
+    if (content.spending) {
       const spending = new SqliteAssistanceBudgetStore(
         join(tree, "assistance-spending.sqlite"),
       );
-      await spending.save(content.spending.ledger);
+      await spending.save(content.spending);
       spending.close();
     }
     const write = (name: string, text: string) =>
@@ -126,13 +121,15 @@ export async function restoreArchive(
     if (installed !== null) await write(POLICY_FILE, installed);
     if (supplied !== null && content.policy !== null)
       await write(ARCHIVED_POLICY_FILE, content.policy);
-    // Read the new store as a backup does, and compare it with the archive.
+    // Read the new rows as a backup does, and compare them with the archive.
+    // The commit already read each object file back.
     const copy = await captureStore(tree);
-    const inventory = new Inventory();
-    for await (const _ of captureRecords(tree, copy, inventory));
     if (
-      inventory.finish().snapshot !== content.snapshot ||
+      copy.events.length !== next.journal.length ||
+      copy.events.some((r) => r.value !== JSON.stringify(next.events[r.id])) ||
+      copy.receipts.size !== next.journal.length ||
       next.journal.some((r) => copy.receipts.get(r.id) !== r.position) ||
+      copy.selections.join() !== next.selections.join() ||
       copy.head.submissions.digest !== content.submissions.digest
     )
       throw new Error("The new directory differs from the archive.");

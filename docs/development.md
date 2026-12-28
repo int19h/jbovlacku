@@ -791,7 +791,7 @@ It never uses the coordinator class, because its constructor writes.
 `readArchive` is the only reader. A new backup reads its partial file with it before the rename. The check command and the restore use it too.
 It verifies each signature and ID, and the hash and length of each body. It verifies that the positions run from 1 to the count, and it applies the server's own checks for the policy, the spending records, and the submissions.
 It builds the manifest and both dictionary digests again from the content. A missing, repeated, or moved record changes them, so those faults need no checks of their own.
-`restore.ts` writes objects through the ordinary object store and commits through `commitOffline`, the last step of the offline loader. Then it reads the new directory as a backup does and compares the result with the archive.
+`restore.ts` writes objects through the ordinary object store and commits through `commitOffline`, the last step of the offline loader. The commit reads each object file back. Then the restore reads the new rows as a backup does and compares them with the archive.
 `lockDataDirectory` refuses a directory whose name ends in `.restore-incomplete` for every role except the restore.
 
 ## Tests and evidence

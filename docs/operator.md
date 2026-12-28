@@ -134,13 +134,14 @@ Three commands of the built server program save a data directory to one file, ch
 ```sh
 JVC_DATA_DIR="$source" node apps/server/dist/backup.js "$archive"
 node apps/server/dist/backup.js --check "$archive"
-node apps/server/dist/backup.js restore "$archive" "$new_directory" --policy "$current_policy"
+node apps/server/dist/backup.js restore "$archive" "$new_directory" [--policy "$current_policy"]
 JVC_DATA_DIR="$new_directory" node apps/server/dist/main.js
 ```
 
+Square brackets mark an optional part. Type the command without the brackets.
 The first command works beside a running server. It saves every record that the server accepted before the command read the database, and no later one.
 Run it with the same `JVC_VIEW` and `JVC_STATE_TRAVERSAL_LIMIT` as the server. Do not change the policy or the view while it runs.
-The archive is private. It holds the reasons for refused keys and the spending records. It holds no provider keys and no author keys.
+The archive is private, and it is not encrypted. It holds the reasons for refused keys and the spending records. It holds no provider keys and no author keys.
 Each command prints one line. Keep the line of the backup in another place than the archive, because its `digest` is the SHA-256 of the file. The line of a check has the same `digest` if the file is the same.
 A check needs no server and no data directory. It verifies every signature, but it cannot tell you whether a newer backup exists.
 A command that fails exits with status 1 and names the problem. A failed backup leaves no archive. If a stop leaves `ARCHIVE.partial`, delete it and run the backup again.
@@ -148,7 +149,8 @@ A command that fails exits with status 1 and names the problem. A failed backup 
 Check the archive before each restore. Then restore to a path that does not exist yet, on a disk with room for the archive and a complete second dictionary.
 The restore works in `NEW_DIRECTORY.restore-incomplete` and gives the directory its final name as the last step. No server starts on a directory with the first name.
 After a failure or a stop, the command does not continue or delete that directory. Delete it yourself and run the restore again.
-`--policy` is optional. The file that you name replaces the archived policy completely, even if it is empty, and the archived policy stays in `local-policy.archived.json`. The printed line counts the refused keys that only the archive has. Without the option, the archived policy applies.
+Without `--policy`, the archived policy applies, also its `writes` state. With `--policy`, the file that you name replaces the archived policy completely, and the archived policy stays in `local-policy.archived.json`. The printed line counts the refused keys that only the archive has.
+The [empty policy](#stop-writes-or-refuse-one-key) is a valid JSON file without restrictions. It opens the writes and refuses no key, whatever the archive says. The command refuses a file of zero bytes.
 
 A restore does not bring back these things. Set them again on the new host:
 
@@ -162,8 +164,17 @@ Give the new server another `JVC_SERVER_ID`, because old page positions of reade
 Keep AI help off until you compare the restored spending records with the provider's bill. Charges after the backup are not in the archive.
 The first start builds the search packages and the evaluation again. The meaning search index costs paid provider work, so rebuild it only with its [spending limits](#meaning-index-limits).
 
-To move the dictionary to another host, set `"writes":"stopped"` in the policy, turn AI help off, and wait until running requests end. Then make the backup.
-Keep the old directory until the new server works. On a managed host, run the restore in the shell of the service, then change `JVC_DATA_DIR` in the settings of the service and restart it.
+To move the dictionary to another host without a lost write:
+
+1. Restart the old server without `JVC_AI_ENABLED`. Running requests for AI help end with the old process.
+2. Set `"writes":"stopped"` in the [policy](#stop-writes-or-refuse-one-key) of the old directory, and keep its `refused_keys`. Wait until the server logs `policy_loaded` with `"writes":"stopped"`.
+3. Make the backup and check it. Bring the archive to the new host and restore it without `--policy`.
+4. Start the new server without `JVC_AI_ENABLED`. If the old server had `JVC_VIEW` or `JVC_STATE_TRAVERSAL_LIMIT`, set the same values. The writes are still stopped, because the archive holds that policy.
+5. Wait until `GET /api/v1/manifest` answers. Make sure that its `snapshot` and `view` are those in the printed line of the restore. Then send the readers to the new server.
+6. Set `"writes":"open"` in `local-policy.json` of the new directory, and keep its `refused_keys`. The server applies it within ten seconds.
+7. Compare the spending records with the provider's bill. Then restart the new server with `JVC_AI_ENABLED=enabled`.
+
+Keep the old directory until the new server works, and do not open its writes again. On a managed host, run the restore in the shell of the service, then change `JVC_DATA_DIR` in the settings of the service and restart it.
 If `local-policy.json` vanished while the server ran, its restrictions exist only in the memory of that server. Put the file back before the backup.
 
 These are the costs for a dictionary with 89,688 records on a virtual machine with fast local disks. Another host gives other times.
@@ -173,7 +184,7 @@ These are the costs for a dictionary with 89,688 records on a virtual machine wi
 | Backup, server stopped | 90 s | 0.7 GB | 83 MB for the archive |
 | Backup beside a server with one write every two seconds | 89 s | 0.7 GB | 83 MB, and the write-ahead log of the database grew from 3 MB to 4 MB |
 | Check | 65 s | 0.35 GB | none |
-| Restore | 5 min 18 s | 1.4 GB | 2.9 GB for the new directory |
+| Restore | about 6 min | 1.3 GB | 2.9 GB for the new directory |
 
 The first start after a restore showed the current dictionary after 32 seconds. The search packages, the saved evaluations and the meaning search index come on top of the 2.9 GB. In the original directory, the meaning search index alone had 2.1 GB.
 The meaning search index of this dictionary has about 80,000 texts. From the recorded usage of earlier runs, a full rebuild needs about 8.6 million tokens, which cost between 0.09 and 0.34 USD at the [default prices](semantic-search.md).
