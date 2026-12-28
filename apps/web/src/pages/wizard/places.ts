@@ -34,6 +34,7 @@ import {
 } from "../../lib/dom.ts";
 import {
   navigate,
+  replaceQuery,
   routes,
   type RenderContext,
   type Route,
@@ -41,6 +42,7 @@ import {
 import type { App } from "../../app/context.ts";
 import {
   alternativeKey,
+  applyPlaceNumbers,
   draftToBody,
   hintForChoice,
   kindChoices,
@@ -54,6 +56,7 @@ import {
   literalLoss,
   literalize,
   newPlace,
+  placeNumberAdvice,
   rewriteReferences,
   remapRich,
   switchMode,
@@ -62,6 +65,7 @@ import {
   numberPlaceholders,
   renumber,
   type Draft,
+  type DraftAlternative,
   type DraftDefault,
   type DraftExample,
   type DraftPlace,
@@ -86,8 +90,12 @@ import {
   formPath,
   removeFormationEvidence,
   DraftSaver,
+  focusNamedRow,
+  focusRow,
   loadDraft,
+  numberField,
   pendingLegacyDraft,
+  rowPath,
   stepBar,
 } from "./common.ts";
 import { renderLegacyDraft } from "./meaning.ts";
@@ -191,9 +199,10 @@ function hintEditor(
   draft: Draft,
   retain: RetainedRichField,
   owner: object,
+  name: string,
 ): HTMLElement {
   const box = el("div", { class: "sunk", style: "margin-top:8px" });
-  const alternatives = current?.alternatives.map((a) => ({
+  const alternatives: DraftAlternative[] = current?.alternatives.map((a) => ({
     ...a,
     tags: [...a.tags],
   })) ?? [{ tags: [], abstractor: null, relation_arity: null }];
@@ -207,8 +216,9 @@ function hintEditor(
     ),
   );
   const emit = () => {
-    const cleaned = alternatives.map((a) =>
-      parentKeys.has(alternativeKey(a))
+    const cleaned = alternatives.map((a) => ({
+      ...(a.typed ? { typed: a.typed } : {}),
+      ...(parentKeys.has(alternativeKey(a))
         ? {
             tags: [...a.tags],
             abstractor: a.abstractor,
@@ -220,8 +230,8 @@ function hintEditor(
               ? authorSpelling(a.abstractor) || null
               : null,
             relation_arity: a.relation_arity,
-          },
-    );
+          }),
+    }));
     const kept = cleaned.filter(
       (a) => a.tags.length || a.abstractor || a.relation_arity,
     );
@@ -333,7 +343,6 @@ function hintEditor(
         wrapperClass: "",
       });
       const count = field(`Count for alternative ${index + 1}`, {
-        type: "number",
         value:
           alt.relation_arity && "count" in alt.relation_arity
             ? String(alt.relation_arity.count)
@@ -342,14 +351,9 @@ function hintEditor(
               : "1",
         wrapperClass: "",
       });
-      count.input.min = "0";
-      count.input.max = "65535";
-      count.input.step = "1";
+      count.label.append(el("span", { class: "sr", text: ` for ${name}` }));
+      let n = Number(count.input.value);
       const syncArity = () => {
-        const n = Math.max(
-          0,
-          Math.min(65535, Math.trunc(Number(count.input.value) || 0)),
-        );
         alt.relation_arity =
           arityMode.input.value === "fixed"
             ? { mode: "fixed", count: n }
@@ -359,14 +363,20 @@ function hintEditor(
                 ? { mode: "context" }
                 : null;
         emit();
-        return n;
       };
-      arityMode.input.addEventListener("change", () => {
-        count.input.value = String(syncArity());
+      const checkCount = numberField(count, alt, "arityCount", (value) => {
+        n = value ?? n;
+        syncArity();
       });
-      count.input.addEventListener("input", syncArity);
-      count.input.addEventListener("change", () => {
-        count.input.value = String(syncArity());
+      const syncCount = () => {
+        const mode = arityMode.input.value;
+        count.input.disabled = mode === "none" || mode === "context";
+        checkCount();
+      };
+      syncCount();
+      arityMode.input.addEventListener("change", () => {
+        syncArity();
+        syncCount();
       });
       tags.wrapper.style.flex = "2 1 220px";
       row.append(
@@ -587,7 +597,6 @@ export async function placesPage(
     syncLabels();
     syncSelmaho();
     saver.touch();
-    refreshPreview();
   });
   main.addEventListener("assist-change", formStatus.refresh);
   // Headword and type, in the full editor.
@@ -607,7 +616,6 @@ export async function placesPage(
       preselectKind();
       formStatus.refresh();
       saver.touch();
-      refreshPreview();
     });
     const kind = field("Type", {
       options: [
@@ -650,7 +658,6 @@ export async function placesPage(
       kindTag.textContent = `${kindLabel(draft.kind ?? "type not chosen")} · ${draft.language}`;
       formStatus.refresh();
       saver.touch();
-      refreshPreview();
     });
     const language = field("Definition language", {
       value: draft.language,
@@ -789,7 +796,6 @@ export async function placesPage(
       renderPlaces();
       refreshNumbering();
       saver.touch();
-      refreshPreview();
     },
   );
   defSection.append(
@@ -804,7 +810,7 @@ export async function placesPage(
     role: "region",
   });
   defSection.append(preview);
-  const refreshPreview = () => {
+  const refreshPreview = (saver.touched = () => {
     const { body, problems } = draftToBody(draft);
     preview.replaceChildren();
     if (body)
@@ -836,14 +842,24 @@ export async function placesPage(
               syncMirrors();
               renderPlaces();
               saver.touch();
-              refreshPreview();
+            },
+            { class: "btn btn-quiet" },
+          ),
+        );
+      const { row } = problem;
+      if (row)
+        note.append(
+          button(
+            `Go to ${row}`,
+            () => {
+              if (!focusRow(main, row)) navigate(rowPath(row));
             },
             { class: "btn btn-quiet" },
           ),
         );
       preview.append(note);
     }
-  };
+  });
   mirrors.add(() => {
     editor.input.value = draft.text;
   });
@@ -852,7 +868,6 @@ export async function placesPage(
     draft.definitionInitialized = true;
     draft.numberingApproved = false;
     saver.touch();
-    refreshPreview();
     refreshNumbering();
   });
   // Glosses. Each gloss keeps its own language and sense.
@@ -921,7 +936,6 @@ export async function placesPage(
     }
     saver.touch();
     renderPlaces();
-    refreshPreview();
   });
   placesHead.append(arity);
   const role = el("select", {
@@ -942,7 +956,6 @@ export async function placesPage(
   role.addEventListener("change", () => {
     draft.frameRole = role.value as Draft["frameRole"];
     saver.touch();
-    refreshPreview();
   });
   placesHead.append(role);
   placesSection.append(
@@ -982,7 +995,6 @@ export async function placesPage(
     draft.numberingApproved = false;
     saver.touch();
     renderPlaces();
-    refreshPreview();
   };
   const addPlace = () => {
     if (draft.places.length >= 256) {
@@ -995,7 +1007,6 @@ export async function placesPage(
     draft.numberingApproved = false;
     saver.touch();
     renderPlaces();
-    refreshPreview();
   };
   const placeRow = (place: DraftPlace, index: number): HTMLElement => {
     const li = el("li", { class: "place-row" });
@@ -1004,50 +1015,35 @@ export async function placesPage(
         "flex:none;display:flex;flex-direction:column;align-items:center;gap:4px",
     });
     marker.append(placeMarker(place.index, null));
+    const grid = el("div", { class: "place-grid" });
     // Only a context frame can leave out a number, so only it takes a typed one.
     if (draft.frameMode === "context") {
       const idx = el("input", {
-        type: "number",
         class: "field",
         "aria-label": `Place number ${place.index}`,
-        min: "1",
-        max: "65535",
         style: "width:5rem;padding:4px 8px",
       });
       idx.value = String(place.index);
+      // The number moves places and references, so it waits for the author to
+      // leave the field.
+      numberField(
+        { input: idx, wrapper: grid },
+        place,
+        "placeNumber",
+        () => saver.touch(),
+        () => placeNumberAdvice(draft, place),
+      );
       idx.addEventListener("change", () => {
-        const previous = place.index;
-        const next = Math.max(
-          1,
-          Math.min(65535, Number(idx.value) || previous),
-        );
-        // A number another place holds is refused before anything changes,
-        // so two sets of references never merge.
-        const taken = draft.places.find(
-          (other) => other !== place && other.index === next,
-        );
-        if (taken) {
-          idx.value = String(previous);
-          app.announce(
-            `Place ${next} is already declared (${editorText(taken.description, draft.structured).trim() || "without a description"}). Give that place another number first.`,
-          );
-          return;
-        }
-        place.index = next;
-        // References to this place follow its new number.
-        if (place.index !== previous) {
-          rewriteReferences(draft, (n) => (n === previous ? place.index : n));
-          syncMirrors();
-        }
-        draft.places.sort((a, b) => a.index - b.index);
-        draft.numberingApproved = false;
+        const advice = placeNumberAdvice(draft, place);
+        if (advice) app.announce(advice);
+        // The new number of a place can free the number of another one.
+        if (!applyPlaceNumbers(draft)) return;
+        syncMirrors();
         saver.touch();
         renderPlaces();
-        refreshPreview();
       });
       marker.append(idx);
     }
-    const grid = el("div", { class: "place-grid" });
     const description = retainedRichField(
       place,
       "description",
@@ -1084,7 +1080,6 @@ export async function placesPage(
           ` for place ${place.index}`,
           () => {
             saver.touch();
-            refreshPreview();
           },
           () => draft.language,
         ),
@@ -1114,11 +1109,11 @@ export async function placesPage(
             (hint) => {
               place.hint = hint;
               saver.touch();
-              refreshPreview();
             },
             draft,
             retainedRichField,
             place,
+            `place ${place.index}`,
           ),
         );
     };
@@ -1130,7 +1125,6 @@ export async function placesPage(
       else place.hint = null;
       saver.touch();
       renderCustom();
-      refreshPreview();
     });
     const from = {
       wrapper: el(
@@ -1141,7 +1135,6 @@ export async function placesPage(
           draft.structured,
           () => {
             saver.touch();
-            refreshPreview();
           },
           retainedRichField,
         ),
@@ -1221,9 +1214,10 @@ export async function placesPage(
           )
             draft.frameMode = "none";
           draft.numberingApproved = false;
+          // Another place can wait for the number that is free now.
+          applyPlaceNumbers(draft);
           saver.touch();
           renderPlaces();
-          refreshPreview();
         },
         {
           class: "btn btn-quiet btn-icon",
@@ -1275,7 +1269,6 @@ export async function placesPage(
             approvedOnPage = true;
             saver.touch();
             refreshNumbering();
-            refreshPreview();
             if (hadFocus) approvalMessage?.focus();
           },
           { class: "btn" },
@@ -1308,23 +1301,13 @@ export async function placesPage(
     tailBox.replaceChildren();
     if (draft.frameMode === "variadic") {
       const minimum = field("Minimum number of places", {
-        type: "number",
         value: String(draft.variadicMinimum),
         wrapperClass: "",
       });
-      minimum.input.min = "0";
-      minimum.input.max = "256";
-      minimum.input.step = "1";
-      minimum.input.addEventListener("input", () => {
-        draft.variadicMinimum = Math.min(
-          256,
-          Math.max(0, Math.trunc(Number(minimum.input.value) || 0)),
-        );
+      numberField(minimum, draft, "placeMinimum", (value) => {
+        draft.variadicMinimum = value ?? draft.variadicMinimum;
         saver.touch();
         refreshArity();
-      });
-      minimum.input.addEventListener("change", () => {
-        minimum.input.value = String(draft.variadicMinimum);
       });
       const tailDescription = retainedRichField(
         draft,
@@ -1371,7 +1354,6 @@ export async function placesPage(
         };
         saver.touch();
         renderTailCustom();
-        refreshPreview();
       });
       const custom = el("div");
       const renderTailCustom = () => {
@@ -1384,11 +1366,11 @@ export async function placesPage(
               (hint) => {
                 draft.tail!.hint = hint;
                 saver.touch();
-                refreshPreview();
               },
               draft,
               retainedRichField,
               draft,
+              "the repeated places",
             ),
           );
       };
@@ -1671,7 +1653,6 @@ export async function placesPage(
     notes.input.addEventListener("input", () => {
       draft.notes = notes.input.value;
       saver.touch();
-      refreshPreview();
     });
     return [
       notes.wrapper,
@@ -2036,12 +2017,11 @@ export async function placesPage(
             saver.touch();
           });
           const minimum = field(`Operand ${i + 1} minimum`, {
-            type: "number",
             value: String(operand.minimum),
             wrapperClass: "",
           });
-          minimum.input.addEventListener("input", () => {
-            operand.minimum = Math.max(0, Number(minimum.input.value) || 0);
+          numberField(minimum, operand, "operandMinimum", (value) => {
+            operand.minimum = value ?? operand.minimum;
             saver.touch();
           });
           const maximum = field(`Operand ${i + 1} maximum`, {
@@ -2049,11 +2029,8 @@ export async function placesPage(
             wrapperClass: "",
             placeholder: "empty for no limit",
           });
-          maximum.input.addEventListener("input", () => {
-            operand.maximum =
-              maximum.input.value.trim() === ""
-                ? null
-                : Math.max(0, Number(maximum.input.value) || 0);
+          numberField(maximum, operand, "operandMaximum", (value) => {
+            if (value !== undefined) operand.maximum = value;
             saver.touch();
           });
           for (const f of [id, category, description, minimum, maximum]) {
@@ -2108,7 +2085,6 @@ export async function placesPage(
         changed: () => {
           formStatus.refresh();
           saver.touch();
-          refreshPreview();
         },
       });
       syncLabels = labels.refresh;
@@ -2137,7 +2113,6 @@ export async function placesPage(
           rafsi.input.addEventListener("input", () => {
             claim.rafsi = rafsi.input.value;
             saver.touch();
-            refreshPreview();
           });
           const rationale = richField(`Rationale for rafsi ${i + 1}`, {
             local: false,
@@ -2254,6 +2229,7 @@ export async function placesPage(
         : [link("Full editor", "/new/editor", { class: "btn btn-quiet" })],
     }),
   );
+  await focusNamedRow(route, context);
 }
 
 /** A chip list of glosses. Each gloss keeps its language and sense. */
@@ -2303,23 +2279,42 @@ function glossChips(
       placeholder: "add a gloss, Enter to add",
       style: "width:14rem;min-height:44px",
     });
-    add.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter") return;
-      event.preventDefault();
+    // The typed gloss is in the draft at once. Enter only makes its chip, so
+    // leaving the field moves nothing under a press.
+    let typed: DraftGloss | null = null;
+    const store = () => {
       const value = add.value.trim();
-      if (!value) return;
+      if (!value) {
+        if (typed) glosses.splice(glosses.indexOf(typed), 1);
+        typed = null;
+        changed();
+        return;
+      }
       const languageMatch = value.match(
         /^([a-z]{2,8}(?:-[a-z0-9]{1,8})*):\s*(.+)$/u,
       );
       const language = languageMatch ? languageMatch[1] : definitionLanguage();
       const rest = languageMatch ? languageMatch[2] : value;
       const [textPart, sense] = rest.split(/\s*\(([^)]*)\)\s*$/);
-      glosses.push({
+      const gloss = {
         language,
         text: textPart.trim(),
         sense: sense?.trim() || null,
-      });
+      };
+      if (typed) Object.assign(typed, gloss);
+      else glosses.push((typed = gloss));
       changed();
+    };
+    add.addEventListener("input", store);
+    add.addEventListener("keydown", (event) => {
+      if (event.isComposing) return;
+      if (event.key === "Escape" && typed) {
+        add.value = "";
+        store();
+      }
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      if (!typed) return;
       render();
       row.querySelector<HTMLInputElement>("input")?.focus();
     });
@@ -2376,7 +2371,6 @@ function derivationEditor(
         `Source place of derivation ${n} for place ${place.index}`,
         {
           value: derivation.place === null ? "" : String(derivation.place),
-          type: "number",
           placeholder: "1",
           wrapperClass: "",
           hint: "Required. A word alone does not name a place.",
@@ -2389,11 +2383,8 @@ function derivationEditor(
           text: ` of derivation ${n} for place ${place.index}`,
         }),
       );
-      number.input.min = "1";
-      number.input.max = "65535";
-      number.input.addEventListener("input", () => {
-        const value = number.input.value.trim();
-        derivation.place = /^\d{1,5}$/.test(value) ? Number(value) : null;
+      numberField(number, derivation, "sourcePlace", (value) => {
+        derivation.place = value ?? null;
         refreshMapping();
         changed();
       });

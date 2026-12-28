@@ -3380,9 +3380,7 @@ for (const input of ["letters", "language", "weight"]) {
       const field = document.querySelector<HTMLInputElement>(selector)!;
       field.value =
         input === "letters" ? "makru" : input === "language" ? "fr" : "2";
-      field.dispatchEvent(
-        new Event(input === "letters" ? "input" : "change", { bubbles: true }),
-      );
+      field.dispatchEvent(new Event("input", { bubbles: true }));
       return document.querySelector<HTMLButtonElement>(
         ".action-bar .btn-primary",
       )?.disabled;

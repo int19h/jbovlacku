@@ -33,6 +33,7 @@ import {
 import { languageName, plural } from "../../lib/format.ts";
 import {
   navigate,
+  navigationCount,
   routes,
   type RenderContext,
   type Route,
@@ -52,7 +53,6 @@ import {
   DraftSaver,
   loadDraft,
   stepBar,
-  discardDraft,
   DraftConflictError,
   DraftOpenError,
   convertLegacyDraft,
@@ -1045,12 +1045,26 @@ export async function meaningPage(
           "Discard draft",
           async () => {
             if (!confirm("Discard this draft? This cannot be undone.")) return;
+            const before = navigationCount();
+            // Another page that the author asked for since then goes first.
+            const stays = () =>
+              context.live() && navigationCount() === before;
+            // A text typed from here on would go away with the draft.
+            columns.inert = true;
             try {
-              await discardDraft(app, draft);
+              await saver.discard();
             } catch (error) {
+              columns.inert = false;
               if (!(error instanceof DraftConflictError)) {
                 app.announce(
                   `The draft could not be discarded. ${describe(error)} It is still saved. Try again.`,
+                );
+                return;
+              }
+              if (!stays()) return;
+              if (saver.hasUnsaved) {
+                app.announce(
+                  "The draft changed in another tab. Nothing was discarded. Your unsaved edits stay on this page.",
                 );
                 return;
               }
@@ -1062,7 +1076,7 @@ export async function meaningPage(
               );
               return;
             }
-            navigate("/");
+            if (stays()) navigate("/");
           },
           { class: "btn btn-quiet" },
         ),
