@@ -79,6 +79,12 @@ export default defineConfig({
       use: { browserName: "firefox" },
     },
     {
+      name: "firefox-publish-approval",
+      testMatch: /p1-ux-fixes\.test\.ts/,
+      grep: /after Publish signs|leaving Publish by|Publish is off/,
+      use: { browserName: "firefox" },
+    },
+    {
       name: "firefox-editor-values",
       testMatch: /editor-values\.test\.ts/,
       use: { browserName: "firefox" },

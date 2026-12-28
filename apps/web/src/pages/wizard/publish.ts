@@ -25,11 +25,13 @@ import { fingerprintText, shortIdentity, shownValue } from "../../lib/format.ts"
 import { actsOn, redraw } from "../../lib/redraw.ts";
 import {
   navigate,
+  navigationCount,
   routes,
   type RenderContext,
   type Route,
 } from "../../app/router.ts";
 import type { App } from "../../app/context.ts";
+import { holdAttempt } from "../../app/signing-turn.ts";
 import { draftToBody, type PreparedRafsiClaim } from "../../model/draft.ts";
 import { cc0Notice } from "../../components/cc0-notice.ts";
 import { uncounted } from "../../components/cutoff.ts";
@@ -798,11 +800,21 @@ export async function publishPage(
       const language = body.language;
       // The immutable group of this reviewed revision. Nothing rebuilds it.
       const group = reviewedGroup;
+      const navigationBefore = navigationCount();
+      const ended = () =>
+        new Error(
+          context.live()
+            ? "The preview changed. Review it again before publishing."
+            : "You left the page. Nothing was signed.",
+        );
+      const requireAttempt = () => {
+        if (!publishApproval.holds(publishFacts(), attempt)) throw ended();
+      };
       try {
         await app.session.requireUnlocked(
           `Publishing ${spelling}`,
           async () => {
-            if (!context.live() || !publishApproval.owns(attempt)) return;
+            requireAttempt();
             if (
               !(await app.session.firstSignatureDisclosure(
                 claims.length
@@ -811,11 +823,11 @@ export async function publishPage(
               ))
             )
               return;
-            if (!context.live() || !publishApproval.owns(attempt)) return;
+            requireAttempt();
             const latestInventory = savedInventory(
               await savedPackages(app.store),
             ).inventory;
-            if (!context.live() || !publishApproval.owns(attempt)) return;
+            requireAttempt();
             if (reviewedInventory !== inventoryVersion(latestInventory)) {
               publishApproval.advance();
               outcome.replaceChildren(
@@ -830,22 +842,26 @@ export async function publishPage(
               return;
             }
             if (!(await saver.flush())) return;
-            if (!publishApproval.freeze(publishFacts(), attempt)) {
-              if (context.live() && publishApproval.owns(attempt))
-                app.announce(
-                  "The preview changed. Review it again before publishing.",
-                );
-              return;
-            }
+            // The signer reads the history next. An approval taken back or a
+            // page left in that time ends the attempt before any signature.
+            const confirm = () => {
+              const held = holdAttempt(
+                { approval: publishApproval, facts: publishFacts, inert: main },
+                attempt,
+                navigationBefore,
+              );
+              if (!held) throw ended();
+            };
             // Commit the whole reviewed group with the draft revision it
             // publishes. The same transaction removes the reviewed draft. From
             // here on the page belongs to that group, whatever fails later.
             let signed: SignedGroup;
             try {
-              signed = await app.signer.sign(group, undefined, {
-                draftKey: DRAFT_KEY,
-                revision: draft.revision,
-              });
+              signed = await app.signer.sign(
+                [{ ...group[0], confirm }, ...group.slice(1)],
+                undefined,
+                { draftKey: DRAFT_KEY, revision: draft.revision },
+              );
             } catch (error) {
               if (error instanceof PublicationConflictError) {
                 if (error.kind === "already-published" && error.record) {
@@ -873,6 +889,8 @@ export async function publishPage(
                 }
               }
               throw error;
+            } finally {
+              main.inert = false;
             }
             try {
               bindSaved();

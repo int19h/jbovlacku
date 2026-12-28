@@ -1,6 +1,10 @@
 import { announce, type ActionResult } from "../data/delivery-summary.ts";
 import { describe } from "../lib/dom.ts";
-import type { Approval, ApprovalFacts } from "../lib/approval.ts";
+import type {
+  Approval,
+  ApprovalAttempt,
+  ApprovalFacts,
+} from "../lib/approval.ts";
 import type { ChoiceDescription } from "../components/choice-description.ts";
 import type { GroupItem } from "./actions.ts";
 import type { App } from "./context.ts";
@@ -24,6 +28,23 @@ export interface SigningTurn {
 }
 
 /**
+ * The last check of an attempt, in the `confirm` of the first record. It holds
+ * the attempt and turns the page off, or returns false. Then nothing is signed.
+ */
+export function holdAttempt(
+  t: Pick<SigningTurn, "approval" | "facts" | "inert">,
+  attempt: ApprovalAttempt,
+  navigationBefore: number,
+): boolean {
+  // Any navigation after the turn began ends it, including leaving the key
+  // page while a resumed claim reads its history.
+  if (navigationCount() !== navigationBefore) return false;
+  if (!t.approval.freeze(t.facts(), attempt)) return false;
+  t.inert.inert = true;
+  return true;
+}
+
+/**
  * The signing turn shared by the profile editor and the rafsi claim form.
  * An edit, Cancel, leaving the page, going back or a newer attempt ends the
  * attempt, and nothing of an ended attempt is signed at any step. The one
@@ -40,18 +61,12 @@ export async function signingTurn(t: SigningTurn): Promise<void> {
   let navigationBefore = 0;
   const stale = () => seen !== t.generation() || !t.approval.owns(started);
   const review = () => {
-    if (stale()) throw new Error("Review the changes before signing.");
-    // Any navigation after the turn began ends it, including leaving the key
-    // page while a resumed claim reads its history.
-    if (navigationCount() !== navigationBefore)
+    const resumed =
+      !runStartedLive &&
+      !t.facts().live &&
+      navigationCount() === navigationBefore;
+    if (stale() || (!resumed && !holdAttempt(t, started, navigationBefore)))
       throw new Error("Review the changes before signing.");
-    if (!t.facts().live) {
-      if (runStartedLive) throw new Error("Review the changes before signing.");
-      return;
-    }
-    if (!t.approval.freeze(t.facts(), started))
-      throw new Error("Review the changes before signing.");
-    t.inert.inert = true;
   };
   const finish = () => {
     t.inert.inert = false;
