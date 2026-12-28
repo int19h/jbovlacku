@@ -34,6 +34,7 @@ import {
 } from "../../lib/dom.ts";
 import {
   navigate,
+  replaceQuery,
   routes,
   type RenderContext,
   type Route,
@@ -88,6 +89,7 @@ import {
   DraftSaver,
   loadDraft,
   pendingLegacyDraft,
+  rowPath,
   stepBar,
 } from "./common.ts";
 import { renderLegacyDraft } from "./meaning.ts";
@@ -469,6 +471,29 @@ function fillDefinition(draft: Draft) {
   draft.definitionInitialized = true;
   draft.numberingApproved = false;
 }
+/** Opens the section of a row and focuses its control. False if the page has no such control. */
+function focusRow(
+  main: HTMLElement,
+  row: string,
+  focus: (control: HTMLElement) => unknown = (control) => control.focus(),
+): boolean {
+  const control = [
+    ...main.querySelectorAll<HTMLInputElement>("input, textarea"),
+  ].find(
+    (node) =>
+      (node.getAttribute("aria-label") ?? node.labels?.[0]?.textContent) ===
+      row,
+  );
+  if (!control) return false;
+  for (
+    let details = control.closest("details");
+    details;
+    details = details.parentElement!.closest("details")
+  )
+    details.open = true;
+  focus(control);
+  return true;
+}
 export async function placesPage(
   route: Route,
   context: RenderContext,
@@ -837,6 +862,17 @@ export async function placesPage(
               renderPlaces();
               saver.touch();
               refreshPreview();
+            },
+            { class: "btn btn-quiet" },
+          ),
+        );
+      const { row } = problem;
+      if (row)
+        note.append(
+          button(
+            `Go to ${row}`,
+            () => {
+              if (!focusRow(main, row)) navigate(rowPath(row));
             },
             { class: "btn btn-quiet" },
           ),
@@ -2254,6 +2290,17 @@ export async function placesPage(
         : [link("Full editor", "/new/editor", { class: "btn btn-quiet" })],
     }),
   );
+  const row = route.params.get("row");
+  if (row) {
+    // The open sections add their content after this task.
+    await new Promise((resolve) => setTimeout(resolve));
+    if (!context.live()) return;
+    focusRow(main, row, context.focus);
+    // A reload does not move the author again.
+    const params = new URLSearchParams(location.search);
+    params.delete("row");
+    replaceQuery(params);
+  }
 }
 
 /** A chip list of glosses. Each gloss keeps its language and sense. */

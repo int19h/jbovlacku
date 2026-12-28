@@ -53,6 +53,10 @@ export function formPath(draft: Draft): string {
   if (draft.kind === "gismu") return "/new/gismu";
   return "/new/form";
 }
+/** The editor page that shows and focuses the control of an unfinished row. */
+export function rowPath(row: string): string {
+  return `/new/editor?row=${encodeURIComponent(row)}`;
+}
 export function stepPath(step: number): string {
   return steps.find((s) => s.number === step)?.path ?? "/new/meaning";
 }

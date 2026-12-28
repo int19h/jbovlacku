@@ -64,6 +64,7 @@ import type { GroupItem, SignedGroup } from "../../app/actions.ts";
 import type { Envelope, Formation } from "../../model/types.ts";
 import {
   DRAFT_KEY,
+  rowPath,
   DraftSaver,
   exportDraft,
   loadDraft,
@@ -350,6 +351,13 @@ export async function publishPage(
           class: problem.blocking ? "" : "meta",
           text: `${problem.blocking ? "" : "Warning: "}${problem.message}`,
         });
+        if (problem.row)
+          item.append(
+            " ",
+            link(`Go to ${problem.row}`, rowPath(problem.row), {
+              class: "touch-link",
+            }),
+          );
         ul.append(item);
       }
       problemList.append(ul);

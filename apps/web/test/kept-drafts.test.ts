@@ -302,3 +302,99 @@ test("an edit during a save that fails stays unsaved", async ({ page }) => {
   });
   expect(result).toEqual([false, true, true, [[""]]]);
 });
+
+const example = { language: "jbo", text: "", translation: [], notes: [] };
+const place = {
+  index: 1,
+  description: [["the runner"]],
+  glosses: [],
+  kind: "unspecified",
+  hint: null,
+  derivations: [],
+  defaults: [],
+  constraints: [],
+};
+
+test("a line break of the original stays through an edit of its row", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  const value = "New\nYork";
+  const [source, operand, fallback] = [
+    { label: value, url: null, event: null, locator: value },
+    { id: "x", category: value, description: [], minimum: 1, maximum: 1 },
+    {
+      kind: "conventional",
+      format: "lojban",
+      language: "",
+      text: value,
+      condition: [],
+      explanation: [],
+    },
+  ];
+  await openDraft(page, "/new/editor", {
+    kind: "cmavo",
+    frameMode: "fixed",
+    places: [{ ...place, defaults: [fallback] }],
+    labels: [value],
+    selmaho: [value],
+    examples: [{ ...example, text: value }],
+    sources: [source],
+    operands: [operand],
+  });
+  for (const label of [
+    "Label 1",
+    "selma'o 1",
+    "Example 1",
+    "Source 1 label",
+    "Source 1 position",
+    "Operand 1 category",
+    "Default value 1 for place 1",
+  ]) {
+    await page.getByLabel(label, { exact: true }).press("Control+End");
+    await page.keyboard.type("!");
+  }
+  await expect(indicator(page)).toHaveText("Saved in this browser");
+  const body = await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { draftToBody } = await import(String("/src/model/draft.ts"));
+    const { body } = draftToBody(
+      await new LocalStore().get("drafts", "current"),
+    );
+    return [
+      body.labels[0],
+      body.classification.selmaho[0],
+      body.examples[0].text,
+      body.sources[0].label,
+      body.sources[0].locator,
+      body.operands[0].category,
+      body.frame.places[0].defaults[0].value.text,
+    ];
+  });
+  expect(body).toEqual(body.map(() => "New\nYork!"));
+});
+
+test("Review and the editor lead to an unfinished row", async ({ page }) => {
+  await page.goto("/about");
+  await openDraft(page, "/new/publish", {
+    examples: [{ ...example }, { ...example, language: "en" }],
+  });
+  const message = "Complete example 2 or remove it.";
+  await expect(page.locator("main")).toContainText(message);
+  await page.getByRole("link", { name: "Go to Example 2" }).click();
+  const row = page.getByLabel("Example 2", { exact: true });
+  await expect(row).toBeFocused();
+  await expect(page).toHaveURL(/\/new\/editor$/);
+  await row.evaluate((node) => {
+    node.closest("details")!.open = false;
+    node.blur();
+  });
+  await page.getByRole("button", { name: "Go to Example 2" }).click();
+  await expect(row).toBeFocused();
+  await expect(row).toBeVisible();
+  // The steps have no closed section open. The same control still leads there.
+  await page.getByRole("link", { name: "Places" }).click();
+  await expect(page).toHaveURL(/\/new\/places$/);
+  await page.getByRole("button", { name: "Go to Example 2" }).click();
+  await expect(row).toBeFocused();
+});

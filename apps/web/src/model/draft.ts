@@ -712,6 +712,8 @@ export interface DraftProblem {
   occurrences?: number;
   /** The exact rich field that a place-reference conversion can change. */
   richFieldKey?: string;
+  /** The exact label of the control of an unfinished row, so a page can lead to it. */
+  row?: string;
   /** Problems that block signing. Warnings do not. */
   blocking: boolean;
 }
@@ -1553,6 +1555,7 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
         if (g.sense?.trim())
           problems.push({
             field,
+            row: `Add a gloss for place ${place.index}`,
             message: `Complete the gloss of place ${place.index} or remove it.`,
             blocking: true,
           });
@@ -1574,9 +1577,15 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
     const defaults: Default[] = [];
     place.defaults.forEach((d, i) => {
       if (!d.fromParent && !d.text.trim()) {
-        if (countNodes(d.condition) || countNodes(d.explanation))
+        if (
+          countNodes(d.condition) ||
+          countNodes(d.explanation) ||
+          d.kind !== "conventional" ||
+          d.format !== "lojban"
+        )
           problems.push({
             field,
+            row: `Default value ${i + 1} for place ${place.index}`,
             message: `Complete default ${i + 1} of place ${place.index} or remove it.`,
             blocking: true,
           });
@@ -1631,20 +1640,20 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
       });
       return [value];
     });
-    const derivation = place.derivations
-      .filter(
-        (d) =>
-          d.word.trim() ||
-          d.definition ||
-          d.place !== null ||
-          countNodes(d.explanation),
-      )
-      .flatMap((d, i) => {
+    const derivation = place.derivations.flatMap((d, i) => {
+        if (
+          !d.word.trim() &&
+          !d.definition &&
+          d.place === null &&
+          !countNodes(d.explanation)
+        )
+          return [];
         const word = authorSpelling(d.word);
         const which = `${label}'s derivation ${i + 1}`;
         if (!word)
           problems.push({
             field,
+            row: `Source word of derivation ${i + 1} for place ${place.index}`,
             message: `${which} needs a source word.`,
             blocking: true,
           });
@@ -1674,6 +1683,7 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
         )
           problems.push({
             field,
+            row: `Source place of derivation ${i + 1} for place ${place.index}`,
             message: `${which} needs the source place number, from 1 to 65,535. A word alone does not name a place.`,
             blocking: true,
           });
@@ -2027,9 +2037,15 @@ export function draftToBody(input: Draft): {
   draft.operands.forEach((o, i) => {
       const id = o.id.trim();
       if (!id) {
-        if (countNodes(o.description) || o.category.trim())
+        if (
+          countNodes(o.description) ||
+          o.category.trim() ||
+          o.minimum !== 1 ||
+          o.maximum !== 1
+        )
           problems.push({
             field: "operands",
+            row: `Operand ${i + 1} ID`,
             message: `Complete operand ${i + 1} or remove it.`,
             blocking: true,
           });
@@ -2099,9 +2115,14 @@ export function draftToBody(input: Draft): {
   const examples: Example[] = [];
   draft.examples.forEach((e, i) => {
       if (!e.fromParent && !e.text.trim()) {
-        if (countNodes(e.translation) || countNodes(e.notes))
+        if (
+          countNodes(e.translation) ||
+          countNodes(e.notes) ||
+          (e.language.trim() || "jbo") !== "jbo"
+        )
           problems.push({
             field: "examples",
+            row: `Example ${i + 1}`,
             message: `Complete example ${i + 1} or remove it.`,
             blocking: true,
           });
@@ -2200,6 +2221,7 @@ export function draftToBody(input: Draft): {
       if (s.url || s.event || s.locator)
         problems.push({
           field: "sources",
+          row: `Source ${i + 1} label`,
           message: `Complete source ${i + 1} or remove it.`,
           blocking: true,
         });
@@ -2305,6 +2327,7 @@ export function draftToBody(input: Draft): {
       if (g.sense?.trim())
         problems.push({
           field: "glosses",
+          row: "Add a gloss",
           message: "Complete the gloss or remove it.",
           blocking: true,
         });
@@ -2372,9 +2395,14 @@ export function draftToBody(input: Draft): {
   draft.rafsiClaims.forEach((claim, index) => {
     const label = `Rafsi claim ${index + 1}`;
     const refuse = (message: string) =>
-      problems.push({ field: "rafsi", message, blocking: true });
+      problems.push({
+        field: "rafsi",
+        row: `Rafsi ${index + 1}`,
+        message,
+        blocking: true,
+      });
     const rafsi = authorSpelling(claim.rafsi);
-    if (!rafsi) return refuse("A rafsi claim needs a spelling.");
+    if (!rafsi) return refuse(`${label} needs a spelling.`);
     const refused = rafsiProblem(claimWord, rafsi);
     if (refused) return refuse(`${label} ${refused}`);
     const pair = rafsiPairId(claimWord, rafsi);

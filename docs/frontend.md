@@ -1628,6 +1628,9 @@ The license is the exception. A new record always carries the standard CC0 notic
 An inherited row whose main field is empty, such as an example with notes but no text, a source with an address but no label, or an empty gloss, carries a private flag. The flag survives save, reopen, and moves; the editor never matches rows by position.
 Such a row shows “From the original” and stays intact until the author edits or removes it. The marker never enters a signed body.
 A direct edit of the row clears the exception. An edited incomplete row then blocks signing with “Complete {row} or remove it.” until it is complete or removed. An older draft with content but no main value needs the same check. A new blank row that the author never used stays ignored.
+A new row where the author changed only a choice or a number, such as the language of an example or the minimum of an operand, needs the same check.
+The message names the row by its number on the page. “Go to …” opens the section of that row in the editor and puts the focus in its field, from Review also.
+A one-line value of the original that holds a line break gets a field with several lines, so an edit keeps the break.
 Outside editable fields, an empty value reads “(empty)” and whitespace alone reads “(spaces)”.
 A failed parent read never switches the draft.
 

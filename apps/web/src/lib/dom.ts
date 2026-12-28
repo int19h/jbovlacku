@@ -277,8 +277,16 @@ export function field(
           selected: option.value === options.value,
         }),
       );
-  } else if (options.multiline) {
-    input = el("textarea", { id, class: "field", rows: options.rows ?? 4 });
+  } else if (
+    options.multiline ||
+    // A one-line control would drop the line breaks of a value on the first edit.
+    (!options.type && /[\r\n]/.test(options.value ?? ""))
+  ) {
+    input = el("textarea", {
+      id,
+      class: "field",
+      rows: options.rows ?? (options.multiline ? 4 : 2),
+    });
     input.value = options.value ?? "";
   } else {
     input = el("input", { id, class: "field", type: options.type ?? "text" });
