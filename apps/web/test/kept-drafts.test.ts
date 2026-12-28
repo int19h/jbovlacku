@@ -534,6 +534,67 @@ test("a field that acts when the author leaves it also acts when the page goes a
   expect((await stored(page)).places.map((p: any) => p.index)).toEqual([2, 12]);
 });
 
+const weights = (page: Page) => page.getByLabel("Weights", { exact: true });
+const rows = async (page: Page) => (await stored(page)).gismu.rows;
+
+test("a change of the weights keeps every word", async ({ page }) => {
+  await page.goto("/about");
+  await openDraft(page, "/new/gismu");
+  await page
+    .getByRole("button", { name: /^Add an alternative word for/ })
+    .first()
+    .click();
+  const words = page.getByLabel(/^Native word for/);
+  await words.nth(0).fill("My first source");
+  await words.nth(1).fill("My second source");
+  await page
+    .getByLabel(/^Scoring letters for/)
+    .nth(1)
+    .fill("bajra");
+  await expect(indicator(page)).toHaveText("Saved in this browser");
+  const before = await rows(page);
+  const preset = await weights(page).inputValue();
+  await weights(page).selectOption("custom");
+  await weights(page).selectOption(preset);
+  await expect(indicator(page)).toHaveText("Saved in this browser");
+  await page.reload();
+  await expect(words.nth(1)).toHaveValue("My second source");
+  expect(await rows(page)).toEqual(before);
+  expect(before[1].weight).toEqual(before[0].weight);
+});
+
+test("weights that leave out a language with work are refused", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  await openDraft(page, "/new/gismu", {
+    gismu: generator(null, [
+      source("a", "eng", "run"),
+      source("b", "swe", "springa"),
+      { ...source("c", "", ""), weight: { numerator: "1", denominator: "1" } },
+    ]),
+  });
+  await expect(weights(page)).toHaveValue("custom");
+  const before = await rows(page);
+  await weights(page).selectOption("cll-1987");
+  const refusal = page.locator("main .notice", {
+    hasText:
+      "These weights leave out swe. Keep your weights or remove those rows first.",
+  });
+  await expect(refusal).toBeVisible();
+  await expect(weights(page)).toHaveValue("custom");
+  expect(await rows(page)).toEqual(before);
+  await page
+    .getByRole("button", { name: "Remove the swe source row 2" })
+    .click();
+  await weights(page).selectOption("cll-1987");
+  await expect(refusal).toBeHidden();
+  await expect(indicator(page)).toHaveText("Saved in this browser");
+  const after = await rows(page);
+  expect(after.find((row: any) => row.id === "a").word).toBe("run");
+  expect(after.some((row: any) => row.id === "c")).toBe(false);
+});
+
 test("text that the page still takes after “Full editor” is in the editor", async ({
   page,
 }) => {

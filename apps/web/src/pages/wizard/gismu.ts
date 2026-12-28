@@ -78,26 +78,57 @@ import {
   stepBar,
 } from "./common.ts";
 
+/** The rows of the weights: every row of each language, and a new one for a missing language. */
 function presetRows(
   preset: BuilderPreset,
   previous: GismuRowState[],
 ): GismuRowState[] {
-  return preset.languages.map((language) => {
-    const old = previous.find((r) => r.language === language.language);
-    return {
-      ...old,
-      id: old?.id ?? sourceRowId(),
-      language: language.language,
+  return preset.languages.flatMap((language) => {
+    const kept = previous.filter((r) => r.language === language.language);
+    if (!kept.length)
+      kept.push({
+        id: sourceRowId(),
+        language: language.language,
+        name: language.name,
+        word: "",
+        aiNoteGroup: [],
+        input: "",
+        weight: null,
+      });
+    return kept.map((row) => ({
+      ...row,
+      id: row.id ?? sourceRowId(),
       name: language.name,
-      word: old?.word ?? "",
-      ...(!old ? { aiNoteGroup: [] } : {}),
-      input: old?.input ?? "",
       weight: {
         numerator: String(language.numerator),
         denominator: String(preset.denominator),
       },
-    };
+    }));
   });
+}
+/** True only for a row that holds nothing but what the page itself put there. */
+function isUnusedRow(row: GismuRowState, presets: BuilderPreset[]): boolean {
+  return (
+    !row.word &&
+    !row.input &&
+    !row.inputOriginal &&
+    !row.word_ipa &&
+    !row.stem &&
+    !row.ipa &&
+    !sourceNotes(row).length &&
+    !row.sourceReview?.length &&
+    (row.language
+      ? presets.some((preset) =>
+          preset.languages.some(
+            (language) =>
+              language.language === row.language &&
+              String(language.numerator) === row.weight?.numerator &&
+              String(preset.denominator) === row.weight.denominator,
+          ),
+        )
+      : (row.weight?.numerator ?? "1") === "1" &&
+        (row.weight?.denominator ?? "1") === "1")
+  );
 }
 export async function gismuPage(
   route: Route,
@@ -214,9 +245,26 @@ export async function gismuPage(
   presetField.input.style.maxWidth = "100%";
   presetField.wrapper.style.maxWidth = "100%";
   presetField.wrapper.style.flexWrap = "wrap";
+  const presetRefusal = p("", "notice");
+  presetRefusal.hidden = true;
   presetField.input.addEventListener("change", () => {
     const chosen =
       presets.find((pr) => pr.id === presetField.input.value) ?? null;
+    const leftOut = state.rows.flatMap((row, index) =>
+      !chosen ||
+      chosen.languages.some(({ language }) => language === row.language) ||
+      (isUnusedRow(row, presets) &&
+        !draft.ai?.records.some(({ key }) => key === sourceRowKey(row)))
+        ? []
+        : [row.name || row.language || `row ${index + 1}`],
+    );
+    presetRefusal.hidden = !leftOut.length;
+    if (leftOut.length) {
+      presetField.input.value = state.preset ?? "custom";
+      presetRefusal.textContent = `These weights leave out ${[...new Set(leftOut)].join(", ")}. Keep your weights or remove those rows first.`;
+      app.announce(presetRefusal.textContent);
+      return;
+    }
     state.preset = chosen?.id ?? null;
     if (chosen) state.rows = presetRows(chosen, state.rows);
     state.acknowledged = [];
@@ -225,7 +273,7 @@ export async function gismuPage(
     schedule();
   });
   head.append(presetField.wrapper);
-  section.append(head);
+  section.append(head, presetRefusal);
   const presetNote = el("p", {
     class: "meta",
     style: "overflow-wrap:anywhere",

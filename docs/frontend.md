@@ -1162,6 +1162,8 @@ Changing the lujvo never silently regenerates a human-edited definition or trans
 
 The generator shows a language profile with editable source-word and weight rows.
 Authors can choose a documented preset or supply their own languages and nonnegative weights. At least one weight must be positive.
+A choice of a preset keeps every source row of its languages, alternatives too, and adds a row for each missing language. Only the weights and the names of the languages change.
+If a row with work has a language that the preset leaves out, the page refuses the choice and names the language. An unused row of another preset goes away.
 A profile name never hides the resolved numerical weights. Zero-weight rows remain visible but contribute nothing.
 The default new-run scorer uses CLL letter matching and normalizes positive weights by their sum.
 
