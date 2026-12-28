@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { before, test, type TestContext } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import type { Worker } from "node:worker_threads";
 import { FileCheckpointStore } from "../../../apps/server/src/checkpoint.ts";
 import { NodeEvaluationRuntime } from "../../../apps/server/src/evaluation.ts";
@@ -17,12 +19,14 @@ import {
   wordId,
 } from "../../core/src/index.ts";
 import * as stateExport from "../../core/src/state-export.ts";
-import type { CheckpointBinding } from "../src/checkpoint.ts";
+import type { CheckpointBinding, CheckpointStore } from "../src/checkpoint.ts";
 import {
   buildPackages,
   splitPackageEntries,
   type PackageRecord,
 } from "../src/packages.ts";
+import { Slices } from "../src/event-loop.ts";
+import { KeptIdentities } from "../src/kept-identities.ts";
 import { DictionaryService } from "../src/service.ts";
 import {
   MemoryPartStore,
@@ -32,13 +36,19 @@ import {
 } from "../src/storage.ts";
 import { MemoryCoordinator } from "./fixtures/memory-coordinator.ts";
 
-before(async () =>
-  initializeCore(
+const authorSeed = new Uint8Array(32).fill(42);
+const heirSeed = new Uint8Array(32).fill(43);
+let author: string;
+let heir: string;
+before(async () => {
+  await initializeCore(
     await readFile(
       new URL("../../core/generated/jvc_runtime_bg.wasm", import.meta.url),
     ),
-  ),
-);
+  );
+  author = identityFromSeed(authorSeed);
+  heir = identityFromSeed(heirSeed);
+});
 
 /**
  * Every look at the clock ends the current slice, so each place that can give a
@@ -474,7 +484,7 @@ class HeldParts extends MemoryPartStore {
     await super.put(hash, bytes);
   }
 }
-async function host() {
+async function host(checkpoints?: CheckpointStore) {
   const bytes = new Map<string, Uint8Array>();
   const objects: ObjectStore = {
     get: async (hash) => bytes.get(hash)?.slice() ?? null,
@@ -490,11 +500,17 @@ async function host() {
       asyncMaterialization: true,
       selectedView: selected.envelope.id,
       parts: store,
+      checkpoints,
+      coreVersion: checkpoints && "responsive-core",
     });
   const service = open();
-  const admit = async (...events: { envelope: unknown; body: unknown }[]) =>
-    (await service.admitMany(events.map((e) => utf8(JSON.stringify(e)))))
-      .snapshot;
+  const send = async (
+    to: DictionaryService,
+    ...events: { envelope: unknown; body: unknown }[]
+  ) =>
+    (await to.admitMany(events.map((e) => utf8(JSON.stringify(e))))).snapshot;
+  const admit = (...events: { envelope: unknown; body: unknown }[]) =>
+    send(service, ...events);
   const read = async (path: string, from = service) => {
     const response = await from.fetch(
       new Request("http://localhost/api/v1" + path),
@@ -512,7 +528,17 @@ async function host() {
       published.push(value.snapshot.snapshot);
     },
   });
-  return { service, open, admit, read, parts, published, selected };
+  return {
+    service,
+    open,
+    send,
+    admit,
+    read,
+    parts,
+    published,
+    selected,
+    coordinator,
+  };
 }
 
 test("a build that writes overtake never becomes current, and the last state equals a fresh build", async (t) => {
@@ -612,4 +638,196 @@ test("a stop ends a package build at its next turn and publishes nothing", async
   const reopened = h.open(new HeldParts());
   await reopened.flushMaterialization();
   assert.equal((await h.read("/manifest", reopened)).snapshot, last);
+});
+
+const profile = (key: Uint8Array, name: string, previous: string[] = []) =>
+  createEvent(
+    key,
+    previous,
+    "a".repeat(32),
+    { kind: "identity.profile" },
+    { name, bio: [], links: [] },
+  );
+/** The author hands the key over, and the new key gets a profile. */
+const handover = (previous: string) => {
+  const transfer = createEvent(
+    authorSeed,
+    [previous],
+    "b".repeat(32),
+    { kind: "identity.transfer", successor: heir },
+    null,
+  );
+  const accept = createEvent(
+    heirSeed,
+    [],
+    "c".repeat(32),
+    { kind: "identity.accept", transfer: transfer.envelope.id },
+    null,
+  );
+  return [
+    transfer,
+    accept,
+    profile(heirSeed, "New name", [accept.envelope.id]),
+  ];
+};
+/** One checkpoint, as an adapter keeps it. */
+class OneCheckpoint implements CheckpointStore {
+  saved?: Parameters<CheckpointStore["save"]>;
+  latestBinding = async () => this.saved?.[0] ?? null;
+  load = async (binding: CheckpointBinding) =>
+    binding.snapshot === this.saved?.[0].snapshot ? this.saved[1] : null;
+  save = async (...saved: Parameters<CheckpointStore["save"]>) =>
+    void (this.saved = saved);
+}
+/** The snapshots whose evaluation this service starts from now on. */
+function evaluationsOf(service: DictionaryService): string[] {
+  const internals = service as any;
+  const compute = internals.computeEvaluation;
+  const started: string[] = [];
+  internals.computeEvaluation = function (...args: any[]) {
+    started.push(args[0].snapshot);
+    return compute.apply(this, args);
+  };
+  return started;
+}
+
+for (const start of ["published", "restored from the checkpoint"])
+  test(`an open page keeps its identity answers when its snapshot was ${start} and writes follow`, async () => {
+    const checkpoints = new OneCheckpoint();
+    const h = await host(checkpoints);
+    const old = profile(authorSeed, "Old name");
+    const opened = await h.admit(h.selected, definition(1), old);
+    await h.service.flushMaterialization();
+    const path = (key: string, snapshot = opened, view = "") =>
+      `/identities/${key}?snapshot=${snapshot}${view && "&view=" + view}`;
+    const before = [
+      await h.read(path(author)),
+      await h.read(path(heir)),
+      await h.read(path(author, opened, h.selected.envelope.id)),
+    ];
+    assert.equal(before[0].profile.claims[0].body.name, "Old name");
+    assert.equal(before[0].successor, null);
+    assert.equal(before[1].profile.state, "none");
+    let service = h.service;
+    if (start !== "published") {
+      await service.prepareEvaluationShutdown();
+      assert.equal(checkpoints.saved?.[0].snapshot, opened);
+      service = h.open();
+      await service.initialize();
+    }
+    const started = evaluationsOf(service);
+    const second = await h.send(service, ...handover(old.envelope.id));
+    await service.flushMaterialization();
+    const { reached, release } = h.parts.hold();
+    const third = await h.send(service, definition(2));
+    await reached;
+    try {
+      // The second snapshot is complete, and the build of the third one waits.
+      const again = async () => [
+        await h.read(path(author), service),
+        await h.read(path(heir), service),
+        await h.read(path(author, opened, h.selected.envelope.id), service),
+      ];
+      assert.deepEqual(await again(), before);
+      const moved = await h.read(path(author, second), service);
+      assert.equal(moved.successor, heir);
+      assert.equal(moved.profile.claims[0].body.name, "New name");
+      release();
+      await service.flushMaterialization();
+      assert.deepEqual(await again(), before);
+    } finally {
+      release();
+    }
+    assert.deepEqual(started, [second, third]);
+  });
+
+test("the identity fields stay for the last four published snapshots under the configured view only", async () => {
+  const h = await host();
+  const snapshots = [await h.admit(h.selected, definition(1))];
+  await h.service.flushMaterialization();
+  // Another publication of the same snapshot must not count.
+  const internals = h.service as any;
+  await internals.publishPackages(
+    internals.completed.snapshot,
+    await internals.packages(internals.completed.snapshot),
+  );
+  const other = createEvent(
+    seed,
+    [],
+    "e".repeat(32),
+    { kind: "view.publish", parents: [] },
+    h.selected.body,
+  );
+  for (const next of [other, definition(2), definition(3)]) {
+    snapshots.push(await h.admit(next));
+    await h.service.flushMaterialization();
+  }
+  const started = evaluationsOf(h.service);
+  const read = (snapshot: string, view = h.selected.envelope.id) =>
+    h.read(`/identities/${author}?snapshot=${snapshot}&view=${view}`);
+  for (const snapshot of snapshots) await read(snapshot);
+  assert.deepEqual(started, []);
+
+  // A view that the server does not publish takes the usual way.
+  assert.equal(
+    (await read(snapshots[3], other.envelope.id)).view,
+    other.envelope.id,
+  );
+  assert.deepEqual(started, [snapshots[3]]);
+
+  snapshots.push(await h.admit(definition(4)));
+  await h.service.flushMaterialization();
+  started.length = 0;
+  for (const snapshot of snapshots.slice(1)) await read(snapshot);
+  assert.deepEqual(started, []);
+  await read(snapshots[0]);
+  assert.deepEqual(started, [snapshots[0]]);
+
+  // The fields do not outlive the snapshot.
+  h.coordinator.snapshots.delete(snapshots[2]);
+  const expired = await h.service.fetch(
+    new Request(
+      `http://localhost/api/v1/identities/${author}?snapshot=${snapshots[2]}`,
+    ),
+  );
+  assert.equal(expired.status, 410);
+  assert.equal((await expired.json()).code, "snapshot_expired");
+});
+
+test("the kept identity fields hold profile registers in slices and no evaluation", async (t) => {
+  const turn = endlessClock(t);
+  const kept = new KeptIdentities();
+  let evaluation: any = exportedState(1);
+  const register = (n: number) => ({ heads: [event(n)], conflicted: false });
+  for (let i = 0; i < 50; i++) {
+    evaluation.registers[`k${i}|profile`] = register(i);
+    evaluation.registers[`k${i}|status|${event(i)}`] = register(i);
+  }
+  const first = turn();
+  const keep = await new Slices().run(kept.prepare("s", "v", evaluation));
+  assert.ok(turn() - first >= 100, `${turn() - first} turns`);
+  assert.equal(kept.get("s", "v"), undefined);
+  keep();
+  const fields = kept.get("s", "v")!;
+  assert.deepEqual(
+    Object.keys(fields.registers),
+    Array.from({ length: 50 }, (_, i) => `k${i}|profile`),
+  );
+  assert.equal(
+    fields.registers["k7|profile"],
+    evaluation.registers["k7|profile"],
+  );
+  const whole = ["", ".lifecycle", ".registers", ".receipts"].map((path) => {
+    const value = path ? evaluation[path.slice(1)] : evaluation;
+    return [path, new WeakRef(value)] as const;
+  });
+  evaluation = undefined;
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void;
+  // A weak reference holds its target until the current job ends.
+  await new Promise((resolve) => setImmediate(resolve));
+  collect();
+  for (const [path, ref] of whole)
+    assert.equal(ref.deref(), undefined, `evaluation${path} stays in memory`);
+  assert.ok(kept.get("s", "v"));
 });

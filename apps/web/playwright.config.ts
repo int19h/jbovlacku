@@ -7,6 +7,8 @@ const webPort = process.env.JVC_WEB_PORT ?? "5177";
 // The fixture server's readiness listener. It answers 200 only after every
 // fixture record is admitted and the fixture file is written.
 const readyPort = process.env.JVC_READY_PORT ?? String(Number(apiPort) + 1000);
+// Tests also use this listener to hold a build of the server.
+process.env.JVC_READY_PORT = readyPort;
 import { mkdirSync, mkdtempSync } from "node:fs";
 // The runner creates one directory. Workers inherit its exact path.
 const parent = resolve(process.env.JVC_TEST_ROOT ?? tmpdir());
