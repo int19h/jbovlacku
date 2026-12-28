@@ -815,5 +815,13 @@ test("a write that the disk refuses fails the command and changes nothing else",
   assert.match(restore.stderr, /The incomplete directory .*new\.restore-incomplete remains/);
   assert.equal(existsSync(target), false);
   await rm(`${target}.restore-incomplete`, { recursive: true });
+  // The path that the message printed is not a name for the next restore.
+  const names = readdirSync(work);
+  for (const end of ["", "/"]) {
+    const reserved = command(["restore", archive, `${target}.restore-incomplete${end}`]);
+    assert.equal(reserved.status, 1);
+    assert.match(reserved.stderr, /ends in \.restore-incomplete\. No server accepts that name/);
+    assert.deepEqual(readdirSync(work), names);
+  }
   await restoreArchive(archive, target);
 });

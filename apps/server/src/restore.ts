@@ -54,6 +54,10 @@ export async function restoreArchive(
   onStep: StepHook = () => {},
 ) {
   const target = resolve(destination);
+  if (target.endsWith(INCOMPLETE_RESTORE))
+    throw new Error(
+      `The path ${target} ends in ${INCOMPLETE_RESTORE}. No server accepts that name. Name another directory.`,
+    );
   const tree = target + INCOMPLETE_RESTORE;
   refuseExisting(target, "Name a new directory.");
   refuseExisting(

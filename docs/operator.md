@@ -170,7 +170,7 @@ To move the dictionary to another host without a lost write:
 2. Set `"writes":"stopped"` in the [policy](#stop-writes-or-refuse-one-key) of the old directory, and keep its `refused_keys`. Wait until the server logs `policy_loaded` with `"writes":"stopped"`.
 3. Make the backup and check it. Bring the archive to the new host and restore it without `--policy`.
 4. Start the new server without `JVC_AI_ENABLED`. If the old server had `JVC_VIEW` or `JVC_STATE_TRAVERSAL_LIMIT`, set the same values. The writes are still stopped, because the archive holds that policy.
-5. Wait until `GET /api/v1/manifest` answers. Make sure that its `snapshot` and `view` are those in the printed line of the restore. Then send the readers to the new server.
+5. Wait until `GET /api/v1/manifest` answers. Make sure that its `snapshot` and `view` are those in the printed line of the restore. For a dictionary without a view, the line has `"view":null` and the manifest has `jve1:` with 64 zeros. Then send the readers to the new server.
 6. Set `"writes":"open"` in `local-policy.json` of the new directory, and keep its `refused_keys`. The server applies it within ten seconds.
 7. Compare the spending records with the provider's bill. Then restart the new server with `JVC_AI_ENABLED=enabled`.
 
