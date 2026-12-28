@@ -494,7 +494,13 @@ test("a build that writes overtake never becomes current, and the last state equ
   endlessClock(t);
   const h = await host();
   const late = definition(3, "fr");
-  const first = await h.admit(h.selected, definition(1), {
+  const [preferred, other] = JSON.parse(
+    await readFile(
+      new URL("./fixtures/signature-variants.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const first = await h.admit(h.selected, definition(1), other, {
     envelope: late.envelope,
     body: null,
   });
@@ -514,12 +520,14 @@ test("a build that writes overtake never becomes current, and the last state equ
   assert.notEqual(during.accepted_cursor, during.materialized_cursor);
   // A late body changes the snapshot at the same position.
   const sameplace = await h.admit(late);
+  // So does a second signature that the server prefers.
+  const signed = await h.admit(preferred);
   assert.equal(
     (await h.read("/manifest")).accepted_cursor,
     during.accepted_cursor,
   );
   const last = await h.admit(definition(4));
-  assert.equal(new Set([first, overtaken, sameplace, last]).size, 4);
+  assert.equal(new Set([first, overtaken, sameplace, signed, last]).size, 5);
   release();
   await h.service.flushMaterialization();
   assert.deepEqual(h.published, [first, last]);
