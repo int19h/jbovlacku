@@ -974,7 +974,8 @@ for (const [state, notices] of [
     await expect(main(page)).not.toContainText("No definitions are available");
   });
 
-test("the lujvo builder says only what the server lists", async ({ page }) => {
+/** What the lujvo builder says about a word that it builds from two parts. */
+async function lujvoResult(page: Page) {
   page.on("dialog", (dialog) => void dialog.accept());
   await page.goto("/new/meaning");
   await page.getByRole("textbox", { name: "Meaning" }).fill("A test meaning.");
@@ -987,8 +988,28 @@ test("the lujvo builder says only what the server lists", async ({ page }) => {
       .getByRole("button", { name: `Add ${part} as entered`, exact: true })
       .click();
   }
-  const result = page.getByRole("region", { name: "Result" });
-  await expect(result).toContainText(
-    /The server lists no definition of [a-z']+ in this view(?:, snapshot [0-9a-f]{12}…)?\./,
+  return page.getByRole("region", { name: "Result" });
+}
+test("the lujvo builder says only what the server lists", async ({ page }) => {
+  await expect(await lujvoResult(page)).toContainText(
+    /The server lists no definition of [a-z']+ in this view, snapshot [0-9a-f]{12}…\./,
   );
+});
+test("the lujvo builder says that availability is unknown when the server does not know the chosen view", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  await page.evaluate(
+    async (view) => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      await new LocalStore().setPreferences({ view });
+    },
+    "jve1:" + "3".repeat(64),
+  );
+  const answer = page.waitForResponse(/\/api\/v1\/words\//);
+  const result = await lujvoResult(page);
+  expect((await answer).status()).toBe(404);
+  expect((await (await answer).json()).code).toBe("view_unavailable");
+  await expect(result).toContainText("Server availability is unknown:");
+  await expect(result).not.toContainText("lists no definition");
 });

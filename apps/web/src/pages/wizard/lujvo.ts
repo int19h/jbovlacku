@@ -53,7 +53,7 @@ import {
   type Route,
 } from "../../app/router.ts";
 import type { App } from "../../app/context.ts";
-import { getWord, RequestError } from "../../data/api.ts";
+import { getWord } from "../../data/api.ts";
 import type { Draft } from "../../model/draft.ts";
 import type { CachedPackage, LocalHit } from "../../data/search.ts";
 import {
@@ -1210,10 +1210,7 @@ export async function lujvoPage(
         .catch((error: unknown) => {
           if (!context.live() || chosenCandidate()?.spelling !== checked)
             return;
-          availability.textContent +=
-            error instanceof RequestError && error.status === 404
-              ? ` The server lists no definition of ${checked} in this view.`
-              : ` Server availability is unknown: ${describe(error)}.`;
+          availability.textContent += ` Server availability is unknown: ${describe(error)}.`;
         });
     if (candidate.unlisted.length)
       resultCard.append(
