@@ -813,7 +813,17 @@ mod tests {
         let history: BTreeMap<_, _> = history.into_iter().map(|n| (n.id.clone(), n)).collect();
         let graph = Graph::new(history, &Limits::default());
         assert!(!graph.resource.get());
-        assert!(graph.cutoffs.is_empty());
+        // C4/C5: the foreign entry is ignored, not invalidating the notice. The
+        // notice takes effect with an empty retained set and names the ignored ID.
+        let cutoffs = graph.cutoffs.get("a").unwrap();
+        assert_eq!(cutoffs.len(), 1);
+        assert!(cutoffs[0].complete());
+        assert_eq!(cutoffs[0].ids.ranges().count(), 0);
+        assert!(graph.pending_cutoffs.is_empty());
+        assert_eq!(
+            graph.lifecycle.ignored_safe.get("cutoff"),
+            Some(&vec!["foreign".to_owned()])
+        );
         assert!(graph.join_index.is_none());
         assert!(!graph.splits_layout(graph.next_block_start("a"), "ab"));
     }

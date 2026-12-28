@@ -81,7 +81,7 @@ import {
   type PackageRecord,
   type PackageSplitLimits,
 } from "./packages.ts";
-import { collectWord, lojbanWordId, virtualTarget } from "./conversions.ts";
+import { claimCounts, collectWord, lojbanWordId, virtualTarget } from "./conversions.ts";
 import { publicationsByWord } from "./word-publications.ts";
 import {
   authorSpelling,
@@ -1062,6 +1062,8 @@ export class DictionaryService {
               const effectiveDefinitions = this.packageDefinitionIds(
                 session.state,
               );
+              const effectiveClaims = this.packageClaimIds(session.state);
+              const excludedClaims = this.packageExcludedClaimIds(session.state);
               if (
                 !payload.packages.searchRafsi ||
                 !payload.packages.searchMeta ||
@@ -1080,6 +1082,14 @@ export class DictionaryService {
                   payload.packages.effectiveDefinitions,
                   effectiveDefinitions,
                 ) ||
+                !sameEffectiveDefinitions(
+                  payload.packages.effectiveClaims,
+                  effectiveClaims,
+                ) ||
+                !sameEffectiveDefinitions(
+                  payload.packages.excludedClaims,
+                  excludedClaims,
+                ) ||
                 !(await this.hasAllPackageParts(payload.packages))
               )
                 payload.packages = await buildPackages(
@@ -1095,6 +1105,8 @@ export class DictionaryService {
                   this.parts,
                   this.options.packageSplitLimits,
                   (hash) => this.touchPart(hash),
+                  effectiveClaims,
+                  excludedClaims,
                 );
             } catch (error) {
               session.free();
@@ -1672,6 +1684,8 @@ export class DictionaryService {
     const pending = this.evaluation(snapshot)
       .then(async (evaluation) => {
         const effectiveDefinitions = this.packageDefinitionIds(evaluation);
+        const effectiveClaims = this.packageClaimIds(evaluation);
+        const excludedClaims = this.packageExcludedClaimIds(evaluation);
         const base = this.packageBases.get(snapshot.snapshot);
         previous = base
           ? await this.packageCache.get(base.snapshot)
@@ -1689,6 +1703,8 @@ export class DictionaryService {
             previous.effectiveDefinitions,
             effectiveDefinitions,
           ) &&
+          sameEffectiveDefinitions(previous.effectiveClaims, effectiveClaims) &&
+          sameEffectiveDefinitions(previous.excludedClaims, excludedClaims) &&
           (await this.hasAllPackageParts(previous))
         ) {
           this.touchPackageSet(previous);
@@ -1707,6 +1723,8 @@ export class DictionaryService {
           this.parts,
           this.options.packageSplitLimits,
           (hash) => this.touchPart(hash),
+          effectiveClaims,
+          excludedClaims,
         );
       })
       .then(async (built) => {
@@ -1818,13 +1836,33 @@ export class DictionaryService {
     );
   }
   private packageDefinitionIds(evaluation: Evaluation): string[] | null {
+    return this.packagePublicationIds(evaluation, "definition.publish");
+  }
+  private packageClaimIds(evaluation: Evaluation): string[] | null {
+    return this.packagePublicationIds(evaluation, "rafsi.publish");
+  }
+  /** Excluded rafsi claims, for the missing-evidence question apart from counting. */
+  private packageExcludedClaimIds(evaluation: Evaluation): string[] | null {
+    if (evaluation.reasons.includes("resource_unavailable")) return null;
+    return sorted(
+      Object.keys(evaluation.publications).filter(
+        (id) =>
+          evaluation.publications[id].kind === "rafsi.publish" &&
+          evaluation.receipts[id]?.reasons.includes("outside_retained_history"),
+      ),
+    );
+  }
+  /** A publication counts under one condition: an effective receipt. */
+  private packagePublicationIds(
+    evaluation: Evaluation,
+    kind: "definition.publish" | "rafsi.publish",
+  ): string[] | null {
     if (evaluation.reasons.includes("resource_unavailable")) return null;
     // A missing selected view does not invalidate graph and body receipts.
     return sorted(
       Object.keys(evaluation.publications).filter(
         (id) =>
-          evaluation.publications[id].kind === "definition.publish" &&
-          evaluation.receipts[id]?.interpretation === "effective",
+          evaluation.publications[id].kind === kind && claimCounts(evaluation, id),
       ),
     );
   }
@@ -2357,6 +2395,7 @@ export class DictionaryService {
     const event = snapshot.events.get(id);
     if (!event) throw new ApiError(404, "missing", "Event is unavailable.", id);
     let derived: Evaluation["receipts"][string] | undefined;
+    let ignoredSafe: string[] | undefined;
     let reasons = ["evaluation_unavailable"];
     let bodyInvalid = false;
     let receiptSnapshot: string | null = snapshot.snapshot;
@@ -2387,6 +2426,7 @@ export class DictionaryService {
           reasons = ["evaluation_resource_unavailable"];
         }
         derived = state?.receipts[id];
+        ignoredSafe = state?.lifecycle.ignored_safe[id];
       } else {
         receiptSnapshot = null;
         reasons = ["index_lag", "evaluation_pending"];
@@ -2406,7 +2446,9 @@ export class DictionaryService {
       }
     } else
       try {
-        derived = (await this.evaluation(snapshot)).receipts[id];
+        const state = await this.evaluation(snapshot);
+        derived = state.receipts[id];
+        ignoredSafe = state.lifecycle.ignored_safe[id];
       } catch (error) {
         if (
           !(error instanceof ApiError) ||
@@ -2445,6 +2487,7 @@ export class DictionaryService {
       snapshot: receiptSnapshot,
       view: this.options.selectedView ?? zeroView,
       reasons: derived?.reasons ?? reasons,
+      ...(ignoredSafe ? { ignored_safe: ignoredSafe } : {}),
       envelope_hash: event.envelope_hash,
       body_hash: event.body_hash,
     };
