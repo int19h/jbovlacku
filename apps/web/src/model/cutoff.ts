@@ -4,7 +4,7 @@
  */
 import type { Receipt } from "./types.ts";
 
-export const EXCLUDED =
+const EXCLUDED =
   "This record falls outside the history kept after a key transfer or a compromise notice.";
 const DEFINITION =
   "You can still read this definition and its reviews. It has no rank.";
