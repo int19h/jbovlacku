@@ -1490,7 +1490,9 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         onChange: refresh,
       },
       entry.byline,
-      personal,
+      // The same rule as a card: a first personal draw does not know the
+      // reviewers yet. A pair that arrives after the update already knows.
+      personal && !personalSettled,
     );
   };
   const retryClaim = (claimId: string, control: HTMLButtonElement) => {

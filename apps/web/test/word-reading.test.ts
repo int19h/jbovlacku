@@ -2263,6 +2263,129 @@ test("a retried claim keeps its row and its place", async ({ page }) => {
   }
 });
 
+/** Personal view, with the ranking base held until the test releases it. */
+async function personalWithHeldBase(page: Page) {
+  await page.goto("/trust");
+  await page
+    .getByRole("radio", { name: "Mine: site view + my choices" })
+    .check();
+  await expect(
+    page.getByRole("link", { name: "Trust: personal view" }),
+  ).toBeVisible();
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/v1/ranking-base?*", async (route) => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response }).catch(() => {});
+  });
+  return release;
+}
+
+/** The rafsi pair card, and the claim body route that can hold it. */
+const pairCard = (page: Page) =>
+  page.locator(".definition").filter({ has: page.locator(".claim-source") }).first();
+
+async function holdClaimBody(page: Page) {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/v1/bodies/**", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json().catch(() => null);
+    if (body && typeof body.rafsi === "string") await held;
+    await route.fulfill({ response }).catch(() => {});
+  });
+  return release;
+}
+
+test("a late rafsi pair shows its reviewers in the personal view", async ({
+  page,
+}) => {
+  // The claim body first, the personal scores after it.
+  let release = await personalWithHeldBase(page);
+  await page.goto("/word/cukta?lang=en");
+  await expect(pairCard(page).locator(".judgment")).toBeVisible();
+  await expect(pairCard(page).locator("details.judgment-details")).toHaveCount(0);
+  release();
+  await expect(
+    page.locator("article.definition details.judgment-details").first(),
+  ).toBeAttached();
+  await expect(pairCard(page).locator("details.judgment-details")).toHaveCount(1);
+
+  // The personal scores first, the claim body after them.
+  await page.goto("/trust");
+  const releaseClaim = await holdClaimBody(page);
+  await page.goto("/word/cukta?lang=en");
+  await expect(
+    page.locator("article.definition details.judgment-details").first(),
+  ).toBeAttached();
+  releaseClaim();
+  await expect(pairCard(page).locator(".judgment")).toBeVisible();
+  await expect(pairCard(page).locator("details.judgment-details")).toHaveCount(1);
+});
+
+test("a retried claim shows its reviewers in the personal view", async ({
+  page,
+}) => {
+  await page.goto("/trust");
+  await page
+    .getByRole("radio", { name: "Mine: site view + my choices" })
+    .check();
+  await expect(
+    page.getByRole("link", { name: "Trust: personal view" }),
+  ).toBeVisible();
+  let fail = true;
+  await page.route("**/api/v1/bodies/**", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json().catch(() => null);
+    if (!fail || !body || typeof body.rafsi !== "string")
+      return route.fulfill({ response }).catch(() => {});
+    await route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ message: "The claim body failed.", code: "unavailable" }),
+    });
+  });
+  await page.goto("/word/cukta?lang=en");
+  await expect(
+    page.locator("article.definition details.judgment-details").first(),
+  ).toBeAttached();
+  const row = pairCard(page).locator(".claim-source").first();
+  await expect(row).toContainText("Could not load this claim.");
+  fail = false;
+  await row.getByRole("button", { name: "Retry reading" }).click();
+  await expect(pairCard(page).locator(".judgment")).toBeVisible();
+  await expect(pairCard(page).locator("details.judgment-details")).toHaveCount(1);
+});
+
+test("a late rafsi pair states the reason when personal scores are unavailable", async ({
+  page,
+}) => {
+  await page.goto("/trust");
+  await page
+    .getByRole("radio", { name: "Mine: site view + my choices" })
+    .check();
+  await expect(
+    page.getByRole("link", { name: "Trust: personal view" }),
+  ).toBeVisible();
+  await page.route("**/api/v1/ranking-base?*", (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ code: "resource_unavailable", message: "No live session." }),
+    }),
+  );
+  const releaseClaim = await holdClaimBody(page);
+  await page.goto("/word/cukta?lang=en");
+  await expect(page.getByText(/^Personal scores are unavailable:/)).toBeVisible();
+  releaseClaim();
+  await expect(pairCard(page).locator(".judgment")).toBeVisible();
+  const details = pairCard(page).locator("details.judgment-details");
+  await expect(details).toHaveCount(1);
+  await details.locator("summary").click();
+  await expect(details).toContainText("personal view");
+});
+
 test("a slow text shows a placeholder on the first read", async ({ page }) => {
   await page.goto("/");
   const records = await build(page, definitionRecord, (make) => {
