@@ -550,6 +550,8 @@ async function mirrorBranchSetup(page: Page) {
       await route.fetch({ url: new URL("/api/v1/manifest", page.url()).href })
     ).json();
     if (path === "/manifest") return route.fulfill({ json: manifest });
+    // A scan names the snapshot that it started with, and a server answers for it.
+    manifest.snapshot = url.searchParams.get("snapshot") ?? manifest.snapshot;
     if (path.startsWith("/identity-heads/")) {
       if (mode.heads === "endless") {
         headPage++;
