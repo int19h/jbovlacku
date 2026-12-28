@@ -862,9 +862,9 @@ async function waitForMaterializedManifest(port: number): Promise<any> {
   const start = performance.now();
   for (;;) {
     const res = await httpRequest(port, "GET", "/api/v1/manifest");
-    assert.equal(res.status, 200);
     const manifest = JSON.parse(res.body);
-    if (manifest.accepted_cursor === manifest.materialized_cursor)
+    if (manifest.code !== "starting") assert.equal(res.status, 200);
+    if (res.status === 200 && manifest.accepted_cursor === manifest.materialized_cursor)
       return manifest;
     if (performance.now() - start >= 60_000)
       throw new Error(

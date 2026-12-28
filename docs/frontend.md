@@ -2205,6 +2205,7 @@ HTTP 400 reports malformed transport. HTTP 422 reports a rejected envelope or bo
 HTTP 413 reports size limits. HTTP 429 reports a quota and retry interval.
 HTTP 403 reports local admission refusal. HTTP 503 reports temporary service failure or unavailable computation.
 While the server is still loading its dictionary at startup, every `/api/` route except `GET /api/health/live` returns HTTP 503 with code `starting` and `Retry-After: 5`.
+After that, a read that needs an evaluation gets the same answer until the first evaluation is complete. Other reads and writes do not wait for it.
 After an HTTP 503 read failure, a word or search page keeps the reason visible and offers “Retry reading”.
 On the word page, a failed word read says “Could not load this word.” The page does not treat that failure as an empty word.
 The retry preserves the route, language, and selected view. It replaces the current history entry and performs no signed write.

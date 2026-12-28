@@ -47,6 +47,7 @@ Word requests without `spelling` omit virtuals, and no browser page displays vir
 ## Server and storage
 
 The Node server listens before it loads the dictionary. Until it is ready, the API answers HTTP 503 with code `starting`, and readers get the browser application.
+A ready server gives the same answer to each read that needs an evaluation until its first evaluation is complete.
 A lock of the operating system lets one process at a time use a data directory. It ends with its process, so a crash never blocks the next start.
 The [operator guide](operator.md) describes health checks, restarts, and the files of the data directory.
 
@@ -118,7 +119,7 @@ A faulted worker leaves completed results available on the main thread.
 Word responses can report unavailable scores while a replacement restores in the background.
 
 After a crash, the adapter can restore an older valid checkpoint and evaluate the later records.
-If the checkpoint predates the stored materialized snapshot, interpreted reads wait for catch-up.
+If the checkpoint predates the stored materialized snapshot, interpreted API reads answer `starting` until catch-up ends.
 Recovery does not expose that older checkpoint as the current public snapshot.
 The [development guide](development.md#initial-lensisku-data) describes state reuse, checkpoint costs, and the measurement limits.
 

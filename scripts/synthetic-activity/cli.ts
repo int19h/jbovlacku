@@ -1362,7 +1362,11 @@ async function restore(o: Opts, checkOnly: boolean): Promise<void> {
     const deadline = Date.now() + (Number.isFinite(waitMs) && waitMs >= 0 ? waitMs : 10000);
     let matched = false; let last: any = null;
     for (;;) {
-      try { last = await api(o, "/manifest"); } catch (e: any) { fail(`cannot read server manifest: ${e.code ? e.code + ": " : ""}${e.message ?? String(e)}`); }
+      try { last = await api(o, "/manifest"); } catch (e: any) {
+        // The first evaluation after a start is not a lag of the manifest.
+        if (e.code === "starting") { await new Promise((r) => setTimeout(r, 500)); continue; }
+        fail(`cannot read server manifest: ${e.code ? e.code + ": " : ""}${e.message ?? String(e)}`);
+      }
       if (last.snapshot === manifest.base_snapshot && last.logical_inventory === manifest.base_inventory) { matched = true; break; }
       if (Date.now() >= deadline) break;
       await new Promise((r) => setTimeout(r, 500));

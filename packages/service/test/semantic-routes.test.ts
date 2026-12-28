@@ -25,6 +25,7 @@ import {
   FileObjectStore,
   SqliteCoordinator,
 } from "../../../apps/server/src/storage.ts";
+import { startedRead } from "./fixtures/started-read.ts";
 
 before(async () =>
   initializeCore(
@@ -623,7 +624,11 @@ test("SiliconFlow requests for an existing Nebius profile advertise compatible p
         "The semantic host did not become ready.",
       );
       const profiles = async () =>
-        (await read(await fetch(baseUrl + "/embedding-profiles"))).profiles[0];
+        (
+          await read(
+            await startedRead(() => fetch(baseUrl + "/embedding-profiles")),
+          )
+        ).profiles[0];
       await until(
         async () => (await profiles()).pending === 0,
         "The rebuilt profile did not finish.",

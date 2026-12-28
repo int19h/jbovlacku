@@ -1376,6 +1376,32 @@ export class DictionaryService {
     await this.materialize(snapshot);
     return snapshot;
   }
+  /**
+   * The snapshot of an HTTP read that needs an evaluation. A start can end
+   * before the first evaluation does. Such a read then answers at once with
+   * the answer of a start, or with the error that ended the last attempt.
+   */
+  private async readSnapshot(value: string | null): Promise<Snapshot> {
+    if (this.options.asyncMaterialization) {
+      await this.initialize();
+      if (!this.completed) {
+        if (!this.background) {
+          const error = this.backgroundError;
+          this.queueMaterialization((await this.current()).snapshot);
+          if (error) throw error;
+        }
+        throw new ApiError(
+          503,
+          "starting",
+          "The server is starting. Try again soon.",
+          null,
+          null,
+          5,
+        );
+      }
+    }
+    return this.interpretedSnapshot(value);
+  }
   private hashJson(value: unknown) {
     return contentHash(utf8(canonicalize(utf8(JSON.stringify(value)))));
   }
@@ -3128,7 +3154,7 @@ export class DictionaryService {
         "resource_unavailable",
         "The recent list is unavailable.",
       );
-    const snapshot = await this.interpretedSnapshot(null);
+    const snapshot = await this.readSnapshot(null);
     const view = this.options.selectedView ?? zeroView;
     this.identifier(view, "jve1:");
     await this.requireView(snapshot, view);
@@ -3307,6 +3333,7 @@ export class DictionaryService {
       const language = this.language(fields.language);
       this.identifier(fields.snapshot, "sha256:");
       this.identifier(fields.profile, "sha256:");
+      await this.readSnapshot(fields.snapshot);
       const context = await this.semanticContext(fields.snapshot, fields.view);
       if (!this.semantic)
         throw new ApiError(
@@ -3464,6 +3491,7 @@ export class DictionaryService {
       const language = url.searchParams.has("language")
         ? this.language(url.searchParams.get("language"))
         : undefined;
+      await this.readSnapshot(url.searchParams.get("snapshot"));
       const context = await this.semanticContext(
         url.searchParams.get("snapshot"),
         url.searchParams.get("view") ?? this.options.selectedView ?? zeroView,
@@ -3511,7 +3539,7 @@ export class DictionaryService {
       });
     }
     if (path === "/manifest") {
-      const snapshot = await this.interpretedSnapshot(null);
+      const snapshot = await this.readSnapshot(null);
       const packages = await this.packages(snapshot);
       const packagesAvailable = packages.effectiveDefinitions !== null;
       const state = await this.metadata();
@@ -3634,7 +3662,7 @@ export class DictionaryService {
     }
     if (path.startsWith("/packages/")) {
       const language = this.language(this.decodePath(path.slice(10)));
-      const snapshot = await this.interpretedSnapshot(
+      const snapshot = await this.readSnapshot(
         url.searchParams.get("snapshot"),
       );
       const version = url.searchParams.get("version") ?? "1";
@@ -3680,7 +3708,7 @@ export class DictionaryService {
           "Query must contain 1 through 16384 bytes.",
         );
       const language = this.language(url.searchParams.get("language"));
-      const snapshot = await this.interpretedSnapshot(
+      const snapshot = await this.readSnapshot(
         url.searchParams.get("snapshot"),
       );
       const view =
@@ -3797,7 +3825,7 @@ export class DictionaryService {
           "spelling",
           "Spelling does not match the requested word identifier.",
         );
-      const snapshot = await this.interpretedSnapshot(
+      const snapshot = await this.readSnapshot(
         url.searchParams.get("snapshot"),
       );
       const view =
@@ -3972,7 +4000,7 @@ export class DictionaryService {
           "The descriptor does not match the requested virtual definition.",
         );
       const { base, conversion } = descriptor;
-      const snapshot = await this.interpretedSnapshot(
+      const snapshot = await this.readSnapshot(
         url.searchParams.get("snapshot"),
       );
       const view =
@@ -4046,7 +4074,7 @@ export class DictionaryService {
       });
     }
     if (path === "/ranking-base") {
-      const snapshot = await this.interpretedSnapshot(
+      const snapshot = await this.readSnapshot(
         url.searchParams.get("snapshot"),
       );
       const view =
@@ -4147,7 +4175,7 @@ export class DictionaryService {
         );
       const snapshot = accepted
         ? await this.snapshot(url.searchParams.get("snapshot"))
-        : await this.interpretedSnapshot(url.searchParams.get("snapshot"));
+        : await this.readSnapshot(url.searchParams.get("snapshot"));
       const view =
         url.searchParams.get("view") ?? this.options.selectedView ?? zeroView;
       if (!accepted) {
@@ -4322,7 +4350,7 @@ export class DictionaryService {
           "account",
           "Account must be a positive safe integer.",
         );
-      const snapshot = await this.interpretedSnapshot(
+      const snapshot = await this.readSnapshot(
         url.searchParams.get("snapshot"),
       );
       const view =

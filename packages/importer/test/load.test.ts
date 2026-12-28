@@ -35,6 +35,7 @@ import {
 } from "../../../apps/server/src/storage.ts";
 import { DictionaryService } from "../../service/src/service.ts";
 import { importSqlSnapshot, SQL_SOURCE, SQL_EXTRACTION } from "../src/sql.ts";
+import { startedRead } from "../../service/test/fixtures/started-read.ts";
 
 const seed = new Uint8Array(32).fill(42);
 const directories: string[] = [];
@@ -734,8 +735,10 @@ test("server and loader exclude each other, and startup restores the loaded view
       loadImportProposal(f),
       /data directory is in use by node-server/,
     );
-    const response = await fetch(
-      `http://127.0.0.1:${info.address.port}/api/v1/search?q=klama&language=en`,
+    const response = await startedRead(() =>
+      fetch(
+        `http://127.0.0.1:${info.address.port}/api/v1/search?q=klama&language=en`,
+      ),
     );
     assert.equal(response.status, 200);
     const data: any = await response.json();

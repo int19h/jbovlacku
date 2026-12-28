@@ -289,7 +289,8 @@ It restores record inputs from the private compact store, then reads new or chan
 The core applies its ordinary rules for incremental updates and full rebuilds from retained authenticated records.
 If the pin differs from the durable materialized snapshot, startup uses it only for calculation, even when public retention still includes it.
 Startup does not publish that base's index or mark it as completed.
-Without a current completed state, interpreted reads wait for catch-up. Recovery never moves the served snapshot or its materialized cursor backward.
+Without a current completed state, interpreted reads of the API answer HTTP 503 with code `starting`, and catch-up goes on.
+If an attempt fails, the next read gets its error and starts a new attempt. Host tools wait for catch-up. Recovery never moves the served snapshot or its materialized cursor backward.
 An expired private base also supports calculation only and remains unavailable through public snapshot routes.
 
 The server listens before it opens its stores, and answers `starting` until the start ends.

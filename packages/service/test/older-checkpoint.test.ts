@@ -244,7 +244,6 @@ for (const expired of [false, true]) {
     const f = await fixture(expired ? 2 : 16);
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
-    const requests: Promise<any>[] = [];
     try {
       let previous = f.profile.envelope.id;
       for (let n = 4; n < (expired ? 8 : 5); n++)
@@ -264,35 +263,20 @@ for (const expired of [false, true]) {
       };
       await service.initialize();
       await started;
-      let manifestReturned = false;
-      let wordReturned = false;
-      const manifestRequest = read(service, "/manifest").then((value) => {
-        manifestReturned = true;
-        return value;
-      });
-      const wordRequest = read(service, "/words/" + wordId(word)).then(
-        (value) => {
-          wordReturned = true;
-          return value;
-        },
-      );
-      requests.push(manifestRequest, wordRequest);
+      for (const path of ["/manifest", "/words/" + wordId(word)]) {
+        const early = await service.fetch(request(path));
+        assert.equal(early.status, 503);
+        assert.equal((await early.json()).code, "starting");
+      }
       const changes = await read(service, "/changes");
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      const beforeCatchup = {
-        manifestReturned,
-        wordReturned,
-        materializedSnapshot: (await f.coordinator.loadMetadata())
-          .materialized_snapshot,
-      };
+      assert.equal(
+        (await f.coordinator.loadMetadata()).materialized_snapshot,
+        metadata.materialized_snapshot,
+      );
       release();
-      const [manifest, result] = await Promise.all(requests);
       await settle(service);
-      assert.deepEqual(beforeCatchup, {
-        manifestReturned: false,
-        wordReturned: false,
-        materializedSnapshot: metadata.materialized_snapshot,
-      });
+      const manifest = await read(service, "/manifest");
+      const result = await read(service, "/words/" + wordId(word));
       const durableCursor = "older-test." + metadata.materialized_position;
       assert.equal(changes.materialized_cursor, durableCursor);
       assert.equal(manifest.materialized_cursor, durableCursor);
@@ -301,11 +285,10 @@ for (const expired of [false, true]) {
       assert.equal(
         f.reads.includes(f.definition.envelope.header.content!.hash),
         false,
-        "waiting readers must still use incremental checkpoint recovery",
+        "the start must still use incremental checkpoint recovery",
       );
     } finally {
       release();
-      await Promise.allSettled(requests);
       await f.close();
     }
   });

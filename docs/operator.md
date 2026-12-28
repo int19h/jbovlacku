@@ -71,8 +71,9 @@ When the dictionary is loaded, the server writes `ready` with the duration in `s
 Until the server is ready, readers get the browser application, and the API answers HTTP 503 with code `starting` and `Retry-After: 5`.
 `GET /api/health/ready` returns HTTP 200 when the server is ready.
 
-A ready server accepts requests. If it cannot use a saved evaluation, word pages and search can still time out.
-Wait for the evaluation to finish and reload the page. A timeout tells you nothing about whether a word has definitions.
+A ready server accepts requests. If it cannot use a saved evaluation, it computes one first. This can take a minute on a large dictionary.
+Until that evaluation is there, word pages, search and other reads that need it still get HTTP 503 with code `starting`. Writes work during this time.
+A page that got this answer does not read again by itself. Wait for the evaluation to finish and reload the page. The answer tells you nothing about whether a word has definitions.
 
 Set `/api/health/live` as the health check path of the host. It answers HTTP 200 from the moment when the server listens.
 Do not use `/api/health/ready` for that check. It answers HTTP 503 until the dictionary is loaded, which can take minutes on a large dictionary. A host that restarts an instance after a minute of failed checks then restarts a loading server forever.
