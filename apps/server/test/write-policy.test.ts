@@ -27,6 +27,35 @@ const entry = (
 const policyText = (writes: string, keys: unknown[] = []) =>
   JSON.stringify({ version: 1, writes, refused_keys: keys });
 
+/** A POST with a JSON body, for the stop assertion. */
+function post(port: number, path: string, body: string) {
+  return new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const req = httpRequest(
+      {
+        host: "127.0.0.1",
+        port,
+        path,
+        method: "POST",
+        headers: {
+          host: `127.0.0.1:${port}`,
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(body),
+        },
+      },
+      (res) => {
+        let text = "";
+        res.on("data", (chunk) => {
+          text += String(chunk);
+        });
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body: text }));
+      },
+    );
+    req.on("error", reject);
+    req.write(body);
+    req.end();
+  });
+}
+
 test("5: the parser accepts the empty policy and a well formed refusal", () => {
   assert.deepEqual(parseLocalPolicy(EMPTY), {
     writes: "open",
@@ -320,13 +349,30 @@ test("5: a bad startup file is corrected in the same process", async () => {
     const page = await get(port, "/index.html");
     assert.equal(page.status, 200);
     assert.match(page.body, /app/);
-    // Correct the file without a restart.
-    await writeFile(path, EMPTY);
+    // The operator renames the bad file while preparing the correction. A
+    // missing file after a rejection must not open the writes.
+    const { rename } = await import("node:fs/promises");
+    await rename(path, join(data, "local-policy.json.bad"));
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    assert.equal(out.includes("policy_absent"), false, "absence opened writes");
+    assert.equal(out.includes('"ready"'), false);
+    assert.equal((await get(port, "/api/health/live")).status, 200);
+    const during = await get(port, "/api/v1/capabilities");
+    assert.equal(during.status, 503);
+    assert.equal(JSON.parse(during.body).code, "starting");
+    // A valid stopped policy finishes the start, and the stop holds.
+    await writeFile(
+      path,
+      '{"version":1,"writes":"stopped","refused_keys":[],"refused_bodies":[]}',
+    );
     await waitFor(() => out.includes('"ready"'), "ready after correction");
     assert.equal(child.exitCode, null, "the process stayed alive");
     const after = await get(port, "/api/v1/capabilities");
     assert.equal(after.status, 200);
     assert.equal(out.includes("policy_loaded"), true);
+    const write = await post(port, "/api/v1/events", "{}");
+    assert.equal(write.status, 503);
+    assert.equal(JSON.parse(write.body).code, "writes_stopped");
   } finally {
     child.kill("SIGTERM");
     await new Promise((resolve) => child.on("exit", resolve));

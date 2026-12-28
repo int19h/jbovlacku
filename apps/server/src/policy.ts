@@ -98,6 +98,9 @@ export function watchLocalPolicy(
   let lastText: string | undefined;
   let lastError: string | undefined;
   let started = false;
+  // Only the very first look may read absence as open writes. After any
+  // rejection the server waits for a valid file, even a missing one.
+  let firstLook = true;
   let timer: NodeJS.Timeout | undefined;
 
   const apply = (text: string) => {
@@ -126,13 +129,15 @@ export function watchLocalPolicy(
     );
   };
   const read = async (): Promise<void> => {
+    const first = firstLook;
+    firstLook = false;
     let text: string;
     try {
       text = await readFile(path, "utf8");
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "ENOENT") {
-        if (!started) {
+        if (first) {
           started = true;
           lastText = undefined;
           log(
@@ -144,7 +149,8 @@ export function watchLocalPolicy(
             }),
           );
         }
-        // While running, the last good policy stays in force.
+        // Otherwise the last good policy stays in force, and a start that has
+        // seen a bad file keeps waiting for a valid one.
         return;
       }
       reject("(read)");
@@ -165,19 +171,19 @@ export function watchLocalPolicy(
     }
   };
 
-  timer = setInterval(() => void read(), POLL_MS);
-  timer.unref?.();
-
   return {
     current: () => policy,
     refresh: read,
     firstLoad: async () => {
+      // One startup loop. A bad first load keeps the process alive and unready
+      // until a valid file appears; the poll begins only after that.
       await read();
-      // A bad first load keeps the process alive and unready until it is fixed.
       while (!started) {
         await new Promise((resolve) => setTimeout(resolve, POLL_MS));
         await read();
       }
+      timer = setInterval(() => void read(), POLL_MS);
+      timer.unref?.();
     },
     close: () => {
       if (timer) clearInterval(timer);
