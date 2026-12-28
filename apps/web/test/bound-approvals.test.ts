@@ -1,5 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
-import { acceptFirstSignature, createIdentity, PASSPHRASE } from "./helpers.ts";
+import {
+  acceptFirstSignature,
+  createIdentity,
+  fixture,
+  PASSPHRASE,
+  settledWord,
+} from "./helpers.ts";
 import { openInApp } from "./retire-rig.ts";
 
 const status = (page: Page) => page.locator("#app > [role=status]");
@@ -337,10 +343,9 @@ test("leaving during the unlock prompt signs nothing", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: "Unlock your key" });
   await expect(dialog).toBeVisible();
   await openInApp(page, "/about");
-  // Completing the unlock after leaving the page signs nothing.
-  await dialog.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
-  await dialog.getByRole("button", { name: "Unlock", exact: true }).click();
+  // The prompt goes with its page.
   await expect(dialog).toHaveCount(0);
+  await expect(page.locator("main h1")).toBeFocused();
   expect(JSON.stringify(await outboxBodies(page))).not.toContain('"rafsi":"cuk"');
 });
 
@@ -357,3 +362,54 @@ test("declining the first-signature notice signs nothing of the claim", async ({
   await expect(notice).toHaveCount(0);
   expect(JSON.stringify(await outboxBodies(page))).not.toContain('"rafsi":"cuk"');
 });
+
+const waiting = {
+  judgment: {
+    path: "/word/cukta",
+    async choose(page: Page) {
+      await settledWord(page);
+      await page.getByRole("button", { name: "Endorse" }).first().click();
+    },
+    text: /^Endorsing cukta .* will continue after you create/,
+  },
+  "public trust choice": {
+    path: `/identity/${encodeURIComponent(fixture().identities.author)}`,
+    async choose(page: Page) {
+      await page.getByRole("button", { name: "Trust their judgments" }).click();
+      await page.getByRole("radio", { name: /Publicly/ }).check();
+      await page.getByRole("button", { name: "Trust", exact: true }).click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Trust", exact: true })
+        .click();
+    },
+    text: /^Trusting .* will continue after you create/,
+  },
+};
+for (const [kind, choice] of Object.entries(waiting))
+  for (const end of ["a reload", "leaving the key page"])
+    test(`${end} drops a waiting ${kind}, and creating a key signs nothing`, async ({
+      page,
+    }) => {
+      await page.goto(choice.path);
+      await choice.choose(page);
+      await expect(page).toHaveURL(/\/identity$/);
+      await expect(page.getByText(choice.text)).toBeVisible();
+      if (end === "a reload") await page.reload();
+      else {
+        await openInApp(page, "/about");
+        await expect(page.locator("main h1")).toBeFocused();
+        await openInApp(page, "/identity");
+      }
+      await expect(
+        page.getByLabel("New passphrase", { exact: true }),
+      ).toBeVisible();
+      await expect(page.getByText(choice.text)).toHaveCount(0);
+      await page.getByLabel("New passphrase", { exact: true }).fill(PASSPHRASE);
+      await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
+      await page.getByRole("button", { name: "Create a key" }).click();
+      await expect(page.getByText("Unlocked", { exact: true })).toBeVisible();
+      await expect(page).toHaveURL(/\/identity$/);
+      await expect(page.locator("dialog")).toHaveCount(0);
+      expect(await outboxBodies(page)).toEqual([]);
+    });

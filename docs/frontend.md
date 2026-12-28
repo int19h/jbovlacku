@@ -1772,6 +1772,7 @@ Its preview states that this is a public signed claim with retained history and 
 An edit of the name, the biography, or a link clears the profile preview. The editor says “Changed. Preview again.” The same rule applies to a rafsi spelling during claim lookup. A signature uses the preview that is still on the page. After the last history check, and before the first signature, the signer runs one more check. When the preview changed, the page says “Review the changes before signing.” and signs nothing.
 The first-signature notice of a profile, a rafsi claim or a report says what is signed. For a claim it names the rafsi, the word, and the endorsement of that pair.
 A rafsi claim and a report need a key before their form opens. Without a key the page says “You need a key to sign a rafsi claim.” or “You need a key to sign a report.” and links to “Your key”. A locked key is enough to open the form. The page asks for the passphrase only at the signature.
+Another tab can create, import or hand over the key of this browser. The app reads the selected key again before it says that a key is missing, when “Your key” opens, and at a press that signs. If the selected key did not change, an unlocked key stays unlocked. If another tab handed the key over, the first press signs nothing. The page names both keys and says that a second press signs with the new key. The text stays on the page.
 If the person cancels the unlock prompt or chooses “Not now”, the page says “Nothing was signed.” The text and its preview stay on the page after that, and also after a wrong passphrase or a failed save. The page gives the reason of a failed save, and the person can press the signing button again. After the save in this browser, a failed delivery repeats only the saved record.
 The full fingerprint appears on the local and public identity pages.
 Elsewhere, each identity name links to its public page, and the link title contains its fingerprint.
@@ -1803,8 +1804,9 @@ The public preview explains the effect of a shun under the calculation profile o
 The UI never labels an ordinary shun as an allegation of malice.
 
 “Report identity abuse” is a separate action. It requires a category, explanation, and explicit public preview with the shared CC0 1.0 notice before signing.
-The editor and the preview are in one dialog. “Edit report” goes back to the same category and explanation. The dialog closes only after the report is saved in this browser. If that save fails, the dialog says “Report not saved. Try again.” with the reason.
-If the report has an explanation, Cancel and Escape ask “Discard this report?” with “Discard report” and “Keep editing”. If the person leaves the page with the browser controls, the dialog stays open with its text.
+The editor and the preview are in one dialog. “Edit report” goes back to the same category and explanation. Both name the person that the report is about. The dialog closes only after the report is saved in this browser. If that save fails, the dialog says “Report not saved. Try again.” with the reason.
+If the report has an explanation, Cancel and Escape ask “Discard this report?” with “Discard report” and “Keep editing”. A link, Back or Forward asks the same question before the page changes. “Keep editing” keeps the page and the text. After “Discard report”, or if there is no explanation, the dialog goes away with its page. An attempt that ends because the person left is not a failed save, and the next page says nothing about it.
+Every dialog belongs to the page that opened it. When another page opens, the dialog closes and signs nothing. This rule also covers the unlock prompt, the first-signature notice and the preview of a public trust choice.
 Linguistic disagreement routes to “Oppose” instead. Evidence links never trigger automatic external downloads.
 Reports do not automatically ban identities in the first release. A view publisher can adopt a documented exclusion through a new view.
 

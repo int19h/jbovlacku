@@ -5,7 +5,7 @@ import {
   expectKindSpelling,
   acceptFirstSignature,
   corePath,
-  PASSPHRASE,
+  unlockIfAsked,
 } from "./helpers.ts";
 
 async function packageDownload(page: Page) {
@@ -375,11 +375,7 @@ for (const spelling of ["sairzba", "bangu'y'ismu", "SAI,rZBA"])
       .locator("aside")
       .getByRole("button", { name: "Publish", exact: true })
       .click();
-    const unlock = page.getByRole("dialog", { name: "Unlock your key" });
-    if (await unlock.isVisible()) {
-      await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
-      await unlock.getByRole("button", { name: "Unlock", exact: true }).click();
-    }
+    await unlockIfAsked(page);
     await acceptFirstSignature(page);
     await expect(page).toHaveURL(/\/word\//);
     const published = await page.evaluate(async () => {
@@ -1093,11 +1089,7 @@ test("fu'ivla publication signs fuhivla and keeps the visible spelling", async (
     .locator("aside")
     .getByRole("button", { name: "Publish", exact: true })
     .click();
-  const unlock = page.getByRole("dialog", { name: "Unlock your key" });
-  if (await unlock.isVisible()) {
-    await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
-    await unlock.getByRole("button", { name: "Unlock", exact: true }).click();
-  }
+  await unlockIfAsked(page);
   await acceptFirstSignature(page);
   await expect(page).toHaveURL(/\/word\//);
   await expectKindSpelling(page);

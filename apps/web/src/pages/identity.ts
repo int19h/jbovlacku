@@ -87,6 +87,8 @@ export async function identityPage(
     );
     return;
   }
+  await session.refreshKey();
+  if (!context.live()) return;
   let unsubscribePage = () => {};
   let cancelProfile = () => {};
   let cancelDraw = () => {};

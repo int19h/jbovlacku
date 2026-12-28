@@ -220,6 +220,8 @@ async function start() {
         if (ok && current === revision) void delivery.invalidate();
       });
     const main = shell.main;
+    // A dialog belongs to the page that opened it.
+    for (const dialog of document.querySelectorAll("dialog")) dialog.close();
     // The reader's focus choices during this render. It starts before the old
     // content leaves the page, and it ends with this render or on abort.
     const readerFocus = watchReaderFocus(main, signal);

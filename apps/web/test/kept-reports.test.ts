@@ -2,11 +2,15 @@ import { test, expect, type Page } from "@playwright/test";
 import {
   acceptFirstSignature,
   createIdentity,
+  createSuccessor,
+  establishOwnHistory,
   fingerprintText,
   fixture,
   PASSPHRASE,
+  settledWord,
+  tickHandoverApprovals,
 } from "./helpers.ts";
-import { openInApp } from "./retire-rig.ts";
+import { openInApp, unlock } from "./retire-rig.ts";
 
 const author = () => fixture().identities.author;
 const personPath = (subject = author()) =>
@@ -278,6 +282,7 @@ for (const way of ["leaves the page", "edits it", "cancels it"] as const)
     await history.asked;
     if (way === "leaves the page") {
       await page.goBack();
+      await press(page, "Discard report");
       await expect(page).toHaveURL(/\/identity$/);
     } else if (way === "edits it") await press(page, "Edit report");
     else {
@@ -287,12 +292,19 @@ for (const way of ["leaves the page", "edits it", "cancels it"] as const)
     const answered = page.waitForResponse("**/api/v1/identity-heads/**");
     history.release();
     await answered;
-    await expect(
-      page.locator("dialog").getByRole("alert").last(),
-    ).toContainText("Review the changes before signing.");
+    if (way === "leaves the page") {
+      // Nothing of the report is on the next page, also no word about a save.
+      await expect(page.locator("dialog")).toHaveCount(0);
+      await expect(page.locator("main h1")).toBeFocused();
+      await page.waitForTimeout(300);
+      await expect(status(page)).toBeEmpty();
+    } else {
+      const reason = page.locator("dialog").getByRole("alert").last();
+      await expect(reason).toHaveText("Review the changes before signing.");
+      await expect(page.locator("dialog")).toContainText("Many false records");
+    }
     expect(await saved(page)).toEqual([]);
     expect(sent).toEqual([]);
-    await expect(page.locator("dialog")).toContainText("Many false records");
   });
 
 for (const kind of ["report", "claim"] as const)
@@ -331,3 +343,219 @@ test("a link that names no word asks for no key", async ({ page }) => {
   await expect(page.getByText("This link names no word.")).toBeVisible();
   await expect(page.getByText("You need a key")).toHaveCount(0);
 });
+
+const other = () => personPath(fixture().identities.curator);
+const ways = {
+  Back: async (page: Page) => {
+    await openInApp(page, other());
+    await openInApp(page, personPath());
+    return () => page.goBack();
+  },
+  Forward: async (page: Page) => {
+    await openInApp(page, personPath());
+    await openInApp(page, other());
+    await page.goBack();
+    return () => page.goForward();
+  },
+  "a link": async (page: Page) => {
+    await openInApp(page, personPath());
+    return () => openInApp(page, other());
+  },
+};
+for (const [way, start] of Object.entries(ways))
+  test(`a report goes with its page when the person leaves by ${way}`, async ({
+    page,
+  }) => {
+    await createIdentity(page);
+    const leave = await start(page);
+    const heading = page.locator("main h1");
+    await expect(heading).toBeVisible();
+    const person = await heading.innerText();
+    await press(page, "Report abuse");
+    await expect(editor(page)).toContainText(person);
+    await expect(editor(page)).toContainText(fingerprintText(author()));
+    await reason(page).click();
+    await reason(page).pressSequentially("Many false records");
+    for (const place of [editor, preview]) {
+      if (place === preview) await press(page, "Preview the public report");
+      await expect(place(page)).toContainText(person);
+      await leave();
+      await expect(discardSheet(page)).toBeVisible();
+      await press(page, "Keep editing");
+      await expect(page).toHaveURL(new RegExp(`${personPath()}$`));
+      await expect(place(page)).toContainText("Many false records");
+      await expect(page.locator("dialog")).toHaveCount(1);
+      if (way === "Forward") break; // A refused move drops the later pages.
+    }
+    if (way === "Forward") {
+      await openInApp(page, other());
+    } else await leave();
+    await press(page, "Discard report");
+    await expect(page).toHaveURL(new RegExp(`${other()}$`));
+    await expect(page.locator("dialog")).toHaveCount(0);
+    await expect(heading).toBeFocused();
+    await expect(status(page)).toBeEmpty();
+    // Without a text there is no question.
+    await openInApp(page, personPath());
+    await press(page, "Report abuse");
+    await expect(reason(page)).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`${other()}$`));
+    await expect(page.locator("dialog")).toHaveCount(0);
+    await expect(heading).toBeFocused();
+    expect(await saved(page)).toEqual([]);
+  });
+
+test("a dialog that can sign goes with its page", async ({ page }) => {
+  await createIdentity(page);
+  const open = async () => {
+    await openInApp(page, other());
+    await openInApp(page, personPath());
+    await press(page, "Trust their judgments");
+    await page.getByRole("radio", { name: /Publicly/ }).check();
+    await press(page, "Trust");
+  };
+  const trust = page.getByRole("dialog", {
+    name: "Trust: public signed record",
+  });
+  const leave = async (how = () => page.goBack() as Promise<unknown>) => {
+    await how();
+    await expect(page.locator("dialog")).toHaveCount(0);
+    await expect(page.locator("main h1")).toBeFocused();
+  };
+  await open();
+  await expect(trust).toBeVisible();
+  await leave();
+  await open();
+  await trust.getByRole("button", { name: "Trust", exact: true }).click();
+  await expect(notice(page)).toBeVisible();
+  await leave();
+  await open();
+  await trust.getByRole("button", { name: "Trust", exact: true }).click();
+  await leave(() =>
+    notice(page).getByRole("link", { name: "key page" }).click(),
+  );
+  await expect(page).toHaveURL(/\/identity$/);
+  await press(page, "Lock");
+  await open();
+  await trust.getByRole("button", { name: "Trust", exact: true }).click();
+  await expect(unlockPrompt(page)).toBeVisible();
+  await leave();
+  expect(await saved(page)).toEqual([]);
+});
+
+test("a key that another tab creates ends every request for a key", async ({
+  page,
+}) => {
+  const main = page.locator("main");
+  await page.goto("/claim/cukta");
+  await expect(main).toContainText("You need a key to sign a rafsi claim.");
+  await createIdentity(await page.context().newPage());
+  await main.getByRole("link", { name: "Your key", exact: true }).click();
+  await expect(page.getByText("Locked", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("New passphrase", { exact: true })).toHaveCount(
+    0,
+  );
+  await page.goBack();
+  await expect(page.getByLabel("Rafsi spelling")).toBeVisible();
+});
+
+for (const kind of ["report", "claim", "judgment"] as const)
+  test(`a press for a ${kind} finds the key of another tab`, async ({
+    page,
+  }) => {
+    await page.goto(
+      kind === "report"
+        ? personPath()
+        : kind === "claim"
+          ? "/about"
+          : "/word/cukta",
+    );
+    await expect(page.locator("main h1").first()).toBeVisible();
+    if (kind === "judgment") await settledWord(page);
+    await createIdentity(await page.context().newPage());
+    if (kind === "report") {
+      await press(page, "Report abuse");
+      await expect(editor(page)).toBeVisible();
+    } else if (kind === "claim") {
+      await openInApp(page, "/claim/cukta");
+      await expect(page.getByLabel("Rafsi spelling")).toBeVisible();
+    } else {
+      await page.getByRole("button", { name: "Endorse" }).first().click();
+      await expect(unlockPrompt(page)).toBeVisible();
+      await expect(page).toHaveURL(/\/word\/cukta$/);
+    }
+  });
+
+for (const kind of ["report", "claim"] as const)
+  test(`a ${kind} keeps its text when another tab hands the key over`, async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    await createIdentity(page);
+    await establishOwnHistory(page);
+    const k = kinds[kind];
+    await k.write(page);
+    const tab = await page.context().newPage();
+    await unlock(tab);
+    await openInApp(tab, "/identity/transfer");
+    const successor = await createSuccessor(tab);
+    await tickHandoverApprovals(tab);
+    await press(tab, "Sign the handover");
+    await expect(status(tab)).toContainText("This browser switched from");
+    const before = (await saved(page)).length;
+
+    await page.bringToFront();
+    const sign = page.getByRole("button", { name: k.sign, exact: true });
+    await sign.click();
+    await expect(k.reason(page)).toContainText("in another tab");
+    await expect(k.reason(page)).toContainText(
+      `Press the button again to sign with ${successor.slice(8, 12)}`,
+    );
+    await k.kept(page);
+    await expect(sign).toBeFocused();
+    expect(await saved(page)).toHaveLength(before);
+
+    await sign.click();
+    await unlockPrompt(page).getByLabel("Passphrase").fill(PASSPHRASE);
+    await unlockPrompt(page).getByRole("button", { name: "Unlock" }).click();
+    await expect
+      .poll(async () => (await saved(page)).length)
+      .toBe(before + k.records);
+    const records = (await saved(page)).slice(before);
+    for (const record of records)
+      expect(record.envelope.header.issuer).toBe(successor);
+  });
+
+for (const kind of ["profile", "claim"] as const)
+  test(`a new preview of a ${kind} does not wait for the read of the old one`, async ({
+    page,
+  }) => {
+    await createIdentity(page);
+    const sent = await refuseDelivery(page);
+    const preview =
+      kind === "profile"
+        ? "Preview the signed claim"
+        : "Check claims and preview";
+    const sign =
+      kind === "profile" ? "Sign and publish the profile" : kinds.claim.sign;
+    if (kind === "claim") await previewClaim(page);
+    else {
+      await page.getByRole("link", { name: "Edit public profile" }).click();
+      await page.getByLabel("Name", { exact: true }).fill("A person");
+      await press(page, preview);
+    }
+    const history = await holdHistory(page);
+    await press(page, sign);
+    await acceptFirstSignature(page);
+    await history.asked;
+    await press(page, preview);
+    const button = page.getByRole("button", { name: sign, exact: true });
+    await expect(button).toBeEnabled();
+    await button.click();
+    await expect(button).toBeDisabled();
+    history.release();
+    await expect(status(page)).toContainText("signed and saved here");
+    expect(await saved(page)).toHaveLength(kind === "profile" ? 1 : 2);
+    expect(new Set(sent).size).toBe(sent.length);
+  });

@@ -110,6 +110,25 @@ export class Session {
   private changed() {
     for (const listener of this.listeners) notifyListener(listener, this);
   }
+  /**
+   * Reads the selected key again, because another tab can create, import or
+   * hand over a key. The key of this tab stays unlocked if it is still selected.
+   */
+  async refreshKey() {
+    if (!this.storageAvailable) return;
+    const before = this.backup;
+    const selected = await this.store
+      .get<KeyBackup>("keys", "selected")
+      .catch(() => before);
+    if (
+      this.backup !== before ||
+      JSON.stringify(selected) === JSON.stringify(before)
+    )
+      return;
+    this.backup = selected;
+    if (selected?.identity === before?.identity) this.changed();
+    else this.lock();
+  }
   get unlocked() {
     return Boolean(this.backup && this.workingKey);
   }
@@ -344,13 +363,7 @@ export class Session {
     try {
       await this.store.installIdentity(candidate, mode);
     } catch (error) {
-      if (error instanceof IdentityConflictError) {
-        const selected = await this.store.get<KeyBackup>("keys", "selected");
-        if (selected?.identity !== this.backup?.identity) {
-          this.backup = selected;
-          this.lock();
-        }
-      }
+      if (error instanceof IdentityConflictError) await this.refreshKey();
       throw error;
     }
   }
@@ -434,6 +447,17 @@ export class Session {
   ) {
     const choice: ChoiceDescription =
       typeof description === "string" ? { label: description } : description;
+    const before = this.identity;
+    const returnTo = returnPath(
+      location.pathname + location.search + location.hash,
+    );
+    await this.refreshKey();
+    if (before && this.identity && before !== this.identity) {
+      const now = shortIdentity(this.identity);
+      throw new Error(
+        `The key ${shortIdentity(before)} was handed over to ${now} in another tab. Nothing was signed. Press the button again to sign with ${now}.`,
+      );
+    }
     if (this.unlocked) {
       await run();
       return;
@@ -447,9 +471,7 @@ export class Session {
         description: choice.label,
         choice,
         run,
-        returnTo: returnPath(
-          location.pathname + location.search + location.hash,
-        ),
+        returnTo,
       };
       navigate("/identity");
       return;

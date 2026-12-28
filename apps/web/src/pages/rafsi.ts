@@ -555,6 +555,8 @@ export async function claimPage(
     );
     return;
   }
+  if (!app.session.backup) await app.session.refreshKey();
+  if (!context.live()) return;
   if (!app.session.backup) {
     main.append(
       needsKey(
@@ -633,6 +635,7 @@ export async function claimPage(
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const seen = generation;
+    approval.cancel();
     changed.hidden = true;
     previewBox.replaceChildren();
     const value = authorSpelling(rafsi.input.value);

@@ -42,7 +42,12 @@ import {
 import { authorText } from "../../../../packages/core/src/browser.ts";
 import { createApproval } from "../lib/approval.ts";
 import { signingTurn } from "../app/signing-turn.ts";
-import { routes, type RenderContext, type Route } from "../app/router.ts";
+import {
+  routes,
+  setLeaveQuestion,
+  type RenderContext,
+  type Route,
+} from "../app/router.ts";
 import type { App } from "../app/context.ts";
 import {
   identityId,
@@ -417,6 +422,7 @@ export async function personPage(
       async () => {
         if (openingReport) return;
         // Nobody writes a report that then has to survive the creation of a key.
+        if (!app.session.backup) await app.session.refreshKey();
         if (!app.session.backup) {
           reportError.replaceChildren(
             needsKey(
@@ -430,7 +436,7 @@ export async function personPage(
         report.disabled = true;
         reportError.replaceChildren();
         try {
-          await reportDialog(app, identity, report);
+          await reportDialog(app, context, identity, name, report);
         } catch (error) {
           if (context.live() && report.isConnected)
             reportError.append(editorLoadError(error));
@@ -851,6 +857,7 @@ async function profileEditor(
   };
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    approval.cancel();
     changed.hidden = true;
     previewBox.replaceChildren();
     const { body, errors } = build();
@@ -915,7 +922,7 @@ async function profileEditor(
           success: "The profile is signed and published.",
           saved:
             "The profile is signed and saved here. Delivery is not finished. See Not delivered.",
-          committed: () => forgetProfile(identity),
+          committed: () => forgetProfile(app.session.identity ?? identity),
           after: () => {
             if (section.isConnected) onSigned();
           },
@@ -928,12 +935,19 @@ async function profileEditor(
   });
   return section;
 }
-async function reportDialog(app: App, subject: string, opener: HTMLElement) {
+async function reportDialog(
+  app: App,
+  context: RenderContext,
+  subject: string,
+  name: string | null,
+  opener: HTMLElement,
+) {
   const { richField } = await import("../components/rich-field.ts");
-  if (opener && !opener.isConnected) return;
+  if (!context.live() || !opener.isConnected) return;
   const dialog = el("dialog", {
     class: "sheet",
     "aria-labelledby": "report-title",
+    "aria-describedby": "report-person",
   });
   const categories = [
     ["key-compromise", "Key compromise"],
@@ -993,27 +1007,42 @@ async function reportDialog(app: App, subject: string, opener: HTMLElement) {
       ? "Report identity abuse"
       : "Preview the public report";
   };
-  let done = false;
+  const done = new AbortController();
+  const { signal } = done;
   const close = () => {
-    done = true;
+    done.abort();
+    setLeaveQuestion(null);
     dialog.close();
   };
-  /** Cancel and Escape end an attempt, and ask before they drop a text. */
+  context.signal.addEventListener("abort", close, { signal });
+  const hasText = () => richHasContent(reason.input.value);
+  let asking: Promise<boolean> | undefined;
+  /** Ends an attempt, and asks before a text goes away. */
+  const mayGo = async () => {
+    // A signature can be on its way into this browser. Its save then answers.
+    if (!approval.frozen()) approval.cancel();
+    if (!hasText()) return true;
+    asking ??= confirmSheet(done, {
+      title: "Discard this report?",
+      lines: ["Nothing was signed. The text is only in this window."],
+      confirm: "Discard report",
+      cancel: "Keep editing",
+      fallbackFocus: opener,
+    }).finally(() => (asking = undefined));
+    return (await asking) || signal.aborted;
+  };
+  setLeaveQuestion(mayGo);
+  window.addEventListener(
+    "beforeunload",
+    (event) => {
+      if (!hasText()) return;
+      event.preventDefault();
+      event.returnValue = "";
+    },
+    { signal },
+  );
   const leave = async () => {
-    // The signature is on its way into this browser.
-    if (approval.frozen()) return;
-    approval.cancel();
-    if (
-      !richHasContent(reason.input.value) ||
-      (await confirmSheet(new AbortController(), {
-        title: "Discard this report?",
-        lines: ["Nothing was signed. The text is only in this window."],
-        confirm: "Discard report",
-        cancel: "Keep editing",
-        fallbackFocus: opener,
-      }))
-    )
-      close();
+    if (!approval.frozen() && (await mayGo())) close();
   };
   const cancelButton = () =>
     button("Cancel", leave, { class: "btn btn-quiet" });
@@ -1036,7 +1065,14 @@ async function reportDialog(app: App, subject: string, opener: HTMLElement) {
     reasonError,
     el("div", { class: "actions" }, submit, cancelButton()),
   );
-  form.append(title, editing, previewing, problem);
+  const person = el(
+    "p",
+    { id: "report-person", class: "small" },
+    text("About "),
+    el("bdi", { text: name ?? shortIdentity(subject) }),
+    text(` · ${fingerprintText(subject)}`, "fingerprint"),
+  );
+  form.append(title, person, editing, previewing, problem);
   show();
   reason.input.addEventListener("input", () => {
     if (reasonError.hidden || !richHasVisibleText(reason.input.value)) return;
@@ -1135,7 +1171,7 @@ async function reportDialog(app: App, subject: string, opener: HTMLElement) {
   dialog.addEventListener("close", () => {
     // After several Escape presses in a row, a browser closes the dialog
     // without a cancel event that a page can stop.
-    if (!done) {
+    if (!signal.aborted) {
       dialog.showModal();
       void leave();
       return;

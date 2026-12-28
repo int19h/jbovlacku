@@ -1082,6 +1082,11 @@ export async function handoverPage(
       app.announce(message);
     };
     try {
+      await session.refreshKey();
+      if (session.identity !== copy.old) {
+        showChanged(null, SELECTED);
+        return;
+      }
       await session.requireUnlocked("The handover", async () => {
         ran = true;
         if (!context.live() || !handoverApproval.owns(attempt)) return;

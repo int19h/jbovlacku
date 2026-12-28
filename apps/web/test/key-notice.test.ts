@@ -11,6 +11,7 @@ import {
   hold,
   openWord,
 } from "./helpers.ts";
+import { openInApp } from "./retire-rig.ts";
 
 test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -89,8 +90,8 @@ test("a bare address and a missing key do not choose a key", async ({
       identity: "ed25519:" + "cd".repeat(32),
     });
   });
-  await page.getByRole("link", { name: "Your key", exact: true }).click();
-  await page.locator('a[href^="/identity/compromise"]').first().click();
+  // Your key would read the selection again. This page only refuses.
+  await openInApp(page, "/identity/compromise");
   await expect(
     page.getByText("The selected key changed. Reload this page."),
   ).toBeVisible();

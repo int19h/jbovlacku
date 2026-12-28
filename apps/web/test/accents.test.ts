@@ -4,7 +4,7 @@ import {
   corePath,
   createIdentity,
   acceptFirstSignature,
-  PASSPHRASE,
+  unlockIfAsked,
 } from "./helpers.ts";
 
 async function seedName(
@@ -148,11 +148,7 @@ test("uppercase and decomposed acute name input stays visible through wizard pub
     .locator("aside")
     .getByRole("button", { name: "Publish", exact: true })
     .click();
-  const unlock = page.getByRole("dialog", { name: "Unlock your key" });
-  if (await unlock.isVisible()) {
-    await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
-    await unlock.getByRole("button", { name: "Unlock", exact: true }).click();
-  }
+  await unlockIfAsked(page);
   await acceptFirstSignature(page);
   await expect(page).toHaveURL(/\/word\//);
   await expect(
@@ -452,11 +448,7 @@ test("rafsi pages group name displays and publish plain claim sources without se
   await page
     .getByRole("button", { name: "Sign and publish the claim" })
     .click();
-  const unlock = page.getByRole("dialog", { name: "Unlock your key" });
-  if (await unlock.isVisible()) {
-    await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
-    await unlock.getByRole("button", { name: "Unlock", exact: true }).click();
-  }
+  await unlockIfAsked(page);
   await acceptFirstSignature(page);
   await expect(page).toHaveURL(/\/word\//);
   const record = await page.evaluate(async () => {
@@ -578,11 +570,7 @@ test("wizard blocks accented rafsi before Publish and preserves the entered spel
     .getByRole("button", { name: "Publish", exact: true });
   await expect(publish).toBeEnabled();
   await publish.click();
-  const unlock = page.getByRole("dialog", { name: "Unlock your key" });
-  if (await unlock.isVisible()) {
-    await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
-    await unlock.getByRole("button", { name: "Unlock", exact: true }).click();
-  }
+  await unlockIfAsked(page);
   await acceptFirstSignature(page);
   await expect(page).toHaveURL(/\/word\//);
   const records = await page.evaluate(async () => {

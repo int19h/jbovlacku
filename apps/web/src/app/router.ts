@@ -53,6 +53,11 @@ let guard: NavigationGuard | null = null;
 export function setNavigationGuard(next: NavigationGuard | null) {
   guard = next;
 }
+/** Asks before a page goes away with a text that only its dialog holds. */
+let question: (() => Promise<boolean>) | null = null;
+export function setLeaveQuestion(next: (() => Promise<boolean>) | null) {
+  question = next;
+}
 /** The last location the page showed, so a refused history move can be undone. */
 let shown = { href: location.href, state: history.state as unknown };
 /** Only the latest navigation can commit after an asynchronous guard. */
@@ -72,9 +77,11 @@ function refuse(current: number) {
  * protect it. A full page load still leaves.
  */
 function allowed(target: string): boolean | Promise<boolean> {
-  if (!guard) return true;
+  const guarded = () => guard?.(target) ?? true;
   try {
-    const verdict = guard(target);
+    const verdict = question
+      ? question().then((leaves) => leaves && guarded())
+      : guarded();
     return typeof verdict === "boolean"
       ? verdict
       : verdict.catch((error: unknown) => {

@@ -98,8 +98,10 @@ export async function signingTurn(t: SigningTurn): Promise<void> {
       tell("Nothing was signed.", false);
   } catch (error) {
     const owned = t.approval.owns(attempt);
-    // The words of a newer attempt are not replaced.
-    if (owned || t.approval.idle()) tell(describe(error), owned);
+    // The words of a newer attempt are not replaced. An attempt that ended
+    // because the person left is not a failed save.
+    if (owned || t.approval.idle())
+      tell(describe(error), owned && navigationCount() === navigationBefore);
   } finally {
     t.approval.end(attempt);
     if (!t.approval.frozen()) t.inert.inert = false;

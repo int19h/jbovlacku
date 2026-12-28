@@ -552,6 +552,7 @@ export async function publishPage(
     style: "flex:1 1 300px",
   });
   const panel = el("div", { class: "card" });
+  if (!app.session.identity) await app.session.refreshKey();
   const identity = app.session.identity;
   let name: string | null = null;
   if (identity)
