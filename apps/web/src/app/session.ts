@@ -466,9 +466,8 @@ export class Session {
     const before = location.href;
     const announced = this.announcements;
     await pending.run();
-    // An action that chose its own page, such as a rafsi claim that opens
-    // the word, keeps that page. Otherwise the reader goes back to the page
-    // the action came from.
+    // A page that the reader opened meanwhile stays. Otherwise the reader
+    // goes back to the page the action came from.
     if (navigationCount() !== requests || location.href !== before) return true;
     const target = pending.returnTo ? returnPath(pending.returnTo) : null;
     if (

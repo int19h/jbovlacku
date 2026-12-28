@@ -1,8 +1,9 @@
 import { richHasContent, richHasVisibleText } from "../model/rich-values.ts";
 import { editorLoadError } from "../components/editor-load-error.ts";
 import { cc0Notice } from "../components/cc0-notice.ts";
+import { confirmSheet } from "../components/confirm-sheet.ts";
+import { needsKey } from "../components/needs-key.ts";
 /** Public identity: fingerprint, profile when known, trust actions, and this server's evidence. */
-import { announce } from "../data/delivery-summary.ts";
 import {
   append,
   el,
@@ -410,11 +411,21 @@ export async function personPage(
       "aria-expanded": "false",
     });
     let openingReport = false;
-    const reportError = el("div");
+    const reportError = el("div", { "aria-live": "polite" });
     const report = button(
       "Report abuse",
       async () => {
         if (openingReport) return;
+        // Nobody writes a report that then has to survive the creation of a key.
+        if (!app.session.backup) {
+          reportError.replaceChildren(
+            needsKey(
+              "You need a key to sign a report.",
+              "After you create or import a key, go back to this page to write your report.",
+            ),
+          );
+          return;
+        }
         openingReport = true;
         report.disabled = true;
         reportError.replaceChildren();
@@ -780,7 +791,6 @@ async function profileEditor(
     el("div", { class: "actions" }, submit),
   );
   const approval = createApproval();
-  let generation = 0;
   const changed = el("p", {
     class: "notice",
     text: "Changed. Preview again.",
@@ -790,13 +800,10 @@ async function profileEditor(
   // Any edit ends the preview, including one that restores the old text.
   form.addEventListener("input", () => {
     const showing = previewBox.childElementCount > 0 || !changed.hidden;
-    generation += 1;
     approval.advance();
     approval.cancel();
     previewBox.replaceChildren();
     section.inert = false;
-    if (app.session.pending?.description === "Publishing your profile")
-      app.session.pending = null;
     changed.hidden = !showing;
   });
   /** Builds the body, or lists every problem. */
@@ -896,7 +903,6 @@ async function profileEditor(
         await signingTurn({
           app,
           approval,
-          generation: () => generation,
           facts: () => ({
             live: section.isConnected,
             ready: true,
@@ -909,7 +915,7 @@ async function profileEditor(
           success: "The profile is signed and published.",
           saved:
             "The profile is signed and saved here. Delivery is not finished. See Not delivered.",
-          forget: () => forgetProfile(identity),
+          committed: () => forgetProfile(identity),
           after: () => {
             if (section.isConnected) onSigned();
           },
@@ -966,11 +972,52 @@ async function reportDialog(app: App, subject: string, opener: HTMLElement) {
     class: "btn btn-primary",
     text: "Preview the public report",
   });
-  const cancel = button("Cancel", () => dialog.close("cancel"), {
-    class: "btn btn-quiet",
-  });
-  form.append(
-    el("h2", { id: "report-title", text: "Report identity abuse" }),
+  // The editor and the preview share the dialog. Only one of them shows.
+  const title = el("h2", { id: "report-title" });
+  const editing = el("div");
+  const previewing = el("div");
+  const problem = el("p", { class: "notice", role: "alert" });
+  const say = (message: string) => {
+    problem.textContent = message;
+    problem.hidden = !message;
+  };
+  const approval = createApproval();
+  const show = (preview: HTMLElement[] = []) => {
+    approval.advance();
+    approval.cancel();
+    say("");
+    previewing.replaceChildren(...preview);
+    previewing.hidden = !preview.length;
+    editing.hidden = !previewing.hidden;
+    title.textContent = previewing.hidden
+      ? "Report identity abuse"
+      : "Preview the public report";
+  };
+  let done = false;
+  const close = () => {
+    done = true;
+    dialog.close();
+  };
+  /** Cancel and Escape end an attempt, and ask before they drop a text. */
+  const leave = async () => {
+    // The signature is on its way into this browser.
+    if (approval.frozen()) return;
+    approval.cancel();
+    if (
+      !richHasContent(reason.input.value) ||
+      (await confirmSheet(new AbortController(), {
+        title: "Discard this report?",
+        lines: ["Nothing was signed. The text is only in this window."],
+        confirm: "Discard report",
+        cancel: "Keep editing",
+        fallbackFocus: opener,
+      }))
+    )
+      close();
+  };
+  const cancelButton = () =>
+    button("Cancel", leave, { class: "btn btn-quiet" });
+  editing.append(
     p(
       "A report is a public signed allegation about a key. Linguistic disagreement is not abuse. Use Oppose on the definition instead.",
       "small",
@@ -987,16 +1034,19 @@ async function reportDialog(app: App, subject: string, opener: HTMLElement) {
     ),
     reason.wrapper,
     reasonError,
-    el("div", { class: "actions" }, submit, cancel),
+    el("div", { class: "actions" }, submit, cancelButton()),
   );
+  form.append(title, editing, previewing, problem);
+  show();
   reason.input.addEventListener("input", () => {
     if (reasonError.hidden || !richHasVisibleText(reason.input.value)) return;
     reasonError.hidden = true;
     reason.input.removeAttribute("aria-invalid");
     describeReason(false);
   });
-  form.addEventListener("submit", async (event) => {
+  form.addEventListener("submit", (event) => {
     event.preventDefault();
+    say("");
     const explanation = reason.input.value;
     if (!richHasVisibleText(explanation)) {
       // The preview needs an explanation. Say so beside the field.
@@ -1013,9 +1063,9 @@ async function reportDialog(app: App, subject: string, opener: HTMLElement) {
       value: "report",
     };
     const body = { text: signedAddresses(explanation) };
-    const problem = recordProblem(action, body, "explanation");
-    if (problem) {
-      app.announce(problem);
+    const refused = recordProblem(action, body, "explanation");
+    if (refused) {
+      say(refused);
       return;
     }
     const preview = el(
@@ -1033,40 +1083,65 @@ async function reportDialog(app: App, subject: string, opener: HTMLElement) {
     );
     const sign = button(
       "Sign and publish the report",
-      async () => {
-        dialog.close("signed");
-        // The disclosure needs an opener that survives the queued close event.
-        if (opener.isConnected) opener.focus();
-        await app.session.requireUnlocked(
-          `Reporting ${subject.slice(8, 16)}`,
-          async () => {
-            if (!(await app.session.firstSignatureDisclosure())) return;
-            try {
-              const result = await app.signer.publish([{ action, body }]);
-              app.announce(
-                announce.signed(
-                  result,
-                  "The report is signed and published as an allegation.",
-                  "The report is signed and saved here as an allegation. Delivery is not finished. See Not delivered.",
-                ),
-              );
-            } catch (error) {
-              app.announce(describe(error));
-            }
-          },
-        );
+      () => {
+        say("");
+        return signingTurn({
+          app,
+          approval,
+          facts: () => ({
+            live: dialog.open,
+            ready: true,
+            approved: !previewing.hidden,
+          }),
+          inert: dialog,
+          button: sign,
+          description: `Reporting ${shortIdentity(subject)}`,
+          records: [{ action, body }],
+          success: "The report is signed and published as an allegation.",
+          saved:
+            "The report is signed and saved here as an allegation. Delivery is not finished. See Not delivered.",
+          tell: (message, failed) =>
+            say(failed ? `Report not saved. Try again. ${message}` : message),
+          committed: close,
+        });
       },
       { class: "btn btn-warn" },
     );
-    form.replaceChildren(
-      el("h2", { id: "report-title", text: "Preview the public report" }),
-      preview,
-      el("div", { class: "actions", style: "margin-top:12px" }, sign, cancel),
+    const edit = button(
+      "Edit report",
+      () => {
+        show();
+        reason.input.focus();
+      },
+      { class: "btn" },
     );
+    show([
+      preview,
+      el(
+        "div",
+        { class: "actions", style: "margin-top:12px" },
+        sign,
+        edit,
+        cancelButton(),
+      ),
+    ]);
+    sign.focus();
+  });
+  dialog.addEventListener("cancel", (event) => {
+    if (!event.cancelable) return;
+    event.preventDefault();
+    void leave();
   });
   dialog.addEventListener("close", () => {
+    // After several Escape presses in a row, a browser closes the dialog
+    // without a cancel event that a page can stop.
+    if (!done) {
+      dialog.showModal();
+      void leave();
+      return;
+    }
     dialog.remove();
-    opener?.focus();
+    opener.focus();
   });
   dialog.append(form);
   document.body.append(dialog);

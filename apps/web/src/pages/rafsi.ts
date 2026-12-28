@@ -44,6 +44,7 @@ import {
 import { forgetWord, getWord, loadRecord } from "../data/api.ts";
 import { createApproval } from "../lib/approval.ts";
 import { signingTurn } from "../app/signing-turn.ts";
+import { needsKey } from "../components/needs-key.ts";
 import type { PackageEntryV2, RafsiBody } from "../model/types.ts";
 import { identityLink } from "../components/attribution.ts";
 import {
@@ -544,6 +545,25 @@ export async function claimPage(
     main.append(p("This link names no word.", "notice"));
     return;
   }
+  // Nobody writes a text here that then has to survive the creation of a key.
+  if (!app.session.storageAvailable) {
+    main.append(
+      p(
+        "Browser storage is unavailable, so a rafsi claim cannot be signed or kept.",
+        "notice",
+      ),
+    );
+    return;
+  }
+  if (!app.session.backup) {
+    main.append(
+      needsKey(
+        "You need a key to sign a rafsi claim.",
+        "After you create or import a key, go back to this word to write your claim.",
+      ),
+    );
+    return;
+  }
   const form = el("form", { class: "card", style: "margin-top:16px" });
   const rafsi = field("Rafsi spelling", {
     lang: "jbo",
@@ -608,8 +628,6 @@ export async function claimPage(
     competition.replaceChildren();
     form.inert = false;
     submit.disabled = false;
-    if (app.session.pending?.description.startsWith("Claiming "))
-      app.session.pending = null;
     changed.hidden = !showing;
   });
   form.addEventListener("submit", async (event) => {
@@ -704,7 +722,6 @@ export async function claimPage(
           await signingTurn({
             app,
             approval,
-            generation: () => generation,
             facts: () => ({
               live: form.isConnected,
               ready: true,
@@ -723,7 +740,7 @@ export async function claimPage(
             success: `Published the claim ${value} for ${spelling} with your endorsement.`,
             saved:
               "The claim is signed and saved here. Delivery is not finished. See Not delivered.",
-            forget: () => {
+            committed: () => {
               if (typeof claim.action.word === "string")
                 forgetWord(claim.action.word);
             },

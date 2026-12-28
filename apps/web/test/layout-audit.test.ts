@@ -1235,17 +1235,10 @@ for (const viewport of [
       await expectReviewerTables(page, 1);
       await check("rafsi-pair");
       await open(page, "/claim/vlacku");
-      await page.getByLabel("Rafsi spelling", { exact: true }).fill("cku");
-      await page
-        .getByRole("button", { name: "Check claims and preview", exact: true })
-        .click();
-      await expect(page.locator("main .notice:visible")).toContainText(
-        "Conflict: cku",
-      );
       await expect(
-        page.getByRole("heading", { name: "Preview", exact: true }),
+        page.getByRole("link", { name: "Your key", exact: true }),
       ).toBeVisible();
-      await check("claim-conflict-preview");
+      await check("claim-needs-key");
       await open(
         page,
         `/definition/${fixture().definitions.cuktaRev}?compare=${fixture().definitions.cukta1}`,
@@ -1446,7 +1439,21 @@ for (const viewport of [
         .toBeGreaterThanOrEqual(44);
       await expandDetails(page);
       await check("editor-revision");
-      expect(manifest).toHaveLength(14);
+      // The claim form opens only with a key.
+      await createAuditIdentity(page);
+      await open(page, "/claim/vlacku");
+      await page.getByLabel("Rafsi spelling", { exact: true }).fill("cku");
+      await page
+        .getByRole("button", { name: "Check claims and preview", exact: true })
+        .click();
+      await expect(page.locator("main .notice:visible")).toContainText(
+        "Conflict: cku",
+      );
+      await expect(
+        page.getByRole("heading", { name: "Preview", exact: true }),
+      ).toBeVisible();
+      await check("claim-conflict-preview");
+      expect(manifest).toHaveLength(15);
       await artifact(info, `route-gap-manifest-${viewport.name}`, manifest);
     });
 
