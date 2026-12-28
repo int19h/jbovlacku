@@ -170,7 +170,7 @@ export async function compromisePage(
       "div",
       { class: "stack small", style: "margin:8px 0 16px" },
       p(
-        "A compromise notice cuts off everything after a point you choose. Records up to that frontier keep their authority. Later records of this key stay visible but lose authority. The notice is terminal and cannot be cleared.",
+        "A compromise notice keeps the records you choose and every earlier record that they follow. All other records of this key stay visible but lose their authority, also records on another branch that are not later. Definitions and rafsi claims that the notice does not keep lose their rank. The notice is terminal and cannot be cleared.",
       ),
       p(
         "The notice cannot prove which holder is legitimate. Another holder of the stolen key can publish another cutoff. This is not an abuse report about someone else's key.",
@@ -552,12 +552,15 @@ export async function compromisePage(
     );
     if (!history.complete)
       previewBody.append(
-        p("Missing records are not listed and are not retained.", "warn"),
+        p(
+          "Missing records are not listed. A server that also lacks them keeps the notice pending, and no record of this key counts there until they arrive.",
+          "warn",
+        ),
       );
     if (retainedCount === 0)
       previewBody.append(
         p(
-          "An empty frontier disables all old-key authority, including every judgment, trust choice, and status action of this key.",
+          "An empty frontier disables all old-key authority, including every judgment, trust choice, and status action of this key. Its definitions and rafsi claims lose their rank. A definition that still counts, for example one of an earlier key, becomes active again if only this key retired it.",
           "notice",
         ),
       );

@@ -87,6 +87,11 @@ export default defineConfig({
       use: { browserName: "firefox" },
     },
     {
+      name: "firefox-cutoffs",
+      testMatch: /cutoffs\.test\.ts/,
+      use: { browserName: "firefox" },
+    },
+    {
       name: "firefox-identity",
       testMatch: /ux-polish-identity\.test\.ts/,
       use: { browserName: "firefox" },

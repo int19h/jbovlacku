@@ -30,6 +30,7 @@ import type {
 import { attribution, identityLink, pinnedIdentity } from "./attribution.ts";
 import { scoreSlot, type ScoreSlot } from "./judgment.ts";
 import { definitionStatus } from "./status.ts";
+import { cutoffOf, recordNote, unreadNote } from "./cutoff.ts";
 import type { App } from "../app/context.ts";
 import { routes, type RenderContext } from "../app/router.ts";
 import { isZeiCompound } from "../model/builders.ts";
@@ -41,6 +42,7 @@ export interface DefinitionBlockOptions {
   unavailable: boolean;
   personal?: boolean;
   reason?: string;
+  /** `excluded` for a definition that a cutoff leaves without a rank. */
   status?: string;
   calculation?: Calculation | null;
   secondary?: boolean;
@@ -238,8 +240,13 @@ export function sourcesList(body: DefinitionBody): HTMLElement | null {
 export function historyBody(
   envelope: Envelope,
   revisions: LoadedRecord<DefinitionBody>[] | undefined,
+  word?: WordResponse | null,
 ): Node[] {
   const nodes: Node[] = [];
+  const parentNote = (parent: string) => {
+    const reason = cutoffOf(word, parent);
+    return reason && unreadNote(reason);
+  };
   const parents =
     (envelope.header.action.parents as string[] | undefined) ?? [];
   nodes.push(
@@ -263,6 +270,7 @@ export function historyBody(
           link(parent, routes.definition(parent), {
             class: "fingerprint touch-link",
           }),
+          parentNote(parent),
         ),
       );
     nodes.push(list);
@@ -515,7 +523,9 @@ export function definitionBlock(
           options.context,
         )
       : null;
-  if (status) article.append(status.notes);
+  const cutoff = cutoffOf(options.word, id);
+  if (cutoff) article.append(recordNote(record, cutoff));
+  else if (status) article.append(status.notes);
   if (body) {
     const reviseHref = routes.revise(id);
     const strip = placeStrip(body, id, {
@@ -637,7 +647,9 @@ export function definitionBlock(
     const tools = el("div", { class: "tools" });
     tools.append(
       source,
-      disclosure("History", () => historyBody(envelope, options.revisions)),
+      disclosure("History", () =>
+        historyBody(envelope, options.revisions, options.word),
+      ),
       disclosure("Signed record", () =>
         el("pre", {
           class: "json",

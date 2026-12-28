@@ -99,7 +99,7 @@ test("a first-time contributor writes a short literal definition and publishes i
     ).toBeVisible();
     await expect(
       page.getByText(
-        "No definitions are available for this word in the selected view.",
+        "The server lists no definition of this word in this view.",
       ),
     ).toHaveCount(0);
   } finally {
@@ -1050,7 +1050,7 @@ test("a fully disconnected author signs a complete definition into storage and l
   ).toBeVisible();
   await expect(
     page.getByText(
-      "No definitions are available for this word in the selected view.",
+      "The server lists no definition of this word in this view.",
     ),
   ).toHaveCount(0);
   materialized = true;

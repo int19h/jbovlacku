@@ -21,6 +21,7 @@ import {
 import { EXCLUDED_HISTORY } from "../src/conversions.ts";
 import { DictionaryService, type ServiceOptions } from "../src/service.ts";
 import type { EvaluationSession } from "../src/evaluation.ts";
+import { FileCheckpointStore } from "../../../apps/server/src/checkpoint.ts";
 import {
   FileObjectStore,
   SqliteCoordinator,
@@ -381,7 +382,7 @@ test("an excluded import keeps not_selected beside outside_retained_history, bef
     { kind: "identity.compromise", safe: [] },
     null,
   );
-  const { service, objects, coordinator, view } = await createFixture({
+  const { service, objects, coordinator, directory, view } = await createFixture({
     loadReviewed: false,
     importSets: [
       {
@@ -402,6 +403,11 @@ test("an excluded import keeps not_selected beside outside_retained_history, bef
     // The word answer and the package still leave the unselected import out.
     const word = await convertedWord(svc, "te djan zei ctuca");
     assert.ok(!word.definitions.includes(unselected.envelope.id));
+    assert.deepEqual(word.outside_retained_history, { definitions: [], rafsi: [] });
+    const base = await read(
+      await svc.fetch(request(`/words/${wordId({ language: "jbo", spelling: plainZei })}`)),
+    );
+    assert.deepEqual(base.outside_retained_history, { definitions: [], rafsi: [] });
     assert.ok(!word.virtuals.some((v: any) => v.reference.base === unselected.envelope.id));
     const manifest = await read(
       await svc.fetch(request(`/packages/en?version=2&snapshot=${(await read(await svc.fetch(request("/manifest")))).snapshot}`)),
@@ -420,6 +426,35 @@ test("an excluded import keeps not_selected beside outside_retained_history, bef
   });
   await restarted.initialize();
   await check(restarted);
+  // The next start writes a checkpoint file, and the last one reads it.
+  const files = new FileCheckpointStore(join(directory, "evaluation-cache"), coordinator);
+  let restored = 0;
+  const open = () =>
+    new DictionaryService(objects, coordinator, {
+      serverId: "slice4-node",
+      policyUrl: "https://example.invalid/policy",
+      selectedView: view.envelope.id,
+      asyncMaterialization: true,
+      coreVersion: "slice4-core:1",
+      checkpointIntervalMs: 0,
+      checkpoints: {
+        latestBinding: () => files.latestBinding(),
+        save: (binding, payload) => files.save(binding, payload),
+        load: async (binding) => {
+          const payload = await files.load(binding);
+          if (payload) restored++;
+          return payload;
+        },
+      },
+    });
+  for (const expected of [0, 1]) {
+    const next = open();
+    await next.initialize();
+    await next.flushMaterialization();
+    await check(next);
+    assert.equal(restored, expected);
+    await next.prepareEvaluationShutdown();
+  }
 });
 
 test("W1: mismatched or invalid spelling on GET /words returns HTTP 400 with code spelling", async () => {

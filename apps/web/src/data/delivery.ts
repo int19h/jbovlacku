@@ -21,6 +21,7 @@ import {
   localPeer,
   objectBytes,
   postEvent,
+  keyRecordAccepted,
   rememberAcceptedReceipt,
   RequestError,
   TransportError,
@@ -1764,7 +1765,11 @@ export class DeliveryEngine {
       classified: Classified,
     ): PeerDelivery => {
       const { state, error, verifyReceipt } = classified;
-      if (state === "accepted") rememberAcceptedReceipt(receipt, target);
+      if (state === "accepted") {
+        rememberAcceptedReceipt(receipt, target);
+        const { envelope } = JSON.parse(item.transport) as Transport;
+        keyRecordAccepted(envelope.header.action.kind, receipt, target);
+      }
       return {
         state,
         attempts,

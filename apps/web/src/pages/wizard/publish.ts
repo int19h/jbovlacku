@@ -32,6 +32,7 @@ import {
 import type { App } from "../../app/context.ts";
 import { draftToBody, type PreparedRafsiClaim } from "../../model/draft.ts";
 import { cc0Notice } from "../../components/cc0-notice.ts";
+import { uncounted } from "../../components/cutoff.ts";
 import { INVALID_PACKAGE_MESSAGE } from "../../data/saved-package.ts";
 import {
   savedInventory,
@@ -515,7 +516,9 @@ export async function publishPage(
         );
       else if (!existing.definitions.length)
         existingLine.append(
-          text("No existing definition of this word in the selected view."),
+          text(
+            `The server lists no definition of this word in this view.${uncounted(existing)}`,
+          ),
         );
     } catch (error) {
       if (!context.live()) return;

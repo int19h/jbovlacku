@@ -11,6 +11,7 @@ const {
   getIdentity,
   getManifest,
   selfPeer,
+  keyRecordAccepted,
   rememberAcceptedReceipt,
   hasPendingMaterialization,
   MaterializationPendingError,
@@ -49,6 +50,8 @@ const response = () => ({
   assignments: [],
   scores: [],
   status_version: 3,
+  outside_retained_history: { definitions: [], rafsi: [] },
+  cutoff_pending: { definitions: [], rafsi: [] },
   statuses: [],
   layers: [],
   unavailable_scores: [],
@@ -412,5 +415,73 @@ test("ordinary, historical, and remote identity and manifest requests remain imm
     assert.equal(hasPendingMaterialization(), true);
   } finally {
     rememberAcceptedReceipt(completed(), selfPeer);
+  }
+});
+
+test("a signed change of a key empties the caches when the server accepts it and again when its view shows it", async (t) => {
+  // The caches drop an answer after 15 or 60 seconds. Do not wait for that.
+  const timer = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", ((run: () => void, delay = 0) => {
+    const handle = timer(run, delay);
+    if (delay >= 15000) handle.unref();
+    return handle;
+  }) as typeof setTimeout);
+  const { identityProfile } = await import("../../src/components/attribution.ts");
+  const key = "ed25519:" + "9".repeat(64);
+  let reads: string[] = [];
+  let shown = false;
+  serve((path) => {
+    if (path.includes("/receipts/")) return shown ? completed() : receipt();
+    reads.push(path.includes("/words/") ? "word" : "profile");
+    return path.includes("/words/")
+      ? response()
+      : {
+          snapshot,
+          view: receipt().view,
+          identity: key,
+          actor: key,
+          profile: { state: "none", claims: [] },
+          counts: {},
+        };
+  });
+  /** What two visits of a page ask the server. */
+  const visits = async () => {
+    reads = [];
+    for (let visit = 0; visit < 2; visit++) {
+      await getWord(word);
+      await identityProfile(key);
+    }
+    return reads;
+  };
+  const once = ["word", "profile"];
+  await visits();
+  assert.deepEqual(await visits(), []);
+
+  // Another kind of record and another server change nothing here.
+  keyRecordAccepted("judgment.set", completed(), selfPeer);
+  keyRecordAccepted("identity.compromise", completed(), {
+    id: "other",
+    base: "/remote",
+    label: "Other",
+  });
+  assert.deepEqual(await visits(), []);
+
+  for (const kind of [
+    "identity.transfer",
+    "identity.accept",
+    "identity.compromise",
+  ]) {
+    shown = false;
+    const accepted = receipt();
+    rememberAcceptedReceipt(accepted, selfPeer);
+    keyRecordAccepted(kind, accepted, selfPeer);
+    // The view is still the old one, and these answers come from it.
+    // They can change at any moment, so each visit asks again.
+    assert.deepEqual(await visits(), [...once, ...once]);
+    shown = true;
+    while (hasPendingMaterialization())
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(await visits(), once, kind);
   }
 });
