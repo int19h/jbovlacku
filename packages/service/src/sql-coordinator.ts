@@ -56,6 +56,8 @@ const VERSION_INDEX =
 export class SqlRowsCoordinator {
   public contentKey = Symbol();
   private loaded?: State;
+  // Only snapshots that `cached_snapshots` holds. `expireSnapshots` bounds both and
+  // keeps the last completed one, because a second read from the rows is slow.
   private snapshotCache = new Map<string, Snapshot>();
   private derivedFormat?: Promise<void>;
   constructor(
@@ -530,9 +532,11 @@ export class SqlRowsCoordinator {
       )
       .map((row) => String(row.value))
       .join("");
-    return this.decodeSnapshot(text);
+    const snapshot = this.decodeSnapshot(text);
+    this.snapshotCache.set(id, snapshot);
+    return snapshot;
   }
-  private decodeSnapshot(text: string): Snapshot | null {
+  private decodeSnapshot(text: string): Snapshot {
     // The derived format number gates these tables on open, so a stored header
     // here is always in the current shape.
     const { event_revision, value } = JSON.parse(text) as SnapshotRow;
@@ -553,7 +557,7 @@ export class SqlRowsCoordinator {
       events: SnapshotEvents.fromSortedEntries(entries),
       bodies: [...bodies].sort(),
     };
-    this.rememberSnapshot(snapshot);
+    freezeSnapshotCache(snapshot);
     return snapshot;
   }
   async getSnapshot(id: string): Promise<Snapshot | null> {
@@ -576,6 +580,7 @@ export class SqlRowsCoordinator {
         .exec("SELECT value FROM checkpoint_snapshot_chunks ORDER BY position")
         .map((chunk) => String(chunk.value))
         .join("");
+      // This private snapshot does not enter the memory cache of the public ones.
       return text ? this.decodeSnapshot(text) : null;
     });
   }
@@ -611,8 +616,6 @@ export class SqlRowsCoordinator {
     // These private objects are immutable after publication. The service replaces changed records.
     freezeSnapshotCache(snapshot);
     this.snapshotCache.set(snapshot.snapshot, snapshot);
-    while (this.snapshotCache.size > this.retainedSnapshots)
-      this.snapshotCache.delete(this.snapshotCache.keys().next().value!);
   }
   private cacheSnapshot(snapshot: Snapshot, revision: number) {
     if (

@@ -1,9 +1,10 @@
 import {
-  applyStateDelta,
-  freezeState,
-  parseStateExport,
+  applyStateDeltaParts,
+  freezeStateParts,
+  parseStateFrames,
   STATE_EXPORT_VERSION,
   type StateDelta,
+  type StateFrame,
 } from "../../../packages/core/src/state-export.ts";
 import { randomUUID } from "node:crypto";
 import { Worker } from "node:worker_threads";
@@ -13,6 +14,7 @@ import type {
   EvaluationSessionOptions,
   WordInputs,
 } from "../../../packages/core/src/index.ts";
+import { Slices } from "../../../packages/service/src/event-loop.ts";
 import type {
   EvaluationRuntime,
   EvaluationBuilder,
@@ -30,6 +32,7 @@ interface SerializedState {
   state_export_version: number;
   kind: "state" | "delta";
   bytes: Uint8Array;
+  frames: StateFrame[];
 }
 interface SessionBasis {
   identity: string;
@@ -110,6 +113,9 @@ class Connection {
   isAvailable() {
     return !this.failure;
   }
+  requireAvailable = () => {
+    if (this.failure) throw this.failure;
+  };
 }
 
 /** Each live session owns a runtime, so a rebuild cannot block completed reads. */
@@ -250,23 +256,31 @@ export class NodeEvaluationRuntime implements EvaluationRuntime {
     value: SerializedState,
     parent?: SessionBasis,
   ): Promise<EvaluationSession> {
-    const text = new TextDecoder().decode(value.bytes);
+    // A state that nobody can use after a stop does not delay the stop.
+    const slices = new Slices(connection.requireAvailable);
     if (value.kind === "delta") {
       const patched =
         parent && value.state_export_version === STATE_EXPORT_VERSION
-          ? applyStateDelta(
-              parent.state,
-              parent.identity,
-              JSON.parse(text) as StateDelta,
+          ? await slices.run(
+              applyStateDeltaParts(
+                parent.state,
+                parent.identity,
+                JSON.parse(new TextDecoder().decode(value.bytes)) as StateDelta,
+              ),
             )
           : undefined;
-      if (patched) return this.session(connection, freezeState(patched));
+      if (patched)
+        return this.session(
+          connection,
+          await slices.run(freezeStateParts(patched)),
+        );
       return this.readSession(
         connection,
         await connection.request<SerializedState>("state"),
       );
     }
-    return this.session(connection, freezeState(parseStateExport(text)));
+    const state = await slices.run(parseStateFrames(value.bytes, value.frames));
+    return this.session(connection, await slices.run(freezeStateParts(state)));
   }
   private session(
     connection: Connection,

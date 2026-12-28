@@ -10,6 +10,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { promisify } from "node:util";
 import { serialize, deserialize } from "node:v8";
 import { gzip, gunzip } from "node:zlib";
@@ -18,6 +19,7 @@ import {
   FileCheckpointStore,
   type CheckpointPins,
 } from "../../../apps/server/src/checkpoint.ts";
+import { decodeFrames } from "../../../apps/server/src/checkpoint-frames.ts";
 import {
   SqliteCoordinator,
   type CheckpointPin,
@@ -28,10 +30,31 @@ import {
   type CheckpointBinding,
   type ServiceCheckpoint,
 } from "../src/checkpoint.ts";
+import { Slices } from "../src/event-loop.ts";
+import type { SearchEntry } from "../src/packages.ts";
 import { SnapshotEvents, type Snapshot } from "../src/storage.ts";
 
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
+/** The frames of a saved file, without their lengths. */
+async function framesOf(path: string): Promise<Buffer[]> {
+  const bytes = await decompress(await readFile(path));
+  const frames: Buffer[] = [];
+  for (let at = 0; at < bytes.length; ) {
+    const end = at + 4 + bytes.readUInt32LE(at);
+    frames.push(bytes.subarray(at + 4, end));
+    at = end;
+  }
+  return frames;
+}
+const joinFrames = (frames: readonly Uint8Array[]) =>
+  Buffer.concat(
+    frames.flatMap((frame) => {
+      const length = Buffer.alloc(4);
+      length.writeUInt32LE(frame.length);
+      return [length, frame];
+    }),
+  );
 const hash = (n: number) => "sha256:" + String(n).padStart(64, "0");
 const binding: CheckpointBinding = {
   schema: 1,
@@ -133,12 +156,10 @@ test("missing and damaged checkpoints fall back even when a file claims its own 
     await f.store.save(binding, payload);
     const path = join(f.directory, f.pin().file);
     const original = await readFile(path);
-    const decoded = deserialize(await decompress(original));
-    decoded.payload.core = Uint8Array.of(99, 98, 97);
-    decoded.hash = createHash("sha256")
-      .update(JSON.stringify(decoded.payload))
-      .digest("hex");
-    await writeFile(path, await compress(serialize(decoded)));
+    const frames = await framesOf(path);
+    assert.deepEqual([...frames[1]], [...payload.core]);
+    frames[1] = Buffer.from([99, 98, 97, 96]);
+    await writeFile(path, await compress(joinFrames(frames)));
     assert.equal(await f.store.load(binding), null);
     await writeFile(path, original.subarray(0, 12));
     assert.equal(await f.store.load(binding), null);
@@ -359,78 +380,127 @@ test("a failed immutable file write preserves the previous checkpoint pin and by
   }
 });
 
-test("binary checkpoints keep typed core bytes and load only the declared cache schema", async () => {
+test("a framed checkpoint with a valid digest and pin still needs its exact frames", async () => {
   const f = await fixture();
   try {
-    await f.store.save(binding, payload);
-    assert.match(f.pin().file, /^evaluation-v2-[a-f0-9]{64}\.bin\.gz$/);
-    const decoded = deserialize(
-      await decompress(await readFile(join(f.directory, f.pin().file))),
+    const row = (event: string) => ({ event }) as SearchEntry;
+    const saved: ServiceCheckpoint = {
+      core: Uint8Array.of(1, 2, 3, 255),
+      packages: {
+        entries: [row("one"), row("two")],
+        searchDefinitions: { one: "active", two: "retired" },
+        packages: {},
+        packages2: {},
+      },
+    };
+    await f.store.save(binding, saved);
+    assert.match(f.pin().file, /^evaluation-v3-[a-f0-9]{64}\.bin\.gz$/);
+    const pinned = f.pin().binding;
+    const original = await framesOf(join(f.directory, f.pin().file));
+    const values = original.map((frame, i) =>
+      i === 1 ? null : deserialize(frame),
     );
-    assert.equal(decoded.cache_schema, 2);
-    assert.ok(decoded.payload.core instanceof Uint8Array);
-    assert.deepEqual(decoded.payload.core, payload.core);
-    for (const invalid of [
-      serialize({ ...decoded, cache_schema: 1 }),
-      serialize({
-        ...decoded,
-        payload: { ...decoded.payload, core: "old string core" },
-      }),
-      Buffer.from("an incompatible binary format"),
-    ]) {
-      const bytes = await compress(invalid);
-      const digest = createHash("sha256").update(bytes).digest("hex");
-      const name = `evaluation-v2-${digest}.bin.gz`;
-      await writeFile(join(f.directory, name), bytes);
-      f.pins.pinCheckpoint(binding, {
-        binding: f.pin().binding,
-        hash: digest,
-        file: name,
-      });
-      assert.equal(
-        await new FileCheckpointStore(f.directory, f.pins).load(binding),
-        null,
+    assert.deepEqual(values[0], { schema: 3, binding: pinned, core: 4 });
+    const at = (name: string) => values.findIndex((v) => v?.[0] === name);
+    const entries = at("entries");
+    const statuses = at("searchDefinitions");
+    assert.deepEqual(values[entries], ["entries", "list", 2]);
+    assert.deepEqual(values[statuses], ["searchDefinitions", "map", 2]);
+    const replaced = (index: number, ...values: unknown[]) =>
+      joinFrames(
+        original.toSpliced(index, 1, ...values.map((v) => serialize(v))),
       );
+    const whole = joinFrames(original);
+    const cases: [string, Buffer, RegExp | null][] = [
+      ["the same frames", whole, null],
+      ["another schema", replaced(0, { ...values[0], schema: 2 }), /binding/],
+      [
+        "another binding",
+        replaced(0, { ...values[0], binding: "x" }),
+        /binding/,
+      ],
+      ["a longer core", replaced(0, { ...values[0], core: 5 }), /core/],
+      ["a shorter core", replaced(0, { ...values[0], core: 3 }), /core/],
+      ["a missing field", replaced(entries + 2), /field order/],
+      [
+        "reordered fields",
+        joinFrames([
+          ...original.slice(0, statuses),
+          original[statuses + 2],
+          original[statuses],
+          original[statuses + 1],
+          ...original.slice(statuses + 3),
+        ]),
+        /field order/,
+      ],
+      ["a missing row", replaced(entries + 1, [row("one")]), /row/],
+      ["missing rows", replaced(entries + 1), /row/],
+      [
+        "an extra row",
+        replaced(entries + 1, [row("one"), row("two"), row("three")]),
+        /row count/,
+      ],
+      ["a missing end", joinFrames(original.slice(0, -1)), /incomplete/],
+      ["an extra frame", joinFrames([...original, serialize("end")]), /end/],
+      ["a truncated frame", whole.subarray(0, -3), /inside a frame/],
+    ];
+    for (const [name, content, reason] of cases) {
+      const decoded = decodeFrames(
+        Readable.from([content]),
+        pinned,
+        new Slices(),
+      );
+      if (reason) await assert.rejects(decoded, reason, name);
+      else assert.deepEqual(await decoded, saved);
+      const bytes = await compress(content);
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      const file = `evaluation-v3-${digest}.bin.gz`;
+      await writeFile(join(f.directory, file), bytes);
+      f.pins.pinCheckpoint(binding, { binding: pinned, hash: digest, file });
+      const store = new FileCheckpointStore(f.directory, f.pins);
+      assert.deepEqual(await store.load(binding), reason ? null : saved, name);
     }
   } finally {
     await f.close();
   }
 });
 
-test("an independently pinned legacy JSON checkpoint loads and upgrades on the next save", async () => {
+test("a pinned checkpoint of an earlier format is a miss, and the next save removes it", async () => {
   const f = await fixture();
   try {
     await f.store.save(binding, payload);
     const expected = f.pin().binding;
-    const bytes = await compress(
-      JSON.stringify({
-        binding: expected,
-        payload: {
-          ...payload,
-          core: Buffer.from(payload.core).toString("base64"),
-        },
-      }),
-    );
-    const digest = createHash("sha256").update(bytes).digest("hex");
-    const legacy = `evaluation-${digest}.json.gz`;
-    await writeFile(join(f.directory, legacy), bytes);
-    f.pins.pinCheckpoint(binding, {
-      binding: expected,
-      hash: digest,
-      file: legacy,
-    });
-    const reopened = new FileCheckpointStore(f.directory, f.pins);
-    assert.deepEqual(await reopened.load(binding), payload);
-    await writeFile(
-      join(f.directory, legacy),
-      await compress("damaged legacy bytes"),
-    );
-    assert.equal(await reopened.load(binding), null);
-    await writeFile(join(f.directory, legacy), bytes);
-    await reopened.save(binding, payload);
-    assert.match(f.pin().file, /^evaluation-v2-/);
-    assert.deepEqual(await reopened.load(binding), payload);
-    assert.deepEqual(await readdir(f.directory), [f.pin().file]);
+    for (const [content, name] of [
+      [
+        Buffer.from(
+          JSON.stringify({
+            binding: expected,
+            payload: {
+              ...payload,
+              core: Buffer.from(payload.core).toString("base64"),
+            },
+          }),
+        ),
+        (digest: string) => `evaluation-${digest}.json.gz`,
+      ],
+      [
+        serialize({ cache_schema: 2, binding: expected, payload }),
+        (digest: string) => `evaluation-v2-${digest}.bin.gz`,
+      ],
+    ] as const) {
+      const bytes = await compress(content);
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      const file = name(digest);
+      await writeFile(join(f.directory, file), bytes);
+      f.pins.pinCheckpoint(binding, { binding: expected, hash: digest, file });
+      const reopened = new FileCheckpointStore(f.directory, f.pins);
+      assert.equal(await reopened.load(binding), null);
+      assert.deepEqual(await readdir(f.directory), [file]);
+      await reopened.save(binding, payload);
+      assert.match(f.pin().file, /^evaluation-v3-/);
+      assert.deepEqual(await reopened.load(binding), payload);
+      assert.deepEqual(await readdir(f.directory), [f.pin().file]);
+    }
   } finally {
     await f.close();
   }

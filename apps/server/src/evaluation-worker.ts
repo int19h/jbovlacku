@@ -1,4 +1,7 @@
-import { STATE_EXPORT_VERSION } from "../../../packages/core/src/state-export.ts";
+import {
+  STATE_EXPORT_VERSION,
+  stateFrames,
+} from "../../../packages/core/src/state-export.ts";
 import { parentPort, workerData } from "node:worker_threads";
 import { initializeCore } from "../../../packages/core/src/index.ts";
 import {
@@ -28,7 +31,13 @@ export async function serveEvaluationWorker(beforeFinish?: () => void) {
     port.postMessage(
       {
         id,
-        value: { kind, bytes, state_export_version: STATE_EXPORT_VERSION },
+        value: {
+          kind,
+          bytes,
+          // The host reads the state in parts. This thread finds where to cut.
+          frames: kind === "state" ? stateFrames(bytes) : [],
+          state_export_version: STATE_EXPORT_VERSION,
+        },
       },
       [bytes.buffer],
     );
