@@ -336,6 +336,11 @@ The evaluation thread finds the places where the main thread can cut the state. 
 
 A reader keeps the last completed result until a build ends. A new write during a build is durable, and the server then builds the newest accepted state.
 A build of a snapshot that is no longer the newest does not become current.
+
+The two evaluation slots do not reach far back, so an open page can ask for a snapshot whose evaluation is gone. For the identity answer without activity, `KeptIdentities` in `packages/service/src/kept-identities.ts` keeps the needed fields of the last four published snapshots under the selected view.
+These fields are the lifecycle maps that the answer reads and the profile registers. The server fills them when it publishes a build and when a start restores the completed state. They hold no evaluation, session, or snapshot.
+Add a field there only with a measurement of its memory on a full dictionary.
+
 Sliced work reads immutable snapshots and frozen states only. A `State` from `coordinator.load()` changes with each admission. Use it across a turn only under the admission lock.
 When the server stops, a running build has up to ten seconds to finish. After that it ends at its next turn, and the next start builds the accepted state.
 
@@ -1387,7 +1392,7 @@ The browser runner keeps the Vite cache in that run directory.
 It loads the Vite configuration without a temporary bundle in `node_modules`.
 Outside the runner, `JVC_TEST_ROOT` also selects the parent of the Vite cache.
 
-The fixture server opens a readiness listener on `JVC_READY_PORT`. The default is the API port plus 1000. That port must be free before a run starts. The listener answers 200 only after every fixture record is admitted and the fixture file is written. The runner waits for that answer. `JVC_FIXTURE_DELAY_MS` delays the preparation, for readiness tests only.
+The fixture server opens a readiness listener on `JVC_READY_PORT`. The default is the API port plus 1000. That port must be free before a run starts. The listener answers 200 only after every fixture record is admitted and the fixture file is written. The runner waits for that answer. `JVC_FIXTURE_DELAY_MS` delays the preparation, for readiness tests only. The same listener can hold a package build, so that a test can read while one is unfinished: `/builds/hold`, `/builds/held`, and `/builds/release`.
 The server fixture publishes a seeded two-root view with synthetic definitions, an import selection, and a rafsi claim. Its record IDs are written to `fixture.json` in that directory.
 The draft model and the builder metadata have Node unit tests:
 
