@@ -1181,7 +1181,9 @@ for (const viewport of [
       await page
         .getByRole("button", { name: "Check claims and preview", exact: true })
         .click();
-      await expect(page.locator("main .notice")).toContainText("Conflict: cku");
+      await expect(page.locator("main .notice:visible")).toContainText(
+        "Conflict: cku",
+      );
       await expect(
         page.getByRole("heading", { name: "Preview", exact: true }),
       ).toBeVisible();
