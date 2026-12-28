@@ -1658,6 +1658,8 @@ test("held Enter: rich-text toolbar dialogs do not validate or insert lines on o
   expect.soft(await invalidCount(), "Link a word invalid events").toBe(0);
   await page.keyboard.press("Escape");
   await expect(wordLinkDialog).toHaveCount(0);
+  // The page returns the focus a moment after the dialog is hidden.
+  await expect(wordLinkBtn).toBeFocused();
 
   await watchInvalid();
   const webLinkBtn = editor.getByRole("button", {
@@ -1677,6 +1679,7 @@ test("held Enter: rich-text toolbar dialogs do not validate or insert lines on o
   await expect.soft(webLinkDialog.getByRole("status")).toBeHidden();
   await page.keyboard.press("Escape");
   await expect(webLinkDialog).toHaveCount(0);
+  await expect(webLinkBtn).toBeFocused();
 
   const codeBtn = editor.getByRole("button", {
     name: "Insert code",

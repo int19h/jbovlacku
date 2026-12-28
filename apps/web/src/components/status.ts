@@ -271,7 +271,10 @@ export function definitionStatus(
     // The page appends the card in the task that builds it.
     queueMicrotask(() => context.focus(article));
   }
-  if (!word || !status || !record.body) return parts;
+  if (!word || !status || !record.body) {
+    own.dataset.ownRead = "";
+    return parts;
+  }
 
   // Each status button names its own definition, so two cards of one word differ.
   const spoken = choiceSpeech(definitionTarget(record.body, id));
@@ -455,6 +458,7 @@ export function definitionStatus(
   let released = false;
   const read = async ({ restated }: OwnChange = {}) => {
     const current = ++reads;
+    delete own.dataset.ownRead;
     const identity = app.session.identity;
     if (signing && restated?.has(id)) {
       saved = true;
@@ -478,6 +482,8 @@ export function definitionStatus(
     sent = "none";
     if (branches.children.length) paintBranches();
     paint();
+    // A card without a choice looks the same before and after this read.
+    own.dataset.ownRead = "";
   };
 
   /** Reads the page and the own history again, then draws the whole page. */

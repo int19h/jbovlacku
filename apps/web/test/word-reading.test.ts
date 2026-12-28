@@ -540,18 +540,19 @@ test("a failed definition stays in its place and can be read again", async ({
   });
   const events = counts.event;
   const bodies = counts.body;
-  const row = page.locator(
-    `.definition-list > [data-key="${failed.envelope.id}"]`,
-  );
   // Read the place inside the page, so a row that the page swaps between the
   // lookup and the read cannot leave a detached node behind.
   const place = () =>
     page.evaluate((key) => {
       const list = document.querySelector(".definition-list");
-      const found = list?.querySelector(`[data-key="${key}"]`);
-      return list && found ? [...list.children].indexOf(found) : -1;
+      const found = list?.querySelector<HTMLElement>(`[data-key="${key}"]`);
+      return {
+        index: list && found ? [...list.children].indexOf(found) : -1,
+        state: found?.dataset.state,
+        enabled: found?.querySelectorAll("button:enabled").length,
+      };
     }, failed.envelope.id);
-  const placeBefore = await place();
+  const placeBefore = (await place()).index;
   holdRetry = true;
   retryGate = new Promise<void>((resolve) => {
     releaseRetry = resolve;
@@ -559,8 +560,9 @@ test("a failed definition stays in its place and can be read again", async ({
   await retry.click();
   // The row of this definition stays in its place: the failed row with its
   // disabled button, or the loading row that takes its place after 150 ms.
-  await expect(row).toHaveAttribute("data-state", /^(failed|pending)$/);
-  expect(await place()).toBe(placeBefore);
+  const during = await place();
+  expect(["failed", "pending"]).toContain(during.state);
+  expect(during).toMatchObject({ index: placeBefore, enabled: 0 });
   failBody = false;
   releaseRetry();
   const arrived = page.locator("article.definition").filter({
@@ -1317,58 +1319,39 @@ test("a fast word shows no loading row", async ({ page }) => {
       make(82, 1, word, "en", { text: [["Fast second"]] }),
     ];
   });
-  await page.addInitScript(() => {
-    // The page shows a language count when every header has arrived. A loading
-    // row drawn in that same step is a row that a fast word shows and takes
-    // away. The check runs once, at that step, so a busy page cannot move it.
-    // The All tab carries its count from the start; a language tab does not.
-    let early = false;
-    let checked = false;
-    const watch = () => {
-      if (checked) return;
-      if (
-        !document.querySelector(
-          "nav.tabs a.tab:not(:last-child) > .meta:not([hidden])",
-        )
-      )
-        return;
-      checked = true;
-      early = Boolean(
-        document.querySelector(".definition-list [data-state='pending']"),
-      );
-    };
-    (window as any).__earlyPending = () => early;
-    const begin = () => {
-      if (!document.documentElement) return;
-      watch();
-      new MutationObserver(watch).observe(document.documentElement, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ["data-state", "hidden"],
-      });
-    };
-    if (document.documentElement) begin();
-    else document.addEventListener("DOMContentLoaded", begin);
+  const hashes = records.map((record: any) => record.envelope.header.content.hash);
+  const asked = new Set<string>();
+  page.on("request", (request) => {
+    const url = decodeURIComponent(request.url());
+    for (const hash of hashes) if (url.includes(hash)) asked.add(hash);
   });
-  await serveWord(
+  const release = await serveWord(
     page,
     records,
     wordPatch(
       "brodatest",
       records.map((record: any) => record.envelope.id),
     ),
+    () => true,
   );
-  // The header lands well before the text, so a page that draws a row at once
-  // would show one. The text still arrives inside 150 ms of the page.
-  await page.route("**/api/v1/bodies/**", async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    await route.fallback();
-  });
-  await page.goto("/word/brodatest?lang=en");
+  // The clock of the page stands still, so a busy machine changes nothing. The
+  // held texts keep each loading row that the page draws.
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  try {
+    await page.goto("/word/brodatest?lang=en");
+    await expect.poll(() => asked.size).toBe(2);
+    const rows = page.locator(".definition-list [data-state='pending']");
+    await expect(page.locator(".definition-list")).toBeAttached();
+    await page.clock.runFor(149);
+    expect(await rows.count()).toBe(0);
+    await page.clock.runFor(1);
+    await expect(rows).toHaveCount(2);
+  } finally {
+    release();
+  }
   await expect(page.getByText("Fast English", { exact: true })).toBeVisible();
   await expect(page.getByText("Fast second", { exact: true })).toBeVisible();
-  expect(await page.evaluate(() => (window as any).__earlyPending())).toBe(false);
 });
 
 test("a slow body does nothing after the reader leaves the word", async ({

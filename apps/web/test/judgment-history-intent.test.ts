@@ -1899,11 +1899,22 @@ test("a finger on an arrow signs nothing else when Score details above empties",
   await endorse(block(page, upper)).click();
   await read.seen;
   const release = await press(page, endorse(block(page, lower)), finger);
+  // The message about a second signature can replace the first one at once.
+  const said = await status(page).evaluateHandle((node) => {
+    const texts: string[] = [];
+    new MutationObserver((records) => {
+      for (const { addedNodes } of records)
+        for (const added of addedNodes) texts.push(added.textContent ?? "");
+    }).observe(node, { childList: true });
+    return texts;
+  });
   read.release();
   // The actions leave at the commit, also during the press.
   await expect(clear).toHaveCount(0);
   await release();
-  await expect(status(page)).toHaveText("Your judgment is cleared.");
+  await expect
+    .poll(() => said.jsonValue())
+    .toContain("Your judgment is cleared.");
   await page.waitForTimeout(500);
   const signed = await actions(page);
   expect(signed.slice(0, 2)).toEqual([

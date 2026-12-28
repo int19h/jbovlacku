@@ -4,6 +4,7 @@ import {
   expect,
   type Locator,
   type Page,
+  type Request,
   type TestInfo,
 } from "@playwright/test";
 import { execFile } from "node:child_process";
@@ -12,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { mkdir, writeFile, copyFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { PROXY_SELECTOR } from "../../../scripts/layout-policy.ts";
-import { fixture, PASSPHRASE } from "./helpers.ts";
+import { fixture, PASSPHRASE, tickHandoverApprovals } from "./helpers.ts";
 import { BROWSER_HEADERS } from "../../server/src/security.ts";
 import type { CachedPackage } from "../src/data/search.ts";
 
@@ -25,11 +26,17 @@ test.beforeAll(async () => {
 });
 
 const policyViolations = new WeakMap<Page, string[]>();
+const unanswered = new WeakMap<Page, Set<Request>>();
 
 test.beforeEach(async ({ page }) => {
   page.on("dialog", (dialog) => void dialog.accept());
   const violations: string[] = [];
   policyViolations.set(page, violations);
+  const requests = new Set<Request>();
+  unanswered.set(page, requests);
+  page.on("request", (request) => requests.add(request));
+  page.on("requestfinished", (request) => requests.delete(request));
+  page.on("requestfailed", (request) => requests.delete(request));
   await page.exposeFunction(
     "recordLayoutPolicyViolation",
     (violation: string) => {
@@ -65,6 +72,31 @@ async function expectPolicyClean(page: Page) {
 test.afterEach(async ({ page }) => {
   await expectPolicyClean(page);
 });
+
+/**
+ * Waits until the page has every answer that it asked for and shows it. The
+ * audit reads all controls, also those that only a later answer draws. The
+ * frames let the page draw an answer and ask for the next one.
+ */
+async function loaded(page: Page) {
+  await expect
+    .poll(async () => {
+      const loading = await page.evaluate(async () => {
+        for (let frame = 0; frame < 2; frame++)
+          await new Promise(requestAnimationFrame);
+        return document.querySelector("main")!.innerText.match(/Loading.*…/g);
+      });
+      return [
+        ...(loading ?? []),
+        ...[...unanswered.get(page)!].map((request) => request.url()),
+      ];
+    })
+    .toEqual([]);
+}
+
+/** The tables that a card with reviewers reads after its details open. */
+const reviewers = (page: Page) =>
+  page.getByRole("region", { name: "Reviewers", exact: true });
 
 async function open(page: Page, path: string) {
   await expectPolicyClean(page);
@@ -223,6 +255,7 @@ async function preparePublish(page: Page) {
 }
 
 async function expandDetails(page: Page) {
+  await loaded(page);
   for (let pass = 0; pass < 100; pass++) {
     const closed = page
       .locator("details:not([open]) > summary:visible")
@@ -238,7 +271,7 @@ async function expandDetails(page: Page) {
     );
     await closed.click();
     await toggled;
-    await page.waitForLoadState("networkidle");
+    await loaded(page);
   }
 }
 
@@ -418,7 +451,7 @@ async function checkTargets(
   state: string,
   viewport: { name: string; width: number },
 ) {
-  await page.waitForLoadState("networkidle");
+  await loaded(page);
   await page.evaluate(() => document.fonts.ready);
   await expectPolicyClean(page);
   const data = await inventory(page);
@@ -1169,12 +1202,14 @@ for (const viewport of [
         page.getByRole("region", { name: "cku for cukta", exact: true }),
       ).toContainText("Claimed by");
       await expandDetails(page);
+      await expect(reviewers(page)).not.toHaveCount(0);
       await check("rafsi-claims");
       await open(page, `/rafsi-pair/${encodeURIComponent(fixture().pair)}`);
       await expect(
         page.getByRole("region", { name: "cku for cukta", exact: true }),
       ).toContainText("Claimed by");
       await expandDetails(page);
+      await expect(reviewers(page)).not.toHaveCount(0);
       await check("rafsi-pair");
       await open(page, "/claim/vlacku");
       await page.getByLabel("Rafsi spelling", { exact: true }).fill("cku");
@@ -1542,9 +1577,9 @@ for (const viewport of [
       await expect(
         page.locator("main").getByRole("status").last(),
       ).toContainText("recovers the new key");
+      await expect(page.getByRole("checkbox")).toHaveCount(3);
       await check("handover-successor-ready");
-      for (const box of await page.getByRole("checkbox").all())
-        await box.check();
+      await tickHandoverApprovals(page);
       await page
         .getByRole("button", { name: "Sign the handover", exact: true })
         .click();
@@ -1937,6 +1972,7 @@ for (const viewport of [
       await open(page, `/word/${fixture().words.cukta}`);
       await expect(page.locator("article.definition").first()).toBeVisible();
       await expandDetails(page);
+      await expect(reviewers(page)).not.toHaveCount(0);
       await check("word-expanded");
       await page.getByRole("button", { name: /copy/i }).first().click();
       await check("word-copy");
