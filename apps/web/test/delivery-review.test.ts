@@ -378,6 +378,8 @@ test("judgment announcements use every selected peer for arrows and Clear", asyn
     "Delivery is not finished",
   );
   await page.locator("details summary").click();
+  // The two messages have the same words, so the first one leaves before the press.
+  await page.getByRole("status").evaluate((node) => (node.textContent = ""));
   await page.getByRole("button", { name: "Clear my judgment" }).click();
   await expect(page.getByRole("status")).toContainText(
     "Delivery is not finished",
