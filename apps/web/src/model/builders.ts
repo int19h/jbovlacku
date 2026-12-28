@@ -1,3 +1,4 @@
+import type { TypedFields } from "./typed-fields.ts";
 import { richHasContent, richValue } from "./rich-values.ts";
 /**
  * Builder state kept in the draft, inventories from the local package, and
@@ -39,7 +40,7 @@ import {
 import { textToRichText } from "./richtext.ts";
 
 /** One component row of the lujvo builder. */
-export interface LujvoComponentState {
+export interface LujvoComponentState extends TypedFields {
   id: string;
   spelling: string;
   kind: string;
@@ -130,7 +131,7 @@ export function rememberLujvoEvidence(
     { spelling, profile },
   ];
 }
-export interface GismuRowState {
+export interface GismuRowState extends TypedFields {
   /** Stable browser identity. Older drafts receive it when they open. */
   id?: string;
   sense?: string;

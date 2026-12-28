@@ -895,8 +895,12 @@ An explicit type choice stays selected after spelling changes. Skipping a builde
 Each step saves the draft in this browser and exposes its save state.
 “Saved in this browser” means that storage holds exactly the text on the page. An edit during a save is saved next, also if the author takes it back.
 A typed gloss is in the draft and in the preview at once. Enter makes its chip and empties the field. Escape or an empty field takes the gloss out again.
-Text in “Add a part” of the lujvo builder stays in the draft until the author adds or removes it. Review warns that it is not a part of the word.
-Some fields act only when the author leaves them, because each step of the typing would rebuild or renumber rows: a language or weight of a source, a source word or rafsi of a part, and the number of a place. They also act when the author leaves the page.
+Text in “Add a part” of the lujvo builder stays in the draft until the author adds or removes it. Review warns that it is not a part of the word. “Go to Add a part” puts the focus in the field. When the parts of the word are fixed, the field shows only while it holds a text.
+Some fields act only when the author leaves them, because each step of the typing would rebuild or renumber rows: a source word or rafsi of a part, and the number of a place. They also act when the author goes to another page.
+Until then the draft holds the typed text. If the page goes away without the author, for example in a crash, a place number is applied when the draft opens, and a source word or rafsi when the lujvo builder opens. Until the builder opens, Review names that text.
+A question of the browser whether to leave, and a hidden page, only save. They change nothing on the page.
+A number field accepts a whole number in its range. Any other text stays in the field and in the draft, also after a reload. The field says what is wrong, Publish is blocked, and Review leads to the field. The preceding value never replaces the text. An empty field counts only where it has a meaning: no limit for the maximum of an operand, no weight for a source row, and 1 for the denominator of a weight.
+A place number that another place holds stays typed in the same way until that number is free.
 
 ### Step 1: meaning and nearby definitions
 
@@ -1635,6 +1639,7 @@ Such a row shows “From the original” and stays intact until the author edits
 A direct edit of the row clears the exception. An edited incomplete row then blocks signing with “Complete {row} or remove it.” until it is complete or removed. An older draft with content but no main value needs the same check. A new blank row that the author never used stays ignored.
 A new row where the author changed only a choice or a number, such as the language of an example or the minimum of an operand, needs the same check.
 The message names the row by its number on the page. “Go to …” opens the section of that row in the editor and puts the focus in its field, from Review also.
+The list of open problems in the editor follows each edit and each “Remove”.
 A one-line value of the original that holds a line break gets a field with several lines, so an edit keeps the break.
 Outside editable fields, an empty value reads “(empty)” and whitespace alone reads “(spaces)”.
 A failed parent read never switches the draft.

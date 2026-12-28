@@ -12,6 +12,7 @@ import {
   p,
   describe,
   download,
+  fieldId,
 } from "../../lib/dom.ts";
 import { onePress } from "../../lib/double-press.ts";
 import {
@@ -24,12 +25,20 @@ import {
 import type { App } from "../../app/context.ts";
 import {
   ADD_PART,
+  applyPlaceNumbers,
   formationFieldsFor,
   newDraft,
   newPlace,
   normalizeDraft,
   type Draft,
 } from "../../model/draft.ts";
+import {
+  keepTyped,
+  numberAdvice,
+  readNumber,
+  type NumberKey,
+  type TypedFields,
+} from "../../model/typed-fields.ts";
 import { lexicalKinds, type LexicalKind } from "../../model/types.ts";
 import {
   DraftConflictError,
@@ -54,11 +63,98 @@ export function formPath(draft: Draft): string {
   if (draft.kind === "gismu") return "/new/gismu";
   return "/new/form";
 }
-/** The page that shows the control of an unfinished row. The editor also focuses it. */
+/** The page that shows the control with this label, and focuses it. */
 export function rowPath(row: string): string {
-  return row === ADD_PART
-    ? "/new/lujvo"
-    : `/new/editor?row=${encodeURIComponent(row)}`;
+  const page =
+    row === ADD_PART || row.startsWith("Other ")
+      ? "lujvo"
+      : row.startsWith("Weight ")
+        ? "gismu"
+        : "editor";
+  return `/new/${page}?row=${encodeURIComponent(row)}`;
+}
+/** Opens the section of a row and focuses its control. False if the page has no such control. */
+export function focusRow(
+  main: HTMLElement,
+  row: string,
+  focus: (control: HTMLElement) => unknown = (control) => control.focus(),
+): boolean {
+  const control = [
+    ...main.querySelectorAll<HTMLInputElement>("input, textarea"),
+  ].find(
+    (node) =>
+      (node.getAttribute("aria-label") ?? node.labels?.[0]?.textContent) ===
+      row,
+  );
+  if (!control) return false;
+  for (
+    let details = control.closest("details");
+    details;
+    details = details.parentElement!.closest("details")
+  )
+    details.open = true;
+  focus(control);
+  return true;
+}
+/** Focuses the row that the address of the page names. */
+export async function focusNamedRow(route: Route, context: RenderContext) {
+  const row = route.params.get("row");
+  if (!row) return;
+  // The open sections add their content after this task.
+  await new Promise((resolve) => setTimeout(resolve));
+  if (!context.live()) return;
+  focusRow(context.main, row, context.focus);
+  // A reload does not move the author again.
+  const params = new URLSearchParams(location.search);
+  params.delete("row");
+  replaceQuery(params);
+}
+/**
+ * Makes a labeled control a number field. A text that is not a valid number
+ * stays in the draft as the author typed it, and the field and Review say so.
+ * A field that `waits` also keeps a valid text, until the author leaves it,
+ * and says itself what is wrong.
+ */
+export function numberField(
+  { input, wrapper }: { input: HTMLInputElement; wrapper: HTMLElement },
+  owner: TypedFields,
+  key: NumberKey,
+  /** Takes the value. Undefined for a text that is not one. */
+  edited: (value: number | null | undefined) => unknown,
+  waits?: () => string | null,
+) {
+  const label =
+    input.getAttribute("aria-label") ??
+    wrapper.querySelector("label")!.textContent;
+  // A field of the type "number" would hide a text that it cannot read.
+  input.inputMode = "numeric";
+  const kept = owner.typed?.[key];
+  if (kept) {
+    kept.label = label;
+    input.value = kept.text;
+  }
+  const note = p("", "notice small");
+  note.id = fieldId("advice");
+  note.setAttribute("aria-live", "polite");
+  wrapper.append(note);
+  const check = () => {
+    const advice = waits
+      ? waits()
+      : numberAdvice(key, { text: input.value, label });
+    note.textContent = advice;
+    note.hidden = !advice;
+    input.setAttribute("aria-invalid", String(!!advice));
+    input.setAttribute("aria-describedby", advice ? note.id : "");
+  };
+  input.addEventListener("input", () => {
+    const text = input.value;
+    const value = readNumber(key, text);
+    const keeps = value === undefined || waits;
+    keepTyped(owner, key, keeps ? { text, label } : undefined);
+    edited(value);
+    check();
+  });
+  check();
 }
 export function stepPath(step: number): string {
   return steps.find((s) => s.number === step)?.path ?? "/new/meaning";
@@ -186,6 +282,8 @@ export async function loadDraft(
         return revised;
       }
       const normalized = normalizeDraft(stored);
+      // The page went away while the author typed the number.
+      applyPlaceNumbers(normalized);
       retainAssistance(normalized);
       return normalized;
     }
@@ -220,21 +318,18 @@ function finishField() {
   if (pendingSaver && field?.isConnected)
     field.dispatchEvent(new Event("change", { bubbles: true }));
 }
-// A phone can end a hidden page without another event. A half typed number
-// waits, because the author can come back to it.
+// A phone can end a hidden page without another event. The author can also come
+// back, so this only saves. Such a field keeps its typed text in the draft.
 window.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "hidden" || editedField?.type === "number")
-    return;
-  finishField();
-  void pendingSaver?.flush();
+  if (document.visibilityState === "hidden") void pendingSaver?.flush();
 });
 /**
  * A page unload cannot be refused by the router. The browser asks before
  * it leaves while the active saver holds edits that storage did not take.
  */
 window.addEventListener("beforeunload", (event) => {
-  finishField();
   if (pendingSaver?.hasUnsaved) {
+    void pendingSaver.flush();
     event.preventDefault();
     event.returnValue = "";
   }
@@ -250,7 +345,6 @@ export function guardDraftNavigation(
   const saver = pendingSaver;
   // Without a saver the verdict is synchronous, so ordinary navigation stays synchronous.
   if (!saver) return true;
-  finishField();
   const path = new URL(target, location.href).pathname;
   const forward = [
     "/new/lujvo",
@@ -271,7 +365,13 @@ export function guardDraftNavigation(
       return false;
   }
   if (saver.leaving === target) return true;
-  return saver.flush().then(
+  const settle = async () => {
+    if (!(await saver.flush())) return false;
+    // Only a page that can go away finishes its field.
+    finishField();
+    return saver.flush();
+  };
+  return settle().then(
     (ok) => {
       // The flush settles the latest content. A check here covers an edit
       // that arrived in the same turn, before this page is taken down.
@@ -335,7 +435,11 @@ export class DraftSaver {
   touch() {
     delete this.draft.untouched;
     this.schedule();
+    // The page can still draw its rows after this.
+    if (this.touched) queueMicrotask(this.touched);
   }
+  /** What the page shows again after each edit. */
+  touched?: () => void;
   /**
    * Makes and saves a change of the app itself, such as an automatic detection.
    * An untouched draft stays untouched only if nothing else changed it before.

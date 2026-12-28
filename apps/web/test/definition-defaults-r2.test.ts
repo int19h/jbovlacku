@@ -36,7 +36,7 @@ test("invalid saved arity stays editable and arity controls save whole numbers",
   await page.reload();
   await expect(page.getByLabel("Headword")).toHaveValue("broda");
   await expect(
-    page.getByLabel("Count for alternative 1", { exact: true }),
+    page.getByLabel(/^Count for alternative 1 /),
   ).toHaveValue("1.5");
   await expect(
     page.getByLabel("Minimum number of places", { exact: true }),
@@ -47,11 +47,13 @@ test("invalid saved arity stays editable and arity controls save whole numbers",
     page.locator("aside").getByRole("button", { name: "Publish", exact: true }),
   ).toBeDisabled();
   await page.getByRole("link", { name: "Edit", exact: true }).click();
-  const count = page.getByLabel("Count for alternative 1", { exact: true });
+  const count = page.getByLabel(/^Count for alternative 1 /);
   await page
     .getByLabel("Relation arity for alternative 1", { exact: true })
     .selectOption("variadic");
-  await expect(count).toHaveValue("1");
+  await expect(count).toHaveValue("1.5");
+  await expect(count).toHaveAttribute("aria-invalid", "true");
+  await count.fill("1");
   await expect
     .poll(async () =>
       page.evaluate(async () => {
@@ -64,12 +66,14 @@ test("invalid saved arity stays editable and arity controls save whole numbers",
   await count.fill("2.9");
   await expect(count).toHaveValue("2.9");
   await count.blur();
-  await expect(count).toHaveValue("2");
+  await expect(count).toHaveValue("2.9");
+  await count.fill("2");
   const minimum = page.getByLabel("Minimum number of places", { exact: true });
   await minimum.fill("1.9");
   await expect(minimum).toHaveValue("1.9");
   await minimum.blur();
-  await expect(minimum).toHaveValue("1");
+  await expect(minimum).toHaveValue("1.9");
+  await minimum.fill("1");
   await expect
     .poll(async () =>
       page.evaluate(async () => {
@@ -84,7 +88,7 @@ test("invalid saved arity stays editable and arity controls save whole numbers",
     .toEqual([{ mode: "variadic", minimum: 2 }, 1]);
   await page.reload();
   await expect(
-    page.getByLabel("Count for alternative 1", { exact: true }),
+    page.getByLabel(/^Count for alternative 1 /),
   ).toHaveValue("2");
   await expect(
     page.getByLabel("Minimum number of places", { exact: true }),

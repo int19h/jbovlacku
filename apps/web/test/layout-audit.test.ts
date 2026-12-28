@@ -1858,7 +1858,9 @@ for (const viewport of [
             page.getByLabel(`Relation arity for alternative ${index}`, {
               exact: true,
             }),
-            page.getByLabel(`Count for alternative ${index}`, { exact: true }),
+            page.getByLabel(`Count for alternative ${index} for place 1`, {
+              exact: true,
+            }),
             ...(count === 2 ? [removeButton] : []),
           ];
           const boxes = await Promise.all(

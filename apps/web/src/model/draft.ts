@@ -1,6 +1,12 @@
 import { numberMeaningParts } from "../../../../packages/core/src/place-assistance.ts";
 import { editedRich, richHasContent, richValue } from "./rich-values.ts";
 import { circledPlace } from "./place-glyphs.ts";
+import {
+  keepTyped,
+  numberAdvice,
+  type NumberKey,
+  type TypedFields,
+} from "./typed-fields.ts";
 /**
  * The local definition draft. The wizard and the full editor edit the same
  * draft. Nothing here signs or sends. The draft keeps the original meaning
@@ -148,7 +154,7 @@ export function choiceForHint(hint: TypeHint | null): KindChoice {
       return choice;
   return "custom";
 }
-export interface DraftDerivation {
+export interface DraftDerivation extends TypedFields {
   word: string;
   definition: string | null;
   /** The source place number. Null until the author enters one. */
@@ -178,7 +184,7 @@ export interface DraftDefault {
  * shows each value in its text form and parses the text back only when the
  * author edits that field, so an untouched value never changes.
  */
-export interface DraftPlace {
+export interface DraftPlace extends TypedFields {
   index: number;
   description: RichText;
   /** Every gloss keeps its own language and sense. */
@@ -232,7 +238,7 @@ export interface PreparedRafsiClaim {
   action: ReturnType<typeof rafsiClaim>["action"];
   body: RafsiBody;
 }
-export interface DraftOperand {
+export interface DraftOperand extends TypedFields {
   id: string;
   category: string;
   description: RichText;
@@ -254,7 +260,7 @@ export interface DraftFormationSource extends FormationSource {
 export interface DraftFormation extends Omit<Formation, "sources"> {
   sources: DraftFormationSource[];
 }
-export interface Draft {
+export interface Draft extends TypedFields {
   /** A display copy of the independent saved index. Older drafts keep this for migration. */
   savedDrafts?: { key: string; label: string }[];
   /** The ordinary revision notice waits until the editor first shows it. */
@@ -519,6 +525,7 @@ export function interpretDraftDefinition<T>(body: unknown): T {
     return structuredClone(body) as T;
   }
 }
+export type DraftAlternative = TypeHint["alternatives"][number] & TypedFields;
 /**
  * Fills fields that an older draft of this prototype lacks. Nothing is
  * dropped: the old single gloss and the old single derivation become
@@ -659,6 +666,86 @@ export function normalizeDraft(stored: Draft): Draft {
 /** Renumbers places 1 through N in their current order. */
 export function renumber(places: DraftPlace[]): DraftPlace[] {
   return places.map((place, i) => ({ ...place, index: i + 1 }));
+}
+/** Why a place does not have the number that the author typed for it, or null. */
+export function placeNumberAdvice(
+  draft: Draft,
+  place: DraftPlace,
+): string | null {
+  const typed = place.typed?.placeNumber;
+  if (!typed) return null;
+  const wrong = numberAdvice("placeNumber", typed);
+  const taken =
+    !wrong &&
+    draft.places.find((p) => p !== place && p.index === Number(typed.text));
+  return taken
+    ? `Place ${taken.index} is already declared (${editorText(taken.description, draft.structured).trim() || "without a description"}). Give that place another number first.`
+    : wrong || null;
+}
+/**
+ * Gives each place of a context frame the number that the author typed for it,
+ * when that number is valid and free. References follow their place.
+ */
+export function applyPlaceNumbers(draft: Draft): boolean {
+  let moved = false;
+  for (;;) {
+    const place =
+      draft.frameMode === "context" &&
+      draft.places.find(
+        (p) => p.typed?.placeNumber && !placeNumberAdvice(draft, p),
+      );
+    if (!place) break;
+    const previous = place.index;
+    place.index = Number(place.typed!.placeNumber!.text);
+    keepTyped(place, "placeNumber");
+    rewriteReferences(draft, (n) => (n === previous ? place.index : n));
+    draft.places.sort((a, b) => a.index - b.index);
+    if (place.index !== previous) draft.numberingApproved = false;
+    moved = true;
+  }
+  return moved;
+}
+/** The fields that hold a typed text that is not their value. */
+function typedProblems(draft: Draft): DraftProblem[] {
+  // Only these two arities have a count.
+  const alternatives = (hint?: TypeHint | null) =>
+    ((hint?.alternatives ?? []) as DraftAlternative[]).filter(
+      ({ relation_arity: arity }) => arity && arity.mode !== "context",
+    );
+  const owners: Record<string, TypedFields[]> = {
+    operands: draft.operands,
+    places:
+      draft.frameMode === "none"
+        ? []
+        : draft.places.flatMap((place) => [
+            place,
+            ...place.derivations,
+            ...alternatives(place.hint),
+          ]),
+    tail:
+      draft.frameMode === "variadic"
+        ? [draft, ...alternatives(draft.tail?.hint)]
+        : [],
+    formation: draft.kind === "gismu" ? (draft.gismu?.rows ?? []) : [],
+    etymology: draft.kind === "lujvo" ? (draft.lujvo?.components ?? []) : [],
+  };
+  return Object.entries(owners).flatMap(([field, list]) =>
+    list.flatMap((owner) =>
+      Object.entries(owner.typed ?? {}).flatMap(([key, typed]) => {
+        const blocking = field !== "etymology";
+        // Only a context frame takes a typed place number.
+        const message =
+          key === "placeNumber"
+            ? draft.frameMode === "context" &&
+              placeNumberAdvice(draft, owner as DraftPlace)
+            : blocking
+              ? numberAdvice(key as NumberKey, typed)
+              : typed.text.trim() &&
+                `“${typed.text.trim()}” in “${typed.label}” is not in use yet.`;
+        return message ? [{ field, row: typed.label, message, blocking }] : [];
+      }),
+    ),
+  );
 }
 /** The highest place number used by the proposed numbering in any part. */
 export function placeholderCount(meaning: string): number {
@@ -1678,10 +1765,11 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
           }
         }
         if (
-          d.place === null ||
-          !Number.isInteger(d.place) ||
-          d.place < 1 ||
-          d.place > 65535
+          !d.typed &&
+          (d.place === null ||
+            !Number.isInteger(d.place) ||
+            d.place < 1 ||
+            d.place > 65535)
         )
           problems.push({
             field,
@@ -2266,6 +2354,7 @@ export function draftToBody(input: Draft): {
         message: `Label "${label.slice(0, 20)}…" exceeds 80 characters.`,
         blocking: true,
       });
+  problems.push(...typedProblems(draft));
   if (draft.kind === "lujvo" && draft.lujvo?.unaddedPart)
     problems.push({
       field: "etymology",

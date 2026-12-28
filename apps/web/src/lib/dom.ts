@@ -319,6 +319,15 @@ export function field(
   );
   return { wrapper, input, label: labelNode };
 }
+/** A one-line cell. A value with a line break gets a control that keeps it. */
+export function lineInput(
+  attributes: Record<string, string | boolean | undefined>,
+) {
+  const value = String(attributes.value);
+  const input = el(/[\r\n]/.test(value) ? "textarea" : "input", attributes);
+  input.value = value;
+  return input;
+}
 export function checkbox(
   label: string,
   checked: boolean,

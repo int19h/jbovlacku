@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { acceptFirstSignature, createIdentity } from "./helpers.ts";
 
 const indicator = (page: Page) => page.locator(".action-bar [role=status]");
@@ -561,6 +561,369 @@ test("a hidden page saves such a field, and a reload asks first", async ({
       return event.defaultPrevented;
     }),
   ).toBe(true);
+});
+
+const hide = (page: Page) =>
+  page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+  });
+/** Asks whether to leave, as a reload does. The author stays. */
+const askToLeave = (page: Page) =>
+  page.evaluate(() =>
+    window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+  );
+const parts = (...spellings: string[]) => ({
+  profile: "cll",
+  components: spellings.map((spelling, id) => ({
+    id: `part-${id}`,
+    spelling,
+    kind: "gismu",
+    definition: null,
+    gloss: "",
+    claims: [],
+    locked: null,
+  })),
+  selected: null,
+  acknowledged: [],
+});
+
+for (const [name, act] of [
+  ["a hidden page", hide],
+  ["a question whether to leave", askToLeave],
+] as const)
+  test(`${name} stores a half typed text and changes nothing on the page`, async ({
+    page,
+  }) => {
+    await page.goto("/about");
+    const second = { ...place, index: 2, description: [["a track"]] };
+    await openDraft(page, "/new/places", {
+      text: [[1, " runs on ", 2]],
+      structured: true,
+      frameMode: "context",
+      places: [place, second],
+    });
+    const number = page.getByLabel("Place number 1", { exact: true });
+    await number.focus();
+    await page.keyboard.press("End");
+    await page.keyboard.type("2");
+    await act(page);
+    await page.waitForTimeout(600);
+    await expect(number).toBeFocused();
+    await expect(number).toHaveValue("12");
+    const draft = await stored(page);
+    expect(draft.places.map((p: any) => p.index)).toEqual([1, 2]);
+    expect(draft.text).toEqual([[1, " runs on ", 2]]);
+    // The typed text is stored, so the next visit has the number.
+    await page.goto("/new/places");
+    await expect(page.getByLabel("Place number 12")).toBeVisible();
+
+    await page.goto("/about");
+    await openDraft(page, "/new/lujvo", {
+      kind: "lujvo",
+      lujvo: parts("klama", "bajra"),
+    });
+    const known = page.getByLabel("Other rafsi you know").first();
+    await known.click();
+    await page.keyboard.type("kla, ");
+    await act(page);
+    await page.waitForTimeout(600);
+    await expect(known).toBeFocused();
+    await expect(known).toHaveValue("kla, ");
+    expect((await stored(page)).lujvo.components[0].claims).toEqual([]);
+  });
+
+/** Types a wrong text and expects it at the field, after a reload and in Review. */
+async function refusesText(page: Page, field: Locator, wrong: string) {
+  const path = new URL(page.url()).pathname;
+  await field.fill(wrong);
+  await field.press("Tab");
+  await expect(field).toHaveValue(wrong);
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  await expect(field).toHaveAccessibleDescription(
+    /enter a whole number from \d/,
+  );
+  await expect(indicator(page)).toHaveText("Saved in this browser");
+  await page.goto("/new/publish");
+  await expect(
+    page.locator("aside").getByRole("button", { name: "Publish", exact: true }),
+  ).toBeDisabled();
+  const way = page
+    .getByRole("listitem")
+    .filter({ hasText: "enter a whole number from" })
+    .getByRole("link");
+  await expect(way).toHaveCount(1);
+  await way.click();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(wrong);
+  await expect(page).toHaveURL(/\/new\/(editor|gismu)$/);
+  await page.goto(path);
+}
+const hinted = {
+  ...place,
+  kind: "custom",
+  hint: {
+    alternatives: [
+      {
+        tags: ["relation"],
+        abstractor: null,
+        relation_arity: { mode: "fixed", count: 1 },
+      },
+    ],
+    note: [],
+  },
+  derivations: [{ word: "bajra", definition: null, place: 1, explanation: [] }],
+};
+for (const [label, path, changes, wrong, right, value] of [
+  [
+    "Operand 1 minimum",
+    "/new/editor",
+    {
+      operands: [
+        { id: "a", category: "", description: [], minimum: 1, maximum: 1 },
+      ],
+    },
+    ["", "-1", "1.5"],
+    "0",
+    (d: any) => d.operands[0].minimum,
+  ],
+  [
+    "Operand 1 maximum",
+    "/new/editor",
+    {
+      operands: [
+        { id: "a", category: "", description: [], minimum: 1, maximum: 1 },
+      ],
+    },
+    ["none", "70000"],
+    "3",
+    (d: any) => d.operands[0].maximum,
+  ],
+  [
+    "Count for alternative 1 for place 1",
+    "/new/editor",
+    { frameMode: "fixed", places: [hinted] },
+    ["", "2.9"],
+    "2",
+    (d: any) => d.places[0].hint.alternatives[0].relation_arity.count,
+  ],
+  [
+    "Source place of derivation 1 for place 1",
+    "/new/editor",
+    { frameMode: "fixed", places: [hinted] },
+    ["123456", "1.5"],
+    "2",
+    (d: any) => d.places[0].derivations[0].place,
+  ],
+  [
+    "Place number 1",
+    "/new/editor",
+    { frameMode: "context", places: [place] },
+    ["", "0", "1.5"],
+    "3",
+    (d: any) => d.places[0].index,
+  ],
+  [
+    "Minimum number of places",
+    "/new/editor",
+    {
+      frameMode: "variadic",
+      variadicMinimum: 1,
+      places: [place],
+      tail: { description: [["more"]], kind: "unspecified", hint: null },
+    },
+    ["", "300"],
+    "0",
+    (d: any) => d.variadicMinimum,
+  ],
+  [
+    "Weight numerator of row 1",
+    "/new/gismu",
+    () => ({ gismu: generator(null, [source("a", "eng", "run")]) }),
+    ["0.5", "x"],
+    "7",
+    (d: any) => Number(d.gismu.rows[0].weight.numerator),
+  ],
+  [
+    "Weight denominator of row 1",
+    "/new/gismu",
+    () => ({ gismu: generator(null, [source("a", "eng", "run")]) }),
+    ["0"],
+    "5",
+    (d: any) => Number(d.gismu.rows[0].weight.denominator),
+  ],
+] as const)
+  test(`“${label}” keeps a wrong text and blocks Publish until it is a number`, async ({
+    page,
+  }) => {
+    await page.goto("/about");
+    await openDraft(
+      page,
+      path,
+      typeof changes === "function" ? changes() : changes,
+    );
+    // An open section shows its fields.
+    const field = page.getByLabel(label, { exact: true });
+    await page.evaluate(() => {
+      for (const node of document.querySelectorAll("details")) node.open = true;
+    });
+    for (const text of wrong) {
+      await refusesText(page, field, text);
+      await page.evaluate(() => {
+        for (const node of document.querySelectorAll("details"))
+          node.open = true;
+      });
+    }
+    await field.fill(right);
+    await field.press("Tab");
+    await expect(indicator(page)).toHaveText("Saved in this browser");
+    await expect
+      .poll(async () => value(await stored(page)))
+      .toBe(Number(right));
+    await expect(
+      page.getByText("enter a whole number from").filter({ visible: true }),
+    ).toHaveCount(0);
+  });
+
+test("a taken place number stays typed until that number is free", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  await openDraft(page, "/new/places", {
+    text: [[1, " runs on ", 2]],
+    structured: true,
+    frameMode: "context",
+    places: [place, { ...place, index: 2, description: [["a track"]] }],
+  });
+  const first = page.getByLabel("Place number 1", { exact: true });
+  await first.fill("2");
+  await first.press("Tab");
+  const message =
+    "Place 2 is already declared (a track). Give that place another number first.";
+  await expect(first).toHaveValue("2");
+  await expect(first).toHaveAccessibleDescription(message);
+  await expect(
+    page.getByRole("button", { name: "Go to Place number 1" }),
+  ).toBeVisible();
+  const other = page.getByLabel("Place number 2", { exact: true });
+  await other.fill("3");
+  await other.press("Tab");
+  await expect
+    .poll(async () => {
+      const { places, text } = await stored(page);
+      return [places.map((p: any) => p.index), text];
+    })
+    .toEqual([[2, 3], [[2, " runs on ", 3]]]);
+  await expect(
+    page.getByRole("button", { name: /^Go to Place number/ }),
+  ).toHaveCount(0);
+});
+
+test("the way to “Add a part” lands on it, also when the parts are fixed", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  const part = page.getByLabel("Add a part", { exact: true });
+  const way = page.getByRole("link", { name: "Go to Add a part" });
+  for (const spelling of ["", "bajykla"]) {
+    await openDraft(page, "/new/publish", {
+      kind: "lujvo",
+      spelling,
+      typedSpelling: spelling || null,
+      lujvo: { ...parts(), unaddedPart: "klama" },
+    });
+    await way.click();
+    await expect(part).toBeFocused();
+    await expect(part).toHaveValue("klama");
+    await part.fill("");
+    await expect(indicator(page)).toHaveText("Saved in this browser");
+    await page.getByRole("link", { name: "Publish" }).click();
+    await expect(page).toHaveURL(/\/new\/publish$/);
+    await expect(way).toHaveCount(0);
+  }
+});
+
+test("a source word counts on the way to Review, and Review names one that waits", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  await openDraft(page, "/new/lujvo", {
+    kind: "lujvo",
+    spelling: "ckusna",
+    typedSpelling: "ckusna",
+  });
+  const field = page.getByLabel("Other source word for part 2");
+  await field.fill("sance");
+  await page.evaluate(() => {
+    // A script takes no focus from the field.
+    document
+      .querySelector<HTMLAnchorElement>('a[href="/new/publish"]')!
+      .click();
+  });
+  await expect(page).toHaveURL(/\/new\/publish$/);
+  const { components } = (await stored(page)).lujvo;
+  expect([components[1].spelling, components[1].typed]).toEqual([
+    "sance",
+    undefined,
+  ]);
+  await expect(page.locator("main")).not.toContainText("is not in use yet");
+  // The page went away while the author typed.
+  await page.goto("/new/lujvo");
+  await field.fill("snanu");
+  await askToLeave(page);
+  await expect(indicator(page)).toHaveText("Saved in this browser");
+  await page.goto("/new/publish");
+  await expect(page.locator("main")).toContainText(
+    "Warning: “snanu” in “Other source word for part 2” is not in use yet.",
+  );
+  await page
+    .getByRole("link", { name: "Go to Other source word for part 2" })
+    .click();
+  await expect(field).toBeFocused();
+  await expect
+    .poll(async () => (await stored(page)).lujvo.components[1].spelling)
+    .toBe("snanu");
+});
+
+test("the open problems follow each edit and each Remove", async ({ page }) => {
+  await page.goto("/about");
+  await openDraft(page, "/new/editor", {
+    examples: [
+      { ...example, language: "en" },
+      { ...example, language: "en" },
+    ],
+    operands: [
+      { id: "", category: "x", description: [], minimum: 1, maximum: 1 },
+    ],
+  });
+  const go = (row: string) =>
+    page.getByRole("button", { name: `Go to ${row}`, exact: true });
+  await go("Example 1").click();
+  await page.getByLabel("Example 1", { exact: true }).fill("mi bajra");
+  await expect(go("Example 1")).toHaveCount(0);
+  await go("Example 2").click();
+  await page.getByRole("button", { name: "Remove example 2" }).click();
+  await expect(go("Example 2")).toHaveCount(0);
+  await go("Operand 1 ID").click();
+  await page.getByLabel("Operand 1 ID", { exact: true }).fill("a");
+  await expect(go("Operand 1 ID")).toHaveCount(0);
+});
+
+test("a line break in a source word of the original stays", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  await openDraft(page, "/new/gismu", {
+    gismu: generator(null, [source("a", "eng", "run\nfast")]),
+  });
+  const word = page.getByLabel(/^Native word for/);
+  await expect(word).toHaveValue("run\nfast");
+  await word.press("Control+End");
+  await page.keyboard.type("er");
+  await expect.poll(async () => (await rows(page))[0].word).toBe("run\nfaster");
 });
 
 const weights = (page: Page) => page.getByLabel("Weights", { exact: true });

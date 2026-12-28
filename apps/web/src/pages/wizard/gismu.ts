@@ -34,6 +34,7 @@ import {
   link,
   field,
   icon,
+  lineInput,
   describe,
 } from "../../lib/dom.ts";
 import {
@@ -73,10 +74,13 @@ import {
   actionBar,
   confirmKindChange,
   DraftSaver,
+  focusNamedRow,
   loadDraft,
+  numberField,
   packageChangeNotice,
   stepBar,
 } from "./common.ts";
+import { keepTyped, readNumber } from "../../model/typed-fields.ts";
 
 /** The rows of the weights: every row of each language, and a new one for a missing language. */
 function presetRows(
@@ -97,6 +101,7 @@ function presetRows(
       });
     return kept.map((row) => ({
       ...row,
+      typed: undefined,
       id: row.id ?? sourceRowId(),
       name: language.name,
       weight: {
@@ -110,6 +115,7 @@ function presetRows(
 function isUnusedRow(row: GismuRowState, presets: BuilderPreset[]): boolean {
   return (
     !row.word &&
+    !row.typed?.weightNumerator &&
     !row.input &&
     !row.inputOriginal &&
     !row.word_ipa &&
@@ -581,10 +587,14 @@ export async function gismuPage(
           value: row.language,
           style: "width:6rem;",
         });
-        code.addEventListener("change", () => {
-          const previousName = row.name || row.language;
+        code.addEventListener("input", () => {
           row.language = code.value.trim();
           row.name = row.language;
+          saveSources();
+        });
+        // The labels that name the language wait for the end of the typing.
+        let previousName = row.name || row.language;
+        code.addEventListener("change", () => {
           code.value = row.language;
           renameManualLabels(tr, previousName, row.name);
           renameManualLabels(tools, previousName, row.name);
@@ -597,8 +607,8 @@ export async function gismuPage(
             details.control = sourceControl(row);
             details.row.firstElementChild?.append(details.control);
           }
+          previousName = row.name;
           syncSourceVisibility();
-          saveSources();
           schedule();
         });
         languageCell.append(code);
@@ -618,33 +628,51 @@ export async function gismuPage(
         if (normalized)
           weightCell.append(text(` → ${decimal(normalized, 3)}`, "meta"));
       } else {
+        const top = `Weight numerator of row ${index + 1}`;
+        const bottom = `Weight denominator of row ${index + 1}`;
         const n = el("input", {
           class: "field",
-          "aria-label": `Weight numerator of row ${index + 1}`,
+          "aria-label": top,
           value: row.weight?.numerator ?? "",
-          inputmode: "numeric",
+          placeholder: "none",
           style: "width:4rem;",
         });
         const d = el("input", {
           class: "field",
-          "aria-label": `Weight denominator of row ${index + 1}`,
+          "aria-label": bottom,
           value: row.weight?.denominator ?? "1",
-          inputmode: "numeric",
+          placeholder: "1",
           style: "width:4rem;",
         });
         const update = () => {
-          const numerator = n.value.trim();
-          const denominator = d.value.trim() || "1";
+          const numerator = readNumber("weightNumerator", n.value);
+          const denominator = readNumber("weightDenominator", d.value);
           row.weight =
-            /^\d+$/.test(numerator) && /^[1-9]\d*$/.test(denominator)
-              ? { numerator, denominator }
+            typeof numerator === "number" && typeof denominator === "number"
+              ? {
+                  numerator: String(numerator),
+                  denominator: String(denominator),
+                }
               : null;
+          // Without a weight the texts of both fields stay.
+          for (const [key, { value: text }, label] of [
+            ["weightNumerator", n, top],
+            ["weightDenominator", d, bottom],
+          ] as const)
+            keepTyped(
+              row,
+              key,
+              row.weight || !text ? undefined : { text, label },
+            );
           saveSources();
           schedule();
         };
-        n.addEventListener("change", update);
-        d.addEventListener("change", update);
         weightCell.append(n, text(" / "), d);
+        for (const [input, key] of [
+          [n, "weightNumerator"],
+          [d, "weightDenominator"],
+        ] as const)
+          numberField({ input, wrapper: weightCell }, row, key, update);
       }
       const nativeCell = el("td", { class: "native" });
       const staleNotes = p(
@@ -652,7 +680,7 @@ export async function gismuPage(
         "meta",
       );
       staleNotes.hidden = !row.notesStale;
-      const native = el("input", {
+      const native = lineInput({
         class: "field",
         "aria-label": `Native word for ${row.name || row.language}`,
         value: row.word,
@@ -668,7 +696,7 @@ export async function gismuPage(
       });
       nativeCell.append(native);
       const inputCell = el("td");
-      const input = el("input", {
+      const input = lineInput({
         class: "field",
         "aria-label": `Scoring letters for ${row.name || row.language}`,
         value: row.input,
@@ -769,7 +797,7 @@ export async function gismuPage(
         ),
       );
       const detailCell = (label: string, key: "word_ipa" | "stem" | "ipa") => {
-        const input = el("input", {
+        const input = lineInput({
           class: "field",
           "aria-label": `${label} for ${row.name || row.language}`,
           value: row[key] ?? "",
@@ -1463,4 +1491,5 @@ export async function gismuPage(
   context.signal.addEventListener("abort", unsubscribeSources, { once: true });
   renderRows();
   run();
+  await focusNamedRow(route, context);
 }

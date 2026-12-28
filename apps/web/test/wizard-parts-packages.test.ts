@@ -1257,7 +1257,7 @@ test("P20 [F]: uncommitted values in all four change-only fields survive a packa
     },
   });
   await tab1.goto("/new/lujvo");
-  const otherRafsi = tab1.getByLabel("Other rafsi you know", { exact: true });
+  const otherRafsi = tab1.getByLabel(/^Other rafsi you know/);
   await otherRafsi.focus();
   await tab1.keyboard.type("san, sa'e");
   await triggerPackageChange();
@@ -1272,7 +1272,7 @@ test("P20 [F]: uncommitted values in all four change-only fields survive a packa
   await btn1.evaluate((el: HTMLElement) => el.click());
   await expect(btn1).toHaveCount(0);
   await expect(
-    tab1.getByLabel("Other rafsi you know", { exact: true }),
+    tab1.getByLabel(/^Other rafsi you know/),
   ).toHaveValue("san, sa'e");
   expect(
     await tab1.evaluate(async () => {
