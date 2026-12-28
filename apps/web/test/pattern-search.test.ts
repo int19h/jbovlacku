@@ -774,7 +774,7 @@ test("navigation cancels a rafsi expansion before it requests the remaining card
   await expect(page.getByText("Search was canceled.")).toHaveCount(0);
 });
 
-test("navigation cancels actual rafsi claim bodies and prevents later claim requests", async ({
+test("navigation leaves a shared rafsi claim read running and does not request the next claim", async ({
   page,
 }) => {
   await cachedRafsiRows(page, 40, 1);
@@ -900,7 +900,8 @@ test("navigation cancels actual rafsi claim bodies and prevents later claim requ
     await expect(
       page.getByRole("region", { name: "Search results" }),
     ).toBeVisible();
-    await expect.poll(() => aborted, { timeout: 2000 }).toBe(true);
+    await page.waitForTimeout(100);
+    expect(aborted).toBe(false);
   } finally {
     release?.();
   }

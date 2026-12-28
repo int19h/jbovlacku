@@ -578,7 +578,11 @@ test("B3: two profiles differing only in a full private overlay send equal sorte
       ).toHaveAttribute("aria-label", /in your personal view$/, {
         timeout: 15000,
       });
-      const firstBlock = p.locator("article.definition").first();
+      const key = await p
+        .locator("article.definition")
+        .first()
+        .getAttribute("data-key");
+      const firstBlock = p.locator(`article.definition[data-key="${key}"]`);
       await firstBlock.locator("details.judgment-details > summary").click();
       await expect(
         firstBlock.getByRole("region", { name: "Reviewers" }),
@@ -1376,7 +1380,7 @@ test("B7: saving and removing a private Ignore while word or base answers wait s
   }
 });
 
-test("B9: opening a second word sends author lookups in word-response order before showing the personal score order", async ({
+test("B9: a private ignore does not change which author is asked, when, or in which order", async ({
   browser,
   page,
 }) => {
