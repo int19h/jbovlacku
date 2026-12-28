@@ -1441,8 +1441,7 @@ for (const viewport of [
         .toBeGreaterThanOrEqual(44);
       await expandDetails(page);
       await check("editor-revision");
-      // The claim form opens only with a key.
-      await createAuditIdentity(page);
+      // The claim form opens only with a key. A locked key is enough.
       await open(page, "/claim/vlacku");
       await page.getByLabel("Rafsi spelling", { exact: true }).fill("cku");
       await page
