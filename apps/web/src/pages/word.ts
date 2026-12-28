@@ -1304,18 +1304,15 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     const have = new Map(
       [...line.querySelectorAll("a")].map((a) => [a.textContent ?? "", a]),
     );
-    const gaps = [...line.childNodes].filter(
-      (node) => node.nodeType === Node.TEXT_NODE,
-    );
     const wanted: Node[] = [];
     for (const spellingText of spellings) {
-      if (wanted.length) wanted.push(gaps.shift() ?? text(" · "));
+      if (wanted.length) wanted.push(text(" · "));
       wanted.push(
         have.get(spellingText) ??
           link(spellingText, routes.word(spellingText), { lang: "jbo" }),
       );
     }
-    // A link that stays keeps its node, so focus and selection stay with it.
+    // A link that stays keeps its node, so focus and a selection in it stay.
     // Only a link that is no longer related goes, and new ones go in order.
     const keep = new Set<Node>(wanted);
     for (const child of [...line.childNodes])
