@@ -426,6 +426,7 @@ impl Evaluation {
     ) -> Option<VirtualCandidate> {
         if publication.kind != "definition.publish"
             || publication.eligible == Eligibility::NotSelected
+            || publication.reasons.contains("not_selected")
         {
             return None;
         }
@@ -611,6 +612,9 @@ pub struct Lifecycle {
     pub suspended: BTreeMap<String, BTreeSet<String>>,
     pub retired: BTreeSet<String>,
     pub compromised: BTreeSet<String>,
+    /// Per compromise notice, the `safe` entries it ignored, in signed order.
+    #[serde(default)]
+    pub ignored_safe: BTreeMap<String, Vec<String>>,
 }
 impl Lifecycle {
     /// Whether the person that a key belongs to is suspended.
@@ -1001,6 +1005,7 @@ fn empty_evaluation(input: &EvaluationOptions) -> Evaluation {
                 suspended: BTreeMap::new(),
                 retired: BTreeSet::new(),
                 compromised: BTreeSet::new(),
+                ignored_safe: BTreeMap::new(),
             },
             publications: BTreeMap::new(),
             accounts: BTreeMap::new(),
@@ -1055,40 +1060,39 @@ fn evaluate_graph_with_selections_cached(
     }
     for (id, node) in graph.nodes.as_ref() {
         let mut reasons = BTreeSet::new();
-        let interpretation = if !node.semantic {
+        let is_publication = matches!(node.kind.as_str(), "definition.publish" | "rafsi.publish");
+        let is_view = node.kind == "view.publish";
+        if !node.semantic {
             reasons.insert("invalid_action".into());
-            Interpretation::Inert
+        } else if is_publication && graph.excluded_by_resolved(id) {
+            // A resolved exclusion is certain even when the record's own history
+            // is incomplete; it wins over a missing predecessor.
+            reasons.insert("outside_retained_history".into());
         } else if !graph.own_complete(id) {
             reasons.insert("own_history_pending".into());
-            Interpretation::Pending
-        } else if matches!(node.kind.as_str(), "definition.publish" | "rafsi.publish")
-            && graph.excluded_by_resolved(id)
-        {
+        } else if is_view && graph.excluded_by_resolved(id) {
             reasons.insert("outside_retained_history".into());
-            Interpretation::Inert
-        } else if graph.pending_cutoffs.contains(&node.issuer)
-            && matches!(node.kind.as_str(), "definition.publish" | "rafsi.publish")
-        {
+        } else if graph.pending_cutoffs.contains(&node.issuer) && (is_publication || is_view) {
             reasons.insert("cutoff_pending".into());
-            Interpretation::Suspended
         } else if graph.suspended(&node.issuer)
-            && !matches!(
-                node.kind.as_str(),
-                "definition.publish" | "rafsi.publish" | "view.publish"
-            )
+            && !(is_publication || is_view || node.kind == "identity.compromise")
         {
             reasons.insert("incomplete_group".into());
-            Interpretation::Suspended
-        } else if !graph.retained(id) && !node.kind.starts_with("identity.") {
+        } else if !graph.retained(id)
+            && !matches!(
+                node.kind.as_str(),
+                "identity.merge" | "identity.transfer" | "identity.accept" | "identity.compromise"
+            )
+        {
             reasons.insert("outside_retained_history".into());
-            Interpretation::Inert
-        } else {
-            Interpretation::Effective
-        };
+        }
+        if graph.lifecycle.ignored_safe.contains_key(id) {
+            reasons.insert("safe_entries_ignored".into());
+        }
         result.receipts.insert(
             id.clone(),
             Receipt {
-                interpretation,
+                interpretation: receipt_interpretation(&reasons, is_publication),
                 body: node.body_label.clone(),
                 reasons,
             },
@@ -1123,7 +1127,27 @@ fn evaluate_graph_with_selections_cached(
         return result;
     }
     rafsi_gate(&mut result);
+    project_excluded(&mut result);
     result
+}
+
+/// An excluded publication keeps its content readable but counts nowhere: its
+/// eligibility is inactive, its status unavailable, and every answer about it
+/// carries `outside_retained_history`.
+fn project_excluded(result: &mut Evaluation) {
+    let excluded: Vec<String> = result
+        .receipts
+        .iter()
+        .filter(|(_, r)| r.reasons.contains("outside_retained_history"))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in excluded {
+        if let Some(p) = result.publications.get_mut(&id) {
+            p.eligible = Eligibility::Inactive;
+            p.status = Status::Unavailable;
+            p.reasons.insert("outside_retained_history".into());
+        }
+    }
 }
 /// Replace `result` with the whole-evaluation refusal. Every charged
 /// helper (`Graph::retained`, `maxima`, `downstream`, `lineage` and the
@@ -1146,6 +1170,7 @@ fn resource_unavailable(result: &mut Evaluation) {
                 suspended: BTreeMap::new(),
                 retired: BTreeSet::new(),
                 compromised: BTreeSet::new(),
+                ignored_safe: BTreeMap::new(),
             },
             publications: BTreeMap::new(),
             accounts: BTreeMap::new(),
@@ -1343,6 +1368,9 @@ fn publication_eligibility(
                 reasons.insert("import_selection_unavailable".into());
                 Eligibility::Unknown
             } else {
+                // Selection is a fact apart from exclusion; keep it as a reason
+                // so section 6 can set inactive without losing it.
+                reasons.insert("not_selected".into());
                 Eligibility::NotSelected
             };
         }
@@ -1855,7 +1883,10 @@ fn rafsi_eligibilities<'a>(
     for (id, p) in &result.publications {
         #[cfg(test)]
         RAFSI_GATE_PUBLICATION_VISITS.with(|count| count.set(count.get() + 1));
-        if p.kind == "definition.publish" && *eligibility_of(p) != Eligibility::NotSelected {
+        if p.kind == "definition.publish"
+            && *eligibility_of(p) != Eligibility::NotSelected
+            && !p.reasons.contains("not_selected")
+        {
             if !effective(id) {
                 // Missing evidence blocks an all-deprecated result. Excluded history
                 // and an authenticated invalid body do not.
@@ -1876,9 +1907,13 @@ fn rafsi_eligibilities<'a>(
         if p.kind == "rafsi.publish" {
             // A claim decides only the pair of its own word. A claim that names
             // another word's assignment, and an import the view does not select,
-            // stay out of that pair's gate.
+            // stay out of that pair's gate. An excluded claim is skipped before
+            // grouping and never receives the pair's eligibility.
             if let Some(a) = &p.assignment {
-                if *eligibility_of(p) != Eligibility::NotSelected {
+                if !excluded(id)
+                    && *eligibility_of(p) != Eligibility::NotSelected
+                    && !p.reasons.contains("not_selected")
+                {
                     assignments
                         .entry((p.word.clone(), a.clone()))
                         .or_default()
@@ -1892,10 +1927,8 @@ fn rafsi_eligibilities<'a>(
             definition_gates.get(word).copied().unwrap_or_default();
         let all_deprecated =
             deprecated && !uncertain_words.contains(word) && !missing_selection && !unknown_word;
-        let retained_claims: Vec<_> = ids
-            .iter()
-            .filter(|id| !excluded(id) && !invalid_body(id))
-            .collect();
+        // ids already excludes excluded claims at grouping time.
+        let retained_claims: Vec<_> = ids.iter().filter(|id| !invalid_body(id)).collect();
         let active_claim = retained_claims.iter().any(|id| {
             let p = &result.publications[id.as_str()];
             effective(id)
@@ -2097,6 +2130,42 @@ pub(crate) fn judgment_target_reason(
     }
 }
 
+/// The receipt interpretation from its reasons, in the order of the section 4
+/// table. Full evaluation and restore share this one decision, so a saved
+/// receipt is checked by the same rule that wrote it. Only an excluded
+/// publication skips the missing-or-invalid-body row; a view, profile or
+/// observation with a missing or invalid body is unavailable even when excluded.
+pub(crate) fn receipt_interpretation(
+    reasons: &BTreeSet<String>,
+    is_publication: bool,
+) -> Interpretation {
+    if reasons.contains("invalid_action") || reasons.contains("invalid_target") {
+        return Interpretation::Inert;
+    }
+    if reasons.contains("target_pending") || reasons.contains("account_binding_unavailable") {
+        return Interpretation::Pending;
+    }
+    let outside = reasons.contains("outside_retained_history");
+    let base = if outside && is_publication {
+        Interpretation::Inert
+    } else if reasons.contains("own_history_pending") {
+        Interpretation::Pending
+    } else if reasons.contains("incomplete_group") {
+        Interpretation::Suspended
+    } else if outside {
+        Interpretation::Inert
+    } else if reasons.contains("cutoff_pending") {
+        Interpretation::Suspended
+    } else {
+        Interpretation::Effective
+    };
+    if reasons.contains("body_unavailable") && !(outside && is_publication) {
+        Interpretation::Unavailable
+    } else {
+        base
+    }
+}
+
 fn action_targets(graph: &graph::Graph, result: &mut Evaluation) {
     action_targets_for(graph, result, None);
 }
@@ -2123,8 +2192,10 @@ fn action_targets_for(graph: &graph::Graph, result: &mut Evaluation, only: Optio
         ) && node.body.is_none()
         {
             let r = result.receipts.get_mut(id).unwrap();
-            r.interpretation = Interpretation::Unavailable;
             r.reasons.insert("body_unavailable".into());
+            let is_publication =
+                matches!(node.kind.as_str(), "definition.publish" | "rafsi.publish");
+            r.interpretation = receipt_interpretation(&r.reasons, is_publication);
         }
         let lineage_states: Vec<String> = result
             .publications
@@ -2223,8 +2294,8 @@ fn action_targets_for(graph: &graph::Graph, result: &mut Evaluation, only: Optio
                                 .get(&key);
                             if linked.is_none() {
                                 let r = result.receipts.get_mut(id).unwrap();
-                                r.interpretation = Interpretation::Pending;
                                 r.reasons.insert("account_binding_unavailable".into());
+                                r.interpretation = receipt_interpretation(&r.reasons, false);
                             }
                         }
                     }
@@ -2233,11 +2304,6 @@ fn action_targets_for(graph: &graph::Graph, result: &mut Evaluation, only: Optio
         }
         if pending || invalid {
             let r = result.receipts.get_mut(id).unwrap();
-            r.interpretation = if invalid {
-                Interpretation::Inert
-            } else {
-                Interpretation::Pending
-            };
             r.reasons.insert(
                 if invalid {
                     "invalid_target"
@@ -2246,6 +2312,7 @@ fn action_targets_for(graph: &graph::Graph, result: &mut Evaluation, only: Optio
                 }
                 .into(),
             );
+            r.interpretation = receipt_interpretation(&r.reasons, false);
         }
     }
 }

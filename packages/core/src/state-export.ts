@@ -96,7 +96,16 @@ export interface Evaluation {
   publication_statuses: Record<string, PublicationStatus>;
   account_controls: Record<string, AccountControl>;
   policy: unknown;
-  lifecycle: unknown;
+  lifecycle: {
+    key_actor: Record<string, string>;
+    groups: Record<string, string[]>;
+    successor: Record<string, string>;
+    suspended: Record<string, string[]>;
+    retired: string[];
+    compromised: string[];
+    /** Ignored safe entries of a compromise notice, in signed order. */
+    ignored_safe: Record<string, string[]>;
+  };
   registers: unknown;
   judgments: unknown;
 }
@@ -133,8 +142,7 @@ export function applyStateDelta(
   const judgments = { ...oldJudgments };
   for (const [target, actors] of Object.entries(delta.judgments))
     judgments[target] = { ...oldJudgments[target], ...actors };
-  const lifecycle = parent.lifecycle as StateDelta["lifecycle"] &
-    Record<string, unknown>;
+  const lifecycle = parent.lifecycle;
   return {
     ...parent,
     receipts: { ...parent.receipts, ...delta.receipts },
