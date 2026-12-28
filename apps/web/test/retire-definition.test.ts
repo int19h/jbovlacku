@@ -229,7 +229,7 @@ test("A4: only the key that controls a definition gets actions", async ({
   const { author, id, path } = await publishOne(page, spelling);
   await page.goto(path);
   await expect(card(page, id)).toBeVisible();
-  await ownRead(page);
+  await ownRead(page, id);
   await expect(actionsOf(page, id)).toHaveCount(0);
 
   /** Opens both pages in a new browser of the key. */
@@ -258,7 +258,8 @@ test("A4: only the key that controls a definition gets actions", async ({
     expect(action(card(tab, id), "Retire")).toBeVisible(),
   );
   const none = (target: string) => async (tab: Page) => {
-    await ownRead(tab);
+    await expect(card(tab, target)).toBeVisible();
+    await ownRead(tab, target);
     await expect(actionsOf(tab, target)).toHaveCount(0);
     await expect(card(tab, target)).not.toContainText(UNCONFIRMED);
   };
@@ -319,13 +320,15 @@ test("A4: a card without sure facts gives no action", async ({ page }) => {
   await page.waitForTimeout(16_000);
   await openInApp(page, definitionPath(id));
   await expect(entry).toContainText("The status is unavailable in this view.");
-  await ownRead(page);
+  await ownRead(page, id);
   await expect(actionsOf(page, id)).toHaveCount(0);
   await page.unroute("**/api/v1/words/**");
 
   const { definitions, claim } = fixture();
   await openInApp(page, definitionPath(definitions.imported));
-  // A card without a status part never reads one.
+  // The page draws this line last.
+  const receipt = page.locator("main").getByText(/^This server: admission /);
+  await expect(receipt).toBeVisible();
   await expect(card(page, definitions.imported)).toBeVisible();
   await expect(actionsOf(page, definitions.imported)).toHaveCount(0);
   await expect(page.locator(".definition-status")).toHaveCount(0);
@@ -338,7 +341,7 @@ test("A4: a card without sure facts gives no action", async ({ page }) => {
   const { envelope } = author.define("xalka", "A body that stays away.");
   await deliver(page, { envelope, body: null });
   await openInApp(page, definitionPath(envelope.id));
-  await expect(page.locator("main")).toContainText(/body/i);
+  await expect(receipt).toContainText(/body missing/);
   await expect(anywhere).toHaveCount(0);
 
   await openInApp(page, `/new/editor?revise=${encodeURIComponent(id)}`);
@@ -381,7 +384,7 @@ for (const verb of ["Retire", "Restore"] as const)
             "href",
             definitionPath(choice),
           );
-        await ownRead(stranger);
+        await ownRead(stranger, id);
         await expect(actionsOf(stranger, id)).toHaveCount(0);
       }
     } finally {
@@ -997,8 +1000,8 @@ test("A10: a failed save keeps nothing, a failed receipt keeps the record", asyn
   });
   await choose(page, entry, "Retire");
   await expect.poll(() => sent.length, { timeout: 30_000 }).toBe(1);
-  await expect(own(entry)).toContainText(RETIRING);
-  await ownRead(page);
+  // The card says this after the receipt failed, not while it sends.
+  await expect(own(entry)).toContainText(`${RETIRING} Delivery is incomplete.`);
   await expect(action(entry, "Retire")).toHaveCount(0);
   expect(await saved(page)).toHaveLength(1);
   expect(sent).toHaveLength(1);

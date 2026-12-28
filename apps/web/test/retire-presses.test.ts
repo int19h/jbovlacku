@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { hold } from "./helpers.ts";
+import { hold, settledWord } from "./helpers.ts";
 import {
   action,
   actionsOf,
@@ -130,6 +130,8 @@ for (const { verb, place, spelling, ...rest } of cases)
     await openInApp(page, place === "word" ? path : definitionPath(id));
     const opener = action(card(page, id), verb);
     const dialog = sheet(page, verb);
+    // A card that arrives late would move the buttons.
+    if (place === "word") await settledWord(page);
     await expect(opener).toBeVisible();
     await openTwice(page, opener, dialog);
     expect(await saved(page)).toHaveLength(0);
@@ -166,6 +168,7 @@ test("a double click on the approval opens no link under the sheet", async ({
   const entry = card(page, id);
   const retire = action(entry, "Retire");
   const dialog = sheet(page, "Retire");
+  await settledWord(page);
   await expect(retire).toBeVisible();
   const [approval] = await sheetButtons(page, retire, dialog);
   const revise = entry.getByRole("link", { name: "Revise", exact: true });

@@ -634,8 +634,9 @@ test("personal roots use accepted continuity from the ranking base, including ze
 test("revision authorship uses actor responses at the displayed snapshot and falls back when unavailable", async ({
   page,
 }) => {
-  await page.goto("/word/cukta");
-  await expect(page.locator("article.definition").first()).toBeVisible();
+  // This page reads no identity, so the counted requests are those of the probe.
+  await page.goto("/about");
+  await expect(page).toHaveTitle(/About/);
   const ids = fixture().identities;
   const actorRequests: string[] = [];
   await page.route("**/api/v1/identities/*?snapshot=*", async (route) => {
