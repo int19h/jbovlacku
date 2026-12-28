@@ -61,8 +61,9 @@ async function text(page: Page) {
   return last;
 }
 /** Counts how often the page is drawn from the start. */
-const countDraws = (page: Page) =>
-  page.evaluate(() => {
+const countDraws = async (page: Page) => {
+  await expect(page.locator("main")).toBeAttached();
+  await page.evaluate(() => {
     const scope = window as any;
     scope.draws = 0;
     new MutationObserver((records) => {
@@ -75,6 +76,7 @@ const countDraws = (page: Page) =>
             scope.draws++;
     }).observe(document.querySelector("main")!, { childList: true });
   });
+};
 const draws = (page: Page) => page.evaluate(() => (window as any).draws);
 
 test.beforeAll(startCore);

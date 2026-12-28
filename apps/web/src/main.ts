@@ -226,7 +226,7 @@ async function start() {
     const readerFocus = watchReaderFocus(main, signal);
     const { again } = options;
     // The page keeps its height and its scroll position while it reads again.
-    main.style.minHeight = again ? `${main.offsetHeight}px` : "";
+    main.style.flexBasis = again ? `${main.offsetHeight}px` : "";
     main.replaceChildren();
     main.className = "";
     const context: RenderContext = {
