@@ -3,6 +3,7 @@ import {
   PASSPHRASE,
   acceptFirstSignature,
   corePath,
+  blockServer,
   createIdentity,
   createSuccessor,
   fingerprintText,
@@ -380,16 +381,11 @@ test("a notice list keeps the brodu branch and excludes the sibling", async ({
   const approval = page.getByRole("checkbox", { name: /I'm reporting .+ as stolen/ });
   await approval.check();
   await expect(page.getByRole("button", { name: "Sign the notice" })).toBeEnabled();
-  let fetches = 0;
-  await page.route("**/api/v1/**", (route) => {
-    fetches += 1;
-    return route.abort();
-  });
-  const before = fetches;
+  const reads = await blockServer(page);
   await sibling.getByRole("button", { name: "Show record" }).focus();
   await page.keyboard.press("Enter");
   await expect(sibling).toContainText("Text unavailable.");
-  expect(fetches).toBe(before);
+  expect(reads).toEqual([]);
   await expect(approval).toBeChecked();
   await expect(restore).toBeChecked();
   await restore.uncheck();

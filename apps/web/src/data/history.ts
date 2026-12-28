@@ -94,19 +94,33 @@ export async function loadOwnHistory(
         .then(resolve, reject)
         .finally(() => signal.removeEventListener("abort", stop));
     });
-  const remembered =
-    (await timed(store.get<string[]>("heads", identity))) ?? [];
-  if (!Array.isArray(remembered) || remembered.some((id) => !eventId(id)))
-    throw new Error("Saved own-history head IDs are invalid.");
+  const readHeads = async () => {
+    const heads = (await timed(store.get<string[]>("heads", identity))) ?? [];
+    if (!Array.isArray(heads) || heads.some((id) => !eventId(id)))
+      throw new Error("Saved own-history head IDs are invalid.");
+    return heads;
+  };
+  let remembered = await readHeads();
+  let items: OutboxItem[];
+  let branches: Envelope[];
+  // Another page or tab can save records between these reads. Then the old
+  // heads do not belong to the records, so the reads start again.
+  for (;;) {
+    items = await timed(store.list<OutboxItem>("outbox"));
+    branches = await timed(store.list<Envelope>("ownhistory"));
+    const now = await readHeads();
+    if (now.join(" ") === remembered.join(" ")) break;
+    remembered = now;
+  }
   if (remembered.length > WORK_LIMIT) throw workLimit();
   const localHeads = new Set(remembered);
   const local = new Map<string, Envelope>();
-  for (const item of await timed(store.list<OutboxItem>("outbox")))
+  for (const item of items)
     if (options.registers || item.identity === identity)
       local.set(item.id, (JSON.parse(item.transport) as Transport).envelope);
   // Branches fetched and verified from other peers during a handover. They
   // are known history, so traversal starts from them as well as from the heads.
-  for (const envelope of await timed(store.list<Envelope>("ownhistory")))
+  for (const envelope of branches)
     if (envelope?.header && !local.has(envelope.id)) {
       if (options.registers || envelope.header.issuer === identity)
         local.set(envelope.id, envelope);

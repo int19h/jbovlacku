@@ -27,6 +27,7 @@ import {
 import type { IndexDocument } from "../src/semantic/source.ts";
 import { SnapshotEvents } from "../src/storage.ts";
 import { rejectOnAbort } from "./fixtures/abort-fetch.ts";
+import { startTimeoutOnFetch } from "./fixtures/timeout-on-fetch.ts";
 
 before(async () =>
   initializeCore(
@@ -475,6 +476,7 @@ for (const reason of [
 test("split children wait for their parent's timed-out transport across a newer snapshot", async (t) => {
   const gate = deferred();
   t.after(() => gate.resolve());
+  const timeoutClock = startTimeoutOnFetch(t, 100);
   let calls = 0;
   let held = false;
   const f = await fixture(
@@ -484,6 +486,7 @@ test("split children wait for their parent's timed-out transport across a newer 
       calls++;
       if (calls === 4) {
         held = true;
+        timeoutClock.begin();
         await gate.promise;
         return new Response("Unknown", { status: 503 });
       }
@@ -544,6 +547,7 @@ test("split children wait for their parent's timed-out transport across a newer 
 test("a timed-out child holds the rest of its pass until the next due cycle", async (t) => {
   const gate = deferred();
   t.after(() => gate.resolve());
+  const timeoutClock = startTimeoutOnFetch(t, 100);
   let calls = 0;
   let held = false;
   let armChildTimeout = false;
@@ -552,9 +556,13 @@ test("a timed-out child holds the rest of its pass until the next due cycle", as
     async (_url, init) => {
       const inputs = JSON.parse(String(init?.body)).input;
       calls++;
-      if (armChildTimeout) return rejectOnAbort(init?.signal);
+      if (armChildTimeout) {
+        timeoutClock.begin();
+        return rejectOnAbort(init?.signal);
+      }
       if (calls === 4) {
         held = true;
+        timeoutClock.begin();
         await gate.promise;
         return new Response("Unknown", { status: 503 });
       }

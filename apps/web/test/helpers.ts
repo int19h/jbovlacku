@@ -283,6 +283,24 @@ export async function tickHandoverApprovals(page: Page) {
   for (const box of await boxes.all()) await box.check();
 }
 
+/**
+ * Blocks the server and returns the list of blocked reads of a record or of
+ * its text. The delivery of saved records can still go on, and it is no read.
+ */
+export async function blockServer(page: Page): Promise<string[]> {
+  const reads: string[] = [];
+  await page.route("**/api/v1/**", (route) => {
+    const request = route.request();
+    if (
+      request.method() === "GET" &&
+      /\/api\/v1\/(?:events|bodies)\//.test(request.url())
+    )
+      reads.push(request.url());
+    return route.abort();
+  });
+  return reads;
+}
+
 /** Installs a failing page subscriber on the next saved lifecycle change. */
 export async function failLifecycleListener(
   page: Page,

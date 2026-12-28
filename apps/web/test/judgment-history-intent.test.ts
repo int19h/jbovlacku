@@ -2147,10 +2147,11 @@ async function judgeWithFailure(
     String(judgment === "endorsement"),
     String(judgment === "opposition"),
   ];
-  expect(await pressed(entry)).toEqual(arrows);
+  // The page draws the arrows and the label together, after the message.
   await expect(ownLabel(entry)).toHaveText(
     labelText(judgment, "not confirmed"),
   );
+  expect(await pressed(entry)).toEqual(arrows);
   return { entry, sent, arrows };
 }
 

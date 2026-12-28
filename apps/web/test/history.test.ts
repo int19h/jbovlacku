@@ -912,6 +912,56 @@ test("own records fetched from the server are kept locally, so later signatures 
   expect(third.header.previous).toEqual([second.id]);
 });
 
+test("a history read that meets another one reports the stored heads as they are after it", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  const result = await page.evaluate(async (corePath) => {
+    const core = await import(corePath);
+    await core.initializeCore();
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { loadOwnHistory } = await import(String("/src/data/history.ts"));
+    const record = core.createEvent(
+      crypto.getRandomValues(new Uint8Array(32)),
+      [],
+      "1".repeat(32),
+      { kind: "identity.merge" },
+      null,
+    ).envelope;
+    const identity = record.header.issuer;
+    const snapshot = "sha256:" + "a".repeat(64);
+    const oldFetch = window.fetch;
+    window.fetch = async (input, options) =>
+      String(input).includes("/own-history-test/")
+        ? Response.json({ snapshot, identity, heads: [record.id], next: null })
+        : oldFetch(input, options);
+    const store = new LocalStore();
+    const other = new LocalStore();
+    await other.list("outbox");
+    // Another tab saves the same record after this read of the heads and
+    // before the first read of the saved records.
+    const list = store.list.bind(store);
+    let saved: Promise<string[]> | undefined;
+    store.list = async (name: string) => {
+      await (saved ??= other.restoreServerOwn(identity, [record]));
+      return list(name);
+    };
+    const history = await loadOwnHistory(store, identity, {
+      accepted: true,
+      peer: { id: "isolated", base: "/own-history-test", label: "test peer" },
+    });
+    return {
+      record: record.id,
+      frontier: history.frontier,
+      reported: history.storedHeads,
+      stored: await store.get("heads", identity),
+    };
+  }, corePath);
+  expect(result.stored).toEqual([result.record]);
+  expect(result.frontier).toEqual([result.record]);
+  expect(result.reported).toEqual([result.record]);
+});
+
 test("a record without a saved recipient address says that export is the only path", async ({
   page,
 }) => {
