@@ -662,20 +662,23 @@ for (const change of ["key", "handover"] as const)
     await openInApp(page, path);
     await action(card(page, id), "Retire").click();
     if (change === "key")
+      // Another tab selects another key while the question is open.
       await page.evaluate(async (identity) => {
-        const { Session } = await import(String("/src/app/session.ts"));
-        const original = Session.prototype.requireUnlocked;
-        Session.prototype.requireUnlocked = function (...args: unknown[]) {
-          this.backup = { ...this.backup, identity };
-          return original.apply(this, args);
-        };
+        const { LocalStore } = await import(String("/src/data/store.ts"));
+        const store = new LocalStore();
+        const selected = await store.get("keys", "selected");
+        await store.put("keys", "selected", { ...selected, identity });
       }, author.id);
     else {
       author.heads = [id];
       await deliver(page, ...author.handOver(new Signatory()));
     }
     await action(sheet(page, "Retire"), "Retire").click();
-    await refused(page, id);
+    if (change === "handover") return refused(page, id);
+    await expect(own(card(page, id))).toContainText(
+      "in another tab. Nothing was signed.",
+    );
+    expect(await saved(page)).toEqual([]);
   });
 
 const REFUSE = { status: 503, json: { message: "Temporary failure." } };
