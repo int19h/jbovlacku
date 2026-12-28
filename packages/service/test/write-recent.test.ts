@@ -67,7 +67,12 @@ function harness(extra: Record<string, unknown> = {}) {
     open: async (dir: string, more: Record<string, unknown> = {}) => {
       opened = openRecent(dir, () => clock, {
         serverId: SERVER,
-        extra: { allowPrototypeBatch: true, ...extra, ...more },
+        extra: {
+          allowPrototypeBatch: true,
+          elapsed: () => clock,
+          ...extra,
+          ...more,
+        },
       });
       return opened;
     },
