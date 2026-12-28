@@ -1,5 +1,9 @@
 import { placeGlyph } from "../../core/src/place-glyphs.ts";
-import { prepareIndex, type SearchMetrics } from "../../search/src/index.ts";
+import {
+  prepareIndex,
+  prepareIndexParts,
+  type SearchMetrics,
+} from "../../search/src/index.ts";
 import {
   actionKind,
   canonicalize,
@@ -10,6 +14,7 @@ import {
   type EvaluationPackageRecord,
 } from "../../core/src/index.ts";
 import type { ObjectStore, PartStore, Snapshot } from "./storage.ts";
+import { runThrough, Slices, type Parts } from "./event-loop.ts";
 import { orderedPrefetch, readRecordBytes } from "./record-reads.ts";
 import {
   PREVIEW_SELMAHO_COUNT,
@@ -121,22 +126,14 @@ export interface SearchPreparation {
   start?(): void;
   finish?(): void;
 }
+// Server materialization keeps the existing execution policy: the browser
+// product budget does not apply here, so the budget is explicitly off.
+const PREPARATION = { workLimit: Infinity, deadlineMs: Infinity };
 /** Complete the derived lexical index before a package becomes readable. */
 export function preparePackageSearch<T extends MaterializedPackages>(
   packages: T,
-  measurement?: SearchPreparation,
 ): T {
-  measurement?.start?.();
-  try {
-    // Server materialization keeps the existing execution policy: the browser
-    // product budget does not apply here, so the budget is explicitly off.
-    prepareIndex(packages.entries, measurement?.metrics, {
-      workLimit: Infinity,
-      deadlineMs: Infinity,
-    });
-  } finally {
-    measurement?.finish?.();
-  }
+  prepareIndex(packages.entries, undefined, PREPARATION);
   return packages;
 }
 export interface PackageRecord extends EvaluationPackageRecord {
@@ -158,13 +155,11 @@ export function sameSearchDefinitions(
   previous: MaterializedPackages["searchDefinitions"],
   current: NonNullable<MaterializedPackages["searchDefinitions"]>,
 ): boolean {
-  return (
-    !!previous &&
-    Object.keys(previous).length === Object.keys(current).length &&
-    Object.entries(current).every(
-      ([event, status]) => previous[event] === status,
-    )
-  );
+  if (!previous || Object.keys(previous).length !== Object.keys(current).length)
+    return false;
+  for (const event in current)
+    if (previous[event] !== current[event]) return false;
+  return true;
 }
 /** Older checkpoints need their per-entry view metadata rebuilt once. */
 export function hasPackageSearchView(
@@ -232,6 +227,13 @@ export function splitPackageEntries<T extends { event: string }>(
   selected: readonly T[],
   limits: PackageSplitLimits = {},
 ): EncodedPackagePart[] {
+  return runThrough(splitPackageParts(selected, limits));
+}
+/** The same split, one row or one partition at a time. */
+function* splitPackageParts<T extends { event: string }>(
+  selected: readonly T[],
+  limits: PackageSplitLimits,
+): Parts<EncodedPackagePart[]> {
   if (selected.length === 0) return [];
   const maxRows = limits.maxRows ?? DEFAULT_PART_MAX_ROWS;
   const maxBytes = limits.maxBytes ?? DEFAULT_PART_MAX_BYTES;
@@ -250,10 +252,12 @@ export function splitPackageEntries<T extends { event: string }>(
     const bytes = canonical(selected[i]);
     encoded[i] = bytes;
     prefixBytes[i + 1] = prefixBytes[i] + bytes.length;
+    yield;
   }
   const stack: [number, number, number][] = [[0, selected.length, 0]];
   const out: EncodedPackagePart[] = [];
   while (stack.length > 0) {
+    yield;
     const [start, end, depth] = stack.pop()!;
     const count = end - start;
     if (count <= 0) continue;
@@ -305,6 +309,7 @@ export async function buildPackages(
   onPartReferenced?: (hash: string) => void,
   effectiveClaims?: string[] | null,
   excludedClaims?: string[] | null,
+  slices = new Slices(),
 ): Promise<MaterializedPackages> {
   const targetParts: PackagePartWriter = partStore ?? objects;
   const entries: SearchEntry[] = [];
@@ -408,6 +413,7 @@ export async function buildPackages(
     }
   }
   for await (const record of records("rafsi.publish")) {
+    if (slices.over()) await slices.pause();
     const word = String(record.word);
     // Q3 "is evidence missing?": an unexcluded claim whose body is not here
     // makes the word's rafsi list incomplete, even though the claim does not
@@ -436,6 +442,7 @@ export async function buildPackages(
     }
   }
   for await (const record of records("definition.publish")) {
+    if (slices.over()) await slices.pause();
     if (record.body_hash === null) continue;
     if (record.missing)
       throw new Error("Retained publication bytes are unavailable.");
@@ -497,6 +504,7 @@ export async function buildPackages(
     version: 1 | 2,
   ): Promise<Record<string, MaterializedPackage>> => {
     const packages: Record<string, MaterializedPackage> = {};
+    await slices.pause();
     const changedIds = new Set(reuse?.changed.map((record) => record.id));
     const changedWords = new Set(
       reuse?.changed
@@ -521,6 +529,7 @@ export async function buildPackages(
             previousIncluded.has(entry.event) !== included.has(entry.event)
           )
             changedLanguages.add(entry.language);
+      await slices.pause();
     }
     // A cutoff that changes only claims must still rebuild the rafsi metadata.
     // The reuse follows all three questions: counting claims (effectiveClaims)
@@ -547,6 +556,7 @@ export async function buildPackages(
             searchDefinitions[entry.event]
         )
           changedLanguages.add(entry.language);
+    await slices.pause();
     for (const record of prepared ?? [])
       if (
         changedIds.has(record.id) ||
@@ -557,6 +567,7 @@ export async function buildPackages(
     for (const language of [
       ...new Set(all.map((entry) => entry.language)),
     ].sort()) {
+      await slices.pause();
       const selected = all.filter(
         (entry) =>
           entry.language === language &&
@@ -574,7 +585,9 @@ export async function buildPackages(
       const previousPartHashes = new Set(
         previous?.manifest.parts.map((part) => part.hash) ?? [],
       );
-      const splitParts = splitPackageEntries(selected, splitLimits);
+      const splitParts = await slices.run(
+        splitPackageParts(selected, splitLimits ?? {}),
+      );
       const parts: SearchPackage["parts"] = [];
       for (const item of splitParts) {
         let alreadyStored = false;
@@ -610,41 +623,48 @@ export async function buildPackages(
     }
     return packages;
   };
-  return preparePackageSearch(
-    {
-      entries,
-      searchRafsi: Object.fromEntries(
-        [...rafsiByWord].map(([word, spellings]) => [
-          word,
-          [...spellings].sort().slice(0, PACKAGE_RAFSI_LIMIT),
-        ]),
-      ),
-      searchMeta: Object.fromEntries(
-        entries2.map((entry) => [
-          entry.event,
-          {
-            issuer: entry.issuer,
-            notes: entry.notes,
-            attribution: boundedPreviewAttribution(entry.attribution) ?? null,
-            selmaho:
-              boundedPreviewList(
-                (entry.classification as { selmaho?: unknown } | null)?.selmaho,
-                PREVIEW_SELMAHO_COUNT,
-                PREVIEW_SELMAHO_LENGTH,
-              ) ?? [],
-          },
-        ]),
-      ),
-      searchRafsiClaims: rafsiClaims,
-      ...(effectiveDefinitions !== undefined ? { effectiveDefinitions } : {}),
-      ...(effectiveClaims !== undefined ? { effectiveClaims } : {}),
-      ...(excludedClaims !== undefined ? { excludedClaims } : {}),
-      ...(searchDefinitions ? { searchDefinitions, searchView } : {}),
-      packages: await build(entries, 1),
-      packages2: await build(entries2, 2),
-    },
-    searchPreparation,
-  );
+  const searchRafsi: MaterializedPackages["searchRafsi"] = {};
+  for (const [word, spellings] of rafsiByWord) {
+    searchRafsi[word] = [...spellings].sort().slice(0, PACKAGE_RAFSI_LIMIT);
+    if (slices.over()) await slices.pause();
+  }
+  const searchMeta: MaterializedPackages["searchMeta"] = {};
+  for (const entry of entries2) {
+    searchMeta[entry.event] = {
+      issuer: entry.issuer,
+      notes: entry.notes,
+      attribution: boundedPreviewAttribution(entry.attribution) ?? null,
+      selmaho:
+        boundedPreviewList(
+          (entry.classification as { selmaho?: unknown } | null)?.selmaho,
+          PREVIEW_SELMAHO_COUNT,
+          PREVIEW_SELMAHO_LENGTH,
+        ) ?? [],
+    };
+    if (slices.over()) await slices.pause();
+  }
+  const built: MaterializedPackages = {
+    entries,
+    searchRafsi,
+    searchMeta,
+    searchRafsiClaims: rafsiClaims,
+    ...(effectiveDefinitions !== undefined ? { effectiveDefinitions } : {}),
+    ...(effectiveClaims !== undefined ? { effectiveClaims } : {}),
+    ...(excludedClaims !== undefined ? { excludedClaims } : {}),
+    ...(searchDefinitions ? { searchDefinitions, searchView } : {}),
+    packages: await build(entries, 1),
+    packages2: await build(entries2, 2),
+  };
+  // The finished array gets its index before a reader can see it.
+  searchPreparation?.start?.();
+  try {
+    await slices.run(
+      prepareIndexParts(entries, searchPreparation?.metrics, PREPARATION),
+    );
+  } finally {
+    searchPreparation?.finish?.();
+  }
+  return built;
 }
 
 function rebasePackage(

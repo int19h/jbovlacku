@@ -127,11 +127,40 @@ export function freezeState<T>(value: T): T {
   }
   return value;
 }
-export function applyStateDelta(
+type Fields = Record<string, unknown>;
+/** Copies a map in steps. The number of its entries follows the dictionary. */
+function* copyInto(
+  target: object,
+  source: object,
+): Generator<void, void, void> {
+  let copied = 0;
+  for (const key in source) {
+    (target as Fields)[key] = (source as Fields)[key];
+    if (++copied % 128 === 0) yield;
+  }
+}
+/** Freezes a new state one map entry at a time. */
+export function* freezeStateParts(
+  state: Evaluation,
+): Generator<void, Evaluation, void> {
+  for (const field of Object.values(state)) {
+    if (field && typeof field === "object" && !Object.isFrozen(field)) {
+      let frozen = 0;
+      for (const key in field) {
+        freezeState((field as Fields)[key]);
+        if (++frozen % 128 === 0) yield;
+      }
+      Object.freeze(field);
+    }
+    yield;
+  }
+  return Object.freeze(state);
+}
+export function* applyStateDeltaParts(
   parent: Evaluation,
   parentIdentity: string,
   delta: StateDelta | null,
-): Evaluation | undefined {
+): Generator<void, Evaluation | undefined, void> {
   if (
     parent.state_export_version !== STATE_EXPORT_VERSION ||
     delta?.version !== STATE_EXPORT_VERSION ||
@@ -139,17 +168,21 @@ export function applyStateDelta(
   )
     return undefined;
   const oldJudgments = parent.judgments as StateDelta["judgments"];
-  const judgments = { ...oldJudgments };
+  const judgments: StateDelta["judgments"] = {};
+  yield* copyInto(judgments, oldJudgments);
   for (const [target, actors] of Object.entries(delta.judgments))
     judgments[target] = { ...oldJudgments[target], ...actors };
+  const receipts: Evaluation["receipts"] = {};
+  yield* copyInto(receipts, parent.receipts);
+  yield* copyInto(receipts, delta.receipts);
+  const registers: StateDelta["registers"] = {};
+  yield* copyInto(registers, parent.registers as Fields);
+  yield* copyInto(registers, delta.registers);
   const lifecycle = parent.lifecycle;
   return {
     ...parent,
-    receipts: { ...parent.receipts, ...delta.receipts },
-    registers: {
-      ...(parent.registers as Record<string, unknown>),
-      ...delta.registers,
-    },
+    receipts,
+    registers,
     judgments,
     lifecycle: {
       ...lifecycle,
@@ -158,9 +191,86 @@ export function applyStateDelta(
     },
   };
 }
+export function applyStateDelta(
+  ...input: Parameters<typeof applyStateDeltaParts>
+): Evaluation | undefined {
+  const work = applyStateDeltaParts(...input);
+  for (;;) {
+    const part = work.next();
+    if (part.done) return part.value;
+  }
+}
 
+/**
+ * A byte range of an exported state that holds complete members of one object.
+ * That object is the field with this name, or the state itself for null.
+ */
+export interface StateFrame {
+  field: string | null;
+  start: number;
+  end: number;
+}
+const FRAME_BYTES = 64 * 1024;
+/** Finds the ranges in valid JSON, so that a reader can parse them one by one. */
+export function stateFrames(bytes: Uint8Array): StateFrame[] {
+  const frames: StateFrame[] = [];
+  const decoder = new TextDecoder();
+  let depth = 0;
+  let start = 1;
+  let name: [number, number] | undefined;
+  let field: string | null = null;
+  const cut = (end: number) => {
+    if (end > start) frames.push({ field, start, end });
+    start = end + 1;
+  };
+  for (let i = 0; i < bytes.length; i++) {
+    const byte = bytes[i];
+    if (byte === 0x22) {
+      const from = i + 1;
+      while (bytes[++i] !== 0x22) if (bytes[i] === 0x5c) i++;
+      if (depth === 1) name ??= [from, i];
+    } else if (byte === 0x7b || byte === 0x5b) {
+      // A field that is an object with members has its own frames.
+      if (++depth === 2 && byte === 0x7b && bytes[i + 1] !== 0x7d) {
+        field = decoder.decode(bytes.subarray(...name!));
+        start = i + 1;
+      }
+    } else if (byte === 0x7d || byte === 0x5d) {
+      if (depth === 2 && field !== null) {
+        cut(i);
+        field = null;
+      } else if (depth === 1) cut(i);
+      depth--;
+    } else if (byte === 0x2c) {
+      if (depth === 1) {
+        cut(i);
+        name = undefined;
+      } else if (depth === 2 && field !== null && i - start >= FRAME_BYTES)
+        cut(i);
+    }
+  }
+  return frames;
+}
+/** Reads an exported state one frame at a time. The result equals one parse. */
+export function* parseStateFrames(
+  bytes: Uint8Array,
+  frames: readonly StateFrame[],
+): Generator<void, Evaluation, void> {
+  const decoder = new TextDecoder();
+  const state: Fields = {};
+  for (const { field, start, end } of frames) {
+    const members = JSON.parse(
+      "{" + decoder.decode(bytes.subarray(start, end)) + "}",
+    );
+    Object.assign(field === null ? state : (state[field] ??= {}), members);
+    yield;
+  }
+  return checkStateVersion(state as unknown as Evaluation);
+}
 export function parseStateExport(text: string): Evaluation {
-  const state = JSON.parse(text) as Evaluation | null;
+  return checkStateVersion(JSON.parse(text) as Evaluation | null);
+}
+function checkStateVersion(state: Evaluation | null): Evaluation {
   if (state?.state_export_version !== STATE_EXPORT_VERSION) {
     throw new Error("The state export version is unsupported.");
   }
