@@ -1382,11 +1382,13 @@ const forgetters = new Set<() => void>([() => wordCache.clear()]);
 /** Adds a cache of answers that a signed change of a key empties. */
 export const onKeyChange = (forget: () => void) => void forgetters.add(forget);
 const forgetHere = () => forgetters.forEach((forget) => forget());
-const tabs =
-  typeof window === "undefined" || typeof BroadcastChannel === "undefined"
-    ? null
-    : new BroadcastChannel("jbovlacku-key-changes");
-tabs?.addEventListener("message", forgetHere);
+let tabs: BroadcastChannel | undefined;
+/** Connects this tab to the others. The app calls it once when it starts. */
+export function shareKeyChanges() {
+  if (typeof BroadcastChannel === "undefined") return;
+  tabs = new BroadcastChannel("jbovlacku-key-changes");
+  tabs.addEventListener("message", forgetHere);
+}
 /** Changes of this tab that the server accepted and does not show yet. */
 let changesPending = 0;
 /** While it is true, a saved answer can be older than the server's view. */
