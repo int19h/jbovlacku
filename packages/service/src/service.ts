@@ -85,6 +85,7 @@ import {
 import { claimCounts, collectWord, lojbanWordId, virtualTarget } from "./conversions.ts";
 import { publicationsByWord } from "./word-publications.ts";
 import { identityFields, KeptIdentities } from "./kept-identities.ts";
+import { KeptSearches } from "./kept-searches.ts";
 import {
   authorSpelling,
   canonicalize,
@@ -794,6 +795,7 @@ export class DictionaryService {
   >();
   private completed?: { snapshot: Snapshot; position: number };
   private keptIdentities = new KeptIdentities();
+  private keptSearches = new KeptSearches();
   private snapshotPositions = new Map<string, number>();
   private snapshotRevisions = new Map<string, number>();
   private snapshotDeltas = new Map<
@@ -3708,20 +3710,9 @@ export class DictionaryService {
           "Query must contain 1 through 16384 bytes.",
         );
       const language = this.language(url.searchParams.get("language"));
-      const snapshot = await this.readSnapshot(
-        url.searchParams.get("snapshot"),
-      );
       const view =
         url.searchParams.get("view") ?? this.options.selectedView ?? zeroView;
       this.identifier(view, "jve1:");
-      await this.requireView(snapshot, view);
-      const evaluation = await this.evaluation(snapshot, view);
-      if (!evaluation.available)
-        throw new ApiError(
-          503,
-          "resource_unavailable",
-          "Selected view cannot be evaluated.",
-        );
       // Retired results are excluded unless the caller asks for them with retired=1.
       const retiredFlag = url.searchParams.get("retired");
       if (retiredFlag !== null && retiredFlag !== "1")
@@ -3738,33 +3729,68 @@ export class DictionaryService {
           "group",
           "Search group must be lojban or definitions.",
         );
-      const packages = await this.packages(snapshot);
-      const ordered = await lexicalSearchAsync(
-        packages.entries,
-        query,
-        language,
-        evaluation,
-        includeRetired,
-        packages.searchRafsi,
-        this.options.patternScanner,
-        request.signal,
-        { patterns: !literal, ...(group ? { group } : {}) },
-        packages.searchMeta,
-      );
-      const cursorHash = this.hashJson({
-        search: "patterns-v3",
-        query,
-        language,
-        snapshot: snapshot.snapshot,
-        view,
-        retired: includeRetired,
-        literal,
-        group,
-      }).slice(7);
+      const cursorHash = (snapshot: string) =>
+        this.hashJson({
+          search: "patterns-v3",
+          query,
+          language,
+          snapshot,
+          view,
+          retired: includeRetired,
+          literal,
+          group,
+        }).slice(7);
+      const size = this.limit(url, 100);
       const after = url.searchParams.get("after");
+      const snapshot = await this.readSnapshot(
+        url.searchParams.get("snapshot"),
+      );
+      await this.requireView(snapshot, view);
+      const hash = cursorHash(snapshot.snapshot);
+      let result = after?.startsWith(hash + ".")
+        ? this.keptSearches.get(hash, Number(after.slice(hash.length + 1)), size)
+        : undefined;
+      if (!result) {
+        const evaluation = await this.evaluation(snapshot, view);
+        if (!evaluation.available)
+          throw new ApiError(
+            503,
+            "resource_unavailable",
+            "Selected view cannot be evaluated.",
+          );
+        const packages = await this.packages(snapshot);
+        const ordered = await lexicalSearchAsync(
+          packages.entries,
+          query,
+          language,
+          evaluation,
+          includeRetired,
+          packages.searchRafsi,
+          this.options.patternScanner,
+          request.signal,
+          { patterns: !literal, ...(group ? { group } : {}) },
+          packages.searchMeta,
+        );
+        // Rafsi follow the claim states of the served view, as on the word
+        // route. The lists are prepared once per evaluated snapshot and view,
+        // so each hit reads one prepared list.
+        const rafsiByWord = packages.searchRafsiClaims
+          ? previewRafsiByWord(packages.searchRafsiClaims, evaluation)
+          : null;
+        if (rafsiByWord)
+          for (const hit of ordered)
+            hit.preview.rafsi = rafsiByWord.get(hit.word_id) ?? [];
+        result = {
+          hits: ordered,
+          segmentation: ordered.segmentation,
+          allLojban: ordered.allLojban,
+          total: ordered.length,
+        };
+        if (ordered.length > size) this.keptSearches.set(hash, result);
+      }
       let offset = 0;
       if (after !== null) {
-        const prefix = cursorHash + ".";
+        const prefix = hash + ".";
         if (
           !after.startsWith(prefix) ||
           !/^\d+$/.test(after.slice(prefix.length))
@@ -3777,41 +3803,23 @@ export class DictionaryService {
         offset = Number(after.slice(prefix.length));
         if (
           !Number.isSafeInteger(offset) ||
-          offset > ordered.length ||
+          offset > result.total ||
           prefix + offset !== after
         )
           throw new ApiError(400, "bad_cursor", "Search cursor is invalid.");
       }
-      // Rafsi follow the claim states of the served view, as on the word
-      // route. The lists are prepared once per evaluated snapshot and view,
-      // so each hit of this page reads one prepared list.
-      const rafsiByWord = packages.searchRafsiClaims
-        ? previewRafsiByWord(packages.searchRafsiClaims, evaluation)
-        : null;
-      const page = ordered
-        .slice(offset, offset + this.limit(url, 100))
-        .map((hit) =>
-          rafsiByWord
-            ? {
-                ...hit,
-                preview: {
-                  ...hit.preview,
-                  rafsi: rafsiByWord.get(hit.word_id) ?? [],
-                },
-              }
-            : hit,
-        );
+      const page = result.hits.slice(offset, offset + size);
       return json({
         snapshot: snapshot.snapshot,
         view,
         query,
-        segmentation: ordered.segmentation,
-        all_lojban: ordered.allLojban,
+        segmentation: result.segmentation,
+        all_lojban: result.allLojban,
         language,
         hits: page,
         next:
-          offset + page.length < ordered.length
-            ? cursorHash + "." + (offset + page.length)
+          offset + page.length < result.total
+            ? hash + "." + (offset + page.length)
             : null,
       });
     }

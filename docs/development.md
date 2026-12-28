@@ -334,6 +334,8 @@ The two evaluation slots do not reach far back, so an open page can ask for a sn
 These fields are the lifecycle maps that the answer reads and the profile registers. The server fills them when it publishes a build and when a start restores the completed state. They hold no evaluation, session, or snapshot.
 Add a field there only with a measurement of its memory on a full dictionary.
 
+For the next page of a search, `KeptSearches` in `packages/service/src/kept-searches.ts` keeps the ordered hits of recent searches, with a limit on their total number. They answer only while the server retains the snapshot, as every read of a snapshot does. The search that nobody used for the longest time goes first.
+
 Sliced work reads immutable snapshots and frozen states only. A `State` from `coordinator.load()` changes with each admission. Use it across a turn only under the admission lock.
 When the server stops, a running build has up to ten seconds to finish. After that it ends at its next turn, and the next start builds the accepted state.
 
