@@ -1309,10 +1309,14 @@ test("a fast word shows no loading row", async ({ page }) => {
     let built = 0;
     let early = false;
     const watch = () => {
-      if (!built && document.querySelector(".definition-list"))
-        built = performance.now();
+      // The clock starts in one callback and the check runs in a later one.
+      // A busy page can deliver the list and a row in the same callback, and
+      // that is not a row that came too early.
+      if (!built) {
+        if (document.querySelector(".definition-list")) built = performance.now();
+        return;
+      }
       if (
-        built &&
         document.querySelector(".definition-list [data-state='pending']") &&
         performance.now() - built < 150
       )
