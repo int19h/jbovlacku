@@ -489,6 +489,8 @@ export class Session {
     return new Promise((resolve) => {
       const attempt = new AbortController();
       const opener = document.activeElement as HTMLElement | null;
+      const origin = document.querySelector("main")?.firstElementChild;
+      const originLive = () => !origin || origin.isConnected;
       const dialog = el("dialog", {
         class: "sheet",
         "aria-labelledby": "unlock-title",
@@ -552,9 +554,9 @@ export class Session {
       dialog.addEventListener("cancel", () => attempt.abort());
       dialog.addEventListener("close", () => {
         attempt.abort();
-        resolve(dialog.returnValue === "unlocked");
+        resolve(dialog.returnValue === "unlocked" && originLive());
         dialog.remove();
-        opener?.focus();
+        if (originLive()) opener?.focus();
       });
       dialog.append(form);
       document.body.append(dialog);
@@ -564,10 +566,11 @@ export class Session {
   }
   /** The one-time explanation before the first public signature. */
   async firstSignatureDisclosure(
-    detail?: string,
-    choice?: ChoiceDescription,
+    detail?: string | ChoiceDescription,
   ): Promise<boolean> {
     if (this.preferences.firstSignatureAcknowledged) return true;
+    const choice = typeof detail === "object" ? detail : undefined;
+    const detailText = typeof detail === "string" ? detail : undefined;
     return new Promise((resolve) => {
       const opener = document.activeElement as HTMLElement | null;
       const dialog = el("dialog", {
@@ -625,8 +628,8 @@ export class Session {
           ),
           ...(choice
             ? [p(choice.label), ...(choice.detail ? [choice.detail()] : [])]
-            : detail
-              ? [p(detail)]
+            : detailText
+              ? [p(detailText)]
               : []),
           p("Undo adds a record. It does not erase the earlier public record."),
           p("Keep a backup. Losing this key can make this identity unusable."),

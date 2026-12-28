@@ -23,7 +23,7 @@ import type {
   WordResponse,
 } from "../model/types.ts";
 import { attribution, identityLink, pinnedIdentity } from "./attribution.ts";
-import { scoreSlot, type ScoreSlot } from "./judgment.ts";
+import { scoreSlot, scoreDetails, type ScoreSlot } from "./judgment.ts";
 import { definitionTarget } from "./choice-description.ts";
 import { definitionStatus } from "./status.ts";
 import type { App } from "../app/context.ts";
@@ -456,13 +456,14 @@ export function definitionBlock(
   byline.append(metaLine, el("span", { class: "spacer" }));
   if (options.status === "deprecated")
     byline.append(text("Retired", "meta"));
-  // A card with no definition text draws no judgment buttons: there is no
-  // sentence for the reader to judge, and the control cannot name a target.
-  if (!options.preview && body) {
+  // A card with no definition text draws no Endorse or Oppose: there is no
+  // sentence to judge. Clear stays for a judgment of one's own, so taking back
+  // stays possible even when the body cannot be read.
+  if (!options.preview) {
     const target = {
       id,
       word: envelope.header.action.word as string,
-      spelling: body.word.spelling,
+      spelling: body?.word.spelling,
       choice: definitionTarget(body, id),
     };
     const judgmentOptions = {
@@ -479,16 +480,21 @@ export function definitionBlock(
       large: true,
       onChange: options.onChange,
     };
-    slots.set(
-      article,
-      scoreSlot(
-        app,
-        target,
-        judgmentOptions,
-        byline,
-        options.deferScoreDetails,
-      ),
-    );
+    if (body)
+      slots.set(
+        article,
+        scoreSlot(
+          app,
+          target,
+          judgmentOptions,
+          byline,
+          options.deferScoreDetails,
+        ),
+      );
+    else
+      byline.append(
+        scoreDetails(app, target, { ...judgmentOptions, unavailable: true }),
+      );
   }
   article.append(byline);
   const status =

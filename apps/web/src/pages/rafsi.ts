@@ -3,7 +3,6 @@
  * known assignments of a rafsi across words from this server's version 2
  * search package. `/claim/<word>` signs a claim with its pair blessing.
  */
-import { announce } from "../data/delivery-summary.ts";
 import {
   authorSpelling,
   rafsiPairId,
@@ -43,7 +42,8 @@ import {
   savedSpellingChecks,
 } from "../data/saved-package.ts";
 import { forgetWord, getWord, loadRecord } from "../data/api.ts";
-import { createApproval, type ApprovalFacts } from "../lib/approval.ts";
+import { createApproval } from "../lib/approval.ts";
+import { signingTurn } from "../app/signing-turn.ts";
 import type { PackageEntryV2, RafsiBody } from "../model/types.ts";
 import { identityLink } from "../components/attribution.ts";
 import {
@@ -699,95 +699,38 @@ export async function claimPage(
       const go = button(
         "Sign and publish the claim",
         async () => {
-          const facts = (): ApprovalFacts => ({
-            live: form.isConnected,
-            ready: true,
-            approved: preview.isConnected,
+          await signingTurn({
+            app,
+            approval,
+            generation: () => generation,
+            facts: () => ({
+              live: form.isConnected,
+              ready: true,
+              approved: preview.isConnected,
+            }),
+            inert: form,
+            button: go,
+            description: `Claiming ${value} for ${spelling} and endorsing that pair`,
+            records: [
+              { ...claim },
+              {
+                action: { kind: "judgment.set", target: pair, value: "bless" },
+                body: null,
+              },
+            ],
+            success: `Published the claim ${value} for ${spelling} with your endorsement.`,
+            saved:
+              "The claim is signed and saved here. Delivery is not finished. See Not delivered.",
+            forget: () => {
+              if (typeof claim.action.word === "string")
+                forgetWord(claim.action.word);
+            },
+            // The word page opens only if the reader did not go elsewhere.
+            after: (_result, navigationBefore) => {
+              if (navigationCount() === navigationBefore)
+                navigate(`${routes.word(spelling)}?fresh=1`);
+            },
           });
-          const started = approval.begin(facts());
-          if (!started) return;
-          const seenSign = generation;
-          go.disabled = true;
-          const review = () => {
-            if (seenSign !== generation || !approval.owns(started))
-              throw new Error("Review the changes before signing.");
-            // Key creation leaves this page. The pending action signs this pair.
-            if (!form.isConnected) return;
-            if (!approval.freeze(facts(), started))
-              throw new Error("Review the changes before signing.");
-            form.inert = true;
-          };
-          const finish = () => {
-            form.inert = false;
-            approval.end(started);
-            if (seenSign === generation && go.isConnected) go.disabled = false;
-          };
-          const run = async () => {
-            try {
-              if (seenSign !== generation || !approval.owns(started)) {
-                app.announce("Review the changes before signing.");
-                return;
-              }
-              if (!(await app.session.firstSignatureDisclosure())) return;
-              if (seenSign !== generation || !approval.owns(started)) {
-                app.announce("Review the changes before signing.");
-                return;
-              }
-              const requests = navigationCount();
-              const signed = await app.signer.sign([
-                { ...claim, confirm: review },
-                {
-                  action: {
-                    kind: "judgment.set",
-                    target: pair,
-                    value: "bless",
-                  },
-                  body: null,
-                },
-              ]);
-              form.inert = false;
-              try {
-                const result = await app.delivery.deliverGroup(
-                  signed.ids,
-                  signed.action,
-                );
-                if (seenSign !== generation) return;
-                // The word page opens only if the reader did not go elsewhere.
-                if (navigationCount() === requests)
-                  navigate(`${routes.word(spelling)}?fresh=1`);
-                app.announce(
-                  announce.signed(
-                    result,
-                    `Published the claim ${value} for ${spelling} with your endorsement.`,
-                    "The claim is signed and saved here. Delivery is not finished. See Not delivered.",
-                  ),
-                );
-              } finally {
-                signed.action.release();
-                if (typeof claim.action.word === "string")
-                  forgetWord(claim.action.word);
-              }
-            } catch (error) {
-              form.inert = false;
-              const replaced =
-                seenSign !== generation &&
-                !approval.owns(started) &&
-                !approval.idle();
-              if (!replaced) app.announce(describe(error));
-            } finally {
-              finish();
-            }
-          };
-          try {
-            await app.session.requireUnlocked(
-              `Claiming ${value} for ${spelling} and endorsing that pair`,
-              run,
-            );
-          } finally {
-            // A missing key resumes this same run later. Ending it here would
-            // drop the reviewed pair before that signature.
-            if (app.session.pending?.run !== run) finish();
-          }
         },
         { class: "btn btn-primary" },
       );

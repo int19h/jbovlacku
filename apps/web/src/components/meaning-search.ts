@@ -353,6 +353,7 @@ export async function meaningSearchGroup(
                   plain_text: Array.from(richTextToText(record.body.text))
                     .slice(0, 240)
                     .join(""),
+                  full_text: richTextToText(record.body.text),
                   status: "active",
                 },
               };

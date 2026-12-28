@@ -337,10 +337,17 @@ test("the unlock prompt names the pair judgment", async ({ page }) => {
   ]);
 });
 
-test("a definition with no readable text draws no judgment buttons", async ({
+test("a definition with no readable text draws no arrows, but keeps Clear for an own judgment", async ({
   page,
 }) => {
   const id = fixture().definitions.cukta2;
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  await block(page, id).getByRole("button", { name: "Endorse" }).click();
+  await acceptFirstSignature(page, "Sign endorsement");
+  await expect(status(page)).toHaveText("Your endorsement is published.");
+  // Now the body cannot be read. The card draws no Endorse or Oppose, but a
+  // judgment of one's own can still be taken back.
   await page.route("**/api/v1/bodies/**", (route) => route.abort("failed"));
   await page.goto(`/definition/${encodeURIComponent(id)}`);
   await expect(
@@ -348,9 +355,10 @@ test("a definition with no readable text draws no judgment buttons", async ({
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Endorse" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Oppose" })).toHaveCount(0);
+  await page.locator("details.judgment-details > summary").click();
   await expect(
     page.getByRole("button", { name: "Clear my judgment" }),
-  ).toHaveCount(0);
+  ).toBeVisible();
 });
 
 test("opposing the second definition on a phone names it through key creation and the notice", async ({

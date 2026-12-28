@@ -36,7 +36,8 @@ import {
   signedAddressList,
 } from "../components/signed-addresses.ts";
 import { authorText } from "../../../../packages/core/src/browser.ts";
-import { createApproval, type ApprovalFacts } from "../lib/approval.ts";
+import { createApproval } from "../lib/approval.ts";
+import { signingTurn } from "../app/signing-turn.ts";
 import { routes, type RenderContext, type Route } from "../app/router.ts";
 import type { App } from "../app/context.ts";
 import {
@@ -853,84 +854,27 @@ async function profileEditor(
     const sign = button(
       "Sign and publish the profile",
       async () => {
-        const facts = (): ApprovalFacts => ({
-          live: section.isConnected,
-          ready: true,
-          approved: preview.isConnected,
+        await signingTurn({
+          app,
+          approval,
+          generation: () => generation,
+          facts: () => ({
+            live: section.isConnected,
+            ready: true,
+            approved: preview.isConnected,
+          }),
+          inert: section,
+          button: sign,
+          description: "Publishing your profile",
+          records: [{ action: { kind: "identity.profile" }, body }],
+          success: "The profile is signed and published.",
+          saved:
+            "The profile is signed and saved here. Delivery is not finished. See Not delivered.",
+          forget: () => forgetProfile(identity),
+          after: () => {
+            if (section.isConnected) onSigned();
+          },
         });
-        const started = approval.begin(facts());
-        if (!started) return;
-        const seen = generation;
-        sign.disabled = true;
-        const review = () => {
-          if (seen !== generation || !approval.owns(started))
-            throw new Error("Review the changes before signing.");
-          // Key creation leaves this page. The pending action signs this copy.
-          if (!section.isConnected) return;
-          if (!approval.freeze(facts(), started))
-            throw new Error("Review the changes before signing.");
-          section.inert = true;
-        };
-        const finish = () => {
-          section.inert = false;
-          approval.end(started);
-          if (seen === generation && sign.isConnected) sign.disabled = false;
-        };
-        const run = async () => {
-          try {
-            if (seen !== generation || !approval.owns(started)) {
-              app.announce("Review the changes before signing.");
-              return;
-            }
-            if (!(await app.session.firstSignatureDisclosure())) return;
-            if (seen !== generation || !approval.owns(started)) {
-              app.announce("Review the changes before signing.");
-              return;
-            }
-            const signed = await app.signer.sign([
-              {
-                action: { kind: "identity.profile" },
-                body,
-                confirm: review,
-              },
-            ]);
-            section.inert = false;
-            forgetProfile(identity);
-            try {
-              const result = await app.delivery.deliverGroup(
-                signed.ids,
-                signed.action,
-              );
-              if (seen !== generation) return;
-              app.announce(
-                announce.signed(
-                  result,
-                  "The profile is signed and published.",
-                  "The profile is signed and saved here. Delivery is not finished. See Not delivered.",
-                ),
-              );
-              if (section.isConnected) onSigned();
-            } finally {
-              signed.action.release();
-            }
-          } catch (error) {
-            section.inert = false;
-            const replaced =
-              seen !== generation &&
-              !approval.owns(started) &&
-              !approval.idle();
-            if (!replaced) app.announce(describe(error));
-          } finally {
-            finish();
-          }
-        };
-        try {
-          await app.session.requireUnlocked("Publishing your profile", run);
-        } finally {
-          // A missing key resumes this same run later. Ending it here would
-          // drop the reviewed copy before that signature.
-          if (app.session.pending?.run !== run) finish();
-        }
       },
       { class: "btn btn-primary" },
     );

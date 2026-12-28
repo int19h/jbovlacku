@@ -113,7 +113,7 @@ async function signJudgment(
   await app.session.requireUnlocked(desc, async () => {
     if (
       !canUseChoice() ||
-      !(await app.session.firstSignatureDisclosure(undefined, desc))
+      !(await app.session.firstSignatureDisclosure(desc))
     )
       return;
     if (!canUseChoice()) return;

@@ -17,6 +17,8 @@ export interface ChoiceTarget {
   sentence: string | null;
   /** True when a definition's text could not be read. */
   unavailable?: boolean;
+  /** True when only a shortened preview is available, not the whole text. */
+  shortened?: boolean;
   /** Exact identifiers, each with a label, shown under Details. */
   details: [string, string][];
 }
@@ -51,11 +53,13 @@ export function pairTarget(
   };
 }
 
-/** Over 120 characters, the first 80 and the last 40, with the rest one press away. */
+/** Over 120 characters, the first 80 and the last 40, with the rest one press away.
+ * Counts characters, not UTF-16 units, so a cut never splits a surrogate pair. */
 function excerpt(sentence: string): { text: string; full: string | null } {
-  if (sentence.length <= 120) return { text: sentence, full: null };
+  const chars = [...sentence];
+  if (chars.length <= 120) return { text: sentence, full: null };
   return {
-    text: `${sentence.slice(0, 80)}…${sentence.slice(-40)}`,
+    text: `${chars.slice(0, 80).join("")}…${chars.slice(-40).join("")}`,
     full: sentence,
   };
 }
@@ -72,7 +76,9 @@ export function choiceDetail(target: ChoiceTarget): HTMLElement {
   if (target.sentence !== null) {
     const short = excerpt(target.sentence);
     box.append(p(short.text));
-    if (short.full !== null) {
+    if (target.shortened)
+      box.append(p("This row shows a shortened preview, not the whole text.", "meta"));
+    else if (short.full !== null) {
       const full = short.full;
       box.append(disclosure("Full definition", () => p(full)));
     }

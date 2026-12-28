@@ -82,6 +82,9 @@ function rafsiWarning(word: WordResponse, id: string): string | null {
   const active = word.statuses.filter((status) => status.state === "active");
   if (active.some((status) => status.event !== id)) return null;
   if (!word.assignments.length) return null;
+  // Every pair already inactive: retiring changes nothing for the rafsi.
+  if (word.assignments.every((assignment) => assignment.status === "inactive"))
+    return null;
   const incomplete =
     word.assignments.some((assignment) => assignment.status === "unknown") ||
     word.statuses.some(
@@ -564,7 +567,7 @@ export function definitionStatus(
     try {
       requireApproval();
       await app.session.requireUnlocked(choice, async () => {
-        if (!(await app.session.firstSignatureDisclosure(undefined, choice)))
+        if (!(await app.session.firstSignatureDisclosure(choice)))
           return;
         requireApproval();
         signing = value;

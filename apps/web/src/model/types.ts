@@ -363,6 +363,8 @@ export interface SearchHit {
     event: string;
     word_kind: string;
     plain_text: string;
+    /** The whole definition text, when the row already holds it. */
+    full_text?: string;
     status: string;
     /** Bounded row fields from the server. Absent on older servers. */
     rafsi?: string[];

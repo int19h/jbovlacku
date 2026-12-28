@@ -375,6 +375,8 @@ async function start() {
     }
   };
   onNavigate((route, options) => {
+    // Leaving the key page without resuming abandons the waiting action.
+    if (route.path !== "/identity" && session.pending) session.pending = null;
     commitDraftNavigation();
     own.navigated();
     void render(route, options);
