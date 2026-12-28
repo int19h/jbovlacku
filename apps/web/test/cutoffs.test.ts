@@ -35,6 +35,8 @@ const IGNORED =
   "This notice took effect. It skipped the listed IDs because they do not belong to the history leading to this notice.";
 const NOTHING_KEPT = "No record from this key keeps its authority.";
 const SELF = "Choose a different key. A key cannot take over from itself.";
+/** What the page of a key says about its state after a notice. */
+const HAS_NOTICE = "This key has a compromise notice.";
 const LISTS_NONE = "The server lists no definition of this word in this view";
 
 test.use({ actionTimeout: 30_000 });
@@ -806,17 +808,13 @@ test("the page of a key shows one snapshot from its name to its last record", as
   await openInApp(page, "/about");
   await openInApp(page, person);
   await expect(activityRow(page, idOf(definition))).toBeVisible();
-  const told = main(page).getByText(
-    "This server shows no profile for this key",
-  );
+  const told = main(page).getByText(HAS_NOTICE);
   await expect(
     activityRow(page, idOf(definition)).locator(".cutoff-note"),
   ).toHaveCount(await told.count());
   await page.goto(person);
   await says(activityRow(page, idOf(definition)), EXCLUDED, DEFINITION);
-  await expect(main(page)).toContainText(
-    "This server shows no profile for this key",
-  );
+  await expect(main(page)).toContainText(HAS_NOTICE);
 });
 
 /** Waits until the server shows the records of this browser in its view. */
@@ -865,9 +863,7 @@ test("after a person signs a theft notice, no page of this browser shows the old
     await openInApp(target, `/word/${spelling}`);
     await says(recordRow(target, idOf(definition)), EXCLUDED, DEFINITION);
     await openInApp(target, person);
-    await expect(main(target)).toContainText(
-      "This server shows no profile for this key",
-    );
+    await expect(main(target)).toContainText(HAS_NOTICE);
     await says(activityRow(target, idOf(definition)), EXCLUDED, DEFINITION);
   }
 });
