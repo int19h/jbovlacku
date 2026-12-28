@@ -1,6 +1,5 @@
 import { placeGlyph } from "../../core/src/place-glyphs.ts";
 import {
-  prepareIndex,
   prepareIndexParts,
   type SearchMetrics,
 } from "../../search/src/index.ts";
@@ -130,10 +129,12 @@ export interface SearchPreparation {
 // product budget does not apply here, so the budget is explicitly off.
 const PREPARATION = { workLimit: Infinity, deadlineMs: Infinity };
 /** Complete the derived lexical index before a package becomes readable. */
-export function preparePackageSearch<T extends MaterializedPackages>(
+export async function preparePackageSearch<T extends MaterializedPackages>(
   packages: T,
-): T {
-  prepareIndex(packages.entries, undefined, PREPARATION);
+): Promise<T> {
+  await new Slices().run(
+    prepareIndexParts(packages.entries, undefined, PREPARATION),
+  );
   return packages;
 }
 export interface PackageRecord extends EvaluationPackageRecord {

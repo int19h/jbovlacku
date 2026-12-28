@@ -76,11 +76,11 @@ Wait for the evaluation to finish and reload the page. A timeout tells you nothi
 
 Set `/api/health/live` as the health check path of the host. It answers HTTP 200 from the moment when the server listens.
 Do not use `/api/health/ready` for that check. It answers HTTP 503 until the dictionary is loaded, which can take minutes on a large dictionary. A host that restarts an instance after a minute of failed checks then restarts a loading server forever.
-On a large dictionary, one step of the start can hold the server for about 30 seconds. Single health checks can time out while such a step runs.
-After `ready`, the first evaluation and the work after a write run in short steps, so a check can be late but does not wait for that work to end.
+The start and the first evaluation run in short steps, so a check can be late but does not wait for that work to end. On a dictionary of 90,000 records, live checks usually answered within 0.6 s. A read from a slow disk can hold one check for 1 to 3 seconds.
+After `ready`, the work after a write runs in the same short steps.
 
-While the server starts, it stops when the event loop handles the signal. One step took 32 seconds on a large dictionary.
-The host can kill the process first. When the server is ready, it allows ten seconds for ordinary work to finish.
+While the server starts, a stop signal ends it at the end of the current short step. On a dictionary of 90,000 records, the server stopped within 0.4 seconds in each phase of a start.
+When the server is ready, it allows ten seconds for ordinary work to finish.
 A write or a checkpoint save can keep it open longer. Wait for exit before you start another writer.
 After a kill, no accepted record is lost. Restart with the same directory. The operating system releases the lock.
 
@@ -120,12 +120,9 @@ A new server id applies only to rows accepted after the restore.
 An index in `semantic-vectors.sqlite` without layout version 1 stays unchanged.
 The server starts. Meaning search stays off. Word pages, exact search, and publication continue.
 
-`coordinator.sqlite` holds one derived format number. It covers the snapshot headers and the event version rows.
-An upgrade that changes this number rebuilds those rows from the accepted records at the first start.
-The rebuild works in pages of 500 records. The server answers live health requests during it. A stop signal ends it.
-The next start repeats an interrupted rebuild. A start with the current number does no rebuild.
-A start also deletes projection rows of an older core version, in pages, even when the format number is current.
-It records the two core versions when that work finishes, so a later start on a current directory does not read those rows again.
+`coordinator.sqlite` holds one number for the format of the stored snapshots. A server refuses a directory with another number.
+A new core version stores derived rows in a new form. The first start of that version deletes the old rows in pages of 500.
+The server answers live health requests during this work. A stop signal ends it, and the next start continues it.
 Do not run an older server version on the same directory after an upgrade. An older writer can leave snapshot rows that the newer server trusts.
 
 ### Stop writes or refuse one key
@@ -208,7 +205,6 @@ npx tsx apps/server/src/semantic-cli.ts --data "$JVC_DATA_DIR" --command retire 
 
 The retire command refuses a generation that is still current or the previous generation.
 With `--job`, status answers for that one generation.
-After an update that changes the stored tables, `status` on a stopped server shows `indexed: 0` until the server started once.
 The indexing guide states the store limits.
 
 ## What AI help can cost
@@ -289,6 +285,9 @@ A `.node-data-lock` directory comes from an older server version. The server ign
 
 If a start ends with `This data directory uses the legacy coordinator blob, which is no longer supported.`, the directory comes from the first prototype.
 The server refuses that directory and does not convert it. Start with a directory that a later server wrote, or with a new empty directory.
+
+If a start ends with `This data directory uses another snapshot format, which this server does not support.`, a different server version wrote the directory.
+The server changes nothing in it. Use the server version that wrote it.
 
 If every request returns HTTP 421, the proxy does not forward the reader `Host` header, and its own upstream name for the server is not a loopback name.
 Configure the proxy to forward the `Host` header, or add that upstream name to `JVC_ALLOWED_HOSTS`.

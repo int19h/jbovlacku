@@ -532,7 +532,17 @@ test("Sequence 1: first request after offline load is a write (all 5 kinds, eval
           const gate = makeGatedRuntime();
           const armed = evalMode === "held" ? gate.arm() : undefined;
           let { service, coordinator } = await openServer(dir, true, gate);
-          assert.equal((await coordinator.load()).snapshot, null);
+          // The start itself publishes the loaded events, before any request.
+          const started = await coordinator.load();
+          assert.notEqual(started.snapshot, null);
+          assert.equal(started.position, started.journal.length);
+          if (!armed) {
+            await service.flushMaterialization();
+            assert.equal(
+              (await coordinator.load()).materialized_position,
+              started.position,
+            );
+          }
 
           await sendFirstWrite(service, kind, base);
           if (armed) {
@@ -616,7 +626,7 @@ test("Sequence 1: first request after offline load is a write (all 5 kinds, eval
   }
 });
 
-test("Sequence 2: cold evaluation without checkpoint after post-load write (all 5 kinds + an older derived format, held and finished)", async () => {
+test("Sequence 2: cold evaluation without checkpoint after post-load write (all 5 kinds, held and finished)", async () => {
   const base = await prepareBaseOfflineLoadedDir();
   try {
     for (const kind of WRITE_KINDS) {
@@ -720,89 +730,6 @@ test("Sequence 2: cold evaluation without checkpoint after post-load write (all 
       }
     }
 
-    // Also test a directory left by an older build: offline-loaded rows missing from
-    // snapshot_event_versions and a derived format number this build does not read.
-    for (const evalMode of ["held", "finished"] as const) {
-      const dir = await makeTempDir(`jvc-seq2-main-damaged-${evalMode}-`);
-      try {
-        await cp(base.baseDir, dir, { recursive: true });
-        const first = await openServer(dir, false);
-        await sendFirstWrite(first.service, "event", base);
-        await first.service.flushMaterialization();
-        const st = await first.coordinator.load();
-        await first.service.prepareEvaluationShutdown();
-        first.coordinator.close();
-
-        // Rewrite SQLite rows to an older derived format: delete the offline-loaded
-        // version rows and remove the format number, so the open path must rebuild
-        // every open row from the accepted events.
-        const db = new DatabaseSync(join(dir, "coordinator.sqlite"));
-        try {
-          const preloadIds = new Set(Object.keys(base.preLoadPlain.events));
-          const allIds = Object.keys(st.events);
-          // Offline-loaded IDs are those present before the 5th write, i.e., imported IDs:
-          for (const id of allIds) {
-            if (!preloadIds.has(id) && st.events[id].position < st.position) {
-              db.prepare(
-                "DELETE FROM snapshot_event_versions WHERE event=?",
-              ).run(id);
-            }
-          }
-          db.exec("DELETE FROM snapshot_format");
-        } finally {
-          db.close();
-        }
-        await rm(join(dir, "evaluation-cache"), {
-          recursive: true,
-          force: true,
-        });
-
-        const gate = makeGatedRuntime();
-        const armed = gate.arm();
-        let { service, coordinator } = await openServer(dir, false, gate);
-        await armed.entered;
-        if (evalMode === "finished") {
-          armed.release();
-          await service.flushMaterialization();
-        }
-        const sixth = makeDefEvent(41, "b", "citka");
-        const r6 = await service.fetch(
-          new Request("http://localhost/api/v1/events", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(sixth),
-          }),
-        );
-        assert.equal(r6.status, 201);
-        if (evalMode === "held") armed.release();
-        await service.flushMaterialization();
-        await assertStateEqualsFullBuild(
-          dir,
-          service,
-          coordinator,
-          base.preLoadSnapshotId,
-          base.preLoadPlain,
-          `seq2/main-damaged/${evalMode}/after-write`,
-        );
-        await service.prepareEvaluationShutdown();
-        coordinator.close();
-
-        ({ service, coordinator } = await openServer(dir, true));
-        await service.flushMaterialization();
-        await assertStateEqualsFullBuild(
-          dir,
-          service,
-          coordinator,
-          base.preLoadSnapshotId,
-          base.preLoadPlain,
-          `seq2/main-damaged/${evalMode}/after-restart`,
-        );
-        await service.prepareEvaluationShutdown();
-        coordinator.close();
-      } finally {
-        await rm(dir, { recursive: true, force: true });
-      }
-    }
   } finally {
     await rm(base.baseDir, { recursive: true, force: true });
   }
@@ -928,60 +855,6 @@ test("Sequence 3: restart with matching checkpoint after offline reload queues b
   }
 });
 
-// The directory that an earlier server leaves after an offline load changed two
-// retained records: every event has an open row, but two rows hold old values. The
-// public copy and the checkpoint copy of the snapshot name the complete inventory.
-async function prepareEarlierServerDir() {
-  const base = await prepareBaseOfflineLoadedDir();
-  const dir = base.baseDir;
-  const first = await openServer(dir, true);
-  await first.service.flushMaterialization();
-  await sendFirstWrite(first.service, "event", base);
-  const changedIds = [
-    base.lateDef.envelope.id,
-    base.preferredVariant.envelope.id,
-  ];
-  const db = new DatabaseSync(join(dir, "coordinator.sqlite"));
-  const openValue = (id: string) =>
-    String(
-      db
-        .prepare(
-          "SELECT value FROM snapshot_event_versions WHERE event=? AND end_revision IS NULL",
-        )
-        .get(id)!.value,
-    );
-  try {
-    const staleValues = new Map(changedIds.map((id) => [id, openValue(id)]));
-    await sendFirstWrite(first.service, "late_body", base);
-    await sendFirstWrite(first.service, "second_signature", base);
-    await first.service.flushMaterialization();
-    const state = await first.coordinator.load();
-    await first.service.prepareEvaluationShutdown();
-    first.coordinator.close();
-
-    for (const [id, value] of staleValues) {
-      db.prepare(
-        "DELETE FROM snapshot_event_versions WHERE event=? AND end_revision IS NULL",
-      ).run(id);
-      db.prepare(
-        "UPDATE snapshot_event_versions SET end_revision=NULL WHERE event=? AND value=?",
-      ).run(id, value);
-      assert.equal(openValue(id), value);
-    }
-    const id = state.snapshot!;
-    assert.equal(
-      db.prepare("SELECT hash FROM checkpoint_snapshot").get()!.hash,
-      id,
-    );
-    // An older build leaves a derived format number this build does not read, so
-    // the open path rebuilds the stale open rows from the accepted events.
-    db.exec("DELETE FROM snapshot_format");
-  } finally {
-    db.close();
-  }
-  return base;
-}
-
 async function restartAndCompare(
   dir: string,
   base: Awaited<ReturnType<typeof prepareBaseOfflineLoadedDir>>,
@@ -1029,18 +902,6 @@ async function restartAndCompare(
   }
 }
 
-test("Sequence 4: a directory of an earlier server with stale version rows agrees with a full build at each restart", async () => {
-  const base = await prepareEarlierServerDir();
-  try {
-    await restartAndCompare(base.baseDir, base, "seq4/restart-1");
-    await restartAndCompare(base.baseDir, base, "seq4/restart-2");
-    await restartAndCompare(base.baseDir, base, "seq4/write", "citka");
-    await restartAndCompare(base.baseDir, base, "seq4/restart-3");
-  } finally {
-    await rm(base.baseDir, { recursive: true, force: true });
-  }
-});
-
 test("Sequence 5: a start finishes when the checkpoint, the public snapshot, and the pointers disagree", async () => {
   const base = await prepareBaseOfflineLoadedDir();
   try {
@@ -1079,8 +940,8 @@ test("Sequence 5: a start finishes when the checkpoint, the public snapshot, and
   }
 });
 
-test("Sequence 6: the server listens at each start on a directory of an earlier server, and SIGTERM ends it", async () => {
-  const base = await prepareEarlierServerDir();
+test("Sequence 6: the server listens at each start after an offline load, and SIGTERM ends it", async () => {
+  const base = await prepareBaseOfflineLoadedDir();
   const root = fileURLToPath(new URL("../../..", import.meta.url));
   const start = async (signalAt: "request" | "listening" | "launch") => {
     const child = spawn(

@@ -13,6 +13,7 @@ import {
 } from "./snapshot-cache.ts";
 import {
   emptyState,
+  freezeValue,
   SnapshotEvents,
   type SnapshotEvent,
   type State,
@@ -21,7 +22,7 @@ import {
   type Snapshot,
 } from "./storage.ts";
 import type { SqliteConnection } from "./sqlite.ts";
-import { eventLoopTurn } from "./event-loop.ts";
+import { eventLoopTurn, Slices } from "./event-loop.ts";
 import {
   hostRecordVersion,
   semanticProjectionVersion,
@@ -44,11 +45,13 @@ interface SnapshotRow {
 }
 /**
  * One durable number covers the public and private headers and the event
- * version rows. Bump it for a change to either stored shape. An absent or
- * different number invalidates all derived snapshot tables together.
+ * version rows. Bump it for a change to either stored shape. A server refuses
+ * a directory with content and an absent or different number.
  */
 const SNAPSHOT_STORAGE_FORMAT = 1;
-const RESET_PAGE_ROWS = 500;
+const CLEANUP_PAGE_ROWS = 500;
+/** A page of a read takes a few milliseconds. */
+const READ_PAGE_ROWS = 256;
 const VERSION_TABLE =
   "CREATE TABLE IF NOT EXISTS snapshot_event_versions (event TEXT NOT NULL, start_revision INTEGER NOT NULL, end_revision INTEGER, value TEXT NOT NULL, PRIMARY KEY(event,start_revision))";
 const VERSION_INDEX =
@@ -59,6 +62,8 @@ export class SqlRowsCoordinator {
   // Only snapshots that `cached_snapshots` holds. `expireSnapshots` bounds both and
   // keeps the last completed one, because a second read from the rows is slow.
   private snapshotCache = new Map<string, Snapshot>();
+  private snapshotReads = new Map<string, Promise<Snapshot | null>>();
+  private loading?: Promise<State>;
   private derivedFormat?: Promise<void>;
   constructor(
     private sql: SqliteConnection,
@@ -134,22 +139,30 @@ export class SqlRowsCoordinator {
       "INSERT OR IGNORE INTO metadata VALUES(1,0,?)",
       JSON.stringify(this.metadata(emptyState())),
     );
+    this.requireSnapshotFormat();
   }
-  /** The stored derived format matches the one this build writes. */
-  protected snapshotFormatCurrent(): boolean {
+  /**
+   * A new directory gets the number of the snapshot format. A directory with
+   * content and another number is refused, because this build cannot read it.
+   */
+  private requireSnapshotFormat() {
+    this.sql.exec(
+      "INSERT OR IGNORE INTO snapshot_format SELECT 1,? WHERE NOT EXISTS(SELECT 1 FROM events) AND NOT EXISTS(SELECT 1 FROM cached_snapshots)",
+      SNAPSHOT_STORAGE_FORMAT,
+    );
     const row = this.sql.exec(
       "SELECT format FROM snapshot_format WHERE id=1",
     )[0];
-    return row !== undefined && Number(row.format) === SNAPSHOT_STORAGE_FORMAT;
+    if (row === undefined || Number(row.format) !== SNAPSHOT_STORAGE_FORMAT)
+      throw new Error(
+        "This data directory uses another snapshot format, which this server does not support.",
+      );
   }
   /**
-   * Bring the derived storage to the current shape before any use, under the
-   * directory lock. An absent or different snapshot format invalidates all
-   * derived snapshot tables together and rebuilds one open version row per
-   * accepted ID from authority. Projection rows of an older core version go
-   * independently, even when the snapshot format is current. Both work in pages
+   * Bring the derived storage to the current core version before any use, under
+   * the directory lock. Projection rows of an older core version go in pages
    * with a turn of the event loop between them, so the startup gate stays live
-   * and a stop signal can end the start. Neither yields inside a transaction.
+   * and a stop signal can end the start. No page yields inside its transaction.
    * One coordinator does the work once. A failed attempt is not remembered.
    */
   async ensureDerivedFormat(): Promise<void> {
@@ -164,7 +177,6 @@ export class SqlRowsCoordinator {
     ));
   }
   private async bringDerivedFormatCurrent(): Promise<void> {
-    if (!this.snapshotFormatCurrent()) await this.resetDerivedSnapshots();
     const host = hostRecordVersion();
     const semantic = semanticProjectionVersion();
     const row = this.sql.exec(
@@ -200,74 +212,17 @@ export class SqlRowsCoordinator {
     const highest = Number(
       this.sql.exec(`SELECT max(rowid) AS last FROM ${table}`)[0]?.last ?? 0,
     );
-    for (let last = 0; last < highest; last += RESET_PAGE_ROWS) {
+    for (let last = 0; last < highest; last += CLEANUP_PAGE_ROWS) {
       await eventLoopTurn();
       this.sql.transaction(() => {
         this.sql.exec(
           `DELETE FROM ${table} WHERE version<>? AND rowid>? AND rowid<=?`,
           version,
           last,
-          last + RESET_PAGE_ROWS,
+          last + CLEANUP_PAGE_ROWS,
         );
       });
     }
-  }
-  private async resetDerivedSnapshots(): Promise<void> {
-    const revision = this.currentRevision();
-    this.sql.transaction(() => {
-      for (const table of [
-        "cached_snapshots",
-        "cached_snapshot_chunks",
-        "snapshot_cache_revisions",
-        "checkpoint_snapshot",
-        "checkpoint_snapshot_chunks",
-        // The number goes first, so a reset that stops at any point leaves
-        // no number over rows it did not finish.
-        "snapshot_format",
-      ])
-        this.sql.exec(`DELETE FROM ${table}`);
-      // Dropping and recreating the large version table is far cheaper than
-      // deleting its rows one by one. The authority tables are untouched.
-      this.sql.exec("DROP TABLE IF EXISTS snapshot_event_versions");
-      this.sql.exec(VERSION_TABLE);
-      this.sql.exec(VERSION_INDEX);
-      this.sql.exec("DROP TABLE IF EXISTS snapshot_version_state");
-    });
-    this.snapshotCache.clear();
-    await eventLoopTurn();
-    let last = "";
-    for (;;) {
-      let count = 0;
-      this.sql.transaction(() => {
-        const rows = this.sql.exec(
-          "SELECT id,value FROM events WHERE id>? ORDER BY id LIMIT ?",
-          last,
-          RESET_PAGE_ROWS,
-        );
-        for (const row of rows) {
-          const id = String(row.id);
-          const { position: _position, ...version } = JSON.parse(
-            String(row.value),
-          ) as StoredEvent;
-          this.sql.exec(
-            "INSERT INTO snapshot_event_versions VALUES(?,?,NULL,?)",
-            id,
-            revision,
-            JSON.stringify(version),
-          );
-          last = id;
-          count++;
-        }
-      });
-      if (!count) break;
-      await eventLoopTurn();
-    }
-    this.sql.transaction(() => {
-      this.sql.exec(
-        "INSERT INTO snapshot_format VALUES(1,?) ON CONFLICT(id) DO UPDATE SET format=excluded.format",
-        SNAPSHOT_STORAGE_FORMAT,
-      );
-    });
   }
   async getVerifiedRecord(
     binding: VerifiedRecordBinding,
@@ -481,28 +436,60 @@ export class SqlRowsCoordinator {
       JSON.stringify(this.metadata(state)),
     );
   }
-  async load(): Promise<State> {
-    return this.sql.transaction(() => {
-      const metadata = JSON.parse(
-        String(this.sql.exec("SELECT state FROM metadata WHERE id=1")[0].state),
-      );
+  /** Concurrent calls share one read, so they get the same state object. */
+  load(): Promise<State> {
+    return (this.loading ??= this.readState().finally(() => {
+      this.loading = undefined;
+    }));
+  }
+  /**
+   * Reads the accepted state in pages, with turns between them. A commit in a
+   * turn changes the revision. The read then starts again, and it finds the
+   * state that the commit left in memory.
+   */
+  private async readState(): Promise<State> {
+    for (;;) {
+      const metadata = await this.loadMetadata();
       if (this.loaded && this.loaded.revision === metadata.revision)
         return this.loaded;
-      const rows = this.sql.exec("SELECT id,value FROM events ORDER BY id");
+      const slices = new Slices();
+      const events: Record<string, StoredEvent> = {};
+      await this.readPages(
+        slices,
+        "",
+        (last) =>
+          this.sql.exec(
+            "SELECT id,value FROM events WHERE id>? ORDER BY id LIMIT ?",
+            last,
+            READ_PAGE_ROWS,
+          ),
+        (row) => {
+          const id = String(row.id);
+          events[id] = JSON.parse(String(row.value)) as StoredEvent;
+          return id;
+        },
+      );
+      const journal: State["journal"] = [];
+      await this.readPages(
+        slices,
+        -1,
+        (last) =>
+          this.sql.exec(
+            "SELECT position,id FROM receipts WHERE position>? ORDER BY position LIMIT ?",
+            last,
+            READ_PAGE_ROWS,
+          ),
+        (row) => {
+          const position = Number(row.position);
+          journal.push({ position, id: String(row.id) });
+          return position;
+        },
+      );
+      if (this.currentRevision() !== metadata.revision) continue;
       const state: State = {
         ...metadata,
-        events: Object.fromEntries(
-          rows.map((row) => [
-            String(row.id),
-            JSON.parse(String(row.value)) as StoredEvent,
-          ]),
-        ),
-        journal: this.sql
-          .exec("SELECT position,id FROM receipts ORDER BY position")
-          .map((row) => ({
-            position: Number(row.position),
-            id: String(row.id),
-          })),
+        events,
+        journal,
         selections: this.sql
           .exec("SELECT hash FROM selections ORDER BY hash")
           .map((row) => String(row.hash)),
@@ -513,55 +500,106 @@ export class SqlRowsCoordinator {
       this.loaded = state;
       this.contentKey = Symbol();
       return state;
-    });
+    }
   }
-  private readSnapshot(id: string): Snapshot | null {
-    if (
-      !this.sql.exec("SELECT hash FROM cached_snapshots WHERE hash=?", id)
-        .length
-    ) {
+  /** Reads rows in the order of a key. `take` returns the key of its row. */
+  private async readPages<K>(
+    slices: Slices,
+    last: K,
+    page: (last: K) => Record<string, unknown>[],
+    take: (row: Record<string, unknown>) => K,
+  ): Promise<void> {
+    for (;;) {
+      const rows = page(last);
+      for (const row of rows) last = take(row);
+      if (rows.length < READ_PAGE_ROWS) return;
+      await slices.pause();
+    }
+  }
+  private hasSnapshot(id: string): boolean {
+    return (
+      this.sql.exec("SELECT hash FROM cached_snapshots WHERE hash=?", id)
+        .length > 0
+    );
+  }
+  /**
+   * Reads one stored header and the event rows of its revision in pages, with
+   * turns between them. A commit in a turn closes a row only at a later
+   * revision, so the rows of a retained header do not change. They can go when
+   * the header expires, so the same header must still be there at the end.
+   */
+  private async decodeSnapshot(header: () => string): Promise<Snapshot | null> {
+    const slices = new Slices();
+    for (;;) {
+      const text = header();
+      if (!text) return null;
+      // The format number gates these tables on open, so a stored header here is
+      // always in the current shape.
+      const { event_revision, value } = JSON.parse(text) as SnapshotRow;
+      const bodies = new Set<string>();
+      const entries: [string, SnapshotEvent][] = [];
+      await this.readPages(
+        slices,
+        "",
+        (last) =>
+          this.sql.exec(
+            "SELECT event,value FROM snapshot_event_versions WHERE event>? AND start_revision<=? AND (end_revision IS NULL OR end_revision>?) ORDER BY event LIMIT ?",
+            last,
+            event_revision,
+            event_revision,
+            READ_PAGE_ROWS,
+          ),
+        (row) => {
+          const id = String(row.event);
+          const event = freezeValue(
+            JSON.parse(String(row.value)) as SnapshotEvent,
+          );
+          if (event.body_hash !== null) bodies.add(event.body_hash);
+          entries.push([id, event]);
+          return id;
+        },
+      );
+      if (header() !== text) continue;
+      const events = SnapshotEvents.fromSortedEntries(entries);
+      await slices.pause();
+      const snapshot: Snapshot = {
+        ...value,
+        events,
+        bodies: [...bodies].sort(),
+      };
+      freezeSnapshotCache(snapshot);
+      return snapshot;
+    }
+  }
+  /** Concurrent calls for one snapshot share its read. */
+  async getSnapshot(id: string): Promise<Snapshot | null> {
+    if (!this.hasSnapshot(id)) {
       this.snapshotCache.delete(id);
       return null;
     }
     const cached = this.snapshotCache.get(id);
     if (cached) return cached;
-    const text = this.sql
-      .exec(
-        "SELECT value FROM cached_snapshot_chunks WHERE hash=? ORDER BY position",
-        id,
+    let read = this.snapshotReads.get(id);
+    if (!read) {
+      read = this.decodeSnapshot(() =>
+        this.sql
+          .exec(
+            "SELECT value FROM cached_snapshot_chunks WHERE hash=? ORDER BY position",
+            id,
+          )
+          .map((row) => String(row.value))
+          .join(""),
       )
-      .map((row) => String(row.value))
-      .join("");
-    const snapshot = this.decodeSnapshot(text);
-    this.snapshotCache.set(id, snapshot);
-    return snapshot;
-  }
-  private decodeSnapshot(text: string): Snapshot {
-    // The derived format number gates these tables on open, so a stored header
-    // here is always in the current shape.
-    const { event_revision, value } = JSON.parse(text) as SnapshotRow;
-    const bodies = new Set<string>();
-    const entries = this.sql
-      .exec(
-        "SELECT event,value FROM snapshot_event_versions WHERE start_revision<=? AND (end_revision IS NULL OR end_revision>?) ORDER BY event",
-        event_revision,
-        event_revision,
-      )
-      .map((row): [string, SnapshotEvent] => {
-        const event = JSON.parse(String(row.value)) as SnapshotEvent;
-        if (event.body_hash !== null) bodies.add(event.body_hash);
-        return [String(row.event), event];
-      });
-    const snapshot: Snapshot = {
-      ...value,
-      events: SnapshotEvents.fromSortedEntries(entries),
-      bodies: [...bodies].sort(),
-    };
-    freezeSnapshotCache(snapshot);
-    return snapshot;
-  }
-  async getSnapshot(id: string): Promise<Snapshot | null> {
-    return this.sql.transaction(() => this.readSnapshot(id));
+        .then((snapshot) => {
+          // It can expire in the last turn. The cache holds retained ones only.
+          if (snapshot && this.hasSnapshot(id))
+            this.snapshotCache.set(id, snapshot);
+          return snapshot;
+        })
+        .finally(() => this.snapshotReads.delete(id));
+      this.snapshotReads.set(id, read);
+    }
+    return read;
   }
   async getSnapshotRevision(id: string): Promise<number | null> {
     const row = this.sql.exec(
@@ -570,18 +608,17 @@ export class SqlRowsCoordinator {
     )[0];
     return row ? Number(row.revision) : null;
   }
+  /** This private snapshot does not enter the memory cache of the public ones. */
   async getCheckpointSnapshot(id: string): Promise<Snapshot | null> {
-    return this.sql.transaction(() => {
+    return this.decodeSnapshot(() => {
       const row = this.sql.exec(
         "SELECT hash FROM checkpoint_snapshot WHERE id=1",
       )[0];
-      if (row?.hash !== id) return null;
-      const text = this.sql
+      if (row?.hash !== id) return "";
+      return this.sql
         .exec("SELECT value FROM checkpoint_snapshot_chunks ORDER BY position")
         .map((chunk) => String(chunk.value))
         .join("");
-      // This private snapshot does not enter the memory cache of the public ones.
-      return text ? this.decodeSnapshot(text) : null;
     });
   }
   protected retainCheckpointSnapshot(id: string): boolean {
@@ -618,13 +655,10 @@ export class SqlRowsCoordinator {
     this.snapshotCache.set(snapshot.snapshot, snapshot);
   }
   private cacheSnapshot(snapshot: Snapshot, revision: number) {
-    if (
-      this.sql.exec(
-        "SELECT hash FROM cached_snapshots WHERE hash=?",
-        snapshot.snapshot,
-      ).length
-    ) {
-      const old = this.readSnapshot(snapshot.snapshot);
+    if (this.hasSnapshot(snapshot.snapshot)) {
+      // Only a copy in memory is compared. A read of all rows takes too long
+      // inside the transaction of a write.
+      const old = this.snapshotCache.get(snapshot.snapshot);
       if (
         old &&
         old !== snapshot &&

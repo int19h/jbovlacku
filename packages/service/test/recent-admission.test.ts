@@ -826,59 +826,6 @@ test("B12 an ordinary rejected admission adds no submission", async (context) =>
   }
 });
 
-test("a derived format reset keeps only the public submission", async (context) => {
-  const dir = await directory("jvc-recent-format-");
-  context.after(() => rm(dir, { recursive: true, force: true }));
-  const clock = 30;
-  const { path, coordinator, service } = openService(dir, () => clock);
-  const author = new Uint8Array(32).fill(51);
-  const other = new Uint8Array(32).fill(52);
-  const publish = (key: Uint8Array, spelling: string, text: string, nonce: string) => {
-    const drafted = definitionBody(spelling, text);
-    return createEvent(
-      key,
-      [],
-      nonce,
-      {
-        kind: "definition.publish",
-        word: wordId(drafted.word),
-        language: "en",
-        parents: [],
-        origin: "native",
-      },
-      drafted.body,
-    );
-  };
-  const first = publish(author, "klama", "goes", "a".repeat(32));
-  const posted = await service.fetch(
-    new Request("http://localhost/api/v1/events", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(first),
-    }),
-  );
-  assert.equal(posted.status, 201);
-  const second = publish(other, "cukta", "book", "b".repeat(32));
-  const direct = await service.admit(utf8(JSON.stringify(second)));
-  assert.equal(direct.status, 201);
-  coordinator.close();
-  const database = new DatabaseSync(path);
-  database.exec(
-    "INSERT INTO snapshot_format VALUES(1,99) ON CONFLICT(id) DO UPDATE SET format=99",
-  );
-  const format = database.prepare("SELECT format FROM snapshot_format WHERE id=1").get() as {
-    format: number;
-  };
-  database.close();
-  assert.equal(Number(format.format), 99);
-  const reopened = new SqliteCoordinator(path);
-  await reopened.ensureDerivedFormat();
-  reopened.close();
-  assert.deepEqual(rows(path), [
-    { number: 1, event: first.envelope.id, admitted_at: clock, server: SERVER },
-  ]);
-});
-
 test("the server name is checked when the service starts", async (context) => {
   const dir = await directory("jvc-recent-name-");
   context.after(() => rm(dir, { recursive: true, force: true }));

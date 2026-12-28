@@ -1200,10 +1200,6 @@ test("the operator guide lists every generation and retires the unused one", asy
   assert.equal(sample(false, true, "server").entries, 1);
   assert.equal(sample(false, false, "operator").state, "paused");
   assert.equal(sample(false, false, "operator").entries, 1);
-  assert.match(
-    section,
-    /After an update that changes the stored tables, `status` on a stopped server shows `indexed: 0` until the server started once\./,
-  );
   const base = process.env.JVC_TEST_ROOT ?? tmpdir();
   await mkdir(base, { recursive: true });
   const directory = await mkdtemp(join(base, "operator-guide-"));
