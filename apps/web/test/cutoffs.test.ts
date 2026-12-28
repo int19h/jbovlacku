@@ -17,7 +17,12 @@ import {
   wordAnswer,
   type Signed,
 } from "./retire-rig.ts";
-import { createSuccessor, tickHandoverApprovals } from "./helpers.ts";
+import {
+  createIdentity,
+  createSuccessor,
+  tickHandoverApprovals,
+} from "./helpers.ts";
+import { typeRichText } from "./rich-helpers.ts";
 
 /** The words of the specification, each used once for a record. */
 const EXCLUDED =
@@ -537,6 +542,55 @@ for (const keeps of ["the view", "nothing"] as const)
     }
   });
 
+for (const state of ["cut off", "waiting"] as const)
+  test(`a person can take back a judgment of a ${state} definition without a body, and cannot give one`, async ({
+    page,
+  }) => {
+    const spelling =
+      state === "cut off"
+        ? spellingFor("bunre", "binre")
+        : spellingFor("cunmo", "cinmu");
+    const [author, reader] = [new Signatory(), new Signatory()];
+    const definition = define(author, spelling, "is not stored for");
+    const id = idOf(definition);
+    // The server never gets this record, so a later notice cannot be decided.
+    if (state === "waiting") vote(author, id, "bless");
+    await deliver(
+      page,
+      { ...definition, body: null },
+      reader.bless(id),
+      notice(author),
+    );
+    const answer = await wordAnswer(page, spelling);
+    expect(
+      answer[
+        state === "waiting" ? "cutoff_pending" : "outside_retained_history"
+      ].definitions,
+    ).toEqual([id]);
+    await signIn(page, reader);
+    await openInApp(page, `/word/${spelling}`);
+    await expect(recordRow(page, id)).toBeVisible();
+    await expect(recordRow(page, id).getByRole("button")).toHaveCount(0);
+    await openInApp(page, definitionPath(id));
+    await received(page);
+    await says(
+      page.locator("article.definition"),
+      ...(state === "waiting" ? [PENDING] : [EXCLUDED, MISSING]),
+    );
+    await page.locator("details.judgment-details > summary").click();
+    const clear = page.getByRole("button", { name: "Clear my judgment" });
+    await expect(clear).toBeVisible();
+    await expect(page.getByRole("button", { name: "Endorse" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Oppose" })).toHaveCount(0);
+    await clear.click();
+    await expect(page.locator("#app > [role=status]")).toContainText(
+      "Your judgment is cleared.",
+    );
+    expect(
+      (await saved(page)).map((event) => event.envelope.header.action),
+    ).toEqual([{ kind: "judgment.set", target: id, value: "clear" }]);
+  });
+
 test("a transfer to its own key says to choose another key", async ({
   page,
 }) => {
@@ -815,6 +869,84 @@ test("the page of a key shows one snapshot from its name to its last record", as
   await page.goto(person);
   await says(activityRow(page, idOf(definition)), EXCLUDED, DEFINITION);
   await expect(main(page)).toContainText(HAS_NOTICE);
+});
+
+/** Holds the first activity read. The server then no longer has the snapshot. */
+async function lateActivity(page: Page) {
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  let first = true;
+  await page.route("**/api/v1/identities/*/activity*", async (route) => {
+    if (!first) return route.continue();
+    first = false;
+    await held;
+    await route.fulfill({
+      status: 410,
+      json: {
+        code: "snapshot_expired",
+        message: "Snapshot is not published or retained.",
+      },
+    });
+  });
+  return release;
+}
+const LOSES =
+  "The refresh draws this page again. It drops text and choices here that you did not save or sign.";
+/** Presses the refresh of the page of a key and expects the focus on its name. */
+async function refreshKey(page: Page) {
+  await expect(main(page)).toContainText(LOSES);
+  await page
+    .getByRole("button", { name: "Refresh the profile" })
+    .press("Enter");
+  await expect(main(page).getByRole("heading", { level: 1 })).toBeFocused();
+  await expect(main(page)).not.toContainText("Activity is unavailable");
+}
+
+test("a late activity answer keeps what a person typed in the profile editor", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  const release = await lateActivity(page);
+  await page.getByRole("link", { name: "Edit public profile" }).click();
+  const editor = page.getByRole("region", { name: "Edit public profile" });
+  const name = editor.getByLabel("Name", { exact: true });
+  const bio = editor.getByRole("textbox", { name: "Biography" });
+  const links = editor.getByLabel("Links", { exact: true });
+  await name.fill("la .alis.");
+  await typeRichText(bio, "mi tavla bau la lojban");
+  await links.fill("https://example.org/alice");
+  await editor
+    .getByRole("button", { name: "Preview the signed claim" })
+    .click();
+  const preview = page.getByRole("region", { name: "Profile preview" });
+  await expect(preview).toContainText("la .alis.");
+  release();
+  await expect(main(page)).toContainText("Activity is unavailable");
+  await expect(name).toHaveValue("la .alis.");
+  await expect(bio).toContainText("mi tavla bau la lojban");
+  await expect(links).toHaveValue("https://example.org/alice");
+  await expect(preview).toContainText("la .alis.");
+  await refreshKey(page);
+  await expect(name).toHaveValue("");
+});
+
+test("a late activity answer keeps an open trust panel, and the refresh then shows the records", async ({
+  page,
+}) => {
+  const author = new Signatory();
+  const definition = define(author, spellingFor("tundo", "tindo"), "is by");
+  await deliver(page, definition);
+  await createIdentity(page);
+  const release = await lateActivity(page);
+  await openInApp(page, `/identity/${encodeURIComponent(author.id)}`);
+  await page.getByRole("button", { name: "Trust their judgments" }).click();
+  const panel = main(page).getByRole("region", { name: /^Trust / });
+  await expect(panel).toBeVisible();
+  release();
+  await expect(main(page)).toContainText("Activity is unavailable");
+  await expect(panel).toBeVisible();
+  await refreshKey(page);
+  await expect(activityRow(page, idOf(definition))).toBeVisible();
 });
 
 /** Waits until the server shows the records of this browser in its view. */

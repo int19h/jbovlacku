@@ -242,7 +242,7 @@ test("reading preferences change orthography and preserve scores and singleton l
     .locator(".judgment .score")
     .allTextContents();
   await articles.last().getByRole("button", { name: "Oppose" }).click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign opposition");
   await expect(page.getByRole("status")).toHaveText(
     "Your opposition is published.",
   );
@@ -336,7 +336,7 @@ test("word score details open by keyboard and list every supplied incoming ident
               session: {},
               store: { overlay: async () => null },
             } as any,
-            { id: "test", word: "test", describe: () => "test" },
+            { id: "test", word: "test", choice: { name: "test", sentence: null, details: [] } },
             { score, unavailable: false, personal } as any,
           ),
         );
@@ -425,7 +425,11 @@ test("conflicted judgments expose both branches and Clear even when scores are u
         document.querySelector("[role=status]")!.textContent = message;
       },
     };
-    const target = { id: "test", word: null, describe: () => "test" };
+    const target = {
+      id: "test",
+      word: null,
+      choice: { name: "test", sentence: null, details: [] },
+    };
     document
       .querySelector("main")!
       .append(

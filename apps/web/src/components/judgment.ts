@@ -32,14 +32,18 @@ import { onDisconnect } from "../lib/lifetime.ts";
 import { actsOn, clear, redraw } from "../lib/redraw.ts";
 import { describeProfile } from "../model/profiles.ts";
 import { influenceText, routeNote } from "../model/reviewers.ts";
+import {
+  judgmentChoice,
+  type ChoiceTarget,
+} from "./choice-description.ts";
 
 export interface JudgmentTarget {
   /** Definition event ID or rafsi pair ID. */
   id: string;
   /** Word ID for cache refresh. */
   word: string | null;
-  /** Short description for the unlock prompt, such as "Endorsing cukta". */
-  describe: (value: JudgmentValue) => string;
+  /** The facts that name the target to a reader in the signing dialogs. */
+  choice: ChoiceTarget;
   /** Known spelling of the target definition, saved in the local label when signing. */
   spelling?: string;
 }
@@ -105,8 +109,12 @@ async function signJudgment(
   const identity = app.session.identity;
   const canUseChoice = () =>
     !busy.has(target.id) && (!identity || identity === app.session.identity);
-  await app.session.requireUnlocked(target.describe(choice.value), async () => {
-    if (!canUseChoice() || !(await app.session.firstSignatureDisclosure()))
+  const desc = judgmentChoice(target.choice, choice.value);
+  await app.session.requireUnlocked(desc, async () => {
+    if (
+      !canUseChoice() ||
+      !(await app.session.firstSignatureDisclosure(desc))
+    )
       return;
     if (!canUseChoice()) return;
     setBusy(target.id, true);
@@ -792,7 +800,9 @@ function renderOwnActions(
     if (state.known && state.conflicted)
       nodes.push(
         p(
-          "Your judgment conflicts between devices. Choose Endorse, Oppose, or Clear to resolve both records.",
+          target.choice.unavailable
+            ? "Your judgment conflicts between devices. Clear it to resolve both records."
+            : "Your judgment conflicts between devices. Choose Endorse, Oppose, or Clear to resolve both records.",
         ),
         await conflictBranches(app, state.events),
       );
@@ -800,13 +810,15 @@ function renderOwnActions(
       state.known &&
       (state.conflicted || (state.value && state.value !== "clear"))
     ) {
-      const choices: [string, JudgmentValue][] = state.conflicted
-        ? [
-            ["Endorse", "bless"],
-            ["Oppose", "curse"],
-            ["Clear my judgment", "clear"],
-          ]
-        : [["Clear my judgment", "clear"]];
+      // A card with no readable text offers only Clear, even for a conflict.
+      const choices: [string, JudgmentValue][] =
+        state.conflicted && !target.choice.unavailable
+          ? [
+              ["Endorse", "bless"],
+              ["Oppose", "curse"],
+              ["Clear my judgment", "clear"],
+            ]
+          : [["Clear my judgment", "clear"]];
       nodes.push(
         actsOn(
           el(

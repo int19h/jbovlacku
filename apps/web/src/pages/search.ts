@@ -75,13 +75,14 @@ import {
   judgmentControl,
   updateJudgmentControl,
 } from "../components/judgment.ts";
+import type { ChoiceTarget } from "../components/choice-description.ts";
 import {
   attribution,
   identityLink,
   sourceDate,
 } from "../components/attribution.ts";
 import { zbalermorna } from "../lib/zbalermorna.ts";
-import { placeMarker } from "../model/richtext.ts";
+import { placeMarker, plainText } from "../model/richtext.ts";
 import { appendReadRetry } from "../components/readretry.ts";
 
 const PAGE_SIZE = 20;
@@ -1078,12 +1079,18 @@ function hitRow(
         );
     }
   }
+  const choice: ChoiceTarget = {
+    name: `${hit.word.spelling} · ${languageName(language)}`,
+    sentence: hit.preview?.full_text ?? hit.preview?.plain_text ?? null,
+    unavailable: !hit.preview,
+    shortened: !!hit.preview && hit.preview.full_text === undefined,
+    details: [["Record", previewId]],
+  };
   const target = {
     id: previewId,
     word: hit.word_id,
     spelling: hit.word.spelling,
-    describe: (value: string) =>
-      `${value === "bless" ? "Endorsing" : value === "curse" ? "Opposing" : "Clearing your judgment on"} ${hit.word.spelling}`,
+    choice,
   };
   // Scores and attribution need the word response and the definition envelope.
   if (remote) {
@@ -1161,7 +1168,13 @@ function hitRow(
       try {
         const record = await loadDefinition(previewId, remote.snapshot);
         if (!context.live()) return;
-        if (record.body) previewRich(textNode, record.body.text, query);
+        if (record.body) {
+          previewRich(textNode, record.body.text, query);
+          // The row now holds the whole text, so the choice names it in full.
+          choice.sentence = plainText(record.body.text).trim();
+          choice.shortened = false;
+          choice.unavailable = false;
+        }
         // The signed record gives the full attribution line, as on a row
         // without preview fields. Without its body, the record line would
         // lose the source author, date, and notes link, so a row whose
@@ -1206,6 +1219,12 @@ function hitRow(
     // Local grouping keeps the preview entry first, so the row reads it in
     // O(1) instead of scanning every entry of the hit.
     const entry = previewEntryForHit(hit as LocalHit, previewId);
+    // A local entry holds the whole text (v1 and v2), so the choice names it in full.
+    if (entry) {
+      choice.sentence = entry.plain_text;
+      choice.shortened = false;
+      choice.unavailable = false;
+    }
     if (entry && isV2(entry)) {
       if (entry.attribution) {
         const author = entry.attribution.author;

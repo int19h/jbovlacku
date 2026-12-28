@@ -66,6 +66,7 @@ import {
   scoreSlot,
   type ScoreSlot,
 } from "../components/judgment.ts";
+import { pairTarget } from "../components/choice-description.ts";
 import {
   identityLink,
   identityProfile,
@@ -1498,8 +1499,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       {
         id: entry.assignment,
         word: id,
-        describe: (value: string) =>
-          `${value === "bless" ? "Endorsing" : value === "curse" ? "Opposing" : "Clearing your judgment on"} rafsi ${rafsi} for ${namedSpelling}`,
+        choice: pairTarget(rafsi, namedSpelling, entry.assignment),
       },
       {
         ...pairScore,

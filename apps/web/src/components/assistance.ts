@@ -414,6 +414,24 @@ const runners = new WeakMap<HTMLElement, () => Promise<boolean>>();
 export async function runAssistance(control: HTMLElement) {
   return (await runners.get(control)?.()) ?? false;
 }
+/** Counts author edits on one saver. Saving a suggestion does not count. */
+const authorEditCounts = new WeakMap<
+  DraftSaver,
+  { edits: number; quiet: boolean }
+>();
+function authorEdits(saver: DraftSaver): { edits: number; quiet: boolean } {
+  const existing = authorEditCounts.get(saver);
+  if (existing) return existing;
+  const state = { edits: 0, quiet: false };
+  authorEditCounts.set(saver, state);
+  const touch = saver.touch.bind(saver);
+  saver.touch = () => {
+    if (!state.quiet) state.edits += 1;
+    touch();
+  };
+  return state;
+}
+
 export function assistanceAction(
   app: App,
   draft: Draft,
@@ -444,7 +462,9 @@ export function assistanceAction(
   let workingLine: HTMLElement | null = null;
   let workingText: HTMLElement | null = null;
   let showIdle = false;
+  let forceReview = false;
   let disposed = false;
+  const edits = authorEdits(saver);
   let profile: ConsentProfile | undefined;
   interface Run {
     controller: AbortController;
@@ -462,7 +482,12 @@ export function assistanceAction(
   const save = () => {
     if (draft.ai) draft.ai.changes = (draft.ai.changes ?? 0) + 1;
     retainAssistance(draft);
-    saver.touch();
+    edits.quiet = true;
+    try {
+      saver.touch();
+    } finally {
+      edits.quiet = false;
+    }
     box.dispatchEvent(new CustomEvent("assist-change", { bubbles: true }));
   };
   const refreshPage = async () => {
@@ -1074,13 +1099,21 @@ export function assistanceAction(
     );
     const existingBlock = existingWordBlock(r);
     if (existingBlock) panel.append(existingBlock);
-    const stale = draftFingerprint(draft) !== r.fingerprint;
-    let reviewed = !stale;
-    let reviewedFingerprint = draftFingerprint(draft);
-    if (stale) {
+    const reviewAgain = forceReview;
+    forceReview = false;
+    const requestMismatch = draftFingerprint(draft) !== r.fingerprint;
+    const mustReview = requestMismatch || reviewAgain;
+    let reviewed = !mustReview;
+    const paintFingerprint = draftFingerprint(draft);
+    const paintEdits = edits.edits;
+    const sameAsPaint = () =>
+      draftFingerprint(draft) === paintFingerprint && edits.edits === paintEdits;
+    if (mustReview) {
       panel.append(
         p(
-          "The draft changed while this suggestion was made. Compare the current fields with the suggestion before replacing them.",
+          reviewAgain
+            ? "The draft changed. Compare again."
+            : "The draft changed while this suggestion was made. Compare the current fields with the suggestion before replacing them.",
           "notice",
         ),
         el(
@@ -1142,8 +1175,9 @@ export function assistanceAction(
     if (invalid) panel.append(el("pre", { text: json(result.proposals) }));
     const canApply = () => {
       if (!reviewed) return false;
-      if (draftFingerprint(draft) !== reviewedFingerprint) {
-        queueMicrotask(render);
+      if (!sameAsPaint()) {
+        forceReview = true;
+        render();
         return false;
       }
       return true;
@@ -1154,7 +1188,8 @@ export function assistanceAction(
       async () => {
         if (!reviewed || needsNoteChoice) return;
         // Recheck at the time of the click. A late edit cannot bypass the stale comparison.
-        if (draftFingerprint(draft) !== reviewedFingerprint) {
+        if (!sameAsPaint()) {
+          forceReview = true;
           render();
           return;
         }
@@ -1193,14 +1228,18 @@ export function assistanceAction(
       { class: "btn btn-primary" },
     );
     accept.disabled = !reviewed || !!invalid || !!needsNoteChoice;
-    if (stale)
+    if (mustReview)
       panel.append(
         checkbox(
           "I reviewed the newer fields and want to replace them",
           false,
           (value) => {
+            if (!sameAsPaint()) {
+              forceReview = true;
+              render();
+              return;
+            }
             reviewed = value;
-            reviewedFingerprint = draftFingerprint(draft);
             accept.disabled = !reviewed || !!invalid || !!needsNoteChoice;
             for (const add of panel.querySelectorAll<HTMLButtonElement>(
               'button[aria-label^="Add "]',

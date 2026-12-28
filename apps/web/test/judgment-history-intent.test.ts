@@ -15,6 +15,9 @@ import {
   touch,
 } from "./helpers.ts";
 import type { Envelope } from "../src/model/types.ts";
+import { Signatory, deliver, signIn, startCore } from "./retire-rig.ts";
+
+test.beforeAll(startCore);
 
 const changed = /Your judgment changed. Nothing was signed/;
 const status = (page: Page) => page.locator("#app > [role=status]");
@@ -105,7 +108,7 @@ async function endorseCukta(page: Page, target: string, first = true) {
   const button = endorse(block(page, target));
   await expect(button).toHaveAttribute("aria-pressed", "false");
   await button.click();
-  if (first) await acceptFirstSignature(page);
+  if (first) await acceptFirstSignature(page, "Sign endorsement");
   await expect(status(page)).toHaveText("Your endorsement is published.");
 }
 
@@ -123,7 +126,7 @@ test("importing a backup leaves the endorsement that the unpressed arrow never p
     await restored.goto("/word/cukta");
     await endorse(block(restored, target)).click();
     await expect(restored.locator("main .notice").first()).toContainText(
-      "Endorsing cukta will continue",
+      "Endorsing cukta · English will continue",
     );
     const form = restored.getByRole("form", {
       name: "Import an encrypted backup",
@@ -135,7 +138,7 @@ test("importing a backup leaves the endorsement that the unpressed arrow never p
     });
     await form.getByLabel("Backup passphrase").fill(PASSPHRASE);
     await form.getByRole("button", { name: "Open backup locally" }).click();
-    await acceptFirstSignature(restored);
+    await acceptFirstSignature(restored, "Sign endorsement");
     await expect(status(restored)).toHaveText(changed);
     expect(signed).toHaveLength(0);
     expect(await localActions(restored)).toBe(0);
@@ -176,7 +179,7 @@ for (const path of ["word", "definition"] as const)
         : page.locator("article.definition").first();
     try {
       await endorse(block(page, cukta1)).click();
-      await acceptFirstSignature(page);
+      await acceptFirstSignature(page, "Sign endorsement");
       // The page leaves during the upload, and no server says what came of it.
       await expect.poll(() => sent.length).toBe(1);
       expect(await localActions(page)).toBe(1);
@@ -236,7 +239,7 @@ for (const reader of ["search", "rafsi", "rafsi-pair"] as const)
       const current = endorse(entry(other));
       await expect(current).toHaveAttribute("aria-pressed", "false");
       await current.click();
-      await acceptFirstSignature(other);
+      await acceptFirstSignature(other, "Sign endorsement");
       await expect(status(other)).toHaveText("Your endorsement is published.");
       const signed = posts(page);
       const count = await localActions(page);
@@ -261,6 +264,221 @@ for (const reader of ["search", "rafsi", "rafsi-pair"] as const)
     }
   });
 
+test("a pair judgment names its pair in the first-signature notice", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await openInApp(page, "/rafsi/cku");
+  const entry = page.locator("section.definition").first();
+  const oppose = entry.getByRole("button", { name: "Oppose", exact: true });
+  await expect(oppose).toHaveAttribute("aria-pressed", "false");
+  const sent = posts(page);
+  await oppose.click();
+  const notice = page.getByRole("dialog", {
+    name: "Before your first public signature",
+  });
+  await expect(notice).toBeVisible();
+  await expect(
+    notice.getByText("Opposing cku for cukta", { exact: true }),
+  ).toBeVisible();
+  await notice
+    .locator("details.disclosure > summary")
+    .filter({ hasText: "Details" })
+    .click();
+  await expect(notice).toContainText(fixture().pair);
+  await notice
+    .getByRole("button", { name: "Sign opposition", exact: true })
+    .click();
+  await expect(status(page)).toHaveText("Your opposition is published.");
+  expect(sent.map((envelope) => envelope.header.action)).toEqual([
+    { kind: "judgment.set", target: fixture().pair, value: "curse" },
+  ]);
+});
+
+test("refusing the pair notice signs nothing", async ({ page }) => {
+  await createIdentity(page);
+  await openInApp(page, "/rafsi/cku");
+  const entry = page.locator("section.definition").first();
+  const sent = posts(page);
+  await entry.getByRole("button", { name: "Oppose", exact: true }).click();
+  const notice = page.getByRole("dialog", {
+    name: "Before your first public signature",
+  });
+  await notice.getByRole("button", { name: "Not now", exact: true }).click();
+  await expect(notice).toHaveCount(0);
+  expect(sent).toHaveLength(0);
+  expect(await localActions(page)).toBe(0);
+});
+
+test("the unlock prompt names the pair judgment", async ({ page }) => {
+  await createIdentity(page);
+  await page.getByRole("button", { name: "Lock", exact: true }).click();
+  await expect(page.getByText("Locked", { exact: true })).toBeVisible();
+  await openInApp(page, "/rafsi/cku");
+  const entry = page.locator("section.definition").first();
+  const sent = posts(page);
+  await entry.getByRole("button", { name: "Oppose", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Unlock your key" });
+  await expect(
+    dialog.getByText("Opposing cku for cukta needs your signature."),
+  ).toBeVisible();
+  await dialog.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+  await dialog.getByRole("button", { name: "Unlock", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const notice = page.getByRole("dialog", {
+    name: "Before your first public signature",
+  });
+  await expect(
+    notice.getByText("Opposing cku for cukta", { exact: true }),
+  ).toBeVisible();
+  await notice
+    .getByRole("button", { name: "Sign opposition", exact: true })
+    .click();
+  await expect(status(page)).toHaveText("Your opposition is published.");
+  expect(sent.map((envelope) => envelope.header.action)).toEqual([
+    { kind: "judgment.set", target: fixture().pair, value: "curse" },
+  ]);
+});
+
+test("a definition with no readable text draws no arrows, but keeps Clear for an own judgment", async ({
+  page,
+}) => {
+  const id = fixture().definitions.cukta2;
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  await block(page, id).getByRole("button", { name: "Endorse" }).click();
+  await acceptFirstSignature(page, "Sign endorsement");
+  await expect(status(page)).toHaveText("Your endorsement is published.");
+  // Now the body cannot be read. The card draws no Endorse or Oppose, but a
+  // judgment of one's own can still be taken back.
+  await page.route("**/api/v1/bodies/**", (route) => route.abort("failed"));
+  await page.goto(`/definition/${encodeURIComponent(id)}`);
+  await expect(
+    page.getByRole("heading", { name: "Definition", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Endorse" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Oppose" })).toHaveCount(0);
+  await page.locator("details.judgment-details > summary").click();
+  await expect(
+    page.getByRole("button", { name: "Clear my judgment" }),
+  ).toBeVisible();
+});
+
+test("a body-less card offers only Clear even when own judgments conflict", async ({
+  page,
+}) => {
+  const id = fixture().definitions.cukta2;
+  const reader = new Signatory();
+  const bless = reader.sign(
+    { kind: "judgment.set", target: id, value: "bless" },
+    null,
+    [],
+  );
+  const curse = reader.sign(
+    { kind: "judgment.set", target: id, value: "curse" },
+    null,
+    [],
+  );
+  await deliver(page, bless, curse);
+  await signIn(page, reader);
+  await page.route("**/api/v1/bodies/**", (route) => route.abort("failed"));
+  await page.goto(`/definition/${encodeURIComponent(id)}`);
+  await expect(
+    page.getByRole("heading", { name: "Definition", exact: true }),
+  ).toBeVisible();
+  await page.locator("details.judgment-details > summary").click();
+  await expect(
+    page.getByRole("button", { name: "Clear my judgment" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Endorse" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Oppose" })).toHaveCount(0);
+});
+
+test("the first-signature notice for clearing names the button Clear judgment", async ({
+  page,
+}) => {
+  const id = fixture().definitions.cukta1;
+  const reader = new Signatory();
+  await deliver(page, reader.bless(id));
+  await signIn(page, reader, { firstSignatureAcknowledged: false });
+  await openWord(page, "cukta");
+  const entry = block(page, id);
+  await expect(endorse(entry)).toHaveAttribute("aria-pressed", "true");
+  await endorse(entry).click();
+  const notice = page.getByRole("dialog", {
+    name: "Before your first public signature",
+  });
+  await expect(
+    notice.getByRole("button", { name: "Clear judgment", exact: true }),
+  ).toBeVisible();
+  await notice
+    .getByRole("button", { name: "Clear judgment", exact: true })
+    .click();
+  await expect(status(page)).toHaveText("Your judgment is cleared.");
+});
+
+test("a pressed judgment is signed even if the reader goes on during the history read", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  const entry = block(page, fixture().definitions.cukta1);
+  const held = await hold(page, heads);
+  await endorse(entry).click();
+  await acceptFirstSignature(page, "Sign endorsement");
+  await held.seen;
+  await openInApp(page, "/about");
+  held.release();
+  await expect.poll(async () => localActions(page)).toBe(1);
+  expect(await lastAction(page)).toEqual({
+    kind: "judgment.set",
+    target: fixture().definitions.cukta1,
+    value: "bless",
+  });
+});
+
+test("opposing the second definition on a phone names it through key creation and the notice", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/word/cukta");
+  const second = block(page, fixture().definitions.cukta2);
+  await expect(second).toBeVisible();
+  const sent = posts(page);
+  await second.getByRole("button", { name: "Oppose", exact: true }).click();
+  await expect(page).toHaveURL(/\/identity$/);
+  await expect(
+    page.getByText(
+      "Opposing cukta · English will continue after you create or import a key.",
+    ),
+  ).toBeVisible();
+  await page.getByLabel("New passphrase", { exact: true }).fill(PASSPHRASE);
+  await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
+  await page.getByRole("button", { name: "Create a key" }).click();
+  const notice = page.getByRole("dialog", {
+    name: "Before your first public signature",
+  });
+  await expect(
+    notice.getByText("Opposing cukta · English", { exact: true }),
+  ).toBeVisible();
+  await notice
+    .locator("details.disclosure > summary")
+    .filter({ hasText: "Details" })
+    .click();
+  await expect(notice).toContainText(fixture().definitions.cukta2);
+  await notice
+    .getByRole("button", { name: "Sign opposition", exact: true })
+    .click();
+  await expect(status(page)).toHaveText("Your opposition is published.");
+  expect(sent.map((envelope) => envelope.header.action)).toEqual([
+    {
+      kind: "judgment.set",
+      target: fixture().definitions.cukta2,
+      value: "curse",
+    },
+  ]);
+});
+
 test("a failed refresh keeps a published judgment in the arrows and Score details", async ({
   page,
 }) => {
@@ -280,7 +498,7 @@ test("a failed refresh keeps a published judgment in the arrows and Score detail
       response.url().includes("/identity-heads/") && response.status() === 503,
   );
   await arrow.click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(status(page)).toHaveText("Your endorsement is published.");
   await (await failure).finished();
   await details(entry).click();
@@ -340,7 +558,7 @@ test("a first judgment signs from saved history when the history read fails", as
   await arrow.click();
   await expect(
     page.getByRole("dialog", { name: "Unlock your key" }),
-  ).toContainText("Endorsing cukta needs your signature.");
+  ).toContainText("Endorsing cukta · English needs your signature.");
   await unlock(page);
   await expect(status(page)).toHaveText(savedHere);
   await expect(arrow).toHaveAttribute("aria-pressed", "true");
@@ -1226,7 +1444,7 @@ test("after a press, the arrows of that target wait for a history read that hold
   const read = await hold(page, heads, { after: 1 });
   try {
     await arrow.click();
-    await acceptFirstSignature(page);
+    await acceptFirstSignature(page, "Sign endorsement");
     await expect(status(page)).toHaveText("Your endorsement is published.");
     await read.seen;
     await expect(arrow).toBeDisabled();
@@ -1867,7 +2085,7 @@ for (const pointer of ["got no click", "is still down"] as const)
         const read = await hold(page, heads, { after: 1 });
         try {
           await arrow.click();
-          await acceptFirstSignature(page);
+          await acceptFirstSignature(page, "Sign endorsement");
           await read.seen;
           await expect(arrow).toBeDisabled();
           await page.touchscreen.tap(point.x, point.y);
@@ -1919,7 +2137,11 @@ async function judgeWithFailure(
   const sent = posts(page);
   await page.route(uploads, busy, { times: 1 });
   await entry.getByRole("button", { name, exact: true }).first().click();
-  if (judgment !== "clear") await acceptFirstSignature(page);
+  if (judgment !== "clear")
+    await acceptFirstSignature(
+      page,
+      judgment === "opposition" ? "Sign opposition" : "Sign endorsement",
+    );
   await expect(status(page)).toHaveText(savedHere);
   const arrows = [
     String(judgment === "endorsement"),

@@ -24,7 +24,7 @@ test("a first online send stays out of Not delivered until its outcome fails", a
     .first()
     .getByRole("button", { name: "Endorse" })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await requested;
   await expect(page.getByRole("link", { name: /not delivered/ })).toBeHidden();
   // Navigate within the app while the request waits. The stored queued row is also hidden.
@@ -345,7 +345,7 @@ test("judgment announcements use every selected peer for arrows and Clear", asyn
         document.querySelector("[role=status]")!.textContent = message;
       },
     };
-    const target = { id: "test", word: null, describe: () => "test" };
+    const target = { id: "test", word: null, choice: { name: "test", sentence: null, details: [] } };
     document
       .querySelector("main")!
       .replaceChildren(
@@ -410,7 +410,7 @@ test("stopping during a held first send keeps the stop while a late acceptance c
     .first()
     .getByRole("button", { name: "Endorse", exact: true })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await accepted;
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
