@@ -6,7 +6,6 @@
  */
 import { button, describe, disclosure, el, link, p, text } from "../lib/dom.ts";
 import { onePress } from "../lib/double-press.ts";
-import { languageName } from "../lib/format.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
 import { actsOn, redraw } from "../lib/redraw.ts";
 import type { App, OwnChange } from "../app/context.ts";
@@ -40,6 +39,12 @@ import {
 } from "../model/types.ts";
 import { confirmSheet } from "./confirm-sheet.ts";
 import { wantsRankingInputs } from "./localview.ts";
+import {
+  choiceDetail,
+  choiceSpeech,
+  definitionTarget,
+  type ChoiceDescription,
+} from "./choice-description.ts";
 
 const CHOICES = {
   deprecated: {
@@ -48,15 +53,14 @@ const CHOICES = {
     requested: "You signed a request to retire this definition.",
     title: "Retire this definition?",
     effect:
-      "The definition stays public. Its stored judgments stop counting while it is retired. You can restore it later.",
+      "Readers still see this definition below the others, marked Retired. Search hides it unless readers include retired results. Its votes stop counting.",
   },
   active: {
     verb: "Restore",
     doing: "Restoring",
     requested: "You signed a request to restore this definition.",
     title: "Restore this definition?",
-    effect:
-      "The stored judgments can count again. The reviewers do not need to vote again.",
+    effect: "Its votes can count again.",
   },
 };
 const CHANGED =
@@ -67,6 +71,32 @@ const SENDING = "Sending your status record…";
 type Definition = LoadedRecord<DefinitionBody>;
 const statusOf = (word: WordResponse | null, id: string) =>
   word?.statuses.find((status) => status.event === id);
+
+/**
+ * What retiring this definition does to the word's rafsi, from the whole
+ * word's statuses and assignments in this snapshot and view, across languages.
+ * Null when another active definition or no eligible pair keeps the rafsi as
+ * they are. Incomplete evidence gives the uncertain sentence.
+ */
+function rafsiWarning(word: WordResponse, id: string): string | null {
+  const active = word.statuses.filter((status) => status.state === "active");
+  if (active.some((status) => status.event !== id)) return null;
+  if (!word.assignments.length) return null;
+  const incomplete =
+    word.assignments.some((assignment) => assignment.status === "unknown") ||
+    word.statuses.some(
+      (status) => status.state !== "active" && status.state !== "deprecated",
+    );
+  if (incomplete)
+    return "If this is the last active definition, its rafsi may become inactive.";
+  const eligible = word.assignments.some(
+    (assignment) => assignment.status === "eligible",
+  );
+  const lastActive = active.length === 1 && active[0].event === id;
+  if (eligible && lastActive)
+    return "Retiring the last active definition also makes the word's rafsi inactive.";
+  return null;
+}
 
 /** What the snapshot says to every reader, apart from the byline. */
 function publicText(status: PublicationStatus | undefined): string[] {
@@ -130,6 +160,7 @@ function decide(
   status: PublicationStatus,
   history: OwnHistory,
   actor: Actor | undefined,
+  word: WordResponse,
 ): Decision {
   const { id, header } = envelope;
   const chain = keyChain(history);
@@ -154,6 +185,7 @@ function decide(
       status.state,
       status.frontier,
       heads,
+      rafsiWarning(word, id),
     ]),
     heads,
     ahead,
@@ -241,6 +273,8 @@ export function definitionStatus(
   }
   if (!word || !status || !record.body) return parts;
 
+  // Each status button names its own definition, so two cards of one word differ.
+  const spoken = choiceSpeech(definitionTarget(record.body, id));
   /** From the approval until the page shows the new choice. */
   let signing: StatusValue | null = null;
   /** The new record is saved. A history read that holds it still runs. */
@@ -341,6 +375,7 @@ export function definitionStatus(
         button(CHOICES[value].verb, () => void choose(value), {
           class: "btn btn-quiet",
           style: "font-size:14px",
+          "aria-label": `${CHOICES[value].verb} ${spoken}`,
         }),
         value,
       ),
@@ -414,7 +449,7 @@ export function definitionStatus(
       !controllable(status) || (await app.session.signingDisabled(identity))
         ? null
         : await actorOf(identity, word).catch(() => undefined);
-    return decide(record, status, history, actor);
+    return decide(record, status, history, actor, word);
   };
   let reads = 0;
   let released = false;
@@ -487,18 +522,22 @@ export function definitionStatus(
     if (signing || !identity || !approved?.offers.includes(value)) return;
     const { verb, doing, title, effect, requested } = CHOICES[value];
     const { spelling } = record.body!.word;
+    const target = definitionTarget(record.body, id);
+    target.details.push(["Signing key", identity]);
+    const warning = value === "deprecated" ? rafsiWarning(word, id) : null;
+    const choice: ChoiceDescription = {
+      label: `${doing} ${target.name}`,
+      detail: () => choiceDetail(target),
+    };
     article.tabIndex = -1;
     const accepted = await confirmSheet(context, {
       title,
       lines: [
+        p(target.name),
+        choiceDetail(target),
         effect,
-        facts([
-          ["Definition", spelling],
-          ["Language", languageName(record.body!.language)],
-          ["Record", id],
-          ["Signing key", identity],
-        ]),
-        "This changes only this definition. Your choice is a public signed record.",
+        ...(warning ? [warning] : []),
+        "Your choice is a public signed record. This signed record is permanent.",
         ...(approved.offers.length === 2
           ? [
               "This choice follows all the status records shown here.",
@@ -518,8 +557,9 @@ export function definitionStatus(
     };
     try {
       requireApproval();
-      await app.session.requireUnlocked(`${doing} ${spelling}`, async () => {
-        if (!(await app.session.firstSignatureDisclosure())) return;
+      await app.session.requireUnlocked(choice, async () => {
+        if (!(await app.session.firstSignatureDisclosure(undefined, choice)))
+          return;
         requireApproval();
         signing = value;
         message = "";
@@ -568,7 +608,9 @@ export function definitionStatus(
         ? await getWord(wordKey, { snapshot, view: word.view })
         : word;
     const now = statusOf(at, id);
-    return now && decide(record, now, history, await actorOf(identity, at));
+    return (
+      now && decide(record, now, history, await actorOf(identity, at), at)
+    );
   };
 
   /** Follows each delivery step, and the first acceptance by the home server. */
@@ -620,12 +662,4 @@ const choiceItem = (record: NamedRecord, href?: string) =>
       href ? recordLink(record, href) : text(recordName(record), "fingerprint"),
     ),
     record.id,
-  );
-const facts = (rows: [string, string][]) =>
-  el(
-    "dl",
-    { class: "kv", style: "grid-template-columns:1fr" },
-    ...rows.map(([name, value]) =>
-      el("div", {}, el("dt", { text: name }), el("dd", { text: value })),
-    ),
   );

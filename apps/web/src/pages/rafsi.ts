@@ -52,6 +52,7 @@ import {
   wantsRankingInputs,
 } from "../components/localview.ts";
 import { scoreSlot } from "../components/judgment.ts";
+import { pairTarget } from "../components/choice-description.ts";
 import { renderRichText } from "../model/richtext.ts";
 import { editorLoadError } from "../components/editor-load-error.ts";
 import {
@@ -270,8 +271,7 @@ async function pairCard(
     const target = {
       id: pair,
       word: id,
-      describe: (value: string) =>
-        `${value === "bless" ? "Endorsing" : value === "curse" ? "Opposing" : "Clearing your judgment on"} rafsi ${rafsi} for ${w.spelling}`,
+      choice: pairTarget(rafsi, w.spelling, pair),
     };
     if (personal) {
       const live = { reason: PERSONAL_NOT_READY_REASON as string | undefined };

@@ -75,6 +75,7 @@ import {
   judgmentControl,
   updateJudgmentControl,
 } from "../components/judgment.ts";
+import type { ChoiceTarget } from "../components/choice-description.ts";
 import {
   attribution,
   identityLink,
@@ -1078,12 +1079,17 @@ function hitRow(
         );
     }
   }
+  const choice: ChoiceTarget = {
+    name: `${hit.word.spelling} · ${languageName(language)}`,
+    sentence: hit.preview?.plain_text ?? null,
+    unavailable: !hit.preview,
+    details: [["Record", previewId]],
+  };
   const target = {
     id: previewId,
     word: hit.word_id,
     spelling: hit.word.spelling,
-    describe: (value: string) =>
-      `${value === "bless" ? "Endorsing" : value === "curse" ? "Opposing" : "Clearing your judgment on"} ${hit.word.spelling}`,
+    choice,
   };
   // Scores and attribution need the word response and the definition envelope.
   if (remote) {

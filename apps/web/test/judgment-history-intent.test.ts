@@ -236,7 +236,7 @@ for (const reader of ["search", "rafsi", "rafsi-pair"] as const)
       const current = endorse(entry(other));
       await expect(current).toHaveAttribute("aria-pressed", "false");
       await current.click();
-      await acceptFirstSignature(other);
+      await acceptFirstSignature(other, "Sign endorsement");
       await expect(status(other)).toHaveText("Your endorsement is published.");
       const signed = posts(page);
       const count = await localActions(page);
@@ -260,6 +260,82 @@ for (const reader of ["search", "rafsi", "rafsi-pair"] as const)
       await other.close();
     }
   });
+
+test("a pair judgment names its pair in the first-signature notice", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await openInApp(page, "/rafsi/cku");
+  const entry = page.locator("section.definition").first();
+  const oppose = entry.getByRole("button", { name: "Oppose", exact: true });
+  await expect(oppose).toHaveAttribute("aria-pressed", "false");
+  const sent = posts(page);
+  await oppose.click();
+  const notice = page.getByRole("dialog", {
+    name: "Before your first public signature",
+  });
+  await expect(notice).toBeVisible();
+  await expect(
+    notice.getByText("Opposing cku for cukta", { exact: true }),
+  ).toBeVisible();
+  await notice
+    .locator("details.disclosure > summary")
+    .filter({ hasText: "Details" })
+    .click();
+  await expect(notice).toContainText(fixture().pair);
+  await notice
+    .getByRole("button", { name: "Sign opposition", exact: true })
+    .click();
+  await expect(status(page)).toHaveText("Your opposition is published.");
+  expect(sent.map((envelope) => envelope.header.action)).toEqual([
+    { kind: "judgment.set", target: fixture().pair, value: "curse" },
+  ]);
+});
+
+test("refusing the pair notice signs nothing", async ({ page }) => {
+  await createIdentity(page);
+  await openInApp(page, "/rafsi/cku");
+  const entry = page.locator("section.definition").first();
+  const sent = posts(page);
+  await entry.getByRole("button", { name: "Oppose", exact: true }).click();
+  const notice = page.getByRole("dialog", {
+    name: "Before your first public signature",
+  });
+  await notice.getByRole("button", { name: "Not now", exact: true }).click();
+  await expect(notice).toHaveCount(0);
+  expect(sent).toHaveLength(0);
+  expect(await localActions(page)).toBe(0);
+});
+
+test("the unlock prompt names the pair judgment", async ({ page }) => {
+  await createIdentity(page);
+  await page.getByRole("button", { name: "Lock", exact: true }).click();
+  await expect(page.getByText("Locked", { exact: true })).toBeVisible();
+  await openInApp(page, "/rafsi/cku");
+  const entry = page.locator("section.definition").first();
+  const sent = posts(page);
+  await entry.getByRole("button", { name: "Oppose", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Unlock your key" });
+  await expect(
+    dialog.getByText("Opposing cku for cukta needs your signature."),
+  ).toBeVisible();
+  await dialog.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+  await dialog.getByRole("button", { name: "Unlock", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const notice = page.getByRole("dialog", {
+    name: "Before your first public signature",
+  });
+  await expect(
+    notice.getByText("Opposing cku for cukta", { exact: true }),
+  ).toBeVisible();
+  await notice
+    .getByRole("button", { name: "Sign opposition", exact: true })
+    .click();
+  await expect(status(page)).toHaveText("Your opposition is published.");
+  expect(sent.map((envelope) => envelope.header.action)).toEqual([
+    { kind: "judgment.set", target: fixture().pair, value: "curse" },
+  ]);
+});
 
 test("a failed refresh keeps a published judgment in the arrows and Score details", async ({
   page,

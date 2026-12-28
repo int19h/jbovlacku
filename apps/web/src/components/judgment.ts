@@ -32,14 +32,20 @@ import { onDisconnect } from "../lib/lifetime.ts";
 import { actsOn, clear, redraw } from "../lib/redraw.ts";
 import { describeProfile } from "../model/profiles.ts";
 import { influenceText, routeNote } from "../model/reviewers.ts";
+import {
+  judgmentChoice,
+  type ChoiceTarget,
+} from "./choice-description.ts";
 
 export interface JudgmentTarget {
   /** Definition event ID or rafsi pair ID. */
   id: string;
   /** Word ID for cache refresh. */
   word: string | null;
+  /** The facts that name the target to a reader in the signing dialogs. */
+  choice?: ChoiceTarget;
   /** Short description for the unlock prompt, such as "Endorsing cukta". */
-  describe: (value: JudgmentValue) => string;
+  describe?: (value: JudgmentValue) => string;
   /** Known spelling of the target definition, saved in the local label when signing. */
   spelling?: string;
 }
@@ -105,8 +111,14 @@ async function signJudgment(
   const identity = app.session.identity;
   const canUseChoice = () =>
     !busy.has(target.id) && (!identity || identity === app.session.identity);
-  await app.session.requireUnlocked(target.describe(choice.value), async () => {
-    if (!canUseChoice() || !(await app.session.firstSignatureDisclosure()))
+  const desc = target.choice
+    ? judgmentChoice(target.choice, choice.value)
+    : { label: target.describe!(choice.value) };
+  await app.session.requireUnlocked(desc, async () => {
+    if (
+      !canUseChoice() ||
+      !(await app.session.firstSignatureDisclosure(undefined, desc))
+    )
       return;
     if (!canUseChoice()) return;
     setBusy(target.id, true);

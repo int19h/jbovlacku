@@ -59,12 +59,12 @@ export async function createIdentity(page: Page, passphrase = PASSPHRASE) {
   });
 }
 /** Accepts the one-time first-signature explanation when it appears. */
-export async function acceptFirstSignature(page: Page) {
+export async function acceptFirstSignature(page: Page, label = "Continue") {
   const dialog = page.getByRole("dialog", {
     name: "Before your first public signature",
   });
   await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Continue" }).click();
+  await dialog.getByRole("button", { name: label, exact: true }).click();
 }
 /** Navigates inside the app, keeping the in-memory key, by using the header search. */
 export async function openWord(page: Page, spelling: string) {
