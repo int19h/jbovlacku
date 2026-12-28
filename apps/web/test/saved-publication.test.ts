@@ -24,6 +24,7 @@ async function savedView(page: Page, failure = "none") {
       const controller = new AbortController();
       let failed = failure;
       let holdReads = false;
+      let failedReads = 0;
       const readReleases: (() => void)[] = [];
       let items = [0, 1].map((order) => ({
         id: `jve1:${String(order).repeat(64)}`,
@@ -71,7 +72,10 @@ async function savedView(page: Page, failure = "none") {
         async list() {
           if (holdReads)
             await new Promise<void>((resolve) => readReleases.push(resolve));
-          if (failed === "outbox") throw new Error("Injected read failure");
+          if (failed === "outbox") {
+            failedReads++;
+            throw new Error("Injected read failure");
+          }
           return structuredClone(items);
         },
       };
@@ -104,6 +108,7 @@ async function savedView(page: Page, failure = "none") {
         calls,
         releases,
         readReleases,
+        failedReads: () => failedReads,
         holdReads() {
           holdReads = true;
         },
@@ -281,10 +286,15 @@ test("failed saved-publication notifications keep known records and safe control
   expect(
     await page.evaluate(() => (window as any).savedHarness.calls.length),
   ).toBe(0);
+  const failedReads = () =>
+    page.evaluate(() => (window as any).savedHarness.failedReads());
   for (let attempt = 0; attempt < 2; attempt++) {
+    const before = await failedReads();
     await saved
       .getByRole("button", { name: "Retry reading", exact: true })
       .click();
+    // The same message is there before the press. Look after the new failure.
+    await expect.poll(failedReads).toBe(before + 1);
     await expect(saved).toContainText("could not read");
     await expect(retry).toBeDisabled();
   }
