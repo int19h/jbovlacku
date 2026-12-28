@@ -81,7 +81,7 @@ test("the lujvo builder offers long forms beside listed rafsi, recovers parts, h
     /Not in the local package of snapshot [0-9a-f]{12}…/,
   );
   await expect(result).toContainText(
-    /The server has no definition of ckusinxa in snapshot [0-9a-f]{12}…/,
+    /The server lists no definition of ckusinxa in this view, snapshot [0-9a-f]{12}…/,
   );
   // A specific source definition is the author's choice among the package's definitions.
   const exact = page.getByLabel("Exact definition of cukta");
@@ -230,7 +230,7 @@ test("the extended profile joins whole-word parts that CLL rules reject", async 
     "Availability is unknown because there is no usable local package.",
   );
   await expect(result).toContainText(
-    /The server has no definition of fulty'ismu (now|in snapshot [0-9a-f]{12}…)\./,
+    /The server lists no definition of fulty'ismu in this view(, snapshot [0-9a-f]{12}…)?\./,
   );
   // With the rafsi claim ful, the builder makes fuly'ismu. The pinned jbotci
   // lineage reads it back as ful, y', ismu (packages/morphology/evidence/word-parses.json).
