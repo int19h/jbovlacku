@@ -365,7 +365,7 @@ test("declining the first-signature notice signs nothing of the claim", async ({
 
 const waiting = {
   judgment: {
-    path: "/word/cukta",
+    path: () => "/word/cukta",
     async choose(page: Page) {
       await settledWord(page);
       await page.getByRole("button", { name: "Endorse" }).first().click();
@@ -373,7 +373,7 @@ const waiting = {
     text: /^Endorsing cukta .* will continue after you create/,
   },
   "public trust choice": {
-    path: `/identity/${encodeURIComponent(fixture().identities.author)}`,
+    path: () => `/identity/${encodeURIComponent(fixture().identities.author)}`,
     async choose(page: Page) {
       await page.getByRole("button", { name: "Trust their judgments" }).click();
       await page.getByRole("radio", { name: /Publicly/ }).check();
@@ -391,7 +391,7 @@ for (const [kind, choice] of Object.entries(waiting))
     test(`${end} drops a waiting ${kind}, and creating a key signs nothing`, async ({
       page,
     }) => {
-      await page.goto(choice.path);
+      await page.goto(choice.path());
       await choice.choose(page);
       await expect(page).toHaveURL(/\/identity$/);
       await expect(page.getByText(choice.text)).toBeVisible();
