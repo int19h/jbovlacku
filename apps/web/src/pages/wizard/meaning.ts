@@ -480,7 +480,7 @@ export async function meaningPage(
       if (!result.definitions.length) {
         typedStatus.append(
           p(
-            `This server ${hasUncounted(result) ? "counts" : "has"} no definition of this word in snapshot ${shortSnapshot(result.snapshot)}.${uncounted(result)} Other inventories are unknown.`,
+            `This server ${hasUncounted(result, "definitions") ? "counts" : "has"} no definition of this word in snapshot ${shortSnapshot(result.snapshot)}.${uncounted(result)} Other inventories are unknown.`,
             "meta",
           ),
         );

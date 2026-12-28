@@ -403,11 +403,11 @@ test("an excluded import keeps not_selected beside outside_retained_history, bef
     // The word answer and the package still leave the unselected import out.
     const word = await convertedWord(svc, "te djan zei ctuca");
     assert.ok(!word.definitions.includes(unselected.envelope.id));
-    assert.deepEqual(word.outside_retained_history, []);
+    assert.deepEqual(word.outside_retained_history, { definitions: [], rafsi: [] });
     const base = await read(
       await svc.fetch(request(`/words/${wordId({ language: "jbo", spelling: plainZei })}`)),
     );
-    assert.deepEqual(base.outside_retained_history, []);
+    assert.deepEqual(base.outside_retained_history, { definitions: [], rafsi: [] });
     assert.ok(!word.virtuals.some((v: any) => v.reference.base === unselected.envelope.id));
     const manifest = await read(
       await svc.fetch(request(`/packages/en?version=2&snapshot=${(await read(await svc.fetch(request("/manifest")))).snapshot}`)),

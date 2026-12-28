@@ -74,18 +74,17 @@ export async function definitionPage(
   }
   if (!context.live()) return;
   const kind = record.envelope.header.action.kind;
-  // `word` is the answer that the page already shows for this record. A
-  // receipt for another snapshot does not explain that answer.
-  const showReceipt = async (word: WordResponse | null = null) => {
+  // Only the word answer speaks about a cutoff of a definition, because the
+  // page shows its snapshot and view. Another record has only its receipt.
+  const showReceipt = async () => {
     try {
       const receipt = await getReceipt(id, { signal: context.signal });
       if (!context.live()) return;
       if (receipt.id !== id)
         throw new Error("The server returned a receipt for another record.");
-      const explained =
-        cutoffOf(word, id) !== null ||
-        (word !== null && receipt.snapshot !== word.snapshot);
-      main.append(...receiptLines(receipt, record.envelope, explained));
+      main.append(
+        ...receiptLines(receipt, record, kind !== "definition.publish"),
+      );
     } catch (error) {
       if (!context.live()) return;
       main.append(
@@ -303,7 +302,7 @@ export async function definitionPage(
         main.append(p(`Comparison unavailable: ${describe(error)}`, "notice"));
     }
   }
-  await showReceipt(word);
+  await showReceipt();
 }
 /** Side-by-side comparison of two revisions' changed fields. */
 export function comparison(

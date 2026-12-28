@@ -1205,7 +1205,7 @@ export async function lujvoPage(
           // A word response without definitions means the server knows no definition of this spelling.
           availability.textContent += word.definitions.length
             ? ` The server defines ${checked} in snapshot ${word.snapshot.slice(7, 19)}….`
-            : ` The server ${hasUncounted(word) ? "counts" : "has"} no definition of ${checked} in snapshot ${word.snapshot.slice(7, 19)}….${uncounted(word)}`;
+            : ` The server ${hasUncounted(word, "definitions") ? "counts" : "has"} no definition of ${checked} in snapshot ${word.snapshot.slice(7, 19)}….${uncounted(word)}`;
         })
         .catch((error: unknown) => {
           if (!context.live() || chosenCandidate()?.spelling !== checked)

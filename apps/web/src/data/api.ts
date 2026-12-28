@@ -40,6 +40,7 @@ import {
   type Receipt,
   type SearchHit,
   type SearchResponse,
+  type UncountedRecords,
   type WordResponse,
 } from "../model/types.ts";
 
@@ -788,6 +789,8 @@ function accountKey(value: unknown): value is AccountKey {
 const sortedIds = (value: unknown): value is string[] =>
   Array.isArray(value) &&
   value.every((id, i) => eventId(id) && (i === 0 || value[i - 1] < id));
+const uncountedRecords = (value: unknown): value is UncountedRecords =>
+  isObject(value) && sortedIds(value.definitions) && sortedIds(value.rafsi);
 const codes = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((code) => typeof code === "string");
 const nullableEvent = (value: unknown) => value === null || eventId(value);
@@ -882,8 +885,8 @@ export function validateWord(value: unknown, id: string): WordResponse {
     !value.definitions.every(eventId) ||
     !Array.isArray(value.rafsi) ||
     !value.rafsi.every(eventId) ||
-    !sortedIds(value.outside_retained_history) ||
-    !sortedIds(value.cutoff_pending) ||
+    !uncountedRecords(value.outside_retained_history) ||
+    !uncountedRecords(value.cutoff_pending) ||
     !Array.isArray(value.assignments) ||
     !Array.isArray(value.scores) ||
     !Array.isArray(value.statuses) ||
@@ -1016,7 +1019,7 @@ export function getWord(
   if (options.reviewers) query.set("reviewers", "1");
   if (withInputs) query.set("inputs", "1");
   const key = `${peer.id}|${peer.base}|${id}|${query}`;
-  if (request.fresh) wordCache.delete(key);
+  if (request.fresh || keyChangePending()) wordCache.delete(key);
   let pending = wordCache.get(key);
   if (!pending) {
     const limit = withInputs ? WORD_INPUTS_BYTE_LIMIT : API_BYTE_LIMIT;
@@ -1364,6 +1367,50 @@ function appliedJoin(
     return "The publication's deciding period does not match its account evidence.";
   return null;
 }
+const KEY_CHANGES = new Set([
+  "identity.transfer",
+  "identity.accept",
+  "identity.compromise",
+]);
+/**
+ * A transfer, an acceptance or a compromise notice changes what the server
+ * says about many words and keys. So every open tab drops all answers that it
+ * keeps for a short time, when the home server accepts such a record of this
+ * browser and again when the server shows it in its view.
+ */
+const forgetters = new Set<() => void>([() => wordCache.clear()]);
+/** Adds a cache of answers that a signed change of a key empties. */
+export const onKeyChange = (forget: () => void) => void forgetters.add(forget);
+const forgetHere = () => forgetters.forEach((forget) => forget());
+const tabs =
+  typeof window === "undefined" || typeof BroadcastChannel === "undefined"
+    ? null
+    : new BroadcastChannel("jbovlacku-key-changes");
+tabs?.addEventListener("message", forgetHere);
+/** Changes of this tab that the server accepted and does not show yet. */
+let changesPending = 0;
+/** While it is true, a saved answer can be older than the server's view. */
+export const keyChangePending = () => changesPending > 0;
+/** Call after `rememberAcceptedReceipt` for each accepted record. */
+export function keyRecordAccepted(kind: string, receipt: Receipt, peer: Peer) {
+  if (!KEY_CHANGES.has(kind) || !localPeer(peer)) return;
+  const forget = () => {
+    forgetHere();
+    tabs?.postMessage(null);
+  };
+  forget();
+  if (!viewPending(receipt)) return;
+  changesPending++;
+  void waitForMaterialization(
+    {},
+    { receipts: new Set([receipt]), signal: AbortSignal.timeout(60000) },
+  )
+    .catch(() => {})
+    .finally(() => {
+      changesPending--;
+      forget();
+    });
+}
 export function forgetWord(id: string) {
   for (const key of [...wordCache.keys()])
     if (key.includes(`|${id}|`)) wordCache.delete(key);
@@ -1642,13 +1689,18 @@ export function getActivity(
 export function getActivity(
   identity: string,
   after: string | null,
-  options?: RequestOptions & { snapshot?: string; limit?: number },
+  options?: RequestOptions & {
+    snapshot?: string;
+    view?: string;
+    limit?: number;
+  },
 ): Promise<ActivityResponse>;
 export async function getActivity(
   identity: string,
   after: string | null,
   options: RequestOptions & {
     snapshot?: string;
+    view?: string;
     limit?: number;
     accepted?: boolean;
   } = {},
@@ -1656,6 +1708,7 @@ export async function getActivity(
   if (!identityId(identity)) throw new Error("The identity is invalid.");
   const query = new URLSearchParams({ limit: String(options.limit ?? 50) });
   if (options.snapshot) query.set("snapshot", options.snapshot);
+  if (options.view) query.set("view", options.view);
   if (options.accepted) query.set("accepted", "1");
   if (after) query.set("after", after);
   const value = await api<unknown>(
@@ -1687,6 +1740,8 @@ export async function getActivity(
     throw new Error("The server returned an invalid activity page.");
   if (options.snapshot !== undefined && value.snapshot !== options.snapshot)
     throw new Error("the activity scan answered for another snapshot");
+  if (options.view !== undefined && value.view !== options.view)
+    throw new Error("The activity page answered for another view.");
   if (options.accepted && value.history !== "accepted")
     throw new Error("The server did not confirm accepted history.");
   return value as unknown as Omit<ActivityResponse, "view">;

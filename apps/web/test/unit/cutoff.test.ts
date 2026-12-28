@@ -168,18 +168,26 @@ test("a word answer needs sorted lists of the records that a cutoff touches, wit
     statuses: [],
     layers: [],
     unavailable_scores: [],
-    outside_retained_history: [],
-    cutoff_pending: [],
-    // JSON leaves an undefined field out.
+    outside_retained_history: { definitions: [], rafsi: [] },
+    cutoff_pending: { definitions: [], rafsi: [] },
     [name]: list,
   });
   for (const name of ["outside_retained_history", "cutoff_pending"] as const) {
     for (const list of [
+      // JSON leaves an undefined field out.
       undefined,
       null,
-      [event("2"), event("1")],
-      [event("1"), event("1")],
-      ["bangu"],
+      [],
+      ...[
+        undefined,
+        null,
+        [event("2"), event("1")],
+        [event("1"), event("1")],
+        ["bangu"],
+      ].flatMap((ids) => [
+        { definitions: ids, rafsi: [] },
+        { definitions: [], rafsi: ids },
+      ]),
     ]) {
       serve(answer(name, list));
       await assert.rejects(
@@ -187,7 +195,8 @@ test("a word answer needs sorted lists of the records that a cutoff touches, wit
         `${name} ${JSON.stringify(list)}`,
       );
     }
-    for (const list of [[], [event("1"), event("2")]]) {
+    for (const ids of [[], [event("1"), event("2")]]) {
+      const list = { definitions: ids, rafsi: ids };
       serve(answer(name, list));
       const read = await getWord(word, { fresh: true });
       assert.deepEqual(read[name], list);

@@ -226,6 +226,11 @@ export function claimEvidenceMissing(evaluation: Evaluation, id: string): boolea
  * conversion groups and virtual definitions. It reads only the publications of
  * these words. Without a spelling, it does no morphology work.
  */
+/** Records of one word that do not count now, sorted within each kind. */
+export interface UncountedRecords {
+  definitions: string[];
+  rafsi: string[];
+}
 export function collectWord(
   id: string,
   spelling: string | null,
@@ -235,9 +240,9 @@ export function collectWord(
 ): {
   publications: Publication[];
   /** The publications of this word that a transfer or compromise notice cuts off. */
-  excluded: string[];
+  excluded: UncountedRecords;
   /** The publications of this word whose key has a cutoff that is not decided yet. */
-  waiting: string[];
+  waiting: UncountedRecords;
   groups: ConversionGroup[];
   virtuals: VirtualTarget[];
 } {
@@ -260,17 +265,24 @@ export function collectWord(
   );
   // A publication with an invalid body never counts, so the cutoff is not why.
   // One with a missing body stays here, because its record can still be read.
-  const withReason = (reason: string) =>
-    selected(id)
-      .filter((publication) => {
-        const receipt = evaluation.receipts[publication.id];
-        return (
-          !!receipt?.reasons.includes(reason) &&
-          !receipt.body.startsWith("invalid")
-        );
-      })
-      .map((publication) => publication.id)
-      .sort();
+  const withReason = (reason: string): UncountedRecords => {
+    const ids = (kind: string) =>
+      selected(id)
+        .filter((publication) => {
+          const receipt = evaluation.receipts[publication.id];
+          return (
+            publication.kind === kind &&
+            !!receipt?.reasons.includes(reason) &&
+            !receipt.body.startsWith("invalid")
+          );
+        })
+        .map((publication) => publication.id)
+        .sort();
+    return {
+      definitions: ids("definition.publish"),
+      rafsi: ids("rafsi.publish"),
+    };
+  };
   // The evaluation never gives a record both reasons.
   const excluded = withReason("outside_retained_history");
   const waiting = withReason("cutoff_pending");

@@ -302,7 +302,11 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     style: "margin-top:4px",
   });
   main.append(composition, rafsiLine);
-  if (!word.word && !word.definitions.length && !hasUncounted(word)) {
+  if (
+    !word.word &&
+    !word.definitions.length &&
+    !hasUncounted(word, "definitions")
+  ) {
     main.append(
       p(
         "No definitions are available for this word in the selected view.",
@@ -317,6 +321,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
           { class: "btn", style: "margin-top:12px" },
         ),
       );
+    main.append(...uncountedSections(word, conversion));
     return;
   }
   const viewPromise = viewScores(app, id, word, {
@@ -359,7 +364,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   rafsiLine.append(text("rafsi: "));
   if (!word.assignments.length)
     rafsiLine.append(
-      text(hasUncounted(word) ? "none counts now" : "none yet", "meta"),
+      text(hasUncounted(word, "rafsi") ? "none counts now" : "none yet", "meta"),
     );
   else
     word.assignments.forEach((assignment, index) => {

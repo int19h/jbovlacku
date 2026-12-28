@@ -341,6 +341,11 @@ export interface PackageEntryV2 extends PackageEntry {
     dates: Record<string, string>;
   } | null;
 }
+/** Records of a word that do not count now, sorted within each kind. */
+export interface UncountedRecords {
+  definitions: string[];
+  rafsi: string[];
+}
 export interface WordResponse {
   status_version: typeof STATE_EXPORT_VERSION;
   snapshot: string;
@@ -350,9 +355,9 @@ export interface WordResponse {
   definitions: string[];
   rafsi: string[];
   /** Publications that a transfer or a compromise notice cuts off. They count nowhere. */
-  outside_retained_history: string[];
+  outside_retained_history: UncountedRecords;
   /** Publications that wait until the server can decide a cutoff of their key. */
-  cutoff_pending: string[];
+  cutoff_pending: UncountedRecords;
   assignments: {
     id: string;
     claims: string[];

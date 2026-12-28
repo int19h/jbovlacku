@@ -20,6 +20,7 @@ import { onDisconnect } from "../lib/lifetime.ts";
 import { redraw } from "../lib/redraw.ts";
 import { getActivity, loadRecord } from "../data/api.ts";
 import { cutoffNote } from "../components/cutoff.ts";
+import { snapshotExpired } from "../data/history.ts";
 import {
   identityProfile,
   profileName,
@@ -193,7 +194,7 @@ export async function personPage(
       main.append(
         p(
           response.compromised || response.retired || response.suspended
-            ? "No profile claim of this key counts on this server."
+            ? "This server shows no profile for this key."
             : "No signed profile claim is known for this key.",
           "small",
         ),
@@ -451,6 +452,9 @@ export async function personPage(
       const page = await getActivity(identity, after, {
         signal: context.signal,
         limit: 20,
+        // The records come from the snapshot and view of the state above.
+        snapshot: response?.snapshot,
+        view: response?.view,
       });
       if (!context.live()) return;
       for (const item of page.items) list.append(activityRow(item, identity));
@@ -477,10 +481,18 @@ export async function personPage(
           ),
         );
     } catch (error) {
-      if (context.live())
-        more.replaceChildren(
-          p(`Activity is unavailable: ${describe(error)}`, "notice"),
-        );
+      if (!context.live()) return;
+      const refresh = () => {
+        main.replaceChildren();
+        void personPage(route, context, app, true);
+      };
+      // The server dropped the snapshot of a saved profile answer.
+      if (snapshotExpired(error) && !fresh && !after) return refresh();
+      more.replaceChildren(
+        p(`Activity is unavailable: ${describe(error)}`, "notice"),
+      );
+      if (snapshotExpired(error))
+        more.append(button("Refresh the profile", refresh, { class: "btn" }));
     }
   };
   await loadMore();

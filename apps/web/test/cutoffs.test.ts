@@ -9,12 +9,15 @@ import {
   definitionPath,
   deliver,
   openInApp,
+  saved,
+  settled,
   Signatory,
   signIn,
   startCore,
   wordAnswer,
   type Signed,
 } from "./retire-rig.ts";
+import { createSuccessor, tickHandoverApprovals } from "./helpers.ts";
 
 /** The words of the specification, each used once for a record. */
 const EXCLUDED =
@@ -170,9 +173,10 @@ test("C1: a word whose records are all cut off still shows them, and each page o
   const answer = await wordAnswer(page, spelling);
   expect(answer.definitions).toEqual([]);
   expect(answer.rafsi).toEqual([]);
-  expect(answer.outside_retained_history).toEqual(
-    [idOf(definition), idOf(claim)].sort(),
-  );
+  expect(answer.outside_retained_history).toEqual({
+    definitions: [idOf(definition)],
+    rafsi: [idOf(claim)],
+  });
 
   for (const width of [1100, 390, 360]) {
     await page.setViewportSize({ width, height: 800 });
@@ -362,7 +366,10 @@ test("a failed read never looks like a cutoff, and a cutoff survives a failed re
     const json = await response.json();
     await route.fulfill({
       response,
-      json: { ...json, outside_retained_history: [] },
+      json: {
+        ...json,
+        outside_retained_history: { definitions: [], rafsi: [] },
+      },
     });
   });
   await page.route("**/api/v1/receipts/**", async (route) => {
@@ -461,8 +468,14 @@ for (const keeps of ["the view", "nothing"] as const)
     const cutoff = notice(author, keeps === "nothing" ? [] : [view]);
     await deliver(page, definition, view, cutoff);
     const answer = await wordAnswer(page, spelling);
-    expect(answer.outside_retained_history).toEqual([]);
-    expect(answer.cutoff_pending).toEqual([idOf(definition)]);
+    expect(answer.outside_retained_history).toEqual({
+      definitions: [],
+      rafsi: [],
+    });
+    expect(answer.cutoff_pending).toEqual({
+      definitions: [idOf(definition)],
+      rafsi: [],
+    });
     // The word does not look empty, and no text says that the record is lost.
     for (const query of ["", "?conversion=se"]) {
       await page.setViewportSize({ width: 360, height: 800 });
@@ -476,7 +489,7 @@ for (const keeps of ["the view", "nothing"] as const)
       await says(recordRow(page, idOf(definition)), PENDING);
       await expect(main(page)).not.toContainText(EMPTY);
       await expect(main(page)).not.toContainText("do not count");
-      await expect(main(page)).toContainText("none counts now");
+      await expect(page.locator(".rafsi-line")).toContainText("none yet");
       await noOverflow(page);
     }
     for (const event of [definition, view, cutoff]) {
@@ -591,4 +604,310 @@ test("the notice form says what stops counting, and the report form offers anoth
   await openInApp(page, `/identity/${encodeURIComponent(other.id)}`);
   await page.getByRole("button", { name: "Report abuse" }).click();
   await page.getByLabel("Category").selectOption({ label: "Other" });
+});
+
+/** What the typed word check of the editor says after a person asks the server. */
+async function checkTyped(page: Page, spelling: string) {
+  await page.goto("/new/meaning");
+  await page.getByLabel("Lojban word", { exact: true }).fill(spelling);
+  const panel = page.getByRole("region", { name: "Typed word", exact: true });
+  await panel
+    .getByRole("button", { name: "Check this word on the server" })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Check this word on this server?" })
+    .getByRole("button", { name: "Check", exact: true })
+    .click();
+  await expect(panel).toContainText("no definition of this word");
+  return panel;
+}
+
+test("a page speaks about a definition or a claim only when such a record exists", async ({
+  page,
+}) => {
+  const [text, claimed, both] = [
+    spellingFor("bangi", "bengi"),
+    spellingFor("dolgu", "delgu"),
+    spellingFor("gumri", "gimro"),
+  ];
+  const [author, claimant, other] = [
+    new Signatory(),
+    new Signatory(),
+    new Signatory(),
+  ];
+  const definition = define(author, text, "is alone for");
+  const claim = claimFor(claimant, claimed);
+  const counted = define(other, both, "counts without a claim for");
+  const lostClaim = claimFor(claimant, both);
+  await deliver(page, definition, claim, counted, lostClaim);
+  await deliver(page, notice(author), notice(claimant));
+
+  // Only a definition is cut off, so nothing says that a claim exists.
+  await page.goto(`/word/${text}`);
+  await says(recordRow(page, idOf(definition)), EXCLUDED, DEFINITION);
+  await expect(page.locator(".rafsi-line")).toContainText("rafsi: none yet");
+  await expect(await checkTyped(page, text)).toContainText(
+    "This server counts no definition of this word",
+  );
+
+  // Only a claim is cut off, so the word has no definition at all.
+  await page.goto(`/word/${claimed}`);
+  await says(recordRow(page, idOf(claim)), EXCLUDED, CLAIM);
+  await expect(main(page)).toContainText(EMPTY);
+  const panel = await checkTyped(page, claimed);
+  await expect(panel).toContainText(
+    "This server has no definition of this word",
+  );
+  await expect(panel).toContainText("This word has records that do not count.");
+
+  // The definition counts and the claim does not.
+  await page.goto(`/word/${both}`);
+  await says(recordRow(page, idOf(lostClaim)), EXCLUDED, CLAIM);
+  await expect(page.locator(".rafsi-line")).toContainText("none counts now");
+  await expect(main(page)).not.toContainText(EMPTY);
+});
+
+test("a late header does not change what a page says a cut-off record is", async ({
+  page,
+}) => {
+  const spelling = spellingFor("lumgi", "limgo");
+  const [author, claimant] = [new Signatory(), new Signatory()];
+  const definition = define(author, spelling, "arrives late for");
+  // Each text is longer than the row. One of them would end inside a pair of
+  // UTF-16 units if the page did not cut between characters.
+  const long = ["a", "ab"].map((start) =>
+    define(author, spelling, start + "𝄞".repeat(200)),
+  );
+  const claim = claimFor(claimant, spelling);
+  await deliver(
+    page,
+    definition,
+    ...long,
+    claim,
+    notice(author),
+    notice(claimant),
+  );
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/\/api\/v1\/events\/jve1/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(`/word/${spelling}`);
+  await expect(recordRow(page, idOf(definition)).getByRole("link")).toHaveText(
+    "Definition",
+  );
+  await expect(recordRow(page, idOf(claim)).getByRole("link")).toHaveText(
+    "Rafsi claim",
+  );
+  await expect(page.locator(".rafsi-line")).toContainText("none counts now");
+  release();
+  for (const event of long) {
+    await expect(recordRow(page, idOf(event))).toContainText("𝄞…");
+    await expect(recordRow(page, idOf(event))).not.toContainText(
+      /\p{Surrogate}/u,
+    );
+  }
+  await says(recordRow(page, idOf(definition)), EXCLUDED, DEFINITION);
+  await says(recordRow(page, idOf(claim)), EXCLUDED, CLAIM);
+});
+
+test("a record page takes a cutoff only from the answer that it shows", async ({
+  page,
+}) => {
+  const spelling = spellingFor("nungo", "nongu");
+  const author = new Signatory();
+  const definition = define(author, spelling, "has one voice for");
+  const claim = claimFor(author, spelling);
+  await deliver(page, definition, claim, notice(author));
+  const codes = async () => {
+    await page.getByText("Reason codes", { exact: true }).click();
+    await expect(main(page)).toContainText("outside_retained_history");
+  };
+
+  // The word answer failed. The receipt alone does not speak for it.
+  await page.route(/\/api\/v1\/words\//, (route) =>
+    route.fulfill({ status: 500, json: { code: "internal", error: "No." } }),
+  );
+  await page.goto(definitionPath(idOf(definition)));
+  await received(page);
+  await silent(main(page));
+  await codes();
+  await page.unroute(/\/api\/v1\/words\//);
+
+  // The word answer does not list the record, as for an unselected import.
+  await page.route(/\/api\/v1\/words\//, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const empty = { definitions: [], rafsi: [] };
+    await route.fulfill({
+      response,
+      json: { ...json, outside_retained_history: empty },
+    });
+  });
+  await page.goto(definitionPath(idOf(definition)));
+  await received(page);
+  await expect(main(page)).toContainText("not among the definitions");
+  await silent(main(page));
+  await codes();
+  await page.unroute(/\/api\/v1\/words\//);
+
+  // The body of the claim did not load, so nothing says that it can be read.
+  await page.route(/\/api\/v1\/(?:bodies|events)\//, async (route) => {
+    if (route.request().url().includes("/bodies/"))
+      return route.fulfill({
+        status: 500,
+        json: { code: "internal", error: "No." },
+      });
+    const response = await route.fetch();
+    const json = await response.json();
+    await route.fulfill({
+      response,
+      json: json.envelope ? { ...json, body: null } : json,
+    });
+  });
+  await page.goto(definitionPath(idOf(claim)));
+  await received(page);
+  await expect(main(page)).not.toContainText("claimed for");
+  await says(main(page), EXCLUDED);
+  await page.unroute(/\/api\/v1\/(?:bodies|events)\//);
+
+  // The receipt is for the view of the server, and the reader chose another.
+  await page.route("**/api/v1/receipts/**", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), view: "jve1:" + "0".repeat(64) },
+    });
+  });
+  await page.goto("/about");
+  await page.evaluate(async () => {
+    const { setPreferredView } = await import(String("/src/data/api.ts"));
+    setPreferredView("jve1:" + "1".repeat(64));
+  });
+  await openInApp(page, definitionPath(idOf(claim)));
+  await received(page);
+  await silent(main(page));
+  await codes();
+});
+
+test("the page of a key shows one snapshot from its name to its last record", async ({
+  page,
+}) => {
+  const spelling = spellingFor("purdo", "pirdo");
+  const author = new Signatory();
+  const definition = define(author, spelling, "is stolen from");
+  await deliver(page, definition);
+  await page.goto("/about");
+  const person = `/identity/${encodeURIComponent(author.id)}`;
+  await openInApp(page, person);
+  await expect(activityRow(page, idOf(definition))).toBeVisible();
+  await silent(main(page));
+  // Another browser signs the notice. This one still has the older profile.
+  const cutoff = notice(author);
+  await deliver(page, cutoff);
+  await openInApp(page, "/about");
+  await openInApp(page, person);
+  await expect(activityRow(page, idOf(definition))).toBeVisible();
+  const told = main(page).getByText(
+    "This server shows no profile for this key",
+  );
+  await expect(
+    activityRow(page, idOf(definition)).locator(".cutoff-note"),
+  ).toHaveCount(await told.count());
+  await page.goto(person);
+  await says(activityRow(page, idOf(definition)), EXCLUDED, DEFINITION);
+  await expect(main(page)).toContainText(
+    "This server shows no profile for this key",
+  );
+});
+
+/** Waits until the server shows the records of this browser in its view. */
+const shown = async (page: Page) => {
+  for (const event of await saved(page)) await settled(page, idOf(event));
+};
+test("after a person signs a theft notice, no page of this browser shows the older state", async ({
+  page,
+  context,
+}) => {
+  const spelling = spellingFor("salgu", "silgu");
+  const author = new Signatory();
+  const definition = define(author, spelling, "is mine for");
+  await deliver(page, definition);
+  await signIn(page, author);
+  const person = `/identity/${encodeURIComponent(author.id)}`;
+  const look = async (target: Page) => {
+    await openInApp(target, person);
+    await expect(activityRow(target, idOf(definition))).toBeVisible();
+    await silent(main(target));
+    await openInApp(target, `/word/${spelling}`);
+    await expect(target.locator("article.definition")).toHaveCount(1);
+  };
+  // Both tabs read the word and the key just before the signature.
+  const second = await context.newPage();
+  await second.goto("/about");
+  await look(second);
+  await look(page);
+  await openInApp(
+    page,
+    `/identity/compromise?key=${encodeURIComponent(author.id)}`,
+  );
+  await main(page)
+    .getByRole("checkbox", { name: /disabling all authority/ })
+    .check();
+  await main(page)
+    .getByRole("checkbox", { name: /I'm reporting .+ as stolen/ })
+    .check();
+  await main(page).getByRole("button", { name: "Sign the notice" }).click();
+  await expect(
+    page.getByRole("region", { name: "Notice status" }),
+  ).toContainText("Notice delivered");
+  await shown(page);
+  for (const target of [page, second]) {
+    await openInApp(target, "/about");
+    await openInApp(target, `/word/${spelling}`);
+    await says(recordRow(target, idOf(definition)), EXCLUDED, DEFINITION);
+    await openInApp(target, person);
+    await expect(main(target)).toContainText(
+      "This server shows no profile for this key",
+    );
+    await says(activityRow(target, idOf(definition)), EXCLUDED, DEFINITION);
+  }
+});
+
+test("after a person moves to a new key, no page of this browser shows the older state", async ({
+  page,
+  context,
+}) => {
+  const author = new Signatory();
+  await deliver(page, define(author, spellingFor("tolbu", "talbu"), "moves"));
+  await signIn(page, author);
+  const person = `/identity/${encodeURIComponent(author.id)}`;
+  const second = await context.newPage();
+  await second.goto("/about");
+  // Both tabs read the key before the signature.
+  for (const target of [second, page]) {
+    await openInApp(target, person);
+    await expect(main(target)).toContainText(
+      "No signed profile claim is known",
+    );
+    await expect(main(target)).not.toContainText("Known successor");
+  }
+  // The sign-in gave this tab a fixed key. The new key is another one.
+  await page.evaluate(() => {
+    delete (crypto.subtle as { generateKey?: unknown }).generateKey;
+  });
+  await openInApp(page, "/identity/transfer");
+  await createSuccessor(page);
+  await tickHandoverApprovals(page);
+  await page.getByRole("button", { name: "Sign the handover" }).click();
+  await expect(
+    page.getByRole("region", { name: "Handover status" }),
+  ).toContainText("Both events delivered.");
+  await shown(page);
+  for (const target of [page, second]) {
+    await openInApp(target, "/about");
+    await openInApp(target, person);
+    await expect(main(target)).toContainText("Known successor");
+  }
 });

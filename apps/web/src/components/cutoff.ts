@@ -6,9 +6,10 @@
  */
 import { applicableConversions } from "../../../../packages/core/src/browser.ts";
 import { disclosure, el, link, p, text } from "../lib/dom.ts";
-import { languageName, shortEvent } from "../lib/format.ts";
+import { languageName } from "../lib/format.ts";
 import { routes } from "../app/router.ts";
 import {
+  getPreferredView,
   loadEnvelope,
   loadRecord,
   RequestError,
@@ -18,7 +19,6 @@ import { cutoffLines, IGNORED, type CutoffFacts } from "../model/cutoff.ts";
 import { plainText } from "../model/richtext.ts";
 import type {
   DefinitionBody,
-  Envelope,
   RafsiBody,
   Receipt,
   WordResponse,
@@ -50,22 +50,30 @@ export function cutoffNote(facts: CutoffFacts): HTMLElement | null {
 
 /**
  * What one receipt says about its record. The raw reason codes stay in a
- * disclosure. `explained` is true when the page already shows the note.
+ * disclosure. The note is only for a page that has no other answer about the
+ * record, and only if the receipt is for the view that the reader chose. The
+ * page can hold less than the server, so a body that did not load is unknown.
  */
 export function receiptLines(
   receipt: Receipt,
-  { header }: Envelope,
-  explained = false,
+  record: LoadedRecord,
+  alone: boolean,
 ): HTMLElement[] {
-  const note = explained
-    ? null
-    : cutoffNote({
-        action: header.action,
-        issuer: header.issuer,
-        reasons: receipt.reasons,
-        body: receipt.body_status,
-        ignoredSafe: receipt.ignored_safe,
-      });
+  const { header } = record.envelope;
+  const body = bodyOf(record);
+  const note =
+    alone && receipt.view === (getPreferredView() ?? receipt.view)
+      ? cutoffNote({
+          action: header.action,
+          issuer: header.issuer,
+          reasons: receipt.reasons,
+          body:
+            body === "unknown" && receipt.body_status !== "present"
+              ? receipt.body_status
+              : body,
+          ignoredSafe: receipt.ignored_safe,
+        })
+      : null;
   return [
     note,
     p(
@@ -80,12 +88,23 @@ export function receiptLines(
 
 type CutoffReason = "outside_retained_history" | "cutoff_pending";
 const REASONS: CutoffReason[] = ["outside_retained_history", "cutoff_pending"];
+const KINDS = ["definitions", "rafsi"] as const;
+type Kind = (typeof KINDS)[number];
+const NAMES: Record<Kind, string> = {
+  definitions: "Definition",
+  rafsi: "Rafsi claim",
+};
+/** The records of one list, definitions first. The answer names each kind. */
+const recordsOf = (word: WordResponse, reason: CutoffReason) =>
+  KINDS.flatMap((kind) => word[reason][kind].map((id) => ({ id, kind })));
 /** The list of this word answer that names the record, or null. */
 export const cutoffOf = (word: WordResponse | null | undefined, id: string) =>
-  REASONS.find((reason) => word?.[reason].includes(id)) ?? null;
-/** Whether the word has records that a cutoff keeps from counting now. */
-export const hasUncounted = (word: WordResponse) =>
-  REASONS.some((reason) => word[reason].length > 0);
+  REASONS.find((reason) =>
+    KINDS.some((kind) => word?.[reason][kind].includes(id)),
+  ) ?? null;
+/** Whether a cutoff keeps such a record of the word from counting now. */
+export const hasUncounted = (word: WordResponse, kind: Kind) =>
+  REASONS.some((reason) => word[reason][kind].length > 0);
 
 /** The body state of a verified record. A read that failed leaves it unknown. */
 function bodyOf(record: LoadedRecord): CutoffFacts["body"] {
@@ -118,12 +137,12 @@ export const unreadNote = (reason: CutoffReason) =>
 
 /** One such record: its exact link, what it is, and why it does not count now. */
 function uncountedRecord(
-  id: string,
+  { id, kind }: { id: string; kind: Kind },
   reason: CutoffReason,
   snapshot: string,
   conversion: string | null = null,
 ): { node: HTMLElement; settled: Promise<void> } {
-  const open = link(shortEvent(id), routes.definition(id), {
+  const open = link(NAMES[kind], routes.definition(id), {
     class: "touch-link",
     title: id,
   });
@@ -133,15 +152,18 @@ function uncountedRecord(
   node.append(note);
   const show = (record: LoadedRecord) => {
     const { action } = record.envelope.header;
-    const definition = action.kind === "definition.publish";
+    const definition = kind === "definitions";
     const body = record.body as DefinitionBody | RafsiBody | null;
-    open.textContent = definition ? "Definition" : "Rafsi claim";
     if (definition) {
       about.append(text(` · ${languageName(String(action.language))}`, "meta"));
       const words = body ? plainText((body as DefinitionBody).text).trim() : "";
+      // Cut between characters, so that no half of one is left.
+      const characters = [...words];
       if (words)
         about.append(
-          text(` · ${words.length > 160 ? `${words.slice(0, 160)}…` : words}`),
+          text(
+            ` · ${characters.length > 160 ? `${characters.slice(0, 160).join("")}…` : words}`,
+          ),
         );
     } else if (body)
       about.append(
@@ -175,7 +197,7 @@ export const uncountedSections = (
   word: WordResponse,
   conversion: string | null,
 ): HTMLElement[] =>
-  REASONS.filter((reason) => word[reason].length).map((reason) =>
+  REASONS.filter((reason) => recordsOf(word, reason).length).map((reason) =>
     el(
       "section",
       { "aria-labelledby": reason, class: "excluded-records" },
@@ -187,8 +209,8 @@ export const uncountedSections = (
             ? "Records that wait for a decision"
             : "Records that do not count",
       }),
-      ...word[reason].map(
-        (id) => uncountedRecord(id, reason, word.snapshot, conversion).node,
+      ...recordsOf(word, reason).map(
+        (item) => uncountedRecord(item, reason, word.snapshot, conversion).node,
       ),
     ),
   );
@@ -197,7 +219,7 @@ export const uncountedSections = (
 export async function uncountedSpelling(
   word: WordResponse,
 ): Promise<string | null> {
-  for (const id of REASONS.flatMap((reason) => word[reason])) {
+  for (const { id } of REASONS.flatMap((reason) => recordsOf(word, reason))) {
     const record = await loadRecord(id, word.snapshot).catch(() => null);
     const body = record?.body as DefinitionBody | RafsiBody | null | undefined;
     if (body) return body.word.spelling;
@@ -207,13 +229,15 @@ export async function uncountedSpelling(
 
 /** Says beside "no definition" that the word still has records to read. */
 export const uncounted = (word: WordResponse) =>
-  (word.outside_retained_history.length
+  (recordsOf(word, "outside_retained_history").length
     ? " This word has records that do not count."
     : "") +
-  (word.cutoff_pending.length
+  (recordsOf(word, "cutoff_pending").length
     ? " This word has records that wait for a decision."
     : "") +
-  (hasUncounted(word) ? " Open the word to read them." : "");
+  (KINDS.some((kind) => hasUncounted(word, kind))
+    ? " Open the word to read them."
+    : "");
 
 /** Such claims of one rafsi pair. An unread header names no pair. */
 export async function uncountedClaims(
@@ -221,17 +245,19 @@ export async function uncountedClaims(
   pair: string,
 ): Promise<HTMLElement[]> {
   const found = await Promise.all(
-    REASONS.flatMap((reason) => word[reason].map((id) => ({ id, reason }))).map(
-      async ({ id, reason }) => {
-        const envelope = await loadEnvelope(id, word.snapshot).catch(
-          () => null,
-        );
-        if (envelope?.header.action.assignment !== pair) return null;
-        const { node, settled } = uncountedRecord(id, reason, word.snapshot);
-        await settled;
-        return node;
-      },
-    ),
+    REASONS.flatMap((reason) =>
+      word[reason].rafsi.map((id) => ({ id, reason })),
+    ).map(async ({ id, reason }) => {
+      const envelope = await loadEnvelope(id, word.snapshot).catch(() => null);
+      if (envelope?.header.action.assignment !== pair) return null;
+      const { node, settled } = uncountedRecord(
+        { id, kind: "rafsi" },
+        reason,
+        word.snapshot,
+      );
+      await settled;
+      return node;
+    }),
   );
   return found.filter((node) => node !== null);
 }

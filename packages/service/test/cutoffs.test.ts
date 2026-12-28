@@ -34,6 +34,11 @@ before(async () => {
 type Signed = { envelope: { id: string }; body: unknown };
 const word = { language: "jbo" as const, spelling: "bangu" };
 const outside = "outside_retained_history";
+/** A list of a word answer: its definitions, then its rafsi claims. */
+const named = (definitions: string[], rafsi: string[] = []) => ({
+  definitions,
+  rafsi,
+});
 
 let nonce = 0;
 /** A disposable key. Each record follows the last one unless parents are given. */
@@ -204,14 +209,14 @@ test("a word answer names its cut-off records, keeps the others, and does not ch
     const service = open();
     await send(service, definition, claim, vote, pairVote, other, otherClaim);
     const before = await answer(service);
-    assert.deepEqual(before[outside], []);
-    assert.deepEqual(before.cutoff_pending, []);
+    assert.deepEqual(before[outside], named([]));
+    assert.deepEqual(before.cutoff_pending, named([]));
     assert.deepEqual(before.definitions, ids(definition, other));
 
     await send(service, a.notice(), c.notice());
     const check = async (current: DictionaryService) => {
       const after = await answer(current);
-      assert.deepEqual(after[outside], ids(definition, claim));
+      assert.deepEqual(after[outside], named(ids(definition), ids(claim)));
       assert.deepEqual(after.definitions, ids(other));
       assert.deepEqual(after.rafsi, ids(otherClaim));
       assert.deepEqual(after.assignments, [
@@ -238,7 +243,7 @@ test("a word answer names its cut-off records, keeps the others, and does not ch
     await send(again, late);
     assert.deepEqual(
       (await answer(again))[outside],
-      ids(definition, claim, late),
+      named(ids(definition, late), ids(claim)),
     );
     await again.prepareEvaluationShutdown();
   }));
@@ -252,7 +257,7 @@ test("a word whose definitions are all cut off names them, with or without a bod
     await send(service, readable, { ...missing, body: null }, a.notice());
     const word = await answer(service);
     assert.deepEqual(word.definitions, []);
-    assert.deepEqual(word[outside], ids(readable, missing));
+    assert.deepEqual(word[outside], named(ids(readable, missing)));
     assert.equal((await receipt(service, missing)).body_status, "missing");
     const rows = await activity(service, a);
     assert.equal(rows.get(missing.envelope.id).body_status, "missing");
@@ -279,7 +284,7 @@ test("a transfer names a record on another branch, and not the history that it k
     await send(service, kept, branch, transfer, accept);
     const word = await answer(service);
     assert.deepEqual(word.definitions, ids(kept));
-    assert.deepEqual(word[outside], ids(branch));
+    assert.deepEqual(word[outside], named(ids(branch)));
     await service.prepareEvaluationShutdown();
   }));
 
@@ -332,8 +337,11 @@ test("a notice that waits for a record leaves the records of its key pending, an
     const service = open();
     await send(service, definition, claim, profile, notice);
     const waiting = await answer(service);
-    assert.deepEqual(waiting[outside], []);
-    assert.deepEqual(waiting.cutoff_pending, ids(definition, claim));
+    assert.deepEqual(waiting[outside], named([]));
+    assert.deepEqual(
+      waiting.cutoff_pending,
+      named(ids(definition), ids(claim)),
+    );
     assert.deepEqual(waiting.definitions, []);
     assert.deepEqual(waiting.rafsi, []);
     assert.deepEqual(waiting.assignments, []);
@@ -350,7 +358,7 @@ test("a notice that waits for a record leaves the records of its key pending, an
     );
     await send(service, middle);
     const decided = await answer(service);
-    assert.deepEqual(decided[outside], ids(definition, claim));
-    assert.deepEqual(decided.cutoff_pending, []);
+    assert.deepEqual(decided[outside], named(ids(definition), ids(claim)));
+    assert.deepEqual(decided.cutoff_pending, named([]));
     await service.prepareEvaluationShutdown();
   }));
