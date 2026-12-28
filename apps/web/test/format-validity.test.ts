@@ -119,10 +119,10 @@ for (const { name, viewport, vowel } of SCREENS)
       await page.getByRole("button", { name: "+ Add a place" }).click();
       await page.getByLabel("Kind of thing for place 1").selectOption("custom");
       const tags = page.getByLabel("Tags for alternative 1");
-      await tags.fill("number, https:e.example/𐀀,https://e.example/\ue000");
+      await tags.fill("number\nhttps:e.example/𐀀\nhttps://e.example/\ue000");
       await tags.blur();
       await expect(tags).toHaveValue(
-        "number,https://e.example/%F0%90%80%80,https://e.example/%EE%80%80",
+        "number\nhttps://e.example/%F0%90%80%80\nhttps://e.example/%EE%80%80",
       );
       await page.getByRole("button", { name: "Approve the numbering" }).click();
       await page.getByRole("button", { name: "Add a source" }).click();
@@ -407,7 +407,7 @@ for (const { name, viewport, vowel } of SCREENS)
       await expect(page.locator("main")).toContainText(
         "This draft copies every field of the parent definition.",
       );
-      await page.getByLabel("Labels").fill("revised");
+      await page.getByLabel("Label 1", { exact: true }).fill("revised");
       await page.getByRole("button", { name: "Review" }).click();
       await publish(page).click();
       const unlock = page.getByRole("dialog", { name: "Unlock your key" });

@@ -77,6 +77,11 @@ export default defineConfig({
       use: { browserName: "firefox" },
     },
     {
+      name: "firefox-editor-values",
+      testMatch: /editor-values\.test\.ts/,
+      use: { browserName: "firefox" },
+    },
+    {
       name: "firefox-format",
       testMatch: /format-validity\.test\.ts/,
       use: { browserName: "firefox" },

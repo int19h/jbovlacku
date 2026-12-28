@@ -249,3 +249,13 @@ export function isAbort(error: unknown): boolean {
 export function couldNotCheck(error: unknown): string {
   return `Could not check the history. ${describe(error)} Try again.`;
 }
+/**
+ * A stored value shown outside an editable field. An empty value reads
+ * "(empty)" and whitespace alone reads "(spaces)", so a retained blank stays
+ * visible. Editable fields keep the exact value.
+ */
+export function shownValue(value: string): string {
+  if (value === "") return "(empty)";
+  if (value.trim() === "") return "(spaces)";
+  return value;
+}

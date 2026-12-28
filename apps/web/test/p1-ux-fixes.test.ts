@@ -269,7 +269,7 @@ for (const viewport of [
       await page.reload();
       await check();
       // An edit makes the new draft the author's own, so Return keeps it too.
-      if (name === "Revise") await page.getByLabel("Labels").fill("checked");
+      if (name === "Revise") await page.getByLabel("Label 1", { exact: true }).fill("checked");
       else await meaningField(page).fill("A new sense.");
       await expect(saved(page)).toBeVisible();
       const started = (await storage(page)).current;
@@ -357,14 +357,14 @@ test("another language and another parent of the same word ask first", async ({
   await expect
     .poll(async () => (await storage(page)).current.parents)
     .toEqual([cukta1]);
-  await page.getByLabel("Labels").fill("checked");
+  await page.getByLabel("Label 1", { exact: true }).fill("checked");
   await expect(saved(page)).toBeVisible();
   await page.goto(revise(cukta2));
   await startButton(page).click();
   await expect
     .poll(async () => (await storage(page)).current.parents)
     .toEqual([cukta2]);
-  await page.getByLabel("Labels").fill("checked");
+  await page.getByLabel("Label 1", { exact: true }).fill("checked");
   await expect(saved(page)).toBeVisible();
   // A revision is not an ordinary new definition of its word.
   await page.goto("/new/meaning?word=cukta&lang=en");
@@ -614,12 +614,12 @@ test("the same parent continues its revision with the edits", async ({
 }) => {
   const parent = fixture().definitions.cukta1;
   await page.goto(revise(parent));
-  await page.getByLabel("Labels").fill("checked");
+  await page.getByLabel("Label 1", { exact: true }).fill("checked");
   await expect(saved(page)).toBeVisible();
   const before = await storage(page);
   expect(before.current.parents).toEqual([parent]);
   await page.goto(revise(parent));
-  await expect(page.getByLabel("Labels")).toHaveValue("checked");
+  await expect(page.getByLabel("Label 1", { exact: true })).toHaveValue("checked");
   expect(await storage(page)).toEqual(before);
 });
 

@@ -21,10 +21,17 @@ export const urlTarget = (value: string) =>
  * core accepts stays as typed. The browser URL parser reads the rest, and each
  * character outside the grammar becomes its UTF-8 percent escape. Credentials
  * are refused, not removed. The caller shows the result.
+ *
+ * Edge White_Space is trimmed before conversion, so a pasted U+00A0 or U+0085
+ * disappears. U+FEFF is not White_Space and stays. A valid address keeps its
+ * exact text, so a typed `%C2%A0` stays. The URL text is never composed.
  */
 export function signedAddress(typed: string): string | null {
   if (isHttpsAddress(typed)) return typed;
-  const text = urlTarget(typed);
+  const text = urlTarget(typed).replace(
+    /^\p{White_Space}+|\p{White_Space}+$/gu,
+    "",
+  );
   if (isHttpsAddress(text)) return text;
   const authority = /^https:[/\\]*([^/\\?#]*)/i.exec(text)?.[1];
   if (authority === undefined || authority.includes("@")) return null;

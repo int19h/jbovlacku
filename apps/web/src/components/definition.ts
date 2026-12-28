@@ -12,7 +12,7 @@ import {
   append,
   button,
 } from "../lib/dom.ts";
-import { plural, fingerprintText } from "../lib/format.ts";
+import { plural, fingerprintText, shownValue } from "../lib/format.ts";
 import { renderRichText, plainText, visibleJson } from "../model/richtext.ts";
 import type {
   DefinitionBody,
@@ -196,7 +196,7 @@ export function sourceDisclosureBody(
     if (body.sources.length) {
       const list = el("ul", { class: "small" });
       for (const source of body.sources) {
-        const item = el("li", {}, el("bdi", { text: source.label }));
+        const item = el("li", {}, el("bdi", { text: shownValue(source.label) }));
         if (source.url)
           item.append(
             text(" "),
@@ -430,7 +430,9 @@ export function definitionBlock(
         if (index) glosses.append(text(", "));
         glosses.append(
           el("bdi", {
-            text: gloss.sense ? `${gloss.text} (${gloss.sense})` : gloss.text,
+            text: gloss.sense
+              ? `${shownValue(gloss.text)} (${gloss.sense})`
+              : shownValue(gloss.text),
             lang: gloss.language,
           }),
         );
@@ -540,7 +542,7 @@ export function definitionBlock(
             el(
               "div",
               { class: "small", style: "margin-bottom:8px" },
-              el("p", { lang: example.language, text: example.text }),
+              el("p", { lang: example.language, text: shownValue(example.text) }),
               renderRichText(example.translation, {
                 language: body.language,
                 placeHref: null,
@@ -568,7 +570,7 @@ export function definitionBlock(
               { class: "small" },
               el("code", { text: operand.id }),
               text(
-                ` ${operand.category}, ${operand.cardinality.minimum} to ${operand.cardinality.maximum ?? "any"}: `,
+                ` ${shownValue(operand.category)}, ${operand.cardinality.minimum} to ${operand.cardinality.maximum ?? "any"}: `,
               ),
               renderRichText(operand.description, {
                 paragraph: "span",
@@ -579,7 +581,7 @@ export function definitionBlock(
         ),
       );
     if (body.labels.length)
-      article.append(p(`Labels: ${body.labels.join(", ")}`, "meta"));
+      article.append(p(`Labels: ${body.labels.map(shownValue).join(", ")}`, "meta"));
   }
   if (!options.preview) {
     const children = (options.revisions ?? []).filter((r) =>
@@ -658,7 +660,7 @@ export function placeTable(body: DefinitionBody, prefix: string): HTMLElement {
   const tbody = el("tbody");
   for (const place of body.frame?.places ?? []) {
     const details: string[] = [];
-    for (const gloss of place.glosses) details.push(gloss.text);
+    for (const gloss of place.glosses) details.push(shownValue(gloss.text));
     for (const hint of place.type_hints)
       for (const alternative of hint.alternatives) {
         const parts = [...alternative.tags];

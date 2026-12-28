@@ -114,13 +114,22 @@ test("a typed address becomes one signed address or none", () => {
     ["https://example.org./", null],
     ["https://\u0001e/", null],
     ["https:\n//user\n@e/", null],
-    // The parser drops only spaces and ASCII controls at the edges.
+    // The parser drops spaces and ASCII controls at the edges; the form also
+    // trims Unicode White_Space there. U+FEFF is not White_Space and stays.
     [
       "\u0001 https://e/a\n \n①?q=x y\u00a0",
-      "https://e/a%20%E2%91%A0?q=x%20y%C2%A0",
+      "https://e/a%20%E2%91%A0?q=x%20y",
     ],
     ["https://e/\ufeff", "https://e/%EF%BB%BF"],
-    ["\u00a0https://e/", null],
+    ["\u00a0https://e/", "https://e/"],
+    ["https://e/\u00a0", "https://e/"],
+    ["\u0085https://e/\u0085", "https://e/"],
+    ["\u3000https://e/a\u2003", "https://e/a"],
+    // A typed escape stays exactly; only a pasted character is trimmed.
+    ["https://e/%C2%A0", "https://e/%C2%A0"],
+    ["https://e/a,agent", "https://e/a,agent"],
+    ["https://e/a,b", "https://e/a,b"],
+    ["https://e/a,", "https://e/a,"],
     ["https://e/\ud800", null],
   ] as const) {
     const result = signedAddress(typed);
@@ -202,6 +211,186 @@ test("a revision keeps the exact spelling that the format permits", () => {
     assert.equal(result.body!.word.spelling, spelling);
     assert.equal(result.wordId, wordId(jbo(spelling)));
   }
+});
+
+/** The parent of issue 243: every ambiguous row the editor used to drop. */
+const ISSUE_243 = {
+  word: jbo("broda"),
+  language: "en",
+  text: [["language"]],
+  frame: {
+    role: "predicate",
+    arity: { mode: "fixed", count: 1 },
+    places: [
+      {
+        index: 1,
+        glosses: [{ language: "en", text: "", sense: "empty gloss" }],
+        description: [["a place"]],
+        type_hints: [],
+        defaults: [],
+        constraints: [],
+        derivation: [],
+      },
+    ],
+    tail: null,
+    constraints: [],
+  },
+  operands: [
+    {
+      id: "a",
+      category: "",
+      description: [["an operand"]],
+      cardinality: { minimum: 1, maximum: 1 },
+    },
+  ],
+  glosses: [{ language: "en", text: "", sense: "empty definition gloss" }],
+  notes: [],
+  etymology: { text: [], formation: null, compound: null },
+  examples: [
+    {
+      language: "jbo",
+      text: "",
+      translation: [],
+      notes: [["a note without an example"]],
+    },
+  ],
+  classification: { kind: "gismu", selmaho: ["  X ", ""] },
+  labels: [" "],
+  sources: [
+    {
+      label: "",
+      url: "https://example.org/book",
+      event: null,
+      locator: "p. 2",
+    },
+  ],
+  license: {
+    expression: "CC0-1.0",
+    url: "https://creativecommons.org/publicdomain/zero/1.0/",
+    attribution: "",
+  },
+  legacy: null,
+};
+
+test("a revision keeps every ambiguous parent row through reload and signing", () => {
+  // The parent is a valid signed body, so the editor must keep its meaning.
+  assert.equal(
+    recordProblem(
+      {
+        kind: "definition.publish",
+        word: wordId(jbo("broda")),
+        language: "en",
+        parents: [],
+        origin: "native",
+      },
+      ISSUE_243,
+      "text",
+    ),
+    null,
+  );
+  const draft = draftFromBody(ISSUE_243 as DefinitionBody, PARENT, "native");
+  // Reload: the draft saves and reopens with its private flags intact.
+  const reloaded = JSON.parse(JSON.stringify(draft));
+  reloaded.text = [["a language"]];
+  const { body, problems } = draftToBody(reloaded);
+  assert.deepEqual(problems.filter((p) => p.blocking), []);
+  assert.deepEqual(body!.examples, ISSUE_243.examples);
+  assert.deepEqual(body!.sources, ISSUE_243.sources);
+  assert.deepEqual(body!.glosses, ISSUE_243.glosses);
+  assert.deepEqual(body!.frame!.places[0].glosses, ISSUE_243.frame.places[0].glosses);
+  assert.deepEqual(body!.labels, [" "]);
+  assert.deepEqual(body!.classification.selmaho, ["  X ", ""]);
+  assert.equal(body!.operands[0].category, "");
+  assert.deepEqual(body!.text, [["a language"]]);
+});
+
+test("an edited incomplete row blocks until complete or removed", () => {
+  const draft = draftFromBody(ISSUE_243 as DefinitionBody, PARENT, "native");
+  // A direct edit of the inherited example clears its exception.
+  draft.examples[0].notes = [["edited note"]];
+  delete draft.examples[0].fromParent;
+  const messages = draftToBody(draft)
+    .problems.filter((p) => p.blocking)
+    .map((p) => p.message);
+  assert.ok(messages.some((m) => /Complete example 1 or remove it\./.test(m)));
+  // Completing the main field clears the block.
+  draft.examples[0].text = "lo broda";
+  assert.deepEqual(
+    draftToBody(draft).problems.filter((p) => p.blocking),
+    [],
+  );
+  // An older draft with content but no main value and no flag also blocks.
+  const older = newDraft({
+    ...base,
+    examples: [{ language: "jbo", text: "", translation: [], notes: [["n"]] }],
+    sources: [{ label: "", url: "https://e/book", event: null, locator: null }],
+    operands: [
+      { id: "", category: "", description: [["d"]], minimum: 1, maximum: 1 },
+    ],
+  });
+  const olderMessages = draftToBody(older)
+    .problems.filter((p) => p.blocking)
+    .map((p) => p.message);
+  assert.ok(olderMessages.some((m) => /Complete example 1 or remove it\./.test(m)));
+  assert.ok(olderMessages.some((m) => /Complete source 1 or remove it\./.test(m)));
+  assert.ok(olderMessages.some((m) => /Complete operand 1 or remove it\./.test(m)));
+  // A new blank row the author never used stays ignored.
+  const blank = newDraft({
+    ...base,
+    examples: [{ language: "jbo", text: "", translation: [], notes: [] }],
+    sources: [{ label: "", url: null, event: null, locator: null }],
+  });
+  const blankResult = draftToBody(blank);
+  assert.deepEqual(blankResult.problems.filter((p) => p.blocking), []);
+  assert.deepEqual(blankResult.body!.examples, []);
+  assert.deepEqual(blankResult.body!.sources, []);
+});
+
+test("a parent value the editor cannot represent blocks with its original", () => {
+  const twoHints = {
+    ...ISSUE_243,
+    frame: {
+      ...ISSUE_243.frame,
+      places: [
+        {
+          ...ISSUE_243.frame.places[0],
+          type_hints: [
+            {
+              alternatives: [
+                { tags: ["referent"], abstractor: null, relation_arity: null },
+              ],
+              note: [],
+            },
+            {
+              alternatives: [
+                { tags: ["number"], abstractor: null, relation_arity: null },
+              ],
+              note: [],
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const draft = draftFromBody(twoHints as DefinitionBody, PARENT, "native");
+  const problems = draftToBody(draft).problems.filter((p) => p.blocking);
+  assert.ok(
+    problems.some((p) =>
+      /Check the kind of thing of place 1 in the original\. This editor can't keep it\./.test(
+        p.message,
+      ),
+    ),
+  );
+  assert.ok(
+    problems.some((p) => p.href === `/definition/${encodeURIComponent(PARENT)}`),
+  );
+  // The problem survives reload.
+  const reloaded = JSON.parse(JSON.stringify(draft));
+  assert.ok(
+    draftToBody(reloaded)
+      .problems.filter((p) => p.blocking)
+      .some((p) => /This editor can't keep it\./.test(p.message)),
+  );
 });
 
 test("a new spelling is composed by the core, and a refused one names its character", () => {

@@ -1240,6 +1240,15 @@ The example choices anything (referent), event, property, number, and unspecifie
 Anything (referent) writes `referent`, which includes events, numbers, and other referents.
 A place with several alternatives shows them together in the field, such as “event or number”.
 
+The tags field of an alternative holds one tag per line, under the label “Tags for alternative N” and the hint “One tag per line. Commas belong to the tag.”
+Typing, change, conversion, and redisplay use the same lines, for a place and for the tail.
+A comma inside an HTTPS tag stays part of that tag. The signed array keeps its sorting and uniqueness, and each resulting tag shows on its own line.
+Selecting Custom stores the `referent` alternative it shows. Clearing that alternative leaves no hint, and a later redisplay never brings a phantom `referent` back.
+A type note keeps its hint even when the last alternative is cleared; signing then asks the author to “Add an alternative or remove this note.”
+
+Labels and selma'o use one value per row with Add and Remove, not a comma-separated field.
+A join or split never rewrites a value, so commas, empty strings, and padding survive. A new blank row signs nothing until the author types in it.
+
 An older signed hint can contain retired tags. The reader and draft preserve its alternatives without rewriting them.
 Before a new signature, the editor names each retired tag and requires deliberate replacement with a current tag, or removal.
 This also applies to saved custom hints.
@@ -1301,9 +1310,11 @@ Toolbar keyboard guidance is available to screen readers through its accessible 
 The full `___` and `__N__` hint appears once under the definition, rather than under every rich field.
 A toolbar insertion appends when the field never received focus.
 A web link, source, license, profile link, or custom type tag needs a [signed HTTPS address](format.md#3-bytes-identifiers-and-signatures).
-The form keeps a valid address exactly as typed. It converts any other typed address with the [URL parser](https://url.spec.whatwg.org/#concept-basic-url-parser) of the browser, and then replaces each character outside the format's grammar with its UTF-8 percent encoding.
+The form keeps a valid address exactly as typed. Before conversion it trims Unicode `White_Space` at both ends of a typed address, including U+00A0 and U+0085. U+FEFF is not `White_Space` and stays. A pasted trailing U+00A0 disappears; a typed `%C2%A0` stays. The form never composes the URL text.
+It converts any other typed address with the [URL parser](https://url.spec.whatwg.org/#concept-basic-url-parser) of the browser, and then replaces each character outside the format's grammar with its UTF-8 percent encoding.
 For example, `https://e/a b` becomes `https://e/a%20b`.
 The form never removes a user name or password. It refuses an address that holds them, and it refuses an address that no conversion makes valid.
+The same path converts tags, sources, profile links, and rich links, including paste, direct submit, and reopened drafts.
 Each field shows the converted address, and the preview lists every web address that the record will hold. The signature covers exactly those addresses.
 If an address has no valid form, the form names the field and blocks signing. A restored draft goes through the same check.
 
@@ -1588,6 +1599,13 @@ The controls that open a draft follow the rule for double presses in the [shared
 “Revise” copies a publication into a new local draft with its exact parent ID. It follows the [rules for an existing draft](#draft-state-and-invalidation).
 A reviewed revision uses native origin and omits legacy. An imported parent keeps its original legacy evidence unchanged.
 The draft preserves attribution through source references to that imported publication and its source. It does not claim to be the original extraction.
+
+A revision keeps every interpreted field of the parent exactly, after the core applies its defaults. Typed-input cleanup never runs over a signed parent value.
+An inherited row whose main field is empty, such as an example with notes but no text, a source with an address but no label, or an empty gloss, carries a private flag. The flag survives save, reopen, and moves; the editor never matches rows by position.
+Such a row shows “From the original” and stays intact until the author edits or removes it. The marker never enters a signed body.
+A direct edit of the row clears the exception. An edited incomplete row then blocks signing with “Complete {row} or remove it.” until it is complete or removed. An older draft with content but no main value needs the same check. A new blank row that the author never used stays ignored.
+Outside editable fields, an empty value reads “(empty)” and whitespace alone reads “(spaces)”.
+A parent value that the editor cannot represent exactly, such as a second type hint on one place, blocks signing with “Check {field} in the original. This editor can't keep it.” The problem shows the original value and a link to the original record, and it survives reload. The author corrects the field or explicitly removes it. A failed parent read never switches the draft.
 
 Anyone can propose a revision. The resulting card identifies its signer and whether accepted continuity connects that signer to the original author.
 The UI never says that a proposal replaced its parent merely because it has a later timestamp.
