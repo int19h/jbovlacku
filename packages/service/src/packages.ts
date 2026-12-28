@@ -1,6 +1,7 @@
 import { placeGlyph } from "../../core/src/place-glyphs.ts";
 import { prepareIndex, type SearchMetrics } from "../../search/src/index.ts";
 import {
+  actionKind,
   canonicalize,
   contentHash,
   inspectBody,
@@ -374,7 +375,7 @@ export async function buildPackages(
     for await (const { value: id, result: loaded } of orderedPrefetch(
       snapshot.events
         .sortedIds()
-        .filter((id) => snapshot.events.get(id)!.header.action.kind === kind),
+        .filter((id) => actionKind(snapshot.events.get(id)!.header) === kind),
       (id) => {
         const event = snapshot.events.get(id)!;
         return readRecordBytes(

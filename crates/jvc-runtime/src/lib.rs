@@ -403,6 +403,10 @@ pub fn valid_claim_rafsi(rafsi: &str) -> bool {
     jvc_core::validate_claim_rafsi(rafsi).is_ok()
 }
 #[wasm_bindgen]
+pub fn known_action_kind(kind: &str) -> bool {
+    jvc_core::known_action_kind(kind)
+}
+#[wasm_bindgen]
 pub fn is_https_address(text: &str) -> bool {
     jvc_core::is_https_address(text)
 }
