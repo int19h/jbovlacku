@@ -183,11 +183,13 @@ export async function publishOne(
 }
 export const actionsOf = (page: Page, id: string) =>
   card(page, id).getByRole("button", { name: /^(Retire|Restore)$/ });
-/** Waits until the own part of the card can no longer change. */
-export const quiet = async (page: Page) => {
-  await page.waitForLoadState("networkidle");
-  await page.waitForTimeout(300);
-};
+/**
+ * Waits until the card has read whether this key controls its definition.
+ * This is only for a test that expects no action. The page shows nothing to a
+ * person at that moment. A test that expects an action waits for the action.
+ */
+export const ownRead = (page: Page, id: string) =>
+  expect(own(card(page, id))).toHaveAttribute("data-own-read", "");
 
 /** Presses Retire or Restore and approves the sheet. */
 export async function choose(

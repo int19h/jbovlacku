@@ -270,6 +270,13 @@ export async function createSuccessor(page: Page) {
   return "ed25519:" + fingerprint.replace(/^ed25519/, "");
 }
 
+/** Ticks the three handover approvals after the history has drawn them. */
+export async function tickHandoverApprovals(page: Page) {
+  const boxes = page.getByRole("checkbox");
+  await expect(boxes).toHaveCount(3);
+  for (const box of await boxes.all()) await box.check();
+}
+
 /** Installs a failing page subscriber on the next saved lifecycle change. */
 export async function failLifecycleListener(
   page: Page,

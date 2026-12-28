@@ -1,5 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
-import { createIdentity, createSuccessor, PASSPHRASE } from "./helpers.ts";
+import {
+  createIdentity,
+  createSuccessor,
+  PASSPHRASE,
+  tickHandoverApprovals,
+} from "./helpers.ts";
 
 test("key creation refuses a short passphrase with a persistent inline error", async ({
   page,
@@ -156,7 +161,7 @@ test("handover banner keeps the delivery link out of the sentence and follows de
   ).toBeVisible();
   await createSuccessor(page);
   const sign = page.getByRole("button", { name: "Sign the handover" });
-  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  await tickHandoverApprovals(page);
   await expect(sign).toBeEnabled();
   await sign.click();
   const banner = page.getByRole("region", { name: "Handover status" });
@@ -213,7 +218,7 @@ test("a delayed banner refresh does not steal focus moved elsewhere", async ({
   ).toBeVisible();
   await createSuccessor(page);
   const sign = page.getByRole("button", { name: "Sign the handover" });
-  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  await tickHandoverApprovals(page);
   await expect(sign).toBeEnabled();
   await sign.click();
   const banner = page.getByRole("region", { name: "Handover status" });
@@ -263,7 +268,7 @@ test("banner notifications restore focus to the same control", async ({
   ).toBeVisible();
   await createSuccessor(page);
   const sign = page.getByRole("button", { name: "Sign the handover" });
-  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  await tickHandoverApprovals(page);
   await expect(sign).toBeEnabled();
   await sign.click();
   const banner = page.getByRole("region", { name: "Handover status" });
@@ -294,7 +299,7 @@ async function refusedBanner(page: Page) {
   ).toBeVisible();
   await createSuccessor(page);
   const sign = page.getByRole("button", { name: "Sign the handover" });
-  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  await tickHandoverApprovals(page);
   await expect(sign).toBeEnabled();
   await sign.click();
   const banner = page.getByRole("region", { name: "Handover status" });
