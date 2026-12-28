@@ -295,6 +295,71 @@ test("A4: only the key that controls a definition gets actions", async ({
   });
 });
 
+test("A4: an open page still gets its own answer about the key while others write", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const spelling = "cipra";
+  const { author, id, path } = await publishOne(page, spelling);
+  const second = author.define(spelling, "Another test meaning.");
+  await deliver(page, second);
+  await signIn(page, author);
+  const identities = `**/api/v1/identities/${encodeURIComponent(author.id)}?*`;
+  const identity = await hold(page, identities);
+  await page.setViewportSize({ width: 800, height: 400 });
+  await openInApp(page, path);
+  const entry = card(page, id);
+  await expect(entry).toBeVisible();
+  await identity.seen;
+  const search = page.locator("input.search-input");
+  await search.fill("typed text");
+  await page.evaluate(() => window.scrollTo(0, 120));
+  const place = () =>
+    page.evaluate(() => ({
+      scroll: window.scrollY,
+      focus: document.activeElement?.className,
+      cards: [...document.querySelectorAll("article.definition")].map((node) =>
+        node.getAttribute("aria-labelledby"),
+      ),
+    }));
+  const before = await place();
+  expect(before.cards).toHaveLength(2);
+  expect(before.focus).toContain("search-input");
+  expect(before.scroll).toBeGreaterThan(0);
+
+  // Two later writes are complete, and the server still builds a third one.
+  const other = new Signatory();
+  for (const text of ["First.", "Second."])
+    await deliver(page, other.define("klesi", text));
+  const builds = `http://127.0.0.1:${process.env.JVC_READY_PORT}/builds`;
+  expect((await page.request.get(`${builds}/hold`)).ok()).toBe(true);
+  const last = other.define("klesi", "Third.");
+  try {
+    const accepted = await page.request.post("/api/v1/events", { data: last });
+    expect(accepted.status()).toBe(201);
+    expect((await page.request.get(`${builds}/held`)).ok()).toBe(true);
+    const answered = page.waitForResponse(
+      (response) =>
+        response.url().includes("/api/v1/identities/") &&
+        response.url().includes(encodeURIComponent(author.id)),
+    );
+    identity.release();
+    expect((await answered).status()).toBe(200);
+    await expect(action(entry, "Retire")).toBeVisible();
+    await expect(
+      action(card(page, second.envelope.id), "Retire"),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Refresh status" }),
+    ).toHaveCount(0);
+    expect(await place()).toEqual(before);
+    await expect(search).toHaveValue("typed text");
+  } finally {
+    await page.request.get(`${builds}/release`);
+  }
+  await settled(page, last.envelope.id);
+});
+
 test("A4: a card without sure facts gives no action", async ({ page }) => {
   test.setTimeout(120_000);
   const { author, id, path } = await publishOne(page, "xalka");

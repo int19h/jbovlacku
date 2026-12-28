@@ -10,6 +10,7 @@ import {
   initializeCore,
   createEvent,
 } from "../../../packages/core/src/index.ts";
+import { FilePartStore } from "../../../apps/server/src/storage.ts";
 import { admit, buildFixture } from "./seed.ts";
 /**
  * The test readiness signal. The runner waits for this listener to answer
@@ -20,8 +21,43 @@ import { admit, buildFixture } from "./seed.ts";
  */
 const readyPort = process.env.JVC_READY_PORT;
 let prepared = false;
+/**
+ * The same listener can hold the package builds, so that a test can read while
+ * one is unfinished. After `/builds/hold`, a build waits at its next new part.
+ * `/builds/held` answers when one waits, and `/builds/release` lets it go on.
+ */
+let held: { entered: () => void; gate: Promise<void> } | undefined;
+let waiting = Promise.resolve();
+let releaseBuilds = () => {};
+const put = FilePartStore.prototype.put;
+FilePartStore.prototype.put = async function (...args) {
+  held?.entered();
+  await held?.gate;
+  return put.apply(this, args);
+};
 if (readyPort) {
   const listener = createServer((request, response) => {
+    if (request.url === "/builds/hold") {
+      releaseBuilds();
+      const gate = new Promise<void>((resolve) => {
+        releaseBuilds = () => {
+          held = undefined;
+          resolve();
+        };
+      });
+      waiting = new Promise((entered) => (held = { entered, gate }));
+      response.end();
+      return;
+    }
+    if (request.url === "/builds/held") {
+      void waiting.then(() => response.end());
+      return;
+    }
+    if (request.url === "/builds/release") {
+      releaseBuilds();
+      response.end();
+      return;
+    }
     if (request.url !== "/ready") {
       response.writeHead(404).end();
       return;

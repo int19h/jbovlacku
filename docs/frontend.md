@@ -2473,6 +2473,7 @@ A response lists at most 16 claims in event-ID order with at most 1 MiB of claim
 A body absent from the snapshot has `missing`. Returned bytes that fail body validation have `invalid`. These claims keep state `known` unless concurrent heads conflict. A retained body or envelope that storage did not return has `unavailable`. Only that storage failure sets profile state `unavailable`.
 
 If the selected view cannot be evaluated, the identity route returns HTTP 503 with code `resource_unavailable`, like the search and word routes. It never asserts that an identity has no profile, successor, or compromise notice without an evaluation. The activity route still answers, with interpretation `unavailable` per item.
+The server keeps the evaluated fields of this answer for its last four published snapshots under the selected view of the server, the current snapshot included. So a page that is open while others write still gets the answer of its own snapshot, without a new evaluation. Another view or an older snapshot needs an evaluation. A snapshot that the server does not retain returns HTTP 410 in each case.
 `/identities/KEY` and `/identities/KEY/activity` are the only identity paths. A longer path is HTTP 404.
 The counts describe events signed by that exact key in the snapshot. They are raw authorship, not imported source attribution.
 Activity items use event-ID order, which is stable but not chronological. `seen` is this server's receipt position, for navigation only.

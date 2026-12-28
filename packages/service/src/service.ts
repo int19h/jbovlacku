@@ -84,6 +84,7 @@ import {
 } from "./packages.ts";
 import { claimCounts, collectWord, lojbanWordId, virtualTarget } from "./conversions.ts";
 import { publicationsByWord } from "./word-publications.ts";
+import { identityFields, KeptIdentities } from "./kept-identities.ts";
 import {
   authorSpelling,
   canonicalize,
@@ -792,6 +793,7 @@ export class DictionaryService {
     { snapshot: string; changed: PackageRecord[] }
   >();
   private completed?: { snapshot: Snapshot; position: number };
+  private keptIdentities = new KeptIdentities();
   private snapshotPositions = new Map<string, number>();
   private snapshotRevisions = new Map<string, number>();
   private snapshotDeltas = new Map<
@@ -1161,8 +1163,17 @@ export class DictionaryService {
           this.evaluationCache.set(key, Promise.resolve(session.state));
           this.packageCache.set(recoveredId, Promise.resolve(payload.packages));
           this.rememberCachedPackages(recoveredId, payload.packages);
-          if (restoresMaterialized)
+          if (restoresMaterialized) {
+            const keepIdentities = await new Slices().run(
+              this.keptIdentities.prepare(
+                recoveredId,
+                binding.view,
+                session.state,
+              ),
+            );
             this.completed = { snapshot, position: binding.position };
+            keepIdentities();
+          }
           this.snapshotPositions.set(recoveredId, binding.position);
           // A private historical base must not inherit the current revision.
           await this.rememberSnapshotRevision(
@@ -1800,6 +1811,17 @@ export class DictionaryService {
       if (this.evaluationStopping) return;
       const startingMetadata = await this.metadata();
       if (startingMetadata.snapshot !== snapshot.snapshot) return;
+      const view = this.options.selectedView ?? zeroView;
+      // The build used this state. A missing one starts no evaluation here.
+      const evaluation = await this.evaluationCache
+        .get(snapshot.snapshot + "|" + view)
+        ?.catch(() => undefined);
+      const keepIdentities =
+        evaluation &&
+        (await new Slices().run(
+          this.keptIdentities.prepare(snapshot.snapshot, view, evaluation),
+        ));
+      if (this.evaluationStopping) return;
       let completed = false;
       for (let attempt = 0; attempt < 20; attempt++) {
         const metadata = await this.metadata();
@@ -1828,6 +1850,7 @@ export class DictionaryService {
         }
         if (published) {
           this.completed = { snapshot, position: metadata.position };
+          keepIdentities?.();
           this.snapshotPositions.set(snapshot.snapshot, metadata.position);
           completed = true;
           try {
@@ -4172,31 +4195,17 @@ export class DictionaryService {
         });
       }
       // Without an evaluation, no definite profile, handover, or compromise state exists.
-      const evaluation = await this.evaluation(snapshot, view);
-      if (!evaluation.available)
+      const fields =
+        this.keptIdentities.get(snapshot.snapshot, view) ??
+        identityFields(await this.evaluation(snapshot, view));
+      if (!fields.available)
         throw new ApiError(
           503,
           "resource_unavailable",
           "Selected view cannot be evaluated.",
         );
-      const lifecycle = evaluation.lifecycle as {
-        key_actor: Record<string, string>;
-        successor: Record<string, string>;
-        suspended: Record<string, unknown>;
-        retired: string[];
-        compromised: string[];
-      };
-      const actor = lifecycle.key_actor[identity] ?? identity;
-      const registers = evaluation.registers as Record<
-        string,
-        {
-          actor: string;
-          heads: string[];
-          conflicted: boolean;
-          values: string[];
-        }
-      >;
-      const register = registers[`${actor}|profile`];
+      const actor = fields.key_actor[identity] ?? identity;
+      const register = fields.registers[`${actor}|profile`];
       // Concurrent claims are bounded by count and by total body bytes. A
       // claim past the byte budget keeps its event and hash with no body.
       const heads = sorted(register?.heads ?? []);
@@ -4262,10 +4271,10 @@ export class DictionaryService {
         view,
         identity,
         actor,
-        successor: lifecycle.successor?.[identity] ?? null,
-        retired: lifecycle.retired?.includes(identity) ?? false,
-        compromised: lifecycle.compromised?.includes(identity) ?? false,
-        suspended: Object.hasOwn(lifecycle.suspended ?? {}, actor),
+        successor: fields.successor?.[identity] ?? null,
+        retired: fields.retired?.includes(identity) ?? false,
+        compromised: fields.compromised?.includes(identity) ?? false,
+        suspended: Object.hasOwn(fields.suspended ?? {}, actor),
         profile: {
           state: !register
             ? "none"
