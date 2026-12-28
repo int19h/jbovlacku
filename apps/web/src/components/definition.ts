@@ -855,7 +855,7 @@ export function etymologyNodes(body: DefinitionBody): Node[] {
     );
     nodes.push(
       p(
-        `Morphology ${e.compound.morphology.id} ${e.compound.morphology.version}. Scoring ${e.compound.scoring.id} ${e.compound.scoring.version}.`,
+        `Morphology ${e.compound.morphology.id} ${shownValue(e.compound.morphology.version)}. Scoring ${e.compound.scoring.id} ${shownValue(e.compound.scoring.version)}.`,
         "meta",
       ),
     );
@@ -902,7 +902,7 @@ export function etymologyNodes(body: DefinitionBody): Node[] {
           {},
           el("bdi", { text: `${s.language}: ${shownValue(s.word)}` }),
           text(
-            `${s.input ? ` → ${s.input.text} (${s.input.format})` : ""}${s.weight ? ` · weight ${s.weight.numerator}/${s.weight.denominator}` : ""}`,
+            `${s.input ? ` → ${shownValue(s.input.text)} (${s.input.format})` : ""}${s.weight ? ` · weight ${s.weight.numerator}/${s.weight.denominator}` : ""}`,
           ),
         );
         if (s.word_ipa)
@@ -932,12 +932,12 @@ export function etymologyNodes(body: DefinitionBody): Node[] {
       );
     if (f.algorithm) {
       nodes.push(
-        p(`Algorithm ${f.algorithm.id} ${f.algorithm.version}.`, "meta"),
+        p(`Algorithm ${f.algorithm.id} ${shownValue(f.algorithm.version)}.`, "meta"),
       );
       const params = f.algorithm.parameters;
       nodes.push(
         p(
-          `Weighting ${params.weighting}; matching ${params.matching}; transliteration ${params.transliteration}; candidates ${params.candidates}; aggregation ${params.aggregation}.`,
+          `Weighting ${shownValue(params.weighting)}; matching ${shownValue(params.matching)}; transliteration ${shownValue(params.transliteration)}; candidates ${shownValue(params.candidates)}; aggregation ${shownValue(params.aggregation)}.`,
           "meta",
         ),
       );

@@ -453,6 +453,14 @@ test("a revision keeps odd values in every field through the pages of the editor
   await expect(card).toContainText("lujvo (empty),   X , A, B, (spaces) · en", {
     useInnerText: false,
   });
+  for (const text of [
+    "→ (spaces) (ipa)",
+    "/algorithm (spaces).",
+    "/morphology (spaces).",
+    "/scoring (spaces).",
+    "Weighting (spaces); matching (spaces); transliteration (spaces); candidates (spaces); aggregation (spaces).",
+  ])
+    await expect(card).toContainText(text);
   await page
     .locator("aside")
     .getByRole("button", { name: "Publish", exact: true })
