@@ -9,7 +9,10 @@ import { runInNewContext } from "node:vm";
 import type { Worker } from "node:worker_threads";
 import { FileCheckpointStore } from "../../../apps/server/src/checkpoint.ts";
 import { NodeEvaluationRuntime } from "../../../apps/server/src/evaluation.ts";
-import type { CheckpointPin } from "../../../apps/server/src/storage.ts";
+import {
+  SqliteCoordinator,
+  type CheckpointPin,
+} from "../../../apps/server/src/storage.ts";
 import {
   canonicalize,
   createEvent,
@@ -830,4 +833,68 @@ test("the kept identity fields hold profile registers in slices and no evaluatio
   for (const [path, ref] of whole)
     assert.equal(ref.deref(), undefined, `evaluation${path} stays in memory`);
   assert.ok(kept.get("s", "v"));
+});
+
+test("a restored start gives a turn between the rows of its search index", async (t) => {
+  const bytes = new Map<string, Uint8Array>();
+  const objects: ObjectStore = {
+    get: async (hash) => bytes.get(hash)?.slice() ?? null,
+    put: async (hash, value) => void bytes.set(hash, value.slice()),
+  };
+  const root = process.env.JVC_TEST_ROOT ?? tmpdir();
+  await mkdir(root, { recursive: true });
+  const directory = await mkdtemp(join(root, "responsive-start-"));
+  const coordinator = new SqliteCoordinator(join(directory, "data.sqlite"));
+  t.after(async () => {
+    coordinator.close();
+    await rm(directory, { recursive: true });
+  });
+  const parts = new MemoryPartStore();
+  const selected = view();
+  let saved: { binding: CheckpointBinding; payload: any } | undefined;
+  const open = () =>
+    new DictionaryService(objects, coordinator, {
+      serverId: "responsive",
+      policyUrl: "https://example.invalid/policy",
+      asyncMaterialization: true,
+      selectedView: selected.envelope.id,
+      parts,
+      coreVersion: "core",
+      checkpoints: {
+        latestBinding: async () => saved?.binding ?? null,
+        load: async () => saved?.payload ?? null,
+        save: async (binding, payload) =>
+          void (saved = structuredClone({ binding, payload })),
+      },
+    });
+  const first = open();
+  const events = Array.from({ length: 60 }, (_, i) => definition(i + 1));
+  await first.admitMany(
+    [selected, ...events].map((e) => utf8(JSON.stringify(e))),
+  );
+  await first.flushMaterialization();
+  await first.prepareEvaluationShutdown();
+  const { snapshot } = await coordinator.load();
+  assert.equal(saved?.binding.snapshot, snapshot);
+
+  const turn = endlessClock(t);
+  const rows: Set<number>[] = [];
+  for (const entry of saved!.payload.packages.entries) {
+    const seen = new Set<number>();
+    rows.push(seen);
+    const { word } = entry;
+    Object.defineProperty(entry, "word", {
+      enumerable: true,
+      get: () => (seen.add(turn()), word),
+    });
+  }
+  assert.equal(rows.length, 60);
+  const second = open();
+  await second.initialize();
+  const used = rows.map((seen) => Math.max(...seen));
+  assert.equal(new Set(used).size, 60, "two index rows shared a turn");
+  const answer = await second.fetch(
+    new Request("http://localhost/api/v1/search?q=go4&language=en"),
+  );
+  assert.match(await answer.text(), /go4/);
 });

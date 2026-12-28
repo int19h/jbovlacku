@@ -3,14 +3,13 @@ import { mkdtemp, mkdir, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { before, test } from "node:test";
+import { before, test, type TestContext } from "node:test";
 import {
   hostRecordVersion,
   initializeCore,
   semanticProjectionVersion,
 } from "../../core/src/index.ts";
 import { runThrough } from "../src/event-loop.ts";
-import { serializeSnapshotCacheValue } from "../src/snapshot-cache.ts";
 import { SqlRowsCoordinator } from "../src/sql-coordinator.ts";
 import { SqliteCoordinator } from "../../../apps/server/src/storage.ts";
 import {
@@ -126,8 +125,8 @@ async function fixture() {
       failAfter = after;
       failSeen = 0;
     },
-    reopen() {
-      return new SqlRowsCoordinator(connection);
+    reopen(retained?: number) {
+      return new SqlRowsCoordinator(connection, retained);
     },
     rows(table: string) {
       return database
@@ -328,164 +327,6 @@ test("3: the first write after an offline load scans no open version row", async
   }
 });
 
-/** Leave the derived rows in the layout that an earlier build wrote. */
-function leaveOlderLayout(
-  f: Awaited<ReturnType<typeof fixture>>,
-  header: string,
-  revision: number,
-  events: Record<string, StoredEvent>,
-  schema: 1 | 2,
-) {
-  const chunk = f.database
-    .prepare(
-      "SELECT value FROM cached_snapshot_chunks WHERE hash=? ORDER BY position",
-    )
-    .all(header)
-    .map((row) => String((row as { value: string }).value))
-    .join("");
-  const { value } = JSON.parse(chunk) as { value: Record<string, unknown> };
-  const bodies = Object.values(events).flatMap((event) =>
-    event.body_hash ? [event.body_hash] : [],
-  );
-  const old = serializeSnapshotCacheValue({
-    cache_schema: schema,
-    event_revision: revision,
-    value: schema === 1 ? { ...value, bodies } : value,
-  });
-  f.database.prepare("DELETE FROM cached_snapshot_chunks WHERE hash=?").run(header);
-  f.database.prepare("INSERT INTO cached_snapshot_chunks VALUES(?,0,?)").run(header, old);
-  // The private copy of the same header, as a checkpoint pin leaves it.
-  f.database.exec("DELETE FROM checkpoint_snapshot_chunks");
-  f.database.prepare("INSERT INTO checkpoint_snapshot_chunks VALUES(0,?)").run(old);
-  f.database
-    .prepare(
-      "INSERT INTO checkpoint_snapshot VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET hash=excluded.hash,event_revision=excluded.event_revision",
-    )
-    .run(header, revision);
-  if (schema === 2) {
-    f.database.exec(
-      "CREATE TABLE IF NOT EXISTS snapshot_version_state (id INTEGER PRIMARY KEY CHECK(id=1), complete_revision INTEGER NOT NULL)",
-    );
-    f.database
-      .prepare("INSERT INTO snapshot_version_state VALUES(1,?)")
-      .run(revision);
-  }
-  f.database.exec("DELETE FROM snapshot_format");
-}
-
-const drops = (f: Awaited<ReturnType<typeof fixture>>) =>
-  f.statements.filter((sql) =>
-    sql.startsWith("DROP TABLE IF EXISTS snapshot_event_versions"),
-  ).length;
-const versionInserts = (f: Awaited<ReturnType<typeof fixture>>) =>
-  f.statements.filter((sql) =>
-    sql.startsWith("INSERT INTO snapshot_event_versions"),
-  ).length;
-
-for (const schema of [1, 2] as const) {
-  for (const laterLoad of [false, true] as const) {
-    test(`2: an unknown derived format rebuilds once from authority (schema ${schema}, later offline load ${laterLoad})`, async () => {
-      const f = await fixture();
-      try {
-        let state = await admit(
-          f,
-          await f.coordinator.load(),
-          { a: { ...event(1), body_hash: null }, b: event(2) },
-          [
-            { position: 1, id: "a" },
-            { position: 2, id: "b" },
-          ],
-          1,
-        );
-        const header = state.snapshot!;
-        const publishedRevision = state.revision;
-        if (laterLoad) {
-          state = await offlineLoad(
-            f,
-            state,
-            { a: { ...state.events.a, body_hash: hash(101) }, c: event(3) },
-            ["a", "c"],
-            [{ position: 3, id: "c" }],
-          );
-          // The older loader left its changed rows out of the version table.
-          for (const id of ["a", "c"])
-            f.database
-              .prepare("DELETE FROM snapshot_event_versions WHERE event=?")
-              .run(id);
-        }
-        leaveOlderLayout(f, header, publishedRevision, state.events, schema);
-        // An old header with an equal count but old values must not pass.
-        f.database
-          .prepare(
-            "UPDATE snapshot_event_versions SET value=? WHERE event='b' AND end_revision IS NULL",
-          )
-          .run(JSON.stringify({ ...event(9), body_hash: null }));
-        assert.notDeepEqual(f.openVersion("b"), f.accepted("b"));
-
-        f.statements.length = 0;
-        const reopened = f.reopen();
-        await reopened.ensureDerivedFormat();
-        assert.equal(drops(f), 1, "one reset before first use");
-        for (const id of Object.keys(state.events))
-          assert.deepEqual(f.openVersion(id), f.accepted(id), id);
-        // The retired header and its private copy are gone.
-        assert.equal(await reopened.getSnapshot(header), null);
-        assert.equal(await reopened.getCheckpointSnapshot(header), null);
-        assert.deepEqual(f.rows("checkpoint_snapshot"), []);
-        assert.equal(
-          f.database
-            .prepare(
-              "SELECT name FROM sqlite_master WHERE type='table' AND name='snapshot_version_state'",
-            )
-            .all().length,
-          0,
-        );
-
-        // A second open with the same format does no further reset.
-        f.statements.length = 0;
-        const again = f.reopen();
-        await again.ensureDerivedFormat();
-        assert.equal(versionInserts(f), 0, "a current format must not rebuild");
-        assert.equal(drops(f), 0);
-
-        // Change only the format number: another reset follows.
-        f.database.prepare("UPDATE snapshot_format SET format=99").run();
-        f.statements.length = 0;
-        const third = f.reopen();
-        await third.ensureDerivedFormat();
-        assert.equal(drops(f), 1, "a different number resets again");
-        for (const id of Object.keys(state.events))
-          assert.deepEqual(f.openVersion(id), f.accepted(id), id);
-
-        // A null accepted pointer is legitimate: the next publication builds
-        // the header again without a row reconciliation.
-        const loaded = await third.load();
-        const next = { ...loaded, revision: loaded.revision + 1 };
-        const wrapper = snapshotOf(next, 9);
-        next.snapshot = wrapper.snapshot;
-        next.snapshots = [...loaded.snapshots, wrapper.snapshot];
-        f.statements.length = 0;
-        assert.equal(
-          await third.compareAndSwap(
-            loaded.revision,
-            next,
-            wrapper,
-            loaded.snapshot === null ? undefined : [],
-          ),
-          true,
-        );
-        assert.equal(versionInserts(f), 0, "a publication writes no version row");
-        const rebuilt = await third.getSnapshot(wrapper.snapshot);
-        assert.ok(rebuilt);
-        assert.equal(rebuilt.logical_inventory, wrapper.logical_inventory);
-        assert.deepEqual(rebuilt.manifest, wrapper.manifest);
-      } finally {
-        await f.close();
-      }
-    });
-  }
-}
-
 test("7: old projection rows go in pages and a current directory is not scanned", async () => {
   const f = await fixture();
   try {
@@ -534,7 +375,6 @@ test("7: old projection rows go in pages and a current directory is not scanned"
     stale();
     f.statements.length = 0;
     await f.reopen().ensureDerivedFormat();
-    assert.equal(drops(f), 0, "a current snapshot format needs no rebuild");
     for (const [table, column, current] of [
       ["verified_records", "compact", host],
       ["semantic_records", "projection", semantic],
@@ -625,88 +465,6 @@ test("7: old projection rows go in pages and a current directory is not scanned"
   }
 });
 
-test("6: an interrupted reset repeats from authority before any use", async () => {
-  const f = await fixture();
-  try {
-    // More events than one page holds.
-    const events: Record<string, StoredEvent> = {};
-    const journal: { position: number; id: string }[] = [];
-    for (let i = 0; i < 1200; i++) {
-      const id = `e${String(i).padStart(4, "0")}`;
-      events[id] = event(i + 1);
-      journal.push({ position: i + 1, id });
-    }
-    const state = await offlineLoad(
-      f,
-      await f.coordinator.load(),
-      events,
-      Object.keys(events),
-      journal,
-    );
-    const accepted = Object.keys(events).map((id) => f.accepted(id));
-    f.database.exec("DELETE FROM snapshot_format");
-
-    // Stop inside a page, before the format number is written.
-    f.fail("INSERT INTO snapshot_event_versions");
-    await assert.rejects(
-      f.reopen().ensureDerivedFormat(),
-      /injected storage failure/,
-    );
-    f.fail(undefined);
-    assert.deepEqual(f.rows("snapshot_format"), []);
-    assert.ok(f.rows("snapshot_event_versions").length < 1200);
-
-    // Stop at the format number itself, as a full disk does.
-    f.database.exec("DELETE FROM snapshot_event_versions");
-    f.fail("INSERT INTO snapshot_format");
-    await assert.rejects(
-      f.reopen().ensureDerivedFormat(),
-      /injected storage failure/,
-    );
-    f.fail(undefined);
-    assert.deepEqual(f.rows("snapshot_format"), []);
-    assert.equal(f.rows("snapshot_event_versions").length, 1200);
-
-    // The next open repeats from authority and publishes the number last.
-    f.statements.length = 0;
-    const reopened = f.reopen();
-    await reopened.ensureDerivedFormat();
-    assert.equal(drops(f), 1);
-    assert.equal(versionInserts(f), 1200);
-    assert.deepEqual(
-      f.database
-        .prepare(
-          "SELECT value FROM snapshot_event_versions WHERE end_revision IS NULL ORDER BY event",
-        )
-        .all()
-        .map((row) => JSON.parse(String((row as { value: string }).value))),
-      accepted,
-    );
-    assert.deepEqual(f.rows("snapshot_format"), [{ id: 1, format: 1 }]);
-    // Authority kept its order and its rows.
-    assert.equal(f.rows("events").length, 1200);
-    assert.equal(f.rows("receipts").length, 1200);
-    assert.equal((await reopened.load()).revision, state.revision);
-
-    // A start on a current directory rebuilds nothing and scans no projection.
-    f.statements.length = 0;
-    await f.reopen().ensureDerivedFormat();
-    assert.equal(drops(f), 0, "no second rebuild after the number is durable");
-    assert.equal(versionInserts(f), 0);
-    assert.deepEqual(
-      f.statements.filter(
-        (sql) =>
-          (sql.includes("verified_records") ||
-            sql.includes("semantic_records")) &&
-          !sql.startsWith("CREATE"),
-      ),
-      [],
-    );
-  } finally {
-    await f.close();
-  }
-});
-
 test("8: the legacy coordinator blob is refused", async () => {
   const root = process.env.JVC_TEST_ROOT ?? tmpdir();
   await mkdir(root, { recursive: true });
@@ -728,133 +486,182 @@ test("8: the legacy coordinator blob is refused", async () => {
   }
 });
 
-for (const kind of ["bare", "schema1", "schema2"] as const) {
-  test(`9: a zero-event directory of the older layout is reset (${kind})`, async () => {
-    const f = await fixture();
-    try {
-      // An older server published an empty snapshot before any event existed.
-      const empty = await f.coordinator.load();
-      const next = { ...empty, revision: 1 };
-      const wrapper = snapshotOf(next, 1);
-      next.snapshot = wrapper.snapshot;
-      next.snapshots = [wrapper.snapshot];
-      assert.equal(
-        await f.coordinator.compareAndSwap(0, next, wrapper, []),
-        true,
-      );
-      const header = wrapper.snapshot;
-      const marker = hash(999);
-      const value = {
-        snapshot: header,
-        logical_inventory: marker,
-        manifest: wrapper.manifest,
-        import_selections: [],
-      };
-      const text =
-        kind === "bare"
-          ? JSON.stringify({ ...value, events: {}, bodies: [] })
-          : serializeSnapshotCacheValue({
-              cache_schema: kind === "schema1" ? 1 : 2,
-              event_revision: 1,
-              value: kind === "schema1" ? { ...value, bodies: [] } : value,
-            });
-      f.database
-        .prepare("DELETE FROM cached_snapshot_chunks WHERE hash=?")
-        .run(header);
-      f.database
-        .prepare("INSERT INTO cached_snapshot_chunks VALUES(?,0,?)")
-        .run(header, text);
-      f.database.exec("DELETE FROM checkpoint_snapshot_chunks");
-      f.database
-        .prepare("INSERT INTO checkpoint_snapshot_chunks VALUES(0,?)")
-        .run(text);
-      f.database
-        .prepare(
-          "INSERT INTO checkpoint_snapshot VALUES(1,?,1) ON CONFLICT(id) DO UPDATE SET hash=excluded.hash,event_revision=excluded.event_revision",
-        )
-        .run(header);
-      f.database.exec(
-        "CREATE TABLE IF NOT EXISTS snapshot_version_state (id INTEGER PRIMARY KEY CHECK(id=1), complete_revision INTEGER NOT NULL)",
-      );
-      f.database
-        .prepare("INSERT OR REPLACE INTO snapshot_version_state VALUES(1,1)")
-        .run();
-      f.database.exec("DELETE FROM snapshot_format");
-
-      const reopened = f.reopen();
-      await reopened.ensureDerivedFormat();
-      // The old header and its private copy go, even with zero events.
-      assert.equal(await reopened.getSnapshot(header), null);
-      assert.equal(await reopened.getCheckpointSnapshot(header), null);
-      assert.deepEqual(f.rows("cached_snapshots"), []);
-      assert.deepEqual(f.rows("snapshot_event_versions"), []);
-      assert.equal(
-        f.database
-          .prepare(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='snapshot_version_state'",
-          )
-          .all().length,
-        0,
-      );
-      assert.deepEqual(f.rows("snapshot_format"), [{ id: 1, format: 1 }]);
-      // The next publication serves the current inventory, not the old marker.
-      const loaded = await reopened.load();
-      const after = { ...loaded, revision: loaded.revision + 1 };
-      const fresh = snapshotOf(after, 2);
-      after.snapshot = fresh.snapshot;
-      after.snapshots = [fresh.snapshot];
-      assert.equal(
-        await reopened.compareAndSwap(loaded.revision, after, fresh, []),
-        true,
-      );
-      const served = await reopened.getSnapshot(fresh.snapshot);
-      assert.ok(served);
-      assert.notEqual(served.logical_inventory, marker);
-    } finally {
-      await f.close();
-    }
-  });
-}
-
-test("10: a stop in the second page of a reset from another number leaves no number", async () => {
+test("9: a new directory gets the snapshot format, and content of another format is refused", async () => {
   const f = await fixture();
   try {
-    const events: Record<string, StoredEvent> = {};
-    const journal: { position: number; id: string }[] = [];
-    for (let i = 0; i < 1200; i++) {
-      const id = `e${String(i).padStart(4, "0")}`;
-      events[id] = event(i + 1);
-      journal.push({ position: i + 1, id });
-    }
-    await offlineLoad(
+    assert.deepEqual(f.rows("snapshot_format"), [{ id: 1, format: 1 }]);
+    await admit(
       f,
       await f.coordinator.load(),
-      events,
-      Object.keys(events),
-      journal,
+      { a: event(1) },
+      [{ position: 1, id: "a" }],
+      1,
     );
-    // A different number, as another build leaves it.
+    f.reopen();
+    const stored = () =>
+      [
+        "events",
+        "receipts",
+        "cached_snapshots",
+        "snapshot_event_versions",
+        "snapshot_format",
+      ].map((table) => f.rows(table));
+    for (const edit of [
+      "UPDATE snapshot_format SET format=99",
+      "DELETE FROM snapshot_format",
+    ]) {
+      f.database.exec(edit);
+      const before = stored();
+      assert.throws(
+        () => f.reopen(),
+        /This data directory uses another snapshot format, which this server does not support\./,
+      );
+      assert.deepEqual(stored(), before);
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+/** 1200 published events. A read of them needs several pages. */
+async function published(f: Awaited<ReturnType<typeof fixture>>) {
+  const events: Record<string, StoredEvent> = {};
+  const journal: { position: number; id: string }[] = [];
+  for (let i = 0; i < 1200; i++) {
+    const id = `e${String(i).padStart(4, "0")}`;
+    events[id] = event(i + 1);
+    journal.push({ position: i + 1, id });
+  }
+  return admit(f, await f.coordinator.load(), events, journal, 1);
+}
+/** Each look at the clock ends the slice, so each possible turn comes. */
+function endSlices(t: TestContext) {
+  let clock = performance.now();
+  t.mock.method(performance, "now", () => (clock += 1000));
+}
+/** Runs `action` in the first turn that `work` gives. */
+async function inFirstTurn<T>(work: Promise<T>, action: () => Promise<void>) {
+  let done = false;
+  void work.then(() => (done = true));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(done, false, "the work gave no turn");
+  await action();
+  return work;
+}
+
+test("10: a stored snapshot and the accepted events are read in pages with turns between them", async (t) => {
+  const f = await fixture();
+  try {
+    const state = await published(f);
+    const id = state.snapshot!;
+    const expected = await f.coordinator.getSnapshot(id);
     f.database.exec(
-      "CREATE TABLE IF NOT EXISTS snapshot_format (id INTEGER PRIMARY KEY CHECK(id=1), format INTEGER NOT NULL)",
+      "INSERT INTO checkpoint_snapshot SELECT 1,hash,event_revision FROM snapshot_cache_revisions; INSERT INTO checkpoint_snapshot_chunks SELECT position,value FROM cached_snapshot_chunks",
     );
-    f.database.exec(
-      "INSERT INTO snapshot_format VALUES(1,99) ON CONFLICT(id) DO UPDATE SET format=99",
+    const reopened = f.reopen();
+    endSlices(t);
+    for (const [name, read] of [
+      ["snapshot", () => reopened.getSnapshot(id)],
+      ["private snapshot", () => reopened.getCheckpointSnapshot(id)],
+      ["events", () => reopened.load()],
+    ] as const) {
+      let turns = 0;
+      let reading = true;
+      const count = () => {
+        turns++;
+        if (reading) setImmediate(count);
+      };
+      setImmediate(count);
+      const value = await read();
+      reading = false;
+      assert.ok(turns >= 4, `${name}: ${turns} turns`);
+      if (name === "events") assert.deepEqual(value, state);
+      else assert.deepEqual(value, expected);
+    }
+    // Readers that come together share one read and one object.
+    const again = f.reopen();
+    const [a, b] = await Promise.all([
+      again.getSnapshot(id),
+      again.getSnapshot(id),
+    ]);
+    assert.equal(a, b);
+    assert.equal(await again.getSnapshot(id), a);
+    const [c, d] = await Promise.all([again.load(), again.load()]);
+    assert.equal(c, d);
+  } finally {
+    await f.close();
+  }
+});
+
+test("11: a commit during a paged read gives the old snapshot unchanged and the new accepted state", async (t) => {
+  const f = await fixture();
+  try {
+    const state = await published(f);
+    const expected = await f.coordinator.getSnapshot(state.snapshot!);
+    const last = "e1199";
+    let current = state;
+    const write = async () => {
+      current = await admit(
+        f,
+        current,
+        {
+          [last]: { ...event(5000), position: 1200 },
+          z: { ...event(5001), position: 1201 },
+        },
+        [{ position: 1201, id: "z" }],
+        2,
+      );
+    };
+    endSlices(t);
+    const old = await inFirstTurn(
+      f.reopen().getSnapshot(state.snapshot!),
+      write,
     );
-    f.fail("INSERT INTO snapshot_event_versions", 500);
-    await assert.rejects(
-      f.reopen().ensureDerivedFormat(),
-      /injected storage failure/,
-    );
-    f.fail(undefined);
-    assert.deepEqual(f.rows("snapshot_format"), []);
-    assert.equal(f.rows("snapshot_event_versions").length, 500);
-    assert.equal(f.rows("events").length, 1200);
-    // The next start repeats from authority and writes the number last.
-    await f.reopen().ensureDerivedFormat();
-    assert.deepEqual(f.rows("snapshot_format"), [{ id: 1, format: 1 }]);
-    assert.equal(f.rows("snapshot_event_versions").length, 1200);
-    for (const id of Object.keys(events))
-      assert.deepEqual(f.openVersion(id), f.accepted(id), id);
+    assert.deepEqual(old, expected);
+
+    // The writer has no state in memory, so its load reads the rows.
+    f.coordinator = f.reopen();
+    const loading = f.coordinator.load();
+    const base = current;
+    const loaded = await inFirstTurn(loading, async () => {
+      const next = { ...base, revision: base.revision + 1, snapshot: null };
+      next.events = { ...base.events, a: { ...event(6000), position: 1202 } };
+      next.position = 1202;
+      next.journal = [...base.journal, { position: 1202, id: "a" }];
+      assert.equal(
+        await f.coordinator.compareAndSwap(base.revision, next, undefined, [
+          "a",
+        ]),
+        true,
+      );
+    });
+    assert.equal(loaded.position, 1202);
+    assert.ok(loaded.events.a);
+    assert.equal(loaded.events[last].envelope_hash, hash(5000));
+    assert.equal(await f.coordinator.load(), loaded);
+  } finally {
+    await f.close();
+  }
+});
+
+test("12: a snapshot that expires during its read is not served", async (t) => {
+  const f = await fixture();
+  try {
+    let state = await published(f);
+    const id = state.snapshot!;
+    f.coordinator = f.reopen(1);
+    endSlices(t);
+    const read = await inFirstTurn(f.reopen().getSnapshot(id), async () => {
+      state = await admit(
+        f,
+        state,
+        { e1199: { ...event(5000), position: 1200 } },
+        [],
+        2,
+      );
+      assert.equal(f.rows("cached_snapshots").length, 1);
+    });
+    assert.equal(read, null);
   } finally {
     await f.close();
   }

@@ -14,7 +14,6 @@ import {
   type State,
   type StoredEvent,
 } from "../src/storage.ts";
-import { serializeSnapshotCache } from "../src/snapshot-cache.ts";
 
 before(async () => {
   await initializeCore(
@@ -328,60 +327,6 @@ test("snapshot retention refreshes an existing ID and prunes expired version ran
         .get()!.n,
       2,
     );
-  } finally {
-    await f.close();
-  }
-});
-
-test("an old derived format is reset on open and published again", async () => {
-  const f = await fixture(2);
-  try {
-    let state: State = {
-      ...emptyState(),
-      position: 1,
-      events: { a: event(1) },
-      journal: [{ id: "a", position: 1 }],
-    };
-    const legacy = snapshot(state, 1);
-    f.database
-      .prepare("INSERT INTO cached_snapshots VALUES(?,?)")
-      .run(legacy.snapshot, 1);
-    f.database
-      .prepare("INSERT INTO cached_snapshot_chunks VALUES(?,?,?)")
-      .run(legacy.snapshot, 0, serializeSnapshotCache(legacy));
-    state = { ...state, snapshot: legacy.snapshot, revision: 1 };
-    f.database
-      .prepare("INSERT INTO events VALUES(?,?)")
-      .run("a", JSON.stringify(state.events.a));
-    f.database.prepare("INSERT INTO receipts VALUES(?,?)").run(1, "a");
-    const { events, journal, selections, snapshots, ...metadata } = state;
-    f.database
-      .prepare("UPDATE metadata SET revision=1,state=?")
-      .run(JSON.stringify(metadata));
-    // An older build leaves a format number this build does not read.
-    f.database.prepare("UPDATE snapshot_format SET format=0").run();
-    const reopened = new SqlRowsCoordinator(f.connection, 2);
-    await reopened.ensureDerivedFormat();
-    // The reset invalidates the old header and rebuilds the open row from authority.
-    assert.equal(await reopened.getSnapshot(legacy.snapshot), null);
-    const open = f.database
-      .prepare(
-        "SELECT value FROM snapshot_event_versions WHERE event='a' AND end_revision IS NULL",
-      )
-      .get() as { value: string };
-    const { position: _position, ...accepted } = state.events.a;
-    assert.deepEqual(JSON.parse(open.value), accepted);
-    const loaded = await reopened.load();
-    assert.equal(
-      await reopened.compareAndSwap(
-        1,
-        { ...loaded, revision: 2 },
-        legacy,
-        [],
-      ),
-      true,
-    );
-    assert.deepEqual(await reopened.getSnapshot(legacy.snapshot), legacy);
   } finally {
     await f.close();
   }

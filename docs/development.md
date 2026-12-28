@@ -187,27 +187,18 @@ The version row holds the event without its local journal position.
 A publication that changes no event writes no version row.
 The first write after an offline load compares no version row.
 
-One durable format number covers the snapshot headers and the event version rows.
-The server, the offline loader, the backfill command and the meaning-search commands read this number under the directory lock.
-They read it before any other use of the directory.
-An absent or different number invalidates all derived snapshot tables together.
-The open path then rebuilds one open version row per accepted event.
-It works in pages of 500 rows and writes the number only after the rows are durable.
-The reset deletes the number in its first transaction, so a stop at any point leaves no number over rows it did not finish.
-An interrupted rebuild repeats from the accepted events at the next open.
-A new empty directory takes the same path, and its reset costs nothing.
+One durable format number covers the snapshot headers and the event version rows. A new directory gets the number when it is created.
+The server, the offline loader, the backfill command and the meaning-search commands read this number when they open the directory.
+They refuse a directory that has content and an absent or different number. No conversion exists.
 
 The format number is independent of the projection versions and of the checkpoint binding.
-Projection rows of an older core version go in pages, even when the snapshot format is current.
+Projection rows of an older core version go in pages of 500 rows with a turn between them.
 A stored pair of core versions marks that work done, so a start on a current directory reads the marker and scans neither projection table.
 A stop between pages leaves the marker stale, and the next start finishes the work.
 Do not open one directory with two builds that write different version rows.
 An older loader can leave a row that a newer reader trusts.
 The server refuses the legacy single-table `coordinator` blob. It does not convert it.
 
-An older prototype database has no trusted snapshot publication order.
-The reset retires its headers and its private checkpoint copy. The first read publishes the current inventory again.
-A rebuilt inventory must match the stored current pointer. A mismatch reports storage unavailable.
 Legacy object-store wrappers and the old snapshot-ID table remain as one-time cleanup debt.
 Anonymous event and selection admission has no contributor quota. Signed object retention remains unbounded.
 
@@ -304,6 +295,7 @@ An expired private base also supports calculation only and remains unavailable t
 The server listens before it opens its stores, and answers `starting` until the start ends.
 A stop signal during the start ends the process with status 0 at the next turn of the event loop. It does not wait for the initialization.
 The start gives the event loop a turn between its long steps. Work can still begin between the arrival of the signal and that turn.
+It publishes the accepted events before it is ready, also when an offline load left no snapshot pointer. So the first write finds a published snapshot and a prepared state.
 
 Shutdown stops admission and closes idle connections immediately.
 Active responses close their connection after their bytes finish. Idle keep-alive sockets do not delay checkpoint work.
@@ -324,10 +316,10 @@ A failed live core export can retry once immediately. This bounded retry is an e
 Shutdown bypasses the interval and saves the latest completed state before stopping its worker.
 Core evaluation, checkpoint export, and checkpoint restore run in evaluation threads.
 Reading the evaluated state, package construction, and serialization of the enclosing checkpoint use the main thread in short slices.
-SQLite operations also use the main thread, without slices.
+SQLite operations also use the main thread. Reads of all events go in pages, and each transaction is one step.
 The capture interval limits serialization frequency.
 
-### Work after an accepted write
+### Work in slices
 
 The server answers 201 before it evaluates the new record. The work that follows runs in slices of about 8 ms, and the event loop gets a turn between two slices.
 So other requests get answers while a build runs. `Slices` in `packages/service/src/event-loop.ts` holds the budget. All stages of one build share one budget.
@@ -345,8 +337,11 @@ Sliced work reads immutable snapshots and frozen states only. A `State` from `co
 When the server stops, a running build has up to ten seconds to finish. After that it ends at its next turn, and the next start builds the accepted state.
 
 One step still has no turn inside: one row, one part of at most 4 MiB, a sort of all event or publication IDs, a SQLite transaction, and a collection by V8.
-The first read of a stored snapshot that is not in memory is also one step. It can take seconds on a large dictionary. The newest 16 snapshots and the last completed one stay in memory, so only a read of a snapshot from before a restart meets this.
-The start of the server does not use these slices everywhere yet.
+The start uses the same slices for the accepted events, the stored snapshots, and the restored search index. The compact records give a turn after each 128 records.
+Rows come from SQLite in pages of 256. A read of a stored snapshot needs no transaction, because a later commit never changes the rows of a retained snapshot.
+If the snapshot expires during the read, the read finds no header at its end and gives no result. A read of the accepted events starts again if a commit came in between.
+Readers of one stored snapshot share one read. The newest 16 snapshots and the last completed one stay in memory, so only a read of a snapshot from before a restart needs the rows.
+In the start, the check of the selected view and the transfer of the compact records to the evaluation thread are one step each. They take about 0.4 and 0.3 seconds for 90,000 records. One SQLite read from a slow disk is also one step.
 
 Use a separate data directory for each test service. Do not point a disposable test at another service's database.
 A selected view and explicit import selection determine which imported publications appear.
@@ -595,7 +590,7 @@ The main thread applies matching deltas to immutable maps and shares unchanged o
 
 The fifteen-second browser wait can end before a full-dictionary evaluation finishes.
 A later refresh uses the same accepted record and creates no extra signature.
-Admission, package construction, enclosing checkpoint serialization, and state parsing use the main thread. All but admission run in [short slices](#work-after-an-accepted-write).
+Admission, package construction, enclosing checkpoint serialization, and state parsing use the main thread. All but admission run in [short slices](#work-in-slices).
 
 These runs differ in inventory, filesystem state, and concurrent work. They do not isolate the effect of one fix.
 Ancestry uses interval storage, so a complete history chain costs one range per record and range metadata is capped at 64 MiB plus 1,024 bytes per record.

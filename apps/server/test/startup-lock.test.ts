@@ -819,19 +819,22 @@ test("a stop signal in a recorded step of a start ends the process before the ne
     await cp(source, cold, { recursive: true });
     await rm(join(cold, "evaluation-cache"), { recursive: true });
     await rm(join(cold, "package-parts"), { recursive: true });
-    // The derived format of an earlier build counts as absent, so the open path
-    // rebuilds the snapshot tables from the accepted events.
-    const earlier = join(work, "earlier");
-    await cp(source, earlier, { recursive: true });
-    const db = new DatabaseSync(join(earlier, "coordinator.sqlite"));
-    assert.notEqual(db.prepare("DELETE FROM snapshot_format").run().changes, 0);
+    // An offline load into a new directory leaves accepted events and nothing
+    // else. The start publishes them before the first request.
+    const loaded = join(work, "loaded");
+    await cp(source, loaded, { recursive: true });
+    await rm(join(loaded, "evaluation-cache"), { recursive: true });
+    const db = new DatabaseSync(join(loaded, "coordinator.sqlite"));
+    db.exec(
+      "UPDATE metadata SET state=json_set(state,'$.snapshot',NULL,'$.materialized_snapshot',NULL,'$.materialized_position',0); DELETE FROM evaluation_checkpoint_pin; DELETE FROM checkpoint_snapshot; DELETE FROM cached_snapshots",
+    );
     db.close();
     // The build for one record with a body has seven parts. A deleted turn
     // makes the recorded list shorter.
     for (const [directory, last, parts] of [
       [source, "startSemanticIndexing", 7],
       [cold, "queueMaterialization", 0],
-      [earlier, "queueMaterialization", 7],
+      [loaded, "queueMaterialization", 7],
     ] as const) {
       const all = (await stepsOf(directory)).steps;
       t.diagnostic(all.join(", "));

@@ -1086,11 +1086,18 @@ export class DictionaryService {
                   records,
                 ));
             try {
+              const slices = new Slices();
               const effectiveDefinitions = this.packageDefinitionIds(
                 session.state,
               );
+              await slices.pause();
               const effectiveClaims = this.packageClaimIds(session.state);
+              await slices.pause();
               const excludedClaims = this.packageExcludedClaimIds(session.state);
+              await slices.pause();
+              const searchDefinitions = await slices.run(
+                this.searchDefinitionStatuses(session.state),
+              );
               if (
                 !payload.packages.searchRafsi ||
                 !payload.packages.searchMeta ||
@@ -1103,7 +1110,7 @@ export class DictionaryService {
                   (this.options.selectedView ?? zeroView) ||
                 !sameSearchDefinitions(
                   payload.packages.searchDefinitions,
-                  runThrough(this.searchDefinitionStatuses(session.state)),
+                  searchDefinitions,
                 ) ||
                 !sameEffectiveDefinitions(
                   payload.packages.effectiveDefinitions,
@@ -1127,7 +1134,7 @@ export class DictionaryService {
                   true,
                   effectiveDefinitions,
                   undefined,
-                  runThrough(this.searchDefinitionStatuses(session.state)),
+                  searchDefinitions,
                   this.options.selectedView ?? zeroView,
                   this.parts,
                   this.options.packageSplitLimits,
@@ -1152,7 +1159,7 @@ export class DictionaryService {
             recoveredId === metadata.materialized_snapshot &&
             binding.position === metadata.materialized_position;
           try {
-            preparePackageSearch(payload.packages);
+            await preparePackageSearch(payload.packages);
           } catch (error) {
             session.free();
             throw error;
@@ -1193,7 +1200,8 @@ export class DictionaryService {
     const latest = await this.metadata();
     if (
       this.options.asyncMaterialization &&
-      latest.snapshot &&
+      // An offline load leaves accepted events without a snapshot pointer.
+      (latest.snapshot || latest.position > 0) &&
       this.completed?.snapshot.snapshot !== latest.snapshot
     ) {
       await eventLoopTurn();

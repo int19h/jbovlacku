@@ -75,12 +75,8 @@ The SQL loader stages changed projections in bounded batches and commits them wi
 One transaction writes an accepted event and its open snapshot version together.
 A publication that changes no event writes no version row. The first write after an offline load compares no version row.
 One durable format number covers the snapshot headers and the event version rows.
-The server, the offline loader, the backfill command and the meaning-search commands read this number under the directory lock.
-They read it before any other use of the directory.
-An absent or different number resets the derived snapshot tables. The open path then rebuilds one open row per accepted event in pages of 500 records.
-It writes the number last and deletes it first, so an interrupted rebuild leaves no number and repeats from the accepted events at the next open.
-A new empty directory takes the same path.
-Projection rows of an older core version go in pages, independently of that number.
+A new directory gets the number when it is created. The server and the offline commands refuse a directory with content and an absent or different number.
+Projection rows of an older core version go in pages.
 A stored pair of core versions marks that work done, so a start on a current directory scans neither projection table.
 The server refuses the legacy single-table coordinator blob. It does not convert it.
 
@@ -111,7 +107,7 @@ Pinned reads load this revision before any unpinned current read.
 Node also retains this order when newer accepted records wait behind a completed checkpoint.
 
 Evaluation threads transfer state bytes without retaining another parsed JavaScript state. Judgment updates share unchanged result objects on the main thread.
-After an accepted write, the main thread reads the new state, builds the search packages, and saves the checkpoint in [short slices](development.md#work-after-an-accepted-write). Other requests get answers between two slices.
+After an accepted write, the main thread reads the new state, builds the search packages, and saves the checkpoint in [short slices](development.md#work-in-slices). Other requests get answers between two slices. The start of the server uses the same slices.
 
 The adapter normally captures at most one checkpoint per minute. A failed live export can retry once immediately.
 Shutdown closes idle connections and grants up to ten seconds for evaluation.
