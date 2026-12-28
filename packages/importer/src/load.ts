@@ -21,6 +21,7 @@ import {
 import type {
   Coordinator,
   ObjectStore,
+  State,
   StoredEvent,
 } from "../../service/src/storage.ts";
 import {
@@ -99,6 +100,88 @@ function preferredSignature(left: number[], right: number[]) {
   for (let i = 0; i < Math.min(left.length, right.length); i++)
     if (left[i] !== right[i]) return left[i] < right[i];
   return left.length < right.length;
+}
+
+/**
+ * Commit a complete next state offline in one transaction, with its verified
+ * and semantic records. The objects of every changed event must be stored.
+ */
+export async function commitOffline(
+  coordinator: Coordinator,
+  objects: ObjectStore,
+  revision: number,
+  next: State,
+  changedIds: Iterable<string>,
+) {
+  // Projections stay bounded even when a full proposal changes every event.
+  // Staged rows stay private until the final admission transaction promotes them.
+  const canStage =
+    coordinator.stageVerifiedRecords &&
+    coordinator.discardVerifiedRecordStage;
+  const stage = canStage ? randomUUID() : undefined;
+  let verified: StoredVerifiedRecord[] = [];
+  let semantic: StoredSemanticRecord[] = [];
+  try {
+    if (stage) {
+      let batch: string[] = [];
+      for (const id of changedIds) {
+        batch.push(id);
+        if (batch.length === 256) {
+          const records = await prepareAdmissionRecords(
+            objects,
+            next.events,
+            batch,
+          );
+          await coordinator.stageVerifiedRecords!(
+            stage,
+            records.verifiedRecords,
+            records.semanticRecords,
+          );
+          batch = [];
+        }
+      }
+      if (batch.length) {
+        const records = await prepareAdmissionRecords(
+          objects,
+          next.events,
+          batch,
+        );
+        await coordinator.stageVerifiedRecords!(
+          stage,
+          records.verifiedRecords,
+          records.semanticRecords,
+        );
+      }
+    } else {
+      const records = await prepareAdmissionRecords(
+        objects,
+        next.events,
+        changedIds,
+      );
+      verified = records.verifiedRecords;
+      semantic = records.semanticRecords;
+    }
+    if (
+      !(await coordinator.compareAndSwap(
+        revision,
+        next,
+        undefined,
+        [...changedIds],
+        verified,
+        stage,
+        semantic,
+      ))
+    )
+      throw new Error(
+        "The data directory changed during the load. Stop other writers and rerun the loader.",
+      );
+    if (!coordinator.saveVerifiedRecords)
+      await retainVerifiedRecords(coordinator, verified);
+    if (!coordinator.saveSemanticRecords)
+      await retainSemanticRecords(coordinator, semantic);
+  } finally {
+    if (stage) await coordinator.discardVerifiedRecordStage!(stage);
+  }
 }
 
 /**
@@ -390,75 +473,7 @@ export async function admitImportProposal(
       journal: [...state.journal, ...journal],
       selections,
     };
-    // Projections stay bounded even when a full proposal changes every event.
-    // Staged rows stay private until the final admission transaction promotes them.
-    const canStage =
-      coordinator.stageVerifiedRecords &&
-      coordinator.discardVerifiedRecordStage;
-    const stage = canStage ? randomUUID() : undefined;
-    let verified: StoredVerifiedRecord[] = [];
-    let semantic: StoredSemanticRecord[] = [];
-    try {
-      if (stage) {
-        let batch: string[] = [];
-        for (const id of changedIds) {
-          batch.push(id);
-          if (batch.length === 256) {
-            const records = await prepareAdmissionRecords(
-              objects,
-              next.events,
-              batch,
-            );
-            await coordinator.stageVerifiedRecords!(
-              stage,
-              records.verifiedRecords,
-              records.semanticRecords,
-            );
-            batch = [];
-          }
-        }
-        if (batch.length) {
-          const records = await prepareAdmissionRecords(
-            objects,
-            next.events,
-            batch,
-          );
-          await coordinator.stageVerifiedRecords!(
-            stage,
-            records.verifiedRecords,
-            records.semanticRecords,
-          );
-        }
-      } else {
-        const records = await prepareAdmissionRecords(
-          objects,
-          next.events,
-          changedIds,
-        );
-        verified = records.verifiedRecords;
-        semantic = records.semanticRecords;
-      }
-      if (
-        !(await coordinator.compareAndSwap(
-          state.revision,
-          next,
-          undefined,
-          [...changedIds],
-          verified,
-          stage,
-          semantic,
-        ))
-      )
-        throw new Error(
-          "The data directory changed during the load. Stop other writers and rerun the loader.",
-        );
-      if (!coordinator.saveVerifiedRecords)
-        await retainVerifiedRecords(coordinator, verified);
-      if (!coordinator.saveSemanticRecords)
-        await retainSemanticRecords(coordinator, semantic);
-    } finally {
-      if (stage) await coordinator.discardVerifiedRecordStage!(stage);
-    }
+    await commitOffline(coordinator, objects, state.revision, next, changedIds);
   }
   return {
     view: view.id,

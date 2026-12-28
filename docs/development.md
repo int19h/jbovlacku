@@ -483,7 +483,7 @@ The command holds the same exclusive data directory lock as the server and loade
 A repeat run skips records with the current extraction format version.
 Ordinary startup also fills missing compact rows as evaluation needs them.
 The [trust boundaries](frontend.md#trust-boundaries) cover damage to the server's derived state, including compact rows that the server rebuilds from original bytes.
-Damage to original objects or the receipt journal needs a restore from a trusted backup.
+Damage to original objects or the receipt journal needs a restore from a trusted [backup](#backup-archive).
 
 The persistent checkpoint stores evaluated results separately from these private records.
 Checkpoint restoration loads record inputs from the compact store. A core or view change discards results and keeps those records.
@@ -774,6 +774,25 @@ A damaged member, a list that is not empty, or a missing event stops the restore
 It keeps the saved numbers and server ids.
 The next new row uses a number above the restored maximum.
 Restore does not change the dictionary manifest.
+
+### Backup archive
+
+`apps/server/src/archive.ts` defines the archive, version 1. It is gzip text with one JSON value on each line:
+
+1. The head has `format`, `version`, `captured_at`, `view`, `policy`, `spending`, and `submissions`. The view and the policy are the exact text of their files, or null without the file. `submissions` is the member above.
+2. One line for each record, in the order of the IDs. `envelope` is the canonical signed envelope, and `position` is the place in the order of first admission. `body` is the canonical body text at the first record that uses it, `true` at later records with the same body, and null for a missing body.
+3. One line for each import selection, in the order of the hashes.
+4. The end has `manifest`, `snapshot`, `logical_inventory`, the `accepted` snapshot of the source, and `digest`. `accepted` is null if no server published the inventory yet. `digest` is the SHA-256 of all lines before the end.
+
+The writer escapes U+2028 and U+2029, because the line reader of Node.js also ends a line there.
+A change to this shape needs a new version number. A reader refuses each version that it does not know.
+`capture.ts` opens SQLite read-only and copies the authority rows in one transaction. It reads the object files after that transaction, so a long backup does not hold the write-ahead log.
+It never uses the coordinator class, because its constructor writes.
+`readArchive` is the only reader. A new backup reads its partial file with it before the rename. The check command and the restore use it too.
+It verifies each signature and ID, and the hash and length of each body. It verifies that the positions run from 1 to the count, and it applies the server's own checks for the policy, the spending records, and the submissions.
+It builds the manifest and both dictionary digests again from the content. A missing, repeated, or moved record changes them, so those faults need no checks of their own.
+`restore.ts` writes objects through the ordinary object store and commits through `commitOffline`, the last step of the offline loader. Then it reads the new directory as a backup does and compares the result with the archive.
+`lockDataDirectory` refuses a directory whose name ends in `.restore-incomplete` for every role except the restore.
 
 ## Tests and evidence
 

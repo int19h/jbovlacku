@@ -101,6 +101,7 @@ The table below lists every file and subdirectory in `JVC_DATA_DIR` and what los
 | `objects/`                   | Signed envelopes, bodies, and import selections                                         | Loss of the dictionary                |
 | `loaded-view.json`           | The selected view and the work budget that the loader recorded                          | Must be configured again by hand      |
 | `local-policy.json`          | The local write policy: the write state and the refused signing keys                    | The policy is lost at the next start  |
+| `local-policy.archived.json` | The policy of an archive, after a restore with another policy. No program reads it      | Nothing                               |
 | `assistance-spending.sqlite` | Spending records for AI assistance and embeddings                                       | The spending windows start again      |
 | `semantic-vectors.sqlite`    | The meaning-search vector index                                                         | Paid provider work to build it again  |
 | `package-parts/`             | Derived search package parts. The server deletes unreferenced old parts                 | Built again at the next start         |
@@ -125,6 +126,58 @@ The server starts. Meaning search stays off. Word pages, exact search, and publi
 A new core version stores derived rows in a new form. The first start of that version deletes the old rows in pages of 500.
 The server answers live health requests during this work. A stop signal ends it, and the next start continues it.
 Do not run an older server version on the same directory after an upgrade. An older writer can leave snapshot rows that the newer server trusts.
+
+### Save the dictionary and restore it
+
+Three commands of the built server program save a data directory to one file, check such a file, and build a new directory from it:
+
+```sh
+JVC_DATA_DIR="$source" node apps/server/dist/backup.js "$archive"
+node apps/server/dist/backup.js --check "$archive"
+node apps/server/dist/backup.js restore "$archive" "$new_directory" --policy "$current_policy"
+JVC_DATA_DIR="$new_directory" node apps/server/dist/main.js
+```
+
+The first command works beside a running server. It saves every record that the server accepted before the command read the database, and no later one.
+Run it with the same `JVC_VIEW` and `JVC_STATE_TRAVERSAL_LIMIT` as the server. Do not change the policy or the view while it runs.
+The archive is private. It holds the reasons for refused keys and the spending records. It holds no provider keys and no author keys.
+Each command prints one line. Keep the line of the backup in another place than the archive, because its `digest` is the SHA-256 of the file. The line of a check has the same `digest` if the file is the same.
+A check needs no server and no data directory. It verifies every signature, but it cannot tell you whether a newer backup exists.
+A command that fails exits with status 1 and names the problem. A failed backup leaves no archive. If a stop leaves `ARCHIVE.partial`, delete it and run the backup again.
+
+Check the archive before each restore. Then restore to a path that does not exist yet, on a disk with room for the archive and a complete second dictionary.
+The restore works in `NEW_DIRECTORY.restore-incomplete` and gives the directory its final name as the last step. No server starts on a directory with the first name.
+After a failure or a stop, the command does not continue or delete that directory. Delete it yourself and run the restore again.
+`--policy` is optional. The file that you name replaces the archived policy completely, even if it is empty, and the archived policy stays in `local-policy.archived.json`. The printed line counts the refused keys that only the archive has. Without the option, the archived policy applies.
+
+A restore does not bring back these things. Set them again on the new host:
+
+- the server name and the other host settings
+- write limits and the storage quota
+- budgets for AI help
+- provider keys
+- the meaning search index
+
+Give the new server another `JVC_SERVER_ID`, because old page positions of readers belong to the old name.
+Keep AI help off until you compare the restored spending records with the provider's bill. Charges after the backup are not in the archive.
+The first start builds the search packages and the evaluation again. The meaning search index costs paid provider work, so rebuild it only with its [spending limits](#meaning-index-limits).
+
+To move the dictionary to another host, set `"writes":"stopped"` in the policy, turn AI help off, and wait until running requests end. Then make the backup.
+Keep the old directory until the new server works. On a managed host, run the restore in the shell of the service, then change `JVC_DATA_DIR` in the settings of the service and restart it.
+If `local-policy.json` vanished while the server ran, its restrictions exist only in the memory of that server. Put the file back before the backup.
+
+These are the costs for a dictionary with 89,688 records on a virtual machine with fast local disks. Another host gives other times.
+
+| Command | Time | Peak memory | Disk |
+|---|---|---|---|
+| Backup, server stopped | 90 s | 0.7 GB | 83 MB for the archive |
+| Backup beside a server with one write every two seconds | 89 s | 0.7 GB | 83 MB, and the write-ahead log of the database grew from 3 MB to 4 MB |
+| Check | 65 s | 0.35 GB | none |
+| Restore | 5 min 18 s | 1.4 GB | 2.9 GB for the new directory |
+
+The first start after a restore showed the current dictionary after 32 seconds. The search packages, the saved evaluations and the meaning search index come on top of the 2.9 GB. In the original directory, the meaning search index alone had 2.1 GB.
+The meaning search index of this dictionary has about 80,000 texts. From the recorded usage of earlier runs, a full rebuild needs about 8.6 million tokens, which cost between 0.09 and 0.34 USD at the [default prices](semantic-search.md).
+A server and a restore on one host need the memory of both at the same time.
 
 ### Stop writes or refuse one key
 
