@@ -1049,9 +1049,12 @@ export async function meaningPage(
             // Another page that the author asked for since then goes first.
             const stays = () =>
               context.live() && navigationCount() === before;
+            // A text typed from here on would go away with the draft.
+            columns.inert = true;
             try {
               await saver.discard();
             } catch (error) {
+              columns.inert = false;
               if (!(error instanceof DraftConflictError)) {
                 app.announce(
                   `The draft could not be discarded. ${describe(error)} It is still saved. Try again.`,

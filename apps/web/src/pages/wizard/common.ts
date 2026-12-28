@@ -113,7 +113,8 @@ export async function focusNamedRow(route: Route, context: RenderContext) {
  * Makes a labeled control a number field. A text that is not a valid number
  * stays in the draft as the author typed it, and the field and Review say so.
  * A field that `waits` also keeps a valid text, until the author leaves it,
- * and says itself what is wrong.
+ * and says itself what is wrong. Returns the check of the text, for a caller
+ * that turns the field on or off. A field that is off needs no number.
  */
 export function numberField(
   { input, wrapper }: { input: HTMLInputElement; wrapper: HTMLElement },
@@ -122,7 +123,7 @@ export function numberField(
   /** Takes the value. Undefined for a text that is not one. */
   edited: (value: number | null | undefined) => unknown,
   waits?: () => string | null,
-) {
+): () => void {
   const label =
     input.getAttribute("aria-label") ??
     wrapper.querySelector("label")!.textContent;
@@ -139,9 +140,11 @@ export function numberField(
   note.setAttribute("aria-live", "polite");
   wrapper.append(note);
   const check = () => {
-    const advice = waits
-      ? waits()
-      : numberAdvice(key, { text: input.value, label });
+    const advice = input.disabled
+      ? null
+      : waits
+        ? waits()
+        : numberAdvice(key, { text: input.value, label });
     note.textContent = advice;
     note.hidden = !advice;
     input.setAttribute("aria-invalid", String(!!advice));
@@ -156,6 +159,7 @@ export function numberField(
     check();
   });
   check();
+  return check;
 }
 export function stepPath(step: number): string {
   return steps.find((s) => s.number === step)?.path ?? "/new/meaning";

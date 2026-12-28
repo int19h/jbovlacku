@@ -116,6 +116,7 @@ function isUnusedRow(row: GismuRowState, presets: BuilderPreset[]): boolean {
   return (
     !row.word &&
     !row.typed?.weightNumerator &&
+    (row.typed?.weightDenominator?.text ?? "1") === "1" &&
     !row.input &&
     !row.inputOriginal &&
     !row.word_ipa &&

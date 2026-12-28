@@ -364,10 +364,19 @@ function hintEditor(
                 : null;
         emit();
       };
-      arityMode.input.addEventListener("change", syncArity);
-      numberField(count, alt, "arityCount", (value) => {
+      const checkCount = numberField(count, alt, "arityCount", (value) => {
         n = value ?? n;
         syncArity();
+      });
+      const syncCount = () => {
+        const mode = arityMode.input.value;
+        count.input.disabled = mode === "none" || mode === "context";
+        checkCount();
+      };
+      syncCount();
+      arityMode.input.addEventListener("change", () => {
+        syncArity();
+        syncCount();
       });
       tags.wrapper.style.flex = "2 1 220px";
       row.append(
@@ -1205,6 +1214,8 @@ export async function placesPage(
           )
             draft.frameMode = "none";
           draft.numberingApproved = false;
+          // Another place can wait for the number that is free now.
+          applyPlaceNumbers(draft);
           saver.touch();
           renderPlaces();
         },

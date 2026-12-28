@@ -162,6 +162,52 @@ test("Discard during a save of this page discards the draft", async ({
   expect(await stored(page)).toBeNull();
 });
 
+for (const wait of ["saveDraft", "deleteDraft"])
+  test(`a confirmed Discard takes no more text while it waits for ${wait}`, async ({
+    page,
+  }) => {
+    page.on("dialog", (dialog) => void dialog.accept());
+    await page.goto("/about");
+    await openDraft(page, "/new/meaning");
+    // The held step ends with an error, so the page goes on with its text.
+    await page.evaluate(async (wait) => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const { deleteDraft, saveDraft } = LocalStore.prototype;
+      const hold = () =>
+        new Promise<void>((resolve) => ((window as any).allow = resolve));
+      if (wait === "saveDraft")
+        LocalStore.prototype.saveDraft = async function (...args: unknown[]) {
+          LocalStore.prototype.saveDraft = saveDraft;
+          const result = await saveDraft.apply(this, args);
+          await hold();
+          return result;
+        };
+      LocalStore.prototype.deleteDraft = async () => {
+        LocalStore.prototype.deleteDraft = deleteDraft;
+        if (wait === "deleteDraft") await hold();
+        throw new Error("The disk is full.");
+      };
+    }, wait);
+    await meaning(page).fill("Second meaning.");
+    if (wait === "saveDraft") await held(page);
+    else await expect(indicator(page)).toHaveText("Saved in this browser");
+    await discard(page);
+    if (wait === "deleteDraft") await held(page);
+    await expect(meaning(page)).not.toBeFocused();
+    await meaning(page).evaluate((node) => (node as HTMLElement).focus());
+    await expect(meaning(page)).not.toBeFocused();
+    await allow(page);
+    await expect(page.locator("#app > [role=status]")).toContainText(
+      "The draft could not be discarded.",
+    );
+    await expect(meaning(page)).toHaveValue("Second meaning.");
+    await meaning(page).click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" More.");
+    await expect(indicator(page)).toHaveText("Saved in this browser");
+    expect((await stored(page)).meaning).toBe("Second meaning. More.");
+  });
+
 test("Discard keeps unsaved text when another tab changed the draft", async ({
   page,
 }) => {
@@ -788,6 +834,78 @@ for (const [label, path, changes, wrong, right, value] of [
     ).toHaveCount(0);
   });
 
+for (const [name, changes, read] of [
+  [
+    "place 1",
+    { frameMode: "fixed", places: [hinted] },
+    (d: any) => d.places[0].hint,
+  ],
+  [
+    "the repeated places",
+    {
+      frameMode: "variadic",
+      variadicMinimum: 1,
+      places: [place],
+      tail: { description: [["more"]], kind: "custom", hint: hinted.hint },
+    },
+    (d: any) => d.tail.hint,
+  ],
+] as const)
+  test(`the count of a type hint for ${name} is off where it has no effect`, async ({
+    page,
+  }) => {
+    await page.goto("/about");
+    await openDraft(page, "/new/places", changes);
+    const mode = page.getByLabel("Relation arity for alternative 1");
+    const count = page.getByLabel(/^Count for alternative 1/);
+    for (const off of ["none", "context"]) {
+      await count.fill("");
+      await expect(count).toHaveAttribute("aria-invalid", "true");
+      await mode.selectOption(off);
+      await expect(count).toBeDisabled();
+      await expect(count).toHaveAttribute("aria-invalid", "false");
+      await expect(indicator(page)).toHaveText("Saved in this browser");
+      await page.reload();
+      await expect(count).toBeDisabled();
+      for (const [on, key] of [
+        ["fixed", "count"],
+        ["variadic", "minimum"],
+      ] as const) {
+        await mode.selectOption(on);
+        await expect(count).toBeEnabled();
+        await count.fill("7");
+        await expect
+          .poll(
+            async () => read(await stored(page)).alternatives[0].relation_arity,
+          )
+          .toEqual({ mode: on, [key]: 7 });
+      }
+    }
+  });
+
+test("a waiting place number is applied when the other place is removed", async ({
+  page,
+}) => {
+  page.on("dialog", (dialog) => void dialog.accept());
+  await page.goto("/about");
+  await openDraft(page, "/new/places", {
+    text: [[1, " runs."]],
+    structured: true,
+    frameMode: "context",
+    places: [place, { ...place, index: 2, description: [["a track"]] }],
+  });
+  const first = page.getByLabel("Place number 1", { exact: true });
+  await first.fill("2");
+  await first.press("Tab");
+  await page.getByRole("button", { name: "Remove place 2" }).click();
+  await expect
+    .poll(async () => {
+      const { places, text } = await stored(page);
+      return [places.map((p: any) => p.index), text];
+    })
+    .toEqual([[2], [[2, " runs."]]]);
+});
+
 test("a taken place number stays typed until that number is free", async ({
   page,
 }) => {
@@ -1006,6 +1124,22 @@ test("weights that leave out a language with work are refused", async ({
   const after = await rows(page);
   expect(after.find((row: any) => row.id === "a").word).toBe("run");
   expect(after.some((row: any) => row.id === "c")).toBe(false);
+});
+
+test("a row with only a denominator counts as started", async ({ page }) => {
+  await page.goto("/about");
+  await openDraft(page, "/new/gismu", {
+    gismu: generator(null, [
+      source("a", "eng", "run"),
+      { ...source("b", "", ""), weight: null },
+    ]),
+  });
+  await page.getByLabel("Weight denominator of row 2").fill("5");
+  await weights(page).selectOption("cll-1987");
+  await expect(
+    page.getByText("These weights leave out row 2.").first(),
+  ).toBeVisible();
+  await expect(page.getByLabel("Weight denominator of row 2")).toHaveValue("5");
 });
 
 test("text that the page still takes after “Full editor” is in the editor", async ({

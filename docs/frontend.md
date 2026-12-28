@@ -1247,7 +1247,7 @@ The wizard does not pretend that all word types use the gismu or lujvo algorithm
 
 The author edits the current definition alongside a place table. All structured fields remain available without AI.
 Each place row provides Description, Gloss, Kind of thing, and From.
-Kind of thing edits the complete type_hints format, including alternatives, custom tags, abstractors, relation arity, and notes.
+Kind of thing edits the complete type_hints format, including alternatives, custom tags, abstractors, relation arity, and notes. If the relation arity is “none” or “depends on context”, Count is off.
 
 The example choices anything (referent), event, property, number, and unspecified are shortcuts, not a closed schema.
 Anything (referent) writes `referent`, which includes events, numbers, and other referents.
@@ -1623,7 +1623,7 @@ If a save finds a newer draft from another tab, the editor keeps its own copy on
 That choice makes this copy current and moves the other version to the saved drafts in one transaction. Another newer edit stops it and asks again.
 If the other tab published or discarded the draft, “keep this copy” saves this copy as the current draft.
 The end of a publication or a discard stops only the saves of the page that started it. A page that the author opened in the meantime keeps its text and its saves.
-Discard waits for a running save of its page. If another tab changed the draft, a page without unsaved edits shows the newer draft. A page with unsaved edits stays, and offers “Keep both copies”.
+Discard waits for a running save of its page. From the confirmation until Discard ends, the fields of the page take no text. If Discard fails, they take text again and keep their content. If another tab changed the draft, a page without unsaved edits shows the newer draft. A page with unsaved edits stays, and offers “Keep both copies”.
 The controls that open a draft follow the rule for double presses in the [shared components](ui-design.md#shared-components).
 
 ## 6. Revisions, retirement, and rafsi
