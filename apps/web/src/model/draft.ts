@@ -158,7 +158,8 @@ export interface DraftDerivation {
 export interface DraftGloss {
   language: string;
   text: string;
-  sense: string;
+  /** Null for no sense. An empty string comes only from a signed parent. */
+  sense: string | null;
   /** An inherited row whose main field is empty. Kept exact until edited or removed. */
   fromParent?: true;
 }
@@ -191,6 +192,9 @@ export interface DraftPlace {
   derivations: DraftDerivation[];
   defaults: DraftDefault[];
   constraints: RichText[];
+  constraintIds?: string[];
+  /** IDs of the empty constraints of the parent. An edit removes the ID. */
+  parentConstraints?: string[];
 }
 export interface DraftExample {
   language: string;
@@ -302,6 +306,9 @@ export interface Draft {
     parentHint?: TypeHint | null;
   } | null;
   frameConstraints: RichText[];
+  /** Like the constraint fields of a place, for `frameConstraints`. */
+  constraintIds?: string[];
+  parentConstraints?: string[];
   glosses: DraftGloss[];
   notes: RichText;
   examples: DraftExample[];
@@ -318,12 +325,6 @@ export interface Draft {
   labels: string[];
   operands: DraftOperand[];
   parents: string[];
-  /**
-   * Parent values that this editor cannot represent exactly, such as a second
-   * type hint on one place. Each blocks signing until the author corrects or
-   * removes the field. The problem survives reload; it never enters a body.
-   */
-  parentConflicts?: { field: string; label: string; value: unknown }[];
   /** Set when the draft revises an imported publication. */
   revisedImport: { event: string; source: string } | null;
   rafsiClaims: DraftRafsiClaim[];
@@ -555,10 +556,10 @@ export function normalizeDraft(stored: Draft): Draft {
       glosses:
         place.glosses?.map((gloss) => ({
           ...gloss,
-          sense: gloss.sense ?? "",
+          sense: gloss.sense ?? null,
         })) ??
         (gloss?.trim()
-          ? [{ language: old.language ?? "en", text: gloss.trim(), sense: "" }]
+          ? [{ language: old.language ?? "en", text: gloss.trim(), sense: null }]
           : []),
       derivations:
         place.derivations?.map((derivation) => ({
@@ -632,7 +633,7 @@ export function normalizeDraft(stored: Draft): Draft {
     compound: nested.etymology.compound,
     sources: nested.sources,
     glosses:
-      old.glosses?.map((gloss) => ({ ...gloss, sense: gloss.sense ?? "" })) ??
+      old.glosses?.map((gloss) => ({ ...gloss, sense: gloss.sense ?? null })) ??
       [],
     operands:
       old.operands?.map((operand) => ({
@@ -713,8 +714,6 @@ export interface DraftProblem {
   richFieldKey?: string;
   /** Problems that block signing. Warnings do not. */
   blocking: boolean;
-  /** A link shown after the message, such as the original record of a value. */
-  href?: string;
 }
 function referenceAdvice(spelling: string): string | null {
   try {
@@ -1485,6 +1484,21 @@ function hintProblems(
   }
   return { alternatives, note: hint.note };
 }
+type ConstraintOwner = Pick<DraftPlace, "constraintIds" | "parentConstraints">;
+/** An untouched empty constraint of the parent. A new blank row signs nothing. */
+export const isParentConstraint = (owner: ConstraintOwner, index: number) =>
+  Boolean(owner.parentConstraints?.includes(owner.constraintIds?.[index] ?? ""));
+/** The draft fields that mark the empty constraints of a parent. */
+function parentConstraintIds(constraints: RichText[]): ConstraintOwner {
+  if (constraints.every(countNodes)) return {};
+  const constraintIds = constraints.map(() => crypto.randomUUID());
+  return {
+    constraintIds,
+    parentConstraints: constraintIds.filter(
+      (_, i) => !countNodes(constraints[i]),
+    ),
+  };
+}
 function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
   if (draft.frameMode === "none") return null;
   const seen = new Set<number>();
@@ -1536,7 +1550,7 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
     const glosses: Gloss[] = [];
     for (const g of place.glosses) {
       if (!g.fromParent && !g.text.trim()) {
-        if (g.sense.trim())
+        if (g.sense?.trim())
           problems.push({
             field,
             message: `Complete the gloss of place ${place.index} or remove it.`,
@@ -1554,7 +1568,7 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
       glosses.push({
         language: tag,
         text: g.text,
-        sense: g.sense.trim() ? g.sense : null,
+        sense: g.sense,
       });
     }
     const defaults: Default[] = [];
@@ -1606,7 +1620,7 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
       }
     });
     const constraints = place.constraints.flatMap((c, i) => {
-      if (!countNodes(c)) return [];
+      if (!countNodes(c) && !isParentConstraint(place, i)) return [];
       const value = c;
       rich.push({
         field,
@@ -1780,7 +1794,7 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
       local: true,
     });
   const constraints = draft.frameConstraints.flatMap((c, i) => {
-    if (!countNodes(c)) return [];
+    if (!countNodes(c) && !isParentConstraint(draft, i)) return [];
     const value = c;
     rich.push({
       field: "frame",
@@ -1872,23 +1886,22 @@ export function signedFormation(
       weight: row.weight,
       notes: row.notes,
     };
+    const kept =
+      keepEmptySources === true ||
+      (Array.isArray(keepEmptySources) && keepEmptySources.includes(index));
     if (
       (row.word_ipa === null && keepNullPronunciations.includes(index)) ||
-      row.word_ipa?.trim()
+      row.word_ipa?.trim() ||
+      (row.word_ipa && kept)
     )
       source.word_ipa = row.word_ipa;
     const hasSignedEvidence =
       source.word.trim() ||
-      source.word_ipa ||
+      source.word_ipa?.trim() ||
       source.input !== null ||
       source.weight !== null ||
       countNodes(source.notes);
-    if (
-      hasSignedEvidence ||
-      keepEmptySources === true ||
-      (Array.isArray(keepEmptySources) && keepEmptySources.includes(index))
-    )
-      sources.push(source);
+    if (hasSignedEvidence || kept) sources.push(source);
   }
   return { ...formation, sources };
 }
@@ -1936,15 +1949,6 @@ export function draftToBody(input: Draft): {
   );
 
   const problems: DraftProblem[] = [];
-  for (const conflict of draft.parentConflicts ?? [])
-    problems.push({
-      field: conflict.field,
-      message: `Check ${conflict.label} in the original. This editor can't keep it. Original value: ${JSON.stringify(conflict.value)}`,
-      blocking: true,
-      ...(draft.parents[0]
-        ? { href: `/definition/${encodeURIComponent(draft.parents[0])}` }
-        : {}),
-    });
   if (syncFormationSources(draft))
     problems.push({
       field: "formation",
@@ -2205,7 +2209,7 @@ export function draftToBody(input: Draft): {
       label: s.label,
       url: s.url?.trim() ? s.url : null,
       event: s.event?.trim() ? s.event : null,
-      locator: s.locator?.trim() ? s.locator : null,
+      locator: s.locator,
     });
   });
   for (const source of sources) {
@@ -2298,7 +2302,7 @@ export function draftToBody(input: Draft): {
   const glosses: Gloss[] = [];
   for (const g of draft.glosses) {
     if (!g.fromParent && !g.text.trim()) {
-      if (g.sense.trim())
+      if (g.sense?.trim())
         problems.push({
           field: "glosses",
           message: "Complete the gloss or remove it.",
@@ -2316,7 +2320,7 @@ export function draftToBody(input: Draft): {
     glosses.push({
       language: tag,
       text: g.text,
-      sense: g.sense.trim() ? g.sense : null,
+      sense: g.sense,
     });
   }
   const body: DefinitionBody = signedAddresses({
@@ -2422,23 +2426,16 @@ export function draftFromBody(
 ): Draft {
   const rawFormation = (rawBody as DefinitionBody | null)?.etymology?.formation;
   body = interpretDefinition<DefinitionBody>(body);
-  const parentConflicts: NonNullable<Draft["parentConflicts"]> = [];
   const placeText = (place: Place): DraftPlace => {
     const hint = place.type_hints[0] ?? null;
     const choice = choiceForHint(hint);
-    if (place.type_hints.length > 1)
-      parentConflicts.push({
-        field: `places.${place.index}`,
-        label: `the kind of thing of place ${place.index}`,
-        value: place.type_hints,
-      });
     return {
       index: place.index,
       description: structuredClone(place.description),
       glosses: place.glosses.map((g) => ({
         language: g.language,
         text: g.text,
-        sense: g.sense ?? "",
+        sense: g.sense,
         ...(g.text.trim() ? {} : { fromParent: true as const }),
       })),
       kind: choice,
@@ -2460,6 +2457,7 @@ export function draftFromBody(
         ...(d.value.text.trim() ? {} : { fromParent: true as const }),
       })),
       constraints: place.constraints.map((c) => structuredClone(c)),
+      ...parentConstraintIds(place.constraints),
     };
   };
   const frame = body.frame;
@@ -2487,12 +2485,6 @@ export function draftFromBody(
       sources.push({ ...rights });
   }
   const tailHint = frame?.tail?.type_hints[0] ?? null;
-  if (frame?.tail && frame.tail.type_hints.length > 1)
-    parentConflicts.push({
-      field: "tail",
-      label: "the kind of thing of the repeated places",
-      value: frame.tail.type_hints,
-    });
   const spelling = body.word.spelling;
   const draft = newDraft({
     step: 4,
@@ -2517,10 +2509,11 @@ export function draftFromBody(
         }
       : null,
     frameConstraints: frame?.constraints.map((c) => structuredClone(c)) ?? [],
+    ...parentConstraintIds(frame?.constraints ?? []),
     glosses: body.glosses.map((g) => ({
       language: g.language,
       text: g.text,
-      sense: g.sense ?? "",
+      sense: g.sense,
       ...(g.text.trim() ? {} : { fromParent: true as const }),
     })),
     notes: structuredClone(body.notes),
@@ -2555,7 +2548,6 @@ export function draftFromBody(
     parents: [parentId],
     revisedImport,
     numberingApproved: true,
-    ...(parentConflicts.length ? { parentConflicts } : {}),
   });
   return draft;
 }
@@ -2572,6 +2564,10 @@ export function revisionChanges(
   )
     changes.push(
       `the license, from ${body.license.expression || "none"} to CC0 1.0 without attribution text`,
+    );
+  else if (body.license.url !== CC0_LICENSE.url)
+    changes.push(
+      `the license address, from ${body.license.url ?? "none"} to ${CC0_LICENSE.url}`,
     );
   if (body.legacy)
     changes.push(

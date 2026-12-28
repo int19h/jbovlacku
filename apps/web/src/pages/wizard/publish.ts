@@ -21,7 +21,7 @@ import {
   describe,
   checkbox,
 } from "../../lib/dom.ts";
-import { fingerprintText, shortIdentity } from "../../lib/format.ts";
+import { fingerprintText, shortIdentity, shownValue } from "../../lib/format.ts";
 import { actsOn, redraw } from "../../lib/redraw.ts";
 import {
   navigate,
@@ -256,7 +256,7 @@ export async function publishPage(
             text: body.word.spelling,
           }),
           text(
-            `${kindLabel(body.classification.kind)}${body.classification.selmaho.length ? ` ${body.classification.selmaho.join(", ")}` : ""} · ${body.language}`,
+            `${kindLabel(body.classification.kind)}${body.classification.selmaho.length ? ` ${body.classification.selmaho.map(shownValue).join(", ")}` : ""} · ${body.language}`,
             "meta",
           ),
         ),
@@ -277,6 +277,18 @@ export async function publishPage(
         for (const anchor of card.querySelectorAll("a.identity-link"))
           anchor.replaceWith(document.createTextNode("your key"));
       }
+      for (const parent of draft.parents)
+        card.append(
+          el(
+            "p",
+            { class: "meta" },
+            text("Revises "),
+            link(parent, routes.definition(parent), {
+              class: "fingerprint touch-link",
+            }),
+            text(`. License: ${body.license.expression}, ${body.license.url}.`),
+          ),
+        );
       if (claims.length) {
         const claimsBox = el("section", {
           class: "preview-claims",
@@ -297,7 +309,7 @@ export async function publishPage(
               { style: "margin:0" },
               el("i", { lang: "jbo", text: claim.rafsi }),
               text(" of "),
-              el("bdi", { lang: "jbo", text: body.word.spelling }),
+              el("bdi", { lang: "jbo", text: claim.body.word.spelling }),
             ),
           );
           row.append(
@@ -337,11 +349,6 @@ export async function publishPage(
           class: problem.blocking ? "" : "meta",
           text: `${problem.blocking ? "" : "Warning: "}${problem.message}`,
         });
-        if (problem.href)
-          item.append(
-            text(" "),
-            link("Open the original", problem.href, { class: "touch-link" }),
-          );
         ul.append(item);
       }
       problemList.append(ul);

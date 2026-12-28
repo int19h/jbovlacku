@@ -71,14 +71,18 @@ export function signedAddresses<T>(value: T): T {
     ]),
   ) as T;
 }
-/** Each distinct link, source, and type tag address of a body, in order. */
+/** Each distinct link, source, identifier, and type tag address of a body, in order. */
 export function webAddresses(value: unknown): string[] {
   const found = new Set<string>();
   const visit = (entry: unknown) => {
     if (Array.isArray(entry)) entry.forEach(visit);
     else if (isRecord(entry))
       for (const [key, field] of Object.entries(entry)) {
-        if (key === "url" && typeof field === "string") found.add(field);
+        if (
+          typeof field === "string" &&
+          (key === "url" || (key === "id" && /^https:/i.test(field)))
+        )
+          found.add(field);
         else if (key === "tags" && Array.isArray(field))
           for (const tag of field) {
             if (typeof tag === "string" && /^https:/i.test(tag)) found.add(tag);
@@ -89,6 +93,6 @@ export function webAddresses(value: unknown): string[] {
   visit(value);
   return [...found];
 }
-/** The link and source addresses that have no signed form. */
+/** The addresses that have no signed form. */
 export const refusedAddresses = (value: unknown): string[] =>
   webAddresses(value).filter((address) => signedAddress(address) === null);

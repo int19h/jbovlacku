@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { fullBody, leaves } from "./full-body.ts";
 import { setRichNodes, typeRichText } from "./rich-helpers.ts";
 import {
   acceptFirstSignature,
@@ -406,4 +407,264 @@ test("the preview shows every signed detail before signing", async ({ page }) =>
   expect(body.etymology.formation.selection_reason).toEqual([["Why UNIQUE-WHY"]]);
   expect(body.etymology.formation.weights_profile.name).toBe("Profile UNIQUE-WP");
   expect(body.etymology.formation.candidates[0].form).toBe("bangu");
+});
+
+const saved = (page: import("@playwright/test").Page) =>
+  expect(page.locator("main").getByRole("status").last()).toHaveText(
+    "Saved in this browser",
+  );
+async function putDraft(page: import("@playwright/test").Page, patch: object) {
+  await page.evaluate(async (patch) => {
+    const { newDraft } = await import(String("/src/model/draft.ts"));
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().put(
+      "drafts",
+      "current",
+      newDraft({ spelling: "broda", kind: "gismu", ...patch } as any),
+    );
+  }, patch);
+}
+const reviewCard = async (page: import("@playwright/test").Page) => {
+  const card = page.locator(".preview-card");
+  await expect(card).toBeVisible();
+  for (const summary of await card.locator("details > summary").all())
+    await summary.click();
+  return card;
+};
+
+test("a revision keeps odd values in every field through the pages of the editor", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  const body = fullBody(true);
+  const parent = await seedParent(page, body);
+  expect(parent.admission).toBe("accepted");
+  await page.goto(`/new/editor?revise=${encodeURIComponent(parent.id)}`);
+  await expect(page.locator("main")).toContainText("the license, from");
+  await typeRichText(
+    page.getByRole("textbox", { name: "Definition text", exact: true }),
+    "a word",
+  );
+  await saved(page);
+  await page.reload();
+  await expect(page.getByLabel("Headword")).toHaveValue("jbovla");
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  const card = await reviewCard(page);
+  await expect(card).toContainText("lujvo (empty),   X , A, B, (spaces) · en", {
+    useInnerText: false,
+  });
+  await page
+    .locator("aside")
+    .getByRole("button", { name: "Publish", exact: true })
+    .click();
+  const unlock = page.getByRole("dialog", { name: "Unlock your key" });
+  await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
+  await unlock.getByRole("button", { name: "Unlock" }).click();
+  await acceptFirstSignature(page);
+  await expect(page.locator("#app > [role=status]")).toContainText(/Published/);
+  const published = await signedDefinition(page);
+  const interpreted = await page.evaluate(
+    async ({ corePath, body }) =>
+      (await import(corePath)).interpretDefinition(body),
+    { corePath, body: published.body },
+  );
+  expect(published.envelope.header.action.parents).toEqual([parent.id]);
+  expect(interpreted).toEqual({
+    ...body,
+    text: [["a word"]],
+    license: {
+      expression: "CC0-1.0",
+      url: "https://creativecommons.org/publicdomain/zero/1.0/",
+      attribution: "",
+    },
+  });
+});
+
+test("the preview of a revision shows every text that the record will hold", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  const body = fullBody(false);
+  const parent = await seedParent(page, body);
+  await page.goto(`/new/editor?revise=${encodeURIComponent(parent.id)}`);
+  await expect(page.getByLabel("Headword")).toHaveValue("jbovla");
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  const card = await reviewCard(page);
+  // A word link with its own label names its word in the address of the link.
+  const words = await card
+    .locator('a[href^="/word/"]')
+    .evaluateAll((links) => links.map((a) => a.getAttribute("href")));
+  const shown = [await card.textContent(), ...words].join(" ");
+  // The license is new. The names of the formats of a default and the language
+  // of the definition itself are not separate facts for a reader.
+  const missing = leaves(body, ["license", "legacy", "format", "mode"])
+    .filter(([path]) => !/^\/word\/language|\/word\/language$/.test(path))
+    .filter(
+      ([, value]) => typeof value === "string" && !shown.includes(value.trim()),
+    );
+  expect(missing).toEqual([]);
+  await expect(card).toContainText(`Revises ${parent.id}. License: CC0-1.0`);
+  const addresses = card.locator(".signed-addresses");
+  for (const name of ["algorithm", "morphology", "scoring"])
+    await expect(addresses).toContainText(
+      `https://Example.org:443/%7e/${name}`,
+    );
+});
+
+test("the preview shows the role and arity of a frame without other details, and the claim as it is signed", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await putDraft(page, {
+    spelling: "\u00e1lis",
+    kind: "cmevla",
+    text: [["a name"]],
+    frameMode: "fixed",
+    fixedZeroApproved: true,
+    frameRole: "constructed-predicate",
+    rafsiClaims: [{ rafsi: "lis", rationale: [] }],
+  });
+  await page.goto("/new/publish");
+  const card = await reviewCard(page);
+  await expect(card).toContainText("Frame: constructed-predicate, exactly 0.");
+  await expect(card.getByRole("region", { name: "Rafsi claims" })).toContainText(
+    "lis of alis",
+  );
+});
+
+test("a moved or removed place of an open frame keeps its references, and a context frame offers no moves", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  const place = (index: number, name: string) => ({
+    index,
+    description: [[name]],
+    glosses: [],
+    kind: "unspecified",
+    hint: null,
+    derivations: [],
+    defaults: [],
+    constraints: [],
+  });
+  const draft = {
+    text: [[2, " after ", 1, " and ", 3]],
+    numberingApproved: true,
+    frameMode: "variadic",
+    tail: { description: [["the rest"]], kind: "unspecified", hint: null },
+    places: [place(1, "first"), place(2, "second"), place(3, "third")],
+  };
+  const signedBody = () =>
+    page.evaluate(async () => {
+      const { draftToBody } = await import(String("/src/model/draft.ts"));
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const { body, problems } = draftToBody(
+        await new LocalStore().get("drafts", "current"),
+      );
+      return {
+        text: body.text,
+        places: body.frame.places.map((p: any) => [
+          p.index,
+          p.description[0][0],
+        ]),
+        problems: problems
+          .filter((p: any) => p.blocking && p.field !== "numbering")
+          .map((p: any) => p.message),
+      };
+    });
+  await putDraft(page, draft);
+  await page.goto("/new/editor");
+  await page.getByRole("button", { name: "Move place 2 up" }).click();
+  await expect.poll(signedBody).toEqual({
+    text: [[1, " after ", 2, " and ", 3]],
+    places: [
+      [1, "second"],
+      [2, "first"],
+      [3, "third"],
+    ],
+    problems: [],
+  });
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByRole("button", { name: "Remove place 1" }).click();
+  await expect.poll(signedBody).toEqual({
+    text: [["\u2460 after ", 1, " and ", 2]],
+    places: [
+      [1, "first"],
+      [2, "third"],
+    ],
+    problems: [],
+  });
+  // A context frame keeps its own numbers. Another frame numbers them again.
+  await putDraft(page, {
+    ...draft,
+    text: [[5, " after ", 2]],
+    frameMode: "context",
+    tail: null,
+    places: [place(2, "second"), place(5, "fifth")],
+  });
+  await page.goto("/new/places");
+  await expect(page.getByLabel("Place number 5", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Move place/ })).toHaveCount(0);
+  await page.getByLabel("Number of places").selectOption("fixed");
+  await expect.poll(signedBody).toEqual({
+    text: [[2, " after ", 1]],
+    places: [
+      [1, "second"],
+      [2, "fifth"],
+    ],
+    problems: [],
+  });
+});
+
+test("a typed and cleared label or selma'o signs nothing, and an empty one of the parent stays until an edit", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  const lists = () =>
+    page.evaluate(async () => {
+      const { draftToBody } = await import(String("/src/model/draft.ts"));
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const { body } = draftToBody(
+        await new LocalStore().get("drafts", "current"),
+      );
+      return [body.classification.selmaho, body.labels];
+    });
+  await putDraft(page, { text: [["a word"]] });
+  await page.goto("/new/editor");
+  const selmaho = page.getByLabel("selma'o 1", { exact: true });
+  const label = page.getByLabel("Label 1", { exact: true });
+  await selmaho.fill("BY");
+  await label.fill("test ");
+  await expect.poll(lists).toEqual([["BY"], ["test"]]);
+  await selmaho.fill("");
+  await label.fill("");
+  await expect.poll(lists).toEqual([[], []]);
+  await expect(page.locator("main")).not.toContainText("From the original");
+
+  const parent = await seedParent(page, {
+    ...ISSUE_243_BODY,
+    classification: { kind: "gismu", selmaho: ["", "A, B", " "] },
+    labels: ["", "kept"],
+  });
+  await page.goto(`/new/editor?revise=${encodeURIComponent(parent.id)}`);
+  await page.getByRole("button", { name: /^Keep my draft and/ }).click();
+  await expect(page.getByLabel("selma'o 2", { exact: true })).toHaveValue(
+    "A, B",
+  );
+  await saved(page);
+  await page.reload();
+  const row = (name: string) =>
+    page.getByLabel(name, { exact: true }).locator("xpath=../..");
+  await expect(row("selma'o 1")).toContainText("From the original");
+  await expect(row("selma'o 2")).not.toContainText("From the original");
+  await expect(row("Label 1")).toContainText("From the original");
+  expect(await lists()).toEqual([
+    ["", "A, B", " "],
+    ["", "kept"],
+  ]);
+  await selmaho.fill("C");
+  await expect(row("selma'o 1")).not.toContainText("From the original");
+  await selmaho.fill("");
+  await page.getByRole("button", { name: "Remove Label 1" }).click();
+  await expect(label).toHaveValue("kept");
+  await expect.poll(lists).toEqual([["A, B", " "], ["kept"]]);
 });

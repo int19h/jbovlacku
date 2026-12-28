@@ -144,7 +144,7 @@ export interface GismuRowState {
   name: string;
   word: string;
   word_ipa?: string | null;
-  /** Only an explicit null copied from signed history keeps its field presence. */
+  /** Only an explicit null or a blank copied from signed history stays. */
   wordIpaNullOriginal?: true;
   stem?: string | null;
   ipa?: string | null;
@@ -171,7 +171,8 @@ export function normalizeSourceRow(row: GismuRowState): GismuRowState {
   canonical.id ||= sourceRowId();
   if (!Object.hasOwn(row, "word_ipa") && wordIpa) canonical.word_ipa = wordIpa;
   if (!Object.hasOwn(row, "ipa") && stemIpa) canonical.ipa = stemIpa;
-  if (canonical.word_ipa !== null) delete canonical.wordIpaNullOriginal;
+  if (canonical.word_ipa === undefined || canonical.word_ipa?.trim())
+    delete canonical.wordIpaNullOriginal;
   return canonical;
 }
 /** Browser identity never enters the signed formation source. */
@@ -194,7 +195,8 @@ export function sourceRowsFromFormation(
       name: source.language,
       input: source.input?.format === "lojbanized" ? source.input.text : "",
       inputOriginal: structuredClone(source.input ?? null),
-      ...(source.word_ipa === null && nullPronunciations.includes(index)
+      ...((source.word_ipa === null && nullPronunciations.includes(index)) ||
+      (source.word_ipa && !source.word_ipa.trim())
         ? { wordIpaNullOriginal: true as const }
         : {}),
       aiNoteGroup: [],
@@ -704,7 +706,7 @@ export function formationSource(raw: GismuRowState): FormationSource {
     notes: sourceNotes(row),
   };
   if (
-    (row.word_ipa === null && row.wordIpaNullOriginal) ||
+    row.wordIpaNullOriginal ||
     row.word_ipa?.trim()
   )
     source.word_ipa = row.word_ipa;

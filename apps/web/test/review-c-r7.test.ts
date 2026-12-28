@@ -61,15 +61,16 @@ for (const short of [false, true]) {
     const links = page
       .getByRole("region", { name: "Rendered definition" })
       .locator('a[target="_blank"]');
-    for (let i = 0; i < urls.length; i++) {
-      const originalUrl = (
-        original[0].filter((n) => typeof n === "object")[i] as { url: string }
-      ).url;
-      await expect(links.nth(i)).toHaveAttribute(
-        "href",
-        new URL(originalUrl).href,
-      );
-    }
+    // The draft holds typed addresses. The definition shows the form to sign,
+    // which loses the outer U+00A0. The draft keeps the typed text.
+    const signed = [
+      "https://example.org/path",
+      "https://example.org/a%20%E2%91%A0?q=x%20y",
+      "https://example.org/a%E2%91%A0",
+    ];
+    expect(urls).toHaveLength(signed.length);
+    for (const [i, address] of signed.entries())
+      await expect(links.nth(i)).toHaveAttribute("href", address);
   });
 }
 

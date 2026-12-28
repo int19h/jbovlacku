@@ -1247,7 +1247,8 @@ Selecting Custom stores the `referent` alternative it shows. Clearing that alter
 A type note keeps its hint even when the last alternative is cleared; signing then asks the author to “Add an alternative or remove this note.”
 
 Labels and selma'o use one value per row with Add and Remove, not a comma-separated field.
-A join or split never rewrites a value, so commas, empty strings, and padding survive. A new blank row signs nothing until the author types in it.
+A join or split never rewrites a value, so the commas, empty strings, and padding of a parent survive. Typed text loses its outer spaces.
+A box that the author left empty or made empty signs nothing. An empty value of the parent shows “From the original” and stays until the author edits its row.
 
 An older signed hint can contain retired tags. The reader and draft preserve its alternatives without rewriting them.
 Before a new signature, the editor names each retired tag and requires deliberate replacement with a current tag, or removal.
@@ -1263,6 +1264,8 @@ The reassurance about the original signed body appears only for an unchanged alt
 
 From edits derivation entries with a source word, optional exact source definition, source place, and explanation.
 The frame controls support fixed, variadic, context-dependent, and unspecified structure.
+A fixed or variadic frame numbers its places in the order of the rows. After a move or a removal, each reference follows its place.
+Only a context-dependent frame takes a typed place number, because only its numbers can have gaps. Its rows follow their numbers and have no move buttons. A change to a fixed or variadic frame numbers the places again.
 Defaults and constraints, Notes, Examples, Etymology, and Sources use named disclosures.
 The full editor also exposes grammatical operands, classification, labels, and every other publication field.
 Fixed license values, derived identifiers, and generated provenance remain read-only.
@@ -1537,10 +1540,12 @@ The page builds one immutable group per reviewed revision and derives the confli
 A signed formation acknowledgment is applied before the preview shows the resulting group. A change makes a new preview; the press never rebuilds the group after unlock.
 The same [approval check](#step-5-review-and-publication) enables the button, accepts the submit, and allows the signature. A package change during review needs a new preview.
 The preview shows a “Rafsi claims” section with each spelling, its word, the rich reason or “No reason given”, and “You also endorse this pair.”
+A claim shows the word as the claim signs it, without stress marks. A revision shows one line with the ID of its parent and its license.
+The address list includes the identifier addresses of the formation and compound evidence.
 It keeps the definition endorsement, the parent link, the CC0 notice, and the delivery summary. Private fields stay out.
-Every detail is available in the preview before Publish, without a server read: “Places in detail” opens for any frame content, even a lone constraint, and shows the frame role, arity, and tail, each place gloss with its language and sense, hint alternatives and notes, defaults with conditions and explanations, constraints, and derivation words, places, exact definitions, and explanations, with rich rendering and the right place references.
+Every detail is available in the preview before Publish, without a server read: “Places in detail” opens for every frame, even one without other details, and shows the frame role, arity, and tail, each place gloss with its language and sense, hint alternatives and notes, defaults with conditions and explanations, constraints, and derivation words, places, exact definitions, and explanations, with rich rendering and the right place references.
 “Sources” shows label, address, event ID, and locator even in the preview, sharing the list without the full card's record tools.
-“Etymology” includes component definition IDs, compound notes, formation words, pronunciations, inputs, weights, notes, algorithm and weights sources, candidates, conflicts, and “Why this form”. Examples, translations, notes, glosses, operands, and labels stay visible.
+“Etymology” includes component definition IDs, compound notes, formation words, pronunciations, inputs, weights, notes, the complete algorithm and weights sources, candidates, conflicts with their snapshots, and “Why this form”. Examples, translations, notes, glosses, operands, and labels stay visible.
 The app persists the whole intended group, complete immutable envelopes, bodies, IDs, and recipient choices before any dispatch.
 It then sends those records in dependency order. Every record and peer has an independent receipt.
 This group does not form an atomic network transaction. Retry reuses the stored records, never replacement signatures.
@@ -1611,12 +1616,13 @@ The controls that open a draft follow the rule for double presses in the [shared
 A reviewed revision uses native origin and omits legacy. An imported parent keeps its original legacy evidence unchanged.
 The draft preserves attribution through source references to that imported publication and its source. It does not claim to be the original extraction.
 
-A revision keeps every interpreted field of the parent exactly, after the core applies its defaults. Typed-input cleanup never runs over a signed parent value.
+A revision keeps every interpreted field of the parent exactly, after the core applies its defaults. Typed-input cleanup never runs over a signed parent value. For example, an empty sense, source position, or constraint stays distinct from an absent one.
+The license is the exception. A new record always carries the standard CC0 notice, and the list of changes names a license expression, address, or attribution that differs.
 An inherited row whose main field is empty, such as an example with notes but no text, a source with an address but no label, or an empty gloss, carries a private flag. The flag survives save, reopen, and moves; the editor never matches rows by position.
 Such a row shows “From the original” and stays intact until the author edits or removes it. The marker never enters a signed body.
 A direct edit of the row clears the exception. An edited incomplete row then blocks signing with “Complete {row} or remove it.” until it is complete or removed. An older draft with content but no main value needs the same check. A new blank row that the author never used stays ignored.
 Outside editable fields, an empty value reads “(empty)” and whitespace alone reads “(spaces)”.
-A parent value that the editor cannot represent exactly, such as a second type hint on one place, blocks signing with “Check {field} in the original. This editor can't keep it.” The problem shows the original value and a link to the original record, and it survives reload. The author corrects the field or explicitly removes it. A failed parent read never switches the draft.
+A failed parent read never switches the draft.
 
 Anyone can propose a revision. The resulting card identifies its signer and whether accepted continuity connects that signer to the original author.
 The UI never says that a proposal replaced its parent merely because it has a later timestamp.

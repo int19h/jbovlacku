@@ -259,3 +259,6 @@ export function shownValue(value: string): string {
   if (value.trim() === "") return "(spaces)";
   return value;
 }
+/** The sense after a gloss, in one pair of parentheses. */
+export const senseSuffix = (sense: string | null): string =>
+  sense === null ? "" : sense.trim() ? ` (${sense})` : ` ${shownValue(sense)}`;

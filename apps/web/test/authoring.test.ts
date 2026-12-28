@@ -1996,7 +1996,7 @@ test("a draft from the old prototype's version 1 database opens a choice instead
     [["the second thing"]],
   ]);
   expect(stored.glosses).toEqual([
-    { language: "en", text: "old gloss", sense: "" },
+    { language: "en", text: "old gloss", sense: null },
   ]);
   expect(stored.notes).toEqual([["old notes"]]);
 });

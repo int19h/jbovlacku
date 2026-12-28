@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
 import {
   initializeCore,
+  interpretDefinition,
   isHttpsAddress,
   omitDefinitionDefaults,
   rafsiPairId,
@@ -13,6 +14,10 @@ import {
   recordCases,
   vectors,
 } from "../../../../packages/core/test/format-vectors.ts";
+import {
+  formationSourcesFromRows,
+  sourceRowsFromFormation,
+} from "../../src/model/builders.ts";
 import { rafsiPair, validPackageRafsi } from "../../src/data/saved-package.ts";
 import {
   refusedAddresses,
@@ -21,11 +26,14 @@ import {
   webAddresses,
 } from "../../src/model/address.ts";
 import {
+  CC0_LICENSE,
   draftFromBody,
   draftToBody,
   newDraft,
   newPlace,
+  normalizeDraft,
   replaceRetiredHintTag,
+  revisionChanges,
   signedTags,
 } from "../../src/model/draft.ts";
 import {
@@ -36,6 +44,7 @@ import {
 import { typedWord } from "../../src/model/typed-headword.ts";
 import type { DefinitionBody } from "../../src/model/types.ts";
 import { detectWord } from "../../src/model/word-form.ts";
+import { fullBody, leaves } from "../full-body.ts";
 
 before(async () => {
   await initializeCore(
@@ -346,51 +355,102 @@ test("an edited incomplete row blocks until complete or removed", () => {
   assert.deepEqual(blankResult.body!.sources, []);
 });
 
-test("a parent value the editor cannot represent blocks with its original", () => {
-  const twoHints = {
-    ...ISSUE_243,
-    frame: {
-      ...ISSUE_243.frame,
-      places: [
-        {
-          ...ISSUE_243.frame.places[0],
-          type_hints: [
-            {
-              alternatives: [
-                { tags: ["referent"], abstractor: null, relation_arity: null },
-              ],
-              note: [],
-            },
-            {
-              alternatives: [
-                { tags: ["number"], abstractor: null, relation_arity: null },
-              ],
-              note: [],
-            },
-          ],
-        },
-      ],
-    },
-  };
-  const draft = draftFromBody(twoHints as DefinitionBody, PARENT, "native");
-  const problems = draftToBody(draft).problems.filter((p) => p.blocking);
-  assert.ok(
-    problems.some((p) =>
-      /Check the kind of thing of place 1 in the original\. This editor can't keep it\./.test(
-        p.message,
+test("a revision signs every untouched field of the format as the parent has it", () => {
+  // The core adds a default for each absent field, so an ordinary body without
+  // an empty value fills all of them. A variable frame has the most fields.
+  for (const [path, value] of leaves(
+    interpretDefinition(fullBody(false)),
+    ["legacy"],
+  ))
+    assert.ok(
+      typeof value === "number" || (typeof value === "string" && value.trim()),
+      path,
+    );
+  for (const odd of [false, true])
+    for (const mode of ["variadic", "fixed", "context"] as const) {
+      const parent = fullBody(odd, mode);
+      const name = `${odd ? "odd" : "ordinary"} ${mode}`;
+      const action = {
+        kind: "definition.publish",
+        word: wordId(jbo("jbovla")),
+        language: "en",
+        parents: [],
+        origin: "native",
+      };
+      assert.equal(recordProblem(action, parent, "text"), null, name);
+      const draft = draftFromBody(parent as DefinitionBody, PARENT, "native");
+      const reopened = normalizeDraft(structuredClone(draft));
+      const { body, problems } = draftToBody(reopened);
+      assert.deepEqual(problems.filter((p) => p.blocking), [], name);
+      // The parent link is in the action. The body changes only its license.
+      assert.deepEqual(reopened.parents, [PARENT]);
+      assert.deepEqual(
+        interpretDefinition(body),
+        { ...parent, license: { ...CC0_LICENSE } },
+        name,
+      );
+    }
+});
+
+test("an absent sense or position stays absent beside an empty one", () => {
+  const parent = definition({
+    glosses: [
+      { language: "en", text: "a", sense: null },
+      { language: "en", text: "b", sense: "" },
+    ],
+    sources: [
+      { label: "a", url: null, event: null, locator: null },
+      { label: "b", url: null, event: null, locator: "" },
+    ],
+  });
+  const { body } = draftToBody(
+    normalizeDraft(
+      structuredClone(
+        draftFromBody(parent as DefinitionBody, PARENT, "native"),
       ),
     ),
   );
-  assert.ok(
-    problems.some((p) => p.href === `/definition/${encodeURIComponent(PARENT)}`),
+  assert.deepEqual(body!.glosses.map((g) => g.sense), [null, ""]);
+  assert.deepEqual(body!.sources.map((s) => s.locator), [null, ""]);
+});
+
+test("the root generator keeps a blank pronunciation of the parent", () => {
+  const parent = fullBody(true);
+  const { sources } = parent.etymology.formation;
+  const rows = sourceRowsFromFormation(sources as never);
+  rows[0].word = "edited";
+  assert.deepEqual(
+    formationSourcesFromRows(rows).map((source) => source.word_ipa),
+    [" ", " ", " "],
   );
-  // The problem survives reload.
-  const reloaded = JSON.parse(JSON.stringify(draft));
-  assert.ok(
-    draftToBody(reloaded)
-      .problems.filter((p) => p.blocking)
-      .some((p) => /This editor can't keep it\./.test(p.message)),
-  );
+});
+
+test("the list of changes names every part of the license that differs", () => {
+  const changes = (license: object) =>
+    revisionChanges(definition({ license }) as DefinitionBody, "native");
+  assert.deepEqual(changes({ ...CC0_LICENSE }), []);
+  assert.deepEqual(changes({ ...CC0_LICENSE, url: null }), [
+    `the license address, from none to ${CC0_LICENSE.url}`,
+  ]);
+  assert.deepEqual(changes({ ...CC0_LICENSE, url: "https://e/other" }), [
+    `the license address, from https://e/other to ${CC0_LICENSE.url}`,
+  ]);
+  for (const license of [
+    { ...CC0_LICENSE, attribution: " " },
+    { ...CC0_LICENSE, expression: "MIT" },
+  ])
+    assert.equal(changes(license).length, 1);
+});
+
+test("the address list holds the identifier addresses of the evidence", () => {
+  const { etymology } = fullBody(false);
+  const listed = webAddresses(etymology);
+  for (const id of [
+    etymology.formation.algorithm.id,
+    etymology.compound.morphology.id,
+    etymology.compound.scoring.id,
+  ])
+    assert.ok(listed.includes(id), id);
 });
 
 test("a new spelling is composed by the core, and a refused one names its character", () => {

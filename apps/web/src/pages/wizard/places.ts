@@ -58,6 +58,7 @@ import {
   remapRich,
   switchMode,
   type DraftGloss,
+  isParentConstraint,
   numberPlaceholders,
   renumber,
   type Draft,
@@ -94,7 +95,7 @@ import { emptyRequest, openRequest, revisionRequest } from "./request.ts";
 import { describeArity } from "../../components/definition.ts";
 import { showSignedAddress } from "../../components/signed-addresses.ts";
 import { signedAddress } from "../../model/address.ts";
-import { shownValue } from "../../lib/format.ts";
+import { senseSuffix, shownValue } from "../../lib/format.ts";
 
 type RetainedRichField = (
   owner: object,
@@ -104,14 +105,6 @@ type RetainedRichField = (
   read: () => RichText,
   change: (value: RichText) => void,
 ) => ReturnType<typeof richField>;
-
-/** Correcting or removing a field clears its unrepresentable-parent problem. */
-function clearParentConflict(draft: Draft, field: string) {
-  if (!draft.parentConflicts?.some((c) => c.field === field)) return;
-  draft.parentConflicts = draft.parentConflicts.filter(
-    (c) => c.field !== field,
-  );
-}
 
 type NumberingPart = ReturnType<typeof numberPlaceholders>["parts"][number] & {
   rich?: RichText;
@@ -915,6 +908,14 @@ export async function placesPage(
     draft.frameMode = arity.value as FrameMode;
     draft.fixedZeroApproved =
       draft.frameMode === "fixed" && draft.places.length === 0;
+    // The numbers of a context frame can have gaps. The other frames have none.
+    if (
+      (draft.frameMode === "fixed" || draft.frameMode === "variadic") &&
+      draft.places.some((place, i) => place.index !== i + 1)
+    ) {
+      numberInOrder();
+      draft.numberingApproved = false;
+    }
     if (draft.frameMode === "variadic") {
       draft.tail ??= { description: [], kind: "unspecified", hint: null };
     }
@@ -968,6 +969,21 @@ export async function placesPage(
     });
     placeAdvice.replaceChildren(...(note ? [note] : []));
   };
+  /** Numbers the places in their order. Each reference follows its place. */
+  const numberInOrder = () => {
+    const moved = new Map(draft.places.map((pl, i) => [pl.index, i + 1]));
+    draft.places = renumber(draft.places);
+    rewriteReferences(draft, (n) => moved.get(n) ?? n);
+  };
+  const movePlace = (from: number, to: number) => {
+    const [place] = draft.places.splice(from, 1);
+    draft.places.splice(to, 0, place);
+    numberInOrder();
+    draft.numberingApproved = false;
+    saver.touch();
+    renderPlaces();
+    refreshPreview();
+  };
   const addPlace = () => {
     if (draft.places.length >= 256) {
       app.announce("A frame declares at most 256 places.");
@@ -988,7 +1004,8 @@ export async function placesPage(
         "flex:none;display:flex;flex-direction:column;align-items:center;gap:4px",
     });
     marker.append(placeMarker(place.index, null));
-    if (draft.frameMode !== "fixed") {
+    // Only a context frame can leave out a number, so only it takes a typed one.
+    if (draft.frameMode === "context") {
       const idx = el("input", {
         type: "number",
         class: "field",
@@ -1096,7 +1113,6 @@ export async function placesPage(
             draft.structured,
             (hint) => {
               place.hint = hint;
-              clearParentConflict(draft, `places.${place.index}`);
               saver.touch();
               refreshPreview();
             },
@@ -1112,7 +1128,6 @@ export async function placesPage(
       // and a re-render never brings a phantom referent back.
       if (place.kind === "custom") place.hint ??= hintForChoice("object");
       else place.hint = null;
-      clearParentConflict(draft, `places.${place.index}`);
       saver.touch();
       renderCustom();
       refreshPreview();
@@ -1163,63 +1178,21 @@ export async function placesPage(
       class: "place-tools",
       style: "display:flex;gap:2px;flex:none",
     });
+    // The numbers order a context frame, so a move has no meaning there.
+    if (draft.frameMode !== "context")
+      for (const [arrow, name, to] of [
+        ["↑", "up", index - 1],
+        ["↓", "down", index + 1],
+      ] as const)
+        tools.append(
+          button(arrow, () => movePlace(index, to), {
+            class: "btn btn-quiet btn-icon",
+            "aria-label": `Move place ${place.index} ${name}`,
+            disabled: draft.places[to] ? undefined : "true",
+            style: "text-decoration:none",
+          }),
+        );
     tools.append(
-      button(
-        "↑",
-        () => {
-          if (index === 0) return;
-          [draft.places[index - 1], draft.places[index]] = [
-            draft.places[index],
-            draft.places[index - 1],
-          ];
-          if (draft.frameMode === "fixed") {
-            // Each reference follows its place to the place's new number.
-            const moved = new Map<number, number>();
-            draft.places.forEach((pl, i) => moved.set(pl.index, i + 1));
-            draft.places = renumber(draft.places);
-            rewriteReferences(draft, (n) => moved.get(n) ?? n);
-            syncMirrors();
-          }
-          draft.numberingApproved = false;
-          saver.touch();
-          renderPlaces();
-          refreshPreview();
-        },
-        {
-          class: "btn btn-quiet btn-icon",
-          "aria-label": `Move place ${place.index} up`,
-          disabled: index === 0 ? "true" : undefined,
-          style: "text-decoration:none",
-        },
-      ),
-      button(
-        "↓",
-        () => {
-          if (index === draft.places.length - 1) return;
-          [draft.places[index + 1], draft.places[index]] = [
-            draft.places[index],
-            draft.places[index + 1],
-          ];
-          if (draft.frameMode === "fixed") {
-            // Each reference follows its place to the place's new number.
-            const moved = new Map<number, number>();
-            draft.places.forEach((pl, i) => moved.set(pl.index, i + 1));
-            draft.places = renumber(draft.places);
-            rewriteReferences(draft, (n) => moved.get(n) ?? n);
-            syncMirrors();
-          }
-          draft.numberingApproved = false;
-          saver.touch();
-          renderPlaces();
-          refreshPreview();
-        },
-        {
-          class: "btn btn-quiet btn-icon",
-          "aria-label": `Move place ${place.index} down`,
-          disabled: index === draft.places.length - 1 ? "true" : undefined,
-          style: "text-decoration:none",
-        },
-      ),
       button(
         "×",
         () => {
@@ -1233,18 +1206,20 @@ export async function placesPage(
           )
             return;
           draft.places.splice(index, 1);
-          if (draft.frameMode === "fixed") {
-            // Every reference keeps its referent: the removed place becomes
-            // literal text, and higher places move down with their references.
-            rewriteReferences(draft, (n) =>
-              n === removed ? "literal" : n > removed ? n - 1 : n,
-            );
-            draft.places = renumber(draft.places);
-            if (!draft.places.length && !draft.fixedZeroApproved)
-              draft.frameMode = "none";
-          } else
-            rewriteReferences(draft, (n) => (n === removed ? "literal" : n));
-          syncMirrors();
+          // Every reference keeps its referent: the removed place becomes
+          // literal text, and outside a context frame higher places move down
+          // with their references.
+          const closesGap = draft.frameMode !== "context";
+          rewriteReferences(draft, (n) =>
+            n === removed ? "literal" : closesGap && n > removed ? n - 1 : n,
+          );
+          if (closesGap) draft.places = renumber(draft.places);
+          if (
+            draft.frameMode === "fixed" &&
+            !draft.places.length &&
+            !draft.fixedZeroApproved
+          )
+            draft.frameMode = "none";
           draft.numberingApproved = false;
           saver.touch();
           renderPlaces();
@@ -1394,7 +1369,6 @@ export async function placesPage(
               ? (draft.tail?.hint ?? hintForChoice("object"))
               : null,
         };
-        clearParentConflict(draft, "tail");
         saver.touch();
         renderTailCustom();
         refreshPreview();
@@ -1409,7 +1383,6 @@ export async function placesPage(
               draft.structured,
               (hint) => {
                 draft.tail!.hint = hint;
-                clearParentConflict(draft, "tail");
                 saver.touch();
                 refreshPreview();
               },
@@ -2301,7 +2274,7 @@ function glossChips(
       const shown = shownValue(gloss.text);
       chip.append(
         el("bdi", {
-          text: gloss.sense ? `${shown} (${gloss.sense})` : shown,
+          text: shown + senseSuffix(gloss.sense),
           lang: gloss.language,
         }),
       );
@@ -2344,7 +2317,7 @@ function glossChips(
       glosses.push({
         language,
         text: textPart.trim(),
-        sense: sense?.trim() ?? "",
+        sense: sense?.trim() || null,
       });
       changed();
       render();
@@ -2532,15 +2505,14 @@ function constraintEditor(
   suffix: string,
   draft: Draft,
   changed: () => void,
-  owner: object,
+  owner: Draft | DraftPlace,
   retain: RetainedRichField,
 ): HTMLElement {
   const box = el("div");
   const render = () => {
     box.replaceChildren();
     values.forEach((value, i) => {
-      const ids = ((owner as { constraintIds?: string[] }).constraintIds ??=
-        []);
+      const ids = (owner.constraintIds ??= []);
       const key = (ids[i] ??= crypto.randomUUID());
       const input = retain(
         owner,
@@ -2561,16 +2533,22 @@ function constraintEditor(
         () => values[i],
         (value) => {
           values[i] = value;
+          owner.parentConstraints = owner.parentConstraints?.filter(
+            (id) => id !== key,
+          );
           changed();
         },
       );
       box.append(
         input.wrapper,
+        ...(isParentConstraint(owner, i)
+          ? [p("From the original", "meta")]
+          : []),
         button(
           `Remove constraint ${i + 1} ${suffix}`,
           () => {
             values.splice(i, 1);
-            (owner as { constraintIds?: string[] }).constraintIds?.splice(i, 1);
+            owner.constraintIds?.splice(i, 1);
             changed();
             render();
           },
@@ -2596,8 +2574,9 @@ function constraintEditor(
 
 /**
  * One value per row, with Add and Remove. No join or split rewrites a value, so
- * commas, empty strings and padding survive. A new row stays out of the array
- * until the author types in it, so an unused blank row signs nothing.
+ * commas, empty strings and padding survive. A box that the author left or made
+ * empty stays out of the array, and typed text loses its outer spaces. So an
+ * empty value in the array comes from the parent, until the author edits its row.
  */
 export function stringListEditor(
   get: () => string[],
@@ -2611,69 +2590,76 @@ export function stringListEditor(
 ): { element: HTMLElement; refresh: () => void } {
   const box = el("div", { class: "stack" });
   const holder = el("div", { class: "stack" });
-  const makeRow = (value: string, committed: number | null) => {
-    const wrap = el("div", {
-      style: "display:flex;gap:8px;align-items:flex-end",
-    });
-    const n = committed === null ? get().length + 1 : committed + 1;
-    const f = field(opts.rowLabel(n), {
-      value,
+  /** The value of each row, or null for a row that signs nothing. */
+  let rows: { value: string | null }[] = [];
+  const store = () => {
+    const values = get();
+    values.splice(
+      0,
+      values.length,
+      ...rows.flatMap((row) => (row.value === null ? [] : [row.value])),
+    );
+    opts.changed();
+  };
+  const addRow = (value: string | null) => {
+    const row = { value };
+    rows.push(row);
+    const name = opts.rowLabel(rows.length);
+    const f = field(name, {
+      value: value ?? "",
       wrapperClass: "",
       placeholder: opts.placeholder,
     });
     f.wrapper.style.flex = "1 1 auto";
-    let index = committed;
+    const inherited =
+      value !== null && !value.trim() ? p("From the original", "meta") : null;
     f.input.addEventListener("input", () => {
-      const values = get();
-      if (index === null) {
-        values.push(f.input.value);
-        index = values.length - 1;
-      } else values[index] = f.input.value;
-      opts.changed();
+      row.value = f.input.value.trim() || null;
+      inherited?.remove();
+      store();
     });
-    wrap.append(
-      f.wrapper,
-      button(
-        `Remove ${opts.rowLabel(n)}`,
-        () => {
-          if (index !== null) {
-            get().splice(index, 1);
-            opts.changed();
-            render();
-          } else wrap.remove();
-        },
-        { class: "btn btn-quiet" },
+    holder.append(
+      el(
+        "div",
+        { style: "display:flex;gap:8px;align-items:flex-end" },
+        f.wrapper,
+        inherited,
+        button(
+          `Remove ${name}`,
+          () => {
+            rows = rows.filter((other) => other !== row);
+            store();
+            render(rows.map((other) => other.value));
+          },
+          { class: "btn btn-quiet" },
+        ),
       ),
     );
-    return wrap;
+    return f.input;
   };
-  const render = () => {
-    // A refresh driven by typing in this editor keeps the focused row, so the
-    // caret stays. An external change (the experimental checkbox) re-renders.
-    if (holder.contains(document.activeElement)) return;
-    const values = get();
+  const render = (values: (string | null)[]) => {
+    rows = [];
     holder.replaceChildren();
-    values.forEach((value, i) => holder.append(makeRow(value, i)));
-    // An empty list still offers one row to type in. It signs nothing until used.
-    if (!values.length) holder.append(makeRow("", null));
+    // An empty list still offers one row to type in.
+    for (const value of values.length ? values : [null]) addRow(value);
   };
-  render();
+  render(get());
   box.append(holder);
   if (opts.hint) box.append(p(opts.hint, "hint"));
   box.append(
     el(
       "div",
       { class: "actions" },
-      button(
-        opts.addLabel,
-        () => {
-          const wrap = makeRow("", null);
-          holder.append(wrap);
-          wrap.querySelector<HTMLInputElement>("input")?.focus();
-        },
-        { class: "btn btn-quiet" },
-      ),
+      button(opts.addLabel, () => addRow(null).focus(), {
+        class: "btn btn-quiet",
+      }),
     ),
   );
-  return { element: box, refresh: render };
+  return {
+    element: box,
+    // Typing in this editor refreshes the page around it. The focused row stays.
+    refresh: () => {
+      if (!holder.contains(document.activeElement)) render(get());
+    },
+  };
 }
