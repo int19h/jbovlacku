@@ -45,6 +45,7 @@ import {
   field,
   icon,
   describe,
+  type Field,
 } from "../../lib/dom.ts";
 import {
   navigate,
@@ -70,6 +71,7 @@ import {
   searchPackage,
   summarizeHitEntries,
 } from "../../data/package-search.ts";
+import { keepTyped } from "../../model/typed-fields.ts";
 import { plural } from "../../lib/format.ts";
 import {
   savedInventory,
@@ -88,6 +90,7 @@ import {
   actionBar,
   confirmKindChange,
   DraftSaver,
+  focusNamedRow,
   loadDraft,
   packageChangeNotice,
   stepBar,
@@ -292,6 +295,12 @@ export async function lujvoPage(
     wrapperClass: "",
   });
   addField.input.style.flex = "1 1 200px";
+  addField.input.value = state.unaddedPart ?? "";
+  const setPart = (value: string) => {
+    addField.input.value = value;
+    if (value.trim()) state.unaddedPart = value;
+    else delete state.unaddedPart;
+  };
   const addResults = el("ul", {
     class: "similar",
     style: "list-style:none;margin:6px 0 0;padding:0",
@@ -299,7 +308,9 @@ export async function lujvoPage(
   });
   addRow.append(addField.wrapper);
   section.append(addRow, addResults);
-  if (fixedParts) addRow.hidden = true;
+  // A text from before the parts were fixed stays until the author removes it.
+  if (fixedParts) addRow.hidden = !addField.input.value;
+  addResults.hidden = fixedParts;
   if (!cached && !fixedParts) {
     section.append(
       el(
@@ -492,7 +503,7 @@ export async function lujvoPage(
             locked: null,
           }),
         );
-        addField.input.value = "";
+        setPart("");
         addField.input.focus();
         addResults.replaceChildren();
         shown = null;
@@ -611,7 +622,7 @@ export async function lujvoPage(
             locked: null,
           }),
         );
-        addField.input.value = "";
+        setPart("");
         addField.input.focus();
         addResults.replaceChildren();
         shown = null;
@@ -640,6 +651,8 @@ export async function lujvoPage(
     shown = { query, failed, rows };
   };
   addField.input.addEventListener("input", () => {
+    setPart(addField.input.value);
+    saver.touch();
     partSearch++;
     shown = null;
     clearTimeout(searchTimer);
@@ -699,7 +712,27 @@ export async function lujvoPage(
         inventory.snapshot,
       ),
     );
+  let unfinished: HTMLInputElement[] = [];
+  /** The field acts when the author leaves it. Until then the draft keeps its text. */
+  const keepUntilLeft = (
+    { input, label }: Field<HTMLInputElement>,
+    component: LujvoComponentState,
+    key: "source" | "rafsi",
+  ) => {
+    const kept = component.typed?.[key];
+    if (kept) {
+      kept.label = label.textContent;
+      input.value = kept.text;
+      unfinished.push(input);
+    }
+    input.addEventListener("input", () => {
+      const typed = { text: input.value, label: label.textContent };
+      keepTyped(component, key, typed);
+      saver.touch();
+    });
+  };
   const renderRows = () => {
+    unfinished = [];
     list.replaceChildren();
     state.components.forEach((component, index) => {
       const row = result?.rows.find((r) => r.id === component.id);
@@ -761,6 +794,7 @@ export async function lujvoPage(
             lang: "jbo",
             spellcheck: false,
           });
+          keepUntilLeft(source, component, "source");
           const sourceNotice = p("", "notice");
           sourceNotice.hidden = true;
           source.input.addEventListener("change", () => {
@@ -772,6 +806,7 @@ export async function lujvoPage(
             }
             sourceNotice.textContent = "";
             sourceNotice.hidden = true;
+            keepTyped(state.components[index], "source");
             saver.touch();
             rebuild();
           });
@@ -958,6 +993,10 @@ export async function lujvoPage(
         lang: "jbo",
       });
       known.input.style.width = "12rem";
+      known.label.append(
+        el("span", { class: "sr", text: ` for part ${index + 1}` }),
+      );
+      keepUntilLeft(known, component, "rafsi");
       const knownNotice = p("", "notice");
       knownNotice.hidden = true;
       knownNotice.style.flexBasis = "100%";
@@ -997,6 +1036,7 @@ export async function lujvoPage(
         knownNotice.hidden = true;
         editLujvoRows(state, (rows) => {
           rows[index].claims = [...packaged, ...typed];
+          keepTyped(rows[index], "rafsi");
         });
         saver.touch();
         rebuild();
@@ -1035,6 +1075,9 @@ export async function lujvoPage(
       list.append(
         el("li", { class: "meta", text: "No parts yet. Add at least two." }),
       );
+    // These fields went away while the author typed.
+    for (const input of unfinished)
+      if (input.isConnected) input.dispatchEvent(new Event("change"));
   };
   const renderAlternatives = (candidate: LujvoCandidate | null) => {
     // Alternatives.
@@ -1371,4 +1414,6 @@ export async function lujvoPage(
   });
   main.append(bar);
   rebuild();
+  if (addField.input.value && !fixedParts) void renderSearch();
+  await focusNamedRow(route, context);
 }

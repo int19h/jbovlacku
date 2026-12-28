@@ -277,8 +277,16 @@ export function field(
           selected: option.value === options.value,
         }),
       );
-  } else if (options.multiline) {
-    input = el("textarea", { id, class: "field", rows: options.rows ?? 4 });
+  } else if (
+    options.multiline ||
+    // A one-line control would drop the line breaks of a value on the first edit.
+    (!options.type && /[\r\n]/.test(options.value ?? ""))
+  ) {
+    input = el("textarea", {
+      id,
+      class: "field",
+      rows: options.rows ?? (options.multiline ? 4 : 2),
+    });
     input.value = options.value ?? "";
   } else {
     input = el("input", { id, class: "field", type: options.type ?? "text" });
@@ -310,6 +318,15 @@ export function field(
     options.hint ? el("p", { class: "hint", text: options.hint }) : null,
   );
   return { wrapper, input, label: labelNode };
+}
+/** A one-line cell. A value with a line break gets a control that keeps it. */
+export function lineInput(
+  attributes: Record<string, string | boolean | undefined>,
+) {
+  const value = String(attributes.value);
+  const input = el(/[\r\n]/.test(value) ? "textarea" : "input", attributes);
+  input.value = value;
+  return input;
 }
 export function checkbox(
   label: string,

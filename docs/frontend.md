@@ -893,6 +893,14 @@ That editor also permits manual headword and type entry.
 It preselects a recognized form when the type is empty or follows automatic detection.
 An explicit type choice stays selected after spelling changes. Skipping a builder never skips publication validation.
 Each step saves the draft in this browser and exposes its save state.
+“Saved in this browser” means that storage holds exactly the text on the page. An edit during a save is saved next, also if the author takes it back.
+A typed gloss is in the draft and in the preview at once. Enter makes its chip and empties the field. Escape or an empty field takes the gloss out again.
+Text in “Add a part” of the lujvo builder stays in the draft until the author adds or removes it. Review warns that it is not a part of the word. “Go to Add a part” puts the focus in the field. When the parts of the word are fixed, the field shows only while it holds a text.
+Some fields act only when the author leaves them, because each step of the typing would rebuild or renumber rows: a source word or rafsi of a part, and the number of a place. They also act when the author goes to another page.
+Until then the draft holds the typed text. If the page goes away without the author, for example in a crash, a place number is applied when the draft opens, and a source word or rafsi when the lujvo builder opens. Until the builder opens, Review names that text.
+A question of the browser whether to leave, and a hidden page, only save. They change nothing on the page.
+A number field accepts a whole number in its range. Any other text stays in the field and in the draft, also after a reload. The field says what is wrong, Publish is blocked, and Review leads to the field. The preceding value never replaces the text. An empty field counts only where it has a meaning: no limit for the maximum of an operand, no weight for a source row, and 1 for the denominator of a weight.
+A place number that another place holds stays typed in the same way until that number is free.
 
 ### Step 1: meaning and nearby definitions
 
@@ -1158,6 +1166,8 @@ Changing the lujvo never silently regenerates a human-edited definition or trans
 
 The generator shows a language profile with editable source-word and weight rows.
 Authors can choose a documented preset or supply their own languages and nonnegative weights. At least one weight must be positive.
+A choice of a preset keeps every source row of its languages, alternatives too, and adds a row for each missing language. Only the weights and the names of the languages change.
+If a row with work has a language that the preset leaves out, the page refuses the choice and names the language. An unused row of another preset goes away.
 A profile name never hides the resolved numerical weights. Zero-weight rows remain visible but contribute nothing.
 The default new-run scorer uses CLL letter matching and normalizes positive weights by their sum.
 
@@ -1237,7 +1247,7 @@ The wizard does not pretend that all word types use the gismu or lujvo algorithm
 
 The author edits the current definition alongside a place table. All structured fields remain available without AI.
 Each place row provides Description, Gloss, Kind of thing, and From.
-Kind of thing edits the complete type_hints format, including alternatives, custom tags, abstractors, relation arity, and notes.
+Kind of thing edits the complete type_hints format, including alternatives, custom tags, abstractors, relation arity, and notes. If the relation arity is “none” or “depends on context”, Count is off.
 
 The example choices anything (referent), event, property, number, and unspecified are shortcuts, not a closed schema.
 Anything (referent) writes `referent`, which includes events, numbers, and other referents.
@@ -1612,6 +1622,8 @@ The address and all stored drafts stay as they were. If a current draft can be r
 If a save finds a newer draft from another tab, the editor keeps its own copy on the page and offers “Keep both copies”.
 That choice makes this copy current and moves the other version to the saved drafts in one transaction. Another newer edit stops it and asks again.
 If the other tab published or discarded the draft, “keep this copy” saves this copy as the current draft.
+The end of a publication or a discard stops only the saves of the page that started it. A page that the author opened in the meantime keeps its text and its saves.
+Discard waits for a running save of its page. From the confirmation until Discard ends, the fields of the page take no text. If Discard fails, they take text again and keep their content. If another tab changed the draft, a page without unsaved edits shows the newer draft. A page with unsaved edits stays, and offers “Keep both copies”.
 The controls that open a draft follow the rule for double presses in the [shared components](ui-design.md#shared-components).
 
 ## 6. Revisions, retirement, and rafsi
@@ -1625,6 +1637,10 @@ The license is the exception. A new record always carries the standard CC0 notic
 An inherited row whose main field is empty, such as an example with notes but no text, a source with an address but no label, or an empty gloss, carries a private flag. The flag survives save, reopen, and moves; the editor never matches rows by position.
 Such a row shows “From the original” and stays intact until the author edits or removes it. The marker never enters a signed body.
 A direct edit of the row clears the exception. An edited incomplete row then blocks signing with “Complete {row} or remove it.” until it is complete or removed. An older draft with content but no main value needs the same check. A new blank row that the author never used stays ignored.
+A new row where the author changed only a choice or a number, such as the language of an example or the minimum of an operand, needs the same check.
+The message names the row by its number on the page. “Go to …” opens the section of that row in the editor and puts the focus in its field, from Review also.
+The list of open problems in the editor follows each edit and each “Remove”.
+A one-line value of the original that holds a line break gets a field with several lines, so an edit keeps the break.
 Outside editable fields, an empty value reads “(empty)” and whitespace alone reads “(spaces)”.
 A failed parent read never switches the draft.
 

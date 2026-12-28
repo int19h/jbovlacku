@@ -1,6 +1,12 @@
 import { numberMeaningParts } from "../../../../packages/core/src/place-assistance.ts";
 import { editedRich, richHasContent, richValue } from "./rich-values.ts";
 import { circledPlace } from "./place-glyphs.ts";
+import {
+  keepTyped,
+  numberAdvice,
+  type NumberKey,
+  type TypedFields,
+} from "./typed-fields.ts";
 /**
  * The local definition draft. The wizard and the full editor edit the same
  * draft. Nothing here signs or sends. The draft keeps the original meaning
@@ -148,7 +154,7 @@ export function choiceForHint(hint: TypeHint | null): KindChoice {
       return choice;
   return "custom";
 }
-export interface DraftDerivation {
+export interface DraftDerivation extends TypedFields {
   word: string;
   definition: string | null;
   /** The source place number. Null until the author enters one. */
@@ -178,7 +184,7 @@ export interface DraftDefault {
  * shows each value in its text form and parses the text back only when the
  * author edits that field, so an untouched value never changes.
  */
-export interface DraftPlace {
+export interface DraftPlace extends TypedFields {
   index: number;
   description: RichText;
   /** Every gloss keeps its own language and sense. */
@@ -232,7 +238,7 @@ export interface PreparedRafsiClaim {
   action: ReturnType<typeof rafsiClaim>["action"];
   body: RafsiBody;
 }
-export interface DraftOperand {
+export interface DraftOperand extends TypedFields {
   id: string;
   category: string;
   description: RichText;
@@ -254,7 +260,7 @@ export interface DraftFormationSource extends FormationSource {
 export interface DraftFormation extends Omit<Formation, "sources"> {
   sources: DraftFormationSource[];
 }
-export interface Draft {
+export interface Draft extends TypedFields {
   /** A display copy of the independent saved index. Older drafts keep this for migration. */
   savedDrafts?: { key: string; label: string }[];
   /** The ordinary revision notice waits until the editor first shows it. */
@@ -519,6 +525,7 @@ export function interpretDraftDefinition<T>(body: unknown): T {
     return structuredClone(body) as T;
   }
 }
+export type DraftAlternative = TypeHint["alternatives"][number] & TypedFields;
 /**
  * Fills fields that an older draft of this prototype lacks. Nothing is
  * dropped: the old single gloss and the old single derivation become
@@ -660,6 +667,86 @@ export function normalizeDraft(stored: Draft): Draft {
 export function renumber(places: DraftPlace[]): DraftPlace[] {
   return places.map((place, i) => ({ ...place, index: i + 1 }));
 }
+/** Why a place does not have the number that the author typed for it, or null. */
+export function placeNumberAdvice(
+  draft: Draft,
+  place: DraftPlace,
+): string | null {
+  const typed = place.typed?.placeNumber;
+  if (!typed) return null;
+  const wrong = numberAdvice("placeNumber", typed);
+  const taken =
+    !wrong &&
+    draft.places.find((p) => p !== place && p.index === Number(typed.text));
+  return taken
+    ? `Place ${taken.index} is already declared (${editorText(taken.description, draft.structured).trim() || "without a description"}). Give that place another number first.`
+    : wrong || null;
+}
+/**
+ * Gives each place of a context frame the number that the author typed for it,
+ * when that number is valid and free. References follow their place.
+ */
+export function applyPlaceNumbers(draft: Draft): boolean {
+  let moved = false;
+  for (;;) {
+    const place =
+      draft.frameMode === "context" &&
+      draft.places.find(
+        (p) => p.typed?.placeNumber && !placeNumberAdvice(draft, p),
+      );
+    if (!place) break;
+    const previous = place.index;
+    place.index = Number(place.typed!.placeNumber!.text);
+    keepTyped(place, "placeNumber");
+    rewriteReferences(draft, (n) => (n === previous ? place.index : n));
+    draft.places.sort((a, b) => a.index - b.index);
+    if (place.index !== previous) draft.numberingApproved = false;
+    moved = true;
+  }
+  return moved;
+}
+/** The fields that hold a typed text that is not their value. */
+function typedProblems(draft: Draft): DraftProblem[] {
+  // Only these two arities have a count.
+  const alternatives = (hint?: TypeHint | null) =>
+    ((hint?.alternatives ?? []) as DraftAlternative[]).filter(
+      ({ relation_arity: arity }) => arity && arity.mode !== "context",
+    );
+  const owners: Record<string, TypedFields[]> = {
+    operands: draft.operands,
+    places:
+      draft.frameMode === "none"
+        ? []
+        : draft.places.flatMap((place) => [
+            place,
+            ...place.derivations,
+            ...alternatives(place.hint),
+          ]),
+    tail:
+      draft.frameMode === "variadic"
+        ? [draft, ...alternatives(draft.tail?.hint)]
+        : [],
+    formation: draft.kind === "gismu" ? (draft.gismu?.rows ?? []) : [],
+    etymology: draft.kind === "lujvo" ? (draft.lujvo?.components ?? []) : [],
+  };
+  return Object.entries(owners).flatMap(([field, list]) =>
+    list.flatMap((owner) =>
+      Object.entries(owner.typed ?? {}).flatMap(([key, typed]) => {
+        const blocking = field !== "etymology";
+        // Only a context frame takes a typed place number.
+        const message =
+          key === "placeNumber"
+            ? draft.frameMode === "context" &&
+              placeNumberAdvice(draft, owner as DraftPlace)
+            : blocking
+              ? numberAdvice(key as NumberKey, typed)
+              : typed.text.trim() &&
+                `“${typed.text.trim()}” in “${typed.label}” is not in use yet.`;
+        return message ? [{ field, row: typed.label, message, blocking }] : [];
+      }),
+    ),
+  );
+}
 /** The highest place number used by the proposed numbering in any part. */
 export function placeholderCount(meaning: string): number {
   return numberPlaceholders(meaning).count;
@@ -705,6 +792,8 @@ export function declaredPlaceCount(
     (draft.frameMode === "variadic" && draft.tail !== null ? 1 : 0)
   );
 }
+/** The search field of the lujvo builder. */
+export const ADD_PART = "Add a part";
 export interface DraftProblem {
   field: string;
   message: string;
@@ -712,6 +801,8 @@ export interface DraftProblem {
   occurrences?: number;
   /** The exact rich field that a place-reference conversion can change. */
   richFieldKey?: string;
+  /** The exact label of the control of an unfinished row, so a page can lead to it. */
+  row?: string;
   /** Problems that block signing. Warnings do not. */
   blocking: boolean;
 }
@@ -1553,6 +1644,7 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
         if (g.sense?.trim())
           problems.push({
             field,
+            row: `Add a gloss for place ${place.index}`,
             message: `Complete the gloss of place ${place.index} or remove it.`,
             blocking: true,
           });
@@ -1574,9 +1666,15 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
     const defaults: Default[] = [];
     place.defaults.forEach((d, i) => {
       if (!d.fromParent && !d.text.trim()) {
-        if (countNodes(d.condition) || countNodes(d.explanation))
+        if (
+          countNodes(d.condition) ||
+          countNodes(d.explanation) ||
+          d.kind !== "conventional" ||
+          d.format !== "lojban"
+        )
           problems.push({
             field,
+            row: `Default value ${i + 1} for place ${place.index}`,
             message: `Complete default ${i + 1} of place ${place.index} or remove it.`,
             blocking: true,
           });
@@ -1631,20 +1729,20 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
       });
       return [value];
     });
-    const derivation = place.derivations
-      .filter(
-        (d) =>
-          d.word.trim() ||
-          d.definition ||
-          d.place !== null ||
-          countNodes(d.explanation),
-      )
-      .flatMap((d, i) => {
+    const derivation = place.derivations.flatMap((d, i) => {
+        if (
+          !d.word.trim() &&
+          !d.definition &&
+          d.place === null &&
+          !countNodes(d.explanation)
+        )
+          return [];
         const word = authorSpelling(d.word);
         const which = `${label}'s derivation ${i + 1}`;
         if (!word)
           problems.push({
             field,
+            row: `Source word of derivation ${i + 1} for place ${place.index}`,
             message: `${which} needs a source word.`,
             blocking: true,
           });
@@ -1667,13 +1765,15 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
           }
         }
         if (
-          d.place === null ||
-          !Number.isInteger(d.place) ||
-          d.place < 1 ||
-          d.place > 65535
+          !d.typed &&
+          (d.place === null ||
+            !Number.isInteger(d.place) ||
+            d.place < 1 ||
+            d.place > 65535)
         )
           problems.push({
             field,
+            row: `Source place of derivation ${i + 1} for place ${place.index}`,
             message: `${which} needs the source place number, from 1 to 65,535. A word alone does not name a place.`,
             blocking: true,
           });
@@ -2027,9 +2127,15 @@ export function draftToBody(input: Draft): {
   draft.operands.forEach((o, i) => {
       const id = o.id.trim();
       if (!id) {
-        if (countNodes(o.description) || o.category.trim())
+        if (
+          countNodes(o.description) ||
+          o.category.trim() ||
+          o.minimum !== 1 ||
+          o.maximum !== 1
+        )
           problems.push({
             field: "operands",
+            row: `Operand ${i + 1} ID`,
             message: `Complete operand ${i + 1} or remove it.`,
             blocking: true,
           });
@@ -2099,9 +2205,14 @@ export function draftToBody(input: Draft): {
   const examples: Example[] = [];
   draft.examples.forEach((e, i) => {
       if (!e.fromParent && !e.text.trim()) {
-        if (countNodes(e.translation) || countNodes(e.notes))
+        if (
+          countNodes(e.translation) ||
+          countNodes(e.notes) ||
+          (e.language.trim() || "jbo") !== "jbo"
+        )
           problems.push({
             field: "examples",
+            row: `Example ${i + 1}`,
             message: `Complete example ${i + 1} or remove it.`,
             blocking: true,
           });
@@ -2200,6 +2311,7 @@ export function draftToBody(input: Draft): {
       if (s.url || s.event || s.locator)
         problems.push({
           field: "sources",
+          row: `Source ${i + 1} label`,
           message: `Complete source ${i + 1} or remove it.`,
           blocking: true,
         });
@@ -2242,6 +2354,14 @@ export function draftToBody(input: Draft): {
         message: `Label "${label.slice(0, 20)}…" exceeds 80 characters.`,
         blocking: true,
       });
+  problems.push(...typedProblems(draft));
+  if (draft.kind === "lujvo" && draft.lujvo?.unaddedPart)
+    problems.push({
+      field: "etymology",
+      row: ADD_PART,
+      message: `“${draft.lujvo.unaddedPart.trim()}” in “${ADD_PART}” is not a part of this word.`,
+      blocking: false,
+    });
   if (
     draft.frameMode === "none" &&
     draft.places.some((p) => countNodes(p.description) || p.glosses.length)
@@ -2305,6 +2425,7 @@ export function draftToBody(input: Draft): {
       if (g.sense?.trim())
         problems.push({
           field: "glosses",
+          row: "Add a gloss",
           message: "Complete the gloss or remove it.",
           blocking: true,
         });
@@ -2372,9 +2493,14 @@ export function draftToBody(input: Draft): {
   draft.rafsiClaims.forEach((claim, index) => {
     const label = `Rafsi claim ${index + 1}`;
     const refuse = (message: string) =>
-      problems.push({ field: "rafsi", message, blocking: true });
+      problems.push({
+        field: "rafsi",
+        row: `Rafsi ${index + 1}`,
+        message,
+        blocking: true,
+      });
     const rafsi = authorSpelling(claim.rafsi);
-    if (!rafsi) return refuse("A rafsi claim needs a spelling.");
+    if (!rafsi) return refuse(`${label} needs a spelling.`);
     const refused = rafsiProblem(claimWord, rafsi);
     if (refused) return refuse(`${label} ${refused}`);
     const pair = rafsiPairId(claimWord, rafsi);

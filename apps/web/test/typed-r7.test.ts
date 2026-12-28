@@ -219,6 +219,9 @@ test("an unsupported saved historical reading keeps profile controls available",
   page,
 }) => {
   await seed(page, "sairzba", "extended", "typed");
+  await expect(
+    page.getByText("Saved in this browser", { exact: true }),
+  ).toBeVisible();
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const store = new LocalStore();

@@ -12,6 +12,7 @@ import {
   p,
   describe,
   download,
+  fieldId,
 } from "../../lib/dom.ts";
 import { onePress } from "../../lib/double-press.ts";
 import {
@@ -23,12 +24,21 @@ import {
 } from "../../app/router.ts";
 import type { App } from "../../app/context.ts";
 import {
+  ADD_PART,
+  applyPlaceNumbers,
   formationFieldsFor,
   newDraft,
   newPlace,
   normalizeDraft,
   type Draft,
 } from "../../model/draft.ts";
+import {
+  keepTyped,
+  numberAdvice,
+  readNumber,
+  type NumberKey,
+  type TypedFields,
+} from "../../model/typed-fields.ts";
 import { lexicalKinds, type LexicalKind } from "../../model/types.ts";
 import {
   DraftConflictError,
@@ -52,6 +62,104 @@ export function formPath(draft: Draft): string {
   if (draft.kind === "lujvo") return "/new/lujvo";
   if (draft.kind === "gismu") return "/new/gismu";
   return "/new/form";
+}
+/** The page that shows the control with this label, and focuses it. */
+export function rowPath(row: string): string {
+  const page =
+    row === ADD_PART || row.startsWith("Other ")
+      ? "lujvo"
+      : row.startsWith("Weight ")
+        ? "gismu"
+        : "editor";
+  return `/new/${page}?row=${encodeURIComponent(row)}`;
+}
+/** Opens the section of a row and focuses its control. False if the page has no such control. */
+export function focusRow(
+  main: HTMLElement,
+  row: string,
+  focus: (control: HTMLElement) => unknown = (control) => control.focus(),
+): boolean {
+  const control = [
+    ...main.querySelectorAll<HTMLInputElement>("input, textarea"),
+  ].find(
+    (node) =>
+      (node.getAttribute("aria-label") ?? node.labels?.[0]?.textContent) ===
+      row,
+  );
+  if (!control) return false;
+  for (
+    let details = control.closest("details");
+    details;
+    details = details.parentElement!.closest("details")
+  )
+    details.open = true;
+  focus(control);
+  return true;
+}
+/** Focuses the row that the address of the page names. */
+export async function focusNamedRow(route: Route, context: RenderContext) {
+  const row = route.params.get("row");
+  if (!row) return;
+  // The open sections add their content after this task.
+  await new Promise((resolve) => setTimeout(resolve));
+  if (!context.live()) return;
+  focusRow(context.main, row, context.focus);
+  // A reload does not move the author again.
+  const params = new URLSearchParams(location.search);
+  params.delete("row");
+  replaceQuery(params);
+}
+/**
+ * Makes a labeled control a number field. A text that is not a valid number
+ * stays in the draft as the author typed it, and the field and Review say so.
+ * A field that `waits` also keeps a valid text, until the author leaves it,
+ * and says itself what is wrong. Returns the check of the text, for a caller
+ * that turns the field on or off. A field that is off needs no number.
+ */
+export function numberField(
+  { input, wrapper }: { input: HTMLInputElement; wrapper: HTMLElement },
+  owner: TypedFields,
+  key: NumberKey,
+  /** Takes the value. Undefined for a text that is not one. */
+  edited: (value: number | null | undefined) => unknown,
+  waits?: () => string | null,
+): () => void {
+  const label =
+    input.getAttribute("aria-label") ??
+    wrapper.querySelector("label")!.textContent;
+  // A field of the type "number" would hide a text that it cannot read.
+  input.inputMode = "numeric";
+  input.size = 6;
+  const kept = owner.typed?.[key];
+  if (kept) {
+    kept.label = label;
+    input.value = kept.text;
+  }
+  const note = p("", "notice small");
+  note.id = fieldId("advice");
+  note.setAttribute("aria-live", "polite");
+  wrapper.append(note);
+  const check = () => {
+    const advice = input.disabled
+      ? null
+      : waits
+        ? waits()
+        : numberAdvice(key, { text: input.value, label });
+    note.textContent = advice;
+    note.hidden = !advice;
+    input.setAttribute("aria-invalid", String(!!advice));
+    input.setAttribute("aria-describedby", advice ? note.id : "");
+  };
+  input.addEventListener("input", () => {
+    const text = input.value;
+    const value = readNumber(key, text);
+    const keeps = value === undefined || waits;
+    keepTyped(owner, key, keeps ? { text, label } : undefined);
+    edited(value);
+    check();
+  });
+  check();
+  return check;
 }
 export function stepPath(step: number): string {
   return steps.find((s) => s.number === step)?.path ?? "/new/meaning";
@@ -179,6 +287,8 @@ export async function loadDraft(
         return revised;
       }
       const normalized = normalizeDraft(stored);
+      // The page went away while the author typed the number.
+      applyPlaceNumbers(normalized);
       retainAssistance(normalized);
       return normalized;
     }
@@ -193,12 +303,38 @@ let pendingSaver: DraftSaver | null = null;
 export function commitDraftNavigation() {
   pendingSaver?.detach();
 }
+/** A one-line field with an edit that no change event reported yet. */
+let editedField: HTMLInputElement | null = null;
+window.addEventListener(
+  "input",
+  ({ target }) => {
+    editedField = target instanceof HTMLInputElement ? target : null;
+  },
+  true,
+);
+window.addEventListener("change", () => (editedField = null), true);
+/**
+ * Some fields act only when the author leaves them, because each step of the
+ * typing would rebuild or renumber rows. Leaving the page counts as leaving.
+ */
+function finishField() {
+  const field = editedField;
+  editedField = null;
+  if (pendingSaver && field?.isConnected)
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+}
+// A phone can end a hidden page without another event. The author can also come
+// back, so this only saves. Such a field keeps its typed text in the draft.
+window.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") void pendingSaver?.flush();
+});
 /**
  * A page unload cannot be refused by the router. The browser asks before
  * it leaves while the active saver holds edits that storage did not take.
  */
 window.addEventListener("beforeunload", (event) => {
   if (pendingSaver?.hasUnsaved) {
+    void pendingSaver.flush();
     event.preventDefault();
     event.returnValue = "";
   }
@@ -234,7 +370,13 @@ export function guardDraftNavigation(
       return false;
   }
   if (saver.leaving === target) return true;
-  return saver.flush().then(
+  const settle = async () => {
+    if (!(await saver.flush())) return false;
+    // Only a page that can go away finishes its field.
+    finishField();
+    return saver.flush();
+  };
+  return settle().then(
     (ok) => {
       // The flush settles the latest content. A check here covers an edit
       // that arrived in the same turn, before this page is taken down.
@@ -298,7 +440,11 @@ export class DraftSaver {
   touch() {
     delete this.draft.untouched;
     this.schedule();
+    // The page can still draw its rows after this.
+    if (this.touched) queueMicrotask(this.touched);
   }
+  /** What the page shows again after each edit. */
+  touched?: () => void;
   /**
    * Makes and saves a change of the app itself, such as an automatic detection.
    * An untouched draft stays untouched only if nothing else changed it before.
@@ -374,9 +520,9 @@ export class DraftSaver {
   }
   private async write(expected: ExpectedDraft): Promise<boolean> {
     let revision: string = crypto.randomUUID();
-    // The write commits exactly this snapshot. Later edits stay unsaved
-    // until their own write, whatever this one reports.
-    const snapshot: Draft = { ...this.draft, revision };
+    // The write commits and compares exactly this copy, nested values too.
+    // Later edits stay unsaved until their own write, whatever this one reports.
+    const snapshot: Draft = structuredClone({ ...this.draft, revision });
     // Only the app's own content renews the proof that no author changed it.
     if (isUntouched(this.draft) && contentKey(this.draft) === this.ownContent)
       snapshot.untouched = revision;
@@ -387,16 +533,17 @@ export class DraftSaver {
         // The version of the other tab becomes a saved draft in the same transaction.
         const kept = await this.app.store.switchDraft(
           expected.revision,
-          this.draft,
+          snapshot,
           undefined,
           true,
         );
         this.draft.savedDrafts = kept.savedDrafts;
         ({ revision } = kept);
         content = contentKey(kept);
-        document
-          .querySelector(".saved-drafts")
-          ?.replaceWith(savedDraftLinks(kept.savedDrafts ?? []));
+        if (!this.detached)
+          document
+            .querySelector(".saved-drafts")
+            ?.replaceWith(savedDraftLinks(kept.savedDrafts ?? []));
       } else await this.app.store.saveDraft(DRAFT_KEY, snapshot, expected);
       this.draft.revision = revision;
       // An edit during the write already removed the mark.
@@ -484,6 +631,31 @@ export class DraftSaver {
     if (!(await this.run(this.write(expected)))) return false;
     // Edits made while that write ran are written next.
     return this.flush();
+  }
+  /**
+   * Deletes the draft of this page, with its unsaved edits. A running save ends
+   * first, and a navigation waits. Newer work that another tab saved stays.
+   */
+  async discard(): Promise<void> {
+    while (this.saving) await this.saving;
+    clearTimeout(this.timer);
+    let failure: unknown;
+    const removed = this.app.store
+      .deleteDraft(DRAFT_KEY, { revision: this.savedRevision })
+      .then(
+        () => {
+          this.detach();
+          return true;
+        },
+        (error: unknown) => {
+          failure = error;
+          return false;
+        },
+      );
+    if (await this.run(removed)) return;
+    // The edits stay. Their save shows the state and the choices.
+    if (this.hasUnsaved) void this.flush();
+    throw failure;
   }
   get hasFailed() {
     return this.failed;
@@ -583,18 +755,6 @@ export function actionBar(
   right.append(primary);
   bar.append(left, right);
   return bar;
-}
-/**
- * Deletes the draft this page shows. Newer work that another tab saved
- * stays, and the caller shows that draft for a new choice.
- */
-export async function discardDraft(app: App, draft: Draft) {
-  await app.store.deleteDraft(DRAFT_KEY, { revision: draft.revision });
-  pendingSaver?.detach();
-}
-/** Stops the active saver without touching storage, after a commit removed the draft. */
-export function forgetDraft() {
-  pendingSaver?.detach();
 }
 const PACKAGE_CHANGE_MESSAGE =
   "The saved search packages changed in another tab. This step still uses the packages from when it opened.";

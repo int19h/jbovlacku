@@ -64,9 +64,9 @@ import type { GroupItem, SignedGroup } from "../../app/actions.ts";
 import type { Envelope, Formation } from "../../model/types.ts";
 import {
   DRAFT_KEY,
+  rowPath,
   DraftSaver,
   exportDraft,
-  forgetDraft,
   loadDraft,
   stepBar,
 } from "./common.ts";
@@ -351,6 +351,13 @@ export async function publishPage(
           class: problem.blocking ? "" : "meta",
           text: `${problem.blocking ? "" : "Warning: "}${problem.message}`,
         });
+        if (problem.row)
+          item.append(
+            " ",
+            link(`Go to ${problem.row}`, rowPath(problem.row), {
+              class: "touch-link",
+            }),
+          );
         ul.append(item);
       }
       problemList.append(ul);
@@ -777,10 +784,13 @@ export async function publishPage(
   const outcome = el("div");
   let saved = false;
   let bar: HTMLElement | null = null;
-  /** The page now belongs to a committed group. The publish controls go away and the saver stops. */
+  /**
+   * The page now belongs to a committed group. The publish controls go away and
+   * its saver stops. A page that the author opened since then keeps its own.
+   */
   const bindSaved = () => {
     saved = true;
-    forgetDraft();
+    saver.detach();
     refreshPublish();
     publish.remove();
     bar?.remove();

@@ -565,6 +565,7 @@ export function prepareLujvoBuilder(
       cached,
       analysisProfile,
     );
+    next.unaddedPart = state.unaddedPart;
     if (state.restoredEvidenceHistory)
       next.restoredEvidenceHistory = structuredClone(
         state.restoredEvidenceHistory,

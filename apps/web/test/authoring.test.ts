@@ -2559,14 +2559,14 @@ test("an explicit place number edit refreshes the visible text, and the next edi
   await page.goto("/new/places");
   const editor = page.getByRole("textbox", { name: "Definition text" });
   await expectRichText(editor, "① is something.");
-  const number = page.getByRole("spinbutton", {
+  const number = page.getByRole("textbox", {
     name: "Place number 1",
     exact: true,
   });
   await number.fill("2");
   await number.press("Tab");
   await expect(
-    page.getByRole("spinbutton", { name: "Place number 2", exact: true }),
+    page.getByRole("textbox", { name: "Place number 2", exact: true }),
   ).toBeVisible();
   await expectRichText(editor, "② is something.");
   const stored = () =>
@@ -2731,7 +2731,7 @@ test("a place number that another place holds is refused before anything changes
     });
   const before = await stored();
   // Place 1 cannot take number 2 while place 2 holds it.
-  const first = page.getByRole("spinbutton", {
+  const first = page.getByRole("textbox", {
     name: "Place number 1",
     exact: true,
   });
@@ -2740,7 +2740,7 @@ test("a place number that another place holds is refused before anything changes
   await expect(page.locator("#app > [role=status]")).toContainText(
     "Place 2 is already declared (the gift). Give that place another number first.",
   );
-  await expect(first).toHaveValue("1");
+  await expect(first).toHaveValue("2");
   await expectRichText(editor, "① gives ② away.");
   await expectRichText(
     page.getByLabel("Description for place 1", { exact: true }),
