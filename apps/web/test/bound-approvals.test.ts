@@ -335,6 +335,41 @@ test("leaving the page during the history check signs nothing of the profile", a
   }
 });
 
+for (const kind of ["profile", "claim"] as const)
+  test(`a key change in another tab does not end or repeat the signing of a ${kind}`, async ({
+    page,
+  }) => {
+    await createIdentity(page);
+    if (kind === "profile") await previewProfile(page, "Kept Name", "");
+    else await previewClaim(page, "cukta", "cuk");
+    const held = await park(page, "**/api/v1/identity-heads/**");
+    // The other tab tells every tab to drop its saved answers.
+    const forget = () =>
+      page.evaluate(() =>
+        new BroadcastChannel("jbovlacku-key-changes").postMessage(null),
+      );
+    try {
+      await forget();
+      await page
+        .getByRole("button", { name: `Sign and publish the ${kind}` })
+        .click();
+      await acceptFirstSignature(page);
+      await held.until(1);
+      await forget();
+      held.finishAll();
+      await page.unroute("**/api/v1/identity-heads/**");
+      await expect(status(page)).toContainText(
+        kind === "profile"
+          ? "The profile is signed and published."
+          : "Published the claim cuk for cukta with your endorsement.",
+      );
+      await forget();
+      expect(await outboxBodies(page)).toHaveLength(kind === "profile" ? 1 : 2);
+    } finally {
+      held.finishAll();
+    }
+  });
+
 test("leaving during the unlock prompt signs nothing", async ({ page }) => {
   await createIdentity(page);
   await page.getByRole("button", { name: "Lock", exact: true }).click();

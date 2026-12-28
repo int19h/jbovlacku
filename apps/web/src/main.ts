@@ -4,6 +4,7 @@ import "./styles/components.css";
 import { initializeCore } from "../../../packages/core/src/browser.ts";
 import { LocalStore } from "./data/store.ts";
 import { DeliveryEngine } from "./data/delivery.ts";
+import { shareKeyChanges } from "./data/api.ts";
 import { Session } from "./app/session.ts";
 import { Signer } from "./app/actions.ts";
 import { buildShell, syncSearchField } from "./app/shell.ts";
@@ -108,6 +109,7 @@ function unavailable(title: string, message: string): Page {
 async function start() {
   const store = new LocalStore();
   const session = new Session(store);
+  shareKeyChanges();
   const delivery = new DeliveryEngine(store);
   const offlineSigning = { value: false };
   const sessionLoad = session.load();

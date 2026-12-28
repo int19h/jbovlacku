@@ -226,6 +226,11 @@ export function claimEvidenceMissing(evaluation: Evaluation, id: string): boolea
  * conversion groups and virtual definitions. It reads only the publications of
  * these words. Without a spelling, it does no morphology work.
  */
+/** Records of one word that do not count now, sorted within each kind. */
+export interface UncountedRecords {
+  definitions: string[];
+  rafsi: string[];
+}
 export function collectWord(
   id: string,
   spelling: string | null,
@@ -234,6 +239,10 @@ export function collectWord(
   packages: MaterializedPackages,
 ): {
   publications: Publication[];
+  /** The publications of this word that a transfer or compromise notice cuts off. */
+  excluded: UncountedRecords;
+  /** The publications of this word whose key has a cutoff that is not decided yet. */
+  waiting: UncountedRecords;
   groups: ConversionGroup[];
   virtuals: VirtualTarget[];
 } {
@@ -254,6 +263,29 @@ export function collectWord(
         publication.kind !== "rafsi.publish") ||
       evaluation.receipts[publication.id]?.interpretation === "effective",
   );
+  // A publication with an invalid body never counts, so the cutoff is not why.
+  // One with a missing body stays here, because its record can still be read.
+  const withReason = (reason: string): UncountedRecords => {
+    const ids = (kind: string) =>
+      selected(id)
+        .filter((publication) => {
+          const receipt = evaluation.receipts[publication.id];
+          return (
+            publication.kind === kind &&
+            !!receipt?.reasons.includes(reason) &&
+            !receipt.body.startsWith("invalid")
+          );
+        })
+        .map((publication) => publication.id)
+        .sort();
+    return {
+      definitions: ids("definition.publish"),
+      rafsi: ids("rafsi.publish"),
+    };
+  };
+  // The evaluation never gives a record both reasons.
+  const excluded = withReason("outside_retained_history");
+  const waiting = withReason("cutoff_pending");
   // A word whose definitions all lack their bodies gives no group.
   const kept = [...(candidates?.words ?? [])]
     .map((word): [string, Publication[]] => [
@@ -268,7 +300,7 @@ export function collectWord(
     .sort(byId)
     .slice(0, MAX_CONVERSION_GROUPS);
   if (!candidates || !kept.length)
-    return { publications, groups: [], virtuals: [] };
+    return { publications, excluded, waiting, groups: [], virtuals: [] };
   const { conversion } = candidates;
   const ids = new Set(kept.flatMap(([, list]) => list.map((base) => base.id)));
   const words = new Map<string, WordObject>();
@@ -276,6 +308,8 @@ export function collectWord(
     if (ids.has(entry.event)) words.set(entry.event, entry.word);
   return {
     publications,
+    excluded,
+    waiting,
     groups: kept.map(([word, list]) => {
       const stored = words.get(list.find((base) => base.content_available)!.id);
       return {

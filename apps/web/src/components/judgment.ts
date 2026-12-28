@@ -430,6 +430,10 @@ export function scoreDetails(
           "small retired-note",
         ),
       );
+    if (options.status === "excluded") {
+      body.append(p("This definition has no rank.", "small"));
+      return;
+    }
     if (options.personal && !score) {
       const reason = p(personalReasonText(options.reason), "small");
       // A page that follows the calculation status updates this text in

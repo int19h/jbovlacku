@@ -11,11 +11,22 @@ import type {
   Envelope,
   IdentityResponse,
 } from "../model/types.ts";
-import { getIdentity, getPreferredView } from "../data/api.ts";
+import {
+  getIdentity,
+  getPreferredView,
+  keyChangePending,
+  onKeyChange,
+} from "../data/api.ts";
 
 const profileCache = new Map<string, { response: IdentityResponse }>();
 const profileRequests = new Map<string, Promise<IdentityResponse>>();
 const profileVersions = new Map<string, symbol>();
+onKeyChange(() => {
+  profileCache.clear();
+  profileRequests.clear();
+  // An answer still on its way finds no version and stays out of the cache.
+  profileVersions.clear();
+});
 /** Reads a profile after any required materialization wait at the call site. */
 export async function identityProfile(
   identity: string,
@@ -23,7 +34,7 @@ export async function identityProfile(
 ): Promise<IdentityResponse> {
   options.signal?.throwIfAborted();
   if (options.fresh) forgetProfile(identity);
-  const cached = profileCache.get(identity);
+  const cached = keyChangePending() ? null : profileCache.get(identity);
   if (cached) return cached.response;
   // A page owns its cancellation signal. Do not borrow another reader's request.
   if (!options.signal) {

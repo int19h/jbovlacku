@@ -227,6 +227,8 @@ export interface Receipt {
   snapshot: string | null;
   view: string;
   reasons: string[];
+  /** The entries of `safe` that a compromise notice skipped, in signed order. */
+  ignored_safe?: string[];
   envelope_hash?: string | null;
   body_hash?: string | null;
 }
@@ -313,6 +315,10 @@ export interface ActivityItem {
   id: string;
   action: Record<string, unknown> & { kind: string };
   interpretation: string;
+  body_status: Receipt["body_status"];
+  reasons: string[];
+  /** The entries of `safe` that a compromise notice skipped, in signed order. */
+  ignored_safe?: string[];
   seen: string | null;
 }
 export interface ActivityResponse {
@@ -335,6 +341,11 @@ export interface PackageEntryV2 extends PackageEntry {
     dates: Record<string, string>;
   } | null;
 }
+/** Records of a word that do not count now, sorted within each kind. */
+export interface UncountedRecords {
+  definitions: string[];
+  rafsi: string[];
+}
 export interface WordResponse {
   status_version: typeof STATE_EXPORT_VERSION;
   snapshot: string;
@@ -343,6 +354,10 @@ export interface WordResponse {
   word: WordObject | null;
   definitions: string[];
   rafsi: string[];
+  /** Publications that a transfer or a compromise notice cuts off. Only the ranking inputs keep them, as context. */
+  outside_retained_history: UncountedRecords;
+  /** Publications that wait until the server can decide a cutoff of their key. */
+  cutoff_pending: UncountedRecords;
   assignments: {
     id: string;
     claims: string[];

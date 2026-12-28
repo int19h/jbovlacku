@@ -1913,6 +1913,7 @@ No grace-period undo appears in the interface.
 
 A compromise notice is distinct from an abuse report about someone else's key.
 The notice flow asks the holder to choose the last trusted causal frontier. The UI previews the retained and excluded actions.
+It says that every record outside the kept history loses its authority, also a record on another branch, and that definitions and rafsi claims lose their rank.
 It warns that the notice cannot prove which holder is legitimate and that a stolen key can publish another cutoff.
 An empty safe frontier disables all old-key authority. The user must explicitly approve that outcome.
 
@@ -1921,6 +1922,35 @@ Missing history blocks a confident preview and is shown as missing, not treated 
 If the key is lost, the app offers backup import or creation of a new identity.
 It never presents a successor as recoverable when no transfer was signed.
 Contacts can endorse the new identity socially. That does not rewrite old signatures or hide the loss.
+
+### Records that a cutoff touches
+
+A resolved transfer or compromise notice can leave a record outside the history that it keeps. The record stays readable, but it does not count. Pages say so in these words:
+
+| Case | Text |
+| --- | --- |
+| Record outside the kept history | This record falls outside the history kept after a key transfer or a compromise notice. |
+| Definition | You can still read this definition and its reviews. It has no rank. |
+| Rafsi claim | You can still read this claim. It does not count toward the rafsi assignment. |
+| Place conversion | The source definition has no rank, so this conversion has no rank. |
+| Missing body | The body of this record is unavailable. |
+| Cutoff not decided yet | The server needs more records to decide which history to keep. |
+| Notice with skipped IDs | This notice took effect. It skipped the listed IDs because they do not belong to the history leading to this notice. |
+| Notice that skipped every ID | No record from this key keeps its authority. |
+| Transfer to the same key | Choose a different key. A key cannot take over from itself. |
+
+A page shows the first text and then the text for the type of the record. If the body is missing, that text replaces the text for the type. If the page did not get the body for another reason, or if the record has no type text, the page shows only the first text. The texts for an undecided cutoff and for a transfer to the same key stand alone. A notice shows the skipped IDs as links.
+Each text appears once for a record. Raw reason codes stay in a disclosure.
+
+The word page lists the records of `outside_retained_history` under “Records that do not count”, and the records of `cutoff_pending` under “Records that wait for a decision”. A waiting record can still count later, so its section shows only the text for an undecided cutoff. Both sections stand after the definitions and claims that count. If no definition counts, they take the place of the definitions. If these lists name no definition either, the page says that the server lists no definition of the word in this view. These definitions are in no language tab and in no count.
+The record page and the recent activity of a key show the text beside the record. The rafsi card shows it for such claims of its pair. The History disclosure of a definition shows it beside such a source revision.
+The word page says that no rafsi claim counts now only if these lists name a rafsi claim. Without one, it says that none is listed.
+The word checks of the editor say that the word has records that do not count or that wait for a decision. An answer without definitions does not show that none exists. The server can hold one that no list names, for example one that follows a missing record of its own key. So a page says only that the server lists no definition of the word in this view.
+
+A page takes these facts only from an answer of the home server. The page of a definition uses only its word answer. If that answer failed, or if it does not list the record, the page shows none of these texts. The page of another record uses its receipt, and only if the receipt is for the view that the reader chose. In every other case the reason codes in the disclosure are the only sign of a cutoff. The page of a key shows its state and its recent activity from one snapshot and one view. A failed read, an answer for another snapshot, or an ID that is absent from a list never produces one of these texts. If a cut-off record cannot be read, the page shows the first text and says that the record did not load.
+A word answer with empty lists causes no additional request.
+
+After the home server accepts a transfer, an acceptance or a compromise notice from this browser, every open tab drops its saved word and profile answers. The tabs drop them again when the server shows the new record in its view. Until then, the tab that sent the record uses no saved answer.
 
 ## 10. Offline work, conflicts, and delivery
 
@@ -2334,7 +2364,7 @@ Receipt = {
   interpretation: "effective" | "pending" | "suspended" | "inert" | "unavailable",
   body_status: "none" | "present" | "missing" | "withheld" | "invalid",
   cursor: cursor | null, snapshot: ID | null, view: event-ID, reasons: [code-string],
-  envelope_hash: ID | null, body_hash: ID | null
+  ignored_safe?: [event-ID], envelope_hash: ID | null, body_hash: ID | null
 }
 Calculation = {
   incomplete_identities: [identity-string],
@@ -2364,12 +2394,15 @@ IdentityResponse = {
 }
 ActivityResponse = {
   snapshot: ID, view: event-ID, identity: identity-string,
-  items: [{id: event-ID, action: action-object, interpretation: interpretation-string, seen: cursor | null}],
+  items: [{id: event-ID, action: action-object, interpretation: interpretation-string,
+           body_status: "none" | "present" | "missing" | "invalid", reasons: [code-string],
+           ignored_safe?: [event-ID], seen: cursor | null}],
   next: event-ID | null
 }
 AcceptedActivityResponse = {
   snapshot: ID, identity: identity-string, history: "accepted",
-  items: [{id: event-ID, action: action-object, interpretation: "unavailable", seen: cursor | null}],
+  items: [{id: event-ID, action: action-object, interpretation: "unavailable",
+           body_status: "none" | "present" | "missing" | "invalid", reasons: [], seen: cursor | null}],
   next: event-ID | null
 }
 RecordsResponse = {
@@ -2391,6 +2424,8 @@ PublicationStatus = {
 WordResponse = {
   status_version: 3, snapshot: ID, view: event-ID, calculation: Calculation | null,
   word: WordObject | null, definitions: [event-ID], rafsi: [event-ID],
+  outside_retained_history: {definitions: [event-ID], rafsi: [event-ID]},
+  cutoff_pending: {definitions: [event-ID], rafsi: [event-ID]},
   virtuals?: [VirtualReference], virtual_statuses?: [VirtualStatus],
   assignments: [{id: rafsi-pair-ID, claims: [event-ID], status: pair-status}],
   scores: [Score], statuses: [PublicationStatus], layers: [[candidate-ID]],
@@ -2425,6 +2460,11 @@ VirtualResponse = {snapshot: ID, view: event-ID, id: virtual-ID, descriptor: Vir
                    score: Score | null, calculation: Calculation | null}
 Error = {code: string, message: string, event: event-ID | null, field: string | null}
 ```
+
+`outside_retained_history` in a word answer names the definitions and rafsi claims of the word that a key transfer or a compromise notice cuts off. `cutoff_pending` names those that wait because the server cannot decide a cutoff of their key yet. Each has one list of definitions and one list of rafsi claims. Each list is sorted and has no repeats. It is empty when there is none. No record is in two of the lists.
+These records do not appear in the ordinary definition, claim, assignment, status, score or layer lists. Ranking inputs retain them as context with `effective: false`. An import that the view does not select, and a record with an invalid body, are in none of the lists. A record with a missing body can be in one.
+A client rejects a word answer without these lists.
+`ignored_safe` in a receipt and in an activity item names the entries of `safe` that a compromise notice skipped, in signed order. It is absent when the notice skipped none.
 
 Reviewer details appear only when the request asks for them. Each list is bounded to 64 entries, and `reviewers_complete` says whether the list is complete.
 A detail names the resolved actor, its effective verdict, and its influence interval under the same graph that produced the score.

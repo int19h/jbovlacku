@@ -219,6 +219,8 @@ test("reading language lists show names and hide the test tag", async ({
           calculation: null,
           unavailable_scores: ids,
           status_version: 3,
+          outside_retained_history: { definitions: [], rafsi: [] },
+          cutoff_pending: { definitions: [], rafsi: [] },
           statuses: statusFixtures(ids),
         },
       }),
