@@ -1044,7 +1044,12 @@ export function getWord(
       return word;
     });
     wordCache.set(key, pending);
-    pending.catch(() => wordCache.delete(key));
+    // The next page does not join a read that ends with the page that began it.
+    const forget = () => wordCache.delete(key);
+    request.signal?.addEventListener("abort", forget);
+    pending
+      .finally(() => request.signal?.removeEventListener("abort", forget))
+      .catch(forget);
     // Word responses change with new admissions. Keep them briefly.
     setTimeout(() => wordCache.delete(key), 15000);
   }

@@ -102,6 +102,7 @@ export async function personPage(
     });
   } catch (error) {
     if (!context.live()) return;
+    context.missed(error);
     pending?.remove();
     const failure = el("p", {
       class: "notice",
@@ -482,6 +483,7 @@ export async function personPage(
         );
     } catch (error) {
       if (!context.live()) return;
+      context.missed(error);
       more.replaceChildren(
         p(`Activity is unavailable: ${describe(error)}`, "notice"),
       );

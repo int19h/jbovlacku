@@ -70,6 +70,7 @@ export async function definitionPage(
       el("h1", { class: "page", text: "Record unavailable" }),
       p(describe(error), "notice"),
     );
+    context.missed(error);
     return;
   }
   if (!context.live()) return;
@@ -87,6 +88,7 @@ export async function definitionPage(
       );
     } catch (error) {
       if (!context.live()) return;
+      context.missed(error);
       main.append(
         p(
           error instanceof RequestError && error.status === 404
@@ -160,6 +162,7 @@ export async function definitionPage(
     });
   } catch (error) {
     wordError = error;
+    context.missed(error);
   }
   if (!context.live()) return;
   const viewPromise =

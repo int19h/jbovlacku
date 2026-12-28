@@ -316,6 +316,7 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
       if (!context.live() || token !== generation) return;
       if (stopped(error, signal)) return;
       fail(after);
+      if (!shown.size) context.missed(error);
     } finally {
       if (token === generation) busyAppend = false;
     }

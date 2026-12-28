@@ -727,6 +727,7 @@ export async function searchPage(
         : p(describe(error), "notice"),
     );
     appendReadRetry(notice, error, context, app.announce);
+    if (!cached) context.missed(error);
     group.rows.append(notice);
   };
   const loadNext = async (key: SearchGroup, all = false) => {
@@ -1103,7 +1104,9 @@ function hitRow(
           signal: context.signal,
           inputs: personal,
         });
-      } catch {}
+      } catch (error) {
+        context.missed(error);
+      }
       if (!context.live()) return;
       if (!word) {
         controlSlot.replaceChildren(

@@ -73,8 +73,10 @@ async function packageFor(
   signal: AbortSignal,
   onVersion2Entry?: PackageDownloadOptions["onVersion2Entry"],
   coreReady?: Promise<boolean>,
+  missed?: RenderContext["missed"],
 ): Promise<{ pkg: CachedPackage; fresh: boolean } | null> {
   let fallback: CachedPackage | null = null;
+  let failure: unknown;
   // The package state when this visit started. A package that the user
   // removed keeps a revision but no package, so a visit must not save it
   // again. A save or remove that commits during the download also wins.
@@ -110,10 +112,14 @@ async function packageFor(
           .catch(() => {});
       return { pkg: fresh, fresh: true };
     }
-  } catch {}
+  } catch (error) {
+    failure = error;
+  }
   if (signal.aborted) return null;
-  if (!app.session.storageAvailable)
+  if (!app.session.storageAvailable) {
+    missed?.(failure);
     return fallback && { pkg: fallback, fresh: true };
+  }
   // A storage failure counts as no saved package. An unusable saved
   // package raises PackageValidationError.
   const cached = savedPackage(
@@ -130,6 +136,8 @@ async function packageFor(
       spellings.add(readRow(row).word.spelling);
     spellings.finish();
   }
+  // A page that has a saved package works without the server.
+  if (!cached) missed?.(failure);
   return fallback && { pkg: fallback, fresh: true };
 }
 interface RafsiWord {
@@ -148,7 +156,7 @@ export async function wordsWithRafsi(
   app: App,
   rafsi: string,
   signal: AbortSignal,
-  options: { literal?: boolean } = {},
+  options: { literal?: boolean; missed?: RenderContext["missed"] } = {},
 ): Promise<RafsiWords> {
   const languages = new Set<string>([
     app.session.preferences.definitionLanguage,
@@ -167,7 +175,16 @@ export async function wordsWithRafsi(
     // a language has no package.
     let result;
     try {
-      const pkg = (await packageFor(app, language, signal))?.pkg;
+      const pkg = (
+        await packageFor(
+          app,
+          language,
+          signal,
+          undefined,
+          undefined,
+          options.missed,
+        )
+      )?.pkg;
       if (!pkg || pkg.version !== 2) {
         limited = true;
         continue;
@@ -364,6 +381,7 @@ async function pairCard(
     }
     card.append(...(await uncountedClaims(word, pair)));
   } catch (error) {
+    context.missed(error);
     card.append(
       p(
         `This server did not answer for ${w.spelling}: ${describe(error)}`,
@@ -406,9 +424,12 @@ export async function rafsiPage(
   try {
     // The raw spelling goes to the search: the engine normalizes it
     // internally, so the result matches a pre-normalized input exactly.
-    words = await wordsWithRafsi(app, raw, context.signal);
+    words = await wordsWithRafsi(app, raw, context.signal, {
+      missed: context.missed,
+    });
   } catch (error) {
     if (context.live()) main.append(p(describe(error), "notice"));
+    context.missed(error);
     return;
   }
   if (!context.live()) return;
@@ -753,6 +774,7 @@ async function resolvePair(
   pair: string,
   signal: AbortSignal,
   coreReady?: Promise<boolean>,
+  missed?: RenderContext["missed"],
 ): Promise<RafsiWord | null> {
   const preferred = app.session.preferences.definitionLanguage;
   // An unusable package does not hide a usable package of another
@@ -769,7 +791,14 @@ async function resolvePair(
             break;
           }
       };
-      const loaded = await packageFor(app, language, signal, match, coreReady);
+      const loaded = await packageFor(
+        app,
+        language,
+        signal,
+        match,
+        coreReady,
+        missed,
+      );
       if (coreReady && !(await coreReady)) return null;
       if (!loaded || loaded.pkg.version !== 2) return null;
       if (!loaded.fresh) {
@@ -830,7 +859,13 @@ export async function rafsiPairPage(
     return;
   }
   context.title("Rafsi pair");
-  const found = await resolvePair(app, pair, context.signal, coreReady);
+  const found = await resolvePair(
+    app,
+    pair,
+    context.signal,
+    coreReady,
+    context.missed,
+  );
   if (coreReady && !(await coreReady)) return;
   if (!context.live()) return;
   if (!found) {

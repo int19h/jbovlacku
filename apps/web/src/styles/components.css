@@ -272,7 +272,7 @@ main.surface-publish {
 .status {
   position: fixed;
   left: 50%;
-  bottom: 16px;
+  bottom: calc(16px + var(--page-status, 0px));
   transform: translateX(-50%);
   max-width: min(40rem, calc(100vw - 32px));
   background: var(--surface);
@@ -281,6 +281,34 @@ main.surface-publish {
   padding: 10px 14px;
   font-size: 14px;
   z-index: 10;
+}
+/* The page gets this height at its end, so the notice covers no entry there. */
+.page-status {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 20px;
+  border-top: 1px solid var(--warn-line);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 14px;
+}
+#app {
+  padding-bottom: var(--page-status, 0px);
+}
+/* A window this low has no room for a part that stays. */
+@media (max-height: 16em) {
+  #app {
+    padding-bottom: 0;
+  }
+  .page-status {
+    position: static;
+  }
 }
 .status:empty {
   opacity: 0;

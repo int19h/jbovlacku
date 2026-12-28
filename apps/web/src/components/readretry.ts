@@ -1,6 +1,7 @@
 import { navigate, rememberState, type RenderContext } from "../app/router.ts";
-import { RequestError } from "../data/api.ts";
-import { button, describe, p } from "../lib/dom.ts";
+import type { Shell } from "../app/shell.ts";
+import { getManifest, RequestError, retryAtOf } from "../data/api.ts";
+import { button, describe, el, p } from "../lib/dom.ts";
 
 const stateKey = "jvcReadRetry";
 const currentTarget = () => location.pathname + location.search + location.hash;
@@ -33,21 +34,124 @@ export function appendReadRetry(
     announce(`${message} ${describe(error)}`);
   }
   if (!(error instanceof RequestError) || error.status !== 503) return false;
-  const target = currentTarget();
-  container.append(
-    button("Retry reading", () => {
-      if (context.live() && !context.signal.aborted)
-        navigate(target, {
-          replace: true,
-          state: {
-            ...history.state,
-            [stateKey]: {
-              target,
-              attempt: Math.min(attempt + 1, Number.MAX_SAFE_INTEGER),
-            },
-          },
-        });
-    }),
-  );
+  container.append(retryReading(context));
   return true;
 }
+function retryReading(context: RenderContext): HTMLButtonElement {
+  const target = currentTarget();
+  const attempt = (context.readRetryAttempt ?? 0) + 1;
+  return button("Retry reading", () => {
+    if (context.live() && !context.signal.aborted)
+      navigate(target, {
+        replace: true,
+        state: {
+          ...history.state,
+          [stateKey]: {
+            target,
+            attempt: Math.min(attempt, Number.MAX_SAFE_INTEGER),
+          },
+        },
+      });
+  });
+}
+
+const STARTING = "The server is starting. This page reads again by itself.";
+const READY = "Some parts of this page did not load.";
+
+/**
+ * The one notice of a page that lacks a part because the server starts, and the
+ * one way to read that page again. A starting server has no manifest, so one
+ * poll asks for it. Then the page reads itself again, or offers a press if that
+ * takes something from the reader.
+ */
+export function watchReads(
+  context: RenderContext,
+  shell: Shell,
+): RenderContext["missed"] {
+  const { main, live, signal } = context;
+  let notice: HTMLElement | undefined;
+  let line: HTMLElement;
+  let actions: HTMLElement;
+  let asking = false;
+  let used = false;
+  const root = document.documentElement;
+  const show = (message: string, ...controls: HTMLElement[]) => {
+    if (!notice) {
+      line = el("p", { "aria-live": "polite" });
+      actions = el("div");
+      notice = el(
+        "section",
+        { class: "page-status", "aria-label": "Page status" },
+        line,
+        actions,
+      );
+      shell.main.after(notice);
+      const size = new ResizeObserver(() =>
+        root.style.setProperty("--page-status", `${notice!.offsetHeight}px`),
+      );
+      size.observe(notice);
+      signal.addEventListener("abort", () => {
+        size.disconnect();
+        notice!.remove();
+        root.style.removeProperty("--page-status");
+      });
+    }
+    actions.replaceChildren(...controls);
+    // A screen reader reads a change of a region that it already knows.
+    setTimeout(() => {
+      if (line.textContent !== message) line.textContent = message;
+    }, 50);
+  };
+  for (const kind of ["input", "click"])
+    main.addEventListener(
+      kind,
+      ({ type, target }) => {
+        used ||=
+          type === "input" ||
+          (target as Element).closest("button, summary") !== null;
+      },
+      { signal, capture: true },
+    );
+  /** True if a redraw takes nothing from the reader and repeats no action. */
+  const free = () => {
+    const active = document.activeElement;
+    return (
+      !used &&
+      !document.querySelector("dialog[open]") &&
+      // A meaning search can have a price.
+      !main.querySelector("#meaning-heading") &&
+      (!main.contains(active) || active!.matches("h1"))
+    );
+  };
+  const poll = async (at: number) => {
+    for (;;) {
+      const wait = Math.max(1000, at - Date.now());
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      if (!live()) return;
+      let reason = "";
+      try {
+        await getManifest({ signal });
+      } catch (error) {
+        if (isStarting(error)) {
+          at = startAt(error);
+          continue;
+        }
+        reason = ` ${describe(error)}`;
+      }
+      if (!live()) return;
+      if (!reason && free())
+        navigate(currentTarget(), { replace: true, again: true });
+      else show(READY + reason, retryReading(context));
+      return;
+    }
+  };
+  return (error) => {
+    if (!live() || asking || !isStarting(error)) return;
+    asking = true;
+    show(STARTING);
+    void poll(startAt(error)).finally(() => (asking = false));
+  };
+}
+const isStarting = (error: unknown) =>
+  error instanceof RequestError && error.code === "starting";
+const startAt = (error: unknown) => retryAtOf(error) ?? Date.now() + 5000;

@@ -1,0 +1,406 @@
+import { test, expect, type Page, type Route } from "@playwright/test";
+import { fixture } from "./helpers.ts";
+import {
+  Signatory,
+  deliver,
+  openInApp,
+  signIn,
+  startCore,
+} from "./retire-rig.ts";
+
+const again = (page: Page) => page.getByRole("region", { name: "Page status" });
+const BY_ITSELF = "This page reads again by itself.";
+/** A server that loads its dictionary refuses every read. */
+const LOADING = /\/api\/v1\//;
+/** A server without an evaluation refuses only the reads that need one. */
+const EVALUATING =
+  /\/api\/v1\/(?:manifest|recent|search|words\/|identities\/[^?]*(?:\?(?!.*accepted=1)|$)|account-control|embedding-profiles|packages\/|ranking-base)/;
+
+const refuse = (route: Route, status: number, code: string, message: string) =>
+  route.fulfill({
+    status,
+    headers: code === "starting" ? { "retry-after": "1" } : {},
+    json: { code, message, event: null, field: null },
+  });
+/** Refuses `paths` as a starting server does, until `end` runs. */
+async function start(page: Page, paths: RegExp) {
+  let starting = true;
+  let polls = 0;
+  let refused = 0;
+  await page.route(paths, async (route) => {
+    if (!starting) return route.fallback();
+    refused++;
+    if (/\/manifest$/.test(route.request().url())) polls++;
+    return refuse(
+      route,
+      503,
+      "starting",
+      "The server is starting. Try again soon.",
+    );
+  });
+  return {
+    refused: () => refused,
+    polls: () => polls,
+    end: () => (starting = false),
+  };
+}
+/** The text of the page after its last change. */
+async function text(page: Page) {
+  let last = "";
+  await expect
+    .poll(
+      async () => {
+        const now = await page.locator("main").innerText();
+        const same = now !== "" && now === last;
+        last = now;
+        return same && !/Loading|Checking|Searching/.test(now);
+      },
+      { intervals: [700], timeout: 20_000 },
+    )
+    .toBe(true);
+  return last;
+}
+/** Counts how often the page is drawn from the start. */
+const countDraws = (page: Page) =>
+  page.evaluate(() => {
+    const scope = window as any;
+    scope.draws = 0;
+    new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.addedNodes)
+          if (
+            node instanceof Element &&
+            (node.matches("h1") || node.querySelector("h1"))
+          )
+            scope.draws++;
+    }).observe(document.querySelector("main")!, { childList: true });
+  });
+const draws = (page: Page) => page.evaluate(() => (window as any).draws);
+
+test.beforeAll(startCore);
+
+const pages: Record<string, (f: ReturnType<typeof fixture>) => string> = {
+  word: () => "/word/cukta",
+  search: () => "/search?q=cukta&lang=en",
+  recent: () => "/recent",
+  definition: (f) => `/definition/${encodeURIComponent(f.definitions.cukta1)}`,
+  record: (f) => `/definition/${encodeURIComponent(f.view)}`,
+  rafsi: () => "/rafsi/cku",
+  "rafsi pair": (f) => `/rafsi-pair/${encodeURIComponent(f.pair)}`,
+  identity: (f) => `/identity/${encodeURIComponent(f.identities.author)}`,
+  trust: () => "/trust",
+};
+for (const [phase, paths] of [
+  ["loads its dictionary", LOADING],
+  ["evaluates its dictionary", EVALUATING],
+] as const)
+  for (const surface of Object.keys(pages)) {
+    // The page of another record needs no evaluation.
+    if (surface === "record" && paths === EVALUATING) continue;
+    test(`the ${surface} page reads again by itself after the server ${phase}`, async ({
+      page,
+    }) => {
+      const url = pages[surface](fixture());
+      await page.goto(url);
+      await countDraws(page);
+      await openInApp(page, url);
+      const ordinary = await text(page);
+      const once = await draws(page);
+      const server = await start(page, paths);
+      await page.reload();
+      await expect(again(page)).toContainText(BY_ITSELF);
+      const first = server.polls();
+      await expect.poll(server.polls).toBeGreaterThan(first + 1);
+      await expect(again(page)).toHaveCount(1);
+      // One poll asks. The page does not repeat its own reads.
+      const others = server.refused() - server.polls();
+      await page.waitForTimeout(1500);
+      expect(server.refused() - server.polls()).toBe(others);
+      const search = page.getByRole("searchbox").first();
+      await search.fill("vlacku");
+      await countDraws(page);
+      server.end();
+      await expect(again(page)).toHaveCount(0, { timeout: 15_000 });
+      expect(await text(page)).toBe(ordinary);
+      const drawn = await draws(page);
+      expect(drawn).toBeGreaterThan(0);
+      expect(drawn).toBeLessThanOrEqual(once);
+      await expect(search).toHaveValue("vlacku");
+      await expect(search).toBeFocused();
+    });
+  }
+
+test("leaving a page that waits ends its poll, and the next page starts its own", async ({
+  page,
+}) => {
+  const f = fixture();
+  await page.goto(pages.word(f));
+  const ordinary = await text(page);
+  await page.goto("/about");
+  const server = await start(page, EVALUATING);
+  await openInApp(page, pages.definition(f));
+  await expect(again(page)).toContainText(BY_ITSELF);
+  // The word page asks for the word that the definition page also asked for.
+  await openInApp(page, pages.word(f));
+  await expect(again(page)).toHaveCount(1);
+  await expect(again(page)).toContainText(BY_ITSELF);
+  await openInApp(page, "/about");
+  await expect(again(page)).toHaveCount(0);
+  await page.waitForTimeout(500);
+  const left = server.polls();
+  await page.waitForTimeout(2500);
+  expect(server.polls()).toBe(left);
+  await page.goBack();
+  await expect(again(page)).toContainText(BY_ITSELF);
+  server.end();
+  await expect(again(page)).toHaveCount(0, { timeout: 15_000 });
+  expect(await text(page)).toBe(ordinary);
+});
+
+const RETRY = { name: "Retry reading", exact: true };
+for (const busy of [
+  "a dialog",
+  "the focus in the page",
+  "typed text",
+  "a press",
+])
+  test(`a waiting page with ${busy} offers the read and keeps its place`, async ({
+    page,
+  }) => {
+    const server = await start(page, EVALUATING);
+    await page.goto(pages.definition(fixture()));
+    await expect(again(page)).toContainText(BY_ITSELF);
+    const here = page.locator("main a").first();
+    if (busy === "the focus in the page") await here.focus();
+    else
+      await page.evaluate((busy) => {
+        const main = document.querySelector("main")!;
+        const add = (tag: string) => {
+          const node = document.createElement(tag);
+          main.append(node);
+          return node;
+        };
+        if (busy === "a dialog") (add("dialog") as any).showModal();
+        else if (busy === "a press") add("button").click();
+        else add("input").dispatchEvent(new Event("input", { bubbles: true }));
+      }, busy);
+    await countDraws(page);
+    server.end();
+    // A dialog makes the rest of the page inert, so this looks by its text.
+    const retry = page.locator(".page-status button", {
+      hasText: "Retry reading",
+    });
+    await expect(retry).toBeAttached({ timeout: 15_000 });
+    expect(await draws(page)).toBe(0);
+    if (busy === "the focus in the page") await expect(here).toBeFocused();
+    await page.evaluate(() => document.querySelector("dialog")?.close());
+    await retry.click();
+    await expect(again(page)).toHaveCount(0);
+    expect(await draws(page)).toBeGreaterThan(0);
+  });
+
+test("the focus on the heading and the scroll position stay", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 500, height: 260 });
+  await page.goto("/about");
+  const server = await start(page, EVALUATING);
+  await openInApp(page, pages.definition(fixture()));
+  await expect(again(page)).toContainText(BY_ITSELF);
+  await expect(page.locator("main h1")).toBeFocused();
+  await page.evaluate(() => scrollTo(0, 60));
+  const scroll = () => page.evaluate(() => scrollY);
+  const before = await scroll();
+  expect(before).toBeGreaterThan(0);
+  server.end();
+  await expect(again(page)).toHaveCount(0, { timeout: 15_000 });
+  await text(page);
+  await expect(page.locator("main h1")).toBeFocused();
+  expect(await scroll()).toBe(before);
+  await expect(page.locator("#app > [role=status]")).toHaveText(
+    "This page is loaded.",
+  );
+});
+
+test("the editor never waits for the start and never reads itself again", async ({
+  page,
+}) => {
+  const server = await start(page, LOADING);
+  await page.goto("/new/meaning");
+  const meaning = page.getByRole("textbox", { name: "Meaning", exact: true });
+  await meaning.fill("water");
+  await page.waitForTimeout(1500);
+  await expect(again(page)).toHaveCount(0);
+  server.end();
+  await expect(meaning).toHaveValue("water");
+});
+
+test("another failure ends the poll and offers a press", async ({ page }) => {
+  await start(page, EVALUATING);
+  let broken = false;
+  await page.route("**/api/v1/manifest", (route) =>
+    broken
+      ? refuse(route, 503, "service_unavailable", "The evaluation failed.")
+      : route.fallback(),
+  );
+  await page.goto(pages.recent(fixture()));
+  await expect(again(page)).toContainText(BY_ITSELF);
+  broken = true;
+  await expect(again(page).getByRole("button", RETRY)).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(again(page)).not.toContainText(BY_ITSELF);
+});
+
+/** Pairs of pages that share a read, and a changed query on one page. */
+const steps: Record<string, (f: ReturnType<typeof fixture>) => string[]> = {
+  "a definition to its word": (f) => [pages.definition(f), "/word/cukta"],
+  "a word to its definition": (f) => ["/word/cukta", pages.definition(f)],
+  "a definition to the same definition": (f) => [
+    pages.definition(f),
+    `${pages.definition(f)}?again=1`,
+  ],
+  "one search to another": () => [
+    "/search?q=vlacku&lang=en",
+    "/search?q=cukta&lang=en",
+  ],
+  "one Trust page to another": () => ["/trust", "/trust?again=1"],
+};
+for (const [step, urls] of Object.entries(steps))
+  test(`a page reads again after ${step} during the start`, async ({
+    page,
+  }) => {
+    const reader = new Signatory();
+    await signIn(page, reader);
+    await deliver(
+      page,
+      reader.sign({
+        kind: "trust.set",
+        subject: fixture().identities.author,
+        scope: { kind: "*", word: "*", language: "*" },
+        value: "heed",
+      }),
+    );
+    const [first, second] = urls(fixture());
+    await page.goto(second);
+    const ordinary = await text(page);
+    await page.goto("/about");
+    const server = await start(page, LOADING);
+    await openInApp(page, first);
+    await expect(again(page)).toContainText(BY_ITSELF);
+    await openInApp(page, second);
+    await expect(again(page)).toHaveCount(1);
+    await expect(again(page)).toContainText(BY_ITSELF);
+    server.end();
+    await expect(again(page)).toHaveCount(0, { timeout: 15_000 });
+    expect(await text(page)).toBe(ordinary);
+  });
+
+for (const place of ["person", "Trust"] as const)
+  test(`a public trust choice on the ${place} page does not wait for the start`, async ({
+    page,
+  }) => {
+    const reader = new Signatory();
+    const subject = fixture().identities.author;
+    await signIn(page, reader);
+    if (place === "Trust") {
+      await page.evaluate(async (identity) => {
+        const { LocalStore } = await import(String("/src/data/store.ts"));
+        await new LocalStore().updateOverlay((overlay: any) =>
+          overlay.trust.push({
+            issuer: "local",
+            subject: identity,
+            scope: { kind: "*", word: "*", language: "*" },
+            value: "heed",
+            weight: null,
+          }),
+        );
+      }, subject);
+      await start(page, EVALUATING);
+      await openInApp(page, "/trust");
+      await expect(again(page)).toContainText(BY_ITSELF);
+      await page.getByRole("button", { name: /^Make public/ }).click();
+    } else {
+      await openInApp(page, `/identity/${encodeURIComponent(subject)}`);
+      await page.getByRole("button", { name: "Trust their judgments" }).click();
+      await page.getByRole("radio", { name: /^Publicly/ }).check();
+      await start(page, EVALUATING);
+      await page.locator("main .btn-primary", { hasText: "Trust" }).click();
+    }
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible({ timeout: 4000 });
+    const post = page.waitForRequest(
+      (request) =>
+        request.method() === "POST" && request.url().endsWith("/api/v1/events"),
+    );
+    await dialog.getByRole("button", { name: /^(Trust|Sign|Publish)/ }).click();
+    expect((await post).postDataJSON().envelope.header.action).toMatchObject({
+      kind: "trust.set",
+      subject,
+      value: "heed",
+    });
+  });
+
+for (const [name, size] of [
+  ["a phone", { width: 390, height: 700 }],
+  ["a phone at 200 % text", { width: 195, height: 350 }],
+  ["a phone with an open keyboard", { width: 390, height: 240 }],
+] as const)
+  test(`many failed parts give one notice that covers nothing on ${name}, and it speaks once`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    const url = "/search?q=e&lang=en";
+    await page.goto(url);
+    const hits = page.locator("main article.hit");
+    await expect(hits.nth(3)).toBeVisible();
+    await text(page);
+    const wide = () =>
+      page.evaluate(() => document.documentElement.scrollWidth);
+    const before = await wide();
+    await openInApp(page, "/about");
+    // The results come back from the history, and each row reads its word.
+    const server = await start(page, EVALUATING);
+    await page.reload();
+    await page.evaluate(() => {
+      const scope = window as any;
+      scope.spoken = [];
+      new MutationObserver((records) => {
+        for (const { target } of records) {
+          const node =
+            target instanceof Element ? target : target.parentElement;
+          if (node?.closest(".page-status [aria-live]") && node.textContent)
+            scope.spoken.push(node.textContent);
+        }
+      }).observe(document.body, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+    });
+    await page.goBack();
+    await expect(hits.nth(3)).toBeVisible();
+    await expect(again(page)).toContainText(BY_ITSELF);
+    const polls = server.polls();
+    await expect.poll(server.polls).toBeGreaterThan(polls + 1);
+    await expect(again(page)).toHaveCount(1);
+    expect(await page.evaluate(() => (window as any).spoken.length)).toBe(1);
+    const box = async (target: ReturnType<Page["locator"]>) =>
+      (await target.boundingBox())!;
+    // Keyboard focus never goes under the notice.
+    for (const row of [hits.nth(1), hits.nth(3), hits.last()]) {
+      await row.locator(".hw").focus();
+      const focused = await box(row.locator(".hw"));
+      const bar = await box(again(page));
+      expect(
+        focused.y + focused.height <= bar.y + 1 ||
+          focused.y >= bar.y + bar.height,
+      ).toBe(true);
+    }
+    await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+    await page.waitForTimeout(200);
+    const bar = await box(again(page));
+    const last = await box(page.locator("main .missing-line"));
+    expect(last.y + last.height).toBeLessThanOrEqual(bar.y + 1);
+    expect(await wide()).toBe(before);
+  });

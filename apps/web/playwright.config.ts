@@ -126,6 +126,11 @@ export default defineConfig({
       use: { browserName: "firefox" },
     },
     {
+      name: "firefox-page-again",
+      testMatch: /page-again\.test\.ts/,
+      use: { browserName: "firefox" },
+    },
+    {
       name: "firefox-recent",
       testMatch: /recent-page\.test\.ts/,
       use: { browserName: "firefox" },

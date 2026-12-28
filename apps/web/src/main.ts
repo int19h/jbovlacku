@@ -44,6 +44,7 @@ import { editorLoadError } from "./components/editor-load-error.ts";
 import {
   appendReadRetry,
   takeReadRetryAttempt,
+  watchReads,
 } from "./components/readretry.ts";
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
@@ -201,7 +202,7 @@ async function start() {
   let controller = new AbortController();
   const render = async (
     route: Route,
-    options: { focusHeading: boolean; restoringHistory?: boolean },
+    options: Parameters<Parameters<typeof onNavigate>[0]>[1],
   ) => {
     const current = ++revision;
     controller.abort();
@@ -223,6 +224,9 @@ async function start() {
     // The reader's focus choices during this render. It starts before the old
     // content leaves the page, and it ends with this render or on abort.
     const readerFocus = watchReaderFocus(main, signal);
+    const { again } = options;
+    // The page keeps its height and its scroll position while it reads again.
+    main.style.minHeight = again ? `${main.offsetHeight}px` : "";
     main.replaceChildren();
     main.className = "";
     const context: RenderContext = {
@@ -231,12 +235,17 @@ async function start() {
       signal,
       readRetryAttempt: takeReadRetryAttempt(),
       restoringHistory: options.restoringHistory,
+      again,
+      missed: () => {},
       focus: (target, options) =>
         current === revision && readerFocus.focus(target, options),
       title: (value) => {
         if (current === revision) document.title = `${value} · jbovlacku`;
       },
     };
+    // An editor works without the server, and keeps its own messages.
+    if (!["new", "draft", "claim"].includes(route.segments[0] ?? ""))
+      context.missed = watchReads(context, shell);
     const renderCoreUnavailable = () => {
       main.replaceChildren();
       main.className = "";
@@ -358,6 +367,7 @@ async function start() {
       if (current === revision) {
         main.append(p(describe(error), "notice"));
         appendReadRetry(main, error, context, app.announce);
+        context.missed(error);
       }
     } finally {
       readerFocus.stop();
@@ -371,9 +381,11 @@ async function start() {
         const heading = main.querySelector<HTMLElement>("h1");
         if (heading) {
           heading.tabIndex = -1;
-          heading.focus({ preventScroll: false });
+          heading.focus({ preventScroll: Boolean(again) });
         }
       }
+      if (current === revision && again && !main.querySelector(".notice"))
+        app.announce("This page is loaded.");
     }
   };
   onNavigate((route, options) => {
