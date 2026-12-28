@@ -731,3 +731,104 @@ for (const kind of ["profile", "claim"] as const)
     expect(await saved(page)).toHaveLength(kind === "profile" ? 1 : 2);
     expect(new Set(sent).size).toBe(sent.length);
   });
+
+/** Holds every delivery until the returned function runs, and then refuses it. */
+async function holdDelivery(page: Page) {
+  const sent: string[] = [];
+  let refuse!: () => void;
+  const gate = new Promise<void>((resolve) => (refuse = resolve));
+  await page.route("**/api/v1/events", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    sent.push(route.request().postDataJSON().envelope.id);
+    await gate;
+    await route.abort().catch(() => {});
+  });
+  return { sent, refuse };
+}
+const ids = async (page: Page) =>
+  (await saved(page)).map((record: { id: string }) => record.id);
+const ALREADY = "This is signed and saved here. Change it to sign again.";
+
+for (const kind of ["claim", "profile"] as const) {
+  const k = approvals[kind];
+  const sign = (page: Page) =>
+    page.getByRole("button", { name: k.sign, exact: true });
+  test(`a saved ${kind} is not signed again while its delivery is slow or refused`, async ({
+    page,
+  }) => {
+    await createIdentity(page);
+    const delivery = await holdDelivery(page);
+    await k.write(page);
+    await sign(page).click();
+    await acceptFirstSignature(page);
+    await expect.poll(() => delivery.sent.length).toBeGreaterThan(0);
+    const first = await ids(page);
+    expect(first).toHaveLength(k.records);
+    await press(page, k.again);
+    await expect(status(page)).toHaveText(ALREADY);
+    await k.kept(page);
+    await expect(sign(page)).toBeDisabled();
+    await press(page, k.again);
+    expect(await ids(page)).toEqual(first);
+
+    delivery.refuse();
+    await expect(status(page)).toContainText("signed and saved here. Delivery");
+    expect(await ids(page)).toEqual(first);
+    // The retry sends the saved records and nothing else.
+    await page.unroute("**/api/v1/events");
+    const again: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().endsWith("/events"))
+        again.push(request.postDataJSON().envelope.id);
+    });
+    await openInApp(page, "/outbox");
+    await page.getByRole("button", { name: "Try now" }).first().click();
+    await expect.poll(() => again.length).toBeGreaterThan(0);
+    for (const id of again) expect(first).toContain(id);
+    expect(await ids(page)).toEqual(first);
+  });
+
+  test(`an edit during the delivery of a ${kind} makes a new signature possible`, async ({
+    page,
+  }) => {
+    await createIdentity(page);
+    const delivery = await holdDelivery(page);
+    await k.write(page);
+    await sign(page).click();
+    await acceptFirstSignature(page);
+    await expect.poll(() => delivery.sent.length).toBeGreaterThan(0);
+    if (kind === "claim") await page.getByLabel("Rafsi spelling").fill("cku");
+    else await page.getByLabel("Name", { exact: true }).fill("Another Name");
+    await expect(sign(page)).toHaveCount(0);
+    await press(page, k.again);
+    await sign(page).click();
+    await expect.poll(() => ids(page)).toHaveLength(2 * k.records);
+    delivery.refuse();
+  });
+
+  test(`a ${kind} whose delivery stops with an error is not signed again`, async ({
+    page,
+  }) => {
+    await createIdentity(page);
+    await k.write(page);
+    await page.evaluate(async () => {
+      const { DeliveryEngine } = await import(String("/src/data/delivery.ts"));
+      DeliveryEngine.prototype.deliverGroup = async () => {
+        throw new Error("The delivery stopped.");
+      };
+    });
+    await sign(page).click();
+    await acceptFirstSignature(page);
+    await expect(status(page)).toContainText("The delivery stopped.");
+    const first = await ids(page);
+    expect(first).toHaveLength(k.records);
+    for (const name of [k.sign, k.again]) {
+      await press(page, name);
+      await expect(status(page)).toHaveText(ALREADY);
+      expect(await ids(page)).toEqual(first);
+      await page.evaluate(() => {
+        document.querySelector("#app > [role=status]")!.textContent = "";
+      });
+    }
+  });
+}

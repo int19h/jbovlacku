@@ -86,3 +86,16 @@ test("an approval belongs to the key that it was given for", () => {
   assert.equal(approval.freeze(open, attempt), false);
   assert.equal(approval.freeze({ ...open, key: "b" }, attempt), true);
 });
+
+test("a saved revision is not signed again before a change", () => {
+  const approval = createApproval(() => "a");
+  const attempt = approval.begin(open)!;
+  approval.save(attempt);
+  assert.equal(approval.saved(), true);
+  assert.equal(approval.owns(attempt), true);
+  approval.end(attempt);
+  assert.equal(approval.begin(open), null);
+  approval.advance();
+  assert.equal(approval.saved(), false);
+  assert.ok(approval.begin(open));
+});

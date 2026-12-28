@@ -50,6 +50,16 @@ export function holdAttempt(
 }
 
 /**
+ * A new preview ends an attempt that is not saved. Returns false when this text
+ * is saved. The attempt then stays, and shows the result of its delivery.
+ */
+export function previewAgain(app: App, approval: Approval): boolean {
+  if (!approval.saved()) approval.cancel();
+  else app.announce("This is signed and saved here. Change it to sign again.");
+  return !approval.saved();
+}
+
+/**
  * The signing turn shared by the profile editor, the rafsi claim form and the
  * abuse report. An edit, Cancel, leaving the page, going back or a newer
  * attempt ends the attempt, and nothing of an ended attempt is signed at any
@@ -58,7 +68,10 @@ export function holdAttempt(
  */
 export async function signingTurn(t: SigningTurn): Promise<void> {
   const attempt = t.approval.begin(t.facts());
-  if (!attempt) return;
+  if (!attempt) {
+    if (t.approval.idle()) previewAgain(t.app, t.approval);
+    return;
+  }
   const navigationBefore = navigationCount();
   const tell = t.tell ?? ((message) => t.app.announce(message));
   const ended = () => new Error("Review the changes before signing.");
@@ -82,6 +95,7 @@ export async function signingTurn(t: SigningTurn): Promise<void> {
           index === 0 ? { ...record, confirm } : record,
         ),
       );
+      t.approval.save(attempt);
       t.inert.inert = false;
       t.committed?.();
       try {

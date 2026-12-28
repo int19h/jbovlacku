@@ -41,7 +41,7 @@ import {
 } from "../components/signed-addresses.ts";
 import { authorText } from "../../../../packages/core/src/browser.ts";
 import { createApproval } from "../lib/approval.ts";
-import { signingTurn } from "../app/signing-turn.ts";
+import { previewAgain, signingTurn } from "../app/signing-turn.ts";
 import {
   routes,
   setLeaveQuestion,
@@ -858,7 +858,7 @@ async function profileEditor(
   };
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    approval.cancel();
+    if (!previewAgain(app, approval)) return;
     changed.hidden = true;
     previewBox.replaceChildren();
     const { body, errors } = build();

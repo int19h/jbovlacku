@@ -38,6 +38,10 @@ export interface Approval {
   end(attempt: ApprovalAttempt): void;
   /** Ends the current attempt. Returns false when there was none. */
   cancel(): boolean;
+  /** This attempt is signed and saved. Only a change allows another signature. */
+  save(attempt: ApprovalAttempt): void;
+  /** True while the form still holds what it signed and saved last. */
+  saved(): boolean;
   /** The same check as the signature. A second call for this attempt stays frozen. */
   freeze(facts: ApprovalFacts, attempt: ApprovalAttempt): boolean;
   /** True after freeze until end or cancel of that attempt. */
@@ -49,6 +53,7 @@ export function createApproval(signer: () => string | undefined): Approval {
   let revision = 0;
   let current: ApprovalAttempt | null = null;
   let held: ApprovalAttempt | null = null;
+  let done: number | null = null;
   const owns = (attempt: ApprovalAttempt) =>
     current === attempt && attempt.revision === revision;
   const holds = (facts: ApprovalFacts, attempt?: ApprovalAttempt) => {
@@ -63,7 +68,7 @@ export function createApproval(signer: () => string | undefined): Approval {
     owns,
     idle: () => current === null,
     begin(facts) {
-      if (current || !holds(facts)) return null;
+      if (current || done === revision || !holds(facts)) return null;
       const attempt = { revision };
       current = attempt;
       return attempt;
@@ -78,6 +83,10 @@ export function createApproval(signer: () => string | undefined): Approval {
       current = null;
       return true;
     },
+    save(attempt) {
+      done = attempt.revision;
+    },
+    saved: () => done === revision,
     freeze(facts, attempt) {
       if (!holds(facts, attempt)) return false;
       held = attempt;

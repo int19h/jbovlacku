@@ -43,7 +43,7 @@ import {
 } from "../data/saved-package.ts";
 import { forgetWord, getWord, loadRecord } from "../data/api.ts";
 import { createApproval } from "../lib/approval.ts";
-import { signingTurn } from "../app/signing-turn.ts";
+import { previewAgain, signingTurn } from "../app/signing-turn.ts";
 import { needsKey } from "../components/needs-key.ts";
 import type { PackageEntryV2, RafsiBody } from "../model/types.ts";
 import { identityLink } from "../components/attribution.ts";
@@ -636,7 +636,7 @@ export async function claimPage(
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const seen = generation;
-    approval.cancel();
+    if (!previewAgain(app, approval)) return;
     changed.hidden = true;
     previewBox.replaceChildren();
     const value = authorSpelling(rafsi.input.value);
