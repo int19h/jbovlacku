@@ -190,6 +190,7 @@ async function createPublishingFixture(
     selectedView: view.envelope.id,
     policyUrl: "https://example.invalid/policy",
     asyncMaterialization: true,
+    allowPrototypeBatch: true,
     parts,
     packageSplitLimits: {
       maxRows: options.maxRows ?? 4,

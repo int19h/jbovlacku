@@ -139,6 +139,9 @@ async function start(aiEnabled = true, invalidEmbedding = false) {
       JVC_LOG_ERRORS: "enabled",
       JVC_SNAPSHOT_LIMIT: "3",
       JVC_PROTOTYPE_BATCH: corpus ? "enabled" : "disabled",
+      // A local comparison sends its whole sequence from one network.
+      JVC_WRITE_LIMIT_MINUTE: "off",
+      JVC_WRITE_LIMIT_DAY: "off",
       JVC_AI_ENABLED: aiEnabled ? "enabled" : "disabled",
       JVC_AI_BASE_URL: inferenceUrl,
       JVC_AI_KEY_FILE: inferenceKeyPath,

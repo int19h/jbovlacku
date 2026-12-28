@@ -45,6 +45,12 @@ export interface LifecycleServerOptions<
   corsOrigins: string[];
   servicePromise: Promise<T>;
   startedAtMs?: number;
+  /** Elapsed-time source for the hourly proxy warning. */
+  now?: () => number;
+  /** Time to receive complete headers. The contract is 15 s. */
+  headersTimeoutMs?: number;
+  /** Time to receive the whole request, from its start. The contract is 60 s. */
+  requestTimeoutMs?: number;
   onStartupFailed?: (error: unknown) => void;
   log?: (line: string) => void;
   logError?: (line: string) => void;
@@ -103,7 +109,9 @@ export function createLifecycleServer<
   const acceptedHosts = new Set(options.acceptedHosts);
   const activeRequests = new Set<Promise<void>>();
   let proxyDiagnosticCount = 0;
-  let loggedClientAddressMissing = false;
+  let lastClientAddressWarning: number | undefined;
+  // Elapsed time, so a wall-clock step cannot hold or repeat the warning.
+  const now = options.now ?? (() => performance.now());
   let currentState: ServerLifecycleState = "starting";
   const state = (): ServerLifecycleState => currentState;
   let readyService: T | undefined;
@@ -230,11 +238,17 @@ export function createLifecycleServer<
         if (
           !healthProbe &&
           options.trustedProxies.length > 0 &&
-          clientNetwork === "" &&
-          !loggedClientAddressMissing
+          clientNetwork === ""
         ) {
-          loggedClientAddressMissing = true;
-          log(JSON.stringify({ event: "client_address_missing" }));
+          // Once an hour while it happens, on the next qualifying request.
+          const at = now();
+          if (
+            lastClientAddressWarning === undefined ||
+            at - lastClientAddressWarning >= 3_600_000
+          ) {
+            lastClientAddressWarning = at;
+            log(JSON.stringify({ event: "client_address_missing" }));
+          }
         }
         const { url, decodedPathname } = target;
         if (!url.pathname.startsWith("/api/")) {
@@ -432,6 +446,16 @@ export function createLifecycleServer<
       },
     );
   });
+
+  // Both timers cover receiving the request only. Node ends them at complete
+  // receipt, so a slow answer never cancels an operation already in progress.
+  // Node checks them on an interval, so it must be short enough to hold the
+  // documented cutoffs within a second. The instance type omits that option.
+  server.headersTimeout = options.headersTimeoutMs ?? 15_000;
+  server.requestTimeout = options.requestTimeoutMs ?? 60_000;
+  (
+    server as unknown as { connectionsCheckingInterval: number }
+  ).connectionsCheckingInterval = 1_000;
 
   const stopAccepting = (): Promise<void> => {
     currentState = "stopping";

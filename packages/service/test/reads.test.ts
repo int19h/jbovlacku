@@ -184,6 +184,8 @@ async function fixture(
     serverId: "reads-node",
     policyUrl: "https://example.invalid/policy",
     selectedView: view.envelope.id,
+    // These reads post import selections, which the development flag gates.
+    allowPrototypeBatch: true,
     limits: options.limits,
   });
   for (const event of [
