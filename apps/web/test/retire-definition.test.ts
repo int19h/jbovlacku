@@ -552,7 +552,11 @@ test("A7: of two tabs only one saves a choice", async ({ page, context }) => {
   });
   const sent = posts(page);
   await page.evaluate(() => (window as any).signNow());
-  await refused(page, id, 1);
+  await expect(own(card(page, id))).toContainText(
+    "Your signing history changed in this browser. Nothing was saved or sent.",
+    { timeout: 30_000 },
+  );
+  expect(await saved(page)).toHaveLength(1);
   expect(sent).toHaveLength(0);
   await expect(actionsOf(page, id)).toHaveCount(0);
 });
