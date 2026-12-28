@@ -2112,10 +2112,6 @@ export function richField(label: string, options: RichFieldOptions) {
         node.remove();
         const returning = dialog === node;
         if (returning) dialog = null;
-        // The browser gives the focus back before this event. A key pressed in
-        // between can already have moved it to another control of the toolbar.
-        const active = document.activeElement;
-        if (active !== invoker && toolbar.contains(active)) return;
         if (returning && wrapper.isConnected && !view.isDestroyed) {
           // Native focus can choose another caret while revealing the toolbar.
           const desired = {

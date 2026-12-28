@@ -257,44 +257,6 @@ for (const dialog of ["Link a word", "Web link", "Insert code", "Edit link"]) {
   });
 }
 
-test("a key pressed while a dialog closes keeps its focus move", async ({
-  page,
-}) => {
-  const field = await mount(page, [["ab"]]);
-  await choose(field, [0, 0, 1]);
-  const web = page.getByRole("button", { name: "Web link", exact: true });
-  await web.click();
-  const dialog = page.getByRole("dialog", { name: "Web link", exact: true });
-  await expect(dialog).toBeVisible();
-  // The browser returns the focus at once, and reports the close in a later
-  // task. The key arrives between the two.
-  const between = await dialog.evaluate(async (node: HTMLDialogElement) => {
-    const closed = new Promise((resolve) =>
-      node.addEventListener("close", resolve, { once: true }),
-    );
-    const focused = () =>
-      document.activeElement!.ariaLabel ??
-      document.activeElement!.textContent!.trim();
-    node.close();
-    const returned = focused();
-    document.activeElement!.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "ArrowRight",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-    const moved = focused();
-    await closed;
-    return [returned, moved];
-  });
-  expect(between).toEqual(["Web link", "Insert code"]);
-  await settle(page);
-  await expect(
-    page.getByRole("button", { name: "Insert code", exact: true }),
-  ).toBeFocused();
-});
-
 test("secondary dialogs restore focus after Cancel and successful insertion", async ({
   page,
 }, info) => {
