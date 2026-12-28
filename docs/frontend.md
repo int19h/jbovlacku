@@ -893,6 +893,7 @@ That editor also permits manual headword and type entry.
 It preselects a recognized form when the type is empty or follows automatic detection.
 An explicit type choice stays selected after spelling changes. Skipping a builder never skips publication validation.
 Each step saves the draft in this browser and exposes its save state.
+“Saved in this browser” means that storage holds exactly the text on the page. An edit during a save is saved next, also if the author takes it back.
 
 ### Step 1: meaning and nearby definitions
 

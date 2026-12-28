@@ -198,3 +198,107 @@ test("Discard keeps unsaved text when another tab changed the draft", async ({
     page.getByRole("link", { name: "Return to the saved draft" }),
   ).toBeVisible();
 });
+
+/** Edits one draft with a saver of its own, at exact moments of a save. */
+for (const [name, path] of [
+  ["place description", ["places", 0, "description"]],
+  ["note of a rafsi claim", ["rafsiClaims", 0, "rationale"]],
+] as const)
+  for (const way of ["a save", "a choice to keep both copies"])
+    for (const undo of [true, false])
+      test(`an edit of a ${name} during ${way} ${undo ? "and its undo are" : "is"} saved`, async ({
+        page,
+      }) => {
+        await page.goto("/about");
+        const result = await page.evaluate(
+          async ({ path, way, undo }) => {
+            const { LocalStore } = await import(String("/src/data/store.ts"));
+            const { newDraft, newPlace } = await import(
+              String("/src/model/draft.ts")
+            );
+            const common = await import(String("/src/pages/wizard/common.ts"));
+            const store = new LocalStore();
+            const draft = newDraft({
+              spelling: "bajra",
+              kind: "gismu",
+              text: "runs",
+              places: [newPlace(1)],
+              rafsiClaims: [{ rafsi: "baj", rationale: [] }],
+            });
+            await store.put("drafts", "current", draft);
+            const saver = new common.DraftSaver({ store }, draft);
+            const change = (text: string) => {
+              (draft as any)[path[0]][path[1]][path[2]] = [[text]];
+              saver.touch();
+            };
+            if (way !== "a save") {
+              await store.put("drafts", "current", {
+                ...structuredClone(draft),
+                revision: crypto.randomUUID(),
+              });
+              change("walker");
+              await saver.flush();
+            }
+            change("runner");
+            const put = IDBObjectStore.prototype.put;
+            let puts = 0;
+            IDBObjectStore.prototype.put = function (...args: [any, any?]) {
+              const request = put.apply(this, args);
+              // The edit is taken back after the write, before its commit.
+              if (args[1] === "current" && !puts++ && undo) change("runner");
+              return request;
+            };
+            const saving =
+              way === "a save" ? saver.flush() : saver.keepThisCopy();
+            // The save reads the revision now.
+            change("person running");
+            const saved = await saving;
+            IDBObjectStore.prototype.put = put;
+            const row = (await store.get("drafts", "current")) as any;
+            return {
+              saved,
+              unsaved: saver.hasUnsaved,
+              status: saver.indicator.textContent,
+              stored: row[path[0]][path[1]][path[2]],
+            };
+          },
+          { path, way, undo },
+        );
+        expect(result).toEqual({
+          saved: true,
+          unsaved: false,
+          status: "Saved in this browser",
+          stored: [[undo ? "runner" : "person running"]],
+        });
+      });
+
+test("an edit during a save that fails stays unsaved", async ({ page }) => {
+  await page.goto("/about");
+  const result = await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { newDraft, newPlace } = await import(String("/src/model/draft.ts"));
+    const common = await import(String("/src/pages/wizard/common.ts"));
+    const store = new LocalStore();
+    const draft = newDraft({ places: [newPlace(1)] });
+    await store.put("drafts", "current", draft);
+    const saver = new common.DraftSaver({ store }, draft);
+    const change = (text: string) => {
+      draft.places[0].description = [[text]];
+      saver.touch();
+    };
+    const save = store.saveDraft.bind(store);
+    store.saveDraft = async () => {
+      throw new Error("Probe failure");
+    };
+    change("runner");
+    const saving = saver.flush();
+    change("");
+    const first = await saving;
+    const unsaved = saver.hasUnsaved;
+    store.saveDraft = save;
+    const second = await saver.flush();
+    const row = (await store.get("drafts", "current")) as any;
+    return [first, unsaved, second, row.places[0].description];
+  });
+  expect(result).toEqual([false, true, true, [[""]]]);
+});

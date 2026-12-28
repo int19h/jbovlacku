@@ -374,9 +374,9 @@ export class DraftSaver {
   }
   private async write(expected: ExpectedDraft): Promise<boolean> {
     let revision: string = crypto.randomUUID();
-    // The write commits exactly this snapshot. Later edits stay unsaved
-    // until their own write, whatever this one reports.
-    const snapshot: Draft = { ...this.draft, revision };
+    // The write commits and compares exactly this copy, nested values too.
+    // Later edits stay unsaved until their own write, whatever this one reports.
+    const snapshot: Draft = structuredClone({ ...this.draft, revision });
     // Only the app's own content renews the proof that no author changed it.
     if (isUntouched(this.draft) && contentKey(this.draft) === this.ownContent)
       snapshot.untouched = revision;
@@ -387,7 +387,7 @@ export class DraftSaver {
         // The version of the other tab becomes a saved draft in the same transaction.
         const kept = await this.app.store.switchDraft(
           expected.revision,
-          this.draft,
+          snapshot,
           undefined,
           true,
         );
