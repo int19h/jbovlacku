@@ -1318,24 +1318,24 @@ test("a fast word shows no loading row", async ({ page }) => {
     ];
   });
   await page.addInitScript(() => {
-    // A loading row is allowed once a text has been out for 150 ms. The page
-    // starts that wait when it builds the list, so the clock starts there.
-    // Before that, a row would be one that a fast word shows and takes away.
-    let built = 0;
+    // The page shows a language count when every header has arrived. A loading
+    // row drawn in that same step is a row that a fast word shows and takes
+    // away. The check runs once, at that step, so a busy page cannot move it.
+    // The All tab carries its count from the start; a language tab does not.
     let early = false;
+    let checked = false;
     const watch = () => {
-      // The clock starts in one callback and the check runs in a later one.
-      // A busy page can deliver the list and a row in the same callback, and
-      // that is not a row that came too early.
-      if (!built) {
-        if (document.querySelector(".definition-list")) built = performance.now();
-        return;
-      }
+      if (checked) return;
       if (
-        document.querySelector(".definition-list [data-state='pending']") &&
-        performance.now() - built < 150
+        !document.querySelector(
+          "nav.tabs a.tab:not(:last-child) > .meta:not([hidden])",
+        )
       )
-        early = true;
+        return;
+      checked = true;
+      early = Boolean(
+        document.querySelector(".definition-list [data-state='pending']"),
+      );
     };
     (window as any).__earlyPending = () => early;
     const begin = () => {
@@ -1345,7 +1345,7 @@ test("a fast word shows no loading row", async ({ page }) => {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ["data-state"],
+        attributeFilter: ["data-state", "hidden"],
       });
     };
     if (document.documentElement) begin();
