@@ -1377,7 +1377,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       if (block.dataset.state !== "ready") continue;
       const record = records.get(block.dataset.key ?? "");
       if (!record?.body) continue;
-      refreshRevisionLinks(block, record, revisions, word.snapshot);
+      refreshRevisionLinks(block, record, revisions, word.snapshot, context.signal);
     }
   };
   const placeRecord = (definition: string) => {

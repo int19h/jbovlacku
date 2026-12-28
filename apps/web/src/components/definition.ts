@@ -22,12 +22,11 @@ import type {
   Calculation,
   WordResponse,
 } from "../model/types.ts";
-import { attribution, identityLink } from "./attribution.ts";
+import { attribution, identityLink, pinnedIdentity } from "./attribution.ts";
 import { scoreSlot, type ScoreSlot } from "./judgment.ts";
 import { definitionStatus } from "./status.ts";
 import type { App } from "../app/context.ts";
 import { routes, type RenderContext } from "../app/router.ts";
-import { getIdentity } from "../data/api.ts";
 import { isZeiCompound } from "../model/builders.ts";
 import type { LoadedRecord } from "../data/api.ts";
 import { stripAcuteAccents } from "../../../../packages/core/src/browser.ts";
@@ -278,14 +277,15 @@ function revisionNotice(
   child: LoadedRecord<DefinitionBody>,
   parentId: string,
   snapshot: string | undefined,
+  owner?: AbortSignal,
 ): HTMLElement {
   const notice = el("div", { class: "revision-notice" });
   const same = child.envelope.header.issuer === issuer;
   const authorNote = text(same ? ", the author." : ", a different key.");
   if (!same && snapshot) {
     void Promise.all([
-      getIdentity(issuer, { snapshot }),
-      getIdentity(child.envelope.header.issuer, { snapshot }),
+      pinnedIdentity(issuer, snapshot, undefined, owner),
+      pinnedIdentity(child.envelope.header.issuer, snapshot, undefined, owner),
     ])
       .then(([original, revision]) => {
         if (
@@ -340,6 +340,7 @@ export function refreshRevisionLinks(
   record: LoadedRecord<DefinitionBody>,
   revisions: LoadedRecord<DefinitionBody>[] | undefined,
   snapshot: string | undefined,
+  owner?: AbortSignal,
 ) {
   const id = record.envelope.id;
   const children = (revisions ?? []).filter((item) =>
@@ -354,7 +355,7 @@ export function refreshRevisionLinks(
     );
     if (!present)
       tools.before(
-        revisionNotice(record.envelope.header.issuer, child, id, snapshot),
+        revisionNotice(record.envelope.header.issuer, child, id, snapshot, owner),
       );
   }
   const history = [...tools.querySelectorAll(":scope > details")].find(
@@ -591,6 +592,7 @@ export function definitionBlock(
           child,
           id,
           options.word?.snapshot,
+          options.context?.signal,
         ),
       );
     const source = disclosure(
