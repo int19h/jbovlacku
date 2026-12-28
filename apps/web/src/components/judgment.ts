@@ -43,9 +43,7 @@ export interface JudgmentTarget {
   /** Word ID for cache refresh. */
   word: string | null;
   /** The facts that name the target to a reader in the signing dialogs. */
-  choice?: ChoiceTarget;
-  /** Short description for the unlock prompt, such as "Endorsing cukta". */
-  describe?: (value: JudgmentValue) => string;
+  choice: ChoiceTarget;
   /** Known spelling of the target definition, saved in the local label when signing. */
   spelling?: string;
 }
@@ -111,9 +109,7 @@ async function signJudgment(
   const identity = app.session.identity;
   const canUseChoice = () =>
     !busy.has(target.id) && (!identity || identity === app.session.identity);
-  const desc = target.choice
-    ? judgmentChoice(target.choice, choice.value)
-    : { label: target.describe!(choice.value) };
+  const desc = judgmentChoice(target.choice, choice.value);
   await app.session.requireUnlocked(desc, async () => {
     if (
       !canUseChoice() ||

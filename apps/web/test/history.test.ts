@@ -682,7 +682,7 @@ test("a native IndexedDB open failure keeps a warning and allows anonymous onlin
     .first()
     .getByRole("button", { name: "Endorse" })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect
     .poll(async () => (await outboxItems(page))[0]?.peers.self.state)
     .toBe("accepted");
@@ -865,7 +865,7 @@ test("own records fetched from the server are kept locally, so later signatures 
   await openWord(page, "vlacku");
   const articles = page.locator("article.definition");
   await articles.nth(0).getByRole("button", { name: "Endorse" }).click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.getByRole("status")).toContainText(/ndorse/);
   await expect
     .poll(async () => (await outboxItems(page))[0]?.peers.self.state)
@@ -922,7 +922,7 @@ test("a record without a saved recipient address says that export is the only pa
     .first()
     .getByRole("button", { name: "Endorse" })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect
     .poll(async () => (await outboxItems(page))[0]?.peers.self.state)
     .toBe("accepted");

@@ -440,7 +440,7 @@ test("the page keeps the ranked order for ties, a retirement and an own judgment
       ),
     });
     await judged.getByRole("button", { name: "Endorse" }).click();
-    await acceptFirstSignature(page);
+    await acceptFirstSignature(page, "Sign endorsement");
     await expect(page.getByRole("status")).toContainText(
       "Your endorsement is published.",
     );

@@ -121,7 +121,7 @@ export async function establishOwnHistory(page: Page) {
   await openWord(page, "cukta");
   const first = page.locator("article.definition").first();
   await first.getByRole("button", { name: "Endorse" }).click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.getByRole("status")).toContainText(
     "Your endorsement is published.",
   );

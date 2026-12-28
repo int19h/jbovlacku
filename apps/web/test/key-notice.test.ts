@@ -99,7 +99,7 @@ test("a slow choice and a reload keep the key in the address", async ({
     .first()
     .getByRole("button", { name: "Endorse" })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(status(page)).toHaveText("Your endorsement is published.");
   const retired = await page.evaluate(async (passphrase) => {
     const { createKey } = await import(String("/src/data/keys.ts"));

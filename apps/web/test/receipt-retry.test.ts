@@ -686,7 +686,7 @@ test("a judgment whose outcome save fails still reports a saved record, and no o
   const entry = page.locator(`article.definition[data-key="${key}"]`);
   const endorse = entry.getByRole("button", { name: "Endorse" });
   await endorse.click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.getByRole("status")).toContainText(
     "Your judgment is signed and saved here. Delivery is not finished.",
   );
@@ -1174,7 +1174,8 @@ test("both files of the outbox hold a record that another window signed", async 
   const judge = async (index: number, name: string) => {
     const arrow = entries.nth(index).getByRole("button", { name });
     await arrow.click();
-    if (!index && name === "Endorse") await acceptFirstSignature(page);
+    if (!index && name === "Endorse")
+      await acceptFirstSignature(page, "Sign endorsement");
     await expect(arrow).toHaveAttribute("aria-pressed", "true");
     await expect(arrow).toBeEnabled();
   };
@@ -1636,7 +1637,7 @@ async function approvedNotice(page: Page, key: "selected" | "retired") {
     .first()
     .getByRole("button", { name: "Endorse" })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   const status = page.locator("#app > [role=status]");
   await expect(status).toHaveText("Your endorsement is published.");
   await page.getByRole("link", { name: /key (unlocked|locked)/ }).click();

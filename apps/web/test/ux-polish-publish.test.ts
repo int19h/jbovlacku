@@ -279,7 +279,7 @@ test("U13: a standalone endorsement from the word page shows the word in Not del
     .first()
     .getByRole("button", { name: "Endorse" })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(page.getByRole("status")).toContainText("signed and saved here");
   await page.goto("/outbox");
   const row = page.locator("[data-outbox-record]").first();

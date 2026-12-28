@@ -1422,7 +1422,7 @@ test("a judgment control built before its card joins the page keeps its subscrip
   await expect.poll(listeners).toBe(baseline + pairCards);
   // The attached control responds to a later own-state change.
   await card.getByRole("button", { name: "Endorse" }).click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(card.getByRole("button", { name: "Endorse" })).toHaveAttribute(
     "aria-pressed",
     "true",

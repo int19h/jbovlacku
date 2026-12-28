@@ -2045,7 +2045,7 @@ for (const viewport of [
         name: "Before your first public signature",
       });
       await firstSignature
-        .getByRole("button", { name: "Continue", exact: true })
+        .getByRole("button", { name: "Sign endorsement", exact: true })
         .click();
       await expect(
         page.getByRole("link", { name: /not delivered/ }),

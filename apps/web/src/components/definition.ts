@@ -24,6 +24,7 @@ import type {
 } from "../model/types.ts";
 import { attribution, identityLink, pinnedIdentity } from "./attribution.ts";
 import { scoreSlot, type ScoreSlot } from "./judgment.ts";
+import { definitionTarget } from "./choice-description.ts";
 import { definitionStatus } from "./status.ts";
 import type { App } from "../app/context.ts";
 import { routes, type RenderContext } from "../app/router.ts";
@@ -455,13 +456,14 @@ export function definitionBlock(
   byline.append(metaLine, el("span", { class: "spacer" }));
   if (options.status === "deprecated")
     byline.append(text("Retired", "meta"));
-  if (!options.preview) {
+  // A card with no definition text draws no judgment buttons: there is no
+  // sentence for the reader to judge, and the control cannot name a target.
+  if (!options.preview && body) {
     const target = {
       id,
       word: envelope.header.action.word as string,
-      spelling: body?.word.spelling,
-      describe: (value: string) =>
-        `${value === "bless" ? "Endorsing" : value === "curse" ? "Opposing" : "Clearing your judgment on"} ${body?.word.spelling ?? "this definition"}`,
+      spelling: body.word.spelling,
+      choice: definitionTarget(body, id),
     };
     const judgmentOptions = {
       score: options.score,

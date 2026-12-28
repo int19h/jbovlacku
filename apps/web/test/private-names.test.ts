@@ -460,7 +460,7 @@ test("the personal score details show saved names and ask for none of the trusti
       .getByRole("button", { name: "Endorse", exact: true })
       .first()
       .click();
-    await acceptFirstSignature(page);
+    await acceptFirstSignature(page, "Sign endorsement");
     await expect(status(page)).toHaveText("Your endorsement is published.");
     await visit(page, author);
     await signTrust(page);

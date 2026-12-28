@@ -310,7 +310,7 @@ test("authenticated rediscovery restores signing and shows its notice once acros
     .first()
     .getByRole("button", { name: "Endorse", exact: true })
     .click();
-  await acceptFirstSignature(page);
+  await acceptFirstSignature(page, "Sign endorsement");
   await expect(
     page.getByRole("link", { name: "1 not delivered" }),
   ).toBeVisible();

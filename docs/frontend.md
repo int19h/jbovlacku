@@ -498,6 +498,7 @@ The arrows show the signed choice in every state of its delivery. A line beside 
 A delivery outcome changes only this line. Only a history read changes the judgment that a page shows. A saved clear removes the obsolete Clear action.
 If the history for signing is incomplete, the app refuses the judgment. The app can sign from the history saved in this browser. An arrow for a target with no judgment in that history then signs the value of the arrow. The page shows that judgment as unknown before the press.
 A status choice for an own definition uses the same history, the same signing path and the same rules for saved history.
+A judgment names its target through the waiting page, the unlock prompt and the first-signature notice. A definition shows its word, language and sentence, excerpted when long with the full text one press away; a rafsi pair shows its rafsi and word. The exact IDs stay under “Details”. The notice button reads “Sign endorsement”, “Sign opposition” or “Clear judgment”. A definition card with no readable text draws no judgment buttons.
 The card shows a saved choice that the snapshot of the page does not contain yet. It never changes the public status, the score or the order for that choice, and it offers no second signature.
 The card also names an unfinished delivery of the latest own status record, with a link to the outbox. That line follows the outbox alone, so it stays when the home server already shows the choice and another server still lacks the record.
 A judgment never needs information about trusted people.
@@ -1613,15 +1614,16 @@ If the key could control the definition but a read failed, the card says so and 
 
 The latest own status records of the definition must match the public ones before the card offers the opposite status.
 When they conflict, the card offers both choices. One new record follows every branch that the author saw. Equal values on two branches are one choice.
-The confirmation shows the definition, its language, the record and the signing key. For a conflict it also shows each status record and its choice.
-The signer compares the status, the controller, the handover path and the own records again with the history that supplies the parents. When that history has another snapshot, the signer reads the word and the key again at that snapshot.
+The confirmation names the definition by its word and language and shows its sentence. A long sentence shows its first 80 and last 40 characters, with the full text one press away under “Full definition”. The exact record and signing key stay under “Details”. It says the signed record is permanent. Retire says that readers still see the definition below the others, marked Retired, that search hides it unless readers include retired results, and that its votes stop counting. Restore says that its votes can count again. For a conflict it also shows each status record and its choice.
+When retiring the last active definition of a word with eligible rafsi pairs, the confirmation says that the word's rafsi become inactive. With incomplete evidence it says they may become inactive. Another active definition, or no eligible pair, omits this sentence.
+The signer compares the status, the controller, the handover path, the own records and the rafsi evidence again with the history that supplies the parents. When that history has another snapshot, the signer reads the word and the key again at that snapshot.
 If one of them changed, the app signs nothing, says so and asks for a new choice.
 
 Retire and restore controls appear for controlled native definitions and imported definitions authorized through a source-account link.
 Imported controls require the selected view to enable account_authority and require numeric source-author evidence. A username match never enables them.
 The preview identifies the exact publication, source account, controller period, and witnesses. The app signs import.status with that period's claim ID.
 
-Retirement affects that publication only. Later source revisions start with their own status, while source reversions reuse existing publication status.
+Retirement affects that publication, except that retiring the last active definition also makes the word's eligible rafsi inactive until a definition is restored. Later source revisions start with their own status, while source reversions reuse existing publication status.
 Batch retirement lists every affected publication and signs separate actions. Partial delivery remains visible.
 The status page distinguishes the publication's state from disputes or missing evidence about its controller.
 
