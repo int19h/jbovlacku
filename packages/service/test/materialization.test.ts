@@ -1771,10 +1771,8 @@ test("an alternate reader keeps its lease while a write waits and releases it fo
       "bless",
     );
     await service.admitMany([utf8(JSON.stringify(next))]);
-    await assert.rejects(
-      service.flushMaterialization(),
-      (error: any) => error.code === "resource_unavailable",
-    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(internals.buildWaiter);
     assert.equal(coordinator.state.materialized_snapshot, before);
     assert.equal(internals.sessionUses.get(key), 1);
     assert.equal(internals.sessions.get(key), session);
@@ -1784,9 +1782,7 @@ test("an alternate reader keeps its lease while a write waits and releases it fo
     gate.resolve();
     assert.equal((await reading).snapshot, before);
     assert.deepEqual([...internals.sessionUses], []);
-    // This ordinary receipt read resumes the saved accepted inventory.
-    const receipt = await read(service, "/receipts/" + next.envelope.id);
-    assert.equal(receipt.snapshot, null);
+    // The build waited for the slot. No other request is necessary.
     await service.flushMaterialization();
     assert.equal(
       coordinator.state.materialized_snapshot,
@@ -1840,7 +1836,8 @@ test("an asynchronous historical ranking keeps its evaluation slot until the rea
       "curse",
     );
     await service.admitMany([utf8(JSON.stringify(second))]);
-    while (internals.background) await internals.background;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(internals.buildWaiter);
     assert.ok(internals.sessions.has(key));
     assert.ok(internals.evaluationCache.size <= 2);
     assert.equal(coordinator.state.materialized_position, 4);

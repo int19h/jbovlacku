@@ -138,8 +138,12 @@ export class MemoryCoordinator implements Coordinator {
       rows.reduce((max, row) => Math.max(max, row.number), 0) + 1;
   }
   async markMaterialized(snapshot: string, position: number) {
-    if (this.state.snapshot !== snapshot || this.state.position !== position)
-      return false;
+    const current = this.state.materialized_snapshot;
+    if (current === snapshot && this.state.materialized_position === position)
+      return true;
+    const revision = (id: string | null) =>
+      this.snapshotRevisions.get(id ?? "") ?? -1;
+    if (revision(snapshot) <= revision(current)) return false;
     this.state = {
       ...this.state,
       revision: this.state.revision + 1,

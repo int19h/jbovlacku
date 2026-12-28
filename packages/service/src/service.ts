@@ -1212,6 +1212,21 @@ export class DictionaryService {
       this.queueMaterialization(snapshot);
     }
   }
+  /** Set while a build waits for a slot. Old pages then start no new work. */
+  private buildWaiter: (() => void) | undefined;
+  private canBuild({ snapshot }: Snapshot): boolean {
+    const key = snapshot + "|" + (this.options.selectedView ?? zeroView);
+    return (
+      (this.packageCache.has(snapshot) ||
+        (this.inFlightPackages.size < 2 &&
+          (this.packageCache.size < 2 ||
+            this.evictablePackages() !== undefined))) &&
+      (this.evaluationCache.has(key) ||
+        (this.inFlightEvaluations.size < 2 &&
+          (this.evaluationCache.size < 2 ||
+            this.evictableEvaluation() !== undefined)))
+    );
+  }
   private queueMaterialization(snapshot: Snapshot) {
     if (this.evaluationStopping) return;
     this.pendingMaterialization = snapshot;
@@ -1221,6 +1236,14 @@ export class DictionaryService {
         this.pendingMaterialization = undefined;
         try {
           const target = (await this.current()).snapshot;
+          if (!this.canBuild(target)) {
+            // A read of an old page holds the slot. Take the newest state after it.
+            this.pendingMaterialization = target;
+            await new Promise<void>((resolve) => (this.buildWaiter = resolve));
+            continue;
+          }
+          this.buildWaiter = undefined;
+          this.coordinator.protectSnapshot?.(target.snapshot);
           await this.materialize(target);
           this.backgroundError = undefined;
           const metadata = await this.metadata();
@@ -1236,6 +1259,8 @@ export class DictionaryService {
       }
     })().finally(() => {
       this.background = undefined;
+      this.buildWaiter = undefined;
+      this.coordinator.protectSnapshot?.(null);
       if (this.pendingMaterialization && !this.evaluationStopping)
         this.queueMaterialization(this.pendingMaterialization);
     });
@@ -1255,6 +1280,7 @@ export class DictionaryService {
   /** Save the last completed state before the host stops its workers. */
   prepareEvaluationShutdown(): Promise<void> {
     this.evaluationStopping = true;
+    this.buildWaiter?.();
     return (this.evaluationShutdown ??= (async () => {
       await this.initialize();
       await this.publication;
@@ -1719,10 +1745,17 @@ export class DictionaryService {
         this.packageBases.delete(snapshot);
       }
   }
+  private evictablePackages(): string | undefined {
+    return [...this.packageCache.keys()].find(
+      (key) =>
+        !this.inFlightPackages.has(key) &&
+        key !== this.completed?.snapshot.snapshot,
+    );
+  }
   private packages(snapshot: Snapshot): Promise<MaterializedPackages> {
     const cached = this.packageCache.get(snapshot.snapshot);
     if (cached) return cached;
-    if (this.inFlightPackages.size >= 2)
+    if (this.inFlightPackages.size >= 2 || this.buildWaiter)
       return Promise.reject(
         new ApiError(
           503,
@@ -1731,11 +1764,7 @@ export class DictionaryService {
         ),
       );
     if (this.packageCache.size >= 2) {
-      const evicted = [...this.packageCache.keys()].find(
-        (key) =>
-          !this.inFlightPackages.has(key) &&
-          key !== this.completed?.snapshot.snapshot,
-      );
+      const evicted = this.evictablePackages();
       if (evicted === undefined)
         return Promise.reject(
           new ApiError(
@@ -1820,10 +1849,12 @@ export class DictionaryService {
     pending.then(
       () => {
         this.inFlightPackages.delete(snapshot.snapshot);
+        this.buildWaiter?.();
         this.retireSupersededSessions();
       },
       () => {
         this.inFlightPackages.delete(snapshot.snapshot);
+        this.buildWaiter?.();
         if (this.packageCache.get(snapshot.snapshot) === pending) {
           this.deleteCachedPackages(snapshot.snapshot);
           // A failed publication no longer protects its unpublished result.
@@ -1845,8 +1876,19 @@ export class DictionaryService {
   ): Promise<void> {
     const publish = this.publication.then(async () => {
       if (this.evaluationStopping) return;
-      const startingMetadata = await this.metadata();
-      if (startingMetadata.snapshot !== snapshot.snapshot) return;
+      // Beside a queue, each finished build that is newer becomes current.
+      // Otherwise only a build of the newest state does.
+      const queued = this.options.asyncMaterialization;
+      const captured = this.snapshotPositions.get(snapshot.snapshot);
+      const revision = async (id: string | null) =>
+        (id && (await this.coordinator.getSnapshotRevision(id))) || -1;
+      const publishable = async (metadata: StateMetadata) =>
+        metadata.snapshot === snapshot.snapshot ||
+        (queued &&
+          captured !== undefined &&
+          (await revision(snapshot.snapshot)) >
+            (await revision(metadata.materialized_snapshot)));
+      if (!(await publishable(await this.metadata()))) return;
       const view = this.options.selectedView ?? zeroView;
       // The build used this state. A missing one starts no evaluation here.
       const evaluation = await this.evaluationCache
@@ -1861,20 +1903,24 @@ export class DictionaryService {
       let completed = false;
       for (let attempt = 0; attempt < 20; attempt++) {
         const metadata = await this.metadata();
-        if (metadata.snapshot !== snapshot.snapshot) break;
+        if (!(await publishable(metadata))) break;
+        const position =
+          metadata.snapshot === snapshot.snapshot
+            ? metadata.position
+            : captured!;
         let published = metadata.materialized_snapshot === snapshot.snapshot;
         if (!published && this.coordinator.markMaterialized)
           published = await this.coordinator.markMaterialized(
             snapshot.snapshot,
-            metadata.position,
+            position,
           );
         else if (!published) {
           const state = await this.coordinator.load();
-          if (state.snapshot !== snapshot.snapshot) break;
+          if (state.revision !== metadata.revision) continue;
           const next = {
             ...state,
             revision: state.revision + 1,
-            materialized_position: state.position,
+            materialized_position: position,
             materialized_snapshot: snapshot.snapshot,
           };
           published = await this.coordinator.compareAndSwap(
@@ -1885,12 +1931,12 @@ export class DictionaryService {
           );
         }
         if (published) {
-          this.completed = { snapshot, position: metadata.position };
+          this.completed = { snapshot, position };
           keepIdentities?.();
-          this.snapshotPositions.set(snapshot.snapshot, metadata.position);
+          this.snapshotPositions.set(snapshot.snapshot, position);
           completed = true;
           try {
-            this.saveCheckpoint(snapshot, metadata.position, built);
+            this.saveCheckpoint(snapshot, position, built);
           } catch (error) {
             this.options.reportError?.(error);
           }
@@ -2103,6 +2149,7 @@ export class DictionaryService {
     this.releaseRetiredSessions();
   }
   private releaseRetiredSessions() {
+    this.buildWaiter?.();
     this.retiredSessions.delete(
       this.completed?.snapshot.snapshot +
         "|" +
@@ -2191,6 +2238,7 @@ export class DictionaryService {
       })
       .finally(() => {
         this.inFlightEvaluations.delete(key);
+        this.buildWaiter?.();
         this.sessionRepairs.delete(key);
         this.retireSupersededSessions();
       });
@@ -2255,6 +2303,20 @@ export class DictionaryService {
       ? null
       : value;
   }
+  private evictableEvaluation(protectedKey?: string): string | undefined {
+    const current =
+      this.completed?.snapshot.snapshot +
+      "|" +
+      (this.options.selectedView ?? zeroView);
+    return [...this.evaluationCache.keys()].find(
+      (candidate) =>
+        !this.inFlightEvaluations.has(candidate) &&
+        !this.sessionUses.has(candidate) &&
+        !this.inFlightPackages.has(candidate.split("|")[0]) &&
+        candidate !== current &&
+        candidate !== protectedKey,
+    );
+  }
   private evaluation(
     snapshot: Snapshot,
     view = this.options.selectedView ?? zeroView,
@@ -2273,7 +2335,7 @@ export class DictionaryService {
       this.repairSession(snapshot, view);
       return cached;
     }
-    if (this.inFlightEvaluations.size >= 2)
+    if (this.inFlightEvaluations.size >= 2 || this.buildWaiter)
       return Promise.reject(
         new ApiError(
           503,
@@ -2298,13 +2360,8 @@ export class DictionaryService {
             (left < right ? -1 : left > right ? 1 : 0),
         )
         .at(-1);
-      const evicted = [...this.evaluationCache.keys()].find(
-        (candidate) =>
-          !this.inFlightEvaluations.has(candidate) &&
-          !this.sessionUses.has(candidate) &&
-          !this.inFlightPackages.has(candidate.split("|")[0]) &&
-          candidate !== this.completed?.snapshot.snapshot + "|" + configured &&
-          (view === configured || candidate !== protectedKey),
+      const evicted = this.evictableEvaluation(
+        view === configured ? undefined : protectedKey,
       );
       if (evicted === undefined)
         return Promise.reject(
@@ -2334,9 +2391,11 @@ export class DictionaryService {
     result.then(
       () => {
         this.inFlightEvaluations.delete(key);
+        this.buildWaiter?.();
       },
       () => {
         this.inFlightEvaluations.delete(key);
+        this.buildWaiter?.();
         if (this.evaluationCache.get(key) === result) {
           this.evaluationCache.delete(key);
           this.failedPackageEvaluations.delete(key);

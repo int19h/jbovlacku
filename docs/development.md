@@ -328,7 +328,11 @@ The slices cover the evaluated state from the evaluation thread, the search pack
 The evaluation thread finds the places where the main thread can cut the state. The main thread then parses one range at a time.
 
 A reader keeps the last completed result until a build ends. A new write during a build is durable, and the server then builds the newest accepted state.
-A build of a snapshot that is no longer the newest does not become current.
+A finished build becomes current when it is newer than the current one, also when still newer writes wait. The stored revision of the snapshot decides which one is newer.
+So an accepted record counts at the latest after the rest of the running build and one more build, with any rhythm of writes. The completed state never goes back.
+The coordinator keeps the snapshot of the running build in the store until the build ends, besides the retained ones and the completed one.
+If reads of old pages hold both evaluation slots, the next build waits for one of them and then takes the newest state. While it waits, no other evaluation or package build starts.
+A service without a build queue publishes only a build of the newest state.
 
 The two evaluation slots do not reach far back, so an open page can ask for a snapshot whose evaluation is gone. For the identity answer without activity, `KeptIdentities` in `packages/service/src/kept-identities.ts` keeps the needed fields of the last four published snapshots under the selected view.
 These fields are the lifecycle maps that the answer reads and the profile registers. The server fills them when it publishes a build and when a start restores the completed state. They hold no evaluation, session, or snapshot.
