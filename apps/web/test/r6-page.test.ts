@@ -313,29 +313,34 @@ test("the typed-word check pages a 100000-definition word in batches", async ({
     null,
     { timeout: 300000 },
   );
-  await expect(list).toHaveCount(100000);
-  const targetRow = page
-    .locator('div[aria-label="Typed word"] ul.small > li')
-    .filter({
-      has: page.getByRole("link", {
-        name: "Definition 99950 is a book.",
-        exact: true,
-      }),
-    });
-  await expect(
-    page.getByRole("link", { name: "Definition 99999 is a book." }),
-  ).toBeVisible();
   // Each rendered batch focuses its first new row, including the final one.
-  await expect(targetRow).toBeFocused();
-  // A one-pixel tolerance absorbs sub-pixel rounding at the viewport edge.
-  await expect
-    .poll(() =>
-      targetRow.evaluate((active) => {
-        const rect = active.getBoundingClientRect();
-        return rect.top >= 0 && rect.bottom <= window.innerHeight + 1;
-      }),
-    )
-    .toBe(true);
+  // The last batch, its focus and its scroll are one step of the page, so one
+  // reading is enough. A locator would search all rows again for each check.
+  const end = await page.evaluate(() => {
+    const links = document.querySelectorAll<HTMLElement>(
+      'div[aria-label="Typed word"] ul.small li a',
+    );
+    const last = links[links.length - 1];
+    const active = document.activeElement!;
+    const rect = active.getBoundingClientRect();
+    return {
+      count: links.length,
+      last: last.textContent,
+      lastVisible: last.checkVisibility() && last.getClientRects().length > 0,
+      focused: active.matches('div[aria-label="Typed word"] ul.small > li')
+        ? active.textContent
+        : active.tagName,
+      // A one-pixel tolerance absorbs sub-pixel rounding at the viewport edge.
+      inView: rect.top >= 0 && rect.bottom <= window.innerHeight + 1,
+    };
+  });
+  expect(end).toEqual({
+    count: 100000,
+    last: "Definition 99999 is a book.",
+    lastVisible: true,
+    focused: "Definition 99950 is a book.",
+    inView: true,
+  });
 });
 
 test("a later language's rafsi row replaces the earlier one", async ({

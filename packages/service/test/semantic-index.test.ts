@@ -40,6 +40,7 @@ import {
 import { projectSemanticRecord } from "../src/semantic/storage.ts";
 import { semanticDocument } from "../src/semantic/records.ts";
 import type { Coordinator, Snapshot } from "../src/storage.ts";
+import { startTimeoutOnFetch } from "./fixtures/timeout-on-fetch.ts";
 
 before(async () =>
   initializeCore(
@@ -990,7 +991,7 @@ test("a lost sent response retains the shared charge and a distinct explicit ret
     }
   }));
 
-test("CLI teardown keeps stores and the directory lock until an abort-ignoring transport ends", async () => {
+test("CLI teardown keeps stores and the directory lock until an abort-ignoring transport ends", async (t) => {
   await mkdir(base, { recursive: true });
   const directory = await mkdtemp(join(base, "drain-"));
   const vectors = new SqliteVectorStore(join(directory, "vectors.sqlite"));
@@ -1009,9 +1010,11 @@ test("CLI teardown keeps stores and the directory lock until an abort-ignoring t
     { JVC_AI_ENABLED: "enabled" },
     async () => "disposable-test-key",
   )!;
+  const timeoutClock = startTimeoutOnFetch(t, 40);
   config.timeoutMs = 40;
   config.fetch = async () => {
     sends++;
+    timeoutClock.begin();
     await transport;
     return Response.json({
       model: "qwen/qwen3-embedding-8b",

@@ -2054,7 +2054,10 @@ test("B22: when 65 reviewers exist with the reader's own key sorting last, Score
     async ({ coreUrl, readerId }) => {
       const core = await import(coreUrl);
       await core.initializeCore();
-      const author = new Uint8Array(32).fill(215);
+      // New keys for each run: a second run on the same server must not add
+      // reviewers to the definitions of the first one.
+      const newSeed = () => crypto.getRandomValues(new Uint8Array(32));
+      const author = newSeed();
       const word = { language: "jbo", spelling: "brodabsixfive" };
       const wId = core.wordId(word);
       const makeBody = (label: string) => ({
@@ -2108,13 +2111,8 @@ test("B22: when 65 reviewers exist with the reader's own key sorting last, Score
       const events: unknown[] = [def65, def3];
       let lastId = def3.envelope.id;
       let picked = 0;
-      let counter = 1;
       while (picked < 64) {
-        const seed = new Uint8Array(32);
-        seed[0] = counter & 0xff;
-        seed[1] = (counter >> 8) & 0xff;
-        seed[2] = 0x65;
-        counter++;
+        const seed = newSeed();
         const id = core.identityFromSeed(seed);
         if (id >= readerId) continue;
         picked++;

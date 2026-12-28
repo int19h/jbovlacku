@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { PASSPHRASE, corePath, createIdentity } from "./helpers.ts";
+import { PASSPHRASE, blockServer, corePath, createIdentity } from "./helpers.ts";
 
 test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -192,11 +192,7 @@ test("two local votes name two definitions while offline", async ({ page }) => {
   await page
     .getByLabel("Sign from history saved in this browser only")
     .check();
-  let hits = 0;
-  await page.route("**/api/v1/**", (route) => {
-    hits += 1;
-    return route.abort();
-  });
+  const reads = await blockServer(page);
   await openReport(page);
   const list = page.getByRole("list", { name: "Own records in causal order" });
   const votes = list.getByRole("listitem").filter({ hasText: "endorsement" });
@@ -209,19 +205,18 @@ test("two local votes name two definitions while offline", async ({ page }) => {
   await box.check();
   const show = alpha.getByRole("button", { name: "Show record" });
   await show.focus();
-  const before = hits;
   await show.press("Enter");
   await expect(alpha).toContainText(ALPHA);
   await expect(show).toBeFocused();
   await expect(box).toBeChecked();
-  expect(hits).toBe(before);
+  expect(reads).toEqual([]);
   const betaShow = beta.getByRole("button", { name: "Show record" });
   await betaShow.focus();
   await betaShow.press("Enter");
   await expect(beta).toContainText(BETA);
   await expect(beta).toContainText("A short reason for the second vote.");
   await expect(betaShow).toBeFocused();
-  expect(hits).toBe(before);
+  expect(reads).toEqual([]);
 });
 
 test("two votes load their definitions one at a time", async ({ page }) => {

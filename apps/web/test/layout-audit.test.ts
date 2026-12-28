@@ -98,6 +98,20 @@ async function loaded(page: Page) {
 const reviewers = (page: Page) =>
   page.getByRole("region", { name: "Reviewers", exact: true });
 
+/**
+ * Each card that names reviewers shows their table. `fixture` is the number of
+ * such cards in the fixture. Other files of the same job can add judgments, so
+ * the page can name more.
+ */
+async function expectReviewerTables(page: Page, fixture: number) {
+  const named = await page
+    .locator("details.judgment-details > summary")
+    .filter({ hasText: /^\s*\d+ reviewers?\s*$/ })
+    .count();
+  expect(named, "cards with reviewers").toBeGreaterThanOrEqual(fixture);
+  await expect(reviewers(page)).toHaveCount(named);
+}
+
 async function open(page: Page, path: string) {
   await expectPolicyClean(page);
   const response = await page.goto(`${fixture().origin}${path}`);
@@ -460,6 +474,15 @@ async function checkTargets(
   expect
     .soft(data.entries.length, `${state}: nonempty inventory`)
     .toBeGreaterThan(8);
+  // The header and the footer alone have more than eight controls.
+  expect
+    .soft(
+      data.entries.filter((entry) =>
+        /(?:^| > )(?:main|dialog)\b/.test(entry.path),
+      ).length,
+      `${state}: controls of the page itself`,
+    )
+    .toBeGreaterThan(0);
   expect
     .soft(
       failures.map(
@@ -1202,14 +1225,14 @@ for (const viewport of [
         page.getByRole("region", { name: "cku for cukta", exact: true }),
       ).toContainText("Claimed by");
       await expandDetails(page);
-      await expect(reviewers(page)).not.toHaveCount(0);
+      await expectReviewerTables(page, 1);
       await check("rafsi-claims");
       await open(page, `/rafsi-pair/${encodeURIComponent(fixture().pair)}`);
       await expect(
         page.getByRole("region", { name: "cku for cukta", exact: true }),
       ).toContainText("Claimed by");
       await expandDetails(page);
-      await expect(reviewers(page)).not.toHaveCount(0);
+      await expectReviewerTables(page, 1);
       await check("rafsi-pair");
       await open(page, "/claim/vlacku");
       await page.getByLabel("Rafsi spelling", { exact: true }).fill("cku");
@@ -1972,7 +1995,7 @@ for (const viewport of [
       await open(page, `/word/${fixture().words.cukta}`);
       await expect(page.locator("article.definition").first()).toBeVisible();
       await expandDetails(page);
-      await expect(reviewers(page)).not.toHaveCount(0);
+      await expectReviewerTables(page, 4);
       await check("word-expanded");
       await page.getByRole("button", { name: /copy/i }).first().click();
       await check("word-copy");

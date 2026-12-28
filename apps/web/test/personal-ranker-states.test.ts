@@ -637,7 +637,14 @@ test("B11: publishing a record between a search and opening a row on the Node ev
   const seeded = await page.evaluate(async (coreUrl) => {
     const core = await import(coreUrl);
     await core.initializeCore();
-    const author = new Uint8Array(32).fill(181);
+    // A new key and a new search word for each run. On a server that has the
+    // records of an earlier run, the same records make no newer snapshot.
+    const author = crypto.getRandomValues(new Uint8Array(32));
+    const token =
+      "uniquepin" +
+      Array.from(author.slice(0, 8), (n) =>
+        String.fromCharCode(97 + (n % 26)),
+      ).join("");
     const vowels = ["a", "e", "i", "o", "u"];
     const events: any[] = [];
     for (let i = 0; i < 21; i++) {
@@ -661,7 +668,7 @@ test("B11: publishing a record between a search and opening a row on the Node ev
           {
             word: { language: "jbo", spelling },
             language: "en",
-            text: [[`Pinned search token uniquepintokenx item ${i}.`]],
+            text: [[`Pinned search token ${token} item ${i}.`]],
             frame: null,
             operands: [],
             glosses: [{ language: "en", text: `pinitem${i}`, sense: null }],
@@ -715,6 +722,7 @@ test("B11: publishing a record between a search and opening a row on the Node ev
       },
     );
     return {
+      token,
       initialEvents: events,
       initialLast: events.at(-1)!.envelope.id,
       bump,
@@ -723,7 +731,7 @@ test("B11: publishing a record between a search and opening a row on the Node ev
 
   await admitSigned(page, seeded.initialEvents, seeded.initialLast);
   await setViewMode(page, "personal");
-  await navigateInApp(page, "/search?q=uniquepintokenx&lang=en");
+  await navigateInApp(page, `/search?q=${seeded.token}&lang=en`);
   const defGroup = page.getByRole("region", { name: "Definitions" });
   await expect(defGroup.locator("article")).toHaveCount(20);
   await expect(
