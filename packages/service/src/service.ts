@@ -958,8 +958,8 @@ export class DictionaryService {
     for (const hash of await this.parts.list()) this.touchPart(hash, startupAt);
     const metadata = await this.metadata();
     const id = metadata.materialized_snapshot ?? metadata.snapshot;
+    await eventLoopTurn();
     if (id && this.options.checkpoints && this.options.coreVersion) {
-      await eventLoopTurn();
       const currentBase = await this.coordinator.getSnapshot(id);
       let candidate = currentBase
         ? {
