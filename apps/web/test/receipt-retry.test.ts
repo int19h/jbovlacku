@@ -16,6 +16,7 @@ import {
   corePath,
   createIdentity,
   createSuccessor,
+  tickHandoverApprovals,
   finger,
   hold,
   openWord,
@@ -1224,7 +1225,7 @@ test("a handover whose results cannot be saved yet shows them on every page", as
   await createIdentity(page);
   await page.getByRole("link", { name: "Start" }).click();
   await createSuccessor(page);
-  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  await tickHandoverApprovals(page);
   const { posts } = deliveryRequests(page);
   await abortOutboxWrites(page, "accepted", 1000);
   await page.getByRole("button", { name: "Sign the handover" }).click();
@@ -1643,7 +1644,7 @@ async function approvedNotice(page: Page, key: "selected" | "retired") {
   if (key === "retired") {
     await page.getByRole("link", { name: "Start" }).click();
     await createSuccessor(page);
-    for (const box of await page.getByRole("checkbox").all()) await box.check();
+    await tickHandoverApprovals(page);
     await page.getByRole("button", { name: "Sign the handover" }).click();
     await expect(
       page.getByRole("region", { name: "Handover status" }),
@@ -1795,7 +1796,7 @@ async function failedHandover(page: Page) {
   await createIdentity(page);
   await page.getByRole("link", { name: "Start" }).click();
   await createSuccessor(page);
-  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  await tickHandoverApprovals(page);
   await page.clock.install();
   const server = await busyServer(page);
   await page.getByRole("button", { name: "Sign the handover" }).click();
