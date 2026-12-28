@@ -972,6 +972,20 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     [...list.children]
       .map((n) => (n as HTMLElement).dataset.key)
       .filter((key): key is string => key !== undefined);
+  // The focus rule when a row leaves: the row with the same key takes the
+  // focus, else the nearest row that stays. Focus never moves the page.
+  const carryFocus = (old: HTMLElement, rows: HTMLElement[]) => {
+    const children = [...list.children];
+    const at = children.indexOf(old);
+    const near = (row: HTMLElement) => Math.abs(children.indexOf(row) - at);
+    const next =
+      rows.find((row) => row.dataset.key === old.dataset.key) ??
+      [...rows].sort((a, b) => near(a) - near(b))[0];
+    if (!next) return false;
+    next.tabIndex = -1;
+    next.focus({ preventScroll: true });
+    return true;
+  };
   /**
    * Puts the definitions in the order of one view, with its layer notes.
    * Existing nodes move; none is rebuilt. The node that holds focus never
@@ -1012,11 +1026,10 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     if (activeNode instanceof HTMLElement && list.contains(activeNode)) {
       const host = activeNode.closest(".definition");
       if (host instanceof HTMLElement && list.contains(host) && !keep.has(host)) {
-        const next = sequence.find((node) => node.classList.contains("definition"));
-        if (next) {
-          next.tabIndex = -1;
-          next.focus();
-        } else tabs.querySelector<HTMLElement>("[aria-current='true']")?.focus();
+        if (!carryFocus(host, sequence.filter((n) => n.classList.contains("definition"))))
+          tabs
+            .querySelector<HTMLElement>("[aria-current='true']")
+            ?.focus({ preventScroll: true });
       }
     }
     for (const child of [...list.children])
@@ -1085,8 +1098,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     if (document.activeElement !== control) return;
     const slot = control.closest(".definition, .claim-source");
     if (!(slot instanceof HTMLElement)) return;
-    slot.tabIndex = -1;
-    slot.focus();
+    carryFocus(control, [slot]);
   };
   const beginRetry = (key: string, control: HTMLButtonElement) => {
     if (!context.live()) return false;
@@ -1146,9 +1158,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       if (records.has(definition) || failures.has(definition)) continue;
       const block = blocks.get(definition);
       if (block && block.dataset.state !== "failed") continue;
-      blocks.set(definition, placeholder(definition));
+      install(definition, block, placeholder(definition));
     }
-    arrange(shown);
     if (list.querySelector(".definition") || !word.definitions.length) return;
     reading.hidden = false;
     if (!reading.isConnected) list.before(reading);
@@ -1353,10 +1364,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       const focused = document.activeElement;
       const hadFocus = focused !== null && previous.contains(focused);
       previous.replaceWith(card);
-      if (hadFocus) {
-        card.tabIndex = -1;
-        card.focus();
-      }
+      if (hadFocus) carryFocus(previous, [card]);
     }
     syncSummaries();
     syncRelated();

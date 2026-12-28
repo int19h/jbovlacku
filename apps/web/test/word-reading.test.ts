@@ -5,6 +5,7 @@ import {
   corePath,
   createIdentity,
   fixture,
+  settledWord,
 } from "./helpers.ts";
 
 /** A synthetic definition record signed with a disposable seed. */
@@ -1998,6 +1999,248 @@ test("a retried text shows a placeholder while the body is held", async ({
     releaseHold();
     await expect(page.getByText("Retried English", { exact: true })).toBeVisible();
     await expect(pending).toHaveCount(0);
+  } finally {
+    mode = "ok";
+    releaseHold();
+  }
+});
+
+/** Four long cards, so a reader can scroll to the second or the last one. */
+async function fourLongCards(page: Page) {
+  const records = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    const line = "A full definition line for the card height. ";
+    return [
+      make(91, 0, word, "en", { text: [["First long"], [line.repeat(36)]] }),
+      make(92, 1, word, "en", { text: [["Second long"], [line.repeat(8)]] }),
+      make(93, 2, word, "en", { text: [["Third long"], [line.repeat(8)]] }),
+      make(94, 3, word, "en", { text: [["Fourth long"], [line.repeat(36)]] }),
+    ];
+  });
+  const ids = records.map((record: any) => record.envelope.id);
+  await serveWord(page, records, wordPatch("brodatest", ids));
+  return { records, ids };
+}
+
+/** The definition row that holds the focus, and the place of the page. */
+const focusedKey = (page: Page) =>
+  page.evaluate(
+    () =>
+      document.activeElement?.closest(".definition")?.getAttribute("data-key") ??
+      null,
+  );
+const scrollPlace = (page: Page) => page.evaluate(() => Math.round(scrollY));
+
+test("a retry below the first card keeps its row and its place", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const { records, ids } = await fourLongCards(page);
+  let target = 1;
+  let mode: "fail" | "hold" | "ok" = "fail";
+  let releaseHold = () => {};
+  let holdGate = Promise.resolve();
+  await page.route("**/api/v1/bodies/**", async (route) => {
+    const url = decodeURIComponent(route.request().url());
+    if (!url.includes(records[target].envelope.header.content.hash))
+      return route.fallback();
+    if (mode === "hold") await holdGate;
+    if (mode === "fail")
+      return route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({
+          message: "The body store failed.",
+          code: "unavailable",
+        }),
+      });
+    return route.fallback();
+  });
+  try {
+    for (const index of [1, 3]) {
+      for (const how of ["mouse", "keyboard"] as const) {
+        target = index;
+        mode = "fail";
+        await page.goto("/word/brodatest?lang=en");
+        await settledWord(page);
+        const key = ids[index];
+        const row = page.locator(`.definition-list > [data-key="${key}"]`);
+        await expect(row).toHaveAttribute("data-state", "failed");
+        // The last row has little content below it. Anchoring its top would
+        // clamp the scroll, so anchor its bottom near the screen bottom.
+        await row.evaluate((node, last) => {
+          const rect = node.getBoundingClientRect();
+          scrollBy(0, last ? rect.bottom - (innerHeight - 40) : rect.top - 120);
+        }, index === 3);
+        const before = await scrollPlace(page);
+        expect(before).toBeGreaterThan(0);
+        mode = "hold";
+        holdGate = new Promise<void>((resolve) => (releaseHold = resolve));
+        const retry = row.getByRole("button", { name: "Retry reading" });
+        if (how === "mouse") await retry.click();
+        else {
+          await retry.evaluate((node) =>
+            (node as HTMLElement).focus({ preventScroll: true }),
+          );
+          await page.keyboard.press("Enter");
+        }
+        await expect(row).toHaveAttribute("data-state", "pending");
+        expect(await focusedKey(page), `${index} ${how} pending`).toBe(key);
+        expect(
+          Math.abs((await scrollPlace(page)) - before),
+          `${index} ${how} pending`,
+        ).toBeLessThanOrEqual(2);
+        mode = "ok";
+        releaseHold();
+        await expect(row).toHaveAttribute("data-state", "ready");
+        expect(await focusedKey(page), `${index} ${how} ready`).toBe(key);
+        expect(
+          Math.abs((await scrollPlace(page)) - before),
+          `${index} ${how} ready`,
+        ).toBeLessThanOrEqual(2);
+      }
+    }
+  } finally {
+    mode = "ok";
+    releaseHold();
+  }
+});
+
+test("a retry that fails again keeps its row and its place", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const { records, ids } = await fourLongCards(page);
+  const hash = records[1].envelope.header.content.hash;
+  let hold = false;
+  let releaseHold = () => {};
+  let holdGate = Promise.resolve();
+  await page.route("**/api/v1/bodies/**", async (route) => {
+    const url = decodeURIComponent(route.request().url());
+    if (!url.includes(hash)) return route.fallback();
+    if (hold) await holdGate;
+    return route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({
+        message: "The body store failed.",
+        code: "unavailable",
+      }),
+    });
+  });
+  await page.goto("/word/brodatest?lang=en");
+  await settledWord(page);
+  const key = ids[1];
+  const row = page.locator(`.definition-list > [data-key="${key}"]`);
+  await expect(row).toHaveAttribute("data-state", "failed");
+  await row.evaluate((node) =>
+    scrollBy(0, node.getBoundingClientRect().top - 120),
+  );
+  const before = await scrollPlace(page);
+  const retry = row.getByRole("button", { name: "Retry reading" });
+  hold = true;
+  holdGate = new Promise<void>((resolve) => (releaseHold = resolve));
+  await retry.click();
+  await expect(row).toHaveAttribute("data-state", "pending");
+  expect(await focusedKey(page), "pending").toBe(key);
+  expect(
+    Math.abs((await scrollPlace(page)) - before),
+    "pending",
+  ).toBeLessThanOrEqual(2);
+  releaseHold();
+  await expect(retry).toBeEnabled();
+  await expect(row).toHaveAttribute("data-state", "failed");
+  await expect(row).toContainText("Could not load this definition.");
+  expect(await focusedKey(page), "failed again").toBe(key);
+  expect(
+    Math.abs((await scrollPlace(page)) - before),
+    "failed again",
+  ).toBeLessThanOrEqual(2);
+});
+
+test("a retried claim keeps its row and its place", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const definitions = await build(page, definitionRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    const line = "A full definition line for the card height. ";
+    return [
+      make(81, 0, word, "en", { text: [["Long English"], [line.repeat(40)]] }),
+    ];
+  });
+  const claims = await build(page, claimRecord, (make) => {
+    const word = { language: "jbo", spelling: "brodatest" };
+    return [make(91, 0, word, "cku")];
+  });
+  const claim = claims[0].record;
+  const hash = claim.envelope.header.content.hash;
+  let mode: "fail" | "hold" | "ok" = "fail";
+  let releaseHold = () => {};
+  let holdGate = Promise.resolve();
+  const onClaimRow = () =>
+    page.evaluate(
+      () => document.activeElement?.closest(".claim-source") !== null,
+    );
+  await serveWord(
+    page,
+    [...definitions, claim],
+    wordPatch(
+      "brodatest",
+      definitions.map((record: any) => record.envelope.id),
+      {
+        assignments: [
+          {
+            id: claims[0].assignment,
+            claims: [claim.envelope.id],
+            status: "eligible",
+          },
+        ],
+      },
+    ),
+  );
+  await page.route("**/api/v1/bodies/**", async (route) => {
+    const url = decodeURIComponent(route.request().url());
+    if (!url.includes(hash)) return route.fallback();
+    if (mode === "hold") await holdGate;
+    if (mode === "fail")
+      return route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({
+          message: "The claim body failed.",
+          code: "unavailable",
+        }),
+      });
+    return route.fallback();
+  });
+  try {
+    await page.goto("/word/brodatest?lang=en");
+    const row = page.locator(".claim-source").first();
+    await expect(row).toContainText("Could not load this claim.");
+    // The row starts partly above the screen. A focus that scrolls would
+    // pull it down; the button stays in view, so the click does not scroll.
+    await row.evaluate((node) =>
+      scrollBy(0, node.getBoundingClientRect().top + 20),
+    );
+    const before = await scrollPlace(page);
+    expect(before).toBeGreaterThan(0);
+    mode = "hold";
+    holdGate = new Promise<void>((resolve) => (releaseHold = resolve));
+    await row.getByRole("button", { name: "Retry reading" }).click();
+    // While the retry is out the parked focus stays on this row, and the
+    // page does not move.
+    expect(await onClaimRow(), "held").toBe(true);
+    expect(
+      Math.abs((await scrollPlace(page)) - before),
+      "held",
+    ).toBeLessThanOrEqual(2);
+    mode = "ok";
+    releaseHold();
+    await expect(page.locator(".rafsi-line a[href='/rafsi/cku']")).toBeVisible();
+    expect(await onClaimRow(), "loaded").toBe(true);
+    await expect(row).toBeInViewport();
   } finally {
     mode = "ok";
     releaseHold();
