@@ -1,5 +1,6 @@
 import { statusFixture, statusFixtures } from "./status-fixture.ts";
 import { test, expect, type Page } from "@playwright/test";
+import { openInApp } from "./retire-rig.ts";
 import {
   acceptFirstSignature,
   corePath,
@@ -445,7 +446,7 @@ test("a compare link names the comparison only when it shows one with the parent
   );
 });
 
-test("a rafsi claim without a key ends on the word page that the claim opens", async ({
+test("a rafsi claim ends on the word page that the claim opens", async ({
   page,
 }) => {
   // The claim stays in this browser. A claim on the shared test server
@@ -454,16 +455,13 @@ test("a rafsi claim without a key ends on the word page that the claim opens", a
   await page.route("**/api/v1/**", (route) =>
     route.request().method() === "POST" ? route.abort() : route.continue(),
   );
-  await page.goto("/claim/cukta");
+  await createIdentity(page);
+  await openInApp(page, "/claim/cukta");
   await page.getByLabel("Rafsi spelling").fill("cuk");
   await page.getByRole("button", { name: "Check claims and preview" }).click();
   await page
     .getByRole("button", { name: "Sign and publish the claim" })
     .click();
-  await expect(page).toHaveURL(/\/identity$/);
-  await page.getByLabel("New passphrase", { exact: true }).fill(PASSPHRASE);
-  await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
-  await page.getByRole("button", { name: "Create a key" }).click();
   await acceptFirstSignature(page);
   await expect(page.getByRole("status")).toContainText(
     "The claim is signed and saved here.",

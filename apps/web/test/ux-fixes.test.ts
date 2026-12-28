@@ -1588,6 +1588,9 @@ test("held Enter: empty-field dialogs do not validate or insert lines on open, a
   await reportDialog
     .getByRole("button", { name: "Cancel", exact: true })
     .click();
+  await page
+    .getByRole("button", { name: "Discard report", exact: true })
+    .click();
   await expect(reportDialog).toHaveCount(0);
 });
 

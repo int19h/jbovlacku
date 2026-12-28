@@ -43,7 +43,8 @@ import {
 } from "../data/saved-package.ts";
 import { forgetWord, getWord, loadRecord } from "../data/api.ts";
 import { createApproval } from "../lib/approval.ts";
-import { signingTurn } from "../app/signing-turn.ts";
+import { previewAgain, signingTurn } from "../app/signing-turn.ts";
+import { needsKey } from "../components/needs-key.ts";
 import type { PackageEntryV2, RafsiBody } from "../model/types.ts";
 import { identityLink } from "../components/attribution.ts";
 import {
@@ -544,6 +545,27 @@ export async function claimPage(
     main.append(p("This link names no word.", "notice"));
     return;
   }
+  // Nobody writes a text here that then has to survive the creation of a key.
+  if (!app.session.storageAvailable) {
+    main.append(
+      p(
+        "Browser storage is unavailable, so a rafsi claim cannot be signed or kept.",
+        "notice",
+      ),
+    );
+    return;
+  }
+  if (!app.session.backup) await app.session.refreshKey();
+  if (!context.live()) return;
+  if (!app.session.backup) {
+    main.append(
+      needsKey(
+        "You need a key to sign a rafsi claim.",
+        "After you create or import a key, go back to this word to write your claim.",
+      ),
+    );
+    return;
+  }
   const form = el("form", { class: "card", style: "margin-top:16px" });
   const rafsi = field("Rafsi spelling", {
     lang: "jbo",
@@ -587,7 +609,7 @@ export async function claimPage(
   );
   main.append(form);
   const previewBox = el("div");
-  const approval = createApproval();
+  const approval = createApproval(() => app.session.identity);
   let generation = 0;
   const changed = el("p", {
     class: "notice",
@@ -596,7 +618,7 @@ export async function claimPage(
   changed.hidden = true;
   main.append(changed, previewBox);
   // Any edit ends the lookup and the preview, including one that restores the old spelling.
-  form.addEventListener("input", () => {
+  const dropPreview = () => {
     const showing =
       previewBox.childElementCount > 0 ||
       competition.childElementCount > 0 ||
@@ -608,13 +630,13 @@ export async function claimPage(
     competition.replaceChildren();
     form.inert = false;
     submit.disabled = false;
-    if (app.session.pending?.description.startsWith("Claiming "))
-      app.session.pending = null;
     changed.hidden = !showing;
-  });
+  };
+  form.addEventListener("input", dropPreview);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const seen = generation;
+    if (!previewAgain(app, approval)) return;
     changed.hidden = true;
     previewBox.replaceChildren();
     const value = authorSpelling(rafsi.input.value);
@@ -677,6 +699,7 @@ export async function claimPage(
           ),
         );
       const pair = claim.action.assignment;
+      const key = app.session.identity;
       const preview = el("div", { class: "card", style: "margin-top:12px" });
       preview.append(
         el("h2", { class: "section", style: "margin-top:0", text: "Preview" }),
@@ -704,12 +727,16 @@ export async function claimPage(
           await signingTurn({
             app,
             approval,
-            generation: () => generation,
             facts: () => ({
               live: form.isConnected,
               ready: true,
               approved: preview.isConnected,
+              key,
             }),
+            outdated() {
+              dropPreview();
+              submit.focus();
+            },
             inert: form,
             button: go,
             description: `Claiming ${value} for ${spelling} and endorsing that pair`,
@@ -723,7 +750,7 @@ export async function claimPage(
             success: `Published the claim ${value} for ${spelling} with your endorsement.`,
             saved:
               "The claim is signed and saved here. Delivery is not finished. See Not delivered.",
-            forget: () => {
+            committed: () => {
               if (typeof claim.action.word === "string")
                 forgetWord(claim.action.word);
             },

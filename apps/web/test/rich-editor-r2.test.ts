@@ -484,6 +484,7 @@ for (const kind of ["word", "identity", "rafsi"] as const) {
 }
 
 test("whitespace-only report explanations stay empty", async ({ page }) => {
+  await createIdentity(page);
   await page.goto(
     `/identity/${encodeURIComponent(fixture().identities.author)}`,
   );

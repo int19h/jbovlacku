@@ -297,6 +297,7 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
       try {
         scope = checkedScope(scope);
         if (chosen === "private") {
+          if (!app.session.identity) await app.session.refreshKey();
           if (mode === "trust" && !app.session.identity) {
             app.announce(
               "Create or restore a key on Your key before saving private trust.",

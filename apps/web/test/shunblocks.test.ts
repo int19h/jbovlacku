@@ -6,6 +6,7 @@ import {
   fixture,
   openWord,
   PASSPHRASE,
+  unlockIfAsked,
 } from "./helpers.ts";
 
 /**
@@ -60,19 +61,6 @@ async function openDetails(page: Page, definitionText: string) {
     await expect(details.locator("tbody tr").first()).toBeVisible();
   }).toPass();
 }
-/** A locked key asks for the passphrase before the first-signature notice. */
-async function unlockIfAsked(page: Page) {
-  const unlock = page.getByRole("dialog", { name: "Unlock your key" });
-  const first = page.getByRole("dialog", {
-    name: "Before your first public signature",
-  });
-  await expect(unlock.or(first)).toBeVisible();
-  if (await unlock.isVisible()) {
-    await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
-    await unlock.getByRole("button", { name: "Unlock" }).click();
-  }
-}
-
 test("every personal ranking sends a version 2 overlay with the session identity as issuer, the saved preferences stay version 1, and another identity or no identity gives another digest", async ({
   page,
 }) => {
