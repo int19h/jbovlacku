@@ -534,6 +534,35 @@ test("a field that acts when the author leaves it also acts when the page goes a
   expect((await stored(page)).places.map((p: any) => p.index)).toEqual([2, 12]);
 });
 
+test("a hidden page saves such a field, and a reload asks first", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  const code = page.getByLabel("Language tag of row 1");
+  await openDraft(page, "/new/gismu", {
+    gismu: generator(null, [source("a", "eng", "run")]),
+  });
+  await code.fill("swe");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+  });
+  await expect
+    .poll(async () => (await stored(page)).gismu.rows[0].language)
+    .toBe("swe");
+  await code.fill("fra");
+  expect(
+    await page.evaluate(() => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    }),
+  ).toBe(true);
+});
+
 const weights = (page: Page) => page.getByLabel("Weights", { exact: true });
 const rows = async (page: Page) => (await stored(page)).gismu.rows;
 
