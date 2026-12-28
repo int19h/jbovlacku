@@ -53,8 +53,9 @@ The [operator guide](operator.md) describes health checks, restarts, and the fil
 
 The Node.js server uses local object files and SQLite for admission, receipts, snapshots, search packages, and dictionary API reads.
 `GET /api/v1/recent` serves rows recorded on the first public admission of a native definition or rafsi claim.
-The service can export and restore that log as an ordered member.
-The backup command for this member is not built yet. A policy that removes withheld text is not built yet.
+One command saves the dictionary, that log, the local policy, the loaded view and the spending records to one archive, also beside a running server.
+Two more forms check an archive and build a new data directory from it offline. The [operator guide](operator.md#save-the-dictionary-and-restore-it) describes them.
+A policy that removes withheld text is not built yet. No backup runs by itself, and no command sends an archive to another host.
 Derived search package parts live in `package-parts/`, package manifests are served from memory, and parts outside cached package sets are deleted 60 minutes after their last reference.
 The native `jvc` command reads, writes, validates, and merges dictionary carriers. It also reads exact committed Git trees locally.
 Carrier reads and `jvc` file inputs have no total size quota by default. Optional local quotas can be set with the carrier `*_with_limits` forms. The `jvc --input-limit BYTES` flag applies only to direct FILE arguments, including `--selection FILE` and `--policy FILE` arguments. Carrier DIRECTORY and REPOSITORY reads use `ReadLimits`, not that flag. Per-file and per-record bounds stay in force, and JSONL inputs are read one record at a time.

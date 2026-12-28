@@ -11,6 +11,8 @@ export interface ApprovalFacts {
   ready: boolean;
   /** Every required approval for this preview is checked. */
   approved: boolean;
+  /** The key that the preview or the approval was made for. */
+  key: string | undefined;
 }
 
 export interface ApprovalAttempt {
@@ -22,7 +24,8 @@ export interface Approval {
   advance(): void;
   /**
    * True when the facts allow a signature.
-   * With an attempt, that attempt must still be the current one at its revision.
+   * With an attempt, that attempt must still be the current one at its revision,
+   * and its key must still be the one that signs.
    */
   holds(facts: ApprovalFacts, attempt?: ApprovalAttempt): boolean;
   /** True when that attempt is still the current one at its revision. */
@@ -35,21 +38,27 @@ export interface Approval {
   end(attempt: ApprovalAttempt): void;
   /** Ends the current attempt. Returns false when there was none. */
   cancel(): boolean;
+  /** This attempt is signed and saved. Only a change allows another signature. */
+  save(attempt: ApprovalAttempt): void;
+  /** True while the form still holds what it signed and saved last. */
+  saved(): boolean;
   /** The same check as the signature. A second call for this attempt stays frozen. */
   freeze(facts: ApprovalFacts, attempt: ApprovalAttempt): boolean;
   /** True after freeze until end or cancel of that attempt. */
   frozen(): boolean;
 }
 
-export function createApproval(): Approval {
+/** `signer` names the key that signs now. An approval never passes to another key. */
+export function createApproval(signer: () => string | undefined): Approval {
   let revision = 0;
   let current: ApprovalAttempt | null = null;
   let held: ApprovalAttempt | null = null;
+  let done: number | null = null;
   const owns = (attempt: ApprovalAttempt) =>
     current === attempt && attempt.revision === revision;
   const holds = (facts: ApprovalFacts, attempt?: ApprovalAttempt) => {
     if (!facts.live || !facts.ready || !facts.approved) return false;
-    return attempt ? owns(attempt) : true;
+    return attempt ? owns(attempt) && facts.key === signer() : true;
   };
   return {
     advance() {
@@ -59,7 +68,7 @@ export function createApproval(): Approval {
     owns,
     idle: () => current === null,
     begin(facts) {
-      if (current || !holds(facts)) return null;
+      if (current || done === revision || !holds(facts)) return null;
       const attempt = { revision };
       current = attempt;
       return attempt;
@@ -74,6 +83,10 @@ export function createApproval(): Approval {
       current = null;
       return true;
     },
+    save(attempt) {
+      done = attempt.revision;
+    },
+    saved: () => done === revision,
     freeze(facts, attempt) {
       if (!holds(facts, attempt)) return false;
       held = attempt;

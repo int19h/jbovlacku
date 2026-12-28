@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { corePath, fixture } from "./helpers.ts";
+import { corePath, createIdentity, fixture } from "./helpers.ts";
 
 const INVALID =
   "The search package is invalid. Search this server or download another package.";
@@ -79,6 +79,7 @@ for (const [label, saved] of savedPackages) {
   test(`the claim page reports ${label} instead of crashing`, async ({
     page,
   }) => {
+    await createIdentity(page);
     await seed(page, saved);
     await blockDownloads(page);
     await page.goto("/claim/cukta");
@@ -645,6 +646,7 @@ test("the rafsi and claim pages keep a valid package beside a stored null", asyn
   await expect(
     page.getByRole("region", { name: "cuk for cukta" }),
   ).toBeVisible();
+  await createIdentity(page);
   await page.goto("/claim/broda");
   await page.getByLabel("Rafsi spelling").fill("cuk");
   await page.getByRole("button", { name: "Check claims and preview" }).click();

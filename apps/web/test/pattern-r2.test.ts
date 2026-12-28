@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { createIdentity } from "./helpers.ts";
 import { resolve } from "node:path";
 import { installSearchWorkerGate } from "./pattern-worker-gate.ts";
 const corePath = `/@fs${resolve("packages/core/src/browser.ts")}`;
@@ -290,7 +291,7 @@ test("truncated rafsi conflict counts disclose their lower bound", async ({
 test("literal proposed slash and wildcard rafsi reach the claim preview", async ({
   page,
 }) => {
-  await page.goto("/");
+  await createIdentity(page);
   await page.evaluate(
     async (pkg) => {
       const { LocalStore } = await import(String("/src/data/store.ts"));

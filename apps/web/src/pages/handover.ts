@@ -224,8 +224,8 @@ export async function handoverPage(
   let successor: { backup: KeyBackup; key: CryptoKey } | null = null;
   let successorTested = false;
   let testingBackup = false;
-  const handoverApproval = createApproval();
-  const recoveryApproval = createApproval();
+  const handoverApproval = createApproval(() => session.identity);
+  const recoveryApproval = createApproval(() => session.identity);
   const acknowledgments = { fingerprint: false, retire: false, unseen: false };
   const resetApprovals = () => {
     acknowledgments.fingerprint = false;
@@ -293,6 +293,7 @@ export async function handoverPage(
       acknowledgments.fingerprint &&
       acknowledgments.retire &&
       acknowledgments.unseen,
+    key: old.identity,
   });
   const renderKey = () => {
     keyBox.replaceChildren();
@@ -746,6 +747,7 @@ export async function handoverPage(
       live: context.live(),
       ready: Boolean(file.input.files?.length),
       approved: fingerprint && hidden,
+      key: old.identity,
     });
     const refresh = () => {
       if (recoveryApproval.frozen()) return;
@@ -1082,7 +1084,7 @@ export async function handoverPage(
       app.announce(message);
     };
     try {
-      await session.requireUnlocked("The handover", async () => {
+      const run = async () => {
         ran = true;
         if (!context.live() || !handoverApproval.owns(attempt)) return;
         returnFocus = document.activeElement === sign;
@@ -1174,6 +1176,10 @@ export async function handoverPage(
         navigated = true;
         navigate("/identity");
         app.announce(switched(copy.old, copy.successor));
+      };
+      await session.requireUnlocked("The handover", run, {
+        key: copy.old,
+        refused: () => showChanged(null, SELECTED),
       });
       if (!ran && context.live() && handoverApproval.owns(attempt)) {
         handoverApproval.end(attempt);

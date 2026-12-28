@@ -84,6 +84,11 @@ export default defineConfig({
       use: { browserName: "firefox" },
     },
     {
+      name: "firefox-kept-reports",
+      testMatch: /kept-reports\.test\.ts/,
+      use: { browserName: "firefox" },
+    },
+    {
       name: "firefox-kept-drafts",
       testMatch: /kept-drafts\.test\.ts/,
       use: { browserName: "firefox" },

@@ -51,6 +51,8 @@ for (const cancel of ["dialog", "lock", "pagehide", "replacement"] as const) {
             actions++;
           },
         );
+        while (!document.querySelector("dialog"))
+          await new Promise((resolve) => setTimeout(resolve));
         const dialog = document.querySelector("dialog")!;
         (
           dialog.querySelector("input[type=password]") as HTMLInputElement

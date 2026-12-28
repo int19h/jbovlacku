@@ -52,6 +52,8 @@ export class Session {
   private preferenceStatusListeners = new Set<(message: string) => void>();
   /** Set by a resumed action that navigates: the next render keeps the status line. */
   preserveStatusOnce = false;
+  /** Says a message in the status line. The shell sets it. */
+  announce: (message: string) => void = () => {};
   /** Counts announcements in the status line. The shell advances it. */
   announcements = 0;
   /** A pending action to resume after the key is created or unlocked. */
@@ -109,6 +111,25 @@ export class Session {
   }
   private changed() {
     for (const listener of this.listeners) notifyListener(listener, this);
+  }
+  /**
+   * Reads the selected key again, because another tab can create, import or
+   * hand over a key. The key of this tab stays unlocked if it is still selected.
+   */
+  async refreshKey() {
+    if (!this.storageAvailable) return;
+    const before = this.backup;
+    const selected = await this.store
+      .get<KeyBackup>("keys", "selected")
+      .catch(() => before);
+    if (
+      this.backup !== before ||
+      JSON.stringify(selected) === JSON.stringify(before)
+    )
+      return;
+    this.backup = selected;
+    if (selected?.identity === before?.identity) this.changed();
+    else this.lock();
   }
   get unlocked() {
     return Boolean(this.backup && this.workingKey);
@@ -344,13 +365,7 @@ export class Session {
     try {
       await this.store.installIdentity(candidate, mode);
     } catch (error) {
-      if (error instanceof IdentityConflictError) {
-        const selected = await this.store.get<KeyBackup>("keys", "selected");
-        if (selected?.identity !== this.backup?.identity) {
-          this.backup = selected;
-          this.lock();
-        }
-      }
+      if (error instanceof IdentityConflictError) await this.refreshKey();
       throw error;
     }
   }
@@ -427,35 +442,54 @@ export class Session {
   /**
    * Makes sure that a working key is available, then runs the action.
    * Without a key, the action waits at /identity and resumes after creation or unlock.
+   * The choice was made for `key`, by default the key at the press. No other key
+   * signs it. Then `refused` shows the reason, by default in the status line.
    */
   async requireUnlocked(
     description: string | ChoiceDescription,
     run: () => Promise<void>,
+    {
+      key = this.identity,
+      refused = this.announce,
+    }: { key?: string; refused?: (message: string) => unknown } = {},
   ) {
     const choice: ChoiceDescription =
       typeof description === "string" ? { label: description } : description;
+    const keyChanged = async () => {
+      await this.refreshKey();
+      if (!key || !this.identity || key === this.identity) return false;
+      const now = shortIdentity(this.identity);
+      await refused(
+        `The key ${shortIdentity(key)} was handed over to ${now} in another tab. Nothing was signed. The next signature here is by ${now}.`,
+      );
+      return true;
+    };
+    const returnTo = returnPath(
+      location.pathname + location.search + location.hash,
+    );
+    if (await keyChanged()) return;
     if (this.unlocked) {
       await run();
       return;
     }
-    if (!this.storageAvailable)
-      throw new Error(
+    if (!this.storageAvailable) {
+      await refused(
         "Browser storage is unavailable. Restore storage access and reload before signing.",
       );
+      return;
+    }
     if (!this.backup) {
       this.pending = {
         description: choice.label,
         choice,
         run,
-        returnTo: returnPath(
-          location.pathname + location.search + location.hash,
-        ),
+        returnTo,
       };
       navigate("/identity");
       return;
     }
     const unlocked = await this.unlockDialog(choice);
-    if (unlocked) await run();
+    if (unlocked && !(await keyChanged())) await run();
   }
   /** Runs the pending action after a key is available. */
   async resumePending() {
@@ -466,9 +500,8 @@ export class Session {
     const before = location.href;
     const announced = this.announcements;
     await pending.run();
-    // An action that chose its own page, such as a rafsi claim that opens
-    // the word, keeps that page. Otherwise the reader goes back to the page
-    // the action came from.
+    // A page that the reader opened meanwhile stays. Otherwise the reader
+    // goes back to the page the action came from.
     if (navigationCount() !== requests || location.href !== before) return true;
     const target = pending.returnTo ? returnPath(pending.returnTo) : null;
     if (

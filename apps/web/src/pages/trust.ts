@@ -206,7 +206,7 @@ async function ruleLists(
       "Undo",
       async () => {
         const identity = shown()?.history.identity;
-        if (undo.disabled || identity !== app.session.identity) return;
+        if (undo.disabled) return;
         undo.disabled = true;
         try {
           await app.session.requireUnlocked(
@@ -225,6 +225,7 @@ async function ruleLists(
                 await import("../components/trustpanel.ts");
               app.announce(publicClearOutcome(result));
             },
+            { key: identity },
           );
         } catch (error) {
           app.announce(describe(error));

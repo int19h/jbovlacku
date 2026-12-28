@@ -58,6 +58,18 @@ export async function createIdentity(page: Page, passphrase = PASSPHRASE) {
     return new LocalStore().get("keys", "selected");
   });
 }
+/** A locked key asks for the passphrase before the first-signature notice. */
+export async function unlockIfAsked(page: Page) {
+  const unlock = page.getByRole("dialog", { name: "Unlock your key" });
+  const first = page.getByRole("dialog", {
+    name: "Before your first public signature",
+  });
+  await expect(unlock.or(first)).toBeVisible();
+  if (await unlock.isVisible()) {
+    await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
+    await unlock.getByRole("button", { name: "Unlock" }).click();
+  }
+}
 /**
  * Accepts the one-time first-signature explanation when it appears. Without a
  * label it presses whichever signing button the action shows. A test about the

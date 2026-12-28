@@ -1,5 +1,5 @@
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, realpath, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { durableDirectory } from "./storage.ts";
 
@@ -24,6 +24,17 @@ async function readLockOwner(
   return null;
 }
 
+/** A restore works under this name and removes it with its last rename. */
+export const INCOMPLETE_RESTORE = ".restore-incomplete";
+export const RESTORE_ROLE = "restore";
+
+export async function refuseIncompleteRestore(directory: string) {
+  if (basename(await realpath(directory)).endsWith(INCOMPLETE_RESTORE))
+    throw new Error(
+      `The directory holds an incomplete restore: ${directory}. Delete it and restore again.`,
+    );
+}
+
 /**
  * The Node server, offline loader, and operator commands share one exclusive
  * OS-level SQLite lock on `.node-data-lock.sqlite`. The kernel drops the lock
@@ -31,6 +42,7 @@ async function readLockOwner(
  */
 export async function lockDataDirectory(directory: string, role: string) {
   await durableDirectory(directory);
+  if (role !== RESTORE_ROLE) await refuseIncompleteRestore(directory);
   const lockPath = join(directory, ".node-data-lock.sqlite");
   const ownerPath = join(directory, ".node-data-lock.owner");
   const database = new DatabaseSync(lockPath);
