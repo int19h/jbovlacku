@@ -1303,13 +1303,23 @@ test("a fast word shows no loading row", async ({ page }) => {
     ];
   });
   await page.addInitScript(() => {
-    let sawPending = false;
+    // A loading row is allowed once a text has been out for 150 ms. The page
+    // starts that wait when it builds the list, so the clock starts there.
+    // Before that, a row would be one that a fast word shows and takes away.
+    let built = 0;
+    let early = false;
     const watch = () => {
-      if (document.querySelector(".definition-list [data-state='pending']"))
-        sawPending = true;
+      if (!built && document.querySelector(".definition-list"))
+        built = performance.now();
+      if (
+        built &&
+        document.querySelector(".definition-list [data-state='pending']") &&
+        performance.now() - built < 150
+      )
+        early = true;
     };
-    (window as any).__sawPending = () => sawPending;
-    const start = () => {
+    (window as any).__earlyPending = () => early;
+    const begin = () => {
       if (!document.documentElement) return;
       watch();
       new MutationObserver(watch).observe(document.documentElement, {
@@ -1319,8 +1329,8 @@ test("a fast word shows no loading row", async ({ page }) => {
         attributeFilter: ["data-state"],
       });
     };
-    if (document.documentElement) start();
-    else document.addEventListener("DOMContentLoaded", start);
+    if (document.documentElement) begin();
+    else document.addEventListener("DOMContentLoaded", begin);
   });
   await serveWord(
     page,
@@ -1330,10 +1340,16 @@ test("a fast word shows no loading row", async ({ page }) => {
       records.map((record: any) => record.envelope.id),
     ),
   );
+  // The header lands well before the text, so a page that draws a row at once
+  // would show one. The text still arrives inside 150 ms of the page.
+  await page.route("**/api/v1/bodies/**", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await route.fallback();
+  });
   await page.goto("/word/brodatest?lang=en");
   await expect(page.getByText("Fast English", { exact: true })).toBeVisible();
   await expect(page.getByText("Fast second", { exact: true })).toBeVisible();
-  expect(await page.evaluate(() => (window as any).__sawPending())).toBe(false);
+  expect(await page.evaluate(() => (window as any).__earlyPending())).toBe(false);
 });
 
 test("a slow body does nothing after the reader leaves the word", async ({
