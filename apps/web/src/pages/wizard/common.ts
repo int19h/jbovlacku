@@ -128,6 +128,7 @@ export function numberField(
     wrapper.querySelector("label")!.textContent;
   // A field of the type "number" would hide a text that it cannot read.
   input.inputMode = "numeric";
+  input.size = 6;
   const kept = owner.typed?.[key];
   if (kept) {
     kept.label = label;
