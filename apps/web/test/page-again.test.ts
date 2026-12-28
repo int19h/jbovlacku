@@ -358,10 +358,9 @@ for (const [name, size] of [
     const wide = () =>
       page.evaluate(() => document.documentElement.scrollWidth);
     const before = await wide();
-    await openInApp(page, "/about");
-    // The results come back from the history, and each row reads its word.
-    const server = await start(page, EVALUATING);
-    await page.reload();
+    await page.goto("/about");
+    // The search answers, and then each row fails to read its word.
+    const server = await start(page, /\/api\/v1\/(?:manifest|words\/)/);
     await page.evaluate(() => {
       const scope = window as any;
       scope.spoken = [];
@@ -378,7 +377,7 @@ for (const [name, size] of [
         characterData: true,
       });
     });
-    await page.goBack();
+    await openInApp(page, url);
     await expect(hits.nth(3)).toBeVisible();
     await expect(again(page)).toContainText(BY_ITSELF);
     const polls = server.polls();
@@ -397,10 +396,15 @@ for (const [name, size] of [
           focused.y >= bar.y + bar.height,
       ).toBe(true);
     }
-    await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
-    await page.waitForTimeout(200);
-    const bar = await box(again(page));
-    const last = await box(page.locator("main .missing-line"));
-    expect(last.y + last.height).toBeLessThanOrEqual(bar.y + 1);
+    // Firefox scrolls back to a focused link, also on a page without a notice.
+    await expect(async () => {
+      await page.evaluate(() => {
+        (document.activeElement as HTMLElement).blur();
+        scrollTo(0, document.body.scrollHeight);
+      });
+      const bar = await box(again(page));
+      const last = await box(page.locator("main .missing-line"));
+      expect(last.y + last.height).toBeLessThanOrEqual(bar.y + 1);
+    }).toPass({ timeout: 5000 });
     expect(await wide()).toBe(before);
   });
