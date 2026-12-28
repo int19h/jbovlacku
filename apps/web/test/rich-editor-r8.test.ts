@@ -272,8 +272,11 @@ test("a key pressed while a dialog closes keeps its focus move", async ({
     const closed = new Promise((resolve) =>
       node.addEventListener("close", resolve, { once: true }),
     );
+    const focused = () =>
+      document.activeElement!.ariaLabel ??
+      document.activeElement!.textContent!.trim();
     node.close();
-    const returned = document.activeElement!.getAttribute("aria-label");
+    const returned = focused();
     document.activeElement!.dispatchEvent(
       new KeyboardEvent("keydown", {
         key: "ArrowRight",
@@ -281,7 +284,7 @@ test("a key pressed while a dialog closes keeps its focus move", async ({
         cancelable: true,
       }),
     );
-    const moved = document.activeElement!.getAttribute("aria-label");
+    const moved = focused();
     await closed;
     return [returned, moved];
   });
