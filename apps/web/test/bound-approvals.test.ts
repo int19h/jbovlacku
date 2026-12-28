@@ -380,3 +380,33 @@ test("leaving the key page abandons the waiting claim", async ({ page }) => {
   await expect(page.getByText("Unlocked", { exact: true })).toBeVisible();
   expect(JSON.stringify(await outboxBodies(page))).not.toContain('"rafsi":"gen"');
 });
+
+test("leaving the key page during a resumed claim's history check signs nothing", async ({
+  page,
+}) => {
+  await page.goto("/claim/gerna");
+  await page.getByLabel("Rafsi spelling").fill("gen");
+  await page.getByRole("button", { name: "Check claims and preview" }).click();
+  await expect(
+    page.getByRole("button", { name: "Sign and publish the claim" }),
+  ).toBeVisible();
+  const held = await park(page, "**/api/v1/identity-heads/**");
+  try {
+    await page
+      .getByRole("button", { name: "Sign and publish the claim" })
+      .click();
+    await expect(page.getByText(/Claiming gen for gerna/)).toBeVisible();
+    await page.getByLabel("New passphrase", { exact: true }).fill(PASSPHRASE);
+    await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
+    await page.getByRole("button", { name: "Create a key" }).click();
+    await acceptFirstSignature(page);
+    await held.until(1);
+    // The claim resumes on the key page; leaving it ends the attempt.
+    await openInApp(page, "/about");
+    held.finish(0);
+    await expect(status(page)).toHaveText("Review the changes before signing.");
+    expect(JSON.stringify(await outboxBodies(page))).not.toContain('"rafsi":"gen"');
+  } finally {
+    held.finishAll();
+  }
+});

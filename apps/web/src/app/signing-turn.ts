@@ -37,9 +37,14 @@ export async function signingTurn(t: SigningTurn): Promise<void> {
   const seen = t.generation();
   t.button.disabled = true;
   let runStartedLive = false;
+  let navigationBefore = 0;
   const stale = () => seen !== t.generation() || !t.approval.owns(started);
   const review = () => {
     if (stale()) throw new Error("Review the changes before signing.");
+    // Any navigation after the turn began ends it, including leaving the key
+    // page while a resumed claim reads its history.
+    if (navigationCount() !== navigationBefore)
+      throw new Error("Review the changes before signing.");
     if (!t.facts().live) {
       if (runStartedLive) throw new Error("Review the changes before signing.");
       return;
@@ -56,6 +61,7 @@ export async function signingTurn(t: SigningTurn): Promise<void> {
   };
   const run = async () => {
     runStartedLive = t.facts().live;
+    navigationBefore = navigationCount();
     try {
       if (stale()) {
         t.app.announce("Review the changes before signing.");
@@ -66,7 +72,6 @@ export async function signingTurn(t: SigningTurn): Promise<void> {
         t.app.announce("Review the changes before signing.");
         return;
       }
-      const navigationBefore = navigationCount();
       const items = t.records.map((record, index) =>
         index === 0 ? { ...record, confirm: review } : record,
       );

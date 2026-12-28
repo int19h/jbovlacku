@@ -796,7 +796,9 @@ function renderOwnActions(
     if (state.known && state.conflicted)
       nodes.push(
         p(
-          "Your judgment conflicts between devices. Choose Endorse, Oppose, or Clear to resolve both records.",
+          target.choice.unavailable
+            ? "Your judgment conflicts between devices. Clear it to resolve both records."
+            : "Your judgment conflicts between devices. Choose Endorse, Oppose, or Clear to resolve both records.",
         ),
         await conflictBranches(app, state.events),
       );
@@ -804,13 +806,15 @@ function renderOwnActions(
       state.known &&
       (state.conflicted || (state.value && state.value !== "clear"))
     ) {
-      const choices: [string, JudgmentValue][] = state.conflicted
-        ? [
-            ["Endorse", "bless"],
-            ["Oppose", "curse"],
-            ["Clear my judgment", "clear"],
-          ]
-        : [["Clear my judgment", "clear"]];
+      // A card with no readable text offers only Clear, even for a conflict.
+      const choices: [string, JudgmentValue][] =
+        state.conflicted && !target.choice.unavailable
+          ? [
+              ["Endorse", "bless"],
+              ["Oppose", "curse"],
+              ["Clear my judgment", "clear"],
+            ]
+          : [["Clear my judgment", "clear"]];
       nodes.push(
         actsOn(
           el(

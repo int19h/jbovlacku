@@ -15,6 +15,9 @@ import {
   touch,
 } from "./helpers.ts";
 import type { Envelope } from "../src/model/types.ts";
+import { Signatory, deliver, signIn, startCore } from "./retire-rig.ts";
+
+test.beforeAll(startCore);
 
 const changed = /Your judgment changed. Nothing was signed/;
 const status = (page: Page) => page.locator("#app > [role=status]");
@@ -359,6 +362,79 @@ test("a definition with no readable text draws no arrows, but keeps Clear for an
   await expect(
     page.getByRole("button", { name: "Clear my judgment" }),
   ).toBeVisible();
+});
+
+test("a body-less card offers only Clear even when own judgments conflict", async ({
+  page,
+}) => {
+  const id = fixture().definitions.cukta2;
+  const reader = new Signatory();
+  const bless = reader.sign(
+    { kind: "judgment.set", target: id, value: "bless" },
+    null,
+    [],
+  );
+  const curse = reader.sign(
+    { kind: "judgment.set", target: id, value: "curse" },
+    null,
+    [],
+  );
+  await deliver(page, bless, curse);
+  await signIn(page, reader);
+  await page.route("**/api/v1/bodies/**", (route) => route.abort("failed"));
+  await page.goto(`/definition/${encodeURIComponent(id)}`);
+  await expect(
+    page.getByRole("heading", { name: "Definition", exact: true }),
+  ).toBeVisible();
+  await page.locator("details.judgment-details > summary").click();
+  await expect(
+    page.getByRole("button", { name: "Clear my judgment" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Endorse" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Oppose" })).toHaveCount(0);
+});
+
+test("the first-signature notice for clearing names the button Clear judgment", async ({
+  page,
+}) => {
+  const id = fixture().definitions.cukta1;
+  const reader = new Signatory();
+  await deliver(page, reader.bless(id));
+  await signIn(page, reader, { firstSignatureAcknowledged: false });
+  await openWord(page, "cukta");
+  const entry = block(page, id);
+  await expect(endorse(entry)).toHaveAttribute("aria-pressed", "true");
+  await endorse(entry).click();
+  const notice = page.getByRole("dialog", {
+    name: "Before your first public signature",
+  });
+  await expect(
+    notice.getByRole("button", { name: "Clear judgment", exact: true }),
+  ).toBeVisible();
+  await notice
+    .getByRole("button", { name: "Clear judgment", exact: true })
+    .click();
+  await expect(status(page)).toHaveText("Your judgment is cleared.");
+});
+
+test("a pressed judgment is signed even if the reader goes on during the history read", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await openWord(page, "cukta");
+  const entry = block(page, fixture().definitions.cukta1);
+  const held = await hold(page, heads);
+  await endorse(entry).click();
+  await acceptFirstSignature(page, "Sign endorsement");
+  await held.seen;
+  await openInApp(page, "/about");
+  held.release();
+  await expect.poll(async () => localActions(page)).toBe(1);
+  expect(await lastAction(page)).toEqual({
+    kind: "judgment.set",
+    target: fixture().definitions.cukta1,
+    value: "bless",
+  });
 });
 
 test("opposing the second definition on a phone names it through key creation and the notice", async ({

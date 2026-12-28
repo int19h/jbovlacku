@@ -1219,11 +1219,13 @@ function hitRow(
     // Local grouping keeps the preview entry first, so the row reads it in
     // O(1) instead of scanning every entry of the hit.
     const entry = previewEntryForHit(hit as LocalHit, previewId);
-    if (entry && isV2(entry)) {
-      // The local entry holds the whole text, so the choice names it in full.
+    // A local entry holds the whole text (v1 and v2), so the choice names it in full.
+    if (entry) {
       choice.sentence = entry.plain_text;
       choice.shortened = false;
       choice.unavailable = false;
+    }
+    if (entry && isV2(entry)) {
       if (entry.attribution) {
         const author = entry.attribution.author;
         meta.append(
