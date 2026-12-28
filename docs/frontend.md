@@ -1530,6 +1530,17 @@ A manual choice, an unknown method, or evidence for another spelling shows the s
 
 Publish signs the definition and a separate author judgment with `value: "bless"`.
 Each selected rafsi creates a separate claim and a separate blessing of its word and rafsi pair.
+The order is the definition, its endorsement, then each claim and its paired endorsement. Generated IDs keep their `dependsOn` links.
+The claims are prepared with the actual word, its prepared spelling, and the converted rationale. A bad headword blocks the whole group.
+A second claim with the same prepared pair blocks at its field: “You already used {rafsi} in claim {n}. Change or remove this claim.” Both reasons stay editable. There is no silent deduplication.
+The page builds one immutable group per reviewed revision and derives the conflict checks, the record count, the disclosures, and the address list from those items.
+A signed formation acknowledgment is applied before the preview shows the resulting group. A change makes a new preview; the press never rebuilds the group after unlock.
+The same [approval check](#step-5-review-and-publication) enables the button, accepts the submit, and allows the signature. A package change during review needs a new preview.
+The preview shows a “Rafsi claims” section with each spelling, its word, the rich reason or “No reason given”, and “You also endorse this pair.”
+It keeps the definition endorsement, the parent link, the CC0 notice, and the delivery summary. Private fields stay out.
+Every detail is available in the preview before Publish, without a server read: “Places in detail” opens for any frame content, even a lone constraint, and shows the frame role, arity, and tail, each place gloss with its language and sense, hint alternatives and notes, defaults with conditions and explanations, constraints, and derivation words, places, exact definitions, and explanations, with rich rendering and the right place references.
+“Sources” shows label, address, event ID, and locator even in the preview, sharing the list without the full card's record tools.
+“Etymology” includes component definition IDs, compound notes, formation words, pronunciations, inputs, weights, notes, algorithm and weights sources, candidates, conflicts, and “Why this form”. Examples, translations, notes, glosses, operands, and labels stay visible.
 The app persists the whole intended group, complete immutable envelopes, bodies, IDs, and recipient choices before any dispatch.
 It then sends those records in dependency order. Every record and peer has an independent receipt.
 This group does not form an atomic network transaction. Retry reuses the stored records, never replacement signatures.

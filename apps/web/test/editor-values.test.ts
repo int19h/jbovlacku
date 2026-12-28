@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { typeRichText } from "./rich-helpers.ts";
+import { setRichNodes, typeRichText } from "./rich-helpers.ts";
 import {
   acceptFirstSignature,
   corePath,
@@ -7,6 +7,14 @@ import {
   PASSPHRASE,
 } from "./helpers.ts";
 
+async function outbox(page: import("@playwright/test").Page): Promise<any[]> {
+  return page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    return (await new LocalStore().list("outbox")).map((row: any) =>
+      JSON.parse(row.transport),
+    );
+  });
+}
 
 /** The parent of issue 243: every ambiguous row the editor used to drop. */
 const ISSUE_243_BODY = {
@@ -155,4 +163,247 @@ test("a revision of the issue 243 parent keeps every field through reload and si
     ...(parent.body as object),
     text: [["a language"]],
   });
+});
+
+test("a duplicate prepared rafsi pair blocks at its field; distinct pairs sign six records", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await page.getByRole("link", { name: "Add a word" }).click();
+  await page.getByRole("link", { name: "Skip to the full editor" }).click();
+  await page.getByLabel("Headword").fill("bangu");
+  await page.getByLabel("Type", { exact: true }).selectOption("gismu");
+  await typeRichText(
+    page.getByRole("textbox", { name: "Definition text", exact: true }),
+    "A language.",
+  );
+  await page.getByRole("button", { name: "Add a rafsi claim" }).click();
+  await page.getByLabel("Rafsi 1", { exact: true }).fill("ban");
+  await setRichNodes(page.getByLabel("Rationale for rafsi 1", { exact: true }), [
+    ["First reason ", { url: "https://example.org/one", label: "one" }],
+  ]);
+  await page.getByRole("button", { name: "Add a rafsi claim" }).click();
+  // Edge spaces prepare to the same rafsi, so the second pair is a duplicate.
+  await page.getByLabel("Rafsi 2", { exact: true }).fill(" ban ");
+  await setRichNodes(page.getByLabel("Rationale for rafsi 2", { exact: true }), [
+    ["Second reason ", { url: "https://example.org/two", label: "two" }],
+  ]);
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(page.locator("main")).toContainText(
+    "You already used ban in claim 1. Change or remove this claim.",
+  );
+  const publish = page
+    .locator("aside")
+    .getByRole("button", { name: "Publish", exact: true });
+  await expect(publish).toBeDisabled();
+  expect(await outbox(page)).toHaveLength(0);
+  // Both reasons stay editable. Correct the second rafsi to a distinct pair.
+  await page.goto("/new/editor");
+  await page.getByLabel("Rafsi 2", { exact: true }).fill("bau");
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(publish).toBeEnabled();
+  await publish.click();
+  // The return to the editor reloaded the page, so the key needs unlocking.
+  const unlock = page.getByRole("dialog", { name: "Unlock your key" });
+  await expect(unlock).toBeVisible();
+  await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
+  await unlock.getByRole("button", { name: "Unlock" }).click();
+  await acceptFirstSignature(page);
+  await expect(page).toHaveTitle("bangu · jbovlacku");
+  const records = await outbox(page);
+  expect(records).toHaveLength(6);
+  const kinds = records.map((r) => r.envelope.header.action.kind);
+  expect(kinds.filter((k) => k === "definition.publish")).toHaveLength(1);
+  expect(kinds.filter((k) => k === "rafsi.publish")).toHaveLength(2);
+  expect(kinds.filter((k) => k === "judgment.set")).toHaveLength(3);
+  const claims = records.filter(
+    (r) => r.envelope.header.action.kind === "rafsi.publish",
+  );
+  expect(claims.map((c) => c.body.rafsi).sort()).toEqual(["ban", "bau"]);
+  const byRafsi = Object.fromEntries(claims.map((c) => [c.body.rafsi, c]));
+  expect(byRafsi.ban.body.rationale).toEqual([
+    ["First reason ", { url: "https://example.org/one", label: "one" }],
+  ]);
+  expect(byRafsi.bau.body.rationale).toEqual([
+    ["Second reason ", { url: "https://example.org/two", label: "two" }],
+  ]);
+  // Each claim's pair endorsement targets that claim's assignment.
+  const judgments = records.filter(
+    (r) => r.envelope.header.action.kind === "judgment.set",
+  );
+  for (const claim of claims)
+    expect(
+      judgments.some(
+        (j) => j.envelope.header.action.target === claim.envelope.header.action.assignment,
+      ),
+    ).toBe(true);
+});
+
+test("a claim without a reason signs, and the preview says no reason given", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await page.getByRole("link", { name: "Add a word" }).click();
+  await page.getByRole("link", { name: "Skip to the full editor" }).click();
+  await page.getByLabel("Headword").fill("bangu");
+  await page.getByLabel("Type", { exact: true }).selectOption("gismu");
+  await typeRichText(
+    page.getByRole("textbox", { name: "Definition text", exact: true }),
+    "A language.",
+  );
+  await page.getByRole("button", { name: "Add a rafsi claim" }).click();
+  await page.getByLabel("Rafsi 1", { exact: true }).fill("ban");
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(page.locator(".preview-card")).toContainText("No reason given");
+  await expect(page.locator(".preview-card")).toContainText(
+    "You also endorse this pair.",
+  );
+  await page
+    .locator("aside")
+    .getByRole("button", { name: "Publish", exact: true })
+    .click();
+  await acceptFirstSignature(page);
+  await expect(page).toHaveTitle("bangu · jbovlacku");
+  const records = await outbox(page);
+  expect(records).toHaveLength(4);
+  const claim = records.find(
+    (r) => r.envelope.header.action.kind === "rafsi.publish",
+  );
+  expect(claim.body.rationale).toEqual([]);
+});
+
+test("the preview shows every signed detail before signing", async ({ page }) => {
+  await createIdentity(page);
+  // Seed a draft whose every detail carries a unique marker.
+  await page.evaluate(async (corePath) => {
+    const core = await import(corePath);
+    await core.initializeCore();
+    const { newDraft, newPlace } = await import(String("/src/model/draft.ts"));
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const place = newPlace(1);
+    place.description = [["the agent UNIQUE-DESC"]];
+    place.glosses = [{ language: "en", text: "language", sense: "UNIQUE-SENSE" }];
+    place.kind = "custom";
+    place.hint = {
+      alternatives: [{ tags: ["referent"], abstractor: null, relation_arity: null }],
+      note: [["hint note UNIQUE-HINT"]],
+    };
+    place.defaults = [
+      {
+        kind: "suggested",
+        format: "lojban",
+        language: "",
+        text: "li pa UNIQUE-DEF",
+        condition: [["when UNIQUE-COND"]],
+        explanation: [["because UNIQUE-EXPL"]],
+      },
+    ];
+    place.constraints = [[["place constraint UNIQUE-PC"]]];
+    place.derivations = [
+      {
+        word: "bangu",
+        definition: "jve1:" + "a".repeat(64),
+        place: 1,
+        explanation: [["derivation UNIQUE-DERIV"]],
+      },
+    ];
+    const draft = newDraft({
+      spelling: "bangu",
+      kind: "gismu",
+      structured: true,
+      frameMode: "fixed",
+      places: [place],
+      numberingApproved: true,
+      text: [["A language UNIQUE-TEXT"]],
+      frameConstraints: [[["frame constraint UNIQUE-FC"]]],
+      glosses: [{ language: "en", text: "tongue", sense: "UNIQUE-DG" }],
+      notes: [["notes UNIQUE-NOTES"]],
+      examples: [
+        { language: "jbo", text: "mi bangu UNIQUE-EX", translation: [["I speak UNIQUE-TR"]], notes: [] },
+      ],
+      operands: [
+        { id: "a", category: "sumti UNIQUE-CAT", description: [["operand UNIQUE-OP"]], minimum: 1, maximum: 1 },
+      ],
+      labels: ["UNIQUE-LABEL"],
+      sources: [
+        { label: "Source UNIQUE-SL", url: "https://example.org/src", event: "jve1:" + "b".repeat(64), locator: "p. UNIQUE-LOC" },
+      ],
+      formation: {
+        method: "non-algorithmic",
+        algorithm: null,
+        sources: [{ language: "en", word: "language", input: null, weight: null, notes: [], word_ipa: null }],
+        weights_profile: { name: "Profile UNIQUE-WP", source: null },
+        generated: null,
+        selected_score: null,
+        selected_rank: null,
+        selection_reason: [["Why UNIQUE-WHY"]],
+        candidates: [{ form: "bangu", score: { numerator: "1", denominator: "2" }, rank: 1 }],
+        conflicts: [],
+      },
+      rafsiClaims: [{ rafsi: "ban", rationale: [["claim reason UNIQUE-RAFSI"]] }],
+    });
+    await new LocalStore().put("drafts", "current", draft);
+  }, corePath);
+  await page.goto("/new/publish");
+  const card = page.locator(".preview-card");
+  await expect(card).toBeVisible();
+  // Open every disclosure inside the preview before signing.
+  for (const summary of await card.locator("details > summary").all())
+    await summary.click();
+  for (const marker of [
+    "UNIQUE-TEXT",
+    "UNIQUE-DESC",
+    "UNIQUE-SENSE",
+    "UNIQUE-HINT",
+    "UNIQUE-DEF",
+    "UNIQUE-COND",
+    "UNIQUE-EXPL",
+    "UNIQUE-PC",
+    "UNIQUE-DERIV",
+    "UNIQUE-FC",
+    "UNIQUE-DG",
+    "UNIQUE-NOTES",
+    "UNIQUE-EX",
+    "UNIQUE-TR",
+    "UNIQUE-CAT",
+    "UNIQUE-OP",
+    "UNIQUE-LABEL",
+    "UNIQUE-SL",
+    "https://example.org/src",
+    "jve1:" + "b".repeat(64),
+    "UNIQUE-LOC",
+    "UNIQUE-WP",
+    "UNIQUE-WHY",
+    "UNIQUE-RAFSI",
+  ])
+    await expect(card, `preview shows ${marker}`).toContainText(marker);
+  // The derivation's exact definition ID shows as a link.
+  await expect(
+    card.getByRole("link", { name: "jve1:" + "a".repeat(64), exact: true }),
+  ).toHaveCount(1);
+  await page
+    .locator("aside")
+    .getByRole("button", { name: "Publish", exact: true })
+    .click();
+  // Seeding then navigating reloaded the page, so the key needs unlocking.
+  const unlock = page.getByRole("dialog", { name: "Unlock your key" });
+  await expect(unlock).toBeVisible();
+  await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
+  await unlock.getByRole("button", { name: "Unlock" }).click();
+  await acceptFirstSignature(page);
+  await expect(page).toHaveTitle("bangu · jbovlacku");
+  const records = await outbox(page);
+  const definition = records.find(
+    (r) => r.envelope.header.action.kind === "definition.publish",
+  );
+  const body = definition.body;
+  expect(body.frame.constraints).toEqual([[["frame constraint UNIQUE-FC"]]]);
+  expect(body.frame.places[0].constraints).toEqual([[["place constraint UNIQUE-PC"]]]);
+  expect(body.frame.places[0].defaults[0].condition).toEqual([["when UNIQUE-COND"]]);
+  expect(body.frame.places[0].defaults[0].explanation).toEqual([["because UNIQUE-EXPL"]]);
+  expect(body.frame.places[0].derivation[0].definition).toBe("jve1:" + "a".repeat(64));
+  expect(body.sources[0].locator).toBe("p. UNIQUE-LOC");
+  expect(body.etymology.formation.selection_reason).toEqual([["Why UNIQUE-WHY"]]);
+  expect(body.etymology.formation.weights_profile.name).toBe("Profile UNIQUE-WP");
+  expect(body.etymology.formation.candidates[0].form).toBe("bangu");
 });

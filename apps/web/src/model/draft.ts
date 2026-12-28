@@ -13,6 +13,7 @@ import {
   interpretDefinition,
   isHttpsAddress,
   isLanguageTag as language,
+  rafsiPairId,
   stripAcuteAccents,
   utf8,
   wordId,
@@ -62,6 +63,7 @@ import {
   type LexicalKind,
   type Operand,
   type Place,
+  type RafsiBody,
   type RichNode,
   type RichText,
   type SourceReference,
@@ -212,6 +214,19 @@ import {
 export interface DraftRafsiClaim {
   rafsi: string;
   rationale: string | RichText;
+}
+/**
+ * One rafsi claim prepared for the reviewed group, with the actual word. The
+ * review and the signature use this exact action and body; nothing rebuilds it
+ * after unlock. `row` is the claim number the author sees in the editor.
+ */
+export interface PreparedRafsiClaim {
+  row: number;
+  rafsi: string;
+  pair: string;
+  rationale: RichText;
+  action: ReturnType<typeof rafsiClaim>["action"];
+  body: RafsiBody;
 }
 export interface DraftOperand {
   id: string;
@@ -1901,6 +1916,7 @@ export function draftToBody(input: Draft): {
   body: DefinitionBody | null;
   problems: DraftProblem[];
   wordId: string | null;
+  claims: PreparedRafsiClaim[];
 } {
   // Literal mode publishes no place references, whatever set the mode. A
   // reference that reached a field becomes the circled character as text.
@@ -2232,34 +2248,6 @@ export function draftToBody(input: Draft): {
         "Places are filled in but the structure is unspecified. Choose a structure or the places are not published.",
       blocking: false,
     });
-  const claimWord = wordId({ language: "jbo", spelling: "a" });
-  draft.rafsiClaims.forEach((claim, index) => {
-    const label = `Rafsi claim ${index + 1}`;
-    const refuse = (message: string) =>
-      problems.push({ field: "rafsi", message, blocking: true });
-    const rafsi = authorSpelling(claim.rafsi);
-    if (!rafsi) return refuse("A rafsi claim needs a spelling.");
-    const refused = rafsiProblem(claimWord, rafsi);
-    if (refused) return refuse(`${label} ${refused}`);
-    const known = problems.length;
-    const rationale = richValue(claim.rationale);
-    richProblems(
-      {
-        field: "rafsi",
-        key: richFieldKey(claim, "rationale", false),
-        label: `${label}'s rationale`,
-        value: rationale,
-        local: false,
-      },
-      new Set(),
-      problems,
-    );
-    if (problems.slice(known).some((problem) => problem.blocking)) return;
-    // The headword has its own problem, so this check uses a word that is always valid.
-    const { action, body } = rafsiClaim(claimWord, "a", rafsi, rationale);
-    const record = recordProblem(action, body, "rationale");
-    if (record) refuse(`${label}: ${record}`);
-  });
   // Formation evidence describes one exact form. Another spelling needs new evidence.
   if (
     (draft.formation || draft.compound) &&
@@ -2305,7 +2293,8 @@ export function draftToBody(input: Draft): {
         message: `${label} links "${address}", which is not a valid address. ${ADDRESS_RULE}`,
         blocking: true,
       });
-  if (!draft.kind || !spelling) return { body: null, problems, wordId: null };
+  if (!draft.kind || !spelling)
+    return { body: null, problems, wordId: null, claims: [] };
   const glosses: Gloss[] = [];
   for (const g of draft.glosses) {
     if (!g.fromParent && !g.text.trim()) {
@@ -2368,7 +2357,56 @@ export function draftToBody(input: Draft): {
   // The shared core has the final word, exactly as admission will.
   if (id && !problems.some((pr) => pr.blocking))
     problems.push(...coreProblems(body, id, draft.parents, "native"));
-  return { body, problems, wordId: id };
+  // Prepare each claim with the actual word. A bad headword blocks the group.
+  // The review and the signature use these exact bodies; nothing rebuilds them.
+  const claims: PreparedRafsiClaim[] = [];
+  // A bad headword blocks the group, but each claim still names its own
+  // problems. The fallback word is for validation only when the headword is
+  // invalid; no claim is prepared or signed with it. Prepared claims always
+  // use the actual word.
+  const claimWord = id ?? wordId({ language: "jbo", spelling: "a" });
+  draft.rafsiClaims.forEach((claim, index) => {
+    const label = `Rafsi claim ${index + 1}`;
+    const refuse = (message: string) =>
+      problems.push({ field: "rafsi", message, blocking: true });
+    const rafsi = authorSpelling(claim.rafsi);
+    if (!rafsi) return refuse("A rafsi claim needs a spelling.");
+    const refused = rafsiProblem(claimWord, rafsi);
+    if (refused) return refuse(`${label} ${refused}`);
+    const pair = rafsiPairId(claimWord, rafsi);
+    const first = claims.find((c) => c.pair === pair);
+    if (first)
+      return refuse(
+        `You already used ${rafsi} in claim ${first.row}. Change or remove this claim.`,
+      );
+    const known = problems.length;
+    const rationale = richValue(claim.rationale);
+    richProblems(
+      {
+        field: "rafsi",
+        key: richFieldKey(claim, "rationale", false),
+        label: `${label}'s rationale`,
+        value: rationale,
+        local: false,
+      },
+      new Set(),
+      problems,
+    );
+    if (problems.slice(known).some((problem) => problem.blocking)) return;
+    if (!id) return;
+    const prepared = rafsiClaim(id, spelling, rafsi, rationale);
+    const record = recordProblem(prepared.action, prepared.body, "rationale");
+    if (record) return refuse(`${label}: ${record}`);
+    claims.push({
+      row: index + 1,
+      rafsi,
+      pair,
+      rationale: prepared.body.rationale,
+      action: prepared.action,
+      body: prepared.body,
+    });
+  });
+  return { body, problems, wordId: id, claims };
 }
 /**
  * Fills a draft from a published body, for Revise. Every field of the body

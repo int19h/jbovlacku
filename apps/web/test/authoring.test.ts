@@ -2905,7 +2905,8 @@ test("the full editor edits complete defaults, tail hints, examples, and live in
   await page.getByRole("button", { name: "Approve the numbering" }).click();
   await page.getByRole("button", { name: "Review" }).click();
   await page.getByText("Places in detail", { exact: true }).click();
-  await expect(page.locator("main")).toContainText("usually ①");
+  // Rich rendering links the condition's place reference to its place row.
+  await expect(page.locator("main")).toContainText("usually place 1");
   await expect(page.locator("main")).toContainText("the speaker");
 });
 
