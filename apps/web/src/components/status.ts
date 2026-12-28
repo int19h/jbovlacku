@@ -239,7 +239,10 @@ export function definitionStatus(
     // The page appends the card in the task that builds it.
     queueMicrotask(() => context.focus(article));
   }
-  if (!word || !status || !record.body) return parts;
+  if (!word || !status || !record.body) {
+    own.dataset.ownReady = "1";
+    return parts;
+  }
 
   /** From the approval until the page shows the new choice. */
   let signing: StatusValue | null = null;
@@ -420,6 +423,7 @@ export function definitionStatus(
   let released = false;
   const read = async ({ restated }: OwnChange = {}) => {
     const current = ++reads;
+    delete own.dataset.ownReady;
     const identity = app.session.identity;
     if (signing && restated?.has(id)) {
       saved = true;
@@ -443,6 +447,7 @@ export function definitionStatus(
     sent = "none";
     if (branches.children.length) paintBranches();
     paint();
+    if (current === reads) own.dataset.ownReady = "1";
   };
 
   /** Reads the page and the own history again, then draws the whole page. */

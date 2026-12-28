@@ -183,10 +183,13 @@ export async function publishOne(
 }
 export const actionsOf = (page: Page, id: string) =>
   card(page, id).getByRole("button", { name: /^(Retire|Restore)$/ });
-/** Waits until the own part of the card can no longer change. */
+/** Waits until every definition card has drawn its own status. */
 export const quiet = async (page: Page) => {
-  await page.waitForLoadState("networkidle");
-  await page.waitForTimeout(300);
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll(".own-status")].every(
+      (node) => (node as HTMLElement).dataset.ownReady === "1",
+    ),
+  );
 };
 
 /** Presses Retire or Restore and approves the sheet. */

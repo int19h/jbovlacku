@@ -635,7 +635,7 @@ test("revision authorship uses actor responses at the displayed snapshot and fal
   page,
 }) => {
   await page.goto("/word/cukta");
-  await page.waitForLoadState("networkidle");
+  await expect(page.locator("article.definition").first()).toBeVisible();
   const ids = fixture().identities;
   const actorRequests: string[] = [];
   await page.route("**/api/v1/identities/*?snapshot=*", async (route) => {

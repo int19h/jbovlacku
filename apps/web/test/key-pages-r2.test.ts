@@ -4,6 +4,7 @@ import {
   corePath,
   createIdentity,
   createSuccessor,
+  tickHandoverApprovals,
   transferFixture,
 } from "./helpers.ts";
 
@@ -107,7 +108,7 @@ test("cards keep a gap and one handover", async ({ page }) => {
   await createIdentity(page);
   await page.getByRole("link", { name: "Start", exact: true }).click();
   await createSuccessor(page);
-  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  await tickHandoverApprovals(page);
   await page.getByRole("button", { name: "Sign the handover" }).click();
   await expect(status(page)).toContainText("This browser switched from");
   await page.reload();

@@ -6,6 +6,7 @@ import {
   createIdentity,
   createSuccessor,
   fingerprintText,
+  tickHandoverApprovals,
   hold,
   openWord,
 } from "./helpers.ts";
@@ -34,10 +35,28 @@ async function handOver(page: Page) {
     page.getByRole("heading", { name: "Move to a new key" }),
   ).toBeVisible();
   const successor = await createSuccessor(page);
-  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  await tickHandoverApprovals(page);
   await page.getByRole("button", { name: "Sign the handover" }).click();
   await expect(status(page)).toContainText("This browser switched from");
   await expect(page).toHaveURL(/\/identity$/);
+  // The next handover reads this history. Wait until both records are stored,
+  // so a late acceptance is not a change that clears the next approval.
+  await page.waitForFunction(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const items = (await new LocalStore().list("outbox")) as {
+      label: { action: string };
+      peers: { self: { state: string } };
+    }[];
+    const rows = items.filter(
+      (item) =>
+        item.label.action === "key handover" ||
+        item.label.action === "handover acceptance",
+    );
+    return (
+      rows.length >= 2 &&
+      rows.every((item) => item.peers.self.state === "accepted")
+    );
+  });
   return successor;
 }
 

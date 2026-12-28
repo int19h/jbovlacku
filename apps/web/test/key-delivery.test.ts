@@ -4,6 +4,7 @@ import {
   createIdentity,
   createSuccessor,
   fingerprintText,
+  tickHandoverApprovals,
 } from "./helpers.ts";
 
 function shortIdentity(identity: string): string {
@@ -24,7 +25,7 @@ test("delivery names each record and a notice stays beside the new key", async (
   const old = await createIdentity(page);
   await page.getByRole("link", { name: "Start", exact: true }).click();
   const successor = await createSuccessor(page);
-  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  await tickHandoverApprovals(page);
   await page.getByRole("button", { name: "Sign the handover" }).click();
   const banner = page.getByRole("region", { name: "Handover status" });
   await expect(status(page)).toContainText(

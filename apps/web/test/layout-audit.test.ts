@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { mkdir, writeFile, copyFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { PROXY_SELECTOR } from "../../../scripts/layout-policy.ts";
-import { fixture, PASSPHRASE } from "./helpers.ts";
+import { fixture, PASSPHRASE, tickHandoverApprovals } from "./helpers.ts";
 import { BROWSER_HEADERS } from "../../server/src/security.ts";
 import type { CachedPackage } from "../src/data/search.ts";
 
@@ -228,17 +228,33 @@ async function expandDetails(page: Page) {
       .locator("details:not([open]) > summary:visible")
       .first();
     if (!(await closed.count())) break;
-    const toggled = closed.evaluate(
-      (summary) =>
+    const summary = await closed.elementHandle();
+    if (!summary) break;
+    const toggled = summary.evaluate(
+      (node) =>
         new Promise<void>((resolve) => {
-          summary.parentElement!.addEventListener("toggle", () => resolve(), {
+          node.parentElement!.addEventListener("toggle", () => resolve(), {
             once: true,
           });
         }),
     );
-    await closed.click();
+    await summary.click();
     await toggled;
-    await page.waitForLoadState("networkidle");
+    // A disclosure fills `.body` after it opens. Other details already hold
+    // their text, so an open element is enough.
+    await page.waitForFunction((node) => {
+      const summaryNode = node as HTMLElement;
+      if (!summaryNode.isConnected) return true;
+      const details = summaryNode.parentElement;
+      if (!details?.open) return false;
+      const body = details.querySelector(":scope > .body");
+      if (!body) return true;
+      return (
+        (body.textContent ?? "").trim().length > 0 ||
+        body.childElementCount > 0
+      );
+    }, summary);
+    await summary.dispose();
   }
 }
 
@@ -418,7 +434,6 @@ async function checkTargets(
   state: string,
   viewport: { name: string; width: number },
 ) {
-  await page.waitForLoadState("networkidle");
   await page.evaluate(() => document.fonts.ready);
   await expectPolicyClean(page);
   const data = await inventory(page);
@@ -1540,9 +1555,10 @@ for (const viewport of [
       await expect(
         page.locator("main").getByRole("status").last(),
       ).toContainText("recovers the new key");
+      await page.getByRole("checkbox").nth(2).waitFor();
+      await expect(page.getByRole("checkbox")).toHaveCount(3);
       await check("handover-successor-ready");
-      for (const box of await page.getByRole("checkbox").all())
-        await box.check();
+      await tickHandoverApprovals(page);
       await page
         .getByRole("button", { name: "Sign the handover", exact: true })
         .click();

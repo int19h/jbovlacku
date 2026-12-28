@@ -5,6 +5,7 @@ import {
   createIdentity,
   createSuccessor,
   fixture,
+  tickHandoverApprovals,
   openWord,
   PASSPHRASE,
   failLifecycleListener,
@@ -316,7 +317,7 @@ test("a handover fetches a branch that only a second peer holds, blocks while th
     "mirror: one head, scan complete.",
   );
   await createSuccessor(page);
-  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  await tickHandoverApprovals(page);
   await page.getByRole("button", { name: "Sign the handover" }).click();
   const unlock = page.getByRole("dialog", { name: "Unlock your key" });
   await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
@@ -648,7 +649,7 @@ test("a branch fetched from a peer stays known after that peer stops answering, 
     "fetched from other peers",
   );
   await createSuccessor(page);
-  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  await tickHandoverApprovals(page);
   await page.getByRole("button", { name: "Sign the handover" }).click();
   const unlock = page.getByRole("dialog", { name: "Unlock your key" });
   await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
@@ -973,7 +974,7 @@ test("one planned handover gives each failed record one turn", async ({
   await page.getByRole("link", { name: "Start" }).click();
   await createSuccessor(page);
   const sign = page.getByRole("button", { name: "Sign the handover" });
-  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  await tickHandoverApprovals(page);
   const sends: string[] = [];
   await page.route("**/api/v1/receipts/**", (route) =>
     route.fulfill({
