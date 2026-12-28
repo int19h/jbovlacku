@@ -155,6 +155,7 @@ async function start() {
       shell.announce(message);
     },
   };
+  session.announce = app.announce;
   session.subscribePreferenceStatus((message) => {
     app.announce(message);
     preferenceMessage = message;

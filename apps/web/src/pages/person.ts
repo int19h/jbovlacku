@@ -796,7 +796,7 @@ async function profileEditor(
     problems,
     el("div", { class: "actions" }, submit),
   );
-  const approval = createApproval();
+  const approval = createApproval(() => app.session.identity);
   const changed = el("p", {
     class: "notice",
     text: "Changed. Preview again.",
@@ -804,14 +804,15 @@ async function profileEditor(
   changed.hidden = true;
   section.append(form, changed, previewBox);
   // Any edit ends the preview, including one that restores the old text.
-  form.addEventListener("input", () => {
+  const dropPreview = () => {
     const showing = previewBox.childElementCount > 0 || !changed.hidden;
     approval.advance();
     approval.cancel();
     previewBox.replaceChildren();
     section.inert = false;
     changed.hidden = !showing;
-  });
+  };
+  form.addEventListener("input", dropPreview);
   /** Builds the body, or lists every problem. */
   const build = (): { body: ProfileBody | null; errors: string[] } => {
     const errors: string[] = [];
@@ -864,6 +865,8 @@ async function profileEditor(
     problems.replaceChildren(...errors.map((e) => el("li", { text: e })));
     problems.hidden = !errors.length;
     if (!body) return;
+    // Another tab can hand the key over while this form is open.
+    const key = app.session.identity ?? identity;
     const preview = el("div", {
       class: "card",
       style: "margin-top:12px",
@@ -892,9 +895,9 @@ async function profileEditor(
         el(
           "strong",
           {},
-          el("bdi", { text: body.name || shortIdentity(identity) }),
+          el("bdi", { text: body.name || shortIdentity(key) }),
         ),
-        text(` · ${fingerprintText(identity)}`, "fingerprint"),
+        text(` · ${fingerprintText(key)}`, "fingerprint"),
       ),
       line,
       signedAddressList(body.bio) ?? "",
@@ -914,7 +917,12 @@ async function profileEditor(
             live: section.isConnected,
             ready: true,
             approved: preview.isConnected,
+            key,
           }),
+          outdated() {
+            dropPreview();
+            submit.focus();
+          },
           inert: section,
           button: sign,
           description: "Publishing your profile",
@@ -922,7 +930,7 @@ async function profileEditor(
           success: "The profile is signed and published.",
           saved:
             "The profile is signed and saved here. Delivery is not finished. See Not delivered.",
-          committed: () => forgetProfile(app.session.identity ?? identity),
+          committed: () => forgetProfile(key),
           after: () => {
             if (section.isConnected) onSigned();
           },
@@ -995,7 +1003,7 @@ async function reportDialog(
     problem.textContent = message;
     problem.hidden = !message;
   };
-  const approval = createApproval();
+  const approval = createApproval(() => app.session.identity);
   const show = (preview: HTMLElement[] = []) => {
     approval.advance();
     approval.cancel();
@@ -1080,6 +1088,10 @@ async function reportDialog(
     reason.input.removeAttribute("aria-invalid");
     describeReason(false);
   });
+  const edit = () => {
+    show();
+    reason.input.focus();
+  };
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     say("");
@@ -1104,6 +1116,7 @@ async function reportDialog(
       say(refused);
       return;
     }
+    const key = app.session.identity;
     const preview = el(
       "div",
       { class: "stack small", style: "margin-top:12px" },
@@ -1128,7 +1141,9 @@ async function reportDialog(
             live: dialog.open,
             ready: true,
             approved: !previewing.hidden,
+            key,
           }),
+          outdated: edit,
           inert: dialog,
           button: sign,
           description: `Reporting ${shortIdentity(subject)}`,
@@ -1143,21 +1158,13 @@ async function reportDialog(
       },
       { class: "btn btn-warn" },
     );
-    const edit = button(
-      "Edit report",
-      () => {
-        show();
-        reason.input.focus();
-      },
-      { class: "btn" },
-    );
     show([
       preview,
       el(
         "div",
         { class: "actions", style: "margin-top:12px" },
         sign,
-        edit,
+        button("Edit report", edit, { class: "btn" }),
         cancelButton(),
       ),
     ]);

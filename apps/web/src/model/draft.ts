@@ -340,6 +340,8 @@ export interface Draft extends TypedFields {
   gismu: GismuState | null;
   /** Publish reviews bound to the spelling, package snapshot, and known conflict group. */
   publishAcknowledged: string[];
+  /** The key that was selected when the author gave these reviews. */
+  publishReviewer?: string;
   /** Fields marked for review after a type or language change. */
   review: string[];
   /** Whether the author approved the current place numbering. */

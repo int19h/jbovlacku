@@ -26,6 +26,8 @@ export interface SigningTurn {
    * says that the attempt was still the reader's when it stopped with an error.
    */
   tell?: (message: string, failed: boolean) => void;
+  /** Takes the preview away, because it was made for another key. */
+  outdated: () => void;
   /** Runs once, after the local commit and before the delivery. */
   committed?: () => void;
   after?: (result: ActionResult, navigationBefore: number) => void;
@@ -66,7 +68,7 @@ export async function signingTurn(t: SigningTurn): Promise<void> {
   let agreed = false;
   t.button.disabled = true;
   try {
-    await t.app.session.requireUnlocked(t.description, async () => {
+    const run = async () => {
       requireAttempt();
       if (!(await t.app.session.firstSignatureDisclosure(t.description)))
         return;
@@ -93,6 +95,14 @@ export async function signingTurn(t: SigningTurn): Promise<void> {
       } finally {
         signed.action.release();
       }
+    };
+    const { key } = t.facts();
+    await t.app.session.requireUnlocked(t.description, run, {
+      key,
+      refused(message) {
+        if (key !== t.app.session.identity) t.outdated();
+        throw new Error(message);
+      },
     });
     if (!agreed && t.approval.owns(attempt) && t.facts().live)
       tell("Nothing was signed.", false);

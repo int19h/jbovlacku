@@ -568,7 +568,7 @@ export function definitionStatus(
     };
     try {
       requireApproval();
-      await app.session.requireUnlocked(choice, async () => {
+      const run = async () => {
         if (!(await app.session.firstSignatureDisclosure(choice)))
           return;
         requireApproval();
@@ -598,6 +598,12 @@ export function definitionStatus(
             `${requested} Delivery is incomplete. See Not delivered.`,
           ),
         );
+      };
+      await app.session.requireUnlocked(choice, run, {
+        key: identity,
+        refused(reason) {
+          throw new Error(reason);
+        },
       });
     } catch (error) {
       // After the save, only a history read that holds the record ends this.

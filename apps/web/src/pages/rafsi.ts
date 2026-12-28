@@ -609,7 +609,7 @@ export async function claimPage(
   );
   main.append(form);
   const previewBox = el("div");
-  const approval = createApproval();
+  const approval = createApproval(() => app.session.identity);
   let generation = 0;
   const changed = el("p", {
     class: "notice",
@@ -618,7 +618,7 @@ export async function claimPage(
   changed.hidden = true;
   main.append(changed, previewBox);
   // Any edit ends the lookup and the preview, including one that restores the old spelling.
-  form.addEventListener("input", () => {
+  const dropPreview = () => {
     const showing =
       previewBox.childElementCount > 0 ||
       competition.childElementCount > 0 ||
@@ -631,7 +631,8 @@ export async function claimPage(
     form.inert = false;
     submit.disabled = false;
     changed.hidden = !showing;
-  });
+  };
+  form.addEventListener("input", dropPreview);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const seen = generation;
@@ -698,6 +699,7 @@ export async function claimPage(
           ),
         );
       const pair = claim.action.assignment;
+      const key = app.session.identity;
       const preview = el("div", { class: "card", style: "margin-top:12px" });
       preview.append(
         el("h2", { class: "section", style: "margin-top:0", text: "Preview" }),
@@ -729,7 +731,12 @@ export async function claimPage(
               live: form.isConnected,
               ready: true,
               approved: preview.isConnected,
+              key,
             }),
+            outdated() {
+              dropPreview();
+              submit.focus();
+            },
             inert: form,
             button: go,
             description: `Claiming ${value} for ${spelling} and endorsing that pair`,

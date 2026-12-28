@@ -11,6 +11,8 @@ export interface ApprovalFacts {
   ready: boolean;
   /** Every required approval for this preview is checked. */
   approved: boolean;
+  /** The key that the preview or the approval was made for. */
+  key: string | undefined;
 }
 
 export interface ApprovalAttempt {
@@ -22,7 +24,8 @@ export interface Approval {
   advance(): void;
   /**
    * True when the facts allow a signature.
-   * With an attempt, that attempt must still be the current one at its revision.
+   * With an attempt, that attempt must still be the current one at its revision,
+   * and its key must still be the one that signs.
    */
   holds(facts: ApprovalFacts, attempt?: ApprovalAttempt): boolean;
   /** True when that attempt is still the current one at its revision. */
@@ -41,7 +44,8 @@ export interface Approval {
   frozen(): boolean;
 }
 
-export function createApproval(): Approval {
+/** `signer` names the key that signs now. An approval never passes to another key. */
+export function createApproval(signer: () => string | undefined): Approval {
   let revision = 0;
   let current: ApprovalAttempt | null = null;
   let held: ApprovalAttempt | null = null;
@@ -49,7 +53,7 @@ export function createApproval(): Approval {
     current === attempt && attempt.revision === revision;
   const holds = (facts: ApprovalFacts, attempt?: ApprovalAttempt) => {
     if (!facts.live || !facts.ready || !facts.approved) return false;
-    return attempt ? owns(attempt) : true;
+    return attempt ? owns(attempt) && facts.key === signer() : true;
   };
   return {
     advance() {

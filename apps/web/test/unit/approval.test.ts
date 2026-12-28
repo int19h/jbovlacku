@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createApproval, type ApprovalFacts } from "../../src/lib/approval.ts";
 
-const open: ApprovalFacts = { live: true, ready: true, approved: true };
+const open: ApprovalFacts = { live: true, ready: true, approved: true, key: "a" };
 
 test("the button, the submit, and the signature share one revision", () => {
-  const approval = createApproval();
+  const approval = createApproval(() => "a");
   assert.equal(approval.holds(open) && approval.idle(), true);
   assert.equal(approval.holds({ ...open, approved: false }), false);
   assert.equal(approval.holds({ ...open, ready: false }), false);
@@ -29,7 +29,7 @@ test("the button, the submit, and the signature share one revision", () => {
 });
 
 test("only the current attempt can release the button", () => {
-  const approval = createApproval();
+  const approval = createApproval(() => "a");
   const first = approval.begin(open);
   assert.ok(first);
   assert.equal(approval.cancel(), true);
@@ -46,7 +46,7 @@ test("only the current attempt can release the button", () => {
 });
 
 test("a box changed back is a new revision", () => {
-  const approval = createApproval();
+  const approval = createApproval(() => "a");
   const attempt = approval.begin(open);
   assert.ok(attempt);
   approval.advance();
@@ -55,7 +55,7 @@ test("a box changed back is a new revision", () => {
 });
 
 test("freeze uses the same check as the signature", () => {
-  const approval = createApproval();
+  const approval = createApproval(() => "a");
   const attempt = approval.begin(open);
   assert.ok(attempt);
   assert.equal(approval.freeze({ ...open, approved: false }, attempt!), false);
@@ -72,4 +72,17 @@ test("freeze uses the same check as the signature", () => {
   approval.cancel();
   assert.equal(approval.frozen(), false);
   assert.equal(approval.idle(), true);
+});
+
+test("an approval belongs to the key that it was given for", () => {
+  let signer = "a";
+  const approval = createApproval(() => signer);
+  const attempt = approval.begin(open);
+  assert.ok(attempt);
+  signer = "b";
+  // The press still answers. It says that the key changed.
+  assert.equal(approval.holds(open), true);
+  assert.equal(approval.holds(open, attempt), false);
+  assert.equal(approval.freeze(open, attempt), false);
+  assert.equal(approval.freeze({ ...open, key: "b" }, attempt), true);
 });

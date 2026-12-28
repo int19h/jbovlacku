@@ -487,45 +487,217 @@ for (const kind of ["report", "claim", "judgment"] as const)
     }
   });
 
-for (const kind of ["report", "claim"] as const)
-  test(`a ${kind} keeps its text when another tab hands the key over`, async ({
+/** Hands the key over in another tab, and returns the new key. */
+async function handOver(page: Page) {
+  const tab = await page.context().newPage();
+  await unlock(tab);
+  await openInApp(tab, "/identity/transfer");
+  const successor = await createSuccessor(tab);
+  await tickHandoverApprovals(tab);
+  await press(tab, "Sign the handover");
+  await expect(status(tab)).toContainText("This browser switched from");
+  await page.bringToFront();
+  return successor;
+}
+const unlockNow = async (page: Page) => {
+  await unlockPrompt(page).getByLabel("Passphrase").fill(PASSPHRASE);
+  await unlockPrompt(page).getByRole("button", { name: "Unlock" }).click();
+};
+async function previewProfile(page: Page) {
+  const own = await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    return (await new LocalStore().get("keys", "selected")).identity;
+  });
+  await openInApp(page, `${personPath(own)}#edit`);
+  await page.getByLabel("Name", { exact: true }).fill("Kept Name");
+  await press(page, "Preview the signed claim");
+}
+const approvals = {
+  report: {
+    ...kinds.report,
+    reason: (page: Page) => editor(page).getByRole("alert").last(),
+    async kept(page: Page) {
+      await expect(reason(page)).toContainText("Many false records");
+    },
+    again: "Preview the public report",
+  },
+  claim: { ...kinds.claim, again: "Check claims and preview" },
+  profile: {
+    write: previewProfile,
+    sign: "Sign and publish the profile",
+    reason: status,
+    async kept(page: Page) {
+      await expect(page.getByLabel("Name", { exact: true })).toHaveValue(
+        "Kept Name",
+      );
+    },
+    records: 1,
+    again: "Preview the signed claim",
+  },
+};
+for (const kind of ["report", "claim", "profile"] as const)
+  test(`a preview of a ${kind} belongs to the key that it was made for`, async ({
     page,
   }) => {
     test.setTimeout(180_000);
     await createIdentity(page);
     await establishOwnHistory(page);
-    const k = kinds[kind];
+    const k = approvals[kind];
     await k.write(page);
-    const tab = await page.context().newPage();
-    await unlock(tab);
-    await openInApp(tab, "/identity/transfer");
-    const successor = await createSuccessor(tab);
-    await tickHandoverApprovals(tab);
-    await press(tab, "Sign the handover");
-    await expect(status(tab)).toContainText("This browser switched from");
+    const successor = await handOver(page);
     const before = (await saved(page)).length;
-
-    await page.bringToFront();
     const sign = page.getByRole("button", { name: k.sign, exact: true });
     await sign.click();
     await expect(k.reason(page)).toContainText("in another tab");
-    await expect(k.reason(page)).toContainText(
-      `Press the button again to sign with ${successor.slice(8, 12)}`,
-    );
     await k.kept(page);
-    await expect(sign).toBeFocused();
+    // The old preview is gone, so the person looks at a new one.
+    await expect(sign).toHaveCount(0);
     expect(await saved(page)).toHaveLength(before);
 
+    await press(page, k.again);
+    if (kind === "profile")
+      await expect(
+        page.getByRole("region", { name: "Profile preview" }),
+      ).toContainText(fingerprintText(successor));
     await sign.click();
-    await unlockPrompt(page).getByLabel("Passphrase").fill(PASSPHRASE);
-    await unlockPrompt(page).getByRole("button", { name: "Unlock" }).click();
+    await unlockNow(page);
     await expect
       .poll(async () => (await saved(page)).length)
       .toBe(before + k.records);
-    const records = (await saved(page)).slice(before);
-    for (const record of records)
+    for (const record of (await saved(page)).slice(before))
       expect(record.envelope.header.issuer).toBe(successor);
   });
+
+test("the publish page asks again when another tab hands the key over", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await createIdentity(page);
+  await establishOwnHistory(page);
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { newDraft } = await import(String("/src/model/draft.ts"));
+    const store = new LocalStore();
+    const word = "A disposable meaning.";
+    await store.put(
+      "drafts",
+      "current",
+      newDraft({
+        spelling: "cukta",
+        kind: "gismu",
+        meaning: word,
+        text: word,
+        structured: false,
+        step: 5,
+      }),
+    );
+    await store.put("packages", "en", {
+      version: 2,
+      snapshot: "sha256:" + "a".repeat(64),
+      entries: [
+        {
+          event: "jve1:" + "1".repeat(64),
+          word: { language: "jbo", spelling: "cukta" },
+          language: "en",
+          glosses: [],
+          plain_text: "Synthetic entry.",
+          classification: { kind: "gismu", selmaho: [] },
+          body: null,
+          issuer: "ed25519:" + "1".repeat(64),
+          notes: false,
+          attribution: null,
+          rafsi: ["cku"],
+          rafsi_complete: true,
+        },
+      ],
+    });
+  });
+  await openInApp(page, "/new/publish");
+  const box = page.getByLabel(/I publish cukta although the local package/);
+  const publish = page
+    .locator("aside")
+    .getByRole("button", { name: "Publish", exact: true });
+  await box.check();
+  const successor = await handOver(page);
+  const before = (await saved(page)).length;
+  await refuseDelivery(page);
+  await publish.click();
+  await expect(status(page)).toContainText("in another tab");
+  await expect(page.locator("aside")).toContainText(fingerprintText(successor));
+  await expect(box).not.toBeChecked();
+  await expect(publish).toBeDisabled();
+  expect(await saved(page)).toHaveLength(before);
+
+  await box.check();
+  await publish.click();
+  await unlockNow(page);
+  await expect
+    .poll(async () => (await saved(page)).length)
+    .toBeGreaterThan(before);
+  for (const record of (await saved(page)).slice(before))
+    expect(record.envelope.header.issuer).toBe(successor);
+});
+
+for (const control of ["Endorse", "Make public", "Undo"] as const)
+  test(`${control} says that another tab handed the key over`, async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await createIdentity(page);
+    await establishOwnHistory(page);
+    if (control === "Endorse") {
+      await openInApp(page, "/word/cukta");
+      await settledWord(page);
+    } else {
+      await openInApp(page, personPath());
+      await press(page, "Trust their judgments");
+      const trust = page.getByRole("region", { name: /^Trust\b/ });
+      if (control === "Undo")
+        await trust.getByRole("radio", { name: /^Publicly/ }).check();
+      await trust.getByRole("button", { name: "Trust", exact: true }).click();
+      if (control === "Undo")
+        await page
+          .getByRole("dialog")
+          .getByRole("button", { name: "Trust", exact: true })
+          .click();
+      await expect(trust).toHaveCount(0);
+      await openInApp(page, "/trust");
+    }
+    const target = page.getByRole("button", { name: control }).first();
+    await expect(target).toBeEnabled();
+    await handOver(page);
+    const before = (await saved(page)).length;
+    await target.click();
+    if (control === "Make public")
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Trust", exact: true })
+        .click();
+    await expect(status(page)).toContainText("in another tab");
+    expect(await saved(page)).toHaveLength(before);
+    // The list belongs to the old key, so its rows go away.
+    if (control === "Undo") await expect(target).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+test("a handover during the unlock prompt signs nothing", async ({ page }) => {
+  test.setTimeout(180_000);
+  await createIdentity(page);
+  await establishOwnHistory(page);
+  await openInApp(page, "/identity");
+  await press(page, "Lock");
+  await openInApp(page, "/word/cukta");
+  await settledWord(page);
+  await page.getByRole("button", { name: "Endorse" }).first().click();
+  await expect(unlockPrompt(page)).toBeVisible();
+  await handOver(page);
+  const before = (await saved(page)).length;
+  await unlockNow(page);
+  await expect(status(page)).toContainText("in another tab");
+  expect(await saved(page)).toHaveLength(before);
+});
 
 for (const kind of ["profile", "claim"] as const)
   test(`a new preview of a ${kind} does not wait for the read of the old one`, async ({

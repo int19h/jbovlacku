@@ -52,6 +52,8 @@ export class Session {
   private preferenceStatusListeners = new Set<(message: string) => void>();
   /** Set by a resumed action that navigates: the next render keeps the status line. */
   preserveStatusOnce = false;
+  /** Says a message in the status line. The shell sets it. */
+  announce: (message: string) => void = () => {};
   /** Counts announcements in the status line. The shell advances it. */
   announcements = 0;
   /** A pending action to resume after the key is created or unlocked. */
@@ -440,32 +442,42 @@ export class Session {
   /**
    * Makes sure that a working key is available, then runs the action.
    * Without a key, the action waits at /identity and resumes after creation or unlock.
+   * The choice was made for `key`, by default the key at the press. No other key
+   * signs it. Then `refused` shows the reason, by default in the status line.
    */
   async requireUnlocked(
     description: string | ChoiceDescription,
     run: () => Promise<void>,
+    {
+      key = this.identity,
+      refused = this.announce,
+    }: { key?: string; refused?: (message: string) => unknown } = {},
   ) {
     const choice: ChoiceDescription =
       typeof description === "string" ? { label: description } : description;
-    const before = this.identity;
+    const keyChanged = async () => {
+      await this.refreshKey();
+      if (!key || !this.identity || key === this.identity) return false;
+      const now = shortIdentity(this.identity);
+      await refused(
+        `The key ${shortIdentity(key)} was handed over to ${now} in another tab. Nothing was signed. The next signature here is by ${now}.`,
+      );
+      return true;
+    };
     const returnTo = returnPath(
       location.pathname + location.search + location.hash,
     );
-    await this.refreshKey();
-    if (before && this.identity && before !== this.identity) {
-      const now = shortIdentity(this.identity);
-      throw new Error(
-        `The key ${shortIdentity(before)} was handed over to ${now} in another tab. Nothing was signed. Press the button again to sign with ${now}.`,
-      );
-    }
+    if (await keyChanged()) return;
     if (this.unlocked) {
       await run();
       return;
     }
-    if (!this.storageAvailable)
-      throw new Error(
+    if (!this.storageAvailable) {
+      await refused(
         "Browser storage is unavailable. Restore storage access and reload before signing.",
       );
+      return;
+    }
     if (!this.backup) {
       this.pending = {
         description: choice.label,
@@ -477,7 +489,7 @@ export class Session {
       return;
     }
     const unlocked = await this.unlockDialog(choice);
-    if (unlocked) await run();
+    if (unlocked && !(await keyChanged())) await run();
   }
   /** Runs the pending action after a key is available. */
   async resumePending() {
