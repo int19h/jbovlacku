@@ -260,7 +260,7 @@ test("the draft survives reload and browser back at every step and exports as a 
   await page.getByRole("button", { name: "New word" }).click();
   await page.getByRole("radio", { name: /^cmavo/ }).check();
   await page.getByRole("button", { name: "Enter the cmavo" }).click();
-  await page.getByLabel("selma'o", { exact: true }).fill("UI");
+  await page.getByLabel("selma'o 1", { exact: true }).fill("UI");
   await typeRichText(
     page.getByLabel("Morphology notes", { exact: true }),
     "Attributed note.",
@@ -268,7 +268,7 @@ test("the draft survives reload and browser back at every step and exports as a 
   await page.goBack();
   await expect(page.getByRole("radio", { name: /^cmavo/ })).toBeChecked();
   await page.goForward();
-  await expect(page.getByLabel("selma'o", { exact: true })).toHaveValue("UI");
+  await expect(page.getByLabel("selma'o 1", { exact: true })).toHaveValue("UI");
   await page.reload();
   await expectRichText(
     page.getByLabel("Morphology notes", { exact: true }),
@@ -298,7 +298,7 @@ test("the draft survives reload and browser back at every step and exports as a 
     )
     .toBe("gismu");
   await page.goto("/new/form");
-  await expect(page.getByLabel("selma'o", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("selma'o 1", { exact: true })).toHaveCount(0);
   await expectRichText(
     page.getByLabel("Morphology notes", { exact: true }),
     "Attributed note.",
@@ -314,7 +314,7 @@ test("the full editor preserves every structured field and supports manual headw
   await expect(page).toHaveTitle("Full editor · jbovlacku");
   await page.getByLabel("Headword").fill("brodi");
   await page.getByLabel("Type", { exact: true }).selectOption("cmavo");
-  await page.getByLabel("selma'o", { exact: true }).fill("BAI");
+  await page.getByLabel("selma'o 1", { exact: true }).fill("BAI");
   await setRichNodes(page.getByRole("textbox", { name: "Definition text" }), [
     [
       1,
@@ -335,7 +335,7 @@ test("the full editor preserves every structured field and supports manual headw
   await page.getByLabel("Kind of thing for place 1").selectOption("custom");
   await page
     .getByLabel("Tags for alternative 1")
-    .fill("agent, https://example.invalid/tags/custom");
+    .fill("agent\nhttps://example.invalid/tags/custom");
   await page.getByLabel("Abstractor for alternative 1").fill("ka");
   await page.getByRole("button", { name: "Approve the numbering" }).click();
   await page.getByLabel("Add a gloss", { exact: true }).fill("gloss (sense)");
@@ -374,7 +374,9 @@ test("the full editor preserves every structured field and supports manual headw
   await page.getByLabel("Operand 1 ID").fill("bridi");
   await page.getByLabel("Operand 1 category").fill("bridi");
   await page.getByLabel("Operand 1 maximum").fill("");
-  await page.getByLabel("Labels", { exact: true }).fill("experimental, test");
+  await page.getByLabel("Label 1", { exact: true }).fill("experimental");
+  await page.getByRole("button", { name: "Add a label" }).click();
+  await page.getByLabel("Label 2", { exact: true }).fill("test");
   await page.getByRole("button", { name: "Add a rafsi claim" }).click();
   await page.getByLabel("Rafsi 1", { exact: true }).fill("bod");
   await typeRichText(
@@ -1994,7 +1996,7 @@ test("a draft from the old prototype's version 1 database opens a choice instead
     [["the second thing"]],
   ]);
   expect(stored.glosses).toEqual([
-    { language: "en", text: "old gloss", sense: "" },
+    { language: "en", text: "old gloss", sense: null },
   ]);
   expect(stored.notes).toEqual([["old notes"]]);
 });
@@ -2007,7 +2009,7 @@ test("the full editor keeps referents on removal, saves type notes and derivatio
   await page.getByRole("link", { name: "Skip to the full editor" }).click();
   await page.getByLabel("Headword").fill("brofa");
   await page.getByLabel("Type", { exact: true }).selectOption("cmavo");
-  await page.getByLabel("selma'o", { exact: true }).fill("UI");
+  await page.getByLabel("selma'o 1", { exact: true }).fill("UI");
   const editor = page.getByRole("textbox", { name: "Definition text" });
   const stored = () =>
     page.evaluate(async () => {
@@ -2350,7 +2352,8 @@ test("Revise of an independently signed rich parent with compound evidence publi
   );
   await page.reload();
   await expect(page.getByLabel("Headword")).toHaveValue(parent.spelling);
-  await page.getByLabel("Labels").fill("parent, revised");
+  await page.getByRole("button", { name: "Add a label" }).click();
+  await page.getByLabel("Label 2", { exact: true }).fill("revised");
   await expect(page.locator("main").getByRole("status").last()).toHaveText(
     "Saved in this browser",
   );
@@ -2902,7 +2905,8 @@ test("the full editor edits complete defaults, tail hints, examples, and live in
   await page.getByRole("button", { name: "Approve the numbering" }).click();
   await page.getByRole("button", { name: "Review" }).click();
   await page.getByText("Places in detail", { exact: true }).click();
-  await expect(page.locator("main")).toContainText("usually ①");
+  // Rich rendering links the condition's place reference to its place row.
+  await expect(page.locator("main")).toContainText("usually place 1");
   await expect(page.locator("main")).toContainText("the speaker");
 });
 
@@ -3086,11 +3090,11 @@ test("selmaho stays independent of word type and removed formation evidence", as
     );
   });
   await page.goto("/new/form");
-  await expect(page.getByLabel("selma'o", { exact: true })).toHaveValue("BY");
+  await expect(page.getByLabel("selma'o 1", { exact: true })).toHaveValue("BY");
   await page.goto("/new/editor");
   page.once("dialog", (dialog) => void dialog.accept());
   await page.getByLabel("Type", { exact: true }).selectOption("compound");
-  await expect(page.getByLabel("selma'o", { exact: true })).toHaveValue("BY");
+  await expect(page.getByLabel("selma'o 1", { exact: true })).toHaveValue("BY");
   await page.getByText("Developer details", { exact: true }).click();
   await expect
     .poll(
@@ -3100,7 +3104,7 @@ test("selmaho stays independent of word type and removed formation evidence", as
     )
     .toBe(null);
   await page.goto("/new/form");
-  await expect(page.getByLabel("selma'o", { exact: true })).toHaveValue("BY");
+  await expect(page.getByLabel("selma'o 1", { exact: true })).toHaveValue("BY");
 });
 
 for (const structured of [true, false]) {

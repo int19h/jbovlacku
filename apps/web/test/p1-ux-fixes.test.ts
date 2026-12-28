@@ -6,6 +6,7 @@ import {
   createIdentity,
   finger,
   fixture,
+  hold,
   openWord,
   press,
 } from "./helpers.ts";
@@ -269,7 +270,7 @@ for (const viewport of [
       await page.reload();
       await check();
       // An edit makes the new draft the author's own, so Return keeps it too.
-      if (name === "Revise") await page.getByLabel("Labels").fill("checked");
+      if (name === "Revise") await page.getByLabel("Label 1", { exact: true }).fill("checked");
       else await meaningField(page).fill("A new sense.");
       await expect(saved(page)).toBeVisible();
       const started = (await storage(page)).current;
@@ -357,14 +358,14 @@ test("another language and another parent of the same word ask first", async ({
   await expect
     .poll(async () => (await storage(page)).current.parents)
     .toEqual([cukta1]);
-  await page.getByLabel("Labels").fill("checked");
+  await page.getByLabel("Label 1", { exact: true }).fill("checked");
   await expect(saved(page)).toBeVisible();
   await page.goto(revise(cukta2));
   await startButton(page).click();
   await expect
     .poll(async () => (await storage(page)).current.parents)
     .toEqual([cukta2]);
-  await page.getByLabel("Labels").fill("checked");
+  await page.getByLabel("Label 1", { exact: true }).fill("checked");
   await expect(saved(page)).toBeVisible();
   // A revision is not an ordinary new definition of its word.
   await page.goto("/new/meaning?word=cukta&lang=en");
@@ -614,12 +615,12 @@ test("the same parent continues its revision with the edits", async ({
 }) => {
   const parent = fixture().definitions.cukta1;
   await page.goto(revise(parent));
-  await page.getByLabel("Labels").fill("checked");
+  await page.getByLabel("Label 1", { exact: true }).fill("checked");
   await expect(saved(page)).toBeVisible();
   const before = await storage(page);
   expect(before.current.parents).toEqual([parent]);
   await page.goto(revise(parent));
-  await expect(page.getByLabel("Labels")).toHaveValue("checked");
+  await expect(page.getByLabel("Label 1", { exact: true })).toHaveValue("checked");
   expect(await storage(page)).toEqual(before);
 });
 
@@ -1256,6 +1257,8 @@ interface PublishCase {
   version?: 1 | 2;
   incomplete?: boolean;
   competitor?: boolean;
+  /** A rafsi claim of the draft itself. */
+  claim?: string;
 }
 /** Opens Publish for one draft beside a small synthetic English package. */
 async function openPublish(page: Page, options: PublishCase) {
@@ -1335,6 +1338,9 @@ async function openPublish(page: Page, options: PublishCase) {
           step: 5,
           compound,
           formation,
+          rafsiClaims: options.claim
+            ? [{ rafsi: options.claim, rationale: "Disposable claim." }]
+            : [],
           evidenceForm: compound || formation ? spelling : null,
         }),
       );
@@ -1454,6 +1460,142 @@ test("a recorded run for this form still names what is new", async ({
     )
     .check();
   await expect(publish(page)).toBeEnabled();
+});
+
+/** Counts signatures and sends, and holds the history read of the signer. */
+async function pressPublishAndHold(page: Page) {
+  const sends: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/api/v1/events"))
+      sends.push(request.url());
+  });
+  await page.evaluate(() => {
+    const sign = crypto.subtle.sign.bind(crypto.subtle);
+    (window as any).signatures = 0;
+    crypto.subtle.sign = (...args: Parameters<typeof sign>) => {
+      (window as any).signatures += 1;
+      return sign(...args);
+    };
+  });
+  const history = await hold(page, "**/api/v1/identity-heads/**");
+  await publish(page).click();
+  await acceptFirstSignature(page);
+  await history.seen;
+  return {
+    release: history.release,
+    async expectNothing() {
+      expect(await page.evaluate(() => (window as any).signatures)).toBe(0);
+      expect(sends).toEqual([]);
+      expect(
+        await page.evaluate(async () => {
+          const { LocalStore } = await import(String("/src/data/store.ts"));
+          const store = new LocalStore();
+          return [
+            (await store.list("outbox")).length,
+            Boolean(await store.get("drafts", "current")),
+          ];
+        }),
+      ).toEqual([0, true]);
+    },
+  };
+}
+
+for (const [name, options, label] of [
+  ["root conflict", {}, /^I publish cukte although/],
+  [
+    "component conflict",
+    { compound: "rafsi", competitor: true },
+    /although other words claim its component rafsi/,
+  ],
+  [
+    "rafsi claim",
+    { claim: "cku" },
+    /although other words claim the same rafsi/,
+  ],
+] as [string, PublishCase, RegExp][])
+  for (const again of [false, true])
+    test(`a ${name} approval ${again ? "taken back and given again" : "taken back"} after Publish signs and sends nothing`, async ({
+      page,
+    }) => {
+      await createIdentity(page);
+      await openPublish(page, options);
+      for (const box of await page.locator("aside").getByRole("checkbox").all())
+        await box.check();
+      const attempt = await pressPublishAndHold(page);
+      const approval = page.getByRole("checkbox", { name: label });
+      await approval.uncheck();
+      if (again) await approval.check();
+      attempt.release();
+      await expect(page.locator("aside")).toContainText(
+        "The preview changed. Review it again before publishing.",
+      );
+      await attempt.expectNothing();
+      // The page stays usable for a new decision.
+      await approval.check();
+      await publish(page).click();
+      await expect(page).toHaveURL(/\/word\//);
+    });
+
+test("leaving Publish by Edit after the press signs and sends nothing", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await openPublish(page, {});
+  await page.getByLabel(/^I publish cukte although/).check();
+  const attempt = await pressPublishAndHold(page);
+  await page.getByRole("link", { name: "Edit", exact: true }).click();
+  await expect(page).toHaveURL(/\/new\/places/);
+  attempt.release();
+  await expect(page.locator("#app > [role=status]")).toHaveText(
+    "You left the page. Nothing was signed.",
+  );
+  await attempt.expectNothing();
+});
+
+test("Publish is off from its last check to the save, and leaving after that keeps the delivery", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await openPublish(page, {});
+  await page.getByLabel(/^I publish cukte although/).check();
+  await page.evaluate(() => {
+    const sign = crypto.subtle.sign.bind(crypto.subtle);
+    crypto.subtle.sign = async (...args: Parameters<typeof sign>) => {
+      await new Promise<void>((resolve) => {
+        (window as any).allowSignature = resolve;
+      });
+      crypto.subtle.sign = sign;
+      return sign(...args);
+    };
+  });
+  const send = await hold(page, "**/api/v1/events");
+  await publish(page).click();
+  await acceptFirstSignature(page);
+  await page.waitForFunction(() => (window as any).allowSignature);
+  // A person can reach no control of the page, by pointer or by keyboard.
+  expect(
+    await page.evaluate(
+      () =>
+        [
+          ...document.querySelectorAll("main a, main button, main input"),
+        ].filter((control) => !control.closest("[inert]")).length,
+    ),
+  ).toBe(0);
+  await page.evaluate(() => (window as any).allowSignature());
+  await send.seen;
+  await expect(page.locator("main")).not.toHaveAttribute("inert");
+  await follow(page, "/about");
+  send.release();
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const { LocalStore } = await import(String("/src/data/store.ts"));
+        return (await new LocalStore().list("outbox")).map((item: any) =>
+          Object.values(item.peers).map((peer: any) => peer.state),
+        );
+      }),
+    )
+    .toEqual([["accepted"], ["accepted"]]);
 });
 
 test("the signed group of a manual choice keeps its exact evidence", async ({

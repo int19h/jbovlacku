@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
 import {
   initializeCore,
+  interpretDefinition,
   isHttpsAddress,
   omitDefinitionDefaults,
   rafsiPairId,
@@ -13,6 +14,10 @@ import {
   recordCases,
   vectors,
 } from "../../../../packages/core/test/format-vectors.ts";
+import {
+  formationSourcesFromRows,
+  sourceRowsFromFormation,
+} from "../../src/model/builders.ts";
 import { rafsiPair, validPackageRafsi } from "../../src/data/saved-package.ts";
 import {
   refusedAddresses,
@@ -21,11 +26,14 @@ import {
   webAddresses,
 } from "../../src/model/address.ts";
 import {
+  CC0_LICENSE,
   draftFromBody,
   draftToBody,
   newDraft,
   newPlace,
+  normalizeDraft,
   replaceRetiredHintTag,
+  revisionChanges,
   signedTags,
 } from "../../src/model/draft.ts";
 import {
@@ -36,6 +44,7 @@ import {
 import { typedWord } from "../../src/model/typed-headword.ts";
 import type { DefinitionBody } from "../../src/model/types.ts";
 import { detectWord } from "../../src/model/word-form.ts";
+import { fullBody, leaves } from "../full-body.ts";
 
 before(async () => {
   await initializeCore(
@@ -114,13 +123,22 @@ test("a typed address becomes one signed address or none", () => {
     ["https://example.org./", null],
     ["https://\u0001e/", null],
     ["https:\n//user\n@e/", null],
-    // The parser drops only spaces and ASCII controls at the edges.
+    // The parser drops spaces and ASCII controls at the edges; the form also
+    // trims Unicode White_Space there. U+FEFF is not White_Space and stays.
     [
       "\u0001 https://e/a\n \n①?q=x y\u00a0",
-      "https://e/a%20%E2%91%A0?q=x%20y%C2%A0",
+      "https://e/a%20%E2%91%A0?q=x%20y",
     ],
     ["https://e/\ufeff", "https://e/%EF%BB%BF"],
-    ["\u00a0https://e/", null],
+    ["\u00a0https://e/", "https://e/"],
+    ["https://e/\u00a0", "https://e/"],
+    ["\u0085https://e/\u0085", "https://e/"],
+    ["\u3000https://e/a\u2003", "https://e/a"],
+    // A typed escape stays exactly; only a pasted character is trimmed.
+    ["https://e/%C2%A0", "https://e/%C2%A0"],
+    ["https://e/a,agent", "https://e/a,agent"],
+    ["https://e/a,b", "https://e/a,b"],
+    ["https://e/a,", "https://e/a,"],
     ["https://e/\ud800", null],
   ] as const) {
     const result = signedAddress(typed);
@@ -202,6 +220,237 @@ test("a revision keeps the exact spelling that the format permits", () => {
     assert.equal(result.body!.word.spelling, spelling);
     assert.equal(result.wordId, wordId(jbo(spelling)));
   }
+});
+
+/** The parent of issue 243: every ambiguous row the editor used to drop. */
+const ISSUE_243 = {
+  word: jbo("broda"),
+  language: "en",
+  text: [["language"]],
+  frame: {
+    role: "predicate",
+    arity: { mode: "fixed", count: 1 },
+    places: [
+      {
+        index: 1,
+        glosses: [{ language: "en", text: "", sense: "empty gloss" }],
+        description: [["a place"]],
+        type_hints: [],
+        defaults: [],
+        constraints: [],
+        derivation: [],
+      },
+    ],
+    tail: null,
+    constraints: [],
+  },
+  operands: [
+    {
+      id: "a",
+      category: "",
+      description: [["an operand"]],
+      cardinality: { minimum: 1, maximum: 1 },
+    },
+  ],
+  glosses: [{ language: "en", text: "", sense: "empty definition gloss" }],
+  notes: [],
+  etymology: { text: [], formation: null, compound: null },
+  examples: [
+    {
+      language: "jbo",
+      text: "",
+      translation: [],
+      notes: [["a note without an example"]],
+    },
+  ],
+  classification: { kind: "gismu", selmaho: ["  X ", ""] },
+  labels: [" "],
+  sources: [
+    {
+      label: "",
+      url: "https://example.org/book",
+      event: null,
+      locator: "p. 2",
+    },
+  ],
+  license: {
+    expression: "CC0-1.0",
+    url: "https://creativecommons.org/publicdomain/zero/1.0/",
+    attribution: "",
+  },
+  legacy: null,
+};
+
+test("a revision keeps every ambiguous parent row through reload and signing", () => {
+  // The parent is a valid signed body, so the editor must keep its meaning.
+  assert.equal(
+    recordProblem(
+      {
+        kind: "definition.publish",
+        word: wordId(jbo("broda")),
+        language: "en",
+        parents: [],
+        origin: "native",
+      },
+      ISSUE_243,
+      "text",
+    ),
+    null,
+  );
+  const draft = draftFromBody(ISSUE_243 as DefinitionBody, PARENT, "native");
+  // Reload: the draft saves and reopens with its private flags intact.
+  const reloaded = JSON.parse(JSON.stringify(draft));
+  reloaded.text = [["a language"]];
+  const { body, problems } = draftToBody(reloaded);
+  assert.deepEqual(problems.filter((p) => p.blocking), []);
+  assert.deepEqual(body!.examples, ISSUE_243.examples);
+  assert.deepEqual(body!.sources, ISSUE_243.sources);
+  assert.deepEqual(body!.glosses, ISSUE_243.glosses);
+  assert.deepEqual(body!.frame!.places[0].glosses, ISSUE_243.frame.places[0].glosses);
+  assert.deepEqual(body!.labels, [" "]);
+  assert.deepEqual(body!.classification.selmaho, ["  X ", ""]);
+  assert.equal(body!.operands[0].category, "");
+  assert.deepEqual(body!.text, [["a language"]]);
+});
+
+test("an edited incomplete row blocks until complete or removed", () => {
+  const draft = draftFromBody(ISSUE_243 as DefinitionBody, PARENT, "native");
+  // A direct edit of the inherited example clears its exception.
+  draft.examples[0].notes = [["edited note"]];
+  delete draft.examples[0].fromParent;
+  const messages = draftToBody(draft)
+    .problems.filter((p) => p.blocking)
+    .map((p) => p.message);
+  assert.ok(messages.some((m) => /Complete example 1 or remove it\./.test(m)));
+  // Completing the main field clears the block.
+  draft.examples[0].text = "lo broda";
+  assert.deepEqual(
+    draftToBody(draft).problems.filter((p) => p.blocking),
+    [],
+  );
+  // An older draft with content but no main value and no flag also blocks.
+  const older = newDraft({
+    ...base,
+    examples: [{ language: "jbo", text: "", translation: [], notes: [["n"]] }],
+    sources: [{ label: "", url: "https://e/book", event: null, locator: null }],
+    operands: [
+      { id: "", category: "", description: [["d"]], minimum: 1, maximum: 1 },
+    ],
+  });
+  const olderMessages = draftToBody(older)
+    .problems.filter((p) => p.blocking)
+    .map((p) => p.message);
+  assert.ok(olderMessages.some((m) => /Complete example 1 or remove it\./.test(m)));
+  assert.ok(olderMessages.some((m) => /Complete source 1 or remove it\./.test(m)));
+  assert.ok(olderMessages.some((m) => /Complete operand 1 or remove it\./.test(m)));
+  // A new blank row the author never used stays ignored.
+  const blank = newDraft({
+    ...base,
+    examples: [{ language: "jbo", text: "", translation: [], notes: [] }],
+    sources: [{ label: "", url: null, event: null, locator: null }],
+  });
+  const blankResult = draftToBody(blank);
+  assert.deepEqual(blankResult.problems.filter((p) => p.blocking), []);
+  assert.deepEqual(blankResult.body!.examples, []);
+  assert.deepEqual(blankResult.body!.sources, []);
+});
+
+test("a revision signs every untouched field of the format as the parent has it", () => {
+  // The core adds a default for each absent field, so an ordinary body without
+  // an empty value fills all of them. A variable frame has the most fields.
+  for (const [path, value] of leaves(
+    interpretDefinition(fullBody(false)),
+    ["legacy"],
+  ))
+    assert.ok(
+      typeof value === "number" || (typeof value === "string" && value.trim()),
+      path,
+    );
+  for (const odd of [false, true])
+    for (const mode of ["variadic", "fixed", "context"] as const) {
+      const parent = fullBody(odd, mode);
+      const name = `${odd ? "odd" : "ordinary"} ${mode}`;
+      const action = {
+        kind: "definition.publish",
+        word: wordId(jbo("jbovla")),
+        language: "en",
+        parents: [],
+        origin: "native",
+      };
+      assert.equal(recordProblem(action, parent, "text"), null, name);
+      const draft = draftFromBody(parent as DefinitionBody, PARENT, "native");
+      const reopened = normalizeDraft(structuredClone(draft));
+      const { body, problems } = draftToBody(reopened);
+      assert.deepEqual(problems.filter((p) => p.blocking), [], name);
+      // The parent link is in the action. The body changes only its license.
+      assert.deepEqual(reopened.parents, [PARENT]);
+      assert.deepEqual(
+        interpretDefinition(body),
+        { ...parent, license: { ...CC0_LICENSE } },
+        name,
+      );
+    }
+});
+
+test("an absent sense or position stays absent beside an empty one", () => {
+  const parent = definition({
+    glosses: [
+      { language: "en", text: "a", sense: null },
+      { language: "en", text: "b", sense: "" },
+    ],
+    sources: [
+      { label: "a", url: null, event: null, locator: null },
+      { label: "b", url: null, event: null, locator: "" },
+    ],
+  });
+  const { body } = draftToBody(
+    normalizeDraft(
+      structuredClone(
+        draftFromBody(parent as DefinitionBody, PARENT, "native"),
+      ),
+    ),
+  );
+  assert.deepEqual(body!.glosses.map((g) => g.sense), [null, ""]);
+  assert.deepEqual(body!.sources.map((s) => s.locator), [null, ""]);
+});
+
+test("the root generator keeps a blank pronunciation of the parent", () => {
+  const parent = fullBody(true);
+  const { sources } = parent.etymology.formation;
+  const rows = sourceRowsFromFormation(sources as never);
+  rows[0].word = "edited";
+  assert.deepEqual(
+    formationSourcesFromRows(rows).map((source) => source.word_ipa),
+    [" ", " ", " "],
+  );
+});
+
+test("the list of changes names every part of the license that differs", () => {
+  const changes = (license: object) =>
+    revisionChanges(definition({ license }) as DefinitionBody, "native");
+  assert.deepEqual(changes({ ...CC0_LICENSE }), []);
+  assert.deepEqual(changes({ ...CC0_LICENSE, url: null }), [
+    `the license address, from none to ${CC0_LICENSE.url}`,
+  ]);
+  assert.deepEqual(changes({ ...CC0_LICENSE, url: "https://e/other" }), [
+    `the license address, from https://e/other to ${CC0_LICENSE.url}`,
+  ]);
+  for (const license of [
+    { ...CC0_LICENSE, attribution: " " },
+    { ...CC0_LICENSE, expression: "MIT" },
+  ])
+    assert.equal(changes(license).length, 1);
+});
+
+test("the address list holds the identifier addresses of the evidence", () => {
+  const { etymology } = fullBody(false);
+  const listed = webAddresses(etymology);
+  for (const id of [
+    etymology.formation.algorithm.id,
+    etymology.compound.morphology.id,
+    etymology.compound.scoring.id,
+  ])
+    assert.ok(listed.includes(id), id);
 });
 
 test("a new spelling is composed by the core, and a refused one names its character", () => {

@@ -916,12 +916,12 @@ test("cmavo class suggestions apply only after review and undo restores the prio
     .getByRole("button", { name: "Suggest a selma'o", exact: true })
     .click();
   await allow(page);
-  await expect(page.getByLabel("selma'o", { exact: true })).toHaveValue("COI");
+  await expect(page.getByLabel("selma'o 1", { exact: true })).toHaveValue("COI");
   await page.getByRole("button", { name: "Use this", exact: true }).click();
-  await expect(page.getByLabel("selma'o", { exact: true })).toHaveValue("UI");
+  await expect(page.getByLabel("selma'o 1", { exact: true })).toHaveValue("UI");
   await page.reload();
   await page.getByRole("button", { name: "Undo Suggest a selma'o" }).click();
-  await expect(page.getByLabel("selma'o", { exact: true })).toHaveValue("COI");
+  await expect(page.getByLabel("selma'o 1", { exact: true })).toHaveValue("COI");
 });
 
 test("both lujvo actions pass proposals through deterministic construction and preserve prose", async ({

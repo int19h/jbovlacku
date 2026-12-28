@@ -156,7 +156,7 @@ test("full-editor labels and explicit classification controls stay synchronized"
   await page.goto("/new/editor");
   await page.getByLabel("Type", { exact: true }).selectOption("gismu");
   await page.getByLabel("Headword", { exact: true }).fill("leksiko");
-  await page.getByLabel("Labels", { exact: true }).fill("experimental");
+  await page.getByLabel("Label 1", { exact: true }).fill("experimental");
   await expect(status(page)).toContainText(
     "The experimental label permits this classification.",
   );
@@ -169,9 +169,9 @@ test("full-editor labels and explicit classification controls stay synchronized"
   await page
     .getByRole("checkbox", { name: "Experimental classification", exact: true })
     .uncheck();
-  await expect(page.getByLabel("Labels", { exact: true })).toHaveValue("");
-  await page.getByLabel("Labels", { exact: true }).fill("experimental");
-  await page.getByLabel("Labels", { exact: true }).fill("");
+  await expect(page.getByLabel("Label 1", { exact: true })).toHaveValue("");
+  await page.getByLabel("Label 1", { exact: true }).fill("experimental");
+  await page.getByLabel("Label 1", { exact: true }).fill("");
   await expect(status(page)).toContainText("Choose another type");
   await expect(
     page.getByRole("checkbox", {

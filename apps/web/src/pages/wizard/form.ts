@@ -21,6 +21,7 @@ import {
   stepBar,
   removeFormationEvidence,
 } from "./common.ts";
+import { stringListEditor } from "./places.ts";
 
 export async function formPage(route: Route, context: RenderContext, app: App) {
   const { main } = context;
@@ -123,20 +124,15 @@ export async function formPage(route: Route, context: RenderContext, app: App) {
   const detection = wordFormStatus(draft, () => saver.touch());
   section.append(detection.wrapper);
   if (kind === "cmavo" || kind === "compound" || kind === "letteral") {
-    const selmaho = field("selma'o", {
-      value: draft.selmaho.join(", "),
+    const selmaho = stringListEditor(() => draft.selmaho, {
+      rowLabel: (n) => `selma'o ${n}`,
+      addLabel: "Add a selma'o",
       placeholder: "for example UI, or BAI*",
-      hint: "The grammatical class as a claim. Separate alternatives with commas. An unknown or proposed selma'o is permitted.",
-    });
-    selmaho.input.addEventListener("input", () => {
-      draft.selmaho = selmaho.input.value
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      saver.touch();
+      hint: "The grammatical class as a claim. One selma'o per row. An unknown or proposed selma'o is permitted.",
+      changed: () => saver.touch(),
     });
     section.append(
-      selmaho.wrapper,
+      selmaho.element,
       kind === "cmavo"
         ? assistanceAction(app, draft, saver, context, {
             key: "cmavo-class",

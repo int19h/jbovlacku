@@ -193,7 +193,7 @@ test("draft restoration and complete revisions apply defaults without parent inh
   assert.equal(restoredSparse.sources[0].event, null);
   assert.deepEqual(restoredSparse.places[0].hint!.note, []);
   assert.deepEqual(restoredSparse.places[0].hint!.alternatives[0].tags, []);
-  assert.equal(restoredSparse.places[0].glosses[0].sense, "");
+  assert.equal(restoredSparse.places[0].glosses[0].sense, null);
   assert.equal(restoredSparse.places[0].derivations[0].definition, null);
   assert.deepEqual(restoredSparse.tail!.hint!.note, []);
   assert.equal(restoredSparse.operands[0].maximum, null);

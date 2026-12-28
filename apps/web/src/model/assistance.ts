@@ -153,8 +153,9 @@ export function draftFingerprint(draft: Draft): string {
 export function currentDraft(draft: Draft): Current {
   const body = draftToBody(draft).body;
   const gloss = (g: Draft["glosses"][number]): Gloss => ({
-    ...g,
-    sense: g.sense || null,
+    language: g.language,
+    text: g.text,
+    sense: g.sense,
   });
   const frame: Frame | null =
     draft.frameMode === "none"
@@ -339,7 +340,7 @@ export function applyFrame(draft: Draft, frame: Frame | null) {
   draft.places = (frame?.places ?? []).map((p) => ({
     index: p.index,
     description: p.description,
-    glosses: p.glosses.map((g) => ({ ...g, sense: g.sense ?? "" })),
+    glosses: p.glosses.map((g) => ({ ...g, sense: g.sense || null })),
     kind: choiceForHint(p.type_hints[0] ?? null),
     hint: p.type_hints[0] ?? null,
     derivations: p.derivation.map((d) => ({
@@ -408,7 +409,7 @@ export function applyProposals(draft: Draft, result: Suggestion) {
       case "/glosses":
         draft.glosses = (value as Gloss[]).map((g) => ({
           ...g,
-          sense: g.sense ?? "",
+          sense: g.sense || null,
         }));
         break;
       case "/spelling":

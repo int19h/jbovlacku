@@ -21,10 +21,17 @@ export const urlTarget = (value: string) =>
  * core accepts stays as typed. The browser URL parser reads the rest, and each
  * character outside the grammar becomes its UTF-8 percent escape. Credentials
  * are refused, not removed. The caller shows the result.
+ *
+ * Edge White_Space is trimmed before conversion, so a pasted U+00A0 or U+0085
+ * disappears. U+FEFF is not White_Space and stays. A valid address keeps its
+ * exact text, so a typed `%C2%A0` stays. The URL text is never composed.
  */
 export function signedAddress(typed: string): string | null {
   if (isHttpsAddress(typed)) return typed;
-  const text = urlTarget(typed);
+  const text = urlTarget(typed).replace(
+    /^\p{White_Space}+|\p{White_Space}+$/gu,
+    "",
+  );
   if (isHttpsAddress(text)) return text;
   const authority = /^https:[/\\]*([^/\\?#]*)/i.exec(text)?.[1];
   if (authority === undefined || authority.includes("@")) return null;
@@ -64,14 +71,18 @@ export function signedAddresses<T>(value: T): T {
     ]),
   ) as T;
 }
-/** Each distinct link, source, and type tag address of a body, in order. */
+/** Each distinct link, source, identifier, and type tag address of a body, in order. */
 export function webAddresses(value: unknown): string[] {
   const found = new Set<string>();
   const visit = (entry: unknown) => {
     if (Array.isArray(entry)) entry.forEach(visit);
     else if (isRecord(entry))
       for (const [key, field] of Object.entries(entry)) {
-        if (key === "url" && typeof field === "string") found.add(field);
+        if (
+          typeof field === "string" &&
+          (key === "url" || (key === "id" && /^https:/i.test(field)))
+        )
+          found.add(field);
         else if (key === "tags" && Array.isArray(field))
           for (const tag of field) {
             if (typeof tag === "string" && /^https:/i.test(tag)) found.add(tag);
@@ -82,6 +93,6 @@ export function webAddresses(value: unknown): string[] {
   visit(value);
   return [...found];
 }
-/** The link and source addresses that have no signed form. */
+/** The addresses that have no signed form. */
 export const refusedAddresses = (value: unknown): string[] =>
   webAddresses(value).filter((address) => signedAddress(address) === null);
