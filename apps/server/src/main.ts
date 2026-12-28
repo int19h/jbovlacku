@@ -12,6 +12,7 @@ import {
 } from "../../../packages/importer/src/load-config.ts";
 import { lockDataDirectory } from "../../../packages/importer/src/load-lock.ts";
 import { eventLoopTurn } from "../../../packages/service/src/event-loop.ts";
+import { MAX_RATE_SETTING } from "../../../packages/service/src/write-gate.ts";
 import {
   DEFAULT_SOURCE_URL,
   isEmbeddingRoute,
@@ -42,6 +43,7 @@ import {
   type ServerLifecycleState,
 } from "./lifecycle.ts";
 import { NodePatternScanner } from "./pattern-search.ts";
+import { POLICY_FILE, watchLocalPolicy, type PolicyHost } from "./policy.ts";
 import { semanticVectorLimits, SqliteVectorStore } from "./semantic.ts";
 import { NodeVectorScanner } from "./semantic-scanner.ts";
 import { shutdownHost } from "./shutdown.ts";
@@ -84,6 +86,30 @@ if (!Number.isInteger(snapshotLimit) || snapshotLimit < 1 || snapshotLimit > 64)
   );
 if (process.env.JVC_STATE_TRAVERSAL_LIMIT !== undefined)
   stateTraversalLimit(process.env.JVC_STATE_TRAVERSAL_LIMIT);
+const writeLimit = (name: string, fallback: number): number | null => {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  if (raw === "off") return null;
+  if (!/^[1-9][0-9]*$/.test(raw) || Number(raw) > MAX_RATE_SETTING)
+    throw new Error(
+      `${name} must be a positive integer up to ${MAX_RATE_SETTING}, or off.`,
+    );
+  return Number(raw);
+};
+const writeRates = {
+  minute: writeLimit("JVC_WRITE_LIMIT_MINUTE", 30),
+  day: writeLimit("JVC_WRITE_LIMIT_DAY", 500),
+};
+let storageQuotaBytes: number | undefined;
+if (process.env.JVC_STORAGE_QUOTA_BYTES !== undefined) {
+  const raw = process.env.JVC_STORAGE_QUOTA_BYTES;
+  const value = Number(raw);
+  if (!/^[1-9][0-9]*$/.test(raw) || !Number.isSafeInteger(value))
+    throw new Error(
+      "JVC_STORAGE_QUOTA_BYTES must be a positive safe integer in bytes.",
+    );
+  storageQuotaBytes = value;
+}
 const trustedProxies = trustedProxyAddresses(
   process.env.JVC_TRUSTED_PROXY_ADDRESSES ?? "",
 );
@@ -157,6 +183,7 @@ interface InitializedHost extends LifecycleService {
 
 async function initializeService(
   release: () => Promise<void>,
+  policy: PolicyHost,
 ): Promise<InitializedHost> {
   let coordinator: SqliteCoordinator | undefined;
   let assistanceBudget: SqliteAssistanceBudgetStore | undefined;
@@ -273,6 +300,9 @@ async function initializeService(
               claim_depth: 1024,
             },
       allowPrototypeBatch: process.env.JVC_PROTOTYPE_BATCH === "enabled",
+      writeRates,
+      storageQuotaBytes,
+      writePolicy: () => policy.current(),
       policyUrl,
       sourceUrl,
       publicOrigin,
@@ -286,6 +316,8 @@ async function initializeService(
     if (process.env.JVC_SEMANTIC_INDEXING === "enabled")
       service.startSemanticIndexing();
     await eventLoopTurn();
+    // A replacement during a long initialization applies before the first write.
+    await policy.refresh();
     return {
       fetch: (request, network) => service.fetch(request, network),
       service,
@@ -298,6 +330,7 @@ async function initializeService(
       release,
     };
   } catch (error) {
+    policy.close();
     await scanner?.close();
     await patternScanner?.close();
     vectors?.close();
@@ -343,10 +376,16 @@ try {
 }
 
 // Steps 4 & 5: Initialize the service and transition to ready or startup_failed.
-initializeService(release).then(resolveHost, rejectHost);
+// A bad first policy load keeps the process alive and unready until it is fixed.
+const policy = watchLocalPolicy(join(directory, POLICY_FILE));
+void (async () => {
+  await policy.firstLoad();
+  return initializeService(release, policy);
+})().then(resolveHost, rejectHost);
 const outcome = await lifecycle.settled;
 
 if (outcome.status === "failed") {
+  policy.close();
   for (const signal of ["SIGTERM", "SIGINT"] as const)
     process.off(signal, handleSignal);
   process.exitCode = 1;
@@ -373,6 +412,7 @@ if (outcome.status === "failed") {
       },
       stopEvaluation: () => evaluationRuntime.close(),
       closeStorage: async () => {
+        policy.close();
         await service.drainSemanticQueries();
         await scanner?.close();
         await patternScanner?.close();

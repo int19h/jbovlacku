@@ -2015,6 +2015,13 @@ The client respects Retry-After and avoids an automatic refusal loop.
 A known permanent refusal stays auto-paused until corrective action or explicit retry.
 The page reports the next attempt accurately. A closed browser does not guarantee background delivery.
 
+The home server can refuse a write without losing the record. The outbox keeps the signed record and sends it again later by itself.
+A 403 `admission_refused` or a 422 `unknown_kind` pauses that record. The outbox shows it as refused and does not retry it automatically.
+A 429 `write_limit` and a 503 `writes_stopped`, `busy` or `storage_quota` are temporary. The client waits until the `Retry-After` deadline before the next automatic send, and local backoff can wait longer.
+`Retry-After` is in seconds. The server exposes it to permitted browser origins.
+A 503 `feature_disabled` means the development batch route is off. A 403 `selection_refused` means the selection route is off. Neither is a record refusal.
+A lost answer never proves delivery. The receipt lookup stays authoritative for what the server retained, and a duplicate resend answers 200 rather than creating a second record.
+
 The client overlays its queued events only in a clearly labeled personal preview.
 It never presents that preview as the selected server's current public state.
 Sending a signed event to another peer is publication to that peer. Do not describe it as a private backup or promise delayed disclosure.

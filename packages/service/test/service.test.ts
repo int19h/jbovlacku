@@ -83,6 +83,8 @@ async function instance(retention = 16) {
   const options = {
     serverId: "test-node",
     policyUrl: "https://example.invalid/policy",
+    // These cases post import selections, which the development flag gates.
+    allowPrototypeBatch: true,
   };
   return {
     directory,
@@ -331,9 +333,10 @@ test("available bodies fill every matching descriptor and preserve snapshot read
 test("authenticated unknown action and invalid schema bodies remain stored with diagnostics", async () => {
   const { service, coordinator } = await instance();
   const entry = event("future.unknown", { future: "data" });
-  const response = await service.fetch(request("/events", entry));
-  assert.equal(response.status, 201);
-  const receipt: any = await response.json();
+  // The public HTTP route refuses an unknown kind. Offline admission retains it.
+  assert.equal((await service.fetch(request("/events", entry))).status, 422);
+  const admitted = await service.admitMany([utf8(JSON.stringify(entry))]);
+  const receipt: any = admitted.receipts[0];
   assert.equal(receipt.interpretation, "inert");
   assert.equal(receipt.body_status, "invalid");
   const bytes = await service.fetch(
@@ -571,7 +574,8 @@ test("transport enclosure accepts a depth32 body and rejects depth33", async () 
   let body: unknown = {};
   for (let i = 0; i < 31; i++) body = { nested: body };
   const entry = event("future.unknown", body);
-  assert.equal((await service.fetch(request("/events", entry))).status, 201);
+  // Offline admission retains the unknown kind; the depth rule is the subject.
+  await service.admitMany([utf8(JSON.stringify(entry))]);
   const oversized = JSON.stringify({
     envelope: entry.envelope,
     body: { nested: body },

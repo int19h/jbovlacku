@@ -84,6 +84,14 @@ Projection rows of an older core version go in pages, independently of that numb
 A stored pair of core versions marks that work done, so a start on a current directory scans neither projection table.
 The server refuses the legacy single-table coordinator blob. It does not convert it.
 
+HTTP dictionary writes carry a fair share for each signing key and each client network. The defaults are 30 envelopes a minute and 500 a day, and one setting applies to both scopes.
+A writer that reaches a limit keeps its signed record, and the browser sends it again later. A refusal charges nothing and never moves its own deadline.
+One active admission and 64 waiting places cover the three HTTP write routes, and a request refused there stores no object.
+The public server accepts only action kinds from the one core catalog. Direct offline admission still retains unknown signed records.
+`local-policy.json` lets the operator stop writes or refuse a key within ten seconds without a restart. Reads, search and AI help continue during a stop.
+An optional `JVC_STORAGE_QUOTA_BYTES` counts the canonical bytes of the distinct objects the accepted inventory references. It is off by default, and nothing else limits the size of the dictionary.
+The server receives complete headers within 15 seconds and the whole request within 60 seconds. A slow answer never cancels a write already in progress.
+
 The [trust boundaries](frontend.md#trust-boundaries) state the trust assumption. The [development guide](development.md#initial-lensisku-data) explains the offline backfill command.
 
 The evaluated checkpoint contains results and search packages. Its record inputs come from the separate compact store on restore.

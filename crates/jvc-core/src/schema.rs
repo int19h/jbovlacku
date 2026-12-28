@@ -138,10 +138,38 @@ pub fn validate_scope(v: &Value) -> Result<()> {
 pub fn validate_action(h: &Header) -> Result<()> {
     action(h).map(|_| ())
 }
+/// The one catalog of known action kinds. The field rules in `action` name the
+/// same set; the test below holds them together.
+pub const ACTION_KINDS: &[&str] = &[
+    "identity.merge",
+    "identity.profile",
+    "identity.transfer",
+    "identity.accept",
+    "identity.compromise",
+    "definition.publish",
+    "rafsi.publish",
+    "judgment.set",
+    "status.set",
+    "trust.set",
+    "import.status",
+    "report.set",
+    "account.set",
+    "account.observe",
+    "bridge.set",
+    "view.publish",
+];
+/// Whether a signed header names a kind this core knows. A known kind with an
+/// invalid action is still known.
+pub fn known_action_kind(kind: &str) -> bool {
+    ACTION_KINDS.contains(&kind)
+}
 /// Check the action and count its event references for the shared record budget.
 fn action(h: &Header) -> Result<Context> {
     let a = &h.action;
     let kind = string(&a["kind"])?;
+    if !known_action_kind(kind) {
+        return Err(bad("unknown action kind"));
+    }
     let names: &[&str] = match kind {
         "identity.merge" | "identity.profile" => &["kind"],
         "identity.transfer" => &["kind", "successor"],
@@ -1270,4 +1298,38 @@ fn source_number(s: &str) -> bool {
         }
     }
     at == b.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn header(action: Value) -> Header {
+        Header {
+            version: 1,
+            issuer: format!("ed25519:{}", "a".repeat(64)),
+            previous: vec![],
+            nonce: "0".repeat(32),
+            action,
+            content: None,
+        }
+    }
+
+    #[test]
+    fn the_catalog_and_the_field_rules_name_the_same_kinds() {
+        for kind in ACTION_KINDS {
+            if let Err(error) = action(&header(json!({ "kind": kind }))) {
+                assert_ne!(error.message, "unknown action kind", "{kind}");
+            }
+        }
+        assert!(known_action_kind("definition.publish"));
+        assert!(!known_action_kind("definition.publishes"));
+        assert!(!known_action_kind(""));
+        let error = match action(&header(json!({ "kind": "not.a.kind" }))) {
+            Err(error) => error,
+            Ok(_) => panic!("an unknown kind must be refused"),
+        };
+        assert_eq!(error.message, "unknown action kind");
+    }
 }
