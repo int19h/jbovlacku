@@ -49,6 +49,7 @@ const response = () => ({
   assignments: [],
   scores: [],
   status_version: 3,
+  outside_retained_history: [],
   statuses: [],
   layers: [],
   unavailable_scores: [],

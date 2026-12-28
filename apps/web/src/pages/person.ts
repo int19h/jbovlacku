@@ -4,6 +4,7 @@ import { cc0Notice } from "../components/cc0-notice.ts";
 /** Public identity: fingerprint, profile when known, trust actions, and this server's evidence. */
 import { announce } from "../data/delivery-summary.ts";
 import {
+  append,
   el,
   p,
   link,
@@ -18,6 +19,7 @@ import { fingerprintText, plural, shortIdentity } from "../lib/format.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
 import { redraw } from "../lib/redraw.ts";
 import { getActivity, loadRecord } from "../data/api.ts";
+import { cutoffNote } from "../components/cutoff.ts";
 import {
   identityProfile,
   profileName,
@@ -188,7 +190,14 @@ export async function personPage(
               ? "body failed validation"
               : "body unavailable on this server";
     if (profile.state === "none")
-      main.append(p("No signed profile claim is known for this key.", "small"));
+      main.append(
+        p(
+          response.compromised || response.retired || response.suspended
+            ? "No profile claim of this key counts on this server."
+            : "No signed profile claim is known for this key.",
+          "small",
+        ),
+      );
     else if (profile.state === "unavailable")
       main.append(
         p(
@@ -277,7 +286,7 @@ export async function personPage(
     if (response.compromised)
       main.append(
         p(
-          "A compromise notice from this key limits its later history.",
+          "This key has a compromise notice. Records outside the history that the notice keeps do not count.",
           "notice",
         ),
       );
@@ -444,7 +453,7 @@ export async function personPage(
         limit: 20,
       });
       if (!context.live()) return;
-      for (const item of page.items) list.append(activityRow(item));
+      for (const item of page.items) list.append(activityRow(item, identity));
       after = page.next;
       more.replaceChildren();
       if (!list.childElementCount)
@@ -564,6 +573,7 @@ async function ownChoices(
 }
 function activityRow(
   item: import("../model/types.ts").ActivityItem,
+  issuer: string,
 ): HTMLElement {
   const li = el("li", { class: "row", style: "padding:8px 0" });
   const action = item.action;
@@ -649,6 +659,16 @@ function activityRow(
         text: `Receipt position ${item.seen.split(".").at(-1)} on ${item.seen.slice(0, item.seen.lastIndexOf(".")) || location.host}`,
       }),
     );
+  append(
+    li,
+    cutoffNote({
+      action,
+      issuer,
+      reasons: item.reasons,
+      body: item.body_status,
+      ignoredSafe: item.ignored_safe,
+    }),
+  );
   return li;
 }
 /** Names the parts of a biography that the plain text editor cannot keep. */
@@ -880,6 +900,7 @@ async function reportDialog(app: App, subject: string, opener: HTMLElement) {
     ["fabricated-identities", "Fabricated identities"],
     ["spam-flooding", "Spam flooding"],
     ["impersonation", "Impersonation"],
+    ["other", "Other"],
   ];
   const form = el("form", { method: "dialog" });
   const category = el("select", {

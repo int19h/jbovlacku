@@ -44,6 +44,7 @@ import {
   MaterializationPendingError,
   type LoadedRecord,
 } from "../data/api.ts";
+import { excludedSection, excludedSpelling } from "../components/cutoff.ts";
 import { snapshotExpired } from "../data/history.ts";
 import {
   wordIdValid,
@@ -245,7 +246,12 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   stopReading();
   pendingNotice?.remove();
   if (waiting) app.own.invalidate();
-  const namedSpelling = word.word?.spelling ?? spellingHint;
+  const excluded = word.outside_retained_history;
+  const namedSpelling =
+    word.word?.spelling ??
+    spellingHint ??
+    (await excludedSpelling(excluded, word.snapshot));
+  if (!context.live()) return;
   const spelling = namedSpelling ?? "Word unavailable";
   context.title(spelling);
   h1.lang = "jbo";
@@ -293,7 +299,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     style: "margin-top:4px",
   });
   main.append(composition, rafsiLine);
-  if (!word.word && !word.definitions.length) {
+  if (!word.word && !word.definitions.length && !excluded.length) {
     main.append(
       p(
         "No definitions are available for this word in the selected view.",
@@ -390,6 +396,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     text(String(word.definitions.length), "meta"),
   );
   tabs.append(allTab);
+  tabs.hidden = !word.definitions.length;
   main.append(tabs);
   // On a phone the tab strip scrolls sideways. Bring the selected tab into
   // the strip without moving the window or focus.
@@ -743,7 +750,9 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const orderSentence = myJudgmentsFirst
     ? "Your judgments appear first, followed by event order."
     : "Definitions appear in event order.";
-  const scoresNote = personal
+  // A cutoff can leave a word with nothing to rank or to order.
+  const ranks = word.definitions.length + word.assignments.length > 0;
+  const scoresNote = personal && ranks
     ? personalScoresNote(app, context, {
         insert: (note) => part.prepend(note),
         order: orderSentence,
@@ -751,7 +760,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       })
     : null;
   scoresNote?.scheduleNotReady();
-  if (!view.personal && view.calculation === null)
+  if (ranks && !view.personal && view.calculation === null)
     part.append(
       p("Ranking is unavailable for this word. No score is assumed.", "small"),
     );
@@ -817,7 +826,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   // screen, so it follows the view that the definitions are arranged by:
   // while the reader keeps the order from before the scores, it says event
   // order, and it names the ranking layers once they apply.
-  const judgmentsNote = app.session.preferences.myJudgmentsFirst
+  const judgmentsNote = word.definitions.length && app.session.preferences.myJudgmentsFirst
     ? p("", "meta")
     : null;
   // Without a key there are no judgments of yours, which is not a failure.
@@ -863,6 +872,10 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   // Headers are still arriving. A card can move up when a higher one arrives.
   list.dataset.headers = "pending";
   part.append(orderSlot, list);
+  const excludedPart = excluded.length
+    ? excludedSection(excluded, word.snapshot, conversion)
+    : null;
+  if (excludedPart && !word.definitions.length) part.append(excludedPart);
   // A late height, such as the score offer after its line is laid out,
   // moves the remembered card. Put that card back. A new window width or
   // height remembers the place and leaves the scroll to the browser.
@@ -1071,7 +1084,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       { class: "btn btn-quiet" },
     ),
   );
-  part.append(after);
+  if (namedSpelling) part.append(after);
   const blockOptions = (definition: string) => ({
     ...scoreFor(view, definition),
     personal: view.personal,
@@ -1622,6 +1635,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     }
     part.append(section);
   }
+  if (excludedPart && word.definitions.length) part.append(excludedPart);
   part.append(sourceDetails);
   syncSummaries();
   syncRelated();

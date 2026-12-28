@@ -532,6 +532,7 @@ test("personal roots use accepted continuity from the ranking base, including ze
         },
         wordResponse: {
           status_version: nodeCore.STATE_EXPORT_VERSION,
+          outside_retained_history: [],
           snapshot,
           view: view.envelope.id,
           calculation: null,

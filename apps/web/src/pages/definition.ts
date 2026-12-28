@@ -35,6 +35,7 @@ import {
 } from "../components/definition.ts";
 import { personalReasonText } from "../components/judgment.ts";
 import { renderRichText } from "../model/richtext.ts";
+import { cutOff, receiptLines } from "../components/cutoff.ts";
 import { identityLink } from "../components/attribution.ts";
 import {
   PERSONAL_NOT_READY_REASON,
@@ -73,6 +74,29 @@ export async function definitionPage(
   }
   if (!context.live()) return;
   const kind = record.envelope.header.action.kind;
+  // `word` is the answer that the page already shows for this record. A
+  // receipt for another snapshot does not explain that answer.
+  const showReceipt = async (word: WordResponse | null = null) => {
+    try {
+      const receipt = await getReceipt(id, { signal: context.signal });
+      if (!context.live()) return;
+      if (receipt.id !== id)
+        throw new Error("The server returned a receipt for another record.");
+      const explained =
+        cutOff(word, id) || (word !== null && receipt.snapshot !== word.snapshot);
+      main.append(...receiptLines(receipt, record.envelope, explained));
+    } catch (error) {
+      if (!context.live()) return;
+      main.append(
+        p(
+          error instanceof RequestError && error.status === 404
+            ? "This server has no receipt for this record."
+            : describe(error),
+          "meta",
+        ),
+      );
+    }
+  };
   if (kind !== "definition.publish") {
     main.append(el("h1", { class: "page", text: `Signed ${kind} record` }));
     main.append(
@@ -101,6 +125,7 @@ export async function definitionPage(
           text: JSON.stringify(record.envelope.header.action, null, 2),
         }),
       );
+    await showReceipt();
     return;
   }
   const definition = record as LoadedRecord<DefinitionBody>;
@@ -155,7 +180,9 @@ export async function definitionPage(
     );
   if (!context.live()) return;
   const inWord = word?.definitions.includes(id) ?? false;
-  const status = word?.statuses.find((s) => s.event === id)?.state;
+  const status = cutOff(word, id)
+    ? "excluded"
+    : word?.statuses.find((s) => s.event === id)?.state;
   if (!personal) {
     const score = word?.scores.find((s) => s.target === id) ?? null;
     main.append(
@@ -246,7 +273,7 @@ export async function definitionPage(
       }
     });
   }
-  if (word && !inWord)
+  if (word && !inWord && !cutOff(word, id))
     main.append(
       p(
         "This revision is not among the definitions that the selected view shows for its word.",
@@ -274,28 +301,7 @@ export async function definitionPage(
         main.append(p(`Comparison unavailable: ${describe(error)}`, "notice"));
     }
   }
-  try {
-    const receipt = await getReceipt(id, { signal: context.signal });
-    if (!context.live()) return;
-    if (receipt.id !== id)
-      throw new Error("The server returned a receipt for another record.");
-    main.append(
-      p(
-        `This server: admission ${receipt.admission}, interpretation ${receipt.interpretation}, body ${receipt.body_status}${receipt.reasons.length ? ` (${receipt.reasons.join(", ")})` : ""}.`,
-        "meta",
-      ),
-    );
-  } catch (error) {
-    if (!context.live()) return;
-    main.append(
-      p(
-        error instanceof RequestError && error.status === 404
-          ? "This server has no receipt for this record."
-          : describe(error),
-        "meta",
-      ),
-    );
-  }
+  await showReceipt(word);
 }
 /** Side-by-side comparison of two revisions' changed fields. */
 export function comparison(

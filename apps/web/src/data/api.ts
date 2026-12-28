@@ -523,6 +523,10 @@ export function validateReceipt(value: unknown): Receipt {
     ) ||
     !Array.isArray(value.reasons) ||
     value.reasons.some((reason) => typeof reason !== "string") ||
+    !(
+      value.ignored_safe === undefined ||
+      (Array.isArray(value.ignored_safe) && value.ignored_safe.every(eventId))
+    ) ||
     !(value.cursor === null || typeof value.cursor === "string") ||
     !(value.snapshot === null || hashId(value.snapshot)) ||
     !eventId(value.view) ||
@@ -878,6 +882,7 @@ export function validateWord(value: unknown, id: string): WordResponse {
     !value.definitions.every(eventId) ||
     !Array.isArray(value.rafsi) ||
     !value.rafsi.every(eventId) ||
+    !sortedIds(value.outside_retained_history) ||
     !Array.isArray(value.assignments) ||
     !Array.isArray(value.scores) ||
     !Array.isArray(value.statuses) ||
@@ -1667,7 +1672,14 @@ export async function getActivity(
         eventId(item.id) &&
         isObject(item.action) &&
         typeof item.action.kind === "string" &&
-        typeof item.interpretation === "string",
+        typeof item.interpretation === "string" &&
+        // An accepted-history page has no evaluated result.
+        (options.accepted ||
+          (typeof item.body_status === "string" &&
+            codes(item.reasons) &&
+            (item.ignored_safe === undefined ||
+              (Array.isArray(item.ignored_safe) &&
+                item.ignored_safe.every(eventId))))),
     ) ||
     !(value.next === null || eventId(value.next))
   )

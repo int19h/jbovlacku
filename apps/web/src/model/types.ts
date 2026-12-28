@@ -227,6 +227,8 @@ export interface Receipt {
   snapshot: string | null;
   view: string;
   reasons: string[];
+  /** The entries of `safe` that a compromise notice skipped, in signed order. */
+  ignored_safe?: string[];
   envelope_hash?: string | null;
   body_hash?: string | null;
 }
@@ -313,6 +315,10 @@ export interface ActivityItem {
   id: string;
   action: Record<string, unknown> & { kind: string };
   interpretation: string;
+  body_status: Receipt["body_status"];
+  reasons: string[];
+  /** The entries of `safe` that a compromise notice skipped, in signed order. */
+  ignored_safe?: string[];
   seen: string | null;
 }
 export interface ActivityResponse {
@@ -343,6 +349,8 @@ export interface WordResponse {
   word: WordObject | null;
   definitions: string[];
   rafsi: string[];
+  /** Publications that a transfer or a compromise notice cuts off. They count nowhere. */
+  outside_retained_history: string[];
   assignments: {
     id: string;
     claims: string[];

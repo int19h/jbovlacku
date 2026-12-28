@@ -4,6 +4,7 @@ import {
   SearchBudgetError,
   SearchQueryTooLongError,
 } from "../../../../../packages/search/src/index.ts";
+import { uncounted } from "../../components/cutoff.ts";
 import { searchPackage } from "../../data/package-search.ts";
 import { kindLabel } from "../../model/types.ts";
 import {
@@ -479,7 +480,7 @@ export async function meaningPage(
       if (!result.definitions.length) {
         typedStatus.append(
           p(
-            `This server has no definition of this word in snapshot ${shortSnapshot(result.snapshot)}. Other inventories are unknown.`,
+            `This server ${result.outside_retained_history.length ? "counts" : "has"} no definition of this word in snapshot ${shortSnapshot(result.snapshot)}.${uncounted(result)} Other inventories are unknown.`,
             "meta",
           ),
         );
