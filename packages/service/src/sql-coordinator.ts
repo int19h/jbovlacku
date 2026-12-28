@@ -718,6 +718,10 @@ export class SqlRowsCoordinator {
       offset = end;
     }
   }
+  private buildTarget: string | null = null;
+  protectSnapshot(id: string | null) {
+    this.buildTarget = id;
+  }
   private expireSnapshots(protectedSnapshot: string | null): string[] {
     const expired: string[] = [];
     for (const row of this.sql.exec(
@@ -726,7 +730,7 @@ export class SqlRowsCoordinator {
     )) {
       const id = String(row.hash);
       // Keep the last complete snapshot while accepted writes wait for evaluation.
-      if (id === protectedSnapshot) continue;
+      if (id === protectedSnapshot || id === this.buildTarget) continue;
       expired.push(id);
       this.sql.exec("DELETE FROM cached_snapshot_chunks WHERE hash=?", id);
       this.sql.exec("DELETE FROM cached_snapshots WHERE hash=?", id);
@@ -942,13 +946,20 @@ export class SqlRowsCoordinator {
     const committed = this.sql.transaction(() => {
       const row = this.sql.exec("SELECT state FROM metadata WHERE id=1")[0];
       const metadata = JSON.parse(String(row.state)) as StateMetadata;
-      if (metadata.snapshot !== snapshot || metadata.position !== position)
-        return false;
       if (
         metadata.materialized_snapshot === snapshot &&
         metadata.materialized_position === position
       )
         return true;
+      // A late body changes the snapshot at the same position, so the stored
+      // revisions decide which one is newer.
+      const revision = (id: string | null) =>
+        Number(
+          this.sql.exec("SELECT revision FROM cached_snapshots WHERE hash=?", id)[0]
+            ?.revision ?? -1,
+        );
+      if (revision(snapshot) <= revision(metadata.materialized_snapshot))
+        return false;
       metadata.revision++;
       metadata.materialized_snapshot = snapshot;
       metadata.materialized_position = position;
