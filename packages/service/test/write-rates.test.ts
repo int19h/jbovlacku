@@ -72,6 +72,7 @@ function fixture(
       serverId: "write-rates",
       policyUrl: "https://example.invalid/policy",
       now: () => clock,
+      elapsed: () => clock,
       writeRates: setting,
       writePolicy: readPolicy,
     },
@@ -176,6 +177,7 @@ test("1: a listed origin exposes Retry-After", async () => {
       serverId: "write-rates",
       policyUrl: "https://example.invalid/policy",
       now: () => clock,
+      elapsed: () => clock,
       writeRates: { minute: 1, day: null },
       corsOrigins: ["https://dict.example"],
     },
@@ -276,7 +278,7 @@ test("2: each window can be disabled on its own, and a restart clears charges", 
   off.at(0);
   for (let i = 0; i < 5; i++)
     assert.equal((await off.send(nextEvent())).status, 201);
-  assert.equal((off.service as any).writeRates.enabled, false);
+  assert.equal((off.service as any).writeRates, undefined);
 });
 
 test("3: an earlier network charge stands after a later failure or refusal", async () => {
@@ -324,4 +326,67 @@ test("3: idle identities are removed once their last charge expires", () => {
   rates.take("network", "fresh", 86_400_000);
   assert.equal((rates as any).scopes.size, 1);
   assert.equal((rates as any).order.length - (rates as any).head, 1);
+});
+
+test("3: two disabled windows allocate no history and enforce no capacity", async () => {
+  const f = fixture({ minute: null, day: null });
+  f.at(0);
+  for (let i = 0; i < 5; i++)
+    assert.equal((await f.send(nextEvent())).status, 201);
+  assert.equal(
+    (f.service as any).writeRates,
+    undefined,
+    "no rate store at all",
+  );
+  // The adapter passes the same shape when both settings are off.
+  const g = fixture({ minute: null, day: null });
+  assert.equal((g.service as any).writeRates, undefined);
+});
+
+test("3: a small capacity still binds when a window is on", () => {
+  const rates = new WriteRates({ minute: 10, day: null }, 2);
+  assert.equal(rates.take("network", "a", 0).kind, "ok");
+  assert.equal(rates.take("network", "b", 0).kind, "ok");
+  assert.equal(rates.take("network", "c", 0).kind, "capacity");
+});
+
+test("4: a wall-clock step back of an hour does not hold the window", async () => {
+  let wall = 10_000_000;
+  let elapsed = 0;
+  const objects = new Map<string, Uint8Array>();
+  const service = new DictionaryService(
+    {
+      get: async (hash) => objects.get(hash)?.slice() ?? null,
+      put: async (hash, bytes) => {
+        objects.set(hash, bytes.slice());
+      },
+    },
+    new MemoryCoordinator(),
+    {
+      serverId: "clock-step",
+      policyUrl: "https://example.invalid/policy",
+      now: () => wall,
+      elapsed: () => elapsed,
+      writeRates: { minute: 3, day: null },
+    },
+  );
+  const send = () =>
+    service.fetch(
+      new Request("http://localhost/api/v1/events", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(nextEvent()),
+      }),
+      "198.51.100.1",
+    );
+  for (let i = 0; i < 3; i++) assert.equal((await send()).status, 201);
+  assert.equal((await send()).status, 429);
+  // The wall clock steps back an hour; elapsed time keeps going.
+  wall -= 3_600_000;
+  elapsed += 60_000;
+  assert.equal(
+    (await send()).status,
+    201,
+    "the window expired on elapsed time",
+  );
 });

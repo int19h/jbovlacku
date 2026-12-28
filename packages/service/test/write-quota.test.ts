@@ -280,3 +280,121 @@ test("7: the quota is off by default and nothing else limits the dictionary", as
   assert.equal(f.counter(), await f.freshSum());
   assert.equal(f.options.storageQuotaBytes, undefined);
 });
+
+/** Every field of the kept state that a write can change, as plain values. */
+function keptShape(f: ReturnType<typeof fixture>) {
+  const kept = (f.service as any).ensureKeptState(f.coordinator.state);
+  const entries = (m: Map<string, unknown>) => [...m.entries()].sort();
+  return {
+    bytes: (f.service as any).keptBytes(kept),
+    retainedBodyBytes: kept.retainedBodyBytes,
+    selectionBytes: kept.selectionBytes,
+    retainedBodySizes: entries(kept.retainedBodySizes),
+    bodyCounts: entries(kept.bodyCounts),
+    selectionSizes: entries(kept.selectionSizes),
+    missingBodyEvents: [...kept.missingBodyEvents.keys()].sort(),
+    envelopeIds: [...kept.envelopes.ids],
+    envelopeBytes: kept.envelopes.bytes().byteLength,
+    eventIds: [...kept.eventIdsJson.ids],
+    bodyIds: [...kept.bodiesJson.ids],
+    snapshotIds: [...kept.snapshotEvents.sortedIds()],
+    contentKey: kept.contentKey,
+  };
+}
+
+test("7: a quota refusal with a distinct body leaves every kept field as it was", async () => {
+  const f = fixture();
+  assert.equal((await f.event(definition(1, "first body"))).status, 201);
+  const used = await f.freshSum();
+  const before = keptShape(f);
+  f.options.storageQuotaBytes = used;
+  // A distinct, larger body: the staged delta is not zero.
+  const big = definition(2, "a much larger body ".repeat(200));
+  const refused = await f.event(big);
+  assert.equal(refused.status, 503);
+  assert.equal(((await refused.json()) as any).code, "storage_quota");
+  assert.deepEqual(keptShape(f), before, "a refusal changed the kept state");
+  assert.equal(f.counter(), used);
+  assert.equal(await f.freshSum(), used);
+  // Repeating the refusal must not make room.
+  for (let i = 0; i < 3; i++)
+    assert.equal(
+      (await f.event(definition(3 + i, "another body ".repeat(150)))).status,
+      503,
+    );
+  assert.deepEqual(keptShape(f), before);
+  // The next accepted write still fits only when the quota allows it.
+  f.options.storageQuotaBytes = undefined;
+  assert.equal(
+    (await f.event(definition(9, "accepted after refusals"))).status,
+    201,
+  );
+  assert.equal(f.counter(), await f.freshSum());
+});
+
+test("7: a failed commit and a lost revision leave the counter at the real sum", async () => {
+  const f = fixture();
+  assert.equal((await f.event(definition(1, "first body"))).status, 201);
+  const used = await f.freshSum();
+  const before = keptShape(f);
+  const base = f.coordinator.applyAdmission.bind(f.coordinator);
+  f.coordinator.applyAdmission = async () => null;
+  assert.equal(
+    (await f.event(definition(2, "a distinct body for the failure"))).status,
+    503,
+  );
+  assert.deepEqual(
+    keptShape(f),
+    before,
+    "a failed commit changed the kept state",
+  );
+  assert.equal(f.counter(), used);
+  // A lost revision once, then the retry commits.
+  let calls = 0;
+  f.coordinator.applyAdmission = async (...args: Parameters<typeof base>) => {
+    calls++;
+    return calls === 1 ? null : base(...args);
+  };
+  assert.equal(
+    (await f.event(definition(3, "a distinct body for the retry"))).status,
+    201,
+  );
+  assert.equal(calls, 2);
+  assert.equal(f.counter(), await f.freshSum());
+  f.coordinator.applyAdmission = base;
+});
+
+test("7: a refused batch and a refused selection leave every kept field as they were", async () => {
+  const f = fixture();
+  assert.equal((await f.event(definition(1, "first body"))).status, 201);
+  const used = await f.freshSum();
+  const before = keptShape(f);
+  f.options.storageQuotaBytes = used;
+  const batch = await f.batch([
+    definition(2, "batch body one ".repeat(80)),
+    definition(3, "batch body two ".repeat(80)),
+  ]);
+  assert.equal(batch.status, 503);
+  assert.deepEqual(
+    keptShape(f),
+    before,
+    "a refused batch changed the kept state",
+  );
+  const selection = await f.selection([
+    definition(4, "selection body").envelope.id,
+  ]);
+  assert.equal(selection.status, 503);
+  assert.deepEqual(
+    keptShape(f),
+    before,
+    "a refused selection changed the kept state",
+  );
+  assert.equal(f.counter(), used);
+  assert.equal(await f.freshSum(), used);
+  f.options.storageQuotaBytes = undefined;
+  assert.equal(
+    (await f.selection([definition(5, "later selection").envelope.id])).status,
+    201,
+  );
+  assert.equal(f.counter(), await f.freshSum());
+});

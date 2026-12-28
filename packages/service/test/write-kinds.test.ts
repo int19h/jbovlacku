@@ -203,3 +203,61 @@ test("4: the development routes take no rate slot, in either order", async () =>
   assert.equal((await g.event(valid(1))).status, 201);
   assert.equal((await g.event(valid(1))).status, 429);
 });
+
+/** A signed envelope whose action is not an object. It still verifies. */
+function signedNonObjectAction(seedByte: number, action: unknown) {
+  const seed = new Uint8Array(32).fill(seedByte);
+  const header = {
+    version: 1,
+    issuer: identityFromSeed(seed),
+    previous: [],
+    nonce: nonce(),
+    action,
+    content: null,
+  };
+  return { envelope: signHeader(seed, header as any), body: null };
+}
+
+test("4: a signed action that is not an object is 422, never a 5xx", async () => {
+  const f = fixture();
+  for (const action of [null, "definition.publish", 7, [], true]) {
+    const record = signedNonObjectAction(1, action);
+    const answer = await f.event(record);
+    assert.equal(answer.status, 422, JSON.stringify(action));
+    const body = (await answer.json()) as any;
+    assert.equal(body.code, "unknown_kind");
+    assert.equal(body.field, "/envelope/header/action/kind");
+  }
+  assert.deepEqual(f.puts, []);
+  assert.deepEqual(f.coordinator.state.events, {});
+  // A positive control from the same key.
+  assert.equal((await f.event(valid(1))).status, 201);
+});
+
+test("4: a non-object action in a batch writes no part of it", async () => {
+  const f = fixture();
+  const answer = await f.batch([valid(1), signedNonObjectAction(2, null)]);
+  assert.equal(answer.status, 422);
+  assert.equal(((await answer.json()) as any).code, "unknown_kind");
+  assert.deepEqual(f.puts, []);
+  assert.deepEqual(f.coordinator.state.events, {});
+});
+
+test("9: a non-object action admitted offline does not break reads", async () => {
+  const f = fixture();
+  const record = signedNonObjectAction(1, null);
+  const admitted = await f.service.admitMany([utf8(JSON.stringify(record))]);
+  assert.equal(admitted.receipts[0].admission, "accepted");
+  const issuer = (record.envelope as any).header.issuer;
+  for (const path of [
+    `/identities/${issuer}`,
+    `/events/${(record.envelope as any).id}`,
+    "/manifest",
+    "/inventory?kind=events&limit=1",
+  ]) {
+    const answer = await f.service.fetch(
+      new Request(`http://localhost/api/v1${path}`),
+    );
+    assert.ok(answer.status < 500, `${path} answered ${answer.status}`);
+  }
+});

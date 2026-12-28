@@ -56,10 +56,6 @@ export class WriteRates {
     private capacity = RATE_HISTORY_CAPACITY,
   ) {}
 
-  get enabled(): boolean {
-    return this.setting.minute !== null || this.setting.day !== null;
-  }
-
   private expire(now: number): void {
     const window = this.setting.day !== null ? DAY_MS : MINUTE_MS;
     const cutoff = now - window;

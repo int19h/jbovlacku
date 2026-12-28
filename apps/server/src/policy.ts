@@ -150,7 +150,12 @@ export function watchLocalPolicy(
       reject("(read)");
       return;
     }
-    if (text === lastText) return;
+    if (text === lastText) {
+      // A revert to the last good file ends the previous rejection, so a later
+      // break of the same kind is logged again.
+      lastError = undefined;
+      return;
+    }
     try {
       apply(text);
       started = true;

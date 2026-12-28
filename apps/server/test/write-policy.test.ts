@@ -267,6 +267,10 @@ test("5: a bad startup file is corrected in the same process", async () => {
   const { mkdir } = await import("node:fs/promises");
   await mkdir(assets, { recursive: true });
   await mkdir(data, { recursive: true });
+  await writeFile(
+    join(assets, "index.html"),
+    "<!doctype html><title>app</title>",
+  );
   const path = join(data, POLICY_FILE);
   await writeFile(path, '{"version":1,"writes":"paused","refused_keys":[]}');
   const child = spawn(
@@ -312,6 +316,10 @@ test("5: a bad startup file is corrected in the same process", async () => {
     assert.equal(JSON.parse(other.body).code, "starting");
     assert.equal(out.includes("policy_rejected"), true);
     assert.equal(out.includes('"ready"'), false);
+    // Static files stay available while the start waits for a valid file.
+    const page = await get(port, "/index.html");
+    assert.equal(page.status, 200);
+    assert.match(page.body, /app/);
     // Correct the file without a restart.
     await writeFile(path, EMPTY);
     await waitFor(() => out.includes('"ready"'), "ready after correction");
@@ -322,6 +330,35 @@ test("5: a bad startup file is corrected in the same process", async () => {
   } finally {
     child.kill("SIGTERM");
     await new Promise((resolve) => child.on("exit", resolve));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("6: a repaired file and a new break log the rejection again", async () => {
+  const directory = await mkdtemp(join(testRoot, "policy-relog-"));
+  const path = join(directory, POLICY_FILE);
+  const lines: string[] = [];
+  const host = watchLocalPolicy(path, (line) => lines.push(line));
+  const rejected = () =>
+    lines.filter((line) => line.includes("policy_rejected"));
+  try {
+    const good = policyText("open", [entry(KEY, "one")]);
+    await writeFile(path, good);
+    await host.firstLoad();
+    await writeFile(path, "{ broken");
+    await host.refresh();
+    assert.equal(rejected().length, 1);
+    // Reverting to the last good file ends that rejection.
+    await writeFile(path, good);
+    await host.refresh();
+    assert.equal(rejected().length, 1);
+    // A later break of the same kind is logged again.
+    await writeFile(path, "{ broken again");
+    await host.refresh();
+    assert.equal(rejected().length, 2, "the new break was suppressed");
+    assert.equal(host.current().refusedKeys.has(KEY), true);
+  } finally {
+    host.close();
     await rm(directory, { recursive: true, force: true });
   }
 });

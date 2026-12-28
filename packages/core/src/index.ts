@@ -62,6 +62,14 @@ export const prepareAdmission = (bytes: Uint8Array): PreparedAdmission =>
 /** The one core catalog decides membership. A known kind may still be invalid. */
 export const knownActionKind = (kind: unknown): boolean =>
   typeof kind === "string" && wasm.known_action_kind(kind);
+/**
+ * The action kind of a signed header. A signed action need not be an object:
+ * `"action": null` verifies, so every reader goes through here.
+ */
+export const actionKind = (header: { action?: unknown }): unknown =>
+  typeof header.action === "object" && header.action !== null
+    ? (header.action as Record<string, unknown>).kind
+    : undefined;
 export const verifyEnvelope = (bytes: Uint8Array) =>
   JSON.parse(wasm.runtime_verify_record(bytes));
 export const prepareSelection = (

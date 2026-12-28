@@ -95,6 +95,7 @@ import {
   inspectHostStoredBody,
   interpretDefinition,
   isHttpsOrigin,
+  actionKind,
   knownActionKind,
   stripAcuteAccents,
   virtualDefinitionId,
@@ -409,6 +410,8 @@ export interface ServiceOptions {
   writePolicy?: () => WritePolicy;
   /** Window lengths for the HTTP write routes. Without them there are none. */
   writeRates?: WriteRateSetting;
+  /** Monotonic milliseconds for the rate windows. Defaults to performance.now. */
+  elapsed?: () => number;
   /** Canonical bytes the accepted inventory may reach. Unset means no quota. */
   storageQuotaBytes?: number;
   /**
@@ -448,6 +451,8 @@ export class DictionaryService {
   private partReferences = new Map<string, number>();
   private cachedPackages = new Map<string, MaterializedPackages>();
   private now: () => number;
+  /** Monotonic source for the rate windows. The wall clock can step back. */
+  private elapsed: () => number;
   private writeQueue = new WriteQueue();
   private writeRates?: WriteRates;
   private assistance: AssistanceService;
@@ -550,7 +555,13 @@ export class DictionaryService {
         "sourceUrl must be an absolute HTTPS URL without credentials.",
       );
     this.now = options.now ?? (() => Date.now());
-    if (options.writeRates) this.writeRates = new WriteRates(options.writeRates);
+    this.elapsed = options.elapsed ?? (() => performance.now());
+    // Two disabled windows allocate no history at all.
+    if (
+      options.writeRates &&
+      (options.writeRates.minute !== null || options.writeRates.day !== null)
+    )
+      this.writeRates = new WriteRates(options.writeRates);
     const rawParts = options.parts ?? new MemoryPartStore();
     this.parts = {
       get: (hash) => rawParts.get(hash),
@@ -592,7 +603,7 @@ export class DictionaryService {
               "A selected definition is unavailable.",
             );
           const header = JSON.parse(new TextDecoder().decode(envelope)).header;
-          if (header.action.kind !== "definition.publish")
+          if (actionKind(header) !== "definition.publish")
             throw new AssistanceError(
               400,
               "context",
@@ -837,6 +848,9 @@ export class DictionaryService {
     return (this.initialized ??= (async () => {
       await this.coordinator.ensureDerivedFormat?.();
       await this.initializeCheckpoint();
+      const state = await this.coordinator.load();
+      if (state.selections.length > 0)
+        await this.learnSelectionSizes(state, this.ensureKeptState(state));
     })());
   }
   private touchPart(hash: string, at = this.now()) {
@@ -1381,7 +1395,14 @@ export class DictionaryService {
       const kept =
         this.keptAdmission?.contentKey === contentKey
           ? this.keptAdmission
-          : await runWithTurns(this.buildKeptState(state, contentKey));
+          : await runWithTurns(
+              this.buildKeptState(
+                state,
+                contentKey,
+                this.keptAdmission?.selectionSizes,
+              ),
+            );
+      await this.learnSelectionSizes(state, kept);
       // The stored state can change during the turns.
       if (this.coordinator.contentKey !== contentKey) continue;
       this.keptAdmission = kept;
@@ -1468,6 +1489,7 @@ export class DictionaryService {
     nextSelections: string[],
     changedIds: readonly string[],
     known?: Map<string, string>,
+    pendingSelection?: { hash: string; bytes: number },
   ): Promise<{
     snapshot: Snapshot;
     /** Canonical bytes of the accepted inventory after this staged change. */
@@ -1561,6 +1583,10 @@ export class DictionaryService {
         if (old === 0 && old + delta > 0) bodyBytesDelta += size;
         else if (old > 0 && old + delta <= 0) bodyBytesDelta -= size;
       }
+      if (pendingSelection && !kept.selectionSizes.has(pendingSelection.hash)) {
+        kept.selectionSizes.set(pendingSelection.hash, pendingSelection.bytes);
+        undo.push(() => kept.selectionSizes.delete(pendingSelection.hash));
+      }
       const addedSelections = selections.filter(
         (hash) => !prevState.selections.includes(hash),
       );
@@ -1574,6 +1600,10 @@ export class DictionaryService {
         bodyBytesDelta +
         kept.selectionBytes +
         selectionDelta;
+      // Staged now and taken back on rollback, so a refusal or a failed
+      // commit leaves every field of the kept state as it was.
+      kept.retainedBodyBytes += bodyBytesDelta;
+      kept.selectionBytes += selectionDelta;
       undo.push(() => {
         kept.retainedBodyBytes -= bodyBytesDelta;
         kept.selectionBytes -= selectionDelta;
@@ -1590,8 +1620,6 @@ export class DictionaryService {
         bytes,
         rollback,
         commit: () => {
-          kept.retainedBodyBytes += bodyBytesDelta;
-          kept.selectionBytes += selectionDelta;
           for (const [bh, delta] of bodyDeltas) {
             const c = (kept.bodyCounts.get(bh) ?? 0) + delta;
             if (c > 0) kept.bodyCounts.set(bh, c);
@@ -1957,7 +1985,7 @@ export class DictionaryService {
   }
   private async requireView(snapshot: Snapshot, view: string): Promise<void> {
     const event = snapshot.events.get(view);
-    if (!event || event.header.action.kind !== "view.publish")
+    if (!event || actionKind(event.header) !== "view.publish")
       throw new ApiError(
         404,
         "view_unavailable",
@@ -2309,7 +2337,7 @@ export class DictionaryService {
             await builder.removeRecord(id);
             if (
               ["definition.publish", "rafsi.publish"].includes(
-                String(baseSnapshot.events.get(id)!.header.action.kind),
+                String(actionKind(baseSnapshot.events.get(id)!.header)),
               )
             ) {
               const records = mutableRecords();
@@ -2340,7 +2368,7 @@ export class DictionaryService {
         if (
           record ||
           ["definition.publish", "rafsi.publish"].includes(
-            String(baseSnapshot?.events.get(id)?.header.action.kind),
+            String(actionKind(baseSnapshot?.events.get(id)?.header ?? {})),
           )
         ) {
           const records = mutableRecords();
@@ -2498,7 +2526,7 @@ export class DictionaryService {
   /** The public server accepts only kinds the one core catalog knows. */
   private checkKnownKinds(prepared: readonly PreparedAdmission[]): void {
     for (const p of prepared)
-      if (!knownActionKind(p.header.action.kind))
+      if (!knownActionKind(actionKind(p.header)))
         throw new ApiError(
           422,
           "unknown_kind",
@@ -2546,7 +2574,7 @@ export class DictionaryService {
   /** One rate slot, or the refusal that names the scope and the wait. */
   private takeRate(scope: "key" | "network", id: string): void {
     if (!this.writeRates) return;
-    const decision = this.writeRates.take(scope, id, this.now());
+    const decision = this.writeRates.take(scope, id, this.elapsed());
     if (decision.kind === "ok") return;
     if (decision.kind === "capacity")
       throw new ApiError(503, "busy", "Admission is busy.", null, null, 60);
@@ -2609,14 +2637,11 @@ export class DictionaryService {
     this.checkKnownKinds([prepared]);
     this.checkWritePolicy([prepared]);
     this.takeRate("key", prepared.header.issuer);
-    return this.queued(async () => {
-      this.checkWritePolicy([prepared]);
-      const result = await this.admitPrepared([prepared], true, true);
-      return json(
-        result.receipts[0],
-        result.receipts[0].admission === "accepted" ? 201 : 200,
-      );
-    });
+    const { outcome } = await this.queued(() =>
+      this.admitPrepared([prepared], true, true),
+    );
+    const [receipt] = await this.receiptsFor([prepared], outcome);
+    return json(receipt, receipt.admission === "accepted" ? 201 : 200);
   }
   async admit(bytes: Uint8Array, recordSubmissions = false): Promise<Response> {
     const result = await this.admitMany([bytes], recordSubmissions);
@@ -2632,11 +2657,15 @@ export class DictionaryService {
         "size",
         "Batch must contain 1 through 3000 events.",
       );
-    return this.admitPrepared(
+    const { prepared, outcome } = await this.admitPrepared(
       requests.map(prepareAdmission),
       false,
       recordSubmissions,
     );
+    return {
+      snapshot: outcome.snapshot.snapshot,
+      receipts: await this.receiptsFor(prepared, outcome),
+    };
   }
   /** Store prepared records and commit them. Only the HTTP routes gate this. */
   private async admitPrepared(
@@ -2645,6 +2674,7 @@ export class DictionaryService {
     recordSubmissions = false,
   ) {
     if (this.options.asyncMaterialization) await this.initialize();
+    if (gated) this.checkWritePolicy(prepared);
     const projections = new Map<string, StoredVerifiedRecord>();
     const semanticProjections = new Map<string, StoredSemanticRecord>();
     const preparedEnvelopes = new Map<string, string>();
@@ -2784,7 +2814,6 @@ export class DictionaryService {
             projections,
             semanticProjections,
           );
-        if (gated) await this.learnSelectionSizes(state, kept);
         const beforeBytes = this.keptBytes(kept);
         const staged = await this.stageSnapshot(
           kept,
@@ -2843,14 +2872,22 @@ export class DictionaryService {
       }
       throw new ApiError(503, "busy", "Admission is busy.");
     });
-    return {
-      snapshot: outcome.snapshot.snapshot,
-      receipts: await Promise.all(
-        prepared.map((p, i) =>
-          this.receipt(p.id, outcome.admissions[i], outcome.snapshot, outcome.positions[i]),
-        ),
+    return { prepared, outcome };
+  }
+  /** Building a receipt can wait for an evaluation, so it runs outside the queue. */
+  private async receiptsFor(
+    prepared: readonly PreparedAdmission[],
+    outcome: {
+      snapshot: Snapshot;
+      admissions: string[];
+      positions: number[];
+    },
+  ) {
+    return Promise.all(
+      prepared.map((p, i) =>
+        this.receipt(p.id, outcome.admissions[i], outcome.snapshot, outcome.positions[i]),
       ),
-    };
+    );
   }
   /** A configured bound, never above the documented one. */
   private bound(
@@ -3162,10 +3199,19 @@ export class DictionaryService {
       const prepared = lines.map((line) => prepareAdmission(utf8(line)));
       this.checkKnownKinds(prepared);
       this.checkWritePolicy(prepared);
-      return this.queued(async () => {
-        this.checkWritePolicy(prepared);
-        return json(await this.admitPrepared(prepared, true), 201);
-      });
+      const admitted = await this.queued(() =>
+        this.admitPrepared(prepared, true),
+      );
+      return json(
+        {
+          snapshot: admitted.outcome.snapshot.snapshot,
+          receipts: await this.receiptsFor(
+            admitted.prepared,
+            admitted.outcome,
+          ),
+        },
+        201,
+      );
     }
     const assistance = await this.assistance.route(
       request,
@@ -3279,10 +3325,16 @@ export class DictionaryService {
               revision: state.revision + 1,
               selections: [...state.selections, selection.hash],
             };
-            await this.learnSelectionSizes(state, kept);
-            kept.selectionSizes.set(selection.hash, selection.bytes);
             const beforeBytes = this.keptBytes(kept);
-            const staged = await this.stageSnapshot(kept, state, {}, next.selections, []);
+            const staged = await this.stageSnapshot(
+              kept,
+              state,
+              {},
+              next.selections,
+              [],
+              undefined,
+              { hash: selection.hash, bytes: selection.bytes },
+            );
             let committed = false;
             try {
               this.checkQuota(beforeBytes, staged.bytes);
@@ -4183,7 +4235,7 @@ export class DictionaryService {
         other: 0,
       };
       for (const id of own) {
-        const kind = snapshot.events.get(id)!.header.action.kind;
+        const kind = actionKind(snapshot.events.get(id)!.header);
         if (kind === "definition.publish") counts.definitions++;
         else if (kind === "rafsi.publish") counts.rafsi++;
         else if (kind === "judgment.set") counts.judgments++;

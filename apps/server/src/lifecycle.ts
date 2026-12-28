@@ -110,7 +110,8 @@ export function createLifecycleServer<
   const activeRequests = new Set<Promise<void>>();
   let proxyDiagnosticCount = 0;
   let lastClientAddressWarning: number | undefined;
-  const now = options.now ?? (() => Date.now());
+  // Elapsed time, so a wall-clock step cannot hold or repeat the warning.
+  const now = options.now ?? (() => performance.now());
   let currentState: ServerLifecycleState = "starting";
   const state = (): ServerLifecycleState => currentState;
   let readyService: T | undefined;

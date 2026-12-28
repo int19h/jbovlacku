@@ -307,3 +307,38 @@ test("6: a failed selection commit publishes no cache entry", async () => {
   assert.equal(cache.size, 0, "an uncommitted selection has no cache entry");
   f.coordinator.compareAndSwap = base;
 });
+
+test("5: a duplicate whose receipt waits for an evaluation holds no queue place", async () => {
+  const f = fixture();
+  const first = definition(1, "1".repeat(32), "klama");
+  assert.equal((await f.service.fetch(post("/events", first))).status, 201);
+  // Without async materialization the receipt waits for an evaluation.
+  let openEvaluation!: () => void;
+  const evaluationGate = new Promise<void>((resolve) => {
+    openEvaluation = resolve;
+  });
+  const baseEvaluation = (f.service as any).evaluation.bind(f.service);
+  let evaluating = false;
+  (f.service as any).evaluation = async (...args: unknown[]) => {
+    evaluating = true;
+    await evaluationGate;
+    return baseEvaluation(...args);
+  };
+  const duplicate = f.service.fetch(post("/events", first));
+  // The receipt waits for an evaluation while the queue is already free.
+  const queue = (f.service as any).writeQueue;
+  await waitFor(
+    () => evaluating && queue.active === false,
+    "the queue released before the answer",
+  );
+  openEvaluation();
+  const other = await f.service.fetch(
+    post("/events", definition(2, "2".repeat(32), "klama")),
+  );
+  assert.equal(
+    other.status,
+    201,
+    "another writer is not blocked by the receipt",
+  );
+  assert.equal((await duplicate).status, 200);
+});
