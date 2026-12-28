@@ -96,7 +96,10 @@ export interface Coordinator {
   loadMetadata?(): Promise<StateMetadata>;
   getEvent?(id: string): Promise<StoredEvent | null>;
   hasSelection?(hash: string): Promise<boolean>;
+  /** Moves the completed pointer forward to a retained snapshot, never back. */
   markMaterialized?(snapshot: string, position: number): Promise<boolean>;
+  /** Keeps the snapshot of a running build, also when newer ones fill the retained set. */
+  protectSnapshot?(id: string | null): void;
   getSnapshot(id: string): Promise<Snapshot | null>;
   /** The retained snapshot's coordinator revision also orders late-body admissions. */
   getSnapshotRevision(id: string): Promise<number | null>;

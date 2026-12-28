@@ -544,7 +544,7 @@ async function host(checkpoints?: CheckpointStore) {
   };
 }
 
-test("a build that writes overtake never becomes current, and the last state equals a fresh build", async (t) => {
+test("a build that writes overtake becomes current before the newest, and the last state equals a fresh build", async (t) => {
   endlessClock(t);
   const h = await host();
   const late = definition(3, "fr");
@@ -584,7 +584,7 @@ test("a build that writes overtake never becomes current, and the last state equ
   assert.equal(new Set([first, overtaken, sameplace, signed, last]).size, 5);
   release();
   await h.service.flushMaterialization();
-  assert.deepEqual(h.published, [first, last]);
+  assert.deepEqual(h.published, [first, overtaken, last]);
 
   const fresh = h.open(new HeldParts());
   await fresh.flushMaterialization();
