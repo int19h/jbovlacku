@@ -475,7 +475,7 @@ test("experimental name feedback permits unknown names and blocks a wrong recogn
   await page.goto("/new/editor");
   await page.getByLabel("Type", { exact: true }).selectOption("cmevla");
   await page.getByLabel("Headword", { exact: true }).fill("dján smit");
-  await page.getByLabel("Labels", { exact: true }).fill("experimental");
+  await page.getByLabel("Label 1", { exact: true }).fill("experimental");
   const feedback = page.getByRole("status", { name: "Word form", exact: true });
   await expect(feedback).toContainText(
     "The experimental label permits this classification.",

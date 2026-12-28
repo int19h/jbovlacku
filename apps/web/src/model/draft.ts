@@ -13,6 +13,7 @@ import {
   interpretDefinition,
   isHttpsAddress,
   isLanguageTag as language,
+  rafsiPairId,
   stripAcuteAccents,
   utf8,
   wordId,
@@ -62,6 +63,7 @@ import {
   type LexicalKind,
   type Operand,
   type Place,
+  type RafsiBody,
   type RichNode,
   type RichText,
   type SourceReference,
@@ -156,7 +158,10 @@ export interface DraftDerivation {
 export interface DraftGloss {
   language: string;
   text: string;
-  sense: string;
+  /** Null for no sense. An empty string comes only from a signed parent. */
+  sense: string | null;
+  /** An inherited row whose main field is empty. Kept exact until edited or removed. */
+  fromParent?: true;
 }
 export interface DraftDefault {
   kind: "conventional" | "suggested";
@@ -165,6 +170,8 @@ export interface DraftDefault {
   text: string;
   condition: RichText;
   explanation: RichText;
+  /** An inherited row whose main field is empty. Kept exact until edited or removed. */
+  fromParent?: true;
 }
 /**
  * Rich text fields of the draft hold the exact rich text value. The editor
@@ -185,12 +192,22 @@ export interface DraftPlace {
   derivations: DraftDerivation[];
   defaults: DraftDefault[];
   constraints: RichText[];
+  constraintIds?: string[];
+  /** IDs of the empty constraints of the parent. An edit removes the ID. */
+  parentConstraints?: string[];
 }
 export interface DraftExample {
   language: string;
   text: string;
   translation: RichText;
   notes: RichText;
+  /** An inherited row whose main field is empty. Kept exact until edited or removed. */
+  fromParent?: true;
+}
+/** A source row of the draft. The private flag never enters a signed body. */
+export interface DraftSource extends SourceReference {
+  /** An inherited row whose label is empty. Kept exact until edited or removed. */
+  fromParent?: true;
 }
 import {
   normalizeSourceRow,
@@ -201,6 +218,19 @@ import {
 export interface DraftRafsiClaim {
   rafsi: string;
   rationale: string | RichText;
+}
+/**
+ * One rafsi claim prepared for the reviewed group, with the actual word. The
+ * review and the signature use this exact action and body; nothing rebuilds it
+ * after unlock. `row` is the claim number the author sees in the editor.
+ */
+export interface PreparedRafsiClaim {
+  row: number;
+  rafsi: string;
+  pair: string;
+  rationale: RichText;
+  action: ReturnType<typeof rafsiClaim>["action"];
+  body: RafsiBody;
 }
 export interface DraftOperand {
   id: string;
@@ -276,7 +306,10 @@ export interface Draft {
     parentHint?: TypeHint | null;
   } | null;
   frameConstraints: RichText[];
-  glosses: { language: string; text: string; sense: string }[];
+  /** Like the constraint fields of a place, for `frameConstraints`. */
+  constraintIds?: string[];
+  parentConstraints?: string[];
+  glosses: DraftGloss[];
   notes: RichText;
   examples: DraftExample[];
   etymologyText: RichText;
@@ -288,7 +321,7 @@ export interface Draft {
   compound: Compound | null;
   /** The spelling that the formation or compound evidence describes. */
   evidenceForm: string | null;
-  sources: SourceReference[];
+  sources: DraftSource[];
   labels: string[];
   operands: DraftOperand[];
   parents: string[];
@@ -523,10 +556,10 @@ export function normalizeDraft(stored: Draft): Draft {
       glosses:
         place.glosses?.map((gloss) => ({
           ...gloss,
-          sense: gloss.sense ?? "",
+          sense: gloss.sense ?? null,
         })) ??
         (gloss?.trim()
-          ? [{ language: old.language ?? "en", text: gloss.trim(), sense: "" }]
+          ? [{ language: old.language ?? "en", text: gloss.trim(), sense: null }]
           : []),
       derivations:
         place.derivations?.map((derivation) => ({
@@ -600,7 +633,7 @@ export function normalizeDraft(stored: Draft): Draft {
     compound: nested.etymology.compound,
     sources: nested.sources,
     glosses:
-      old.glosses?.map((gloss) => ({ ...gloss, sense: gloss.sense ?? "" })) ??
+      old.glosses?.map((gloss) => ({ ...gloss, sense: gloss.sense ?? null })) ??
       [],
     operands:
       old.operands?.map((operand) => ({
@@ -1314,7 +1347,7 @@ export function retiredTagMeaning(tag: string): string | null {
     return "mass is an opaque legacy annotation outside the current tag tree and has no current alias.";
   return null;
 }
-function alternativeKey(alternative: TypeAlternative): string {
+export function alternativeKey(alternative: TypeAlternative): string {
   const arity = alternative.relation_arity;
   return JSON.stringify([
     alternative.tags,
@@ -1353,14 +1386,16 @@ export function replaceRetiredHintTag(hint: TypeHint, tag: string): TypeHint {
     });
   return result;
 }
-/** The tags to sign: trimmed, each custom tag in its signed form, in UTF-8 order. */
+/**
+ * The tags to sign: each custom tag in its signed form, in UTF-8 order. The
+ * address conversion runs first, so edge White_Space follows the address rule
+ * and a typed `%C2%A0` stays. A standard tag keeps its typed spelling after a
+ * plain trim. Empty lines supply no tag.
+ */
 export const signedTags = (tags: string[]): string[] =>
   [
     ...new Set(
-      tags
-        .map((tag) => tag.trim())
-        .filter(Boolean)
-        .map((tag) => signedAddress(tag) ?? tag),
+      tags.map((tag) => signedAddress(tag) ?? tag.trim()).filter(Boolean),
     ),
   ].sort(compareUtf8);
 /** Checks a custom type hint against the format rules and returns the cleaned hint. */
@@ -1371,15 +1406,28 @@ function hintProblems(
   problems: DraftProblem[],
   parentHint?: TypeHint | null,
 ): TypeHint {
-  const alternatives = hint.alternatives.map((a) => ({
-    tags: signedTags(a.tags),
-    abstractor: a.abstractor ? authorSpelling(a.abstractor) || null : null,
-    relation_arity: a.relation_arity,
-  }));
+  // An alternative that still equals the parent's stays exact. Typed-input
+  // cleanup runs only over a value the author changed or added.
+  const parentByKey = new Map(
+    (parentHint?.alternatives ?? []).map((a) => [alternativeKey(a), a]),
+  );
+  const alternatives = hint.alternatives.map((a) =>
+    parentByKey.has(alternativeKey(a))
+      ? {
+          tags: [...a.tags],
+          abstractor: a.abstractor,
+          relation_arity: a.relation_arity,
+        }
+      : {
+          tags: signedTags(a.tags),
+          abstractor: a.abstractor ? authorSpelling(a.abstractor) || null : null,
+          relation_arity: a.relation_arity,
+        },
+  );
   if (!alternatives.length)
     problems.push({
       field,
-      message: `${label} needs at least one alternative.`,
+      message: "Add an alternative or remove this note.",
       blocking: true,
     });
   const seen = new Set<string>();
@@ -1436,6 +1484,21 @@ function hintProblems(
   }
   return { alternatives, note: hint.note };
 }
+type ConstraintOwner = Pick<DraftPlace, "constraintIds" | "parentConstraints">;
+/** An untouched empty constraint of the parent. A new blank row signs nothing. */
+export const isParentConstraint = (owner: ConstraintOwner, index: number) =>
+  Boolean(owner.parentConstraints?.includes(owner.constraintIds?.[index] ?? ""));
+/** The draft fields that mark the empty constraints of a parent. */
+function parentConstraintIds(constraints: RichText[]): ConstraintOwner {
+  if (constraints.every(countNodes)) return {};
+  const constraintIds = constraints.map(() => crypto.randomUUID());
+  return {
+    constraintIds,
+    parentConstraints: constraintIds.filter(
+      (_, i) => !countNodes(constraints[i]),
+    ),
+  };
+}
 function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
   if (draft.frameMode === "none") return null;
   const seen = new Set<number>();
@@ -1484,25 +1547,42 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
         value: hintNote,
         local: true,
       });
-    const glosses: Gloss[] = place.glosses
-      .filter((g) => g.text.trim())
-      .map((g) => {
-        const tag = g.language.trim() || draft.language;
-        if (!language(tag))
+    const glosses: Gloss[] = [];
+    for (const g of place.glosses) {
+      if (!g.fromParent && !g.text.trim()) {
+        if (g.sense?.trim())
           problems.push({
             field,
-            message: `${label}'s gloss "${g.text.trim()}" has the language "${tag}", which is not a lowercase BCP 47 tag.`,
+            message: `Complete the gloss of place ${place.index} or remove it.`,
             blocking: true,
           });
-        return {
-          language: tag,
-          text: g.text,
-          sense: g.sense.trim() ? g.sense : null,
-        };
+        continue;
+      }
+      const tag = g.language.trim() || draft.language;
+      if (!language(tag))
+        problems.push({
+          field,
+          message: `${label}'s gloss "${g.text.trim()}" has the language "${tag}", which is not a lowercase BCP 47 tag.`,
+          blocking: true,
+        });
+      glosses.push({
+        language: tag,
+        text: g.text,
+        sense: g.sense,
       });
-    const defaults = place.defaults
-      .filter((d) => d.text.trim())
-      .map((d, i): Default => {
+    }
+    const defaults: Default[] = [];
+    place.defaults.forEach((d, i) => {
+      if (!d.fromParent && !d.text.trim()) {
+        if (countNodes(d.condition) || countNodes(d.explanation))
+          problems.push({
+            field,
+            message: `Complete default ${i + 1} of place ${place.index} or remove it.`,
+            blocking: true,
+          });
+        return;
+      }
+      {
         const condition = d.condition;
         const explanation = d.explanation;
         rich.push(
@@ -1528,7 +1608,7 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
             message: `${label}'s default ${i + 1} has the language "${prose}", which is not a lowercase BCP 47 tag.`,
             blocking: true,
           });
-        return {
+        defaults.push({
           kind: d.kind,
           value:
             d.format === "lojban"
@@ -1536,10 +1616,11 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
               : { format: "prose", language: prose, text: d.text },
           condition,
           explanation,
-        };
-      });
+        });
+      }
+    });
     const constraints = place.constraints.flatMap((c, i) => {
-      if (!countNodes(c)) return [];
+      if (!countNodes(c) && !isParentConstraint(place, i)) return [];
       const value = c;
       rich.push({
         field,
@@ -1551,7 +1632,13 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
       return [value];
     });
     const derivation = place.derivations
-      .filter((d) => d.word.trim() || d.definition || countNodes(d.explanation))
+      .filter(
+        (d) =>
+          d.word.trim() ||
+          d.definition ||
+          d.place !== null ||
+          countNodes(d.explanation),
+      )
       .flatMap((d, i) => {
         const word = authorSpelling(d.word);
         const which = `${label}'s derivation ${i + 1}`;
@@ -1707,7 +1794,7 @@ function buildFrame(draft: Draft, problems: DraftProblem[], rich: RichField[]) {
       local: true,
     });
   const constraints = draft.frameConstraints.flatMap((c, i) => {
-    if (!countNodes(c)) return [];
+    if (!countNodes(c) && !isParentConstraint(draft, i)) return [];
     const value = c;
     rich.push({
       field: "frame",
@@ -1799,23 +1886,22 @@ export function signedFormation(
       weight: row.weight,
       notes: row.notes,
     };
+    const kept =
+      keepEmptySources === true ||
+      (Array.isArray(keepEmptySources) && keepEmptySources.includes(index));
     if (
       (row.word_ipa === null && keepNullPronunciations.includes(index)) ||
-      row.word_ipa?.trim()
+      row.word_ipa?.trim() ||
+      (row.word_ipa && kept)
     )
       source.word_ipa = row.word_ipa;
     const hasSignedEvidence =
       source.word.trim() ||
-      source.word_ipa ||
+      source.word_ipa?.trim() ||
       source.input !== null ||
       source.weight !== null ||
       countNodes(source.notes);
-    if (
-      hasSignedEvidence ||
-      keepEmptySources === true ||
-      (Array.isArray(keepEmptySources) && keepEmptySources.includes(index))
-    )
-      sources.push(source);
+    if (hasSignedEvidence || kept) sources.push(source);
   }
   return { ...formation, sources };
 }
@@ -1843,6 +1929,7 @@ export function draftToBody(input: Draft): {
   body: DefinitionBody | null;
   problems: DraftProblem[];
   wordId: string | null;
+  claims: PreparedRafsiClaim[];
 } {
   // Literal mode publishes no place references, whatever set the mode. A
   // reference that reached a field becomes the circled character as text.
@@ -1936,10 +2023,18 @@ export function draftToBody(input: Draft): {
       blocking: true,
     });
   const operandIds = new Set<string>();
-  const operands: Operand[] = draft.operands
-    .filter((o) => o.id.trim())
-    .map((o) => {
+  const operands: Operand[] = [];
+  draft.operands.forEach((o, i) => {
       const id = o.id.trim();
+      if (!id) {
+        if (countNodes(o.description) || o.category.trim())
+          problems.push({
+            field: "operands",
+            message: `Complete operand ${i + 1} or remove it.`,
+            blocking: true,
+          });
+        return;
+      }
       if (!/^[a-z][a-z0-9_-]{0,31}$/.test(id))
         problems.push({
           field: "operands",
@@ -1977,12 +2072,12 @@ export function draftToBody(input: Draft): {
         value: description,
         local: true,
       });
-      return {
+      operands.push({
         id,
-        category: o.category.trim() ? o.category : "sumti",
+        category: o.category,
         description,
         cardinality: { minimum: o.minimum, maximum: o.maximum },
-      };
+      });
     });
   const frame = buildFrame(draft, problems, rich);
   const notes = draft.notes;
@@ -2001,9 +2096,17 @@ export function draftToBody(input: Draft): {
     value: etymologyText,
     local: false,
   });
-  const examples: Example[] = draft.examples
-    .filter((e) => e.text.trim())
-    .map((e, i) => {
+  const examples: Example[] = [];
+  draft.examples.forEach((e, i) => {
+      if (!e.fromParent && !e.text.trim()) {
+        if (countNodes(e.translation) || countNodes(e.notes))
+          problems.push({
+            field: "examples",
+            message: `Complete example ${i + 1} or remove it.`,
+            blocking: true,
+          });
+        return;
+      }
       const translation = e.translation;
       const exampleNotes = e.notes;
       rich.push(
@@ -2029,12 +2132,12 @@ export function draftToBody(input: Draft): {
           message: `Example ${i + 1} has the language "${tag}", which is not a lowercase BCP 47 tag.`,
           blocking: true,
         });
-      return {
+      examples.push({
         language: tag,
         text: e.text,
         translation,
         notes: exampleNotes,
-      };
+      });
     });
   // References in every local field need a declared place.
   const declared = new Set(frame?.places.map((p) => p.index) ?? []);
@@ -2091,14 +2194,24 @@ export function draftToBody(input: Draft): {
       message: `The body has ${nodeCount.toLocaleString("en")} rich text nodes across every field. The limit is 8,192.`,
       blocking: true,
     });
-  const sources: SourceReference[] = draft.sources
-    .filter((s) => s.label.trim())
-    .map((s) => ({
+  const sources: SourceReference[] = [];
+  draft.sources.forEach((s, i) => {
+    if (!s.fromParent && !s.label.trim()) {
+      if (s.url || s.event || s.locator)
+        problems.push({
+          field: "sources",
+          message: `Complete source ${i + 1} or remove it.`,
+          blocking: true,
+        });
+      return;
+    }
+    sources.push({
       label: s.label,
       url: s.url?.trim() ? s.url : null,
       event: s.event?.trim() ? s.event : null,
-      locator: s.locator?.trim() ? s.locator : null,
-    }));
+      locator: s.locator,
+    });
+  });
   for (const source of sources) {
     if (source.url && signedAddress(source.url) === null)
       problems.push({
@@ -2113,8 +2226,9 @@ export function draftToBody(input: Draft): {
         blocking: true,
       });
   }
-  // Values are published as stored. The input handlers trim what the author types.
-  const labels = draft.labels.filter((l) => l.trim());
+  // Labels and selma'o keep their exact boundaries: commas, empty strings and
+  // padding. The editor offers one value per row, so no join or split rewrites them.
+  const labels = draft.labels;
   if (labels.length > 32)
     problems.push({
       field: "labels",
@@ -2138,34 +2252,6 @@ export function draftToBody(input: Draft): {
         "Places are filled in but the structure is unspecified. Choose a structure or the places are not published.",
       blocking: false,
     });
-  const claimWord = wordId({ language: "jbo", spelling: "a" });
-  draft.rafsiClaims.forEach((claim, index) => {
-    const label = `Rafsi claim ${index + 1}`;
-    const refuse = (message: string) =>
-      problems.push({ field: "rafsi", message, blocking: true });
-    const rafsi = authorSpelling(claim.rafsi);
-    if (!rafsi) return refuse("A rafsi claim needs a spelling.");
-    const refused = rafsiProblem(claimWord, rafsi);
-    if (refused) return refuse(`${label} ${refused}`);
-    const known = problems.length;
-    const rationale = richValue(claim.rationale);
-    richProblems(
-      {
-        field: "rafsi",
-        key: richFieldKey(claim, "rationale", false),
-        label: `${label}'s rationale`,
-        value: rationale,
-        local: false,
-      },
-      new Set(),
-      problems,
-    );
-    if (problems.slice(known).some((problem) => problem.blocking)) return;
-    // The headword has its own problem, so this check uses a word that is always valid.
-    const { action, body } = rafsiClaim(claimWord, "a", rafsi, rationale);
-    const record = recordProblem(action, body, "rationale");
-    if (record) refuse(`${label}: ${record}`);
-  });
   // Formation evidence describes one exact form. Another spelling needs new evidence.
   if (
     (draft.formation || draft.compound) &&
@@ -2211,23 +2297,32 @@ export function draftToBody(input: Draft): {
         message: `${label} links "${address}", which is not a valid address. ${ADDRESS_RULE}`,
         blocking: true,
       });
-  if (!draft.kind || !spelling) return { body: null, problems, wordId: null };
-  const glosses: Gloss[] = draft.glosses
-    .filter((g) => g.text.trim())
-    .map((g) => {
-      const tag = g.language.trim() || draft.language;
-      if (!language(tag))
+  if (!draft.kind || !spelling)
+    return { body: null, problems, wordId: null, claims: [] };
+  const glosses: Gloss[] = [];
+  for (const g of draft.glosses) {
+    if (!g.fromParent && !g.text.trim()) {
+      if (g.sense?.trim())
         problems.push({
           field: "glosses",
-          message: `The gloss "${g.text.trim()}" has the language "${tag}", which is not a lowercase BCP 47 tag.`,
+          message: "Complete the gloss or remove it.",
           blocking: true,
         });
-      return {
-        language: tag,
-        text: g.text,
-        sense: g.sense.trim() ? g.sense : null,
-      };
+      continue;
+    }
+    const tag = g.language.trim() || draft.language;
+    if (!language(tag))
+      problems.push({
+        field: "glosses",
+        message: `The gloss "${g.text.trim()}" has the language "${tag}", which is not a lowercase BCP 47 tag.`,
+        blocking: true,
+      });
+    glosses.push({
+      language: tag,
+      text: g.text,
+      sense: g.sense,
     });
+  }
   const body: DefinitionBody = signedAddresses({
     word: { language: "jbo", spelling },
     language: draft.language,
@@ -2244,7 +2339,7 @@ export function draftToBody(input: Draft): {
     examples,
     classification: {
       kind: draft.kind,
-      selmaho: draft.selmaho.map((s) => s.trim()).filter(Boolean),
+      selmaho: [...draft.selmaho],
     },
     labels,
     sources,
@@ -2266,7 +2361,56 @@ export function draftToBody(input: Draft): {
   // The shared core has the final word, exactly as admission will.
   if (id && !problems.some((pr) => pr.blocking))
     problems.push(...coreProblems(body, id, draft.parents, "native"));
-  return { body, problems, wordId: id };
+  // Prepare each claim with the actual word. A bad headword blocks the group.
+  // The review and the signature use these exact bodies; nothing rebuilds them.
+  const claims: PreparedRafsiClaim[] = [];
+  // A bad headword blocks the group, but each claim still names its own
+  // problems. The fallback word is for validation only when the headword is
+  // invalid; no claim is prepared or signed with it. Prepared claims always
+  // use the actual word.
+  const claimWord = id ?? wordId({ language: "jbo", spelling: "a" });
+  draft.rafsiClaims.forEach((claim, index) => {
+    const label = `Rafsi claim ${index + 1}`;
+    const refuse = (message: string) =>
+      problems.push({ field: "rafsi", message, blocking: true });
+    const rafsi = authorSpelling(claim.rafsi);
+    if (!rafsi) return refuse("A rafsi claim needs a spelling.");
+    const refused = rafsiProblem(claimWord, rafsi);
+    if (refused) return refuse(`${label} ${refused}`);
+    const pair = rafsiPairId(claimWord, rafsi);
+    const first = claims.find((c) => c.pair === pair);
+    if (first)
+      return refuse(
+        `You already used ${rafsi} in claim ${first.row}. Change or remove this claim.`,
+      );
+    const known = problems.length;
+    const rationale = richValue(claim.rationale);
+    richProblems(
+      {
+        field: "rafsi",
+        key: richFieldKey(claim, "rationale", false),
+        label: `${label}'s rationale`,
+        value: rationale,
+        local: false,
+      },
+      new Set(),
+      problems,
+    );
+    if (problems.slice(known).some((problem) => problem.blocking)) return;
+    if (!id) return;
+    const prepared = rafsiClaim(id, spelling, rafsi, rationale);
+    const record = recordProblem(prepared.action, prepared.body, "rationale");
+    if (record) return refuse(`${label}: ${record}`);
+    claims.push({
+      row: index + 1,
+      rafsi,
+      pair,
+      rationale: prepared.body.rationale,
+      action: prepared.action,
+      body: prepared.body,
+    });
+  });
+  return { body, problems, wordId: id, claims };
 }
 /**
  * Fills a draft from a published body, for Revise. Every field of the body
@@ -2291,7 +2435,8 @@ export function draftFromBody(
       glosses: place.glosses.map((g) => ({
         language: g.language,
         text: g.text,
-        sense: g.sense ?? "",
+        sense: g.sense,
+        ...(g.text.trim() ? {} : { fromParent: true as const }),
       })),
       kind: choice,
       hint: choice === "custom" ? hint : null,
@@ -2309,13 +2454,18 @@ export function draftFromBody(
         text: d.value.text,
         condition: structuredClone(d.condition),
         explanation: structuredClone(d.explanation),
+        ...(d.value.text.trim() ? {} : { fromParent: true as const }),
       })),
       constraints: place.constraints.map((c) => structuredClone(c)),
+      ...parentConstraintIds(place.constraints),
     };
   };
   const frame = body.frame;
   const legacy = body.legacy as { source?: string } | null;
-  const sources = [...body.sources];
+  const sources: DraftSource[] = body.sources.map((s) => ({
+    ...s,
+    ...(s.label.trim() ? {} : { fromParent: true as const }),
+  }));
   let revisedImport: Draft["revisedImport"] = null;
   if (origin === "import") {
     // The parent link keeps the imported attribution. The revision cites the exact
@@ -2359,10 +2509,12 @@ export function draftFromBody(
         }
       : null,
     frameConstraints: frame?.constraints.map((c) => structuredClone(c)) ?? [],
+    ...parentConstraintIds(frame?.constraints ?? []),
     glosses: body.glosses.map((g) => ({
       language: g.language,
       text: g.text,
-      sense: g.sense ?? "",
+      sense: g.sense,
+      ...(g.text.trim() ? {} : { fromParent: true as const }),
     })),
     notes: structuredClone(body.notes),
     examples: body.examples.map((e) => ({
@@ -2370,6 +2522,7 @@ export function draftFromBody(
       text: e.text,
       translation: structuredClone(e.translation),
       notes: structuredClone(e.notes),
+      ...(e.text.trim() ? {} : { fromParent: true as const }),
     })),
     etymologyText: structuredClone(body.etymology.text),
     formNotes: "",
@@ -2411,6 +2564,10 @@ export function revisionChanges(
   )
     changes.push(
       `the license, from ${body.license.expression || "none"} to CC0 1.0 without attribution text`,
+    );
+  else if (body.license.url !== CC0_LICENSE.url)
+    changes.push(
+      `the license address, from ${body.license.url ?? "none"} to ${CC0_LICENSE.url}`,
     );
   if (body.legacy)
     changes.push(

@@ -1530,7 +1530,7 @@ test("an old draft of this prototype loads with its single gloss and derivation 
   delete (old as { frameRole?: string }).frameRole;
   const draft = normalizeDraft(old);
   assert.deepEqual(draft.places[0].glosses, [
-    { language: "en", text: "first", sense: "" },
+    { language: "en", text: "first", sense: null },
   ]);
   assert.deepEqual(draft.places[0].derivations, [
     { word: "sinxa", definition: null, place: 2, explanation: [] },
@@ -2051,7 +2051,7 @@ test("validation reads the final values, an edit changes only its own control, a
   } as never;
   assert.ok(admissible(richPlace));
   const d2 = draftFromBody(richPlace, parentId, "native");
-  d2.places[0].glosses.push({ language: "en", text: "something", sense: "" });
+  d2.places[0].glosses.push({ language: "en", text: "something", sense: null });
   d2.formNotes = "Added note";
   const r2 = draftToBody(d2).body!;
   assert.deepEqual(r2.frame!.places[0].description, [

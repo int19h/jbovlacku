@@ -40,6 +40,7 @@ import {
 } from "../../app/router.ts";
 import type { App } from "../../app/context.ts";
 import {
+  alternativeKey,
   draftToBody,
   hintForChoice,
   kindChoices,
@@ -57,6 +58,7 @@ import {
   remapRich,
   switchMode,
   type DraftGloss,
+  isParentConstraint,
   numberPlaceholders,
   renumber,
   type Draft,
@@ -93,6 +95,7 @@ import { emptyRequest, openRequest, revisionRequest } from "./request.ts";
 import { describeArity } from "../../components/definition.ts";
 import { showSignedAddress } from "../../components/signed-addresses.ts";
 import { signedAddress } from "../../model/address.ts";
+import { senseSuffix, shownValue } from "../../lib/format.ts";
 
 type RetainedRichField = (
   owner: object,
@@ -196,21 +199,35 @@ function hintEditor(
   })) ?? [{ tags: [], abstractor: null, relation_arity: null }];
   // The note keeps its exact rich value through direct node edits.
   let note: RichText = current ? current.note : [];
+  // An alternative that still equals the parent's stays exact. Cleanup runs
+  // only over a value the author changed or added.
+  const parentKeys = new Map(
+    ((owner as { parentHint?: TypeHint | null }).parentHint?.alternatives ?? []).map(
+      (a) => [alternativeKey(a), a],
+    ),
+  );
   const emit = () => {
-    const cleaned = alternatives
-      .map((a) => ({
-        tags: signedTags(a.tags),
-        abstractor: a.abstractor ? authorSpelling(a.abstractor) || null : null,
-        relation_arity: a.relation_arity,
-      }))
-      .filter((a) => a.tags.length || a.abstractor || a.relation_arity);
-    onChange(
-      cleaned.length
+    const cleaned = alternatives.map((a) =>
+      parentKeys.has(alternativeKey(a))
         ? {
-            alternatives: cleaned,
-            note,
+            tags: [...a.tags],
+            abstractor: a.abstractor,
+            relation_arity: a.relation_arity,
           }
-        : null,
+        : {
+            tags: signedTags(a.tags),
+            abstractor: a.abstractor
+              ? authorSpelling(a.abstractor) || null
+              : null,
+            relation_arity: a.relation_arity,
+          },
+    );
+    const kept = cleaned.filter(
+      (a) => a.tags.length || a.abstractor || a.relation_arity,
+    );
+    // A note keeps its hint even when the last alternative is cleared.
+    onChange(
+      kept.length || countNodes(note) ? { alternatives: kept, note } : null,
     );
   };
   const retiredNotices = el("div");
@@ -264,27 +281,30 @@ function hintEditor(
           "display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;margin-top:8px",
       });
       const tags = field(`Tags for alternative ${index + 1}`, {
-        value: alt.tags.join(", "),
-        placeholder: standardTags.slice(0, 4).join(", ") + "…",
+        multiline: true,
+        rows: Math.max(2, alt.tags.length),
+        value: alt.tags.join("\n"),
+        placeholder: standardTags.slice(0, 4).join("\n") + "…",
         wrapperClass: "",
       });
-      const tagsHint = p(`Standard: ${standardTags.join(", ")}`, "hint");
+      const tagsHint = p(
+        `One tag per line. Commas belong to the tag. Standard: ${standardTags.join(", ")}`,
+        "hint",
+      );
       tagsHint.id = `${tags.input.id}-hint`;
       tags.input.setAttribute("aria-describedby", tagsHint.id);
       tags.wrapper.append(tagsHint);
       tags.input.addEventListener("input", () => {
-        alt.tags = tags.input.value
-          .split(",")
-          .map((t) => t.trim())
-          .filter(Boolean);
+        alt.tags = tags.input.value.split("\n");
         emit();
         renderRetiredNotices();
       });
       showSignedAddress(tags.input, (typed) =>
         typed
-          .split(",")
-          .map((tag) => signedAddress(tag) ?? tag)
-          .join(","),
+          .split("\n")
+          .map((line) => signedAddress(line) ?? line.trim())
+          .filter(Boolean)
+          .join("\n"),
       );
       const abstractor = field(`Abstractor for alternative ${index + 1}`, {
         suggestions: standardAbstractors,
@@ -562,8 +582,10 @@ export async function placesPage(
       ),
     );
   let syncLabels = () => {};
+  let syncSelmaho = () => {};
   const formStatus = wordFormStatus(draft, () => {
     syncLabels();
+    syncSelmaho();
     saver.touch();
     refreshPreview();
   });
@@ -645,22 +667,20 @@ export async function placesPage(
       kindTag.textContent = `${kindLabel(draft.kind ?? "type not chosen")} · ${draft.language}`;
       saver.touch();
     });
-    const selmaho = field("selma'o", {
-      value: draft.selmaho.join(", "),
-      wrapperClass: "",
+    const selmaho = stringListEditor(() => draft.selmaho, {
+      rowLabel: (n) => `selma'o ${n}`,
+      addLabel: "Add a selma'o",
       placeholder: "for example BY",
+      hint: "One selma'o per row. An unknown or proposed selma'o is permitted.",
+      changed: () => saver.touch(),
     });
-    selmaho.input.addEventListener("input", () => {
-      draft.selmaho = selmaho.input.value
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      saver.touch();
-    });
-    for (const f of [spelling, kind, language, selmaho]) {
+    syncSelmaho = selmaho.refresh;
+    for (const f of [spelling, kind, language]) {
       f.wrapper.style.flex = "1 1 160px";
       identity.append(f.wrapper);
     }
+    selmaho.element.style.flex = "1 1 160px";
+    identity.append(selmaho.element);
     main.append(identity, formStatus.wrapper);
   }
   // Definition editor.
@@ -888,6 +908,14 @@ export async function placesPage(
     draft.frameMode = arity.value as FrameMode;
     draft.fixedZeroApproved =
       draft.frameMode === "fixed" && draft.places.length === 0;
+    // The numbers of a context frame can have gaps. The other frames have none.
+    if (
+      (draft.frameMode === "fixed" || draft.frameMode === "variadic") &&
+      draft.places.some((place, i) => place.index !== i + 1)
+    ) {
+      numberInOrder();
+      draft.numberingApproved = false;
+    }
     if (draft.frameMode === "variadic") {
       draft.tail ??= { description: [], kind: "unspecified", hint: null };
     }
@@ -941,6 +969,21 @@ export async function placesPage(
     });
     placeAdvice.replaceChildren(...(note ? [note] : []));
   };
+  /** Numbers the places in their order. Each reference follows its place. */
+  const numberInOrder = () => {
+    const moved = new Map(draft.places.map((pl, i) => [pl.index, i + 1]));
+    draft.places = renumber(draft.places);
+    rewriteReferences(draft, (n) => moved.get(n) ?? n);
+  };
+  const movePlace = (from: number, to: number) => {
+    const [place] = draft.places.splice(from, 1);
+    draft.places.splice(to, 0, place);
+    numberInOrder();
+    draft.numberingApproved = false;
+    saver.touch();
+    renderPlaces();
+    refreshPreview();
+  };
   const addPlace = () => {
     if (draft.places.length >= 256) {
       app.announce("A frame declares at most 256 places.");
@@ -961,7 +1004,8 @@ export async function placesPage(
         "flex:none;display:flex;flex-direction:column;align-items:center;gap:4px",
     });
     marker.append(placeMarker(place.index, null));
-    if (draft.frameMode !== "fixed") {
+    // Only a context frame can leave out a number, so only it takes a typed one.
+    if (draft.frameMode === "context") {
       const idx = el("input", {
         type: "number",
         class: "field",
@@ -1065,7 +1109,7 @@ export async function placesPage(
       if (place.kind === "custom")
         customSlot.append(
           hintEditor(
-            place.hint ?? hintForChoice("object"),
+            place.hint ?? { alternatives: [], note: [] },
             draft.structured,
             (hint) => {
               place.hint = hint;
@@ -1080,7 +1124,10 @@ export async function placesPage(
     };
     kind.input.addEventListener("change", () => {
       place.kind = kind.input.value as KindChoice;
-      if (place.kind !== "custom") place.hint = null;
+      // Custom stores the referent it shows. Clearing it later leaves no hint,
+      // and a re-render never brings a phantom referent back.
+      if (place.kind === "custom") place.hint ??= hintForChoice("object");
+      else place.hint = null;
       saver.touch();
       renderCustom();
       refreshPreview();
@@ -1131,63 +1178,21 @@ export async function placesPage(
       class: "place-tools",
       style: "display:flex;gap:2px;flex:none",
     });
+    // The numbers order a context frame, so a move has no meaning there.
+    if (draft.frameMode !== "context")
+      for (const [arrow, name, to] of [
+        ["↑", "up", index - 1],
+        ["↓", "down", index + 1],
+      ] as const)
+        tools.append(
+          button(arrow, () => movePlace(index, to), {
+            class: "btn btn-quiet btn-icon",
+            "aria-label": `Move place ${place.index} ${name}`,
+            disabled: draft.places[to] ? undefined : "true",
+            style: "text-decoration:none",
+          }),
+        );
     tools.append(
-      button(
-        "↑",
-        () => {
-          if (index === 0) return;
-          [draft.places[index - 1], draft.places[index]] = [
-            draft.places[index],
-            draft.places[index - 1],
-          ];
-          if (draft.frameMode === "fixed") {
-            // Each reference follows its place to the place's new number.
-            const moved = new Map<number, number>();
-            draft.places.forEach((pl, i) => moved.set(pl.index, i + 1));
-            draft.places = renumber(draft.places);
-            rewriteReferences(draft, (n) => moved.get(n) ?? n);
-            syncMirrors();
-          }
-          draft.numberingApproved = false;
-          saver.touch();
-          renderPlaces();
-          refreshPreview();
-        },
-        {
-          class: "btn btn-quiet btn-icon",
-          "aria-label": `Move place ${place.index} up`,
-          disabled: index === 0 ? "true" : undefined,
-          style: "text-decoration:none",
-        },
-      ),
-      button(
-        "↓",
-        () => {
-          if (index === draft.places.length - 1) return;
-          [draft.places[index + 1], draft.places[index]] = [
-            draft.places[index],
-            draft.places[index + 1],
-          ];
-          if (draft.frameMode === "fixed") {
-            // Each reference follows its place to the place's new number.
-            const moved = new Map<number, number>();
-            draft.places.forEach((pl, i) => moved.set(pl.index, i + 1));
-            draft.places = renumber(draft.places);
-            rewriteReferences(draft, (n) => moved.get(n) ?? n);
-            syncMirrors();
-          }
-          draft.numberingApproved = false;
-          saver.touch();
-          renderPlaces();
-          refreshPreview();
-        },
-        {
-          class: "btn btn-quiet btn-icon",
-          "aria-label": `Move place ${place.index} down`,
-          disabled: index === draft.places.length - 1 ? "true" : undefined,
-          style: "text-decoration:none",
-        },
-      ),
       button(
         "×",
         () => {
@@ -1201,18 +1206,20 @@ export async function placesPage(
           )
             return;
           draft.places.splice(index, 1);
-          if (draft.frameMode === "fixed") {
-            // Every reference keeps its referent: the removed place becomes
-            // literal text, and higher places move down with their references.
-            rewriteReferences(draft, (n) =>
-              n === removed ? "literal" : n > removed ? n - 1 : n,
-            );
-            draft.places = renumber(draft.places);
-            if (!draft.places.length && !draft.fixedZeroApproved)
-              draft.frameMode = "none";
-          } else
-            rewriteReferences(draft, (n) => (n === removed ? "literal" : n));
-          syncMirrors();
+          // Every reference keeps its referent: the removed place becomes
+          // literal text, and outside a context frame higher places move down
+          // with their references.
+          const closesGap = draft.frameMode !== "context";
+          rewriteReferences(draft, (n) =>
+            n === removed ? "literal" : closesGap && n > removed ? n - 1 : n,
+          );
+          if (closesGap) draft.places = renumber(draft.places);
+          if (
+            draft.frameMode === "fixed" &&
+            !draft.places.length &&
+            !draft.fixedZeroApproved
+          )
+            draft.frameMode = "none";
           draft.numberingApproved = false;
           saver.touch();
           renderPlaces();
@@ -1372,7 +1379,7 @@ export async function placesPage(
         if (draft.tail?.kind === "custom")
           custom.append(
             hintEditor(
-              draft.tail.hint,
+              draft.tail.hint ?? { alternatives: [], note: [] },
               draft.structured,
               (hint) => {
                 draft.tail!.hint = hint;
@@ -1464,6 +1471,7 @@ export async function placesPage(
           });
           kind.input.addEventListener("change", () => {
             d.kind = kind.input.value as DraftDefault["kind"];
+            delete d.fromParent;
             saver.touch();
           });
           const format = field(
@@ -1479,6 +1487,7 @@ export async function placesPage(
           );
           format.input.addEventListener("change", () => {
             d.format = format.input.value as DraftDefault["format"];
+            delete d.fromParent;
             saver.touch();
             renderDefaults();
           });
@@ -1489,6 +1498,7 @@ export async function placesPage(
           language.wrapper.hidden = d.format !== "prose";
           language.input.addEventListener("input", () => {
             d.language = language.input.value;
+            delete d.fromParent;
             saver.touch();
           });
           const value = field(
@@ -1497,6 +1507,7 @@ export async function placesPage(
           );
           value.input.addEventListener("input", () => {
             d.text = value.input.value;
+            delete d.fromParent;
             saver.touch();
           });
           const condition = retainedRichField(
@@ -1519,6 +1530,7 @@ export async function placesPage(
             () => d.condition,
             (value) => {
               d.condition = value;
+              delete d.fromParent;
               saver.touch();
             },
           );
@@ -1541,6 +1553,7 @@ export async function placesPage(
             () => d.explanation,
             (value) => {
               d.explanation = value;
+              delete d.fromParent;
               saver.touch();
             },
           );
@@ -1555,6 +1568,14 @@ export async function placesPage(
             f.wrapper.style.flex = "1 1 140px";
             row.append(f.wrapper);
           }
+          if (d.fromParent)
+            row.append(
+              el("p", {
+                class: "meta",
+                style: "flex:1 1 100%;margin:0",
+                text: "From the original",
+              }),
+            );
           row.append(
             button(
               "Remove",
@@ -1675,6 +1696,7 @@ export async function placesPage(
         });
         language.input.addEventListener("input", () => {
           example.language = language.input.value;
+          delete example.fromParent;
           saver.touch();
         });
         const textField = field(`Example ${i + 1}`, {
@@ -1685,6 +1707,7 @@ export async function placesPage(
         });
         textField.input.addEventListener("input", () => {
           example.text = textField.input.value;
+          delete example.fromParent;
           saver.touch();
         });
         const translation = richField(`Translation of example ${i + 1}`, {
@@ -1705,6 +1728,7 @@ export async function placesPage(
         });
         translation.input.addEventListener("input", () => {
           example.translation = translation.input.value;
+          delete example.fromParent;
           saver.touch();
         });
         const notesField = richField(`Notes for example ${i + 1}`, {
@@ -1725,12 +1749,21 @@ export async function placesPage(
         });
         notesField.input.addEventListener("input", () => {
           example.notes = notesField.input.value;
+          delete example.fromParent;
           saver.touch();
         });
         for (const f of [language, textField, translation, notesField]) {
           f.wrapper.style.flex = "1 1 180px";
           row.append(f.wrapper);
         }
+        if (example.fromParent)
+          row.append(
+            el("p", {
+              class: "meta",
+              style: "flex:1 1 100%;margin:0",
+              text: "From the original",
+            }),
+          );
         row.append(
           button(
             `Remove example ${i + 1}`,
@@ -1859,6 +1892,7 @@ export async function placesPage(
         });
         label.input.addEventListener("input", () => {
           source.label = label.input.value.trim();
+          delete source.fromParent;
           saver.touch();
         });
         const url = field(`Source ${i + 1} link`, {
@@ -1867,7 +1901,9 @@ export async function placesPage(
           placeholder: "https://",
         });
         url.input.addEventListener("input", () => {
-          source.url = url.input.value.trim() || null;
+          // The address path converts edge White_Space; no trim runs first.
+          source.url = url.input.value || null;
+          delete source.fromParent;
           saver.touch();
         });
         showSignedAddress(url.input);
@@ -1878,6 +1914,7 @@ export async function placesPage(
         });
         event.input.addEventListener("input", () => {
           source.event = event.input.value.trim() || null;
+          delete source.fromParent;
           saver.touch();
         });
         const locator = field(`Source ${i + 1} position`, {
@@ -1886,12 +1923,21 @@ export async function placesPage(
         });
         locator.input.addEventListener("input", () => {
           source.locator = locator.input.value.trim() || null;
+          delete source.fromParent;
           saver.touch();
         });
         for (const f of [label, url, event, locator]) {
           f.wrapper.style.flex = "1 1 150px";
           row.append(f.wrapper);
         }
+        if (source.fromParent)
+          row.append(
+            el("p", {
+              class: "meta",
+              style: "flex:1 1 100%;margin:0",
+              text: "From the original",
+            }),
+          );
         const fixed =
           draft.revisedImport &&
           (source.event === draft.revisedImport.event ||
@@ -2055,25 +2101,18 @@ export async function placesPage(
       return box;
     });
     open("Labels", () => {
-      const labels = field("Labels", {
-        value: draft.labels.join(", "),
-        labelClass: "sr",
-        wrapperClass: "",
-        hint: "Comma-separated. Labels have no ranking effect. Experimental or obsolete status belongs here.",
+      const labels = stringListEditor(() => draft.labels, {
+        rowLabel: (n) => `Label ${n}`,
+        addLabel: "Add a label",
+        hint: "One label per row. Labels have no ranking effect. Experimental or obsolete status belongs here.",
+        changed: () => {
+          formStatus.refresh();
+          saver.touch();
+          refreshPreview();
+        },
       });
-      syncLabels = () => {
-        labels.input.value = draft.labels.join(", ");
-      };
-      labels.input.addEventListener("input", () => {
-        draft.labels = labels.input.value
-          .split(",")
-          .map((l) => l.trim())
-          .filter(Boolean);
-        formStatus.refresh();
-        saver.touch();
-        refreshPreview();
-      });
-      return labels.wrapper;
+      syncLabels = labels.refresh;
+      return labels.element;
     });
     open("Rafsi claims", () => {
       const box = el("div", { class: "stack" });
@@ -2232,13 +2271,15 @@ function glossChips(
     row.replaceChildren(text("Glosses", "meta"));
     glosses.forEach((gloss, index) => {
       const chip = el("span", { class: "gloss-chip" });
+      const shown = shownValue(gloss.text);
       chip.append(
         el("bdi", {
-          text: gloss.sense ? `${gloss.text} (${gloss.sense})` : gloss.text,
+          text: shown + senseSuffix(gloss.sense),
           lang: gloss.language,
         }),
       );
       if (gloss.language) chip.append(text(` ${gloss.language}`, "meta"));
+      if (gloss.fromParent) chip.append(text(" from the original", "meta"));
       chip.append(
         button(
           "×",
@@ -2276,7 +2317,7 @@ function glossChips(
       glosses.push({
         language,
         text: textPart.trim(),
-        sense: sense?.trim() ?? "",
+        sense: sense?.trim() || null,
       });
       changed();
       render();
@@ -2464,15 +2505,14 @@ function constraintEditor(
   suffix: string,
   draft: Draft,
   changed: () => void,
-  owner: object,
+  owner: Draft | DraftPlace,
   retain: RetainedRichField,
 ): HTMLElement {
   const box = el("div");
   const render = () => {
     box.replaceChildren();
     values.forEach((value, i) => {
-      const ids = ((owner as { constraintIds?: string[] }).constraintIds ??=
-        []);
+      const ids = (owner.constraintIds ??= []);
       const key = (ids[i] ??= crypto.randomUUID());
       const input = retain(
         owner,
@@ -2493,16 +2533,22 @@ function constraintEditor(
         () => values[i],
         (value) => {
           values[i] = value;
+          owner.parentConstraints = owner.parentConstraints?.filter(
+            (id) => id !== key,
+          );
           changed();
         },
       );
       box.append(
         input.wrapper,
+        ...(isParentConstraint(owner, i)
+          ? [p("From the original", "meta")]
+          : []),
         button(
           `Remove constraint ${i + 1} ${suffix}`,
           () => {
             values.splice(i, 1);
-            (owner as { constraintIds?: string[] }).constraintIds?.splice(i, 1);
+            owner.constraintIds?.splice(i, 1);
             changed();
             render();
           },
@@ -2524,4 +2570,96 @@ function constraintEditor(
   };
   render();
   return box;
+}
+
+/**
+ * One value per row, with Add and Remove. No join or split rewrites a value, so
+ * commas, empty strings and padding survive. A box that the author left or made
+ * empty stays out of the array, and typed text loses its outer spaces. So an
+ * empty value in the array comes from the parent, until the author edits its row.
+ */
+export function stringListEditor(
+  get: () => string[],
+  opts: {
+    rowLabel: (n: number) => string;
+    addLabel: string;
+    hint?: string;
+    placeholder?: string;
+    changed: () => void;
+  },
+): { element: HTMLElement; refresh: () => void } {
+  const box = el("div", { class: "stack" });
+  const holder = el("div", { class: "stack" });
+  /** The value of each row, or null for a row that signs nothing. */
+  let rows: { value: string | null }[] = [];
+  const store = () => {
+    const values = get();
+    values.splice(
+      0,
+      values.length,
+      ...rows.flatMap((row) => (row.value === null ? [] : [row.value])),
+    );
+    opts.changed();
+  };
+  const addRow = (value: string | null) => {
+    const row = { value };
+    rows.push(row);
+    const name = opts.rowLabel(rows.length);
+    const f = field(name, {
+      value: value ?? "",
+      wrapperClass: "",
+      placeholder: opts.placeholder,
+    });
+    f.wrapper.style.flex = "1 1 auto";
+    const inherited =
+      value !== null && !value.trim() ? p("From the original", "meta") : null;
+    f.input.addEventListener("input", () => {
+      row.value = f.input.value.trim() || null;
+      inherited?.remove();
+      store();
+    });
+    holder.append(
+      el(
+        "div",
+        { style: "display:flex;gap:8px;align-items:flex-end" },
+        f.wrapper,
+        inherited,
+        button(
+          `Remove ${name}`,
+          () => {
+            rows = rows.filter((other) => other !== row);
+            store();
+            render(rows.map((other) => other.value));
+          },
+          { class: "btn btn-quiet" },
+        ),
+      ),
+    );
+    return f.input;
+  };
+  const render = (values: (string | null)[]) => {
+    rows = [];
+    holder.replaceChildren();
+    // An empty list still offers one row to type in.
+    for (const value of values.length ? values : [null]) addRow(value);
+  };
+  render(get());
+  box.append(holder);
+  if (opts.hint) box.append(p(opts.hint, "hint"));
+  box.append(
+    el(
+      "div",
+      { class: "actions" },
+      button(opts.addLabel, () => addRow(null).focus(), {
+        class: "btn btn-quiet",
+      }),
+    ),
+  );
+  return {
+    element: box,
+    // Typing in this editor refreshes the page around it. The focused row stays.
+    refresh: () => {
+      if (!holder.contains(document.activeElement)) render(get());
+    },
+  };
 }

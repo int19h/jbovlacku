@@ -1,21 +1,16 @@
-import { richValue } from "../../model/rich-values.ts";
-import type { RichText } from "../../model/types.ts";
 import { kindLabel } from "../../model/types.ts";
 import { detectWord } from "../../model/typed-headword.ts";
 /**
  * Step 5: preview, known conflicts, the publication panel, and the signed
- * group. The group comes from the reviewed draft alone. Conflict lookups only
- * inform the author and label their coverage. Once the group is saved, the
- * page binds to that group and offers delivery controls instead of a second
- * publication.
+ * group. One immutable group comes from each reviewed revision. Conflict
+ * lookups only inform the author and label their coverage. Once the group is
+ * saved, the page binds to that group and offers delivery controls instead of
+ * a second publication.
  */
-import {
-  authorSpelling,
-  rafsiPairId,
-} from "../../../../../packages/core/src/browser.ts";
+import { authorSpelling } from "../../../../../packages/core/src/browser.ts";
 import { signedAddressList } from "../../components/signed-addresses.ts";
-import { signedAddresses } from "../../model/address.ts";
-import { rafsiClaim, rafsiProblem } from "../../model/record-check.ts";
+import { createApproval, type ApprovalFacts } from "../../lib/approval.ts";
+import { countNodes, renderRichText } from "../../model/richtext.ts";
 import {
   el,
   inlineProse,
@@ -26,16 +21,18 @@ import {
   describe,
   checkbox,
 } from "../../lib/dom.ts";
-import { fingerprintText, shortIdentity } from "../../lib/format.ts";
+import { fingerprintText, shortIdentity, shownValue } from "../../lib/format.ts";
 import { actsOn, redraw } from "../../lib/redraw.ts";
 import {
   navigate,
+  navigationCount,
   routes,
   type RenderContext,
   type Route,
 } from "../../app/router.ts";
 import type { App } from "../../app/context.ts";
-import { draftToBody } from "../../model/draft.ts";
+import { holdAttempt } from "../../app/signing-turn.ts";
+import { draftToBody, type PreparedRafsiClaim } from "../../model/draft.ts";
 import { cc0Notice } from "../../components/cc0-notice.ts";
 import { uncounted } from "../../components/cutoff.ts";
 import { INVALID_PACKAGE_MESSAGE } from "../../data/saved-package.ts";
@@ -74,11 +71,8 @@ import {
   stepBar,
 } from "./common.ts";
 
-/** A requested rafsi claim with its pair ID and the competing claims known locally. */
-interface RequestedClaim {
-  rafsi: string;
-  pair: string;
-  rationale: RichText;
+/** A prepared rafsi claim with the competing claims known locally. */
+interface RequestedClaim extends PreparedRafsiClaim {
   competitors: { word: string; spelling: string }[];
 }
 export async function publishPage(
@@ -166,8 +160,54 @@ export async function publishPage(
     return;
   }
   if (!context.live()) return;
-  let { body, problems, wordId } = draftToBody(draft);
+  let { body, problems, wordId, claims: prepared } = draftToBody(draft);
   let blocking = problems.filter((pr) => pr.blocking);
+  // The prepared claims come from the reviewed draft alone. No lookup removes
+  // one, and a duplicate pair is already a blocking problem at its field.
+  const claims: RequestedClaim[] = prepared.map((claim) => ({
+    ...claim,
+    competitors: [],
+  }));
+  const publishApproval = createApproval();
+  let reviewedGroup: GroupItem[] = [];
+  let acknowledged = false;
+  let rootAcknowledged = false;
+  let componentsAcknowledged = false;
+  const publishFacts = (): ApprovalFacts => ({
+    live: context.live(),
+    ready: Boolean(body && wordId && !blocking.length && app.session.identity),
+    approved: acknowledged && rootAcknowledged && componentsAcknowledged,
+  });
+  /** The immutable group of this reviewed revision: definition, its
+   * endorsement, every prepared claim, and each pair endorsement. */
+  const buildGroup = (): GroupItem[] => {
+    if (!body || !wordId) return [];
+    const group: GroupItem[] = [
+      {
+        action: {
+          kind: "definition.publish",
+          word: wordId,
+          language: body.language,
+          parents: [...draft.parents].sort(),
+          origin: "native",
+        },
+        body,
+      },
+      {
+        action: { kind: "judgment.set", target: "", value: "bless" },
+        body: null,
+        dependsOn: (ids) => ({ target: ids[0] }),
+      },
+    ];
+    for (const claim of claims) {
+      group.push({ action: claim.action, body: claim.body });
+      group.push({
+        action: { kind: "judgment.set", target: claim.pair, value: "bless" },
+        body: null,
+      });
+    }
+    return group;
+  };
   const columns = el("div", { class: "two-col" });
   const left = el("section", {
     "aria-labelledby": "prev-h",
@@ -181,6 +221,9 @@ export async function publishPage(
   const refreshPreview = () => {
     ({ body, problems, wordId } = draftToBody(draft));
     blocking = problems.filter((pr) => pr.blocking);
+    // One immutable group per reviewed revision. A change makes a new preview.
+    reviewedGroup = buildGroup();
+    publishApproval.advance();
     preview.replaceChildren();
     if (body) {
       const envelope: Envelope = {
@@ -215,7 +258,7 @@ export async function publishPage(
             text: body.word.spelling,
           }),
           text(
-            `${kindLabel(body.classification.kind)}${body.classification.selmaho.length ? ` ${body.classification.selmaho.join(", ")}` : ""} · ${body.language}`,
+            `${kindLabel(body.classification.kind)}${body.classification.selmaho.length ? ` ${body.classification.selmaho.map(shownValue).join(", ")}` : ""} · ${body.language}`,
             "meta",
           ),
         ),
@@ -236,11 +279,57 @@ export async function publishPage(
         for (const anchor of card.querySelectorAll("a.identity-link"))
           anchor.replaceWith(document.createTextNode("your key"));
       }
+      for (const parent of draft.parents)
+        card.append(
+          el(
+            "p",
+            { class: "meta" },
+            text("Revises "),
+            link(parent, routes.definition(parent), {
+              class: "fingerprint touch-link",
+            }),
+            text(`. License: ${body.license.expression}, ${body.license.url}.`),
+          ),
+        );
+      if (claims.length) {
+        const claimsBox = el("section", {
+          class: "preview-claims",
+          "aria-label": "Rafsi claims",
+          style: "margin-top:12px",
+        });
+        claimsBox.append(
+          el("h3", { class: "section", style: "margin:0 0 6px", text: "Rafsi claims" }),
+        );
+        for (const claim of claims) {
+          const row = el("div", {
+            class: "small",
+            style: "margin-bottom:8px",
+          });
+          row.append(
+            el(
+              "p",
+              { style: "margin:0" },
+              el("i", { lang: "jbo", text: claim.rafsi }),
+              text(" of "),
+              el("bdi", { lang: "jbo", text: claim.body.word.spelling }),
+            ),
+          );
+          row.append(
+            countNodes(claim.rationale)
+              ? renderRichText(claim.rationale, {
+                  language: body.language,
+                  placeHref: null,
+                })
+              : p("No reason given", "meta"),
+          );
+          row.append(p("You also endorse this pair.", "meta"));
+          claimsBox.append(row);
+        }
+        card.append(claimsBox);
+      }
       const addresses = signedAddressList([
         { ...body, license: null },
-        draft.rafsiClaims.map((claim) =>
-          signedAddresses(richValue(claim.rationale)),
-        ),
+        claims.map((claim) => claim.body),
       ]);
       if (addresses) card.append(addresses);
       preview.append(card);
@@ -257,13 +346,13 @@ export async function publishPage(
         class: "small",
         style: "padding-left:1.2em;list-style:disc",
       });
-      for (const problem of problems)
-        ul.append(
-          el("li", {
-            class: problem.blocking ? "" : "meta",
-            text: `${problem.blocking ? "" : "Warning: "}${problem.message}`,
-          }),
-        );
+      for (const problem of problems) {
+        const item = el("li", {
+          class: problem.blocking ? "" : "meta",
+          text: `${problem.blocking ? "" : "Warning: "}${problem.message}`,
+        });
+        ul.append(item);
+      }
       problemList.append(ul);
     }
     problemList.append(
@@ -277,26 +366,6 @@ export async function publishPage(
       ),
     );
   };
-  refreshPreview();
-  // The requested claims come from the reviewed draft alone. No lookup can remove one.
-  const claims: RequestedClaim[] = [];
-  if (wordId)
-    for (const claim of draft.rafsiClaims) {
-      const rafsi = authorSpelling(claim.rafsi);
-      // The problem list names a rafsi that cannot be in a claim.
-      if (
-        !rafsi ||
-        rafsiProblem(wordId, rafsi) ||
-        claims.some((c) => c.rafsi === rafsi)
-      )
-        continue;
-      claims.push({
-        rafsi,
-        pair: rafsiPairId(wordId, rafsi),
-        rationale: signedAddresses(richValue(claim.rationale)),
-        competitors: [],
-      });
-    }
   // Known conflicts: the local package's claim inventory across every word, and this server's definitions.
   const conflicts = el("div", {
     class: "small",
@@ -543,7 +612,7 @@ export async function publishPage(
     "publish-roots",
     foundRoots.map((c) => `${c.word}|${c.rule}`),
   );
-  let rootAcknowledged =
+  rootAcknowledged =
     !foundRoots.length ||
     draft.publishAcknowledged.includes(rootReview) ||
     foundRoots.every(
@@ -568,7 +637,7 @@ export async function publishPage(
       c.competitors.map((other) => `${c.rafsi}|${other.word}`),
     ),
   );
-  let acknowledged =
+  acknowledged =
     !collisions.length || draft.publishAcknowledged.includes(claimReview);
   const componentReview = conflictReviewKey(
     reviewedSpelling,
@@ -576,7 +645,7 @@ export async function publishPage(
     "publish-components",
     componentConflicts.map((c) => `${c.rafsi}|${c.pair}`),
   );
-  let componentsAcknowledged =
+  componentsAcknowledged =
     !componentConflicts.length ||
     draft.publishAcknowledged.includes(componentReview) ||
     componentConflicts.every((c) =>
@@ -635,6 +704,10 @@ export async function publishPage(
     }
     return before !== JSON.stringify(draft.formation);
   };
+  // Apply the signed formation acknowledgment before the first preview, so the
+  // reviewed group already carries it. The press signs this group, not a rebuild.
+  if (recordRoots(rootAcknowledged)) saver.touch();
+  refreshPreview();
   if (foundRoots.length) {
     const state = recordedRun && newRoots.length ? "new" : "known";
     const collision =
@@ -677,6 +750,7 @@ export async function publishPage(
             componentsAcknowledged = value;
             if (!value && draft.lujvo) draft.lujvo.acknowledged = [];
             keepReview(componentReview, value);
+            publishApproval.advance();
             refreshPublish();
           },
         ),
@@ -693,6 +767,7 @@ export async function publishPage(
           (value) => {
             acknowledged = value;
             keepReview(claimReview, value);
+            publishApproval.advance();
             refreshPublish();
           },
         ),
@@ -711,66 +786,35 @@ export async function publishPage(
     bar?.remove();
   };
   const refreshPublish = () => {
-    const disabled =
-      saved ||
-      blocking.length > 0 ||
-      !identity ||
-      !body ||
-      !acknowledged ||
-      !rootAcknowledged ||
-      !componentsAcknowledged;
-    publish.disabled = disabled;
-  };
-  /** The group from the reviewed draft: definition, endorsement, every claim, and each pair endorsement. */
-  const buildGroup = (): GroupItem[] => {
-    const group: GroupItem[] = [
-      {
-        action: {
-          kind: "definition.publish",
-          word: wordId!,
-          language: body!.language,
-          parents: [...draft.parents].sort(),
-          origin: "native",
-        },
-        body: body!,
-      },
-      {
-        action: { kind: "judgment.set", target: "", value: "bless" },
-        body: null,
-        dependsOn: (ids) => ({ target: ids[0] }),
-      },
-    ];
-    for (const claim of claims) {
-      group.push(
-        rafsiClaim(wordId!, body!.word.spelling, claim.rafsi, claim.rationale),
-      );
-      group.push({
-        action: { kind: "judgment.set", target: claim.pair, value: "bless" },
-        body: null,
-      });
-    }
-    return group;
+    publish.disabled =
+      saved || !publishApproval.holds(publishFacts()) || !publishApproval.idle();
   };
   const renderSaved = savedPublicationView(app, outcome, context);
   const publish = button(
     "Publish",
     async () => {
-      if (
-        !body ||
-        !wordId ||
-        saved ||
-        blocking.length ||
-        !acknowledged ||
-        !rootAcknowledged ||
-        !componentsAcknowledged
-      )
-        return;
+      const attempt = publishApproval.begin(publishFacts());
+      if (!attempt || !body || !wordId || saved) return;
       publish.disabled = true;
       const spelling = body.word.spelling;
+      const language = body.language;
+      // The immutable group of this reviewed revision. Nothing rebuilds it.
+      const group = reviewedGroup;
+      const navigationBefore = navigationCount();
+      const ended = () =>
+        new Error(
+          context.live()
+            ? "The preview changed. Review it again before publishing."
+            : "You left the page. Nothing was signed.",
+        );
+      const requireAttempt = () => {
+        if (!publishApproval.holds(publishFacts(), attempt)) throw ended();
+      };
       try {
         await app.session.requireUnlocked(
           `Publishing ${spelling}`,
           async () => {
+            requireAttempt();
             if (
               !(await app.session.firstSignatureDisclosure(
                 claims.length
@@ -779,10 +823,13 @@ export async function publishPage(
               ))
             )
               return;
+            requireAttempt();
             const latestInventory = savedInventory(
               await savedPackages(app.store),
             ).inventory;
+            requireAttempt();
             if (reviewedInventory !== inventoryVersion(latestInventory)) {
+              publishApproval.advance();
               outcome.replaceChildren(
                 p(
                   "The local package changed during review. Review its current conflicts before publishing.",
@@ -794,20 +841,27 @@ export async function publishPage(
               );
               return;
             }
-            if (recordRoots(rootAcknowledged)) saver.touch();
             if (!(await saver.flush())) return;
-            // Rebuild and run the shared core checks on the saved acknowledgment state.
-            refreshPreview();
-            if (!body || !wordId || blocking.length) return;
-            // Commit the whole group with the draft revision it publishes. The
-            // same transaction removes the reviewed draft. From here on the
-            // page belongs to that group, whatever fails later.
+            // The signer reads the history next. An approval taken back or a
+            // page left in that time ends the attempt before any signature.
+            const confirm = () => {
+              const held = holdAttempt(
+                { approval: publishApproval, facts: publishFacts, inert: main },
+                attempt,
+                navigationBefore,
+              );
+              if (!held) throw ended();
+            };
+            // Commit the whole reviewed group with the draft revision it
+            // publishes. The same transaction removes the reviewed draft. From
+            // here on the page belongs to that group, whatever fails later.
             let signed: SignedGroup;
             try {
-              signed = await app.signer.sign(buildGroup(), undefined, {
-                draftKey: DRAFT_KEY,
-                revision: draft.revision,
-              });
+              signed = await app.signer.sign(
+                [{ ...group[0], confirm }, ...group.slice(1)],
+                undefined,
+                { draftKey: DRAFT_KEY, revision: draft.revision },
+              );
             } catch (error) {
               if (error instanceof PublicationConflictError) {
                 if (error.kind === "already-published" && error.record) {
@@ -835,6 +889,8 @@ export async function publishPage(
                 }
               }
               throw error;
+            } finally {
+              main.inert = false;
             }
             try {
               bindSaved();
@@ -851,16 +907,14 @@ export async function publishPage(
                 typeof definition === "object" &&
                 definition.pairs.some(({ outcome }) => outcome === "delivered")
               ) {
-                navigate(
-                  `${routes.word(body.word.spelling, body.language)}&fresh=1`,
-                );
+                navigate(`${routes.word(spelling, language)}&fresh=1`);
                 const unfinished = members.filter(
                   (member) => !isDelivered(member),
                 );
                 app.announce(
                   unfinished.length
-                    ? `Published ${body.word.spelling}. ${unfinished.length} signed record${unfinished.length === 1 ? " has" : "s have"} unfinished delivery. See Not delivered.`
-                    : `Published ${body.word.spelling} with your endorsement${claims.length ? ` and ${claims.length} rafsi claim${claims.length === 1 ? "" : "s"}` : ""}.`,
+                    ? `Published ${spelling}. ${unfinished.length} signed record${unfinished.length === 1 ? " has" : "s have"} unfinished delivery. See Not delivered.`
+                    : `Published ${spelling} with your endorsement${claims.length ? ` and ${claims.length} rafsi claim${claims.length === 1 ? "" : "s"}` : ""}.`,
                 );
               } else
                 app.announce(
@@ -889,6 +943,7 @@ export async function publishPage(
           outcome.replaceChildren(p(describe(error), "notice"));
         }
       } finally {
+        publishApproval.end(attempt);
         refreshPublish();
       }
     },

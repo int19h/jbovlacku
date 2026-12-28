@@ -500,7 +500,7 @@ If the history for signing is incomplete, the app refuses the judgment. The app 
 A status choice for an own definition uses the same history, the same signing path and the same rules for saved history.
 A judgment names its target through the waiting page, the unlock prompt and the first-signature notice. A definition shows its word, language and sentence, excerpted when long with the full text one press away; a rafsi pair shows its rafsi and word. The exact IDs stay under “Details”. The notice button reads “Sign endorsement”, “Sign opposition” or “Clear judgment”. A definition card with no readable text draws no Endorse or Oppose, even when own judgments conflict, but keeps Clear for a judgment of one's own, so taking back stays possible.
 A search row names the whole definition text once the row holds it. Where only a shortened preview is there, the choice says so and never calls it the full text. Reading the whole text adds no request for a person who only searches.
-For a profile or a rafsi claim — what a person writes and previews — an edit, Cancel, leaving the page, going back or a newer attempt ends the signing attempt, and nothing of an ended attempt is signed at any step: the history read, the unlock prompt, the first-signature notice, or the wait for a new key. While the unlock prompt or the first-signature notice is open, leaving signs nothing. A pressed judgment arrow is itself the decision: its target and value cannot change afterwards, so the judgment is signed even if the reader goes on to the next page at once. The one exception to the leaving rule: a person sent away to create a key, who did not cancel, returns to sign the same reviewed copy. It holds as long as the person stays on the key page; leaving that page ends the attempt like any other.
+For a profile, a rafsi claim or a [publication](#step-5-review-and-publication) — what a person writes and previews — an edit, Cancel, leaving the page, going back or a newer attempt ends the signing attempt, and nothing of an ended attempt is signed at any step: the history read, the unlock prompt, the first-signature notice, or the wait for a new key. While the unlock prompt or the first-signature notice is open, leaving signs nothing. A pressed judgment arrow is itself the decision: its target and value cannot change afterwards, so the judgment is signed even if the reader goes on to the next page at once. The one exception to the leaving rule: a person sent away to create a key, who did not cancel, returns to sign the same reviewed copy. It holds as long as the person stays on the key page; leaving that page ends the attempt like any other.
 The card shows a saved choice that the snapshot of the page does not contain yet. It never changes the public status, the score or the order for that choice, and it offers no second signature.
 The card also names an unfinished delivery of the latest own status record, with a link to the outbox. That line follows the outbox alone, so it stays when the home server already shows the choice and another server still lacks the record.
 A judgment never needs information about trusted people.
@@ -1243,6 +1243,16 @@ The example choices anything (referent), event, property, number, and unspecifie
 Anything (referent) writes `referent`, which includes events, numbers, and other referents.
 A place with several alternatives shows them together in the field, such as “event or number”.
 
+The tags field of an alternative holds one tag per line, under the label “Tags for alternative N” and the hint “One tag per line. Commas belong to the tag.”
+Typing, change, conversion, and redisplay use the same lines, for a place and for the tail.
+A comma inside an HTTPS tag stays part of that tag. The signed array keeps its sorting and uniqueness, and each resulting tag shows on its own line.
+Selecting Custom stores the `referent` alternative it shows. Clearing that alternative leaves no hint, and a later redisplay never brings a phantom `referent` back.
+A type note keeps its hint even when the last alternative is cleared; signing then asks the author to “Add an alternative or remove this note.”
+
+Labels and selma'o use one value per row with Add and Remove, not a comma-separated field.
+A join or split never rewrites a value, so the commas, empty strings, and padding of a parent survive. Typed text loses its outer spaces.
+A box that the author left empty or made empty signs nothing. An empty value of the parent shows “From the original” and stays until the author edits its row.
+
 An older signed hint can contain retired tags. The reader and draft preserve its alternatives without rewriting them.
 Before a new signature, the editor names each retired tag and requires deliberate replacement with a current tag, or removal.
 This also applies to saved custom hints.
@@ -1257,6 +1267,8 @@ The reassurance about the original signed body appears only for an unchanged alt
 
 From edits derivation entries with a source word, optional exact source definition, source place, and explanation.
 The frame controls support fixed, variadic, context-dependent, and unspecified structure.
+A fixed or variadic frame numbers its places in the order of the rows. After a move or a removal, each reference follows its place.
+Only a context-dependent frame takes a typed place number, because only its numbers can have gaps. Its rows follow their numbers and have no move buttons. A change to a fixed or variadic frame numbers the places again.
 Defaults and constraints, Notes, Examples, Etymology, and Sources use named disclosures.
 The full editor also exposes grammatical operands, classification, labels, and every other publication field.
 Fixed license values, derived identifiers, and generated provenance remain read-only.
@@ -1304,9 +1316,11 @@ Toolbar keyboard guidance is available to screen readers through its accessible 
 The full `___` and `__N__` hint appears once under the definition, rather than under every rich field.
 A toolbar insertion appends when the field never received focus.
 A web link, source, license, profile link, or custom type tag needs a [signed HTTPS address](format.md#3-bytes-identifiers-and-signatures).
-The form keeps a valid address exactly as typed. It converts any other typed address with the [URL parser](https://url.spec.whatwg.org/#concept-basic-url-parser) of the browser, and then replaces each character outside the format's grammar with its UTF-8 percent encoding.
+The form keeps a valid address exactly as typed. Before conversion it trims Unicode `White_Space` at both ends of a typed address, including U+00A0 and U+0085. U+FEFF is not `White_Space` and stays. A pasted trailing U+00A0 disappears; a typed `%C2%A0` stays. The form never composes the URL text.
+It converts any other typed address with the [URL parser](https://url.spec.whatwg.org/#concept-basic-url-parser) of the browser, and then replaces each character outside the format's grammar with its UTF-8 percent encoding.
 For example, `https://e/a b` becomes `https://e/a%20b`.
 The form never removes a user name or password. It refuses an address that holds them, and it refuses an address that no conversion makes valid.
+The same path converts tags, sources, profile links, and rich links, including paste, direct submit, and reopened drafts.
 Each field shows the converted address, and the preview lists every web address that the record will hold. The signature covers exactly those addresses.
 If an address has no valid form, the form names the field and blocks signing. A restored draft goes through the same check.
 
@@ -1522,6 +1536,20 @@ A manual choice, an unknown method, or evidence for another spelling shows the s
 
 Publish signs the definition and a separate author judgment with `value: "bless"`.
 Each selected rafsi creates a separate claim and a separate blessing of its word and rafsi pair.
+The order is the definition, its endorsement, then each claim and its paired endorsement. Generated IDs keep their `dependsOn` links.
+The claims are prepared with the actual word, its prepared spelling, and the converted rationale. A bad headword blocks the whole group.
+A second claim with the same prepared pair blocks at its field: “You already used {rafsi} in claim {n}. Change or remove this claim.” Both reasons stay editable. There is no silent deduplication.
+The page builds one immutable group per reviewed revision and derives the conflict checks, the record count, the disclosures, and the address list from those items.
+A signed formation acknowledgment is applied before the preview shows the resulting group. A change makes a new preview; the press never rebuilds the group after unlock.
+The same [approval check](#step-5-review-and-publication) enables the button, accepts the submit, and allows the signature. A package change during review needs a new preview.
+After Publish, the signer reads the history of the key. If the author takes back an approval or leaves the page in that time, nothing is signed and nothing is sent. This holds also if the author gives the approval again. The page says “The preview changed. Review it again before publishing.” or “You left the page. Nothing was signed.” From the last check until the records are saved in this browser, the page is off. After that, the delivery continues also if the author leaves.
+The preview shows a “Rafsi claims” section with each spelling, its word, the rich reason or “No reason given”, and “You also endorse this pair.”
+A claim shows the word as the claim signs it, without stress marks. A revision shows one line with the ID of its parent and its license.
+The address list includes the identifier addresses of the formation and compound evidence.
+It keeps the definition endorsement, the parent link, the CC0 notice, and the delivery summary. Private fields stay out.
+Every detail is available in the preview before Publish, without a server read: “Places in detail” opens for every frame, even one without other details, and shows the frame role, arity, and tail, each place gloss with its language and sense, hint alternatives and notes, defaults with conditions and explanations, constraints, and derivation words, places, exact definitions, and explanations, with rich rendering and the right place references.
+“Sources” shows label, address, event ID, and locator even in the preview, sharing the list without the full card's record tools.
+“Etymology” includes component definition IDs, compound notes, formation words, pronunciations, inputs, weights, notes, the complete algorithm and weights sources, candidates, conflicts with their snapshots, and “Why this form”. Examples, translations, notes, glosses, operands, and labels stay visible.
 The app persists the whole intended group, complete immutable envelopes, bodies, IDs, and recipient choices before any dispatch.
 It then sends those records in dependency order. Every record and peer has an independent receipt.
 This group does not form an atomic network transaction. Retry reuses the stored records, never replacement signatures.
@@ -1591,6 +1619,14 @@ The controls that open a draft follow the rule for double presses in the [shared
 “Revise” copies a publication into a new local draft with its exact parent ID. It follows the [rules for an existing draft](#draft-state-and-invalidation).
 A reviewed revision uses native origin and omits legacy. An imported parent keeps its original legacy evidence unchanged.
 The draft preserves attribution through source references to that imported publication and its source. It does not claim to be the original extraction.
+
+A revision keeps every interpreted field of the parent exactly, after the core applies its defaults. Typed-input cleanup never runs over a signed parent value. For example, an empty sense, source position, or constraint stays distinct from an absent one.
+The license is the exception. A new record always carries the standard CC0 notice, and the list of changes names a license expression, address, or attribution that differs.
+An inherited row whose main field is empty, such as an example with notes but no text, a source with an address but no label, or an empty gloss, carries a private flag. The flag survives save, reopen, and moves; the editor never matches rows by position.
+Such a row shows “From the original” and stays intact until the author edits or removes it. The marker never enters a signed body.
+A direct edit of the row clears the exception. An edited incomplete row then blocks signing with “Complete {row} or remove it.” until it is complete or removed. An older draft with content but no main value needs the same check. A new blank row that the author never used stays ignored.
+Outside editable fields, an empty value reads “(empty)” and whitespace alone reads “(spaces)”.
+A failed parent read never switches the draft.
 
 Anyone can propose a revision. The resulting card identifies its signer and whether accepted continuity connects that signer to the original author.
 The UI never says that a proposal replaced its parent merely because it has a later timestamp.

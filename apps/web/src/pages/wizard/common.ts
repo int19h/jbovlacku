@@ -96,7 +96,7 @@ export function convertLegacyDraft(stored: Record<string, unknown>): Draft {
           {
             language: str("language") || "en",
             text: str("gloss").trim(),
-            sense: "",
+            sense: null,
           },
         ]
       : [],

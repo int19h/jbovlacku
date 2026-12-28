@@ -12,13 +12,25 @@ import {
   append,
   button,
 } from "../lib/dom.ts";
-import { plural, fingerprintText } from "../lib/format.ts";
-import { renderRichText, plainText, visibleJson } from "../model/richtext.ts";
+import {
+  plural,
+  fingerprintText,
+  senseSuffix,
+  shownValue,
+} from "../lib/format.ts";
+import {
+  countNodes,
+  renderRichText,
+  plainText,
+  visibleJson,
+} from "../model/richtext.ts";
 import type {
   DefinitionBody,
   Envelope,
   Place,
+  RichText,
   ScoreRecord,
+  SourceReference,
   Calculation,
   WordResponse,
 } from "../model/types.ts";
@@ -196,32 +208,44 @@ export function sourceDisclosureBody(
           }),
         ),
       );
-    if (body.sources.length) {
-      const list = el("ul", { class: "small" });
-      for (const source of body.sources) {
-        const item = el("li", {}, el("bdi", { text: source.label }));
-        if (source.url)
-          item.append(
-            text(" "),
-            link("link", source.url, {
-              class: "touch-link",
-              rel: "noopener noreferrer",
-              target: "_blank",
-            }),
-          );
-        if (source.event)
-          item.append(
-            text(" "),
-            link("record", routes.definition(source.event), {
-              class: "touch-link",
-            }),
-          );
-        if (source.locator) item.append(text(` · ${source.locator}`));
-        list.append(item);
-      }
-      nodes.push(el("p", { class: "small", text: "Sources" }), list);
-    }
+    const sources = sourcesList(body);
+    if (sources) nodes.push(el("p", { class: "small", text: "Sources" }), sources);
   }
+  return nodes;
+}
+/** The source list shared by the full card and the preview: label, address,
+ * event ID, and locator. It reads no server record. */
+export function sourcesList(body: DefinitionBody): HTMLElement | null {
+  if (!body.sources.length) return null;
+  const list = el("ul", { class: "small" });
+  for (const source of body.sources)
+    list.append(el("li", {}, ...sourceNodes(source)));
+  return list;
+}
+function sourceNodes(source: SourceReference): Node[] {
+  const nodes: Node[] = [el("bdi", { text: shownValue(source.label) })];
+  if (source.url)
+    nodes.push(
+      text(" "),
+      el(
+        "bdi",
+        { class: "source-address" },
+        link(source.url, source.url, {
+          class: "touch-link",
+          rel: "noopener noreferrer",
+          target: "_blank",
+        }),
+      ),
+    );
+  if (source.event)
+    nodes.push(
+      text(" "),
+      link(source.event, routes.definition(source.event), {
+        class: "touch-link",
+      }),
+    );
+  if (source.locator !== null)
+    nodes.push(text(` · ${shownValue(source.locator)}`));
   return nodes;
 }
 export function historyBody(
@@ -439,10 +463,12 @@ export function definitionBlock(
         if (index) glosses.append(text(", "));
         glosses.append(
           el("bdi", {
-            text: gloss.sense ? `${gloss.text} (${gloss.sense})` : gloss.text,
+            text: shownValue(gloss.text) + senseSuffix(gloss.sense),
             lang: gloss.language,
           }),
         );
+        if (options.preview && gloss.language !== body.language)
+          glosses.append(text(` · ${gloss.language}`, "meta"));
       }
       article.append(glosses);
     }
@@ -526,14 +552,19 @@ export function definitionBlock(
     });
     if (strip) article.append(strip);
     if (
-      body.frame?.places.some(
-        (place) =>
-          place.description.length ||
-          place.type_hints.length ||
-          place.defaults.length ||
-          place.derivation.length ||
-          place.constraints.length,
-      )
+      body.frame &&
+      (options.preview ||
+        body.frame.constraints.length ||
+        body.frame.tail ||
+        body.frame.places.some(
+          (place) =>
+            place.description.length ||
+            place.type_hints.length ||
+            place.defaults.length ||
+            place.derivation.length ||
+            place.constraints.length ||
+            place.glosses.length,
+        ))
     ) {
       article.append(
         disclosure("Places in detail", () => placeTable(body, prefix)),
@@ -558,7 +589,8 @@ export function definitionBlock(
             el(
               "div",
               { class: "small", style: "margin-bottom:8px" },
-              el("p", { lang: example.language, text: example.text }),
+              el("p", { lang: example.language, text: shownValue(example.text) }),
+              example.language === "jbo" ? null : p(example.language, "meta"),
               renderRichText(example.translation, {
                 language: body.language,
                 placeHref: null,
@@ -586,7 +618,7 @@ export function definitionBlock(
               { class: "small" },
               el("code", { text: operand.id }),
               text(
-                ` ${operand.category}, ${operand.cardinality.minimum} to ${operand.cardinality.maximum ?? "any"}: `,
+                ` ${shownValue(operand.category)}, ${operand.cardinality.minimum} to ${operand.cardinality.maximum ?? "any"}: `,
               ),
               renderRichText(operand.description, {
                 paragraph: "span",
@@ -597,7 +629,12 @@ export function definitionBlock(
         ),
       );
     if (body.labels.length)
-      article.append(p(`Labels: ${body.labels.join(", ")}`, "meta"));
+      article.append(
+        p(`Labels: ${body.labels.map(shownValue).join(", ")}`, "meta"),
+      );
+    // The preview shows the sources too, without the full card's record tools.
+    if (options.preview && body.sources.length)
+      article.append(disclosure("Sources", () => sourcesList(body)!));
   }
   if (!options.preview) {
     const children = (options.revisions ?? []).filter((r) =>
@@ -661,6 +698,40 @@ export function definitionBlock(
   return article;
 }
 export function placeTable(body: DefinitionBody, prefix: string): HTMLElement {
+  const frame = body.frame;
+  const href = (n: number) => `#${prefix}${n}`;
+  const rich = (value: Parameters<typeof renderRichText>[0], local = true) =>
+    renderRichText(value, {
+      language: body.language,
+      className: "small",
+      placeHref: local ? href : null,
+    });
+  const wrap = el("div", {
+    class: "table-scroll",
+    tabindex: "0",
+    role: "region",
+    "aria-label": "Place table",
+  });
+  if (frame)
+    wrap.append(
+      p(`Frame: ${frame.role}, ${describeArity(frame.arity)}.`, "small"),
+    );
+  const constraint = (value: RichText) =>
+    countNodes(value) ? rich(value) : p(shownValue(""), "small");
+  const hintNodes = (hints: Place["type_hints"]): Node[] => {
+    const nodes: Node[] = [];
+    for (const hint of hints) {
+      for (const alternative of hint.alternatives) {
+        const parts = [...alternative.tags];
+        if (alternative.abstractor) parts.push(alternative.abstractor);
+        if (alternative.relation_arity)
+          parts.push(`relation ${describeArity(alternative.relation_arity)}`);
+        nodes.push(p(parts.join(" "), "small"));
+      }
+      if (countNodes(hint.note)) nodes.push(rich(hint.note));
+    }
+    return nodes;
+  };
   const table = el("table", { class: "places-table small" });
   table.append(
     el(
@@ -676,19 +747,47 @@ export function placeTable(body: DefinitionBody, prefix: string): HTMLElement {
     ),
   );
   const tbody = el("tbody");
-  for (const place of body.frame?.places ?? []) {
-    const details: string[] = [];
-    for (const gloss of place.glosses) details.push(gloss.text);
-    for (const hint of place.type_hints)
-      for (const alternative of hint.alternatives) {
-        const parts = [...alternative.tags];
-        if (alternative.abstractor) parts.push(alternative.abstractor);
-        if (alternative.relation_arity)
-          parts.push(`relation ${describeArity(alternative.relation_arity)}`);
-        details.push(parts.join(" "));
-      }
-    for (const derivation of place.derivation)
-      details.push(`from ${derivation.word.spelling} ${derivation.place}`);
+  for (const place of frame?.places ?? []) {
+    const third = el("td", { class: "meta" });
+    for (const gloss of place.glosses)
+      third.append(
+        el(
+          "p",
+          { style: "margin:0" },
+          el("bdi", { lang: gloss.language, text: shownValue(gloss.text) }),
+          text(senseSuffix(gloss.sense)),
+          text(` · ${gloss.language}`),
+        ),
+      );
+    third.append(...hintNodes(place.type_hints));
+    for (const derivation of place.derivation) {
+      const line = el(
+        "p",
+        { style: "margin:0" },
+        text(`from ${derivation.word.spelling} place ${derivation.place}`),
+      );
+      if (derivation.definition)
+        line.append(
+          text(" · "),
+          link(derivation.definition, routes.definition(derivation.definition), {
+            class: "touch-link",
+          }),
+        );
+      third.append(line);
+      if (countNodes(derivation.explanation))
+        third.append(rich(derivation.explanation, false));
+    }
+    for (const d of place.defaults) {
+      third.append(
+        p(
+          `${d.kind} default: ${shownValue(d.value.text)}${d.value.format === "prose" ? ` (${d.value.language})` : ""}`,
+          "small",
+        ),
+      );
+      if (countNodes(d.condition)) third.append(rich(d.condition));
+      if (countNodes(d.explanation)) third.append(rich(d.explanation));
+    }
+    third.append(...place.constraints.map(constraint));
     const row = el("tr", { id: `${prefix}${place.index}` });
     row.append(
       el(
@@ -707,46 +806,24 @@ export function placeTable(body: DefinitionBody, prefix: string): HTMLElement {
         renderRichText(place.description, {
           language: body.language,
           paragraph: "span",
-          placeHref: null,
+          placeHref: href,
         }),
       ),
-      el("td", { class: "meta", text: details.join(" · ") }),
+      third,
     );
-    if (place.defaults.length)
-      row.lastElementChild!.append(
-        el(
-          "div",
-          {},
-          ...place.defaults.map((d) =>
-            el("p", {
-              text: `${d.kind} default: ${d.value.text}${d.value.format === "prose" ? ` (${d.value.language})` : ""}${plainText(d.condition) ? ` when ${plainText(d.condition)}` : ""}${plainText(d.explanation) ? `. ${plainText(d.explanation)}` : ""}`,
-            }),
-          ),
-        ),
-      );
-    if (place.constraints.length)
-      row.lastElementChild!.append(
-        el(
-          "div",
-          {},
-          ...place.constraints.map((c) => el("p", { text: plainText(c) })),
-        ),
-      );
     tbody.append(row);
   }
   table.append(tbody);
-  const wrap = el(
-    "div",
-    {
-      class: "table-scroll",
-      tabindex: "0",
-      role: "region",
-      "aria-label": "Place table",
-    },
-    table,
-  );
-  if (body.frame?.constraints.length)
-    wrap.append(...body.frame.constraints.map((c) => p(plainText(c), "small")));
+  if (frame?.places.length) wrap.append(table);
+  if (frame?.tail) {
+    wrap.append(
+      el("h3", { class: "section", style: "margin:8px 0 4px", text: "Repeated places" }),
+      rich(frame.tail.description),
+      ...hintNodes(frame.tail.type_hints),
+    );
+  }
+  if (frame?.constraints.length)
+    wrap.append(...frame.constraints.map(constraint));
   return wrap;
 }
 export function describeArity(arity: {
@@ -768,7 +845,7 @@ export function etymologyNodes(body: DefinitionBody): Node[] {
   if (e.compound) {
     const zei = isZeiCompound(e.compound);
     const parts = e.compound.components
-      .map((c) => (zei ? c.word.spelling : `${c.word.spelling} (${c.rafsi})`))
+      .map((c) => c.word.spelling + (zei ? "" : senseSuffix(c.rafsi)))
       .join(zei ? " zei " : " + ");
     nodes.push(
       p(
@@ -778,16 +855,42 @@ export function etymologyNodes(body: DefinitionBody): Node[] {
     );
     nodes.push(
       p(
-        `Morphology ${e.compound.morphology.id} ${e.compound.morphology.version}. Scoring ${e.compound.scoring.id} ${e.compound.scoring.version}.`,
+        `Morphology ${e.compound.morphology.id} ${shownValue(e.compound.morphology.version)}. Scoring ${e.compound.scoring.id} ${shownValue(e.compound.scoring.version)}.`,
         "meta",
       ),
     );
+    const defined = e.compound.components.filter((c) => c.definition);
+    if (defined.length)
+      nodes.push(
+        el(
+          "ul",
+          { class: "small" },
+          ...defined.map((c) =>
+            el(
+              "li",
+              {},
+              el("bdi", { lang: "jbo", text: c.word.spelling }),
+              text(" · "),
+              link(c.definition!, routes.definition(c.definition!), {
+                class: "touch-link",
+              }),
+            ),
+          ),
+        ),
+      );
+    if (countNodes(e.compound.notes))
+      nodes.push(
+        renderRichText(e.compound.notes, {
+          language: body.language,
+          placeHref: null,
+        }),
+      );
   }
   if (e.formation) {
     const f = e.formation;
     nodes.push(
       p(
-        `Formation: ${f.method}${f.generated ? `, generated ${f.generated}` : ""}${f.selected_score ? `, score ${f.selected_score.numerator}/${f.selected_score.denominator}` : ""}${f.selected_rank ? `, rank ${f.selected_rank}` : ""}.`,
+        `Formation: ${f.method}${f.generated !== null ? `, generated ${shownValue(f.generated)}` : ""}${f.selected_score ? `, score ${f.selected_score.numerator}/${f.selected_score.denominator}` : ""}${f.selected_rank ? `, rank ${f.selected_rank}` : ""}.`,
         "small",
       ),
     );
@@ -797,13 +900,13 @@ export function etymologyNodes(body: DefinitionBody): Node[] {
         const source = el(
           "li",
           {},
-          el("bdi", { text: `${s.language}: ${s.word}` }),
+          el("bdi", { text: `${s.language}: ${shownValue(s.word)}` }),
           text(
-            `${s.input ? ` → ${s.input.text} (${s.input.format})` : ""}${s.weight ? ` · weight ${s.weight.numerator}/${s.weight.denominator}` : ""}`,
+            `${s.input ? ` → ${shownValue(s.input.text)} (${s.input.format})` : ""}${s.weight ? ` · weight ${s.weight.numerator}/${s.weight.denominator}` : ""}`,
           ),
         );
-        for (const [label, value] of [["Said", s.word_ipa]])
-          if (value) source.append(p(`${label}: ${value}`, "meta"));
+        if (s.word_ipa)
+          source.append(p(`Said: ${shownValue(s.word_ipa)}`, "meta"));
         if (s.notes.length) {
           const notes = renderRichText(s.notes, {
             placeHref: null,
@@ -816,24 +919,75 @@ export function etymologyNodes(body: DefinitionBody): Node[] {
       }
       nodes.push(list);
     }
-    if (f.algorithm)
+    if (f.weights_profile)
       nodes.push(
-        p(`Algorithm ${f.algorithm.id} ${f.algorithm.version}.`, "meta"),
+        el(
+          "p",
+          { class: "meta" },
+          text(`Weights profile: ${shownValue(f.weights_profile.name ?? "unnamed")}`),
+          ...(f.weights_profile.source
+            ? [text(" · "), ...sourceNodes(f.weights_profile.source)]
+            : []),
+        ),
       );
-    else if (f.method === "algorithmic")
+    if (f.algorithm) {
+      nodes.push(
+        p(`Algorithm ${f.algorithm.id} ${shownValue(f.algorithm.version)}.`, "meta"),
+      );
+      const params = f.algorithm.parameters;
+      nodes.push(
+        p(
+          `Weighting ${shownValue(params.weighting)}; matching ${shownValue(params.matching)}; transliteration ${shownValue(params.transliteration)}; candidates ${shownValue(params.candidates)}; aggregation ${shownValue(params.aggregation)}.`,
+          "meta",
+        ),
+      );
+      if (f.algorithm.implementation)
+        nodes.push(
+          el(
+            "p",
+            { class: "meta" },
+            text("Implementation: "),
+            ...sourceNodes(f.algorithm.implementation),
+          ),
+        );
+    } else if (f.method === "algorithmic")
       nodes.push(
         p(
           "Algorithm unresolved. This run is descriptive evidence and not labeled reproducible.",
           "meta",
         ),
       );
+    if (f.candidates.length) {
+      const list = el("ul", { class: "small" });
+      for (const candidate of f.candidates)
+        list.append(
+          el(
+            "li",
+            {},
+            el("bdi", { lang: "jbo", text: shownValue(candidate.form) }),
+            text(
+              `${candidate.score ? ` · score ${candidate.score.numerator}/${candidate.score.denominator}` : ""}${candidate.rank !== null ? ` · rank ${candidate.rank}` : ""}`,
+            ),
+          ),
+        );
+      nodes.push(p("Candidates", "small"), list);
+    }
     if (f.conflicts.length)
       nodes.push(
         p(
-          `Acknowledged conflicts: ${f.conflicts.map((c) => `${c.rule} with ${c.word}`).join("; ")}.`,
+          `Acknowledged conflicts: ${f.conflicts.map((c) => `${c.rule} with ${c.word} in ${c.snapshot}`).join("; ")}.`,
           "meta",
         ),
       );
+    if (countNodes(f.selection_reason)) {
+      nodes.push(p("Why this form", "small"));
+      nodes.push(
+        renderRichText(f.selection_reason, {
+          language: body.language,
+          placeHref: null,
+        }),
+      );
+    }
   }
   return nodes;
 }
