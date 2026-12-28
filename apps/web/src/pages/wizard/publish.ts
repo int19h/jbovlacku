@@ -563,9 +563,9 @@ export async function publishPage(
     draft.publishAcknowledged = [];
     if (draft.gismu) draft.gismu.acknowledged = [];
     if (draft.lujvo) draft.lujvo.acknowledged = [];
+    draft.publishReviewer = identity;
     saver.touch();
   }
-  if (identity) draft.publishReviewer = identity;
   let name: string | null = null;
   if (identity)
     name = profileName(
@@ -680,6 +680,7 @@ export async function publishPage(
       ),
     );
   const keepReview = (key: string, value: boolean) => {
+    draft.publishReviewer = identity;
     draft.publishAcknowledged = value
       ? [...new Set([...draft.publishAcknowledged, key])]
       : draft.publishAcknowledged.filter((known) => known !== key);
@@ -953,6 +954,7 @@ export async function publishPage(
             async refused(message) {
               // The page names the old key and holds its reviews, so it opens
               // again. The draft and the message stay.
+              draft.publishReviewer = identity;
               saver.touch();
               if (identity === app.session.identity || !(await saver.flush()))
                 throw new Error(message);
