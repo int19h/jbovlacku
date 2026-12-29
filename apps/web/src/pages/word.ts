@@ -421,8 +421,10 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     else if (tab.right > strip.right)
       tabs.scrollLeft += tab.right - strip.right;
   };
-  showCurrentTab();
-  requestAnimationFrame(showCurrentTab);
+  if (!context.again) {
+    showCurrentTab();
+    requestAnimationFrame(showCurrentTab);
+  }
   // A resize or a rotation can turn the wrapped tabs into the one-row strip,
   // or make the strip narrower. Each time its width changes, a selected tab
   // outside the strip is brought into it again.
@@ -515,6 +517,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   let restoring = false;
   const remember = () => {
     const held = heldCard();
+    if (context.again && !input && !held) return;
     const card = held ?? (scrollY === 0 ? null : firstVisibleCard());
     place = card ? { card, top: card.getBoundingClientRect().top } : null;
   };
@@ -561,6 +564,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     if (blocks.get(definition)?.dataset.state !== "ready") waitPending();
     void loadDefinition(definition, word.snapshot).then(
       (record) => {
+        const retried = retrying.has(definition);
         if (!acceptTry(definition, generation)) return;
         records.set(definition, record);
         const at = revisions.findIndex(
@@ -568,7 +572,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         );
         if (at >= 0) revisions[at] = record;
         else revisions.push(record);
-        still(() => placeRecord(definition));
+        still(() => placeRecord(definition, retried));
       },
       (error) => {
         if (!acceptTry(definition, generation)) return;
@@ -1190,9 +1194,11 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const cardFor = (
     definition: string,
     record: LoadedRecord<DefinitionBody>,
+    retried: boolean,
   ) => {
     const block = definitionBlock(app, record, {
       ...blockOptions(definition),
+      scrollToSource: retried || !context.again,
       resolveAuthor: false,
     });
     block.dataset.key = definition;
@@ -1395,7 +1401,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       refreshRevisionLinks(block, record, revisions, word.snapshot, context.signal);
     }
   };
-  const placeRecord = (definition: string) => {
+  const placeRecord = (definition: string, retried: boolean) => {
     const record = records.get(definition);
     if (!record) return;
     const previous = blocks.get(definition);
@@ -1412,7 +1418,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       );
       return;
     }
-    install(definition, previous, cardFor(definition, record));
+    install(definition, previous, cardFor(definition, record, retried));
   };
   // Ready when every header has arrived or failed, and every text on this
   // page has a row. Until then a higher text can still appear above the rest.
@@ -1454,7 +1460,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       "href",
       `${routes.add}?word=${encodeURIComponent(spelling)}&lang=${encodeURIComponent(addLanguage())}`,
     );
-    showCurrentTab();
+    if (!context.again || input) showCurrentTab();
     syncRevisionLinks();
     arrange(shown);
     markHeaders();

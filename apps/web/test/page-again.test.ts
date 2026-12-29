@@ -290,6 +290,7 @@ test("the focus on the heading and the scroll position stay", async ({
 }) => {
   await page.setViewportSize({ width: 500, height: 260 });
   await page.goto("/about");
+  await expect(page.getByRole("heading", { name: "About jbovlacku" })).toBeVisible();
   const server = await start(page, EVALUATING);
   await openInApp(page, pages.definition(fixture()));
   await expect(again(page)).toContainText(STARTING);
@@ -903,4 +904,76 @@ test("Recent keeps its notice when the retired check fails", async ({ page }) =>
     route.fulfill({ json: { items: [], next: null } }));
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(again(page)).toHaveCount(0);
+});
+
+test("Show older submissions focuses the first new row after an automatic read", async ({ page }) => {
+  let first = true;
+  await page.route("**/api/v1/recent*", (route) => {
+    if (first) {
+      first = false;
+      return refuse(route, 503, "starting", "The server is starting.");
+    }
+    const older = new URL(route.request().url()).searchParams.has("after");
+    const item = (n: number) => ({
+      event: `jve1:${String(n).padStart(64, "0")}`,
+      kind: "definition",
+      spelling: "cukta",
+      language: "en",
+      rafsi: null,
+      issuer: fixture().identities.author,
+      status: "active",
+      admitted_at: 1_790_000_000_000,
+      server: "browser-test",
+    });
+    return route.fulfill({
+      json: {
+        items: older ? [item(21), item(22)] : Array.from({ length: 20 }, (_, i) => item(i + 1)),
+        next: older ? null : "21",
+      },
+    });
+  });
+  await page.goto("/recent");
+  await expect(page.locator("#app > [role=status]")).toHaveText(AGAIN);
+  const older = page.getByRole("button", { name: "Show older submissions" });
+  await older.press("Enter");
+  const rows = page.locator("main article.hit");
+  await expect(rows).toHaveCount(22);
+  await expect(rows.nth(20)).toBeFocused();
+});
+
+test("an automatic read of a source link keeps the header in view", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 735 });
+  await page.goto("/about");
+  await expect(page.getByRole("heading", { name: "About jbovlacku" })).toBeVisible();
+  const id = fixture().definitions.imported;
+  await page.locator("main").evaluate((main, id) => {
+    const link = document.createElement("a");
+    link.href = `/definition/${encodeURIComponent(id)}#source-${id}`;
+    link.textContent = "Open the imported source";
+    main.prepend(link);
+  }, id);
+  await page.route("**/api/v1/receipts/*", (route) =>
+    refuse(route, 503, "starting", "The server is starting."), { times: 1 });
+  let ready = false;
+  await page.route("**/api/v1/manifest", (route) =>
+    ready ? route.fallback() : refuse(route, 503, "starting", "The server is starting."));
+  await page.getByRole("link", { name: "Open the imported source" }).click();
+  await expect(again(page)).toContainText(STARTING);
+  const source = page.locator('details[id^="source-"]');
+  await expect(source).toHaveJSProperty("open", true);
+  const header = page.getByRole("searchbox");
+  await header.evaluate((field) => {
+    scrollTo(0, 0);
+    (field as HTMLInputElement).focus({ preventScroll: true });
+  });
+  await header.fill("checking source");
+  const before = (await header.boundingBox())!.y;
+  expect(before).toBeGreaterThanOrEqual(0);
+  ready = true;
+  await expect(page.locator("#app > [role=status]")).toHaveText(AGAIN);
+  await expect(source).toHaveJSProperty("open", true);
+  await text(page);
+  await expect(header).toBeFocused();
+  await expect(header).toHaveValue("checking source");
+  expect((await header.boundingBox())!.y).toBe(before);
 });
