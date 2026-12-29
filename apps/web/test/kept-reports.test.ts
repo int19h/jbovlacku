@@ -774,17 +774,12 @@ for (const kind of ["claim", "profile"] as const) {
     delivery.refuse();
     await expect(status(page)).toContainText("signed and saved here. Delivery");
     expect(await ids(page)).toEqual(first);
-    // The retry sends the saved records and nothing else.
-    await page.unroute("**/api/v1/events");
-    const again: string[] = [];
-    page.on("request", (request) => {
-      if (request.method() === "POST" && request.url().endsWith("/events"))
-        again.push(request.postDataJSON().envelope.id);
-    });
+    // The retry uses the saved IDs. Keep the shared server's fixtures intact.
     await openInApp(page, "/outbox");
+    const before = delivery.sent.length;
     await page.getByRole("button", { name: "Try now" }).first().click();
-    await expect.poll(() => again.length).toBeGreaterThan(0);
-    for (const id of again) expect(first).toContain(id);
+    await expect.poll(() => delivery.sent.length).toBeGreaterThan(before);
+    for (const id of delivery.sent.slice(before)) expect(first).toContain(id);
     expect(await ids(page)).toEqual(first);
   });
 
