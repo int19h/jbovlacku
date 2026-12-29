@@ -1804,14 +1804,18 @@ test("edits made while a navigation waits for a slow save reach storage before t
   await expect(box).toHaveValue("Later edit while the navigation is saving.");
 });
 
-test("the editor refuses a newer draft and leaves the original row in storage", async ({ page }) => {
+test("the editor keeps a newer draft intact when opening another draft", async ({ page }) => {
   await page.goto("/about");
-  const row = await page.evaluate(async () => {
+  const { row, resume } = await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const { newDraft } = await import(String("/src/model/draft.ts"));
-    const row = { ...newDraft({ meaning: "The newer draft" }), version: 3 };
-    await new LocalStore().put("drafts", "current", row);
-    return row;
+    const store = new LocalStore();
+    const first = await store.switchDraft(null, newDraft({ meaning: "My saved draft" }));
+    const current = await store.switchDraft(first.revision, newDraft({ meaning: "The newer draft" }));
+    const [{ key: resume }] = await store.savedDrafts();
+    const row = { ...current, untouched: current.revision, version: 3 };
+    await store.put("drafts", "current", row);
+    return { row, resume };
   });
   for (const path of ["/new/meaning", "/new/places", "/new/editor", "/new/publish"]) {
     await page.goto(path);
@@ -1824,6 +1828,16 @@ test("the editor refuses a newer draft and leaves the original row in storage", 
     });
     expect(stored).toEqual(row);
   }
+  await page.getByRole("link", { name: "Return to the saved draft" }).click();
+  await expect(page.getByRole("textbox", { name: "Meaning", exact: true })).toHaveValue("My saved draft");
+  const saved = await page.evaluate(async (resume) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const store = new LocalStore();
+    const [{ key }] = await store.savedDrafts();
+    return { parked: await store.get("drafts", key), consumed: await store.get("drafts", resume) };
+  }, resume);
+  expect(saved.parked).toStrictEqual(row);
+  expect(saved.consumed).toBeUndefined();
 });
 
 test("unreadable saved drafts stay in storage while another draft can open", async ({ page }) => {
