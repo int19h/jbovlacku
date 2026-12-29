@@ -193,7 +193,8 @@ Both commands append a run record and retain separate observations for source re
 The REST adapter reads the shared SQLite journal into memory.
 The SQL extraction continues to stream carriers and use disk storage for joins.
 The journal indexes observations by record and run.
-The library journal reader opens the journal in read-only mode.
+The journal uses the format name `jbovlacku-import-ledger-v2`.
+If a write stops before commit, SQLite can roll it back when the importer opens the journal.
 
 If a directory contains an older import journal, start with a new output directory.
 Keep the old files as a record of the earlier import.

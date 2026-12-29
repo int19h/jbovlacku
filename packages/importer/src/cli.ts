@@ -1,6 +1,5 @@
 import { readFile, mkdir, rmdir } from "node:fs/promises";
 import { resolve, join } from "node:path";
-import { openExistingLedger } from "./ledger.ts";
 import { initializeCore } from "../../core/src/index.ts";
 import {
   importCapture,
@@ -10,7 +9,7 @@ import {
 import {
   durableDirectory,
   parseProtocolJson,
-  publishProposal,
+  publishCheckedProposal,
   readJournal,
 } from "./storage.ts";
 
@@ -72,7 +71,7 @@ async function main() {
     throw new Error(
       "The disposable seed file must contain 64 lowercase hexadecimal digits.",
     );
-  openExistingLedger(output)?.close();
+  const journal = await readJournal(output);
   await durableDirectory(output);
   const lock = join(output, ".import-lock");
   try {
@@ -85,7 +84,6 @@ async function main() {
     throw error;
   }
   try {
-    const journal = await readJournal(output);
     const sourceBytes = await readFile(sourcePath);
     const result = importCapture({
       sourceBytes,
@@ -94,7 +92,7 @@ async function main() {
       roots,
       journal,
     });
-    await publishProposal(output, sourceBytes, manifest, result);
+    await publishCheckedProposal(output, sourceBytes, manifest, result);
     process.stdout.write(
       JSON.stringify({
         output,

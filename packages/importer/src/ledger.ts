@@ -5,7 +5,6 @@ import { DatabaseSync } from "node:sqlite";
 import {
   canonicalize,
   contentHash,
-  isHttpsOrigin,
   prepareAdmission,
   utf8,
 } from "../../core/src/index.ts";
@@ -16,7 +15,7 @@ import {
   type Lexical,
 } from "./index.ts";
 
-export const LEDGER_FORMAT = "jbovlacku-import-ledger-v1";
+export const LEDGER_FORMAT = "jbovlacku-import-ledger-v2";
 const parse = <T>(text: string): T => JSON.parse(canonicalize(utf8(text))) as T;
 const digest = (value: unknown) => contentHash(utf8(canonical(value)));
 
@@ -25,50 +24,23 @@ export function openExistingLedger(output: string): DatabaseSync | undefined {
     new Error(
       "The import journal uses an unsupported format, so start with a new output directory.",
     );
-  for (const name of ["journal.json", "journal.json.next", "journal.json.migrated"])
-    if (existsSync(join(output, name))) throw refuse();
+  if (["journal.json", "journal.json.next", "journal.json.migrated"].some((name) => existsSync(join(output, name)))) throw refuse();
   const path = join(output, "journal.sqlite");
   if (!existsSync(path)) return undefined;
 
-  const db = new DatabaseSync(path, { readOnly: true });
+  const db = new DatabaseSync(path);
   try {
-    const tables = new Set(
-      db.prepare("SELECT name FROM sqlite_schema WHERE type='table'")
-        .all()
-        .map((row) => row.name),
-    );
-    // An interruption can leave a file before the schema transaction commits.
-    if (
-      tables.size === 0 ||
-      (tables.size === 1 && tables.has("state") &&
-        !db.prepare("SELECT 1 FROM state LIMIT 1").get())
-    ) {
+    const table = db.prepare(
+      "SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name='state' DESC LIMIT 1",
+    ).get();
+    if (!table) {
       db.close();
       return undefined;
     }
-    const required = [
-      "state", "batches", "observations", "observation_details", "rafsi_claims",
-      "versions", "entries", "views", "unresolved",
-    ];
     if (
-      required.some((table) => !tables.has(table)) ||
-      tables.has("batches_v1") ||
+      table.name !== "state" ||
       db.prepare("SELECT value FROM state WHERE key='format'").get()?.value !==
-        LEDGER_FORMAT ||
-      !isHttpsOrigin(
-        String(db.prepare("SELECT value FROM state WHERE key='source'").get()?.value),
-      ) ||
-      !db.prepare("PRAGMA table_info(batches)").all().some((column) => column.name === "run") ||
-      db.prepare(`
-        SELECT 1 FROM versions
-        WHERE json_type(lexical,'$.language.known') IS NOT NULL
-          AND json_type(lexical,'$.language.known.source_id') IS NULL
-        UNION ALL
-        SELECT 1 FROM entries
-        WHERE json_type(baseline,'$.language.known') IS NOT NULL
-          AND json_type(baseline,'$.language.known.source_id') IS NULL
-        LIMIT 1
-      `).get()
+        LEDGER_FORMAT
     )
       throw refuse();
     return db;
@@ -93,12 +65,13 @@ export function openLedger(
   const db = new DatabaseSync(path);
   try {
     db.exec(
-      "PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA cache_size=-8192; CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY,value TEXT NOT NULL)",
+      "PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA cache_size=-8192",
     );
     db.exec("BEGIN IMMEDIATE");
     try {
+      db.exec("CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
+      db.prepare("INSERT OR IGNORE INTO state VALUES('format',?)").run(LEDGER_FORMAT);
       for (const [key, value] of [
-        ["format", LEDGER_FORMAT],
         ["source", source],
         ["importer", importer],
       ]) {
@@ -108,7 +81,7 @@ export function openLedger(
           value
         )
           throw new Error(
-            "The ledger belongs to another format, source, or importer.",
+            "The ledger belongs to another source or importer.",
           );
       }
       db.exec(
@@ -136,7 +109,6 @@ export function validateLedger(
   importer: string,
 ): void {
   for (const [key, value] of [
-    ["format", LEDGER_FORMAT],
     ["source", source],
     ["importer", importer],
   ])
@@ -145,7 +117,7 @@ export function validateLedger(
       value
     )
       throw new Error(
-        "The ledger belongs to another format, source, or importer.",
+        "The ledger belongs to another source or importer.",
       );
   const ids = new Set<string>(),
     previous: string[] = [];

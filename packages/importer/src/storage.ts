@@ -265,8 +265,19 @@ export type PublicationCheckpoint =
   | "journal-durable"
   | "carriers-written";
 
-/** Save source evidence, commit the journal, then replace rebuildable output files. */
 export async function publishProposal(
+  output: string,
+  sourceBytes: Uint8Array,
+  manifest: CaptureManifest,
+  result: ImportResult,
+  checkpoint?: (stage: PublicationCheckpoint) => Promise<void>,
+): Promise<void> {
+  openExistingLedger(output)?.close();
+  await publishCheckedProposal(output, sourceBytes, manifest, result, checkpoint);
+}
+
+/** Publish after the command reads and checks the journal. */
+export async function publishCheckedProposal(
   output: string,
   sourceBytes: Uint8Array,
   manifest: CaptureManifest,
@@ -279,7 +290,6 @@ export async function publishProposal(
     throw new Error(
       "The proposal journal and source manifest name different sources.",
     );
-  openExistingLedger(output)?.close();
   await durableDirectory(output);
   await syncDirectory(dirname(output));
   const archive = join(output, "source-archive");

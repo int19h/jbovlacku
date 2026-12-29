@@ -165,6 +165,52 @@ test("REST rejects a broken shared signed frontier", async () => {
   await assert.rejects(readJournal(f.output), /head|frontier/i);
 });
 
+async function command(f: Awaited<ReturnType<typeof fixture>>, adapter: "rest" | "sql") {
+  const seedPath = join(f.root, "seed");
+  const rootsPath = join(f.root, "roots.json");
+  const capturePath = join(f.root, "capture.json");
+  const captureManifestPath = join(f.root, "capture-manifest.json");
+  await writeFile(seedPath, Buffer.from(seed).toString("hex"));
+  await writeFile(rootsPath, "[]");
+  if (adapter === "rest") {
+    await writeFile(capturePath, f.restBytes);
+    await writeFile(captureManifestPath, canonical(f.restManifest));
+  }
+  const cli = adapter === "rest" ? "cli.ts" : "sql-cli.ts";
+  return () => execFileAsync(process.execPath, [
+    "--import", "tsx", new URL(`../src/${cli}`, import.meta.url).pathname,
+    "--source", adapter === "rest" ? capturePath : f.sourcePath,
+    "--manifest", adapter === "rest" ? captureManifestPath : f.manifestPath,
+    "--seed", seedPath, "--roots", rootsPath, "--output", f.output, "--sign",
+  ]).catch((error) => { throw new Error(error.stderr.trim()); });
+}
+
+test("both commands roll back an interrupted SQLite write before reusing records", async (t) => {
+  for (const adapter of ["rest", "sql"] as const) {
+    await t.test(adapter, async () => {
+      const f = await fixture();
+      const run = await command(f, adapter);
+      const first = JSON.parse((await run()).stdout);
+      const carrierPath = join(f.output, "carriers.jsonl");
+      const carriers = await readFile(carrierPath);
+      const journal = join(f.output, "journal.sqlite");
+      await assert.rejects(execFileAsync(process.execPath, ["-e", `
+        const db = new (require("node:sqlite").DatabaseSync)(process.argv[1]);
+        db.exec("PRAGMA cache_size=2; BEGIN IMMEDIATE; UPDATE versions SET lexical=hex(zeroblob(1048576));");
+        process.kill(process.pid, "SIGKILL");
+      `, journal]), { signal: "SIGKILL" });
+      const rollback = journal + "-journal";
+      assert.equal((await readFile(rollback)).subarray(0, 8).toString("hex"), "d9d505f920a163d7");
+      const repeated = JSON.parse((await run()).stdout);
+      assert.equal(repeated.view, first.view);
+      assert.equal(repeated.selection, first.selection);
+      assert.equal(adapter === "rest" ? repeated.reused : repeated.report.reused, adapter === "rest" ? 1 : 4);
+      assert.deepEqual(await readFile(carrierPath), carriers);
+      await assert.rejects(stat(rollback), { code: "ENOENT" });
+    });
+  }
+});
+
 test("both importers refuse old journals before writing", async (t) => {
   const cases: [string, { json?: string; mixed?: boolean; sql?: string }][] = [
     ["JSON journal", { json: "journal.json" }],
@@ -177,27 +223,11 @@ test("both importers refuse old journals before writing", async (t) => {
     ["unsupported SQL format", {
       sql: "UPDATE state SET value='unsupported' WHERE key='format'",
     }],
-    ["old source namespace", {
-      sql: "UPDATE state SET value=value||'/source/sql-snapshot' WHERE key='source'",
+    ["previous shared format", {
+      sql: "UPDATE state SET value='jbovlacku-import-ledger-v1' WHERE key='format'",
     }],
-    ["pre-run tables", {
-      sql: `
-        DROP TABLE batches;
-        DROP TABLE observations;
-        DROP TABLE observation_details;
-        CREATE TABLE batches(snapshot TEXT PRIMARY KEY,manifest TEXT,report TEXT,view TEXT,selection TEXT);
-        CREATE TABLE observations(record INTEGER,snapshot TEXT,digest TEXT,event TEXT,disposition TEXT,PRIMARY KEY(record,snapshot,digest));
-      `,
-    }],
-    ["migrated pre-run tables", {
-      sql: "CREATE TABLE batches_v1(snapshot TEXT PRIMARY KEY,manifest TEXT,report TEXT,view TEXT,selection TEXT)",
-    }],
-    ["pre-claim tables", { sql: "DROP TABLE rafsi_claims" }],
-    ["old version language", {
-      sql: "UPDATE versions SET lexical=canonical_json(json_set(lexical,'$.language.known',2)), digest=hash(canonical_json(json_set(lexical,'$.language.known',2)))",
-    }],
-    ["old baseline language", {
-      sql: "UPDATE entries SET baseline=canonical_json(json_set(baseline,'$.language.known',2))",
+    ["tables without format metadata", {
+      sql: "DROP TABLE state",
     }],
   ];
   const refusal = {
@@ -216,8 +246,6 @@ test("both importers refuse old journals before writing", async (t) => {
       }
       if (form.sql) {
         const db = new DatabaseSync(join(f.output, "journal.sqlite"));
-        db.function("canonical_json", (text) => canonical(JSON.parse(String(text))));
-        db.function("hash", (text) => contentHash(utf8(String(text))));
         try {
           db.exec(form.sql);
         } finally {
@@ -234,19 +262,7 @@ test("both importers refuse old journals before writing", async (t) => {
         }));
       };
       const before = await snapshot();
-      const seedPath = join(f.root, "seed");
-      const capturePath = join(f.root, "capture.json");
-      const captureManifestPath = join(f.root, "capture-manifest.json");
-      const rootsPath = join(f.root, "roots.json");
-      await writeFile(seedPath, Buffer.from(seed).toString("hex"));
-      await writeFile(capturePath, f.restBytes);
-      await writeFile(captureManifestPath, canonical(f.restManifest));
-      await writeFile(rootsPath, "[]");
-      const restCli = () => execFileAsync(process.execPath, [
-        "--import", "tsx", new URL("../src/cli.ts", import.meta.url).pathname,
-        "--source", capturePath, "--manifest", captureManifestPath,
-        "--seed", seedPath, "--roots", rootsPath, "--output", f.output, "--sign",
-      ]).catch((error) => { throw new Error(error.stderr.trim()); });
+      const restCli = await command(f, "rest");
       const sql = { ...f, seed, roots: [] };
       for (const [entry, run] of [
         ["REST reader", () => readJournal(f.output)],
