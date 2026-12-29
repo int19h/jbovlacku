@@ -327,7 +327,7 @@ test("head parity and per-page event visits with many keys before and after a ch
       history(key(0), snapshot, "&limit=1&after=" + id(100)),
     );
     assert.deepEqual(
-      one.envelopes.map((e) => e.id),
+      one.envelopes.map((e: { id: string }) => e.id),
       [id(600)],
     );
     assert.equal(
@@ -359,7 +359,7 @@ test("head parity and per-page event visits with many keys before and after a ch
       const large = JSON.parse(raw);
       assert(utf8(raw).length > 512 * 1024);
       assert.deepEqual(
-        large.envelopes.map((e) => e.id),
+        large.envelopes.map((e: { id: string }) => e.id),
         [id(2402)],
       );
       assert.equal(large.next, id(2402));
