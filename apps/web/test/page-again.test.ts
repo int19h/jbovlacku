@@ -9,7 +9,14 @@ import {
 } from "./retire-rig.ts";
 
 const again = (page: Page) => page.getByRole("region", { name: "Page status" });
-const BY_ITSELF = "This page reads again by itself.";
+const FAILED = "Some parts of this page did not load.";
+const STARTING = `The server is starting. ${FAILED}`;
+const AGAIN = "The server is ready. This page reads again.";
+/** The notice after the server is ready, if the page did not read again. */
+const offered = (page: Page) =>
+  expect(page.locator(".page-status p")).toHaveText(FAILED, {
+    timeout: 15_000,
+  });
 /** A server that loads its dictionary refuses every read. */
 const LOADING = /\/api\/v1\//;
 /** A server without an evaluation refuses only the reads that need one. */
@@ -110,7 +117,7 @@ for (const [phase, paths] of [
       const once = await draws(page);
       const server = await start(page, paths);
       await page.reload();
-      await expect(again(page)).toContainText(BY_ITSELF);
+      await expect(again(page)).toContainText(STARTING);
       const first = server.polls();
       await expect.poll(server.polls).toBeGreaterThan(first + 1);
       await expect(again(page)).toHaveCount(1);
@@ -141,11 +148,11 @@ test("leaving a page that waits ends its poll, and the next page starts its own"
   await page.goto("/about");
   const server = await start(page, EVALUATING);
   await openInApp(page, pages.definition(f));
-  await expect(again(page)).toContainText(BY_ITSELF);
+  await expect(again(page)).toContainText(STARTING);
   // The word page asks for the word that the definition page also asked for.
   await openInApp(page, pages.word(f));
   await expect(again(page)).toHaveCount(1);
-  await expect(again(page)).toContainText(BY_ITSELF);
+  await expect(again(page)).toContainText(STARTING);
   await openInApp(page, "/about");
   await expect(again(page)).toHaveCount(0);
   await page.waitForTimeout(500);
@@ -153,7 +160,7 @@ test("leaving a page that waits ends its poll, and the next page starts its own"
   await page.waitForTimeout(2500);
   expect(server.polls()).toBe(left);
   await page.goBack();
-  await expect(again(page)).toContainText(BY_ITSELF);
+  await expect(again(page)).toContainText(STARTING);
   server.end();
   await expect(again(page)).toHaveCount(0, { timeout: 15_000 });
   expect(await text(page)).toBe(ordinary);
@@ -165,15 +172,23 @@ for (const busy of [
   "the focus in the page",
   "typed text",
   "a press",
+  "a selected text",
+  "the focus on the offer",
 ])
   test(`a waiting page with ${busy} offers the read and keeps its place`, async ({
     page,
   }) => {
     const server = await start(page, EVALUATING);
     await page.goto(pages.definition(fixture()));
-    await expect(again(page)).toContainText(BY_ITSELF);
+    await expect(again(page)).toContainText(STARTING);
     const here = page.locator("main a").first();
+    const offer = again(page).getByRole("button", RETRY);
     if (busy === "the focus in the page") await here.focus();
+    else if (busy === "the focus on the offer") await offer.focus();
+    else if (busy === "a selected text")
+      await page.evaluate(() =>
+        getSelection()!.selectAllChildren(document.querySelector("main p")!),
+      );
     else
       await page.evaluate((busy) => {
         const main = document.querySelector("main")!;
@@ -192,9 +207,12 @@ for (const busy of [
     const retry = page.locator(".page-status button", {
       hasText: "Retry reading",
     });
-    await expect(retry).toBeAttached({ timeout: 15_000 });
+    await offered(page);
     expect(await draws(page)).toBe(0);
     if (busy === "the focus in the page") await expect(here).toBeFocused();
+    if (busy === "the focus on the offer") await expect(offer).toBeFocused();
+    if (busy === "a selected text")
+      expect(await page.evaluate(() => String(getSelection()))).not.toBe("");
     await page.evaluate(() => document.querySelector("dialog")?.close());
     await retry.click();
     await expect(again(page)).toHaveCount(0);
@@ -211,7 +229,7 @@ test("a typed report stays open when the server is ready, and the person signs i
     /\/api\/v1\/(?:manifest|identities\/[^?]*\/activity)/,
   );
   await openInApp(page, pages.identity(fixture()));
-  await expect(again(page)).toContainText(BY_ITSELF);
+  await expect(again(page)).toContainText(STARTING);
   await page.getByRole("button", { name: "Report abuse", exact: true }).click();
   const report = page.getByRole("dialog");
   const reason = report.getByRole("textbox", {
@@ -225,7 +243,7 @@ test("a typed report stays open when the server is ready, and the person signs i
   const retry = page.locator(".page-status button", {
     hasText: "Retry reading",
   });
-  await expect(retry).toBeAttached({ timeout: 15_000 });
+  await offered(page);
   await page.waitForTimeout(1500);
   expect(await draws(page)).toBe(0);
   await expect(reason).toContainText("Many false records");
@@ -254,7 +272,7 @@ test("the focus on the heading and the scroll position stay", async ({
   await page.goto("/about");
   const server = await start(page, EVALUATING);
   await openInApp(page, pages.definition(fixture()));
-  await expect(again(page)).toContainText(BY_ITSELF);
+  await expect(again(page)).toContainText(STARTING);
   await expect(page.locator("main h1")).toBeFocused();
   await page.evaluate(() => scrollTo(0, 60));
   const scroll = () => page.evaluate(() => scrollY);
@@ -265,9 +283,7 @@ test("the focus on the heading and the scroll position stay", async ({
   await text(page);
   await expect(page.locator("main h1")).toBeFocused();
   expect(await scroll()).toBe(before);
-  await expect(page.locator("#app > [role=status]")).toHaveText(
-    "This page is loaded.",
-  );
+  await expect(page.locator("#app > [role=status]")).toHaveText(AGAIN);
 });
 
 test("the editor never waits for the start and never reads itself again", async ({
@@ -292,12 +308,13 @@ test("another failure ends the poll and offers a press", async ({ page }) => {
       : route.fallback(),
   );
   await page.goto(pages.recent(fixture()));
-  await expect(again(page)).toContainText(BY_ITSELF);
+  await expect(again(page)).toContainText(STARTING);
   broken = true;
-  await expect(again(page).getByRole("button", RETRY)).toBeVisible({
+  await expect(again(page)).toContainText("The evaluation failed.", {
     timeout: 15_000,
   });
-  await expect(again(page)).not.toContainText(BY_ITSELF);
+  await expect(again(page).getByRole("button", RETRY)).toBeVisible();
+  await expect(again(page)).not.toContainText(STARTING);
 });
 
 /** Pairs of pages that share a read, and a changed query on one page. */
@@ -335,10 +352,10 @@ for (const [step, urls] of Object.entries(steps))
     await page.goto("/about");
     const server = await start(page, LOADING);
     await openInApp(page, first);
-    await expect(again(page)).toContainText(BY_ITSELF);
+    await expect(again(page)).toContainText(STARTING);
     await openInApp(page, second);
     await expect(again(page)).toHaveCount(1);
-    await expect(again(page)).toContainText(BY_ITSELF);
+    await expect(again(page)).toContainText(STARTING);
     server.end();
     await expect(again(page)).toHaveCount(0, { timeout: 15_000 });
     expect(await text(page)).toBe(ordinary);
@@ -366,7 +383,7 @@ for (const place of ["person", "Trust"] as const)
       }, subject);
       await start(page, EVALUATING);
       await openInApp(page, "/trust");
-      await expect(again(page)).toContainText(BY_ITSELF);
+      await expect(again(page)).toContainText(STARTING);
       await page.getByRole("button", { name: /^Make public/ }).click();
     } else {
       await openInApp(page, `/identity/${encodeURIComponent(subject)}`);
@@ -427,7 +444,7 @@ for (const [name, size] of [
     });
     await openInApp(page, url);
     await expect(hits.nth(3)).toBeVisible();
-    await expect(again(page)).toContainText(BY_ITSELF);
+    await expect(again(page)).toContainText(STARTING);
     const polls = server.polls();
     await expect.poll(server.polls).toBeGreaterThan(polls + 1);
     await expect(again(page)).toHaveCount(1);
@@ -456,3 +473,102 @@ for (const [name, size] of [
     }).toPass({ timeout: 5000 });
     expect(await wide()).toBe(before);
   });
+
+for (const surface of ["word", "definition", "rafsi"] as const)
+  test(`the ${surface} page reads again after a body did not load`, async ({
+    page,
+  }) => {
+    const url = pages[surface](fixture());
+    await page.goto(url);
+    const ordinary = await text(page);
+    const server = await start(page, /\/api\/v1\/(?:manifest|bodies\/)/);
+    await page.reload();
+    await expect(again(page)).toContainText(STARTING);
+    server.end();
+    await expect(again(page)).toHaveCount(0, { timeout: 15_000 });
+    expect(await text(page)).toBe(ordinary);
+  });
+
+test("a page reads itself again one time, and then the offer stays", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  let words = 0;
+  await start(page, /\/api\/v1\/words\//);
+  page.on("request", (request) => {
+    if (request.url().includes("/api/v1/words/")) words++;
+  });
+  await openInApp(page, pages.word(fixture()));
+  await expect(page.locator("#app > [role=status]")).toHaveText(AGAIN, {
+    timeout: 15_000,
+  });
+  await offered(page);
+  const read = words;
+  await page.waitForTimeout(4000);
+  expect(words).toBe(read);
+  // A failure after a press tells the state again, and the offer stays.
+  const offer = again(page).getByRole("button", RETRY);
+  await expect(offer).toBeVisible();
+  await page.locator("main").getByRole("button", RETRY).first().click();
+  await expect(again(page)).toContainText(FAILED);
+  await expect(offer).toBeVisible();
+});
+
+test("a second failure of a used page keeps the offer", async ({ page }) => {
+  const server = await start(
+    page,
+    /\/api\/v1\/(?:manifest|identities\/[^?]*\/activity|recent)/,
+  );
+  await page.goto("/recent");
+  await expect(again(page)).toContainText(STARTING);
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+  await refresh.click();
+  const offer = again(page).getByRole("button", RETRY);
+  await expect(offer).toBeVisible();
+  await page.route("**/api/v1/manifest", (route) => route.continue());
+  await offered(page);
+  await page.unroute("**/api/v1/manifest");
+  await start(page, /\/api\/v1\/manifest/);
+  await refresh.click();
+  await expect(again(page)).toContainText(STARTING);
+  await expect(offer).toBeVisible();
+  server.end();
+});
+
+test("a read of the same page keeps the text in the search field", async ({
+  page,
+}) => {
+  const server = await start(page, EVALUATING);
+  await page.goto(pages.word(fixture()));
+  await expect(again(page)).toContainText(STARTING);
+  const search = page.getByRole("searchbox").first();
+  await search.fill("vlacku");
+  await search.blur();
+  server.end();
+  await expect(again(page)).toHaveCount(0, { timeout: 15_000 });
+  await text(page);
+  await expect(search).toHaveValue("vlacku");
+});
+
+test("a read that ends with its page leaves the read of the next page", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  let words = 0;
+  page.on("request", (request) => {
+    if (request.url().includes("/api/v1/words/")) words++;
+  });
+  await page.evaluate(async (id) => {
+    const { getWord } = await import(String("/src/data/api.ts"));
+    const left = new AbortController();
+    const first = getWord(id, { signal: left.signal }).catch(() => {});
+    left.abort();
+    const second = getWord(id);
+    await first;
+    await new Promise((resolve) => setTimeout(resolve));
+    await Promise.all([second, getWord(id)]);
+  }, fixture().words.cukta);
+  // The browser may drop the first request before it starts.
+  expect(words).toBeGreaterThan(0);
+  expect(words).toBeLessThanOrEqual(2);
+});

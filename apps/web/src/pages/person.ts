@@ -350,7 +350,10 @@ export async function personPage(
       main.append(editorLoadError(error));
     }
   }
-  const view = await loadSiteView(context.signal).catch(() => null);
+  const view = await loadSiteView(context.signal).catch((error) => {
+    context.missed(error);
+    return null;
+  });
   if (!context.live()) return;
   if (view?.body) {
     const root = view.body.roots.find((r) => r.identity === identity);

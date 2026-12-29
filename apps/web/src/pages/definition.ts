@@ -70,7 +70,6 @@ export async function definitionPage(
       el("h1", { class: "page", text: "Record unavailable" }),
       p(describe(error), "notice"),
     );
-    context.missed(error);
     return;
   }
   if (!context.live()) return;

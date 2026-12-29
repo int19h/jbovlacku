@@ -582,7 +582,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         if (!acceptTry(definition, generation)) return;
         failures.set(definition, describe(error));
         failureCause.set(definition, error);
-        context.missed(error);
         bodyStarted.delete(definition);
         still(() => placeFailure(definition, describe(error)));
       },
@@ -625,7 +624,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         if (!acceptTry(definition, generation)) return;
         failures.set(definition, describe(error));
         failureCause.set(definition, error);
-        context.missed(error);
         scheduleAuthors();
         still(() => placeFailure(definition, describe(error)));
       },
@@ -648,7 +646,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       (error) => {
         if (!acceptTry(claimId, generation)) return;
         failureCause.set(claimId, error);
-        context.missed(error);
         still(() => showClaimFailure(entry, index, describe(error)));
       },
     );

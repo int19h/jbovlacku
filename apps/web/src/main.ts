@@ -4,7 +4,7 @@ import "./styles/components.css";
 import { initializeCore } from "../../../packages/core/src/browser.ts";
 import { LocalStore } from "./data/store.ts";
 import { DeliveryEngine } from "./data/delivery.ts";
-import { shareKeyChanges } from "./data/api.ts";
+import { onMissedRecord, shareKeyChanges } from "./data/api.ts";
 import { Session } from "./app/session.ts";
 import { Signer } from "./app/actions.ts";
 import { buildShell, syncSearchField } from "./app/shell.ts";
@@ -209,14 +209,17 @@ async function start() {
     controller.abort();
     controller = new AbortController();
     const signal = controller.signal;
+    const { again } = options;
+    const readRetryAttempt = takeReadRetryAttempt();
     // Keep save outcomes visible when a waiting navigation replaces the page.
     // A resumed action that returns the reader to its page also keeps its
     // announcement for that one render.
     const preserveStatus = session.preserveStatusOnce;
     session.preserveStatusOnce = false;
     if (!preserveStatus && shell.status.textContent !== preferenceMessage)
-      shell.announce("");
-    syncSearchField(shell, route);
+      shell.announce(again ? "The server is ready. This page reads again." : "");
+    // A read of the same page keeps what the reader typed in the header.
+    if (!again && !readRetryAttempt) syncSearchField(shell, route);
     if (session.storageAvailable)
       void coreReady.then((ok) => {
         if (ok && current === revision) void delivery.invalidate();
@@ -227,7 +230,6 @@ async function start() {
     // The reader's focus choices during this render. It starts before the old
     // content leaves the page, and it ends with this render or on abort.
     const readerFocus = watchReaderFocus(main, signal);
-    const { again } = options;
     // The page keeps its height and its scroll position while it reads again.
     main.style.flexBasis = again ? `${main.offsetHeight}px` : "";
     main.replaceChildren();
@@ -236,7 +238,7 @@ async function start() {
       main,
       live: () => current === revision,
       signal,
-      readRetryAttempt: takeReadRetryAttempt(),
+      readRetryAttempt,
       restoringHistory: options.restoringHistory,
       again,
       missed: () => {},
@@ -249,6 +251,7 @@ async function start() {
     // An editor works without the server, and keeps its own messages.
     if (!["new", "draft", "claim"].includes(route.segments[0] ?? ""))
       context.missed = watchReads(context, shell);
+    onMissedRecord(context.missed);
     const renderCoreUnavailable = () => {
       main.replaceChildren();
       main.className = "";
@@ -387,8 +390,6 @@ async function start() {
           heading.focus({ preventScroll: Boolean(again) });
         }
       }
-      if (current === revision && again && !main.querySelector(".notice"))
-        app.announce("This page is loaded.");
     }
   };
   onNavigate((route, options) => {

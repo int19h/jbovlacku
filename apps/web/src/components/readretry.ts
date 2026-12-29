@@ -55,14 +55,13 @@ function retryReading(context: RenderContext): HTMLButtonElement {
   });
 }
 
-const STARTING = "The server is starting. This page reads again by itself.";
-const READY = "Some parts of this page did not load.";
+const FAILED = "Some parts of this page did not load.";
 
 /**
  * The one notice of a page that lacks a part because the server starts, and the
  * one way to read that page again. A starting server has no manifest, so one
- * poll asks for it. Then the page reads itself again, or offers a press if that
- * takes something from the reader.
+ * poll asks for it. Then the page reads itself again, one time and only if that
+ * takes nothing from the reader. The notice always offers the press.
  */
 export function watchReads(
   context: RenderContext,
@@ -71,19 +70,17 @@ export function watchReads(
   const { main, live, signal } = context;
   let notice: HTMLElement | undefined;
   let line: HTMLElement;
-  let actions: HTMLElement;
   let asking = false;
   let used = false;
   const root = document.documentElement;
-  const show = (message: string, ...controls: HTMLElement[]) => {
+  const show = (message: string) => {
     if (!notice) {
       line = el("p", { "aria-live": "polite" });
-      actions = el("div");
       notice = el(
         "section",
         { class: "page-status", "aria-label": "Page status" },
         line,
-        actions,
+        retryReading(context),
       );
       shell.main.after(notice);
       const size = new ResizeObserver(() =>
@@ -96,7 +93,6 @@ export function watchReads(
         root.style.removeProperty("--page-status");
       });
     }
-    actions.replaceChildren(...controls);
     // A screen reader reads a change of a region that it already knows.
     setTimeout(() => {
       if (line.textContent !== message) line.textContent = message;
@@ -117,9 +113,13 @@ export function watchReads(
     const active = document.activeElement;
     return (
       !used &&
+      !context.again &&
+      // The reader can copy a selected text.
+      getSelection()?.isCollapsed !== false &&
       !document.querySelector("dialog[open]") &&
       // A meaning search can have a price.
       !main.querySelector("#meaning-heading") &&
+      !notice?.contains(active) &&
       (!main.contains(active) || active!.matches("h1"))
     );
   };
@@ -141,14 +141,14 @@ export function watchReads(
       if (!live()) return;
       if (!reason && free())
         navigate(currentTarget(), { replace: true, again: true });
-      else show(READY + reason, retryReading(context));
+      else show(FAILED + reason);
       return;
     }
   };
   return (error) => {
     if (!live() || asking || !isStarting(error)) return;
     asking = true;
-    show(STARTING);
+    show(`The server is starting. ${FAILED}`);
     void poll(startAt(error)).finally(() => (asking = false));
   };
 }

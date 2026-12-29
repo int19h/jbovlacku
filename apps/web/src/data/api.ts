@@ -402,6 +402,11 @@ function sharedRequest(options: RequestOptions): RequestOptions {
   delete request.signal;
   return request;
 }
+/** Tells the page on the screen that a record or a body did not load. */
+let missedRecord: (error: unknown) => void = () => {};
+export const onMissedRecord = (report: typeof missedRecord) => {
+  missedRecord = report;
+};
 /** Fetches and verifies one envelope. Callers for the same peer, snapshot and event share it. */
 export function loadEnvelope(
   id: string,
@@ -417,6 +422,7 @@ export function loadEnvelope(
       if (envelopeCache.get(key) === pending) envelopeCache.delete(key);
     });
   }
+  pending.catch(missedRecord);
   return pending;
 }
 /** Drops one cached record so the next read fetches its body again. The envelope stays. */
@@ -492,6 +498,9 @@ export function loadRecord<B = unknown>(
       if (recordCache.get(key) === pending) recordCache.delete(key);
     });
   }
+  // The page that asks now, not the page at the time of the answer.
+  const missed = missedRecord;
+  pending.then(({ bodyCause }) => bodyCause && missed(bodyCause), missed);
   return pending as Promise<LoadedRecord<B>>;
 }
 export const loadDefinition = (
@@ -1045,13 +1054,15 @@ export function getWord(
     });
     wordCache.set(key, pending);
     // The next page does not join a read that ends with the page that began it.
-    const forget = () => wordCache.delete(key);
+    const forget = () => {
+      if (wordCache.get(key) === pending) wordCache.delete(key);
+    };
     request.signal?.addEventListener("abort", forget);
     pending
       .finally(() => request.signal?.removeEventListener("abort", forget))
       .catch(forget);
     // Word responses change with new admissions. Keep them briefly.
-    setTimeout(() => wordCache.delete(key), 15000);
+    setTimeout(forget, 15000);
   }
   // Each caller gets its own copy, so no caller can change the cached
   // answer that a later reader of the same pin receives.
