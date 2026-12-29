@@ -2456,7 +2456,7 @@ for (const colorScheme of ["light", "dark"] as const)
     expect(state.calls).toHaveLength(1);
   });
 
-test("local source notices stay in their disclosure and the retired note follows the filter", async ({
+test("local source notices stay in their disclosure with a usable retired filter", async ({
   page,
 }) => {
   await localPackage(page);
@@ -2471,15 +2471,14 @@ test("local source notices stay in their disclosure and the retired note follows
   );
   await expect(packageNote).toBeHidden();
   await expect(
-    page.getByText(/^Local results include every retained publication/),
+    page.getByText(/Publication status is unknown/),
   ).toHaveCount(0);
   await source.locator("summary").click();
   await expect(packageNote).toContainText("sha256:" + "a".repeat(64));
   await expect(packageNote).toBeVisible();
-  await page.goto("/search?q=se&lang=en&retired=1");
-  await expect(
-    page.getByText(/^Local results include every retained publication/),
-  ).toBeVisible();
+  await page.getByRole("checkbox", { name: "Include retired results" }).check();
+  await expect(page).toHaveURL(/retired=1/);
+  await expect(page.getByText(/Publication status is unknown/)).toHaveCount(0);
   await page.goto("/search?lang=en");
   await expect(packageNote).toBeHidden();
   await source.locator("summary").click();

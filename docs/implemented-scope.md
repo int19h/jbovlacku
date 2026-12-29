@@ -145,7 +145,8 @@ Consent for a different known provider or scope shows "Meaning search needs cons
 An unknown or unavailable provider keeps the neutral "Meaning search · Turn off" line for saved consent. The line and consent details offer a lasting off choice. That choice keeps consent and other AI choices.
 Discovery updates and failed saves keep focus on the off control unless the reader moves elsewhere.
 When AI and a query profile are available, the on control returns beside search. Lexical counts and controls do not wait for meaning requests or definition reads.
-Source metadata stays in Search source and snapshot. The first upload notice stays outside it before the request. The local status-limit note appears only when retired results are on.
+Source metadata stays in Search source and snapshot. The first upload notice stays outside it before the request.
+Local search reports when the package lacks status for the chosen view.
 
 One screen-reader count region announces lexical groups in displayed order. Local counts include the full total and the shown count when rows remain hidden.
 A settled meaning update includes those lexical counts before its meaning count. Smaller group headings show their counts on the same line.
@@ -861,7 +862,7 @@ The development guide lists local tests. Their scope does not establish full spe
 
 ## Target features without an implementation
 
-The status editor, transfer editor, wizard meaning search, and Lensisku cross-posting remain target features.
+The transfer editor, wizard meaning search, and Lensisku cross-posting remain target features.
 
 The complete `jvc` command catalog in the format specification remains a target interface.
 The [development guide](development.md) describes the implemented native commands.

@@ -246,3 +246,23 @@ test("ordering evidence is optional v2 metadata with strict field validation", a
       validateEntry({ ...v2, search_status: invalid }, "en", 2),
     );
 });
+
+test("an active definition wins an equal lexical match over a lower retired event ID", () => {
+  const [retired, active] = entries(["broda", "broda"]);
+  const word = wordId(active.word);
+  const evaluation = {
+    publications: {
+      [retired.event]: { word, eligible: "eligible", status: "deprecated" },
+      [active.event]: { word, eligible: "eligible", status: "active" },
+    },
+    receipts: {
+      [retired.event]: { interpretation: "effective" },
+      [active.event]: { interpretation: "effective" },
+    },
+  } as unknown as Evaluation;
+  const [hit] = lexicalSearch(
+    [retired, active] as SearchEntry[], "broda", "en", evaluation, true,
+  );
+  assert.equal(hit.preview.event, active.event);
+  assert.deepEqual(hit.definitions, [retired.event, active.event]);
+});

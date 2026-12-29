@@ -1124,10 +1124,10 @@ test("local search ranks match classes, keeps the strongest match, and sends not
       broda.getByText("a stronger later match", { exact: true }),
     ).toBeVisible();
     await expect(
-      broda.getByRole("link", { name: "also: 1 other matching definition" }),
+      broda.getByRole("link", { name: "2 definitions" }),
     ).toBeVisible();
     await expect(
-      page.getByText("Local results include every retained publication."),
+      page.getByText(/Publication status is unknown/),
     ).toBeVisible();
     privacy.assertPrivate();
   } finally {
@@ -1306,7 +1306,7 @@ test("local search pages through many results in stable order, keeps equal-class
   ).toHaveCount(0);
   await expect(results.getByText("lujvo", { exact: true })).toBeVisible();
   await expect(
-    results.getByRole("link", { name: "also: 2 other matching definitions" }),
+    results.getByRole("link", { name: "3 definitions" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Show all" }).click();
   await expect(results.locator("article")).toHaveCount(121);
@@ -1318,9 +1318,7 @@ test("local search pages through many results in stable order, keeps equal-class
     expected,
   );
   await expect(page.getByRole("button", { name: "Show all" })).toHaveCount(0);
-  await expect(
-    page.getByText("Local results include every retained publication."),
-  ).toHaveCount(0);
+  await expect(page.getByText(/Publication status is unknown/)).toBeVisible();
   privacy.assertPrivate();
   expect(await results.locator("img").count()).toBe(0);
   expect(await page.evaluate(() => Boolean((window as any).bad))).toBe(false);

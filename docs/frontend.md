@@ -517,8 +517,14 @@ Signed headers contain no creation timestamp. Source dates require provenance.
 A receipt date reads “Seen …” and identifies the receiving server in its details.
 It never implies the original creation date. Unknown dates remain omitted.
 Identity activity can use receipt chronology for navigation, never causal conflict resolution.
-A text link labeled “notes” opens existing notes. An “also:” link exposes another matching definition of the same word.
-Language filters never erase the existence of alternatives.
+A text link labeled “notes” opens existing notes.
+A lexical row shows the definition with the strongest match for its word in that group.
+At equal match rank, an active definition takes precedence over a retired one. Event IDs break ties within the same status.
+If the word has several definitions, the count links to its word page. It includes definitions that do not match the query.
+Online, the count comes from the word response and includes its other languages. Local search counts the definitions in its downloaded language.
+An online row uses the ranking layers from its existing word read. In the personal view it uses the personal ranking layers instead.
+If another definition is alone in the first layer, “First in this view” links to it. A tie or unavailable order gives no link.
+The link leaves the preview, focus, and result order in place.
 One search box shows three groups with visible headings: Lojban words, Definitions, and Similar in meaning.
 There is no search-class or meaning-mode switch.
 Lojban words includes headword, segmented, pattern, and rafsi matches. Definitions includes gloss and text matches.
@@ -544,8 +550,9 @@ Local ordering uses view-bound evidence in version 3 packages from the same snap
 Older packages without that evidence cannot establish known words. A visible notice asks for a new package, and Definitions comes first.
 Evidence for a different selected view also cannot establish known words. The notice names its server-view limit and says that Definitions comes first.
 It offers remote search for the chosen view without asking for another download. No local query reaches a server to resolve missing evidence.
-Local hits still include every retained publication. Ordering evidence does not provide complete current publication statuses.
-The note about that status limit appears only when retired results are on.
+For the selected view, known retired definitions only match when “Include retired results” is on.
+If the preview is retired, the row labels it as retired in the package snapshot.
+If the package has no status for the selected view, the search keeps those matches and says that their status is unknown.
 Pattern queries show only Lojban words.
 
 Similar in meaning uses `POST /search/semantic` after one inline consent in the search page, without a modal.

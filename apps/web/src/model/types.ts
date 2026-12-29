@@ -375,6 +375,8 @@ export interface SearchHit {
   word_id: string;
   match: MatchKind;
   definitions: string[];
+  /** All retained definitions of this word in the downloaded language. */
+  definition_count?: number;
   preview?: {
     event: string;
     word_kind: string;
