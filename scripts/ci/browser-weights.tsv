@@ -82,7 +82,7 @@ chromium	source-evidence.test.ts	33.749
 chromium	source-review-r8.test.ts	14.721
 chromium	source-review-r9.test.ts	20.367
 chromium	storage-integrity.test.ts	3.814
-chromium	store-upgrade-v7.test.ts	1.617
+chromium	store-versions.test.ts	1.617
 chromium	typed-headword.test.ts	81.622
 chromium	typed-r7.test.ts	53.270
 chromium	typed-state.test.ts	143.509
@@ -129,7 +129,7 @@ firefox	rich-editor-r9.test.ts	50.250
 firefox	rich-editor.test.ts	109.567
 firefox	saved-package-guard.test.ts	46.784
 firefox	saved-package-language.test.ts	67.613
-firefox	store-upgrade-v7.test.ts	2.854
+firefox	store-versions.test.ts	2.854
 firefox	ux-fixes.test.ts	63.787
 firefox	ux-polish-identity.test.ts	30.695
 firefox	ux-polish-publish.test.ts	20.135

@@ -375,7 +375,7 @@ The first search of a completed package does no headword parsing. Preparation st
 Inline or historical reads that must construct a package still include that work. Completed-package timings do not promise total HTTP latency. Unchanged spellings reuse the bounded morphology cache.
 The server's existing package and evaluation lifetimes bound those prepared indexes.
 
-Browser storage version 4 records a revision marker beside each language package in the same transaction as its write or deletion.
+Browser storage records a revision marker beside each language package in the same transaction as its write or deletion.
 `LocalStore.get` checks the revision marker and, when needed, reads the stored package in one readonly transaction.
 Each `LocalStore` instance retains at most two language snapshots that have a string revision, evicting the least recently used entry when a third language is cached.
 While a language stays in that two-language cache and its stored revision is unchanged, repeat `LocalStore.get` calls can reuse the retained snapshot without reading the package again.
@@ -1909,7 +1909,7 @@ Use a fresh random content-encryption key and 96-bit IV for each export. The aut
 The JWE uses compact serialization with five canonical base64url segments. Compression, external key URLs, alternate algorithms, and extra headers are forbidden.
 Passphrases use their exact UTF-8 bytes without normalization or trimming. The UI offers reveal and repeat controls.
 
-Reject backup files above 16 KiB before cryptographic work. Reject unsupported versions and any iteration count other than 600,000 in version 1.
+If the backup has a newer version, say so and leave the file as it is. Reject backup files above 16 KiB before cryptographic work. Reject unsupported versions and any iteration count other than 600,000 in version 1.
 Limit concurrent decryptions to one. A failed password attempt never starts an unbounded retry loop.
 This profile is an initial engineering choice, not a promise of permanent password strength.
 
@@ -2063,6 +2063,12 @@ It never discards a remembered own branch merely because a peer omits it.
 Device synchronization exchanges known history references and uploads pending events. A handover includes every known relevant device branch.
 The app requests persistent storage after an intentional write and shows whether the browser grants it.
 Persistence reduces some eviction risks. Browser clearing or eviction can still destroy local work.
+
+The browser database is named `jbovlacku`, and its first version is 1. Each later version adds one upgrade step. A public version never changes the step of an earlier one.
+An upgrade runs in one transaction. If a step fails, the database keeps its old version and all its data.
+If the database belongs to a newer version of the app, the app does not read or change it. The app says so and asks the reader to reload the page.
+When a newer version of the app opens in another tab, the old tab closes its database. It saves, signs, and sends nothing more. It starts no AI help and no search by meaning.
+The old tab says this in a notice. Unsaved text stays on the page until the reader leaves it, and “Export draft” still works.
 
 A key backup does not contain drafts or outbox events. Each has a separate export action.
 

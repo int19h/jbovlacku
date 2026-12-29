@@ -198,7 +198,7 @@ test("remote and local-fallback queries name the host before the first request",
   }
 });
 
-test("concurrent preference changes keep both choices and remove the old persistent unlock setting", async ({
+test("concurrent preference changes keep both choices", async ({
   page,
 }) => {
   await page.goto("/about");
@@ -210,7 +210,6 @@ test("concurrent preference changes keep both choices and remove the old persist
     const second = new LocalStore(name);
     await first.put("prefs", "preferences", {
       theme: "dark",
-      keepUnlocked: true,
     });
     await Promise.all([
       first.setPreferences({ myJudgmentsFirst: true }),
@@ -227,7 +226,6 @@ test("concurrent preference changes keep both choices and remove the old persist
       myJudgmentsFirst: true,
       orthography: "zbalermorna",
     });
-    expect(value).not.toHaveProperty("keepUnlocked");
   }
 });
 

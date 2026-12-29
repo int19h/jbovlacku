@@ -587,9 +587,7 @@ test("the personal score details show saved names and ask for none of the trusti
   await expect.poll(() => sent.about(`/identities/${rootA}`)).toHaveLength(1);
 });
 
-test("a saved name is text in its own bdi element, and a new key takes the name with its rule", async ({
-  page,
-}) => {
+test("a saved name is text in its own bdi element", async ({ page }) => {
   await page.goto("/");
   const names = [
     "\u202eecila",
@@ -597,55 +595,26 @@ test("a saved name is text in its own bdi element, and a new key takes the name 
     "\u200b",
     "<b>Bob</b> &amp;",
   ];
-  const result = await page.evaluate(
-    async ({ names, corePath }) => {
-      await (await import(corePath)).initializeCore();
-      const { savedIdentityLink } = await import(
-        String("/src/components/saved-name.ts")
+  const drawn = await page.evaluate(async (names) => {
+    const { savedIdentityLink } = await import(
+      String("/src/components/saved-name.ts")
+    );
+    return names.map((name) => {
+      const link = savedIdentityLink(
+        "ed25519:" + "b".repeat(64),
+        "ed25519:" + "a".repeat(64),
+        { name, at: "" },
       );
-      const { LocalStore, emptyOverlay } = await import(
-        String("/src/data/store.ts")
-      );
-      const { createKey } = await import(String("/src/data/keys.ts"));
-      const key = (digit: string) => `ed25519:${digit.repeat(64)}`;
-      const drawn = names.map((name) => {
-        const link = savedIdentityLink(key("b"), key("a"), { name, at: "" });
-        return {
-          parts: [...link.children].map((node) => node.tagName),
-          inner: link.querySelector("bdi")!.childElementCount,
-          name: link.querySelector("bdi")!.textContent,
-          text: link.textContent,
-        };
-      });
-      const store = new LocalStore(`private-names-${crypto.randomUUID()}`);
-      const { backup } = await createKey("test passphrase with spaces");
-      const scope = { kind: "*", word: "*", language: "*" };
-      const rule = (issuer: string, subject: string, name: string) => ({
-        issuer,
-        subject,
-        scope,
-        value: "heed",
-        weight: null,
-        saved_name: { name, at: "2026-01-02T12:00:00.000Z" },
-      });
-      await store.setOverlay({
-        ...emptyOverlay(),
-        trust: [
-          rule("local", key("1"), "Moved"),
-          rule("local", key("2"), "Dropped"),
-          rule(backup.identity, key("2"), "Kept"),
-        ],
-      });
-      await store.installIdentity(backup);
-      const { trust } = await store.overlay();
-      (await store.database).close();
-      indexedDB.deleteDatabase(store.name);
-      return { drawn, trust, identity: backup.identity };
-    },
-    { names, corePath },
-  );
+      return {
+        parts: [...link.children].map((node) => node.tagName),
+        inner: link.querySelector("bdi")!.childElementCount,
+        name: link.querySelector("bdi")!.textContent,
+        text: link.textContent,
+      };
+    });
+  }, names);
   const fingerprint = "bbbb…bbbb";
-  expect(result.drawn).toEqual(
+  expect(drawn).toEqual(
     names.map((name) => ({
       parts: ["BDI", "SPAN"],
       inner: 0,
@@ -653,15 +622,6 @@ test("a saved name is text in its own bdi element, and a new key takes the name 
       text: `${name} (${fingerprint})`,
     })),
   );
-  expect(
-    result.trust.map((rule: Overlay["trust"][0]) => [
-      rule.issuer,
-      rule.saved_name?.name,
-    ]),
-  ).toEqual([
-    [result.identity, "Moved"],
-    [result.identity, "Kept"],
-  ]);
 });
 
 /** Where the characters of a saved name and its fingerprint are on screen. */

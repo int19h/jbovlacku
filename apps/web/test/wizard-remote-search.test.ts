@@ -1811,7 +1811,7 @@ test("N21: slow package read that ends with no package or a rejected package cle
   await page.evaluate(
     () =>
       new Promise<void>((resolve, reject) => {
-        const openReq = indexedDB.open("jbovlacku-browser-v1");
+        const openReq = indexedDB.open("jbovlacku");
         openReq.onerror = () => reject(openReq.error);
         openReq.onsuccess = () => {
           const db = openReq.result;
