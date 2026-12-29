@@ -1,5 +1,4 @@
 import { navigate, rememberState, type RenderContext } from "../app/router.ts";
-import type { Shell } from "../app/shell.ts";
 import { getManifest, RequestError, retryAtOf } from "../data/api.ts";
 import { button, describe, el, p } from "../lib/dom.ts";
 import { confirmSheet } from "./confirm-sheet.ts";
@@ -66,14 +65,16 @@ const FAILED = "Some parts of this page did not load.";
  */
 export function watchReads(
   context: RenderContext,
-  shell: Shell,
   signing: () => boolean,
 ): RenderContext["missed"] {
   const { main } = context;
-  const opening = new AbortController();
-  context.clearMissed = () => opening.abort();
-  const signal = AbortSignal.any([context.signal, opening.signal]);
-  const live = () => !signal.aborted && context.live();
+  const parts = new Set<HTMLElement | undefined>();
+  let opening: AbortController | undefined;
+  context.clearMissed = (part) => {
+    if (part) parts.delete(part);
+    else parts.clear();
+    if (!parts.size) opening?.abort();
+  };
   let notice: HTMLElement | undefined;
   let line: HTMLElement;
   let asking = false;
@@ -91,7 +92,7 @@ export function watchReads(
     }) && !signing();
   };
   const root = document.documentElement;
-  const show = (message: string) => {
+  const show = (message: string, signal: AbortSignal) => {
     if (!notice) {
       line = el("p", { "aria-live": "polite" });
       notice = el(
@@ -100,7 +101,7 @@ export function watchReads(
         line,
         retryReading(context),
       );
-      shell.main.after(notice);
+      main.after(notice);
       let height = 0;
       const size = new ResizeObserver(() => {
         const nextHeight = notice!.offsetHeight;
@@ -118,12 +119,14 @@ export function watchReads(
       signal.addEventListener("abort", () => {
         size.disconnect();
         notice!.remove();
+        notice = opening = undefined;
+        asking = false;
         root.style.removeProperty("--page-status");
       });
     }
     // A screen reader reads a change of a region that it already knows.
     setTimeout(() => {
-      if (line.textContent !== message) line.textContent = message;
+      if (!signal.aborted && line.textContent !== message) line.textContent = message;
     }, 50);
   };
   for (const kind of ["input", "click"])
@@ -153,11 +156,11 @@ export function watchReads(
       (!main.contains(active) || active!.matches("h1"))
     );
   };
-  const poll = async (at: number) => {
+  const poll = async (at: number, signal: AbortSignal) => {
     for (;;) {
       const wait = Math.max(1000, at - Date.now());
       await new Promise((resolve) => setTimeout(resolve, wait));
-      if (!live()) return;
+      if (signal.aborted || !context.live()) return;
       let reason = "";
       try {
         await getManifest({ signal });
@@ -168,18 +171,21 @@ export function watchReads(
         }
         reason = ` ${describe(error)}`;
       }
-      if (!live()) return;
+      if (signal.aborted || !context.live()) return;
       if (!reason && free())
         navigate(currentTarget(), { replace: true, again: true });
-      else show(FAILED + reason);
+      else show(FAILED + reason, signal);
       return;
     }
   };
-  return (error) => {
-    if (!live() || asking || !isStarting(error)) return;
+  return (error, part) => {
+    if (!context.live() || context.signal.aborted || !isStarting(error)) return;
+    parts.add(part);
+    if (asking) return;
     asking = true;
-    show(`The server is starting. ${FAILED}`);
-    void poll(startAt(error)).finally(() => (asking = false));
+    const signal = AbortSignal.any([context.signal, (opening ??= new AbortController()).signal]);
+    show(`The server is starting. ${FAILED}`, signal);
+    void poll(startAt(error), signal).finally(() => { if (!signal.aborted) asking = false; });
   };
 }
 const isStarting = (error: unknown) =>

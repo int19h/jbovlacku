@@ -29,8 +29,8 @@ export interface RenderContext {
    * Reports a part of the page that did not load. Actions, signing, delivery
    * and editors never report.
    */
-  missed: (error: unknown) => void;
-  clearMissed?: () => void;
+  missed: (error: unknown, part?: HTMLElement) => void;
+  clearMissed?: (part?: HTMLElement) => void;
   allowRedraw?: () => boolean | Promise<boolean>;
   /** Focuses a connected page control and preserves it when this render finishes.
    * Returns false for an old render, a reader's focus choice, or an open dialog.

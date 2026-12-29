@@ -381,9 +381,14 @@ export async function personPage(
   let draws = 0;
   const drawChoices = async () => {
     const draw = ++draws;
-    const line = await ownChoices(app, identity, response, context.missed);
-    if (context.live() && draw === draws)
+    const missed = draw === 1 ? (error: unknown) => {
+      if (draw === draws) context.missed(error, choices);
+    } : undefined;
+    const line = await ownChoices(app, identity, response, missed);
+    if (context.live() && draw === draws) {
       redraw(choices, line ? [line] : []);
+      if (draw > 1) context.clearMissed?.(choices);
+    }
   };
   onDisconnect(
     choices,
@@ -526,7 +531,7 @@ async function ownChoices(
   app: App,
   identity: string,
   response: IdentityResponse | null,
-  missed: RenderContext["missed"],
+  missed?: RenderContext["missed"],
 ): Promise<HTMLElement | null> {
   const overlay = await app.store.overlay().catch(() => null);
   const trust = await app.own.trust({

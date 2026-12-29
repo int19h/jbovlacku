@@ -273,7 +273,7 @@ async function start() {
           renderCoreUnavailable();
           return;
         }
-        context.missed = watchReads(context, shell, () => signer.signing);
+        context.missed = watchReads(context, () => signer.signing > 0);
         const pairController = new AbortController();
         const abortPair = () => pairController.abort();
         signal.addEventListener("abort", abortPair, { once: true });
@@ -374,7 +374,7 @@ async function start() {
         );
         return;
       }
-      if (readingPages.has(page)) context.missed = watchReads(context, shell, () => signer.signing);
+      if (readingPages.has(page)) context.missed = watchReads(context, () => signer.signing > 0);
       await page(route, context, app);
     } catch (error) {
       if (current === revision) {

@@ -798,3 +798,28 @@ test("an author's opening status controls report a failed identity read", async 
   await openInApp(page, `/definition/${encodeURIComponent(record.envelope.id)}`);
   await expect(again(page)).toContainText(STARTING);
 });
+
+test("replacing one opening part leaves the notice for another failed part", async ({ page }) => {
+  await start(page, /\/api\/v1\/manifest/);
+  await page.goto("/about");
+  await expect(page.getByRole("heading", { name: "About jbovlacku" })).toBeVisible();
+  await page.evaluate(async () => {
+    const { watchReads } = await import(String("/src/components/readretry.ts"));
+    const { RequestError } = await import(String("/src/data/api.ts"));
+    const main = document.querySelector("main")!;
+    const part = document.createElement("section");
+    main.append(part);
+    const context = { main, signal: new AbortController().signal, live: () => true, clearMissed: (_part?: HTMLElement) => {} };
+    const missed = watchReads(context, () => false);
+    const failure = new RequestError(503, "The server is starting.", "starting");
+    missed(failure, part);
+    missed(failure);
+    (window as any).replacePart = () => context.clearMissed(part);
+    (window as any).replacePage = () => context.clearMissed();
+  });
+  await expect(again(page)).toHaveCount(1);
+  await page.evaluate(() => (window as any).replacePart());
+  await expect(again(page)).toHaveCount(1);
+  await page.evaluate(() => (window as any).replacePage());
+  await expect(again(page)).toHaveCount(0);
+});
