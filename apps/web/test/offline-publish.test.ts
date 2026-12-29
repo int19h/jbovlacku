@@ -1197,6 +1197,7 @@ test("a first send whose POST started says that it waits for confirmation", asyn
     const peer = { ...freshPeer(), sendAttempt: "x", sendStarted: Date.now() };
     return new DeliveryEngine({ list: async () => [] }).summary({
       id: "row",
+      recipients: {},
       peers: { self: peer },
     }).pairs[0].text;
   });

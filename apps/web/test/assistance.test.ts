@@ -6,6 +6,7 @@ import {
   expectKindSpelling,
   createIdentity,
   acceptFirstSignature,
+  openNextVersion,
 } from "./helpers.ts";
 test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -465,6 +466,38 @@ async function allow(page: Page) {
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Allow these tasks" }).click();
 }
+
+test("an old tab drops AI help that still waits for a session", async ({
+  page,
+  context,
+}) => {
+  const mock = await mockAssistant(page);
+  await draft(page);
+  let requestSession!: () => void;
+  const reached = new Promise<void>((resolve) => (requestSession = resolve));
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/v1/session", async (route) => {
+    requestSession();
+    await wait;
+    await route.continue();
+  });
+  const action = page.getByRole("button", { name: "Recommend a type", exact: true });
+  try {
+    await action.click();
+    await allow(page);
+    await reached;
+    const newer = await context.newPage();
+    await newer.goto("/about");
+    await openNextVersion(newer);
+    await expect(page.getByRole("alert")).toContainText("A newer version");
+  } finally {
+    release();
+  }
+  await expect(action).toBeHidden();
+  expect(mock.calls).toHaveLength(0);
+  await expect(page.getByText("Original meaning", { exact: true })).toBeVisible();
+});
 
 test("consent precedes sending, suggestions need acceptance, and private logs export inert content", async ({
   page,

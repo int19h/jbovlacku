@@ -68,53 +68,6 @@ test("private scopes convert spellings and reject bad language tags before stora
   });
 });
 
-for (const mode of ["create", "restore"] as const) {
-  test(`legacy private trust migrates in one overlay write on key ${mode}`, async ({
-    page,
-  }) => {
-    await page.goto("/identity");
-    await page.evaluate(async (subject) => {
-      const { LocalStore } = await import(String("/src/data/store.ts"));
-      const store = new LocalStore();
-      const overlay = await store.overlay();
-      overlay.trust.push({
-        issuer: "local",
-        subject,
-        scope: { kind: "*", word: "*", language: "*" },
-        value: "heed",
-        weight: null,
-      });
-      await store.setOverlay(overlay);
-    }, fixture().identities.curator);
-    if (mode === "create") await createIdentity(page);
-    else {
-      const backup = await page.evaluate(async (corePath) => {
-        const core = await import(corePath);
-        await core.initializeCore();
-        const { createKey } = await import(String("/src/data/keys.ts"));
-        return (await createKey("test passphrase with spaces")).backup;
-      }, corePath);
-      await page.getByLabel("Backup file").setInputFiles({
-        name: "key.json",
-        mimeType: "application/json",
-        buffer: Buffer.from(JSON.stringify(backup)),
-      });
-      await page.getByLabel("Backup passphrase").fill(PASSPHRASE);
-      await page.getByRole("button", { name: "Open backup locally" }).click();
-      await expect(page.getByText("Unlocked", { exact: true })).toBeVisible();
-    }
-    const result = await page.evaluate(async () => {
-      const { LocalStore } = await import(String("/src/data/store.ts"));
-      const store = new LocalStore();
-      return {
-        overlay: await store.overlay(),
-        key: await store.get("keys", "selected"),
-      };
-    });
-    expect(result.overlay.trust[0].issuer).toBe(result.key.identity);
-  });
-}
-
 test("the Trust page names the publisher and isolates invalid or unrelated private rules", async ({
   page,
 }) => {

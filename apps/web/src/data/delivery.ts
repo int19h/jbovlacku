@@ -294,7 +294,7 @@ class PairMap<T> {
 }
 /** The peer saved with the record for one recipient, or null without saved address evidence. */
 export function savedPeer(item: OutboxItem, peerId: string): Peer | null {
-  const saved = item.recipients?.[peerId];
+  const saved = item.recipients[peerId];
   if (!saved) return null;
   return {
     id: peerId,

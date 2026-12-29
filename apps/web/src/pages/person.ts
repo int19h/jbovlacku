@@ -571,20 +571,14 @@ async function ownChoices(
     parts.push(
       `${row.value === "heed" ? "Trusted" : "Ignored"} publicly for ${describeScope(row.scope)}`,
     );
-  // A rule saved before this browser had a key has the issuer `local`. It
-  // names no key and moves to the reader's key when one is created or
-  // restored.
   const others: string[] = [];
-  const beforeKey: string[] = [];
   const noIssuer: string[] = [];
   for (const rule of privateRules)
     (ownRule(rule.issuer)
       ? parts
-      : rule.issuer === "local"
-        ? beforeKey
-        : /^ed25519:[0-9a-f]{64}$/.test(rule.issuer)
-          ? others
-          : noIssuer
+      : /^ed25519:[0-9a-f]{64}$/.test(rule.issuer)
+        ? others
+        : noIssuer
     ).push(
       `${rule.value === "heed" ? "Trusted" : "Ignored"} privately for ${describeScope(rule.scope)}`,
     );
@@ -595,10 +589,6 @@ async function ownChoices(
   if (others.length)
     sentences.push(
       `Private rules saved under another key: ${others.join("; ")}. They apply only when the ranking inputs connect that key to yours.`,
-    );
-  if (beforeKey.length)
-    sentences.push(
-      `Private rules saved before this browser had a key: ${beforeKey.join("; ")}. They move to your key when you create or restore one, unless your key already has a rule for the same person and scope. That rule then takes priority.`,
     );
   if (noIssuer.length)
     sentences.push(

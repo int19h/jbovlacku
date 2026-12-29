@@ -2,9 +2,13 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/components.css";
 import { initializeCore } from "../../../packages/core/src/browser.ts";
-import { LocalStore } from "./data/store.ts";
+import {
+  BlockedStorageError,
+  LocalStore,
+  NewerVersionError,
+} from "./data/store.ts";
 import { DeliveryEngine } from "./data/delivery.ts";
-import { shareKeyChanges } from "./data/api.ts";
+import { shareKeyChanges, stopPosts } from "./data/api.ts";
 import { Session } from "./app/session.ts";
 import { Signer } from "./app/actions.ts";
 import { buildShell, syncSearchField } from "./app/shell.ts";
@@ -38,7 +42,6 @@ import {
   guardDraftNavigation,
 } from "./pages/wizard/common.ts";
 import { Ranker } from "./data/ranker.ts";
-import { classifyReceipt } from "./data/delivery.ts";
 import { watchReaderFocus } from "./app/focus.ts";
 import { editorLoadError } from "./components/editor-load-error.ts";
 import {
@@ -121,18 +124,6 @@ async function start() {
       return false;
     },
   );
-  // Migrated rows count as delivered only under the full receipt rules, which need the core.
-  void coreReady.then(async (ok) => {
-    if (!ok) return;
-    try {
-      const changed = await store.reconcileMigrated((item, receipt) =>
-        classifyReceipt(item, receipt, () =>
-          Promise.reject(new Error("No variant lookup during migration.")),
-        ),
-      );
-      if (changed) await delivery.invalidate();
-    } catch {}
-  });
   await sessionLoad;
   applyTheme(session.preferences.theme);
   const shell = buildShell(root, session, delivery);
@@ -168,15 +159,32 @@ async function start() {
     );
   session.subscribe(updateViewLabel);
   updateViewLabel();
-  if (!session.storageAvailable) {
-    const warning = el("p", {
-      class: "notice",
-      role: "alert",
-      style: "max-width:64rem;margin:12px auto 0;padding:12px 20px",
-    });
-    warning.textContent =
-      "Browser storage is unavailable. You can read online. Drafts, keys, signing, and downloaded search are disabled. Restore storage access and reload this page.";
+  const warning = el("p", {
+    class: "notice",
+    role: "alert",
+    style: "max-width:64rem;margin:12px auto 0;padding:12px 20px",
+  });
+  const warn = (message: string) => {
+    warning.textContent = message;
     shell.main.before(warning);
+  };
+  void store.replaced.then((error) => {
+    session.storageAvailable = false;
+    stopPosts(error);
+    session.lock();
+    warn(
+      "A newer version of this app opened in another tab. This tab no longer saves, signs or sends anything, and it starts no AI help or search by meaning. Text that is not saved stays on this page until you leave it. Export the text that you need, then reload this page.",
+    );
+  });
+  if (session.storageError instanceof NewerVersionError) {
+    stopPosts(session.storageError);
+    warn(session.storageError.message);
+  } else if (session.storageError instanceof BlockedStorageError) {
+    warn(session.storageError.message);
+  } else if (!session.storageAvailable) {
+    warn(
+      "Browser storage is unavailable. You can read online. Drafts, keys, signing, and downloaded search are disabled. Restore storage access and reload this page.",
+    );
   } else
     void coreReady.then((ok) => {
       if (ok) delivery.start();

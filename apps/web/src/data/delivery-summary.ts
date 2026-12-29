@@ -96,7 +96,7 @@ export type RecordSummary = {
 /** The label of a recipient from the record's saved address. */
 export function recipientLabel(item: OutboxItem, peerId: string): string {
   return (
-    item.recipients?.[peerId]?.label ??
+    item.recipients[peerId]?.label ??
     `recipient "${peerId}" without a saved address`
   );
 }
