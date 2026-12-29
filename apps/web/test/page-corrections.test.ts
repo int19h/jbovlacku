@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { PASSPHRASE, createIdentity, fixture, settledWord } from "./helpers.ts";
-import { Signatory, openInApp, signIn, startCore } from "./retire-rig.ts";
+import { Signatory, deliver, openInApp, signIn, startCore } from "./retire-rig.ts";
 
 test.beforeAll(startCore);
 test.afterEach(async ({ page }) => {
@@ -93,6 +93,8 @@ for (const step of ["capabilities", "storage"] as const)
     await wait.reached;
     await page.goBack();
     await expect(heading).toHaveText(first);
+    const about = page.getByRole("link", { name: "About", exact: true });
+    await about.focus();
     await page.waitForTimeout(300);
     const before = await main(page).innerText();
     if (step === "capabilities") wait.open();
@@ -101,7 +103,26 @@ for (const step of ["capabilities", "storage"] as const)
     await expect(page.locator("main")).toHaveCount(1);
     expect(await main(page).innerText()).toBe(before);
     await expect(status(page)).toHaveText("");
+    await expect(about).toBeFocused();
   });
+
+test("Settings reads the server options once, even when the read fails", async ({
+  page,
+}) => {
+  await page.goto("/outbox");
+  let reads = 0;
+  await page.route("**/api/v1/capabilities", (route) => {
+    reads++;
+    return route.fulfill({ status: 500, json: { message: "Test failure" } });
+  });
+  await openInApp(page, "/preferences");
+  await expect(main(page)).toContainText("Assistance settings did not load:");
+  await expect(main(page)).toContainText("Its server name did not load.");
+  await expect(main(page)).toContainText(
+    "Server capabilities are unavailable right now.",
+  );
+  expect(reads).toBe(1);
+});
 
 const read: Record<string, (f: ReturnType<typeof fixture>) => string> = {
   word: () => "/word/cukta",
@@ -212,66 +233,55 @@ test("a second draw of the key page ends the first", async ({ page }) => {
   expect(headings).toEqual(["Your key"]);
 });
 
-test("the activity of a key tells a report from its withdrawal", async ({
+test("activity and the outbox tell a report from its withdrawal", async ({
   page,
 }) => {
-  const author = fixture().identities.author;
+  const author = new Signatory();
   const subject = fixture().identities.curator;
-  const row = (value: string, index: number) => ({
-    id: `jve1:${String(index).repeat(64)}`,
-    action: { kind: "report.set", subject, category: "impersonation", value },
-    interpretation: "effective",
-    seen: null,
-    reasons: [],
-    body_status: "none",
-  });
-  await page.route(/\/identities\/[^/]*\/activity/, async (route) => {
-    const answer = await (await route.fetch()).json();
-    await route.fulfill({
-      json: {
-        ...answer,
-        items: [row("report", 1), row("clear", 2)],
-        next: null,
-      },
-    });
-  });
-  await page.route(/\/identities\/[^/?]*(\?|$)/, async (route) => {
-    const answer = await (await route.fetch()).json();
-    if (answer.counts) answer.counts.reports = 2;
-    await route.fulfill({ json: answer });
-  });
-  await page.goto(`/identity/${encodeURIComponent(author)}`);
-  const rows = page
-    .getByRole("list", { name: "Recent activity" })
-    .locator("li");
-  await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0)).toContainText(/^Reported .* for impersonation/);
-  await expect(rows.nth(1)).toContainText(
-    /^Withdrew the report about .* for impersonation/,
+  const action = { kind: "report.set", subject, category: "impersonation" };
+  const report = author.sign(
+    { ...action, value: "report" },
+    { text: [["A report from a disposable key."]] },
   );
+  const clear = author.sign({ ...action, value: "clear" });
+  await page.goto("/outbox");
+  await main(page).locator("h1").waitFor();
+  await page.evaluate(async (records) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { outboxItem } = await import(String("/src/data/lifecycle.ts"));
+    const group = crypto.randomUUID();
+    const items = records.map((record, index) => ({
+      ...outboxItem(record, group, index, {
+        self: { origin: location.origin, base: "/api/v1", label: "this server" },
+      }),
+      stopped: true,
+    }));
+    await new LocalStore().queueGroup(items);
+  }, [report, clear]);
+  await page.reload();
+  const queued = (id: string) =>
+    main(page).locator(`[data-outbox-record="${id}"]`);
+  await expect(queued(report.envelope.id)).toContainText("abuse report");
+  await expect.soft(queued(clear.envelope.id)).toContainText("report withdrawn");
+  await deliver(page, report);
+  const profile = `/identity/${encodeURIComponent(author.id)}`;
+  await page.goto(profile);
+  await expect.soft(main(page)).toContainText("1 report record");
+  await deliver(page, clear);
+  await page.reload();
+  const activity = page.getByRole("list", { name: "Recent activity" });
+  await expect(activity.locator("li")).toHaveCount(2);
+  const rows = activity.locator("li");
+  await expect(rows.filter({ hasText: /^Reported .* for impersonation/ })).toHaveCount(1);
+  await expect.soft(
+    rows.filter({ hasText: /^Withdrew the report about .* for impersonation/ }),
+  ).toHaveCount(1);
   await expect(main(page)).toContainText("2 report records");
-  const labels = await page.evaluate(async (subject) => {
-    const { describeTransport } = await import(String("/src/data/store.ts"));
-    return ["report", "clear", "other"].map(
-      (value) =>
-        describeTransport({
-          envelope: {
-            id: "jve1:0",
-            header: {
-              issuer: subject,
-              action: { kind: "report.set", subject, value },
-            },
-          },
-          body: null,
-        }).action,
-    );
-  }, subject);
-  expect(labels).toEqual(["abuse report", "report withdrawn", "report record"]);
 });
 
 /** A draft on the publish page. */
-async function seedDraft(page: Page, spelling: string) {
-  await page.evaluate(async (spelling) => {
+async function seedDraft(page: Page, spelling: string, parent?: string) {
+  await page.evaluate(async ({ spelling, parent }) => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const { newDraft } = await import(String("/src/model/draft.ts"));
     const text = "A disposable meaning.";
@@ -285,9 +295,20 @@ async function seedDraft(page: Page, spelling: string) {
         text,
         structured: false,
         step: 5,
+        ...(parent && {
+          parents: [parent],
+          sources: [
+            {
+              label: "Test source",
+              url: "https://example.org/source",
+              event: null,
+              locator: null,
+            },
+          ],
+        }),
       }),
     );
-  }, spelling);
+  }, { spelling, parent });
 }
 
 test("the preview of a definition has no link to a record that does not exist", async ({
@@ -296,13 +317,29 @@ test("the preview of a definition has no link to a record that does not exist", 
   await createIdentity(page);
   await seedDraft(page, "vlacku");
   await openInApp(page, "/new/publish");
-  await main(page).locator("article.definition").first().waitFor();
+  const preview = main(page).locator("article.definition").first();
+  await expect(preview).toContainText("A disposable meaning.");
+  await expect.soft(preview.locator('a[href^="/definition/"]')).toHaveCount(0);
   await expect(main(page)).toContainText(
     "1 definition of vlacku already exists in the selected view.",
   );
+});
+
+test("a revision preview keeps the parent and source links", async ({ page }) => {
+  await createIdentity(page);
+  const parent = fixture().definitions.cukta1;
+  await seedDraft(page, "cukta", parent);
+  await openInApp(page, "/new/publish");
   const preview = main(page).locator("article.definition").first();
   await expect(preview).toContainText("A disposable meaning.");
-  await expect(preview.locator('a[href^="/definition/"]')).toHaveCount(0);
+  await expect(
+    main(page).getByRole("link", { name: parent, exact: true }),
+  ).toHaveAttribute("href", `/definition/${encodeURIComponent(parent)}`);
+  await preview.getByText("Sources", { exact: true }).click();
+  await expect(
+    preview.getByRole("link", { name: "https://example.org/source" }),
+  ).toBeVisible();
+  await expect(preview.locator('.byline a[href^="/definition/"]')).toHaveCount(0);
 });
 
 test("the link of a definition says what it opens", async ({ page }) => {
@@ -325,7 +362,7 @@ test("the link of a definition says what it opens", async ({ page }) => {
 
 const PROVIDER = "Mock provider";
 /** A server with an assistant whose statement is long. */
-async function assistant(page: Page) {
+async function assistant(page: Page, options = { provider: PROVIDER }) {
   const sent: string[] = [];
   await page.route("**/api/v1/capabilities", async (route) => {
     const caps = await (await route.fetch()).json();
@@ -337,7 +374,7 @@ async function assistant(page: Page) {
           {
             id: "default",
             label: "Local test assistant",
-            provider: PROVIDER,
+            provider: options.provider,
             model: "mock-model",
             operations: ["places-glosses"],
             disclosure:
@@ -391,7 +428,8 @@ for (const size of [
     page,
   }) => {
     await page.setViewportSize(size);
-    const sent = await assistant(page);
+    const options = { provider: PROVIDER };
+    const sent = await assistant(page, options);
     await openPlaces(page);
     const ask = page.getByRole("button", SUGGEST);
     await ask.focus();
@@ -418,6 +456,17 @@ for (const size of [
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
     await expect.poll(() => sent.length).toBe(1);
+    options.provider = "Another provider";
+    await openPlaces(page);
+    await ask.click();
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport({ ratio: 1 });
+    await expect(
+      dialog.getByText("Provider: Another provider."),
+    ).toBeInViewport();
+    await dialog.getByRole("button", { name: "Not now" }).click();
+    await expect(ask).toBeFocused();
+    expect(sent).toHaveLength(1);
   });
 
 const LONG = "a".repeat(60);
@@ -475,7 +524,6 @@ const surfaces: Record<string, (page: Page) => Promise<void>> = {
     await createIdentity(page);
     await seedDraft(page, "cukta");
     await openInApp(page, "/new/publish");
-    await main(page).locator("article.definition").first().waitFor();
   },
   "a search for a long word": async (page) =>
     openInApp(page, `/search?q=${LONG}&lang=en`),
@@ -597,6 +645,20 @@ test("a server without submissions says so", async ({ page }) => {
   await recent(page, ["empty", "empty"]);
   await expect(main(page)).toContainText("There are no submissions yet.");
   await expect(main(page)).not.toContainText("filter");
+});
+
+test("an empty refresh keeps the rows until the last read finishes", async ({
+  page,
+}) => {
+  const { wait } = await recent(page, ["list", "empty", "held", "list"]);
+  const rows = main(page).locator("article");
+  await expect(rows).toHaveCount(2);
+  await page.getByRole("button", REFRESH).click();
+  await wait.reached;
+  await expect(rows).toHaveCount(2);
+  await page.getByRole("button", OLDER).click();
+  await expect(rows).toHaveCount(4);
+  await expect(main(page)).not.toContainText("Loading");
 });
 
 test("a server with retired submissions only keeps the text about the box", async ({

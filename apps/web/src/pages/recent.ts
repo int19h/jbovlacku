@@ -237,7 +237,6 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
     if (keep) context.focus(again, { preventScroll: true });
   };
   const finish = (
-    _after: string | null,
     next: string | null,
     added: number,
     first: HTMLElement | null,
@@ -316,6 +315,17 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
           return;
         }
       }
+      // Retired entries alone also give an empty list without the box.
+      const none =
+        !retired &&
+        (!append || !shown.size) &&
+        !parsed.items.length &&
+        parsed.next === null &&
+        (await api<unknown>("/recent?retired=1", { signal }, LIMIT)
+          .then(parseAnswer)
+          .then((all) => !!all && !all.items.length && all.next === null)
+          .catch(() => false));
+      if (!context.live() || token !== generation) return;
       const nodes = parsed.items.map(renderItem);
       if (append) list.append(...nodes);
       else {
@@ -323,17 +333,7 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
         list.replaceChildren(...nodes);
       }
       for (const row of parsed.items) shown.add(row.event);
-      // Retired entries alone also give an empty list without the box.
-      const none =
-        !retired &&
-        !shown.size &&
-        parsed.next === null &&
-        (await api<unknown>("/recent?retired=1", { signal }, LIMIT)
-          .then(parseAnswer)
-          .then((all) => !!all && !all.items.length && all.next === null)
-          .catch(() => false));
-      if (!context.live() || token !== generation) return;
-      finish(after, parsed.next, parsed.items.length, nodes[0] ?? null, none);
+      finish(parsed.next, parsed.items.length, nodes[0] ?? null, none);
     } catch (error) {
       if (!context.live() || token !== generation) return;
       if (stopped(error, signal)) return;

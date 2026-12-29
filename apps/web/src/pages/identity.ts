@@ -93,11 +93,9 @@ export async function identityPage(
   if (!context.live()) return;
   let unsubscribePage = () => {};
   let cancelProfile = () => {};
-  let cancelDraw = () => {};
   const rerender = () => {
     unsubscribePage();
     cancelProfile();
-    cancelDraw();
     if (!context.live()) return;
     void identityPage(route, page, app);
   };
@@ -225,9 +223,6 @@ export async function identityPage(
     main.append(resume);
   }
   // Lifecycle state: a handover that produced or retired this key, and retired keys kept here.
-  const drawController = new AbortController();
-  cancelDraw = () => drawController.abort();
-  const drawSignal = AbortSignal.any([context.signal, drawController.signal]);
   let handoverOf: HandoverRecord | null = null;
   let handoverFrom: HandoverRecord | null = null;
   let facts: Awaited<ReturnType<typeof session.keyFacts>> | null = null;
@@ -251,7 +246,7 @@ export async function identityPage(
   } catch {
     keyCheckError = true;
   }
-  if (!context.live() || drawSignal.aborted) return;
+  if (!context.live()) return;
   const lifecycle = el("div", { class: "stack", style: "margin-top:20px" });
   main.append(lifecycle);
   if (keyCheckError)
@@ -268,7 +263,7 @@ export async function identityPage(
   ) => {
     if (!record || seenTransfers.has(record.transfer)) return;
     seenTransfers.add(record.transfer);
-    renderExisting(box, app, record, label, drawSignal);
+    renderExisting(box, app, record, label, context.signal);
   };
   showHandover(handoverOf, lifecycle, "Handover status");
   showHandover(handoverFrom, lifecycle, "Handover status");
@@ -278,7 +273,7 @@ export async function identityPage(
       app,
       facts.savedNotice,
       `Notice status for ${shortIdentity(backup.identity)}`,
-      drawSignal,
+      context.signal,
     );
   const loaded = await Promise.all(
     retiredKeys.map(async (retired) => {
@@ -299,7 +294,7 @@ export async function identityPage(
       };
     }),
   );
-  if (!context.live() || drawSignal.aborted) return;
+  if (!context.live()) return;
   const retiredRows = loaded.map((retired) => {
     const row = el("div", { class: "stack" });
     row.append(
@@ -338,7 +333,7 @@ export async function identityPage(
         app,
         retired.savedNotice,
         `Notice status for ${shortIdentity(retired.identity)}`,
-        drawSignal,
+        context.signal,
       );
     else if (retired.learnedNotice)
       retired.row.append(
@@ -349,7 +344,7 @@ export async function identityPage(
       );
   }
   const tested = await session.backupTested();
-  if (!context.live() || drawSignal.aborted) return;
+  if (!context.live()) return;
   if (!tested) {
     const banner = el("div", {
       class: "notice",
