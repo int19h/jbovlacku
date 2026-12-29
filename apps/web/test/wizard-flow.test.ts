@@ -958,13 +958,7 @@ test("Publish does not reuse conflicts of a different historical generated form"
   await expect
     .poll(async () => (await stored(page)).publishAcknowledged.length)
     .toBe(1);
-  expect((await stored(page)).formation).toEqual({
-    ...historical,
-    sources: historical.sources.map((source: unknown) => ({
-      ...(source as object),
-      word_ipa: null,
-    })),
-  });
+  expect((await stored(page)).formation).toEqual(historical);
 });
 
 test("a new current root acknowledgment appends to historical formation evidence", async ({
@@ -1002,10 +996,6 @@ test("a new current root acknowledgment appends to historical formation evidence
   const formation = (await stored(page)).formation;
   expect(formation).toEqual({
     ...historical,
-    sources: historical.sources.map((source: unknown) => ({
-      ...(source as object),
-      word_ipa: null,
-    })),
     conflicts: [
       historical.conflicts[0],
       {
