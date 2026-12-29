@@ -87,6 +87,7 @@ interface Gathered {
   /** Why the ordinary handover is blocked, or null. */
   blocked: string | null;
   digest: string;
+  successorRevision?: string | null;
 }
 /** A peer whose scan stopped early, answered against the API contract, or listed claims it could not prove. */
 function scanIncomplete(k: PeerKnowledge): boolean {
@@ -438,7 +439,7 @@ export async function handoverPage(
   };
   /** Loads the old key's history, asks every peer, fetches reported branches, and computes the frontier. */
   const gather = async (): Promise<Gathered> => {
-    const history = await loadOwnHistory(app.store, old.identity, {
+    const history = await app.own.load(old.identity, {
       offline: app.offlineSigning.value,
       signal: context.signal,
     });
@@ -492,6 +493,7 @@ export async function handoverPage(
     let transfer: Envelope | null = null;
     let recoveryBlocked: string | null = null;
     const acceptances: Gathered["acceptances"] = [];
+    let successorRevision: string | null | undefined;
     if (existingTransfer) {
       // A discovered transfer retires ordinary signing even if its acceptance is lost.
       const db = await app.store.database;
@@ -555,8 +557,9 @@ export async function handoverPage(
       const successorHistory = await loadOwnHistory(
         app.store,
         existingTransfer.successor,
-        { signal: context.signal },
+        { signal: context.signal, probe: true },
       );
+      successorRevision = successorHistory.revision;
       for (const event of successorHistory.events.values())
         if (
           event.header.action.kind === "identity.accept" &&
@@ -600,6 +603,7 @@ export async function handoverPage(
       acceptances,
       recoveryBlocked,
       digest,
+      successorRevision,
     };
   };
   const renderHistory = () => {
@@ -867,6 +871,8 @@ export async function handoverPage(
           refresh();
           return;
         }
+        await app.store.requireOwnRevision(old.identity, fresh.history.revision);
+        await app.store.requireOwnRevision(copy.successor, fresh.successorRevision);
         if (!recoveryApproval.freeze(recoveryFacts(), attempt)) {
           if (context.live() && recoveryApproval.owns(attempt)) {
             recoveryApproval.end(attempt);
@@ -902,7 +908,10 @@ export async function handoverPage(
           app,
           [transfer.id, accept.id],
           () =>
-            queueRecoveryAcceptance(app.store, transfer, accept, old, backup),
+            queueRecoveryAcceptance(
+              app.store, transfer, accept, old, backup,
+              fresh.history.revision, fresh.successorRevision,
+            ),
           () => session.adoptSuccessor(backup, key),
         );
         if (!context.live()) return;
@@ -1126,6 +1135,8 @@ export async function handoverPage(
           showChanged(null, SELECTED);
           return;
         }
+        await app.store.requireOwnRevision(copy.old, fresh.history.revision);
+        await app.store.requireOwnRevision(copy.successor);
         if (!handoverApproval.freeze(handoverFacts(), attempt)) {
           if (context.live() && handoverApproval.owns(attempt)) {
             handoverApproval.end(attempt);
@@ -1171,6 +1182,7 @@ export async function handoverPage(
               old,
               successorTested,
               expectedHeads: copy.storedHeads.split(" ").filter(Boolean),
+              expectedRevision: fresh.history.revision,
             }),
           () => session.adoptSuccessor(successorBackup, successorKey),
         );

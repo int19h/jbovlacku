@@ -15,6 +15,9 @@ import {
   type TrustRow,
 } from "../data/history.ts";
 import { getIdentity, getManifest } from "../data/api.ts";
+import { describe } from "../lib/dom.ts";
+
+export type OwnProgress = { saved: number; cause?: string };
 
 /** The reader's public trust choices, one row for each person and scope. */
 export interface TrustView {
@@ -58,11 +61,13 @@ export class OwnState {
     private store: LocalStore,
     private session: Session,
     private offline: () => boolean,
+    private progress?: (status: OwnProgress | null) => void,
   ) {
     let identity = session.identity;
     session.subscribe(() => {
       if (session.identity === identity) return;
       identity = session.identity;
+      this.progress?.(null);
       this.invalidate();
     });
   }
@@ -110,10 +115,9 @@ export class OwnState {
     const value = await result((this.cache ??= this.read(identity)));
     return identity === this.session.identity ? value : null;
   }
-  private read(identity: string): OwnRead {
+  private read(identity: string, offline = this.offline()): OwnRead {
     const load = (offline: boolean) =>
-      loadOwnHistory(this.store, identity, { offline, registers: true });
-    const offline = this.offline();
+      this.load(identity, { offline, registers: true });
     const read: OwnRead = {
       history: load(offline).then(
         (history) => {
@@ -128,6 +132,43 @@ export class OwnState {
       onePage: false,
     };
     return read;
+  }
+  private loading: { identity: string; registers?: boolean; result: Promise<OwnHistory> } | null = null;
+  load(identity: string, options: { offline?: boolean; registers?: boolean; signal?: AbortSignal }) {
+    const loading = this.loading;
+    const share = !options.offline && !options.signal;
+    if (share && loading?.identity === identity && (loading.registers || !options.registers))
+      return loading.result;
+    let saved = 0;
+    const show = (status: OwnProgress | null) => {
+      if (identity === this.session.identity) this.progress?.(status);
+    };
+    const result = loadOwnHistory(this.store, identity, {
+      ...options,
+      progress: (count) => { saved = count; show({ saved }); },
+    }).then((history) => {
+      if (!options.offline) show(null);
+      else if (history.pending && this.offline())
+        show({ saved: history.events.size, cause: "Connect to finish loading your history." });
+      return history;
+    }, (error) => {
+      if (!options.offline && !options.signal?.aborted) show({
+        saved,
+        cause: (error as Error)?.name === "QuotaExceededError"
+          ? "This browser is out of storage space." : describe(error),
+      });
+      throw error;
+    }).finally(() => {
+      if (this.loading?.result === result) this.loading = null;
+    });
+    if (share) this.loading = { identity, registers: options.registers, result };
+    return result;
+  }
+  retry() {
+    const identity = this.session.identity;
+    if (!identity) return;
+    this.cache = this.read(identity, false);
+    for (const listener of this.listeners) notifyListener(listener, {});
   }
   /**
    * Finds the person of each subject. The first key of a person never changes,

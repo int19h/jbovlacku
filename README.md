@@ -12,6 +12,7 @@ The state export stores witness evidence once per account. An attributed publica
 The Node.js server stores records in local object files and SQLite. It admits signed records, issues receipts, evaluates snapshots, builds search packages, and serves the dictionary API. One transaction writes each accepted record and its snapshot version. Each signing key and each client network has a fair share of writes, and a writer that reaches a limit keeps its record for automatic retry. The operator can stop writes, refuse a key, or refuse a record body from a local policy file without a restart. The next restart removes refused bodies and their derived copies. The operator can also save the dictionary to one archive beside a running server and restore it offline to a new directory. A directory from an older build rebuilds its derived snapshot rows once at the first start. The `jvc` command reads, writes, validates, and merges dictionary carriers.
 
 The server API can page through the accepted signed envelopes for one key and snapshot, including during evaluation.
+The browser saves its current key's history as it reads each page. After an interruption, it resumes the load before it signs.
 
 The browser app covers reading, contributing, and personal ranking:
 

@@ -83,7 +83,7 @@ test("an upgrade keeps the data, and a failed upgrade changes nothing", async ({
     return { before, ran, failure, afterFailure, upgraded, old };
   });
   expect(result.before).toMatchObject({
-    version: 1,
+    version: 2,
     draft: { version: 2, spelling: "cukta" },
     theme: "dark",
   });
@@ -91,7 +91,7 @@ test("an upgrade keeps the data, and a failed upgrade changes nothing", async ({
   expect(result.failure).toContain("Local storage did not open.");
   expect(result.afterFailure).toEqual(result.before);
   expect(result.upgraded).toEqual({
-    version: 2,
+    version: 3,
     stores: [...result.before.stores, "next"].sort(),
     draft: { version: 2, spelling: "cukta", added: true },
     theme: "dark",
@@ -121,7 +121,7 @@ test("a blocked upgrade reports the open tab and closes its late connection", as
     const message = await blocked.database.catch((error: Error) => error.message);
     db.close();
 
-    // A version 3 open would block if the first upgrade leaked its connection.
+    // The next open would block if the first upgrade leaked its connection.
     const retry = new LocalStore(name, [
       ...steps,
       (next: IDBDatabase) => next.createObjectStore("third"),
@@ -133,7 +133,7 @@ test("a blocked upgrade reports the open tab and closes its late connection", as
   });
   expect(outcome).toEqual([
     expect.stringContaining("Local storage is blocked by another open tab."),
-    3,
+    4,
     "dark",
   ]);
 });
@@ -304,7 +304,10 @@ test("an old tab signs nothing and sends no record after a newer version opens",
   await expect.poll(() => sent.length).toBe(1);
 
   const newer = await context.newPage();
-  await newer.goto("/about");
+  await newer.route("**/database-upgrade-fixture", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Database upgrade</title>" }),
+  );
+  await newer.goto("/database-upgrade-fixture");
   await openNextVersion(newer);
   await expect(page.getByRole("alert")).toContainText("A newer version");
   const stored = () =>

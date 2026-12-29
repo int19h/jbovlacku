@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { serve } from "./server.ts";
 import type { TrustRow } from "../../src/data/history.ts";
+import type { CheckedOwn, OwnCapture, OwnLoad } from "../../src/data/store.ts";
 import type { Envelope, TrustScope } from "../../src/model/types.ts";
 
 // The API module reads the page origin at load time. Give it one before importing.
@@ -84,7 +85,8 @@ function home(reader: Author) {
     snapshot,
     requests: [] as URL[],
     count: (part: string) =>
-      state.requests.filter((url) => url.pathname.startsWith(`/api/v1/${part}`))
+      state.requests.filter((url) => url.pathname.startsWith(`/api/v1/${part}`) &&
+        (part !== "identities/" || !url.pathname.endsWith("/activity")))
         .length,
   };
   const logged = (answer: (url: URL) => unknown) => (url: URL) => {
@@ -115,8 +117,18 @@ function home(reader: Author) {
         state.events.find((event) => event.id === key(url)) ??
         new Response("{}", { status: 404 }),
     ),
-    "/api/v1/identities/": logged((url) =>
-      state.actorsDown
+    "/api/v1/identities/": logged((url) => {
+      if (url.pathname.endsWith("/activity") && url.searchParams.get("envelopes") === "1") {
+        const identity = decodeURIComponent(url.pathname.split("/").at(-2)!);
+        const after = url.searchParams.get("after") ?? "";
+        const limit = Number(url.searchParams.get("limit"));
+        const remaining = state.events.filter((e) => e.header.issuer === identity && e.id > after)
+          .sort((a, b) => a.id < b.id ? -1 : 1);
+        const envelopes = remaining.slice(0, limit);
+        return { identity, snapshot: state.snapshot, history: "accepted", envelopes,
+          next: remaining.length > limit ? envelopes.at(-1)!.id : null };
+      }
+      return state.actorsDown
         ? down()
         : {
             snapshot: state.snapshot,
@@ -127,8 +139,8 @@ function home(reader: Author) {
             suspended: false,
             profile: { state: "none", claims: [] },
             counts: {},
-          },
-    ),
+          };
+    }),
   });
   return state;
 }
@@ -165,6 +177,12 @@ function browser(reader: Author, saved: Envelope[] = []) {
     restoreServerOwn: async (issuer: string, events: Envelope[]) => {
       for (const event of events) fetched.set(event.id, event);
       return frontier(own(), issuer);
+    },
+    saveOwnLoad: async (issuer: string, state: OwnLoad, pending: OwnCapture | undefined, events: CheckedOwn[], heads?: string[]) => {
+      for (const event of events) fetched.set(event.id, event);
+      const next = { ...state, pending, complete: heads ? true : state.complete, revision: crypto.randomUUID() };
+      meta.set(`own-load:${issuer}`, next);
+      return next;
     },
     rememberOwn: async (_issuer: string, events: Envelope[]) => {
       writes++;
@@ -548,7 +566,7 @@ test("the asking trust view asks once for each subject without a saved answer", 
   assert.deepEqual(people(trust), expected);
   assert.equal(server.count("manifest"), manifests + 1);
   const asked = server.requests.filter((url) =>
-    url.pathname.startsWith("/api/v1/identities/"),
+    url.pathname.startsWith("/api/v1/identities/") && !url.pathname.endsWith("/activity"),
   );
   assert.deepEqual(
     asked.map((url) => decodeURIComponent(url.pathname.split("/").at(-1)!)),
@@ -729,7 +747,7 @@ test("a read keeps the records of an earlier key that it fetched before it ended
   globalThis.fetch = send;
   assert.equal(server.count("events/"), 200);
   // Saved records of an earlier key prove no link to it.
-  assert.equal(local.meta.size, 0);
+  assert.equal(local.meta.has(`own-continuity:${current.identity}`), false);
   const saved = await loadOwnHistory(local.store, current.identity, {
     offline: true,
     registers: true,

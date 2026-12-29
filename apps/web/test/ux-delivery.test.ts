@@ -368,7 +368,7 @@ test("authenticated rediscovery restores signing and shows its notice once acros
   });
   await expect(notice).toHaveCount(1);
   await expect(notice).toContainText("reached a server after all");
-  await expect(notice).toContainText("You can keep signing.");
+  await expect(notice).toContainText("It is part of your public history.");
   const after = await page.evaluate(async ({ id, identity }) => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const store = new LocalStore();

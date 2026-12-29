@@ -33,7 +33,7 @@ import {
 import type { App } from "../app/context.ts";
 import { loadRecord } from "../data/api.ts";
 import { unlockKey } from "../data/keys.ts";
-import { loadOwnHistory, type OwnHistory } from "../data/history.ts";
+import type { OwnHistory } from "../data/history.ts";
 import {
   causalOrder,
   askPeers,
@@ -621,7 +621,7 @@ export async function compromisePage(
   const gather = async (identity: string) => {
     const offline = app.offlineSigning.value;
     const { peers } = configuredPeers(app);
-    const current = await loadOwnHistory(app.store, identity, {
+    const current = await app.own.load(identity, {
       offline,
       signal: context.signal,
     });
@@ -939,6 +939,7 @@ export async function compromisePage(
         app.announce(SELECTED);
         return;
       }
+      await app.store.requireOwnRevision(copy.identity, fresh.history.revision);
       if (!noticeApproval.freeze(noticeFacts(), attempt)) {
         if (context.live() && noticeApproval.owns(attempt)) {
           noticeApproval.end(attempt);
@@ -963,7 +964,7 @@ export async function compromisePage(
       });
       const notice = outboxItem(transport, crypto.randomUUID(), 0, recipients);
       await saveAndDeliver(app, [notice.id], () =>
-        queueCompromise(app.store, notice, copy.heads),
+        queueCompromise(app.store, notice, copy.heads, fresh.history.revision),
       );
       if (!context.live()) return;
       navigated = true;

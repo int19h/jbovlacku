@@ -33,6 +33,11 @@ test("a failed local write never reports a saved group and sends nothing", async
     const { Signer } = await import(String("/src/app/actions.ts"));
     const { DeliveryEngine } = await import(String("/src/data/delivery.ts"));
     const created = await createKey("storage failure");
+    const prepared = core.prepareSigning(created.backup.identity, [], "1".repeat(32), {
+      kind: "identity.merge",
+    }, null);
+    const signature = await crypto.subtle.sign("Ed25519", created.key, prepared.signing_bytes);
+    const envelope = core.finishSigning(prepared, new Uint8Array(signature)).envelope;
     let calls = 0;
     const oldFetch = window.fetch;
     window.fetch = async () => {
@@ -40,11 +45,12 @@ test("a failed local write never reports a saved group and sends nothing", async
       return new Response("{}");
     };
     const store = {
-      // One remembered own head, so signing from saved history may proceed
-      // to the failing write.
       get: async (name: string) =>
-        name === "heads" ? ["jve1:" + "b".repeat(64)] : [],
-      list: async () => [],
+        name === "heads" ? [envelope.id] : undefined,
+      list: async (name: string) =>
+        name === "ownhistory" ? [{ ...envelope, checkedV1: true }] : [],
+      saveOwnLoad: async () => ({}),
+      requireOwnRevision: async () => {},
       queueGroup: async () => {
         throw new Error("Storage failed");
       },
@@ -316,8 +322,8 @@ test("own-history pagination rejects loops and malformed pages while preserving 
         let eventReads = 0;
         const store = {
           get: async () => scenario.remembered ?? [],
-          list: async () =>
-            scenario.remembered
+          list: async (name: string) =>
+            name === "outbox" && scenario.remembered
               ? [
                   {
                     identity,
@@ -369,7 +375,7 @@ test("own-history pagination rejects loops and malformed pages while preserving 
       window.fetch = oldFetch;
     }
   }, corePath);
-  expect(results.results[0].frontier).toEqual(results.expected);
+  expect(results.results[0].frontier, JSON.stringify(results.results[0])).toEqual(results.expected);
   expect(results.results[0].pages).toBe(2);
   for (const result of results.results.slice(1))
     expect(result.frontier, result.name).toBeUndefined();
@@ -426,7 +432,7 @@ test("own-history has an overall deadline and respects caller cancellation", asy
       timeouts.push(milliseconds);
       return oldTimeout.call(
         AbortSignal,
-        milliseconds === 120000 ? 25 : milliseconds,
+        milliseconds === 120000 || milliseconds === 20000 ? 25 : milliseconds,
       );
     };
     let requests = 0;
@@ -577,7 +583,7 @@ test("a newer database is refused with a warning, and the page still allows anon
       return request;
     };
     await new Promise<void>((resolve, reject) => {
-      const request = indexedDB.open("jbovlacku", 2);
+      const request = indexedDB.open("jbovlacku", 3);
       request.onupgradeneeded = () => {
         // The store exists when data was written before the failure.
         if (!request.result.objectStoreNames.contains("keys"))
@@ -698,14 +704,14 @@ test("own records fetched from the server are kept locally, so later signatures 
   page,
 }) => {
   await createIdentity(page);
-  // Counts fetches of this key's first record. Word pages fetch other records too.
+  // Counts accepted envelope pages after the local history is cleared.
   let firstId = "";
   let envelopeFetches = 0;
   page.on("request", (request) => {
     if (
       firstId &&
       request.method() === "GET" &&
-      request.url().includes(`/api/v1/events/${encodeURIComponent(firstId)}`)
+      new URL(request.url()).searchParams.get("envelopes") === "1"
     )
       envelopeFetches++;
   });
@@ -743,8 +749,7 @@ test("own records fetched from the server are kept locally, so later signatures 
     const { LocalStore } = await import(String("/src/data/store.ts"));
     return new LocalStore().list("ownhistory");
   });
-  expect(kept).toHaveLength(1);
-  expect(kept[0].id).toBe(firstId);
+  expect(kept.map((record: { id: string }) => record.id)).toContain(firstId);
   // The next signature reads that record here. Nothing is fetched again.
   await openWord(page, "vlacku");
   await articles.nth(0).getByRole("button", { name: "Oppose" }).click();
