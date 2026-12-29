@@ -1607,7 +1607,12 @@ export function describeTransport(transport: Transport): OutboxLabel {
       };
     case "report.set":
       return {
-        action: "abuse report",
+        action:
+          action.value === "report"
+            ? "abuse report"
+            : action.value === "clear"
+              ? "report withdrawn"
+              : "report record",
         subject: String(action.subject),
         href: `/identity/${encodeURIComponent(String(action.subject))}`,
       };

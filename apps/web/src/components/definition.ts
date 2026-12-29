@@ -21,6 +21,7 @@ import {
 import {
   countNodes,
   renderRichText,
+  richTextToText,
   plainText,
   visibleJson,
 } from "../model/richtext.ts";
@@ -483,10 +484,15 @@ export function definitionBlock(
   const metaLine = el("span", { class: "meta", style: "font-size:14px" });
   metaLine.append(author.node);
   if (author.date) metaLine.append(text(` · ${author.date}`));
-  metaLine.append(
-    text(" · "),
-    link("link", routes.definition(id), { title: id }),
-  );
+  // A preview has no record yet, so it has no address.
+  if (!options.preview)
+    metaLine.append(
+      text(" · "),
+      link("This definition", routes.definition(id), {
+        title: id,
+        "aria-label": `This definition, ${(body && Array.from(richTextToText(body.text)).slice(0, 60).join("")) || id}`,
+      }),
+    );
   byline.append(metaLine, el("span", { class: "spacer" }));
   if (options.status === "deprecated")
     byline.append(text("Retired", "meta"));

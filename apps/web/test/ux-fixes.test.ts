@@ -1397,12 +1397,11 @@ test("held Enter: AI action stops at Before using AI assistance and sends nothin
   await page.keyboard.down("Enter");
   await page.waitForTimeout(100);
   await expect(consent).toBeVisible();
-  await expect(
-    consent.getByRole("button", { name: "Allow these tasks", exact: true }),
-  ).toBeFocused();
+  await expect(consent.getByRole("heading")).toBeFocused();
   expect(mock.calls).toHaveLength(0);
 
   await releaseEnterOutsidePage(page);
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(consent).toHaveCount(0);
   await expect(

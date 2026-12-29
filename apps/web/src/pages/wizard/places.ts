@@ -686,7 +686,7 @@ export async function placesPage(
       f.wrapper.style.flex = "1 1 160px";
       identity.append(f.wrapper);
     }
-    selmaho.element.style.flex = "1 1 160px";
+    selmaho.element.classList.add("editor-word-class");
     identity.append(selmaho.element);
     main.append(identity, formStatus.wrapper);
   }
@@ -2598,10 +2598,9 @@ export function stringListEditor(
     const name = opts.rowLabel(rows.length);
     const f = field(name, {
       value: value ?? "",
-      wrapperClass: "",
+      wrapperClass: "field-row-input",
       placeholder: opts.placeholder,
     });
-    f.wrapper.style.flex = "1 1 auto";
     const inherited =
       value !== null && !value.trim() ? p("From the original", "meta") : null;
     f.input.addEventListener("input", () => {
@@ -2612,7 +2611,7 @@ export function stringListEditor(
     holder.append(
       el(
         "div",
-        { style: "display:flex;gap:8px;align-items:flex-end" },
+        { class: "field-row" },
         f.wrapper,
         inherited,
         button(
