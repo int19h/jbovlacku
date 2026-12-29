@@ -85,7 +85,9 @@ for (const width of [390, 1280]) {
       await page
         .getByRole("checkbox", { name: "Include retired results" })
         .check();
-      await expect(retired.getByText("status: retired")).toBeVisible();
+      await expect(
+        retired.getByText("Retired result", { exact: true }),
+      ).toBeVisible();
       await expect(retired.locator(".text")).toHaveText("Only retired match");
       await expect(active.locator(".text")).toHaveText("Active match");
       await active.screenshot({
@@ -104,7 +106,9 @@ for (const width of [390, 1280]) {
         await page.goto("/search?q=needle&lang=en");
         const row = rowFor(page, "broda");
         await expect(row.locator(".text")).toHaveText("Retired match");
-        await expect(row.getByText("status: retired")).toHaveCount(0);
+        await expect(
+          row.getByText("Retired result", { exact: true }),
+        ).toHaveCount(0);
         await expect(rowFor(page, "brode")).toHaveCount(1);
         await expect(
           page.getByText(/Publication status is unknown/),

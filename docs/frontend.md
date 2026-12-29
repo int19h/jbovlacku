@@ -552,7 +552,7 @@ Older packages without that evidence cannot establish known words. A visible not
 Evidence for a different selected view also cannot establish known words. The notice names its server-view limit and says that Definitions comes first.
 It offers remote search for the chosen view without asking for another download. No local query reaches a server to resolve missing evidence.
 For the selected view, known retired definitions only match when “Include retired results” is on.
-If the preview is retired, the row labels it as retired in the package snapshot.
+If the package places the preview in its retired results, the row labels it “Retired result”.
 If the package has no status for the selected view, the search keeps those matches and says that their status is unknown.
 Pattern queries show only Lojban words.
 

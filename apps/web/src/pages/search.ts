@@ -991,16 +991,17 @@ function hitRow(
   if (kind && kind !== "unknown") line1.append(text(kindLabel(kind), "meta"));
   if (
     hit.preview &&
-    hit.preview.status !== "active" &&
-    (remote || hit.preview.status !== "unavailable")
+    (remote ? hit.preview.status !== "active" : hit.preview.status === "retired")
   )
     line1.append(
       el("span", {
         class: "meta",
-        text: `status: ${hit.preview.status === "deprecated" ? "retired" : hit.preview.status}`,
+        text: remote
+          ? `status: ${hit.preview.status === "deprecated" ? "retired" : hit.preview.status}`
+          : "Retired result",
         title: remote
           ? "The status of this publication in this view."
-          : "The status in this package's snapshot.",
+          : "This package lists the definition under retired results.",
       }),
     );
   const selmaho = el("span", { class: "meta", lang: "jbo" });
