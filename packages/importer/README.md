@@ -120,12 +120,16 @@ Each claim names its source field and remains unreviewed without an automatic en
 The sanitized SQL dump contains no aggregate definition scores or individual votes.
 Keyword-placement scores remain separate source evidence.
 An importer signature establishes neither historical authorship nor rights to distribute source content.
-Rights remain unknown under this extraction.
+Rights stay unknown by default. To cite Lensisku’s notice, add `--lensisku-public-domain` to the SQL command.
+The option applies to new definitions and their notes, glosses, and etymology. It applies only to the exact Lensisku source origin.
+The notice records what the importer reports about the source. It does not prove historical consent.
+The list command has no notice option. A reused definition keeps its signed rights on either command.
 
 The SQL command accepts the pinned archive TOML manifest or an extraction manifest in JSON.
 It compares the source digest and byte length before extraction.
 The manifest `url` is a signed HTTPS address or a local `file:` URL. A `file:` URL stays in the archive, and the signed records name no address for it.
 The source archive retains the original manifest and a reference to the exact external dump.
+It also saves the run manifest with `lensisku_public_domain` and `notice_sha256`. Keep both manifests.
 Keep the external dump available at that path. The proposal does not contain a copy of its source bytes.
 Use a distinct immutable file for each later SQL snapshot.
 The command refuses a new digest at a path that an earlier archive reference uses.
@@ -195,6 +199,9 @@ The journal keeps each publication's comparison values separately from its signe
 SQL can add place numbers and keyword languages to those values.
 If only earlier publications match and several fit, the importer keeps the selection and reports the ambiguity.
 Failed and ambiguous rows do not enter the successful observation history.
+
+Both commands propose a view with `simple-routes-shun-v1` and `work` set to `200000`.
+A public shun stops influence that reaches its target through the shunner. Independent routes still count.
 
 Both commands append a run record and retain separate observations for source reversions.
 The REST adapter reads the shared SQLite journal into memory.

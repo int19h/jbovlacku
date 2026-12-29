@@ -674,6 +674,22 @@ test("SQL imports keep acute cmevla display, source spelling, and plain identity
   );
 });
 
+test("SQL keeps the same parent for a stress-only spelling change", async () => {
+  const input = await setup();
+  await importSqlSnapshot(input);
+  const first = await selectedDefinition(input.output, 74481);
+  await updateSource(input, tableMutation(fixture, "valsi", (fields) => {
+    if (fields[0] === "26591") fields[1] = "tést";
+    return fields;
+  }));
+  const result = await importSqlSnapshot(input);
+  assert.equal(result.report.revised, 1);
+  const revised = await selectedDefinition(input.output, 74481);
+  assert.equal(revised.body.word.spelling, "tést");
+  assert.equal(revised.envelope.header.action.word, first.envelope.header.action.word);
+  assert.deepEqual(revised.envelope.header.action.parents, [first.envelope.id]);
+});
+
 function withSyntheticRelatedRows(bytes: Buffer): Buffer {
   return Buffer.from(
     bytes

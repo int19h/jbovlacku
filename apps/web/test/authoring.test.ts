@@ -482,7 +482,7 @@ test("the full editor preserves every structured field and supports manual headw
   await expect(page.getByText(/Revision of jve1:/)).toBeVisible();
 });
 
-test("revising an imported definition keeps the parent, cites it, copies the rights notice, and inherits no judgments", async ({
+test("revising an import with unknown rights cites its parent and inherits no judgments", async ({
   page,
 }) => {
   const f = fixture();
@@ -510,12 +510,10 @@ test("revising an imported definition keeps the parent, cites it, copies the rig
   await expect(page.getByLabel("Source 1 record")).toHaveValue(
     f.definitions.imported,
   );
-  await expect(page.getByLabel("Source 2 position")).toHaveValue(
-    "footer.publicDomainNotice",
-  );
+  await expect(page.getByLabel("Source 2 position")).toHaveCount(0);
   await expect(
     page.getByText("Required for a revision of imported text"),
-  ).toHaveCount(2);
+  ).toHaveCount(1);
   await typeRichText(
     page.getByRole("textbox", { name: "Definition text" }),
     "① is a library of books ②, revised.",
@@ -527,7 +525,7 @@ test("revising an imported definition keeps the parent, cites it, copies the rig
   await page.getByRole("button", { name: "Review" }).click();
   await expect(
     page.getByText(
-      "The imported text keeps its source rights claim and attribution through the parent link and sources.",
+      "The rights to the imported text are unknown. Your CC0 release covers only your own text.",
     ),
   ).toBeVisible();
   await page.locator("aside").getByRole("button", { name: "Publish" }).click();
@@ -542,7 +540,7 @@ test("revising an imported definition keeps the parent, cites it, copies the rig
   expect(publish.body).not.toHaveProperty("legacy");
   expect(publish.body.license.expression).toBe("CC0-1.0");
   expect(publish.body.sources[0].event).toBe(f.definitions.imported);
-  expect(publish.body.sources.at(-1).locator).toBe("footer.publicDomainNotice");
+  expect(publish.body.sources.some((source: { locator: string }) => source.locator === "footer.publicDomainNotice")).toBe(false);
   // The revision shows beside the import with its own endorsement only.
   const articles = page.locator("article.definition");
   await expect(articles).toHaveCount(2);
@@ -558,6 +556,64 @@ test("revising an imported definition keeps the parent, cites it, copies the rig
   const original = articles.filter({ hasText: "x1 is a library" });
   await expect(original.getByText(/Revision proposed by/)).toBeVisible();
   await expect(original.getByText("arj", { exact: true })).toBeVisible();
+});
+
+test("a restored revision checks the signed parent before copying the Lensisku notice", async ({ page }) => {
+  await createIdentity(page);
+  const original = fixture().definitions.imported;
+  const parent = await page.evaluate(async ({ original, corePath }) => {
+    const { loadDefinition } = await import(String("/src/data/api.ts"));
+    const { createEvent } = await import(corePath);
+    const { LENSISKU_RIGHTS_REFERENCE: notice } = await import(String("/src/model/draft.ts"));
+    const { envelope, body } = await loadDefinition(original);
+    const carrier = createEvent(new Uint8Array(32).fill(137), [], "a".repeat(31) + "b",
+      envelope.header.action, {
+        ...body,
+        license: { expression: "LicenseRef-Lensisku-Public-Domain", url: notice.url, attribution: "" },
+        legacy: { ...body!.legacy, source: "https://lensisku.lojban.org", extraction: "lensisku-sql-fidelity-v3" },
+        sources: [notice],
+      });
+    const response = await fetch("/api/v1/events", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(carrier),
+    });
+    if (!response.ok) throw new Error(await response.text());
+    return { id: carrier.envelope.id, hash: carrier.envelope.header.content.hash };
+  }, { original, corePath });
+  await page.goto(`/new/editor?revise=${encodeURIComponent(parent.id)}`);
+  await expect(page.getByLabel("Source 2 position")).toHaveValue("footer.publicDomainNotice");
+  await page.getByRole("button", { name: "Review" }).click();
+  const message = "The importer cites Lensisku’s public-domain notice. Your CC0 release covers only your own text.";
+  await expect(page.getByText(message, { exact: true })).toBeVisible();
+
+  const bodyRoute = `**/api/v1/bodies/${encodeURIComponent(parent.hash)}*`;
+  for (const result of [{ status: 404 }, { json: { text: [["A different body."]] } }]) {
+    await page.route(bodyRoute, (route) => route.fulfill(result));
+    await page.reload();
+    await expect(page.getByText(/The signed parent could not be read/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
+    await page.unroute(bodyRoute);
+  }
+  await page.reload();
+  await expect(page.getByText(message, { exact: true })).toBeVisible();
+  await page.locator("aside").getByRole("button", { name: "Publish" }).click();
+  const unlock = page.getByRole("dialog", { name: "Unlock your key" });
+  await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
+  await unlock.getByRole("button", { name: "Unlock" }).click();
+  await acceptFirstSignature(page);
+  await expect(page).toHaveTitle("ckusro · jbovlacku");
+  const [{ transport }] = await outboxActions(page);
+  expect(transport.body.license.expression).toBe("CC0-1.0");
+  expect(transport.body.sources.filter((source: { locator: string }) => source.locator === "footer.publicDomainNotice")).toEqual([
+    {
+      label: "All content is public domain. By submitting content, you agree to place it in the public domain to the fullest extent allowed by local law.",
+      url: "https://github.com/lojban/lensisku/blob/d5a12821ed1e8c24ede711b63625b0782d2f6ae8/frontend/src/locales/en.json#L362",
+      locator: "footer.publicDomainNotice",
+    },
+  ]);
+  await page.goto(`/definition/${encodeURIComponent(transport.envelope.id)}`);
+  await expect(page.getByText(message, { exact: true })).toBeVisible();
+  await expect(page.getByText("Imported publication signed by")).toBeVisible();
 });
 
 test("a standalone rafsi claim shows competing words, signs the claim with its pair blessing, and the rafsi page lists both", async ({

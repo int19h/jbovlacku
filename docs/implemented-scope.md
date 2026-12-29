@@ -318,7 +318,9 @@ The Lojban quotation guard preserves nested quotes and quoted closing markers.
 Mathematical expressions stay literal when the [finite operator guards](format.md#placeholder-conversion-during-import) recognize them.
 New SQL and REST publications omit derived vectors and caches with explicit source limitations.
 REST publications also omit viewer-specific values.
-The current importer records unknown rights. The [source-notice convention](format.md#remaining-body-fields) remains a target change.
+The importer records unknown rights by default. The SQL command accepts `--lensisku-public-domain` for the exact Lensisku origin.
+The run manifest records the choice. The notice covers new definitions, notes, glosses, and etymology and does not prove historical consent.
+Reused definitions keep their signed rights. Both commands propose `simple-routes-shun-v1` with `work` set to `200000`.
 
 The committed Node adapter test uses one signed profile event. Importer tests include a two-row fixture derived from a pinned 2,429-row API capture.
 
@@ -357,7 +359,7 @@ Blanks take the free numbers in order. The count is the highest place number, an
 Meaning treats only a backslash before a circled numeral as an escape. It preserves every other backslash.
 The Places step and the full editor offer hideable advice above three declared places, with firmer text above five.
 A repeating tail counts once. The advice applies to every word type and never blocks publication or enters signed records.
-Revise copies a publication into a new draft with its exact parent and keeps every field: links, code, operands, literal circled characters, every gloss with its language and sense, every derivation, and the frame role. The page names the only changes a native revision makes. A revision of imported text cites the imported publication and copies the source-rights reference once.
+Revise copies a publication into a new draft with its exact parent and keeps every field: links, code, operands, literal circled characters, every gloss with its language and sense, every derivation, and the frame role. The page names the only changes a native revision makes. A revision of imported text cites the authenticated parent and copies its notice once if the parent supplies the exact Lensisku evidence.
 
 Rich-text fields use accessible ProseMirror editors. Places and operands appear as named inline chips. Code and links keep separate inline nodes. Untouched fields retain their exact stored values.
 Word-link and derivation spelling advice never blocks a format-valid reference. Invalid references show plain error sentences.

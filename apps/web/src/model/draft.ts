@@ -1,3 +1,5 @@
+import { LENSISKU_NOTICE } from "../../../../packages/core/src/lensisku-rights.ts";
+import { importCitation, importsWithNotice, isLensiskuNotice } from "./import-rights.ts";
 import { numberMeaningParts } from "../../../../packages/core/src/place-assistance.ts";
 import { editedRich, richHasContent, richValue } from "./rich-values.ts";
 import { circledPlace } from "./place-glyphs.ts";
@@ -82,14 +84,7 @@ export const CC0_LICENSE = {
   url: "https://creativecommons.org/publicdomain/zero/1.0/",
   attribution: "",
 } as const;
-/** The source-rights reference that a revision of imported Lensisku text copies. */
-export const LENSISKU_RIGHTS_REFERENCE: SourceReference = {
-  label:
-    "All content is public domain. By submitting content, you agree to place it in the public domain to the fullest extent allowed by local law.",
-  url: "https://github.com/lojban/lensisku/blob/d5a12821ed1e8c24ede711b63625b0782d2f6ae8/frontend/src/locales/en.json#L362",
-  event: null,
-  locator: "footer.publicDomainNotice",
-};
+export { LENSISKU_NOTICE as LENSISKU_RIGHTS_REFERENCE };
 /** Shortcut choices for "Kind of thing". They are not a closed schema. */
 export type KindChoice =
   | "unspecified"
@@ -2590,27 +2585,15 @@ export function draftFromBody(
   };
   const frame = body.frame;
   const legacy = body.legacy as { source?: string } | null;
-  const sources: DraftSource[] = body.sources.map((s) => ({
+  const sources: DraftSource[] = body.sources.filter((s) => !isLensiskuNotice(s)).map((s) => ({
     ...s,
     ...(s.label.trim() ? {} : { fromParent: true as const }),
   }));
   let revisedImport: Draft["revisedImport"] = null;
   if (origin === "import") {
-    // The parent link keeps the imported attribution. The revision cites the exact
-    // imported publication and copies the source-rights reference once.
     revisedImport = { event: parentId, source: legacy?.source ?? "import" };
-    sources.unshift({
-      label: `Imported publication revised by this definition`,
-      url: null,
-      event: parentId,
-      locator: null,
-    });
-    const rights = LENSISKU_RIGHTS_REFERENCE;
-    if (
-      legacy?.source?.includes("lensisku") &&
-      !sources.some((s) => s.url === rights.url && s.locator === rights.locator)
-    )
-      sources.push({ ...rights });
+    sources.unshift(importCitation(parentId));
+    if (importsWithNotice(body, origin)) sources.push({ ...LENSISKU_NOTICE });
   }
   const tailHint = frame?.tail?.type_hints[0] ?? null;
   const spelling = body.word.spelling;

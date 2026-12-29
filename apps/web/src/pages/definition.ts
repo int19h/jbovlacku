@@ -1,3 +1,4 @@
+import { hasExactNotice, importRightsMessage, importsWithNotice } from "../model/import-rights.ts";
 import { interpretDefinition } from "../../../../packages/core/src/browser.ts";
 import { sameValue } from "../model/comparison.ts";
 import {
@@ -281,6 +282,19 @@ export async function definitionPage(
         "small",
       ),
     );
+  if (definition.body && definition.envelope.header.action.origin === "native")
+    for (const parentId of definition.envelope.header.action.parents as string[]) {
+      if (!definition.body.sources.some((source) => source.event === parentId)) continue;
+      const parent = await loadDefinition(parentId, undefined, { signal: context.signal }).catch(() => null);
+      if (!context.live()) return;
+      if (parent?.envelope.header.action.origin !== "import" ||
+          parent.envelope.header.action.kind !== "definition.publish") continue;
+      main.append(
+        p(importRightsMessage(importsWithNotice(parent.body, "import") && hasExactNotice(definition.body.sources)), "meta"),
+        el("p", { class: "meta" }, text("Imported publication signed by "), identityLink(parent.envelope.header.issuer)),
+      );
+      break;
+    }
   const compareTo = route.params.get("compare");
   if (compareTo && eventId(compareTo)) {
     try {

@@ -1921,8 +1921,7 @@ export async function placesPage(
           );
         const fixed =
           draft.revisedImport &&
-          (source.event === draft.revisedImport.event ||
-            source.locator === "footer.publicDomainNotice");
+          source.event === draft.revisedImport.event;
         if (fixed)
           row.append(text("Required for a revision of imported text", "meta"));
         else

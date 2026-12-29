@@ -332,7 +332,7 @@ test("variadic and context frames and type hints round-trip through the body", (
   assert.deepEqual(again.body!.classification, body!.classification);
 });
 
-test("a revision of imported text cites the imported publication and copies the rights reference", () => {
+test("a revision cites an imported publication with unknown rights without adding a notice", () => {
   const imported = draftToBody(
     newDraft({
       spelling: "ckusro",
@@ -354,7 +354,7 @@ test("a revision of imported text cites the imported publication and copies the 
   const draft = draftFromBody(legacy, parent, "import");
   assert.deepEqual(draft.parents, [parent]);
   assert.equal(draft.sources[0].event, parent);
-  assert.deepEqual(draft.sources.at(-1), LENSISKU_RIGHTS_REFERENCE);
+  assert.ok(!draft.sources.some((source) => source.locator === LENSISKU_RIGHTS_REFERENCE.locator));
   const { body } = draftToBody(draft);
   assert.equal(body!.license.expression, "CC0-1.0");
   assert.equal(body!.license.attribution, "");
@@ -2227,12 +2227,16 @@ test("a revision of an imported parent that already carries the rights reference
       { ...LENSISKU_RIGHTS_REFERENCE },
     ],
     license: {
-      expression: "unknown",
-      url: null,
+      expression: "LicenseRef-Lensisku-Public-Domain",
+      url: LENSISKU_RIGHTS_REFERENCE.url,
       attribution: "Lensisku source author unknown",
     },
-    legacy: { source: "https://lensisku.invalid" },
-  } as never;
+    legacy: {
+      source: "https://lensisku.lojban.org",
+      extraction: "lensisku-sql-fidelity-v3",
+      record: { kind: "definition", id: 4 },
+    },
+  };
   const parentId = "jve1:" + "f".repeat(64);
   const draft = draftFromBody(parent, parentId, "import");
   const { body } = draftToBody(draft);
@@ -2253,6 +2257,23 @@ test("a revision of an imported parent that already carries the rights reference
     locator: " p ",
   });
   assert.deepEqual(body!.sources[2], LENSISKU_RIGHTS_REFERENCE);
+  for (const notices of [
+    [{ ...LENSISKU_RIGHTS_REFERENCE, label: "A different claim" }],
+    [{ ...LENSISKU_RIGHTS_REFERENCE, url: "https://example.org/notice" }],
+    [LENSISKU_RIGHTS_REFERENCE, LENSISKU_RIGHTS_REFERENCE],
+  ]) {
+    const unverified = { ...parent, sources: [parent.sources[0], ...notices] };
+    const revision = draftFromBody(unverified, parentId, "import");
+    assert.deepEqual(revision.sources, draft.sources.slice(0, 2));
+  }
+  for (const source of ["https://lensisku.lojban.org.example", "https://lensisku.lojban.org"]) {
+    const unknown = {
+      ...parent,
+      legacy: { ...parent.legacy, source },
+      license: { ...parent.license, ...(source === parent.legacy.source ? { url: null } : {}) },
+    };
+    assert.deepEqual(draftFromBody(unknown, parentId, "import").sources, draft.sources.slice(0, 2));
+  }
 });
 
 test("a place above 50 keeps one literal form through removal and mode changes", () => {
