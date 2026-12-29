@@ -189,11 +189,17 @@ For another comparison, copy the retained journal into another new scratch direc
 Its estimate covers the proposal and staging only. It also has no budget unless you pass `--budget-bytes`.
 It does not load or start a service. Compare the exported carriers before using the result.
 
+Both commands use the same rule to keep, return to, or publish a definition.
+The journal keeps each publication's comparison values separately from its signed record.
+SQL can add place numbers and keyword languages to those values.
+If an older state matches several publications, the importer keeps the selection and reports the ambiguity.
+Failed and ambiguous rows do not enter the successful observation history.
+
 Both commands append a run record and retain separate observations for source reversions.
 The REST adapter reads the shared SQLite journal into memory.
 The SQL extraction continues to stream carriers and use disk storage for joins.
 The journal indexes observations by record and run.
-The journal uses the format name `jbovlacku-import-ledger-v2`.
+The journal uses the format name `jbovlacku-import-ledger-v3`.
 If a write stops before commit, SQLite can roll it back when the importer opens the journal.
 
 If a directory contains an older import journal, start with a new output directory.

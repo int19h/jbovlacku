@@ -196,18 +196,18 @@ async function commitJournal(
       for (const [record, entry] of Object.entries(result.journal.entries)) {
         for (const version of entry.versions)
           db.prepare(
-            "INSERT INTO versions VALUES(?,?,?,?,?) ON CONFLICT(event) DO UPDATE SET digest=excluded.digest,lexical=excluded.lexical",
+            "INSERT INTO versions VALUES(?,?,?,?,?,?) ON CONFLICT(event) DO UPDATE SET comparison=excluded.comparison",
           ).run(
             Number(record),
             version.digest,
             canonical(version.lexical),
             canonical(version.carrier),
             version.carrier.envelope.id,
+            canonical(version.comparison),
           );
-        db.prepare("INSERT OR REPLACE INTO entries VALUES(?,?,?)").run(
+        db.prepare("INSERT OR REPLACE INTO entries VALUES(?,?)").run(
           Number(record),
           entry.selected,
-          canonical(entry.baseline),
         );
         const oldCount = observationCounts.get(Number(record)) ?? 0;
         // Each REST run retains exact source coverage and an archive reference.
