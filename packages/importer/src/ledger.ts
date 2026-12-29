@@ -1,3 +1,4 @@
+import type { Comparison } from "./decision.ts";
 import { rafsiClaimKey } from "./fidelity.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ import {
   type Lexical,
 } from "./index.ts";
 
-export const LEDGER_FORMAT = "jbovlacku-import-ledger-v2";
+export const LEDGER_FORMAT = "jbovlacku-import-ledger-v3";
 const parse = <T>(text: string): T => JSON.parse(canonicalize(utf8(text))) as T;
 const digest = (value: unknown) => contentHash(utf8(canonical(value)));
 
@@ -85,7 +86,7 @@ export function openLedger(
           );
       }
       db.exec(
-        "CREATE TABLE IF NOT EXISTS versions(record INTEGER,digest TEXT,lexical TEXT,carrier TEXT,event TEXT PRIMARY KEY); CREATE INDEX IF NOT EXISTS versions_record ON versions(record,digest); CREATE TABLE IF NOT EXISTS entries(record INTEGER PRIMARY KEY,selected TEXT,baseline TEXT); CREATE TABLE IF NOT EXISTS views(event TEXT PRIMARY KEY,body TEXT,carrier TEXT); CREATE TABLE IF NOT EXISTS unresolved(snapshot TEXT,record INTEGER,locator TEXT,reason TEXT);",
+        "CREATE TABLE IF NOT EXISTS versions(record INTEGER,digest TEXT,lexical TEXT,carrier TEXT,event TEXT PRIMARY KEY,comparison TEXT NOT NULL); CREATE INDEX IF NOT EXISTS versions_record ON versions(record,digest); CREATE TABLE IF NOT EXISTS entries(record INTEGER PRIMARY KEY,selected TEXT); CREATE TABLE IF NOT EXISTS views(event TEXT PRIMARY KEY,body TEXT,carrier TEXT); CREATE TABLE IF NOT EXISTS unresolved(snapshot TEXT,record INTEGER,locator TEXT,reason TEXT);",
       );
       db.exec(
         "CREATE TABLE IF NOT EXISTS rafsi_claims(event TEXT PRIMARY KEY,claim_key TEXT UNIQUE NOT NULL,carrier TEXT NOT NULL)",
@@ -212,11 +213,12 @@ export function journalFromLedger(
       .map((version) => ({
         lexical: parse<Lexical>(version.lexical as string),
         digest: version.digest as string,
+        comparison: parse<Comparison>(version.comparison as string),
         carrier: parse<Carrier>(version.carrier as string),
       }));
     journal.entries[String(row.record)] = {
       selected: row.selected as string,
-      baseline: parse<Lexical>(row.baseline as string),
+      baseline: versions.find(({ carrier }) => carrier.envelope.id === row.selected)!.comparison.lexical,
       versions,
       observations: db
         .prepare(

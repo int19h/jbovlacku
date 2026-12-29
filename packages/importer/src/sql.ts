@@ -1,3 +1,12 @@
+import {
+  ambiguousReturn,
+  checkDefinition,
+  coverage,
+  decidePublication,
+  revisionParents,
+  type Comparison,
+  type Lexical,
+} from "./decision.ts";
 import { convertPlaces } from "./places.ts";
 import {
   displayUsername,
@@ -27,7 +36,6 @@ import {
   createEvent,
   identityFromSeed,
   isHttpsAddress,
-  omitDefinitionDefaults,
   prepareAdmission,
   prepareSelection,
   utf8,
@@ -117,24 +125,6 @@ const TABLES = new Set([
   "etymology",
   "example",
 ]);
-const FIELDS = [
-  "word",
-  "language",
-  "text",
-  "notes",
-  "etymology",
-  "classification",
-  "labels",
-  "glosses",
-  "place_keywords",
-  "place_keyword_indices",
-  "official_rafsi",
-  "experimental_rafsi",
-] as const;
-type Lexical = Record<
-  (typeof FIELDS)[number],
-  { known: unknown } | { unknown: true }
->;
 type Row = Record<string, any>;
 class SourceRowError extends Error {}
 const omittedColumn = (key: string) =>
@@ -617,7 +607,7 @@ function extract(
   row: Row,
   manifest: SqlManifest,
   output: SqlReport,
-): { body: Row; lexical: Lexical } {
+): { body: Row; comparison: Comparison } {
   const id = integer(row.definitionid);
   assertComplete(stage, "definitions", id);
   for (const table of [
@@ -921,7 +911,18 @@ function extract(
       limitations,
     },
   };
-  return { body, lexical };
+  return {
+    body,
+    comparison: {
+      lexical,
+      sqlKeywords: {
+        values: sorted(mappings.map(({ place, word, meaning, language }) => ({
+          place, word, meaning, language,
+        }))),
+        snapshot: manifest.sha256,
+      },
+    },
+  };
 }
 
 /** Run a core spelling rule. The core throws a string if it refuses the source text. */
@@ -934,53 +935,13 @@ function sourceSpelling(rule: () => string): string {
     throw error;
   }
 }
-function glossEvidenceMatches(
-  a: Lexical,
-  prior: Row,
-  b: Lexical,
-  current: Row,
-): boolean {
-  if (!("known" in a.glosses) || !("known" in b.glosses)) return true;
-  if (
-    !Array.isArray(prior.legacy?.original?.keywordmapping) ||
-    !Array.isArray(current.legacy?.original?.keywordmapping)
-  )
-    return true;
-  const glosses = (body: Row) =>
-    sorted(
-      (body.glosses ?? []).map((gloss: Row) => ({
-        word: gloss.text,
-        meaning: gloss.sense ?? null,
-        language: gloss.language,
-      })),
-    );
-  return same(glosses(prior), glosses(current));
-}
-function precedingContext(
-  db: DatabaseSync,
-  record: number,
-  current: Carrier | undefined,
-  body: Row,
-): string[] {
-  const sameContext = (candidate: Carrier) =>
-    same(candidate.body.word, body.word) &&
-    candidate.body.language === body.language;
-  if (current && sameContext(current)) return [current.envelope.id];
+function* observedPublications(db: DatabaseSync, record: number) {
   for (const version of db
     .prepare(
       "SELECT versions.carrier FROM observations JOIN versions ON observations.event=versions.event WHERE observations.record=? ORDER BY observations.run DESC",
     )
-    .iterate(record)) {
-    const candidate = JSON.parse(version.carrier as string) as Carrier;
-    if (sameContext(candidate)) return [candidate.envelope.id];
-  }
-  for (const version of db
-    .prepare("SELECT carrier FROM versions WHERE record=? ORDER BY rowid DESC")
-    .iterate(record)) {
-    const candidate = JSON.parse(version.carrier as string) as Carrier;
-    if (sameContext(candidate)) return [candidate.envelope.id];
-  }
-  return [];
+    .iterate(record))
+    yield JSON.parse(version.carrier as string) as Carrier;
 }
 
 /** Use the same source checks and reuse rules before the budget and signing. */
@@ -997,6 +958,7 @@ function planDefinition(
   journal: DatabaseSync,
   id: number,
   manifest: SqlManifest,
+  importer: string,
   result: SqlReport,
 ) {
   const rows = getRows(stage, "definitions", "source_id", id);
@@ -1009,80 +971,48 @@ function planDefinition(
     }
     result.duplicates += rows.length - 1;
   }
-  const { body, lexical } = extract(stage, rows[0], manifest, result);
-  sourceSpelling(() => wordId(body.word));
+  const { body, comparison } = extract(stage, rows[0], manifest, result);
+  const word = sourceSpelling(() => wordId(body.word));
+  const lexical = comparison.lexical;
   const lexicalDigest = digest(lexical);
-  const entry = journal
-    .prepare("SELECT * FROM entries WHERE record=?")
-    .get(id) as any;
-  const current = entry
-    ? (journal
-        .prepare("SELECT * FROM versions WHERE event=?")
-        .get(entry.selected) as any)
-    : undefined;
-  const baseline: Lexical | undefined = entry
-    ? JSON.parse(entry.baseline)
-    : undefined;
+  const selected = journal
+    .prepare("SELECT selected FROM entries WHERE record=?")
+    .get(id)?.selected as string | undefined;
+  const current = selected && journal
+    .prepare("SELECT carrier FROM versions WHERE event=?")
+    .get(selected);
+  const history = journal
+    .prepare("SELECT event,comparison FROM versions WHERE record=?")
+    .all(id)
+    .map((row) => ({
+      event: row.event as string,
+      comparison: JSON.parse(row.comparison as string) as Comparison,
+    }));
+  const decision = decidePublication(comparison, selected, history);
+  if (decision.kind === "ambiguous") throw new SourceRowError(ambiguousReturn);
   if (
     current &&
     !same(
       body.legacy.attribution,
-      JSON.parse(current.carrier).body.legacy.attribution,
+      JSON.parse(current.carrier as string).body.legacy.attribution,
     )
   )
     result.notices.push(
       `Definition ${id}: attribution or source dates changed. This provenance observation does not create a lexical edit.`,
     );
-  const conflict = (a: Lexical, b: Lexical) =>
-    FIELDS.some(
-      (field) =>
-        "known" in a[field] && "known" in b[field] && !same(a[field], b[field]),
-    );
-  let reuse: { event: string; disposition: "reused" | "reverted" } | undefined;
-  if (
-    entry &&
-    !conflict(baseline!, lexical) &&
-    glossEvidenceMatches(
-      JSON.parse(current.lexical),
-      JSON.parse(current.carrier).body,
-      lexical,
-      body,
-    )
-  ) {
-    reuse = { event: entry.selected, disposition: "reused" };
-  } else {
-    const old = journal
-      .prepare("SELECT * FROM versions WHERE record=? AND digest=?")
-      .all(id, lexicalDigest)
-      .filter((version) =>
-        glossEvidenceMatches(
-          JSON.parse(version.lexical as string),
-          JSON.parse(version.carrier as string).body,
-          lexical,
-          body,
-        ),
-      );
-    if (old.length > 1)
-      throw new Error(
-        "The SQL journal contains ambiguous publication reuse associations.",
-      );
-    if (old.length === 1)
-      reuse = { event: old[0].event as string, disposition: "reverted" };
+  if (decision.kind === "publish" && current)
+    body.sources.push({
+      label: "Prior imported source version",
+      url: null,
+      event: selected,
+      locator: `definitions/definitionid=${id}`,
+    });
+  try {
+    checkDefinition(body, word, importer);
+  } catch (error) {
+    throw new SourceRowError(error instanceof Error ? error.message : String(error));
   }
-  if (!reuse) {
-    if (current)
-      body.sources.push({
-        label: "Prior imported source version",
-        url: null,
-        event: entry.selected,
-        locator: `definitions/definitionid=${id}`,
-      });
-    if (Buffer.byteLength(canonical(omitDefinitionDefaults(body))) > 256 * 1024)
-      throw new SourceRowError(
-        "The retained definition and source history exceed the 256 KiB body limit.",
-      );
-  }
-  return { body, lexical, lexicalDigest, entry, current, baseline, reuse };
+  return { body, word, comparison, lexicalDigest, prior: selected, decision, row: rows[0] };
 }
 
 async function requireCheckScratch(output: string) {
@@ -1656,21 +1586,22 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
           journal,
           group.source_id as number,
           manifest,
+          importer,
           report(),
         );
         plannedRecords.add(group.source_id as number);
-        if (!planned.reuse) newPublications++;
-        const retainedVersion = planned.reuse
+        if (planned.decision.kind === "publish") newPublications++;
+        const retainedVersion = planned.decision.kind !== "publish"
           ? journal
               .prepare("SELECT carrier,lexical FROM versions WHERE event=?")
-              .get(planned.reuse.event)
+              .get(planned.decision.event)
           : undefined;
         const selectedBody = retainedVersion
           ? JSON.parse(retainedVersion.carrier as string)
           : { body: planned.body };
         const selectedLexical = retainedVersion
           ? JSON.parse(retainedVersion.lexical as string)
-          : planned.lexical;
+          : planned.comparison.lexical;
         planClaims(selectedBody as Carrier, selectedLexical);
       } catch (error) {
         if (!(error instanceof SourceRowError)) throw error;
@@ -1725,35 +1656,25 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
         seen.add(id);
         journal.exec("SAVEPOINT source_row");
         try {
-          const {
-            body,
-            lexical,
-            lexicalDigest,
-            entry,
-            current,
-            baseline,
-            reuse,
-          } = planDefinition(stage, journal, id, manifest, result);
+          const { body, word, comparison, lexicalDigest, prior, decision, row } =
+            planDefinition(stage, journal, id, manifest, importer, result);
           let selected: string;
-          let disposition: string;
-          if (reuse) {
-            selected = reuse.event;
-            disposition = reuse.disposition;
-            result[reuse.disposition]++;
+          let disposition: "added" | "revised" | "reused" | "reverted";
+          if (decision.kind !== "publish") {
+            selected = decision.event;
+            disposition = decision.kind;
+            result[decision.kind]++;
+            journal.prepare("UPDATE versions SET comparison=? WHERE event=?")
+              .run(canonical(decision.comparison), selected);
           } else {
             const carrier = sign(
               journal,
               options.seed,
               {
                 kind: "definition.publish",
-                word: wordId(body.word),
+                word,
                 language: body.language,
-                parents: precedingContext(
-                  journal,
-                  id,
-                  current ? JSON.parse(current.carrier) : undefined,
-                  body,
-                ),
+                parents: revisionParents(word, body.language, observedPublications(journal, id)),
                 origin: "import",
               },
               body,
@@ -1761,36 +1682,19 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
             );
             selected = carrier.envelope.id;
             journal
-              .prepare("INSERT INTO versions VALUES(?,?,?,?,?)")
+              .prepare("INSERT INTO versions VALUES(?,?,?,?,?,?)")
               .run(
                 id,
                 lexicalDigest,
-                canonical(lexical),
+                canonical(comparison.lexical),
                 canonical(carrier),
                 selected,
+                canonical(comparison),
               );
-            disposition = entry ? "revised" : "added";
-            if (entry) result.revised++;
-            else result.added++;
+            disposition = prior ? "revised" : "added";
+            result[disposition]++;
           }
-          journal
-            .prepare("INSERT OR REPLACE INTO entries VALUES(?,?,?)")
-            .run(
-              id,
-              selected,
-              canonical(
-                entry && disposition === "reused"
-                  ? Object.fromEntries(
-                      FIELDS.map((field) => [
-                        field,
-                        "known" in lexical[field]
-                          ? lexical[field]
-                          : baseline![field],
-                      ]),
-                    )
-                  : lexical,
-              ),
-            );
+          journal.prepare("INSERT OR REPLACE INTO entries VALUES(?,?)").run(id, selected);
           journal
             .prepare("INSERT INTO observations VALUES(?,?,?,?,?,?)")
             .run(
@@ -1807,10 +1711,11 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
             canonical({
               snapshot: manifest.sha256,
               lexical_digest: lexicalDigest,
-              coverage: FIELDS.filter((field) => "known" in lexical[field]),
+              coverage: coverage(comparison.lexical),
               publication: selected,
               disposition,
               extraction: manifest.extraction,
+              source_values: { valsiid: row.valsiid, time: row.time ?? null },
               original: {
                 archive: manifest.sha256,
                 locator: `definitions/definitionid=${id}`,

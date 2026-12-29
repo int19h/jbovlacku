@@ -1,3 +1,12 @@
+import {
+  ambiguousReturn,
+  checkDefinition,
+  coverage,
+  decidePublication,
+  revisionParents,
+  type Comparison,
+  type Lexical,
+} from "./decision.ts";
 import { convertPlaces } from "./places.ts";
 import {
   displayUsername,
@@ -31,24 +40,7 @@ import {
 } from "./source-json.ts";
 
 export const EXTRACTION = "lensisku-list-fidelity-v3";
-const FIELDS = [
-  "word",
-  "language",
-  "text",
-  "notes",
-  "etymology",
-  "classification",
-  "labels",
-  "glosses",
-  "place_keywords",
-  "place_keyword_indices",
-  "official_rafsi",
-  "experimental_rafsi",
-] as const;
-export type Lexical = Record<
-  (typeof FIELDS)[number],
-  { known: unknown } | { unknown: true }
->;
+export type { Lexical } from "./decision.ts";
 export interface CaptureManifest {
   source: string;
   url: string;
@@ -75,6 +67,7 @@ export interface Carrier {
 }
 interface Version {
   lexical: Lexical;
+  comparison: Comparison;
   digest: string;
   carrier: Carrier;
 }
@@ -89,6 +82,7 @@ interface Entry {
     publication: string;
     disposition: string;
     extraction?: string;
+    source_values: { valsiid: unknown; time: unknown };
     original: unknown;
   }[];
 }
@@ -233,18 +227,6 @@ function extract(
     experimental_rafsi: rafsi("experimental_rafsi"),
   };
 }
-const coverage = (lexical: Lexical) =>
-  FIELDS.filter((field) => "known" in lexical[field]);
-const conflicts = (a: Lexical, b: Lexical) =>
-  FIELDS.some(
-    (field) =>
-      "known" in a[field] && "known" in b[field] && !same(a[field], b[field]),
-  );
-const mergeCoverage = (a: Lexical, b: Lexical): Lexical =>
-  Object.fromEntries(
-    FIELDS.map((field) => [field, "known" in b[field] ? b[field] : a[field]]),
-  ) as Lexical;
-
 function sourceReference(
   manifest: CaptureManifest,
   locator: string,
@@ -285,21 +267,10 @@ function retainedOriginal(row: Record<string, SourceValue>): unknown {
   return escaped ? { $source_object: retained } : Object.fromEntries(retained);
 }
 
-function definition(
+function sourceAccount(
   row: Record<string, SourceValue>,
-  id: number,
   manifest: CaptureManifest,
-  prior: Version | undefined,
-): Record<string, any> {
-  const spelling = stringOrNull(row.valsiword);
-  if (spelling === null || !Object.hasOwn(row, "definition"))
-    throw new Error(
-      "A publication requires the source spelling and definition field.",
-    );
-  const languageId = sourceInteger(row.langid);
-  if (languageId !== 2)
-    throw new Error(`Unmapped source language ID: ${languageId}.`);
-  const locator = `definitions/definitionid=${id}`;
+) {
   const url = new URL(manifest.url);
   const filteredAuthor =
     url.pathname === "/api/jbovlaste/definitions/list"
@@ -315,20 +286,39 @@ function definition(
     throw new Error(
       "The explicit author differs from the numeric capture filter.",
     );
-  const account =
+  return (
     explicitAuthor ??
     (filteredAuthor !== null &&
     /^[1-9][0-9]*$/.test(filteredAuthor) &&
     Number.isSafeInteger(Number(filteredAuthor))
       ? Number(filteredAuthor)
-      : null);
+      : null)
+  );
+}
+
+function definition(
+  row: Record<string, SourceValue>,
+  id: number,
+  manifest: CaptureManifest,
+  prior: Version | undefined,
+  kind: string,
+  account: number | null,
+): Record<string, any> {
+  const spelling = stringOrNull(row.valsiword);
+  if (spelling === null || !Object.hasOwn(row, "definition"))
+    throw new Error(
+      "A publication requires the source spelling and definition field.",
+    );
+  const languageId = sourceInteger(row.langid);
+  if (languageId !== 2)
+    throw new Error(`Unmapped source language ID: ${languageId}.`);
+  const locator = `definitions/definitionid=${id}`;
   const username = displayUsername(row.username);
   const original = retainedOriginal(row) as Record<string, any>;
   const converted = convertPlaces(
     stringOrNull(row.definition),
     originalField(original, "definition").pointer,
   );
-  const kind = sourceKind(row, manifest);
   const classification =
     (
       {
@@ -654,7 +644,12 @@ export function importCapture(options: ImportOptions): ImportResult {
   };
   for (const [id, row] of [...rows].sort(([a], [b]) => a - b)) {
     try {
-      sourceKind(row, manifest);
+      const kind = sourceKind(row, manifest);
+      const account = sourceAccount(row, manifest);
+      const sourceValues = {
+        valsiid: encodeOriginal(row.valsiid ?? null),
+        time: encodeOriginal(row.time ?? null),
+      };
       const lexical = extract(row, manifest),
         lexicalDigest = digest(lexical);
       const rafsiError = invalidSourceRafsi(lexical);
@@ -678,11 +673,19 @@ export function importCapture(options: ImportOptions): ImportResult {
           );
       }
       const entry = journal.entries[String(id)];
-      let disposition = "added";
-      if (entry) {
-        const current = entry.versions.find(
-          (version) => version.carrier.envelope.id === entry.selected,
-        )!;
+      const versions = new Map(entry?.versions.map((version) => [
+        version.carrier.envelope.id, version,
+      ]));
+      const current = entry && versions.get(entry.selected);
+      const body = definition(row, id, manifest, current, kind, account);
+      const word = wordId(body.word);
+      checkDefinition(body, word, importer);
+      const incoming = { lexical };
+      const decision = decidePublication(incoming, entry?.selected,
+        [...versions].map(([event, version]) => ({ event, comparison: version.comparison })),
+      );
+      if (decision.kind === "ambiguous") throw new Error(ambiguousReturn);
+      if (current) {
         const original = encodeOriginal(row) as Record<string, unknown>;
         if (
           ["user_id", "username", "time", "created_at", "updated_at"].some(
@@ -697,95 +700,47 @@ export function importCapture(options: ImportOptions): ImportResult {
           report.notices.push(
             `Definition ${id}: attribution or source dates changed. This observation does not create a lexical edit.`,
           );
-        const priorVersions = entry.versions.filter(
-          (version) => version.carrier.envelope.id !== entry.selected,
-        );
-        const exactMatches = priorVersions.filter(
-          (version) => version.digest === lexicalDigest,
-        );
-        const matches = exactMatches.length
-          ? exactMatches
-          : priorVersions.filter(
-              (version) => !conflicts(version.lexical, lexical),
-            );
-        const past = matches.length === 1 ? matches[0] : undefined;
-        if (conflicts(entry.baseline, lexical) && matches.length > 1) {
-          unresolved(
-            id,
-            `definitions/definitionid=${id}`,
-            "The partial capture agrees with multiple prior revisions. Source reversion remains unresolved.",
-          );
-          disposition = "unresolved-reversion";
-        } else if (past && conflicts(entry.baseline, lexical)) {
-          entry.selected = past.carrier.envelope.id;
-          entry.baseline = mergeCoverage(past.lexical, lexical);
-          report.reverted++;
-          disposition = "reverted";
-        } else if (!conflicts(entry.baseline, lexical)) {
-          const enrichment = coverage(lexical).some(
-            (field) => !("known" in entry.baseline[field]),
-          );
-          entry.baseline = mergeCoverage(entry.baseline, lexical);
-          report.reused++;
-          disposition = enrichment ? "enriched-observation" : "reused";
-          if (enrichment) report.enriched++;
-          if (!same(current.lexical, lexical))
-            report.notices.push(
-              `Definition ${id}: field coverage or nonlexical provenance changed. The publication remains unchanged.`,
-            );
-        } else {
-          const body = definition(row, id, manifest, current);
-          const sameContext = (version: Version) =>
-            same(body.word, version.carrier.body.word) &&
-            body.language === version.carrier.body.language;
-          const observedParent = [...entry.observations]
-            .reverse()
-            .map((observation) =>
-              entry.versions.find(
-                (version) =>
-                  version.carrier.envelope.id === observation.publication,
-              ),
-            )
-            .find((version) => version !== undefined && sameContext(version));
-          const contextParent = sameContext(current)
-            ? current
-            : (observedParent ??
-              [...entry.versions].reverse().find(sameContext));
-          const carrier = sign(
-            {
-              kind: "definition.publish",
-              word: wordId(body.word),
-              language: body.language,
-              parents: contextParent ? [contextParent.carrier.envelope.id] : [],
-              origin: "import",
-            },
-            body,
-          );
-          entry.versions.push({ lexical, digest: lexicalDigest, carrier });
-          entry.selected = carrier.envelope.id;
-          entry.baseline = lexical;
-          report.revised++;
-          disposition = "revised";
-        }
-      } else {
-        const body = definition(row, id, manifest, undefined);
+      }
+      let disposition: "revised" | "added" | "enriched-observation" | "reused" | "reverted";
+      if (decision.kind === "publish") {
+        const latestFirst = function* () {
+          for (const observation of [...(entry?.observations ?? [])].reverse())
+            yield versions.get(observation.publication)!.carrier;
+        };
         const carrier = sign(
           {
             kind: "definition.publish",
-            word: wordId(body.word),
+            word,
             language: body.language,
-            parents: [],
+            parents: revisionParents(word, body.language, latestFirst()),
             origin: "import",
           },
           body,
         );
+        const version = { lexical, digest: lexicalDigest, carrier, comparison: incoming };
         journal.entries[String(id)] = {
           selected: carrier.envelope.id,
           baseline: lexical,
-          versions: [{ lexical, digest: lexicalDigest, carrier }],
-          observations: [],
+          versions: [...(entry?.versions ?? []), version],
+          observations: entry?.observations ?? [],
         };
-        report.added++;
+        disposition = entry ? "revised" : "added";
+        report[disposition]++;
+      } else {
+        const matched = versions.get(decision.event)!;
+        const enrichment = decision.kind === "reused" && coverage(lexical).some(
+          (field) => !("known" in matched.comparison.lexical[field]),
+        );
+        matched.comparison = decision.comparison;
+        entry.selected = decision.event;
+        entry.baseline = decision.comparison.lexical;
+        report[decision.kind]++;
+        if (enrichment) report.enriched++;
+        disposition = enrichment ? "enriched-observation" : decision.kind;
+        if (decision.kind === "reused" && !same(matched.lexical, lexical))
+          report.notices.push(
+            `Definition ${id}: field coverage or nonlexical provenance changed. The publication remains unchanged.`,
+          );
       }
       const final = journal.entries[String(id)];
       const lastObservation = final.observations.at(-1);
@@ -802,6 +757,7 @@ export function importCapture(options: ImportOptions): ImportResult {
           publication: final.selected,
           disposition,
           extraction: manifest.extraction,
+          source_values: sourceValues,
           original: {
             archive: manifest.sha256,
             locator: `definitions/definitionid=${id}`,
