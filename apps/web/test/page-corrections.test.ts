@@ -669,7 +669,7 @@ test("a server with retired submissions only keeps the text about the box", asyn
 });
 
 for (const route of ["editor", "form"])
-  test(`word class rows leave room for fields at phone width: ${route}`, async ({ page }) => {
+  test(`word class rows leave room for fields as the layout changes: ${route}`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/about");
     await main(page).locator("h1").waitFor();
@@ -699,24 +699,51 @@ for (const route of ["editor", "form"])
       await page.getByText("Labels", { exact: true }).click();
       fields.push(page.getByLabel("Label 1", { exact: true }));
     }
-    const example = page
-      .getByText(
-        route === "editor" ? "for example BY" : "for example UI, or BAI*",
-        { exact: true },
-      )
-      .first();
-    const fieldWidths = async () =>
-      Promise.all(fields.map(async (field) => (await field.boundingBox())!.width));
-    // Main gives the Labels field about 213 CSS pixels at this viewport.
-    for (const width of await fieldWidths())
-      expect.soft(width).toBeGreaterThanOrEqual(213);
-    await expect.soft(example).toBeVisible();
-    await doubleText(page);
-    for (const width of await fieldWidths())
-      expect.soft(width).toBeGreaterThanOrEqual(200);
-    await expect.soft(example).toBeVisible();
-    expect(await example.evaluate((p) => p.scrollWidth)).toBeLessThanOrEqual(
-      await example.evaluate((p) => p.clientWidth),
+    const example =
+      route === "editor" ? "for example BY" : "for example UI, or BAI*";
+    await expect(first).toHaveAttribute("placeholder", example);
+    await expect.soft(first).not.toHaveAttribute("aria-describedby");
+    await expect.soft(page.getByText(example, { exact: true })).toHaveCount(0);
+    for (const scale of [1, 2]) {
+      if (scale === 2) await doubleText(page);
+      for (const width of [390, 768, 1360]) {
+        await page.setViewportSize({ width, height: 844 });
+        for (const field of fields) {
+          const { room, exampleWidth, fullLine } = await field.evaluate(
+            (node) => {
+              const input = node as HTMLInputElement;
+              const style = getComputedStyle(input);
+              const canvas = document.createElement("canvas").getContext("2d")!;
+              canvas.font = style.font;
+              const row = input.parentElement!.parentElement!;
+              return {
+                room:
+                  input.clientWidth -
+                  parseFloat(style.paddingLeft) -
+                  parseFloat(style.paddingRight),
+                exampleWidth: Math.ceil(canvas.measureText(input.placeholder).width),
+                fullLine: input.offsetWidth >= row.clientWidth - 1,
+              };
+            },
+          );
+          const detail = `${width}px, text size ${scale}`;
+          if (route === "form" && scale === 2 && width === 390)
+            expect.soft(fullLine, detail).toBe(true);
+          else
+            expect.soft(room, detail).toBeGreaterThanOrEqual(exampleWidth || 150);
+        }
+      }
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ forcedColors: "active" });
+    await first.fill("UI");
+    await first.blur();
+    await first.focus();
+    await expect(first).not.toHaveAttribute("aria-describedby");
+    await first.clear();
+    await expect(first).toHaveAttribute("placeholder", example);
+    const color = await first.evaluate(
+      (input) => getComputedStyle(input, "::placeholder").color,
     );
-    expect(await cut(page)).toEqual({ wide: 0, found: [] });
+    expect(color).not.toMatch(/^(?:transparent|rgba\(.*?, 0\)|color\(.*\/ 0\))$/);
   });

@@ -85,36 +85,18 @@
 }
 
 .editor-word-class {
-  flex: 1 1 160px;
+  flex: 1 1 min(100%, 24rem);
+  min-width: 0;
 }
 .field-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: flex-end;
 }
 .field-row-input {
-  flex: 1 1 auto;
-}
-.field-row-input > .hint {
-  display: none;
-}
-@media (max-width: 640px) {
-  .editor-word-class {
-    flex-basis: 100%;
-  }
-  .field-row {
-    flex-wrap: wrap;
-  }
-  .field-row-input {
-    flex-basis: 100%;
-    min-width: 0;
-  }
-  .field-row-input > input:placeholder-shown + .hint {
-    display: block;
-  }
-  .field-row-input > input::placeholder {
-    color: transparent;
-  }
+  flex: 1 1 min(100%, 13em);
+  min-width: 0;
 }
 
 /* Fields */

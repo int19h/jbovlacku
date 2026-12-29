@@ -2600,13 +2600,7 @@ export function stringListEditor(
       value: value ?? "",
       wrapperClass: "field-row-input",
       placeholder: opts.placeholder,
-      hint: opts.placeholder,
     });
-    if (opts.placeholder) {
-      const example = f.wrapper.querySelector(".hint")!;
-      example.id = `${f.input.id}-example`;
-      f.input.setAttribute("aria-describedby", example.id);
-    }
     const inherited =
       value !== null && !value.trim() ? p("From the original", "meta") : null;
     f.input.addEventListener("input", () => {
