@@ -104,9 +104,8 @@ export interface PublicationRecord {
 export function isUntouched(draft: Draft): boolean {
   return !!draft.untouched && draft.untouched === draft.revision;
 }
-/** The group transaction found a different draft state than the preview. */
 /** The stored draft state that a save expects to find. */
-export type ExpectedDraft = { revision: string } | "absent" | "unversioned";
+export type ExpectedDraft = { revision: string } | "absent";
 /** A draft save found storage in another state. Nothing was written. */
 export class DraftConflictError extends Error {
   constructor(
@@ -123,12 +122,28 @@ export class DraftConflictError extends Error {
     );
   }
 }
-/** A saved row is missing, invalid, or no longer listed for restoration. */
+/** A saved row is missing or no longer listed for restoration. */
 export class SavedDraftUnavailableError extends Error {
   constructor() {
     super("The saved draft is unavailable.");
   }
 }
+export class UnreadableDraftError extends Error {
+  constructor(newer: boolean) {
+    super(
+      newer
+        ? "This version of the app cannot read this draft. It stays in this browser."
+        : "This draft is damaged. It stays in this browser.",
+    );
+  }
+}
+/** Refuse a draft whose format or revision cannot be read before changing it. */
+export function requireDraft(stored: Draft): Draft {
+  if (stored?.version !== 2 || !stored.revision)
+    throw new UnreadableDraftError(Number(stored?.version) > 2);
+  return stored;
+}
+/** The group transaction found a different draft state than the preview. */
 export class PublicationConflictError extends Error {
   constructor(
     public kind: "already-published" | "newer-draft" | "draft-missing",
@@ -282,7 +297,7 @@ const stores = [
   "ownhistory",
   "meta",
 ];
-type DatabaseStep = (db: IDBDatabase, tx: IDBTransaction) => void;
+type DatabaseStep = (db: IDBDatabase, tx: IDBTransaction) => void | Promise<void>;
 /** A step never changes after a public version contains it. */
 export const databaseSteps: readonly DatabaseStep[] = [
   (db) => {
@@ -297,8 +312,6 @@ export interface SavedDraftIndex {
   version: 1;
   entries: { key: string; label: string }[];
 }
-const savedDraftKey = (key: unknown): key is string =>
-  typeof key === "string" && /^saved:[0-9a-f-]{36}$/.test(key);
 const packageKeys = new WeakMap<object, string>();
 /** The key includes the database, language, and committed storage revision. */
 export const packageStorageKey = (value: object): string | undefined =>
@@ -356,6 +369,7 @@ export class LocalStore {
   /**
    * `steps` holds one upgrade for each version of the database. A browser
    * that already has data runs only the steps that it misses.
+   * A step that waits returns a promise and waits only for upgrade requests.
    */
   constructor(
     readonly name = "jbovlacku",
@@ -366,13 +380,16 @@ export class LocalStore {
     this.database = new Promise((resolve, reject) => {
       const request = indexedDB.open(name, steps.length);
       // A step that fails takes back the whole upgrade, so the old data stays.
-      request.onupgradeneeded = (event) => {
+      request.onupgradeneeded = async (event) => {
         const tx = request.transaction!;
         try {
           for (const step of steps.slice(event.oldVersion))
-            step(request.result, tx);
+            await step(request.result, tx);
         } catch {
-          tx.abort();
+          // A failed request can already have aborted the transaction.
+          try {
+            tx.abort();
+          } catch {}
         }
       };
       let blocked = false;
@@ -739,7 +756,7 @@ export class LocalStore {
   }
   /**
    * Writes a draft only when storage still holds the state the writer last
-   * saw: the exact revision, no draft, or an old draft without a revision.
+   * saw: the exact revision or no draft.
    * A stale tab therefore never replaces a newer draft and never recreates
    * a draft that a publication or a discard removed.
    */
@@ -758,20 +775,20 @@ export class LocalStore {
         typeof expected === "object"
           ? drafts.get(`published:${expected.revision}`)
           : null;
-      let remaining = (published ? 2 : 1) + (key === "current" ? 1 : 0);
+      let remaining = published ? 2 : 1;
       const proceed = () => {
         if (--remaining) return;
         const stored = current.result as { revision?: string } | undefined;
         const matches =
           expected === "absent"
-            ? !stored
-            : expected === "unversioned"
-              ? Boolean(stored) && !stored!.revision
-              : Boolean(stored) && stored!.revision === expected.revision;
+            ? stored === undefined
+            : stored?.revision === expected.revision;
         if (!matches) {
           failure = new DraftConflictError(
-            !stored ? (published?.result ? "published" : "removed") : "changed",
-            (stored as { revision?: string } | undefined)?.revision ?? null,
+            stored === undefined
+              ? (published?.result ? "published" : "removed")
+              : "changed",
+            stored?.revision ?? null,
           );
           try {
             tx.abort();
@@ -782,7 +799,6 @@ export class LocalStore {
       };
       current.onsuccess = proceed;
       if (published) published.onsuccess = proceed;
-      if (key === "current") this.readSavedIndex(drafts, () => proceed());
       tx.oncomplete = () => resolve();
       tx.onabort = () =>
         reject(
@@ -793,69 +809,9 @@ export class LocalStore {
       tx.onerror = () => {};
     });
   }
-  /** Migrate earlier saved rows once, including rows whose old current draft is gone. */
-  private readSavedIndex(
-    drafts: IDBObjectStore,
-    done: (index: SavedDraftIndex) => void,
-  ) {
-    const request = drafts.get("saved-index");
-    request.onsuccess = () => {
-      const index = request.result as SavedDraftIndex | undefined;
-      if (
-        index?.kind === "saved-drafts" &&
-        index.version === 1 &&
-        Array.isArray(index.entries)
-      ) {
-        done(index);
-        return;
-      }
-      const found = new Map<string, string>();
-      let earlier: Draft["savedDrafts"] = [];
-      const cursor = drafts.openCursor();
-      cursor.onsuccess = () => {
-        const row = cursor.result;
-        if (row) {
-          const value = row.value as Draft;
-          if (row.key === "current" && value?.version === 2)
-            earlier = value.savedDrafts ?? [];
-          if (
-            savedDraftKey(row.key) &&
-            value?.version === 2 &&
-            typeof value.revision === "string"
-          )
-            found.set(row.key, value.spelling || "a new word");
-          row.continue();
-          return;
-        }
-        const keys = [
-          ...new Set([
-            ...(earlier ?? []).map((entry) => entry.key),
-            ...found.keys(),
-          ]),
-        ].filter((key) => found.has(key));
-        const migrated: SavedDraftIndex = {
-          kind: "saved-drafts",
-          version: 1,
-          entries: keys.map((key) => ({ key, label: found.get(key)! })),
-        };
-        drafts.put(migrated, "saved-index");
-        done(migrated);
-      };
-    };
-  }
   async savedDrafts(): Promise<SavedDraftIndex["entries"]> {
-    const db = await this.database;
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction("drafts", "readwrite");
-      let entries: SavedDraftIndex["entries"] = [];
-      this.readSavedIndex(tx.objectStore("drafts"), (index) => {
-        entries = index.entries;
-      });
-      tx.oncomplete = () => resolve(entries);
-      tx.onabort = () =>
-        reject(tx.error ?? new Error("The saved draft list is unavailable."));
-      tx.onerror = () => {};
-    });
+    const index = await this.get<SavedDraftIndex>("drafts", "saved-index");
+    return index?.entries ?? [];
   }
   /**
    * Switch drafts and their saved links in one transaction. A resume consumes its row.
@@ -883,44 +839,50 @@ export class LocalStore {
       const current = drafts.get("current");
       const resumed =
         "resume" in replacement ? drafts.get(replacement.resume) : null;
-      let index: SavedDraftIndex;
-      let remaining = (resumed ? 2 : 1) + 1;
+      const saved = drafts.get("saved-index");
+      let remaining = resumed ? 3 : 2;
       const proceed = () => {
         if (--remaining) return;
         try {
           const previous = current.result as Draft | undefined;
           if (
             currentRevision === null
-              ? !!previous
-              : !previous || previous.revision !== currentRevision
+              ? previous !== undefined
+              : previous?.revision !== currentRevision
           )
             throw new DraftConflictError(
-              previous ? "changed" : "removed",
+              previous === undefined ? "removed" : "changed",
               previous?.revision ?? null,
             );
+          const entries =
+            (saved.result as SavedDraftIndex | undefined)?.entries ?? [];
           const consumed = "resume" in replacement ? replacement.resume : null;
           if (
             consumed &&
-            (!(resumed?.result as Draft | undefined) ||
-              resumed?.result.version !== 2 ||
-              !index.entries.some((entry) => entry.key === consumed))
+            (resumed?.result === undefined ||
+              !entries.some((entry) => entry.key === consumed))
           )
             throw new SavedDraftUnavailableError();
           next = structuredClone(
-            consumed ? (resumed!.result as Draft) : (replacement as Draft),
+            consumed ? requireDraft(resumed!.result) : (replacement as Draft),
           );
           const savedKey =
-            previous && (keepUntouched || !isUntouched(previous))
+            previous &&
+            (previous.version !== 2 || keepUntouched || !isUntouched(previous))
               ? `saved:${crypto.randomUUID()}`
               : null;
-          index.entries = [
-            ...index.entries.filter((entry) => entry.key !== consumed),
-            ...(previous && savedKey
-              ? [{ key: savedKey, label: previous.spelling || "a new word" }]
-              : []),
-          ];
+          const index: SavedDraftIndex = {
+            kind: "saved-drafts",
+            version: 1,
+            entries: [
+              ...entries.filter((entry) => entry.key !== consumed),
+              ...(previous && savedKey
+                ? [{ key: savedKey, label: previous.spelling || "a new word" }]
+                : []),
+            ],
+          };
           const untouched = !consumed && isUntouched(next);
-          next.savedDrafts = index.entries;
+          delete next.savedDrafts;
           next.revision = crypto.randomUUID();
           if (untouched) next.untouched = next.revision;
           else delete next.untouched;
@@ -929,6 +891,7 @@ export class LocalStore {
           drafts.put(index, "saved-index");
           drafts.put(next, "current");
           if (consumed) drafts.delete(consumed);
+          next.savedDrafts = index.entries;
         } catch (error) {
           failure = tx.error ?? error;
           try {
@@ -938,10 +901,7 @@ export class LocalStore {
       };
       current.onsuccess = proceed;
       if (resumed) resumed.onsuccess = proceed;
-      this.readSavedIndex(drafts, (value) => {
-        index = value;
-        proceed();
-      });
+      saved.onsuccess = proceed;
       tx.oncomplete = () => resolve(next);
       tx.onabort = () =>
         reject(
@@ -957,52 +917,6 @@ export class LocalStore {
    * No stored draft counts as done. A different revision means another tab
    * saved newer work, which stays.
    */
-  /**
-   * Replaces or removes the draft row only while storage holds exactly the
-   * value this page loaded. A draft from an older build has no revision, so
-   * the whole stored value is the comparison. `next` null removes the row.
-   */
-  async replaceDraft(
-    key: string,
-    next: unknown | null,
-    expectedValue: unknown,
-  ): Promise<void> {
-    const db = await this.database;
-    const expected = JSON.stringify(expectedValue);
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction("drafts", "readwrite");
-      const drafts = tx.objectStore("drafts");
-      let failure: Error | undefined;
-      const current = drafts.get(key);
-      let remaining = key === "current" ? 2 : 1;
-      const proceed = () => {
-        if (--remaining) return;
-        const stored = current.result as { revision?: string } | undefined;
-        if (JSON.stringify(stored) !== expected) {
-          failure = new DraftConflictError(
-            stored ? "changed" : "removed",
-            stored?.revision ?? null,
-          );
-          try {
-            tx.abort();
-          } catch {}
-          return;
-        }
-        if (next === null) drafts.delete(key);
-        else drafts.put(next, key);
-      };
-      current.onsuccess = proceed;
-      if (key === "current") this.readSavedIndex(drafts, () => proceed());
-      tx.oncomplete = () => resolve();
-      tx.onabort = () =>
-        reject(
-          tx.error ??
-            failure ??
-            new Error("Local storage did not save this change."),
-        );
-      tx.onerror = () => {};
-    });
-  }
   async deleteDraft(
     key: string,
     expected: { revision: string },
@@ -1013,13 +927,11 @@ export class LocalStore {
       const drafts = tx.objectStore("drafts");
       let failure: Error | undefined;
       const current = drafts.get(key);
-      let remaining = key === "current" ? 2 : 1;
-      const proceed = () => {
-        if (--remaining) return;
+      current.onsuccess = () => {
         const stored = current.result as { revision?: string } | undefined;
-        if (!stored) return;
-        if (stored.revision !== expected.revision) {
-          failure = new DraftConflictError("changed", stored.revision ?? null);
+        if (stored === undefined) return;
+        if (stored?.revision !== expected.revision) {
+          failure = new DraftConflictError("changed", stored?.revision ?? null);
           try {
             tx.abort();
           } catch {}
@@ -1027,8 +939,6 @@ export class LocalStore {
         }
         drafts.delete(key);
       };
-      current.onsuccess = proceed;
-      if (key === "current") this.readSavedIndex(drafts, () => proceed());
       tx.oncomplete = () => resolve();
       tx.onabort = () =>
         reject(
@@ -1248,7 +1158,7 @@ export class LocalStore {
         : null;
       const knownTransfer = keys.get(`transfer-known:${identity}`);
       const discarded = discardedPredecessorReads(keys, predecessors);
-      let remaining = 5 + (publication ? 3 : 0) + discarded.length;
+      let remaining = 5 + (publication ? 2 : 0) + discarded.length;
       const proceed = () => {
         if (--remaining) return;
         if (discarded.some((request) => request.result)) {
@@ -1330,7 +1240,6 @@ export class LocalStore {
           identity,
         );
       };
-      if (publication) this.readSavedIndex(drafts, () => proceed());
       for (const request of discarded) request.onsuccess = proceed;
       knownTransfer.onsuccess = proceed;
       retired.onsuccess = proceed;

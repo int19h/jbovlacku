@@ -27,8 +27,6 @@ import {
   ADD_PART,
   applyPlaceNumbers,
   formationFieldsFor,
-  newDraft,
-  newPlace,
   normalizeDraft,
   type Draft,
 } from "../../model/draft.ts";
@@ -39,11 +37,12 @@ import {
   type NumberKey,
   type TypedFields,
 } from "../../model/typed-fields.ts";
-import { lexicalKinds, type LexicalKind } from "../../model/types.ts";
+import type { LexicalKind } from "../../model/types.ts";
 import {
   DraftConflictError,
   SavedDraftUnavailableError,
   isUntouched,
+  requireDraft,
   type ExpectedDraft,
 } from "../../data/store.ts";
 import { assistanceSaveKey, retainAssistance } from "../../model/assistance.ts";
@@ -168,55 +167,6 @@ export function stepPath(step: number): string {
 export function draftPath(draft: Draft): string {
   return draft.step === 3 ? formPath(draft) : stepPath(draft.step);
 }
-/**
- * A draft that an older build of this client saved. It is kept as it is
- * until the author exports, converts, or discards it.
- */
-export interface LegacyDraft {
-  stored: Record<string, unknown>;
-}
-let legacyDraft: LegacyDraft | null = null;
-/** The old draft found by the last load, when the wizard has none to show. */
-export function pendingLegacyDraft(): LegacyDraft | null {
-  return legacyDraft;
-}
-/** Converts an old prototype draft into the current shape. Nothing is dropped from the export. */
-export function convertLegacyDraft(stored: Record<string, unknown>): Draft {
-  const str = (key: string) =>
-    typeof stored[key] === "string" ? (stored[key] as string) : "";
-  const kind = str("kind");
-  const places = str("places")
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const draft = newDraft({
-    spelling: str("word"),
-    language: str("language") || "en",
-    meaning: str("text"),
-    text: str("text"),
-    structured: stored.structured === true,
-    notes: str("notes"),
-    kind: (lexicalKinds as readonly string[]).includes(kind)
-      ? (kind as LexicalKind)
-      : null,
-    glosses: str("gloss").trim()
-      ? [
-          {
-            language: str("language") || "en",
-            text: str("gloss").trim(),
-            sense: null,
-          },
-        ]
-      : [],
-    places: places.map((description, i) => ({
-      ...newPlace(i + 1),
-      description,
-    })),
-    frameMode: places.length ? "fixed" : "none",
-    step: 1,
-  });
-  return draft;
-}
 /** Storage could not open the requested draft. It never means that no draft exists. */
 export class DraftOpenError extends Error {
   constructor(public reason: unknown) {
@@ -235,7 +185,6 @@ export async function loadDraft(
   options: { signal?: AbortSignal } = {},
 ): Promise<Draft | null> {
   if (!app.session.storageAvailable) return null;
-  legacyDraft = null;
   const url = new URL(location.href);
   const { signal } = options;
   try {
@@ -260,33 +209,9 @@ export async function loadDraft(
     const savedDrafts = await app.store.savedDrafts();
     const stored = await app.store.get<Draft>("drafts", DRAFT_KEY);
     signal?.throwIfAborted();
-    if (stored && stored.version !== 2) {
-      // An old draft stays untouched. The meaning page offers export, conversion, or discard.
-      legacyDraft = { stored: stored as unknown as Record<string, unknown> };
-      return null;
-    }
-    if (stored && stored.version === 2) {
-      stored.savedDrafts = savedDrafts;
-      stored.lujvo ??= null;
-      stored.gismu ??= null;
-      if (!stored.revision) {
-        // An older draft gets a revision, so a publication can name it exactly.
-        // Another tab can do the same first. Its revision wins.
-        // Migrate private logs before IndexedDB clones an older draft.
-        const revised = normalizeDraft({
-          ...stored,
-          revision: crypto.randomUUID(),
-        });
-        retainAssistance(revised);
-        try {
-          await app.store.saveDraft(DRAFT_KEY, revised, "unversioned");
-        } catch (error) {
-          if (!(error instanceof DraftConflictError)) throw error;
-          return loadDraft(app, options);
-        }
-        return revised;
-      }
-      const normalized = normalizeDraft(stored);
+    if (stored !== undefined) {
+      const normalized = normalizeDraft(requireDraft(stored));
+      normalized.savedDrafts = savedDrafts;
       // The page went away while the author typed the number.
       applyPlaceNumbers(normalized);
       retainAssistance(normalized);
@@ -394,10 +319,11 @@ export function guardDraftNavigation(
 }
 /** The fields that make two draft copies the same for saving. */
 export function contentKey(draft: Draft): string {
-  const { revision, updatedAt, ai, untouched, ...rest } = draft;
+  const { revision, updatedAt, ai, untouched, savedDrafts, ...rest } = draft;
   void revision;
   void updatedAt;
   void untouched;
+  void savedDrafts;
   return JSON.stringify([rest, isUntouched(draft), assistanceSaveKey(ai)]);
 }
 /**
@@ -523,6 +449,7 @@ export class DraftSaver {
     // The write commits and compares exactly this copy, nested values too.
     // Later edits stay unsaved until their own write, whatever this one reports.
     const snapshot: Draft = structuredClone({ ...this.draft, revision });
+    delete snapshot.savedDrafts;
     // Only the app's own content renews the proof that no author changed it.
     if (isUntouched(this.draft) && contentKey(this.draft) === this.ownContent)
       snapshot.untouched = revision;
@@ -668,10 +595,10 @@ export class DraftSaver {
     return !this.detached && contentKey(this.draft) !== this.savedContent;
   }
 }
-export function exportDraft(draft: Draft, legacy?: Record<string, unknown>) {
+export function exportDraft(draft: Draft) {
   download(
     `jbovlacku-draft-${draft.spelling || "new"}-${Date.now()}.json`,
-    JSON.stringify(legacy ? { ...draft, legacy } : draft, null, 2),
+    JSON.stringify(draft, null, 2),
   );
 }
 /** The step bar with numbered circles, completion state, and the full editor link. */

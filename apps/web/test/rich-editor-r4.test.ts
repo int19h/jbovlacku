@@ -372,7 +372,7 @@ test("saving switching resuming and replacing drafts preserve untouched fields",
       spelling: "brodi",
       revision: crypto.randomUUID(),
     };
-    await store.replaceDraft("current", replacement, resumed);
+    await store.saveDraft("current", replacement, { revision: resumed.revision });
     const replaced = await store.get("drafts", "current");
     return {
       exact: draft.text,

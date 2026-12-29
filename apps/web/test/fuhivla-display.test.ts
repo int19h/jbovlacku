@@ -161,29 +161,3 @@ test("the type-change dialog uses fu'ivla and keeps the signed kind", async ({
     )
     .toEqual({ kind: "fuhivla", compound: null });
 });
-
-test("the older draft preview uses the shared kind label without rewriting storage", async ({
-  page,
-}) => {
-  await page.goto("/new/meaning");
-  await page.evaluate(async () => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    await new LocalStore().put("drafts", "current", {
-      word: "leksiko",
-      kind: "fuhivla",
-      language: "en",
-      text: "A synthetic borrowing.",
-    });
-  });
-  await page.reload();
-  await expect(
-    page.getByRole("heading", { name: "An older draft is saved" }),
-  ).toBeVisible();
-  await expectKindSpelling(page);
-  expect(
-    await page.evaluate(async () => {
-      const { LocalStore } = await import(String("/src/data/store.ts"));
-      return (await new LocalStore().get("drafts", "current"))?.kind;
-    }),
-  ).toBe("fuhivla");
-});

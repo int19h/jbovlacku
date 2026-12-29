@@ -34,7 +34,6 @@ import {
 import {
   componentId,
   newLujvoState,
-  normalizeLujvoEvidence,
   formationSource,
   normalizeSourceRow,
   syncFormationSources,
@@ -371,7 +370,6 @@ export function applyFrame(draft: Draft, frame: Frame | null) {
 }
 /** Proposals remain ordinary editable data. Publication uses the existing signer. */
 export function applyProposals(draft: Draft, result: Suggestion) {
-  if (draft.lujvo) normalizeLujvoEvidence(draft.lujvo);
   const baseline =
     result.operation === "definition" || result.operation === "places-glosses"
       ? assistanceProblems(draft)
@@ -546,11 +544,8 @@ export function checkAssistanceDraft(
 }
 
 /** A source action sends exactly one language row, including rows without a word. */
-export function sourceCurrent(draft: Draft, id: string | number): Current {
-  const row =
-    typeof id === "number"
-      ? draft.gismu?.rows[id]
-      : draft.gismu?.rows.find((r) => r.id === id);
+export function sourceCurrent(draft: Draft, id: string): Current {
+  const row = draft.gismu?.rows.find((r) => r.id === id);
   if (!row) throw new Error("This source row no longer exists.");
   const current = currentDraft(draft);
   current.formation = {
@@ -723,16 +718,13 @@ function replaceSourceAiNotes(
 }
 export function applySource(
   draft: Draft,
-  id: string | number,
+  id: string,
   result: Suggestion,
   target?: SourceTarget,
 ) {
   if (target && !sourceTargetMatches(draft, target))
     throw new Error("This source row changed. Request a new suggestion.");
-  const old =
-    typeof id === "number"
-      ? draft.gismu?.rows[id]
-      : draft.gismu?.rows.find((row) => row.id === id);
+  const old = draft.gismu?.rows.find((row) => row.id === id);
   if (!old) throw new Error("This source row no longer exists.");
   const source = sourceProposal(result);
   const row = normalizeSourceRow(structuredClone(old));

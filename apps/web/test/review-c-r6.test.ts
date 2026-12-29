@@ -125,11 +125,11 @@ for (const [kind, label] of [
               : [],
           rafsiClaims:
             kind === "rationale"
-              ? [{ rafsi: "rod", rationale: "left\nright" }]
+              ? [{ rafsi: "rod", rationale: [["left\nright"]] }]
               : [],
         });
         await new LocalStore().put("drafts", "current", draft);
-        return kind === "rationale" ? "left\nright" : rich;
+        return kind === "rationale" ? [["left\nright"]] : rich;
       },
       { path: corePath, kind },
     );
@@ -137,7 +137,7 @@ for (const [kind, label] of [
     const editor = page.getByRole("textbox", { name: label, exact: true });
     await expect(editor).toBeVisible();
     await expect(editor).toHaveAttribute("contenteditable", "true");
-    if (kind !== "rationale") expect(await richNodes(editor)).toEqual(original);
+    expect(await richNodes(editor)).toEqual(original);
     const read = () =>
       page.evaluate(async (kind) => {
         const { LocalStore } = await import(String("/src/data/store.ts"));
