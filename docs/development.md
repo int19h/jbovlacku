@@ -357,7 +357,8 @@ The [importer guide](../packages/importer/README.md) describes local signed prop
 ### Initial Lensisku data
 
 The importer reads pinned REST captures and PostgreSQL COPY snapshots under one canonical Lensisku source origin.
-Both extraction commands share one journal for that origin and importer key.
+Both extraction commands share one SQLite journal for that origin and importer key.
+If a directory contains an older import journal, start with a new output directory.
 The SQL extraction uses every source definition language that the format can represent.
 It preserves authored source fields and available history. It omits derived vectors and caches with explicit source limitations.
 Malformed related rows leave affected definitions unresolved. They never create false source removals.
@@ -378,7 +379,7 @@ It counts definitions that need new publications before estimating carrier growt
 Observation growth still covers all staged definition rows.
 The normal estimate includes a projected loaded copy, while `--check-existing` covers only its scratch proposal and staging.
 That check reparses the source with retained envelopes and refuses new publications.
-Use a new scratch directory with a copied journal. The command refuses existing `carriers.jsonl` or `source-archive` paths before opening the journal.
+Use a new scratch directory with a copied journal. The command refuses existing `carriers.jsonl` or `source-archive` paths before writing to the journal.
 The estimate has no size budget by default. Pass `--budget-bytes` to set an optional budget.
 A check with no budget does not authorize a service load.
 

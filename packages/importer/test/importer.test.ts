@@ -665,7 +665,7 @@ test("interruption after source durability and before journal commit requires ex
     ),
     source,
   );
-  await assert.rejects(readFile(join(output, "journal.json")), {
+  await assert.rejects(readFile(join(output, "journal.sqlite")), {
     code: "ENOENT",
   });
   await assert.rejects(readJournal(output), /import journal is missing/);
