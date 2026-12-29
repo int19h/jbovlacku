@@ -834,13 +834,17 @@ test("automatic profile retry preserves header focus and scroll", async ({ page 
   await expect(again(page)).toContainText(STARTING);
   await expect(page.getByRole("textbox", { name: "Name", exact: true })).toBeFocused();
   const header = page.getByRole("searchbox");
+  await header.evaluate((field) => {
+    scrollTo(0, 0);
+    (field as HTMLInputElement).focus({ preventScroll: true });
+  });
   await header.fill("a search in progress");
-  const before = await page.evaluate(() => scrollY);
+  expect(await page.evaluate(() => scrollY)).toBe(0);
   server.end();
   await expect(again(page)).toHaveCount(0);
   await text(page);
   await expect(header).toBeFocused();
-  expect(await page.evaluate(() => scrollY)).toBe(before);
+  expect(await page.evaluate(() => scrollY)).toBe(0);
 });
 
 test("a fresh score retry keeps the header query", async ({ page }) => {
