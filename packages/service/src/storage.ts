@@ -100,7 +100,8 @@ export interface Coordinator {
   markMaterialized?(snapshot: string, position: number): Promise<boolean>;
   /** Keeps the snapshot of a running build, also when newer ones fill the retained set. */
   protectSnapshot?(id: string | null): void;
-  getSnapshot(id: string): Promise<Snapshot | null>;
+  /** A memory-only read must not reconstruct a snapshot from stored rows. */
+  getSnapshot(id: string, memoryOnly?: boolean): Promise<Snapshot | null>;
   /** The retained snapshot's coordinator revision also orders late-body admissions. */
   getSnapshotRevision(id: string): Promise<number | null>;
   /** The host retains at most one private checkpoint base outside public expiry. */
@@ -153,6 +154,48 @@ const SNAPSHOT_EVENT_BUCKETS = 256;
 const EMPTY_EVENT_BUCKET: Readonly<Record<string, SnapshotEvent>> =
   Object.freeze({});
 const sortedEventIds = new WeakMap<SnapshotEvents, readonly string[]>();
+
+interface IssuerEvents {
+  ids: string[];
+  heads: readonly string[];
+  parents: Set<string>;
+}
+const NO_EVENT_IDS: readonly string[] = Object.freeze([]);
+
+function addIssuerEvent(
+  issuers: Map<string, IssuerEvents>,
+  id: string,
+  header: Header,
+  base?: ReadonlyMap<string, IssuerEvents>,
+) {
+  let list = issuers.get(header.issuer);
+  if (!list) {
+    const old = base?.get(header.issuer);
+    list = {
+      ids: [],
+      heads: NO_EVENT_IDS,
+      parents: new Set(old?.parents),
+    };
+    issuers.set(header.issuer, list);
+  }
+  list.ids.push(id);
+  for (const parent of header.previous) list.parents.add(parent);
+}
+
+function finishIssuerEvents(list: IssuerEvents, candidates = list.ids) {
+  const ids = Object.freeze(list.ids);
+  list.heads = list.parents.size
+    ? Object.freeze(candidates.filter((id) => !list.parents.has(id)))
+    : Object.freeze(candidates);
+  // Known parents are already excluded from heads. Keep the references to
+  // parents that can still arrive.
+  if (list.parents.size) {
+    for (const id of ids) {
+      list.parents.delete(id);
+      if (!list.parents.size) break;
+    }
+  }
+}
 
 export function freezeValue<T>(value: T): T {
   if (
@@ -209,14 +252,17 @@ function setBucketEntry(
 export class SnapshotEvents {
   readonly buckets: readonly Readonly<Record<string, SnapshotEvent>>[];
   readonly size: number;
+  #issuers: ReadonlyMap<string, IssuerEvents>;
 
   private constructor(
     buckets: readonly Readonly<Record<string, SnapshotEvent>>[],
     size: number,
+    issuers: ReadonlyMap<string, IssuerEvents>,
     preSortedIds?: readonly string[],
   ) {
     this.buckets = Object.freeze(buckets);
     this.size = size;
+    this.#issuers = issuers;
     if (preSortedIds)
       sortedEventIds.set(
         this,
@@ -234,16 +280,19 @@ export class SnapshotEvents {
       SNAPSHOT_EVENT_BUCKETS,
     );
     const ids: string[] = [];
+    const issuers = new Map<string, IssuerEvents>();
     for (const [id, raw] of entries) {
       const idx = eventBucket(id);
       const bucket = (mutable[idx] ??= {});
       setBucketEntry(bucket, id, freezeValue(raw));
       ids.push(id);
+      addIssuerEvent(issuers, id, raw.header);
     }
     const buckets = Array.from({ length: SNAPSHOT_EVENT_BUCKETS }, (_, i) =>
       mutable[i] ? Object.freeze(mutable[i]!) : EMPTY_EVENT_BUCKET,
     );
-    return new SnapshotEvents(buckets, ids.length, Object.freeze(ids));
+    for (const list of issuers.values()) finishIssuerEvents(list);
+    return new SnapshotEvents(buckets, ids.length, issuers, Object.freeze(ids));
   }
 
   static fromRecord(record: Record<string, SnapshotEvent>): SnapshotEvents {
@@ -261,6 +310,7 @@ export class SnapshotEvents {
     const mutable: (Record<string, SnapshotEvent> | undefined)[] = new Array(
       SNAPSHOT_EVENT_BUCKETS,
     );
+    const issuers = new Map<string, IssuerEvents>();
     for (let i = 0; i < ids.length; i++) {
       if (i % PART_SIZE === 0) yield;
       const id = ids[i];
@@ -268,11 +318,25 @@ export class SnapshotEvents {
       const idx = eventBucket(id);
       const bucket = (mutable[idx] ??= {});
       setBucketEntry(bucket, id, freezeValue(rep));
+      addIssuerEvent(issuers, id, rep.header);
     }
     const buckets = Array.from({ length: SNAPSHOT_EVENT_BUCKETS }, (_, i) =>
       mutable[i] ? Object.freeze(mutable[i]!) : EMPTY_EVENT_BUCKET,
     );
-    return new SnapshotEvents(buckets, ids.length, ids);
+    let issuerCount = 0;
+    for (const list of issuers.values()) {
+      if (issuerCount++ % PART_SIZE === 0) yield;
+      finishIssuerEvents(list);
+    }
+    return new SnapshotEvents(buckets, ids.length, issuers, ids);
+  }
+
+  issuerIds(issuer: string): readonly string[] {
+    return this.#issuers.get(issuer)?.ids ?? NO_EVENT_IDS;
+  }
+
+  issuerHeads(issuer: string): readonly string[] {
+    return this.#issuers.get(issuer)?.heads ?? NO_EVENT_IDS;
   }
 
   get(id: string): SnapshotEvent | undefined {
@@ -329,16 +393,36 @@ export class SnapshotEvents {
     }
     if (!grouped.size) return this;
     const nextBuckets = this.buckets.slice();
+    const changedIssuers = new Map<string, IssuerEvents>();
     let nextSize = this.size;
     for (const [idx, list] of grouped) {
       const copy: Record<string, SnapshotEvent> = { ...nextBuckets[idx] };
       for (const [id, ev] of list) {
-        if (!Object.hasOwn(copy, id)) nextSize++;
+        // A new signature or body leaves the signed issuer and parents intact.
+        if (!Object.hasOwn(copy, id)) {
+          nextSize++;
+          addIssuerEvent(changedIssuers, id, ev.header, this.#issuers);
+        }
         setBucketEntry(copy, id, ev);
       }
       nextBuckets[idx] = Object.freeze(copy);
     }
-    return new SnapshotEvents(nextBuckets, nextSize);
+    let issuers = this.#issuers;
+    if (changedIssuers.size) {
+      const nextIssuers = new Map(issuers);
+      for (const [issuer, list] of changedIssuers) {
+        const old = issuers.get(issuer);
+        const candidates = old && old.heads !== old.ids
+          ? old.heads.concat(list.ids).sort()
+          : undefined;
+        if (old) list.ids = old.ids.concat(list.ids);
+        list.ids.sort();
+        finishIssuerEvents(list, candidates);
+        nextIssuers.set(issuer, list);
+      }
+      issuers = nextIssuers;
+    }
+    return new SnapshotEvents(nextBuckets, nextSize, issuers);
   }
 }
 export interface FormatManifest {

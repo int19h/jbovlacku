@@ -43,10 +43,13 @@ function randomState(seed: number, count: number): State {
       envelope_hash: `sha256:${hex()}`,
       body_hash: content && below(3) ? content.hash : null,
       header: {
+        version: 1,
         issuer: `ed25519:${hex()}`,
+        previous: [],
+        nonce: i.toString(16).padStart(32, "0"),
         action: { kind: "judgment.set", value: below(2) ? "ckiku'a" : "é\n" },
         content,
-      } as unknown as StoredEvent["header"],
+      },
       signature: Array.from({ length: 64 }, () => below(256)),
       position: i + 1,
     };
@@ -54,13 +57,16 @@ function randomState(seed: number, count: number): State {
   assert.equal(Object.keys(events).length, count);
   return { ...emptyState(), events };
 }
-/** The part count of a build: four lists of records and one of bodies. */
+/** The part count of a build: four lists of records, one of issuers, and one of bodies. */
 function partsOf(state: State) {
   const events = Object.values(state.events);
+  const issuers = new Set(events.map((event) => event.header.issuer));
   const bodies = new Set(events.flatMap((event) => event.body_hash ?? []));
   const chunks = (count: number) => Math.ceil(count / 1024);
   // One more yield precedes the sort of the bodies. The last part returns.
-  return 4 * chunks(events.length) + 1 + chunks(bodies.size) + 1;
+  return (
+    4 * chunks(events.length) + chunks(issuers.size) + 1 + chunks(bodies.size) + 1
+  );
 }
 const open = (coordinator: MemoryCoordinator) =>
   new DictionaryService({} as ObjectStore, coordinator, {
@@ -82,6 +88,11 @@ for (const count of [0, 1, 2, 60, 1024, 1025, 4000])
     assert.equal(parts, partsOf(state));
     assert.deepEqual(kept, direct);
     const ids = Object.keys(state.events).sort();
+    for (const id of ids) {
+      const { issuer } = state.events[id].header;
+      assert.deepEqual(kept.snapshotEvents.issuerIds(issuer), [id]);
+      assert.deepEqual(kept.snapshotEvents.issuerHeads(issuer), [id]);
+    }
     assert.equal(
       Buffer.from(kept.envelopes.bytes()).toString(),
       ids
