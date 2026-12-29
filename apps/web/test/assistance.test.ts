@@ -3664,8 +3664,8 @@ for (const action of ["Suggest a lujvo", "Suggest components"] as const)
         glosses: [{ language: "en", text: "synthetic", sense: "" }],
         lujvo: {
           profile: "extended",
-          typed: "sairzba",
-          selected: "sairzba",
+          ordinarySpelling: "sairzba",
+          selected: null,
           joins: ["r"],
           acknowledged: [],
           components: components.map((component, index) => ({

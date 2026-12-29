@@ -606,13 +606,12 @@ for (const spelling of ["bangu", "Bangu", "ban,gu", ".Bangu."])
     expect(saved.formation.generated).toBe("bangu");
   });
 
-for (const [version, spelling, sources, locks, incompatible] of [
-  ["2", "ckusni'ybroda", ["ckusni", "broda"], ["ckusni", "broda"], false],
-  ["2", "ckusni'ybroda", ["ckusni", "broda"], ["ckusni", "broda"], true],
-  ["3", "sairzba", ["sanmi", "zbasu"], ["sai", "zba"], false],
-  ["3", "bangu'y'ismu", ["bangu", "ismu"], ["bangu", "ismu"], false],
+for (const [version, spelling, sources, locks] of [
+  ["2", "ckusni'ybroda", ["ckusni", "broda"], ["ckusni", "broda"]],
+  ["3", "sairzba", ["sanmi", "zbasu"], ["sai", "zba"]],
+  ["3", "bangu'y'ismu", ["bangu", "ismu"], ["bangu", "ismu"]],
 ] as const)
-  test(`an unknown-origin saved version ${version} compound keeps editable exact parts and spelling ${spelling}${incompatible ? " with incompatible typed state" : ""}`, async ({
+  test(`an unknown-origin saved version ${version} compound keeps editable exact parts and spelling ${spelling}`, async ({
     page,
   }) => {
     await typed(page, spelling);
@@ -620,7 +619,7 @@ for (const [version, spelling, sources, locks, incompatible] of [
       page.getByText("Saved in this browser", { exact: true }),
     ).toBeVisible();
     await page.evaluate(
-      async ({ version, sources, locks, incompatible }) => {
+      async ({ version, sources, locks }) => {
         const { LocalStore } = await import(String("/src/data/store.ts"));
         const store = new LocalStore();
         const value: any = await store.get("drafts", "current");
@@ -629,25 +628,6 @@ for (const [version, spelling, sources, locks, incompatible] of [
         value.kind = "lujvo";
         value.evidenceForm = value.spelling;
         value.lujvo = null;
-        if (incompatible) {
-          const { newLujvoState } = await import(
-            String("/src/model/builders.ts")
-          );
-          value.lujvo = {
-            ...newLujvoState(),
-            typed: value.spelling,
-            joins: ["", "'y"],
-            components: ["cku", "sni", "broda"].map((part, index) => ({
-              id: `old-${index}`,
-              spelling: part,
-              kind: "other",
-              definition: null,
-              gloss: "",
-              claims: [],
-              locked: part,
-            })),
-          };
-        }
         value.compound = {
           components: sources.map((spelling, index) => ({
             word: { language: "jbo", spelling },
@@ -661,7 +641,7 @@ for (const [version, spelling, sources, locks, incompatible] of [
         };
         await store.put("drafts", "current", value);
       },
-      { version, sources, locks, incompatible },
+      { version, sources, locks },
     );
     await page.goto("/new/lujvo");
     if (version === "2")
