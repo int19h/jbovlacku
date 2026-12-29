@@ -1,6 +1,7 @@
 import { readFile, mkdir, rmdir } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { initializeCore } from "../../core/src/index.ts";
+import { openExistingLedger } from "./ledger.ts";
 import {
   importCapture,
   type CaptureManifest,
@@ -71,7 +72,7 @@ async function main() {
     throw new Error(
       "The disposable seed file must contain 64 lowercase hexadecimal digits.",
     );
-  const journal = await readJournal(output);
+  openExistingLedger(output)?.close();
   await durableDirectory(output);
   const lock = join(output, ".import-lock");
   try {
@@ -84,6 +85,7 @@ async function main() {
     throw error;
   }
   try {
+    const journal = await readJournal(output);
     const sourceBytes = await readFile(sourcePath);
     const result = importCapture({
       sourceBytes,

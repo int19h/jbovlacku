@@ -177,13 +177,45 @@ async function command(f: Awaited<ReturnType<typeof fixture>>, adapter: "rest" |
     await writeFile(captureManifestPath, canonical(f.restManifest));
   }
   const cli = adapter === "rest" ? "cli.ts" : "sql-cli.ts";
-  return () => execFileAsync(process.execPath, [
-    "--import", "tsx", new URL(`../src/${cli}`, import.meta.url).pathname,
+  return (nodeArgs: string[] = []) => execFileAsync(process.execPath, [
+    ...nodeArgs, "--import", "tsx", new URL(`../src/${cli}`, import.meta.url).pathname,
     "--source", adapter === "rest" ? capturePath : f.sourcePath,
     "--manifest", adapter === "rest" ? captureManifestPath : f.manifestPath,
     "--seed", seedPath, "--roots", rootsPath, "--output", f.output, "--sign",
   ]).catch((error) => { throw new Error(error.stderr.trim()); });
 }
+
+test("both commands stop at a held import lock before planning or signing", async (t) => {
+  for (const adapter of ["rest", "sql"] as const) {
+    await t.test(adapter, async () => {
+      const f = await fixture();
+      const run = await command(f, adapter);
+      await run();
+      const lock = join(f.output, ".import-lock");
+      await mkdir(lock);
+      const guard = join(f.root, "locked-import.cjs");
+      await writeFile(guard, `
+        const { DatabaseSync } = require("node:sqlite");
+        const crypto = require("node:crypto");
+        const prepare = DatabaseSync.prototype.prepare;
+        DatabaseSync.prototype.prepare = function (sql) {
+          if (sql.includes("FROM sqlite_schema") || sql === "SELECT value FROM state WHERE key='format'")
+            return prepare.call(this, sql);
+          throw new Error("The command read journal contents while another import held the lock.");
+        };
+        const randomBytes = crypto.randomBytes;
+        crypto.randomBytes = function (size, ...args) {
+          if (size === 16) throw new Error("The command started signing while another import held the lock.");
+          return randomBytes(size, ...args);
+        };
+        require("node:module").syncBuiltinESMExports();
+      `);
+      await assert.rejects(run(["--require", guard]), {
+        message: "The output directory is locked. Settle the prior import before another run.",
+      });
+    });
+  }
+});
 
 test("both commands roll back an interrupted SQLite write before reusing records", async (t) => {
   for (const adapter of ["rest", "sql"] as const) {
