@@ -1010,7 +1010,7 @@ function hitRow(
       ? plural(count, "matching definition")
       : plural(count, "definition") + (remote ? "" : " in this download");
     countLink.hidden = count < 2;
-    countLink.textContent = matching ? plural(count, "match") : label;
+    countLink.textContent = matching ? plural(count, "match", "matches") : label;
     countLink.setAttribute("aria-label", label);
   };
   const wordLinks = el("span", { class: "meta" }, countLink);
@@ -1115,6 +1115,7 @@ function hitRow(
       if (!context.live()) return;
       if (word) showDefinitionCount(word.definitions.length);
       if (!word) {
+        countLink.hidden = hit.definitions.length === 0;
         controlSlot.replaceChildren(
           judgmentControl(app, target, { score: null, unavailable: true }),
         );

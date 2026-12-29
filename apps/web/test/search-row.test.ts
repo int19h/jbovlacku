@@ -143,6 +143,9 @@ for (const width of [390, 1280]) {
       "unknown",
       "personal",
       "expired",
+      "expired-single",
+      "long",
+      "rafsi",
       "lojban",
       "meaning",
     ] as const)
@@ -155,6 +158,9 @@ for (const width of [390, 1280]) {
               ? "Similar in meaning"
               : "Definitions";
         const matches = order === "expired" ? 2 : 1;
+        const expired = order.startsWith("expired");
+        const wrapping = order === "long" || order === "rafsi";
+        const spelling = order === "long" ? "broda".repeat(8) : "cukta";
         const [shown, leader, third] = [
           order === "meaning" ? f.definitions.cukta3 : f.definitions.cukta1,
           f.definitions.cukta2,
@@ -217,11 +223,19 @@ for (const width of [390, 1280]) {
           );
           if (hit) {
             hit.definitions = matches === 2 ? [shown, leader] : [shown];
+            hit.word.spelling = spelling;
             if (order === "lojban") hit.match = "headword";
             hit.preview = {
               ...hit.preview,
               event: shown,
               plain_text: "The matching book definition.",
+              ...(order === "rafsi"
+                ? {
+                    rafsi: ["cku", "cuk", "bav", "zba"],
+                    word_kind: "compound",
+                    selmaho: ["BAI"],
+                  }
+                : {}),
             };
           }
           const next = hit && {
@@ -329,7 +343,7 @@ for (const width of [390, 1280]) {
             const json = await response.json();
             definitionCount = json.definitions.length;
             await hold;
-            if (order === "expired")
+            if (expired)
               return route.fulfill({
                 status: 410,
                 json: {
@@ -368,8 +382,68 @@ for (const width of [390, 1280]) {
           const next = group.locator("article .hw").nth(1);
           await expect(next).toBeVisible();
           await expect(
-            row.getByRole("link", { name: "cukta", exact: true }),
+            row.getByRole("link", { name: spelling, exact: true }),
           ).toBeVisible();
+          await expect(
+            order === "meaning"
+              ? group
+              : page.getByRole("region", {
+                  name: "Search results",
+                  exact: true,
+                }),
+          ).toHaveAttribute("aria-busy", "false");
+          const header = row.locator(".hit-heading");
+          const verifyWrap = async (phase: string) => {
+            expect(
+              await header.evaluate((node) => {
+                const bounds = node.getBoundingClientRect();
+                if (
+                  [...node.children].some(
+                    (child) => child.scrollWidth > child.clientWidth + 1,
+                  )
+                )
+                  return false;
+                const walker = document.createTreeWalker(
+                  node,
+                  NodeFilter.SHOW_TEXT,
+                );
+                while (walker.nextNode()) {
+                  const range = document.createRange();
+                  range.selectNodeContents(walker.currentNode);
+                  for (const box of range.getClientRects())
+                    if (
+                      box.left < bounds.left - 1 ||
+                      box.right > bounds.right + 1
+                    )
+                      return false;
+                }
+                return true;
+              }),
+            ).toBe(true);
+            if (order === "long") {
+              const headword = row.getByRole("link", {
+                name: spelling,
+                exact: true,
+              });
+              await headword.focus();
+              expect(
+                await headword.evaluate((link) =>
+                  parseFloat(getComputedStyle(link).outlineOffset),
+                ),
+              ).toBeGreaterThanOrEqual(0);
+            }
+            await page.screenshot({
+              path: test.info().outputPath(`${order}-${phase}.png`),
+            });
+          };
+          if (wrapping) await verifyWrap("before");
+          const zoom = wrapping
+            ? await page.addStyleTag({
+                content:
+                  ".hit-heading { font-size: 32px } .hit-heading .hw { font-size: 42px } .hit-heading .meta, .hit-heading .rafsi { font-size: 26px }",
+              })
+            : null;
+          if (wrapping) await verifyWrap("before-double");
           await expect(
             order === "meaning"
               ? group
@@ -386,11 +460,18 @@ for (const width of [390, 1280]) {
               path: test.info().outputPath("before-word.png"),
             });
           release();
-          if (order === "expired") {
+          if (expired) {
             await expect(row.locator(".hit-judgment .score")).toBeVisible();
-            await expect(
-              row.getByRole("link", { name: "2 matching definitions" }),
-            ).toHaveAttribute("href", "/word/cukta?lang=en");
+            const count = row.getByRole("link", {
+              name:
+                matches === 1
+                  ? "1 matching definition"
+                  : "2 matching definitions",
+            });
+            await expect(count).toHaveAttribute("href", "/word/cukta?lang=en");
+            await expect(count).toHaveText(
+              matches === 1 ? "1 match" : "2 matches",
+            );
           } else {
             await expect.poll(() => definitionCount).toBeGreaterThan(1);
             await expect(
@@ -411,7 +492,11 @@ for (const width of [390, 1280]) {
               Math.abs((await next.boundingBox())!.y - beforeRanking),
             ).toBeLessThanOrEqual(1);
           }
-          if (["site", "personal", "lojban", "meaning"].includes(order))
+          if (
+            ["site", "personal", "lojban", "meaning", "long", "rafsi"].includes(
+              order,
+            )
+          )
             await expect(leading).toHaveAttribute(
               "href",
               `/definition/${encodeURIComponent(order === "personal" ? third : leader)}`,
@@ -423,15 +508,30 @@ for (const width of [390, 1280]) {
           expect
             .soft(Math.abs((await next.boundingBox())!.y - before))
             .toBeLessThanOrEqual(6);
-          if (["site", "personal", "lojban", "meaning"].includes(order))
+          if (
+            ["site", "personal", "lojban", "meaning", "long", "rafsi"].includes(
+              order,
+            )
+          )
             await expect(leading).toHaveAccessibleName(
               "See the first definition in this view",
             );
           await expect(preview).toHaveText(sentence!);
           if (order === "site")
-            await group.screenshot({
+            await page.screenshot({
               path: test.info().outputPath("after-word.png"),
             });
+          if (wrapping) {
+            await verifyWrap("after-double");
+            await zoom!.evaluate((style) => style.remove());
+            await verifyWrap("after");
+            await leading.focus();
+            expect(
+              await leading.evaluate((link) =>
+                parseFloat(getComputedStyle(link).outlineOffset),
+              ),
+            ).toBeGreaterThanOrEqual(0);
+          }
           expect(reads).toBe(1);
           expect(
             await page.evaluate(() => document.documentElement.scrollWidth),

@@ -511,25 +511,24 @@ details.disclosure > .body {
   align-items: baseline;
   gap: 4px 10px;
 }
-/* Late word links share the height of the headword's existing target. */
+/* Keep room for late links without narrowing the headword at large text sizes. */
 .hit-heading {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) min(140px, 45%);
-  gap: 8px;
-}
-.hit .hit-heading > * {
   display: flex;
-  flex-wrap: nowrap;
-  white-space: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
+.hit-heading > .line1 {
+  flex: 1 1 9em;
+  min-width: 0;
 }
 .hit-heading > .meta {
-  gap: 8px;
-  justify-content: safe flex-end;
-}
-.hit-heading a:focus-visible {
-  outline-offset: -3px;
+  display: flex;
+  flex: 0 1 11em;
+  margin-inline-start: auto;
+  min-height: 44px;
+  gap: 6px;
+  justify-content: flex-end;
+  white-space: nowrap;
 }
 .hw {
   font-size: 21px;
