@@ -1769,7 +1769,6 @@ test("invalid retained SQL rafsi leave only their omitted journal row unresolved
         contentHash(utf8(encoded)),
         version.event as string,
       );
-      db.prepare("UPDATE entries SET baseline=? WHERE record=4").run(encoded);
       original = version.carrier as string;
       selected = version.event as string;
     } finally {

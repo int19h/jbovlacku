@@ -185,6 +185,195 @@ async function command(f: Awaited<ReturnType<typeof fixture>>, adapter: "rest" |
   ]).catch((error) => { throw new Error(error.stderr.trim()); });
 }
 
+async function stagedImports() {
+  const f = await fixture();
+  const sqlBytes = await readFile(f.sourcePath, "utf8");
+  const sqlManifest = JSON.parse(await readFile(f.manifestPath, "utf8"));
+  let snapshots = 0;
+  const run = async (adapter: "rest" | "sql") => {
+    const output = JSON.parse((await (await command(f, adapter))()).stdout);
+    return {
+      report: output.report ?? output,
+      estimate: output.size_estimate,
+      entry: (await readJournal(f.output))!.entries["4"],
+    };
+  };
+  const sqlCapture = async (
+    transform: (source: string) => string,
+    counts: Record<string, number>,
+  ) => {
+    const bytes = Buffer.from(transform(sqlBytes));
+    f.sourcePath = join(f.root, `snapshot-${++snapshots}.sql`);
+    await writeFile(f.sourcePath, bytes);
+    await writeFile(f.manifestPath, canonical({
+      ...sqlManifest, sha256: contentHash(bytes), bytes: bytes.length,
+      expected_rows: { ...sqlManifest.expected_rows, ...counts },
+    }));
+    return run("sql");
+  };
+  return {
+    rest: async (patch: Record<string, unknown> = {}) => {
+      f.restBytes = utf8(JSON.stringify({ definitions: [{ ...f.rows[0], ...patch }] }));
+      f.restManifest = {
+        ...f.restManifest,
+        unavailable_fields: f.restManifest.unavailable_fields.filter((field) => !Object.hasOwn(patch, field)),
+        sha256: contentHash(f.restBytes),
+      };
+      return run("rest");
+    },
+    sqlCapture,
+    sql: (place: number, lang = 2) => sqlCapture(
+      (source) => source
+        .replace("4\t4\t0\r\n", `4\t4\t0\r\n4\t4\t${place}\r\n`)
+        .replace("4\t2\trun", `4\t${lang}\trun`),
+      { keywordmapping: 6 },
+    ),
+  };
+}
+
+test("both commands return to the first publication with learned SQL evidence after restart", async (t) => {
+  for (const adapter of ["sql", "rest"] as const) {
+    await t.test(adapter, async () => {
+      const batches = await stagedImports();
+      const first = (await batches.rest()).entry;
+      const enriched = (await batches.sql(1)).entry;
+      assert.equal(enriched.selected, first.selected);
+      assert.deepEqual(enriched.observations.at(-1)!.source_values, {
+        valsiid: { $source_number: "4" },
+        time: { $source_number: "1046655416" },
+      });
+      assert.equal(canonical(enriched.versions[0].carrier), canonical(first.versions[0].carrier));
+      const changed = { definition: "A different text for the same word." };
+      const revised = (await batches.rest(changed)).entry;
+      assert.notEqual(revised.selected, first.selected);
+      const returned = adapter === "sql" ? await batches.sql(1) : await batches.rest();
+      assert.equal(returned.report.reverted, 1);
+      if (adapter === "sql") assert.equal(returned.estimate.new_publication_count, 0);
+      assert.equal(returned.entry.selected, first.selected);
+      assert.deepEqual(returned.entry.baseline.place_keyword_indices, {
+        known: [{ place: 1, word: "run", meaning: null }],
+      });
+      const moved = await batches.sql(2);
+      assert.equal(moved.report.revised, 1);
+      assert.equal(moved.estimate.new_publication_count, 1);
+      assert.equal(moved.entry.versions.length, 3);
+      assert.notEqual(moved.entry.selected, first.selected);
+      assert.notEqual(moved.entry.selected, revised.selected);
+
+      const backToRevision = await batches.rest(changed);
+      assert.equal(backToRevision.entry.selected, revised.selected);
+      const ambiguous = await batches.rest();
+      assert.equal(ambiguous.entry.selected, revised.selected);
+      assert.equal(ambiguous.entry.versions.length, 3);
+      assert.deepEqual(ambiguous.entry.observations, backToRevision.entry.observations);
+      assert.match(ambiguous.report.unresolved.find((row: { record: number }) => row.record === 4).reason, /multiple prior revisions/);
+    });
+  }
+});
+
+test("a gloss language learned by reuse still distinguishes a new SQL publication", async () => {
+  const batches = await stagedImports();
+  const first = (await batches.rest()).entry;
+  assert.equal((await batches.sql(1)).entry.selected, first.selected);
+  const changed = await batches.sql(1, 5);
+  assert.equal(changed.report.revised, 1);
+  assert.equal(changed.entry.versions.at(-1)!.carrier.body.glosses[0].language, "ru");
+  assert.equal((await batches.sql(1)).entry.selected, first.selected);
+});
+
+test("SQL validates gloss language syntax without restricting numbered place evidence", async (t) => {
+  const source = (tag: string, changed = false, place = 0) => (sql: string) => sql
+    .replace("2\ten\tEnglish", `20\t${tag}\tAmerican English\tgli\tAmerican English\tLojban\t\\N\r\n2\ten\tEnglish`)
+    .replace("4\t2\trun\t", "4\t20\trun\t")
+    .replace("4\t4\t0\r\n", `4\t4\t${place}\r\n`)
+    .replace("runs on surface", changed ? "runs along surface" : "runs on surface");
+  await t.test("first import and repeat", async () => {
+    const batches = await stagedImports();
+    const bad = source("en_US");
+    for (const expected of [3, 0]) {
+      const result = await batches.sqlCapture(bad, { languages: 5 });
+      assert.equal(result.estimate.new_publication_count, expected);
+      assert.equal(result.report.added, expected);
+      assert.equal(result.entry, undefined);
+      assert.equal(result.report.unresolved[0].record, 4);
+    }
+  });
+  await t.test("return and correction", async () => {
+    const batches = await stagedImports();
+    const other = source("en-US", true);
+    const first = (await batches.sqlCapture(other, { languages: 5 })).entry;
+    const second = (await batches.rest()).entry;
+    const returned = (await batches.sqlCapture(other, { languages: 5 })).entry;
+    assert.notEqual(second.selected, first.selected);
+    assert.equal(returned.selected, first.selected);
+
+    const failed = await batches.sqlCapture(source("en_US"), { languages: 5 });
+    assert.equal(failed.estimate.new_publication_count, 0);
+    assert.equal(failed.report.unresolved[0]?.record, 4);
+    assert.deepEqual(failed.entry, returned);
+    const fixed = await batches.sqlCapture(source("en-US"), { languages: 5 });
+    assert.equal(fixed.estimate.new_publication_count, 0);
+    assert.equal(fixed.report.reverted, 1);
+    assert.equal(fixed.report.revised, 0);
+    assert.equal(fixed.entry.selected, second.selected);
+    assert.equal(fixed.entry.versions.length, 2);
+  });
+  await t.test("numbered place and definition edit", async () => {
+    const batches = await stagedImports();
+    const first = await batches.sqlCapture(source("en_US", false, 2), { languages: 5 });
+    assert.equal(first.estimate.new_publication_count, 4);
+    assert.equal(first.report.added, 4);
+    assert.deepEqual(first.report.unresolved, []);
+    assert.deepEqual(first.entry.versions[0].comparison.sqlKeywords?.values, [
+      { place: 2, word: "run", meaning: null, language: "en_us" },
+    ]);
+
+    const edited = await batches.sqlCapture(source("en_US", true, 2), { languages: 5 });
+    assert.equal(edited.estimate.new_publication_count, 1);
+    assert.equal(edited.report.revised, 1);
+    assert.deepEqual(edited.report.unresolved, []);
+    assert.notEqual(edited.entry.selected, first.entry.selected);
+    assert.equal(edited.entry.versions.length, 2);
+  });
+});
+
+test("a REST row cannot teach notes that exceed the draft body limit", async () => {
+  const batches = await stagedImports();
+  const first = (await batches.rest({ notes: undefined })).entry;
+  const invalid = await batches.rest({ notes: "x".repeat(256 * 1024) });
+  assert.equal(invalid.report.unresolved[0]?.record, 4);
+  assert.match(invalid.report.unresolved[0].reason, /256 KiB/);
+  assert.deepEqual(invalid.entry, first);
+  const fixed = await batches.rest({ notes: "A valid note." });
+  assert.equal(fixed.entry.selected, first.selected);
+  assert.deepEqual(fixed.entry.baseline.notes, { known: "A valid note." });
+});
+
+test("a failed row cannot supply comparison values or a revision parent", async () => {
+  const batches = await stagedImports();
+  const first = (await batches.sql(1)).entry;
+  const failed = await batches.rest({
+    definition: "This row fails.",
+    gloss_keywords: [{ word: 42 }],
+  });
+  assert.equal(failed.report.unresolved[0].record, 4);
+  assert.deepEqual(failed.entry, first);
+  const badAuthor = await batches.rest({ user_id: 2 });
+  assert.match(badAuthor.report.unresolved[0].reason, /author differs from the numeric capture filter/);
+  assert.deepEqual(badAuthor.entry, first);
+  const next = (await batches.rest({ definition: "A later valid text." })).entry;
+  assert.equal(next.observations.length, first.observations.length + 1);
+  assert.deepEqual(next.versions.at(-1)!.carrier.envelope.header.action.parents, [first.selected]);
+});
+
+test("a stress-only spelling change keeps the parent in the normalized word context", async () => {
+  const batches = await stagedImports();
+  const first = (await batches.rest({ type_name: "cmevla", valsiword: "djan" })).entry;
+  const revised = (await batches.rest({ type_name: "cmevla", valsiword: "dján" })).entry;
+  assert.notEqual(revised.selected, first.selected);
+  assert.deepEqual(revised.versions.at(-1)!.carrier.envelope.header.action.parents, [first.selected]);
+});
+
 test("both commands stop at a held import lock before planning or signing", async (t) => {
   for (const adapter of ["rest", "sql"] as const) {
     await t.test(adapter, async () => {
@@ -256,7 +445,7 @@ test("both importers refuse old journals before writing", async (t) => {
       sql: "UPDATE state SET value='unsupported' WHERE key='format'",
     }],
     ["previous shared format", {
-      sql: "UPDATE state SET value='jbovlacku-import-ledger-v1' WHERE key='format'",
+      sql: "UPDATE state SET value='jbovlacku-import-ledger-v2' WHERE key='format'",
     }],
     ["tables without format metadata", {
       sql: "DROP TABLE state",
