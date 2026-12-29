@@ -707,9 +707,9 @@ for (const route of ["editor", "form"])
       .first();
     const fieldWidths = async () =>
       Promise.all(fields.map(async (field) => (await field.boundingBox())!.width));
-    // On main the unbroken example fits a field about 183 CSS pixels wide.
+    // Main gives the Labels field about 213 CSS pixels at this viewport.
     for (const width of await fieldWidths())
-      expect.soft(width).toBeGreaterThanOrEqual(183);
+      expect.soft(width).toBeGreaterThanOrEqual(213);
     await expect.soft(example).toBeVisible();
     await doubleText(page);
     for (const width of await fieldWidths())

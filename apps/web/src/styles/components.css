@@ -106,7 +106,7 @@
     flex-wrap: wrap;
   }
   .field-row-input {
-    flex-basis: min(100%, 14em);
+    flex-basis: 100%;
     min-width: 0;
   }
   .field-row-input > input:placeholder-shown + .hint {
