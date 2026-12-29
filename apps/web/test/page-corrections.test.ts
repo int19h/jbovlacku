@@ -192,33 +192,22 @@ test("the activity of a key tells a report from its withdrawal", async ({
   );
   await expect(main(page)).toContainText("2 report records");
   const labels = await page.evaluate(async (subject) => {
-    const { describeTransport, resolvedLabel } = await import(
-      String("/src/data/store.ts")
-    );
-    return ["report", "clear", "other"].map((value) => {
-      const transport = {
-        envelope: {
-          id: "jve1:0",
-          header: {
-            issuer: subject,
-            action: { kind: "report.set", subject, value },
+    const { describeTransport } = await import(String("/src/data/store.ts"));
+    return ["report", "clear", "other"].map(
+      (value) =>
+        describeTransport({
+          envelope: {
+            id: "jve1:0",
+            header: {
+              issuer: subject,
+              action: { kind: "report.set", subject, value },
+            },
           },
-        },
-        body: null,
-      };
-      const label = describeTransport(transport);
-      const saved = {
-        transport: JSON.stringify(transport),
-        label: { ...label, action: "abuse report" },
-      };
-      return [label.action, resolvedLabel(saved, new Map()).action];
-    });
+          body: null,
+        }).action,
+    );
   }, subject);
-  expect(labels).toEqual([
-    ["abuse report", "abuse report"],
-    ["report withdrawn", "report withdrawn"],
-    ["report record", "report record"],
-  ]);
+  expect(labels).toEqual(["abuse report", "report withdrawn", "report record"]);
 });
 
 /** A draft on the publish page. */

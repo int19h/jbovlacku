@@ -1652,13 +1652,6 @@ function migrateOutboxItem(old: {
     migrated: true,
   };
 }
-/** A report record files a report, or it takes one back. */
-const reportLabel = (value: unknown) =>
-  value === "report"
-    ? "abuse report"
-    : value === "clear"
-      ? "report withdrawn"
-      : "report record";
 /** A plain description of a signed record for lists. */
 export function describeTransport(transport: Transport): OutboxLabel {
   const action = transport.envelope.header.action;
@@ -1747,7 +1740,12 @@ export function describeTransport(transport: Transport): OutboxLabel {
       };
     case "report.set":
       return {
-        action: reportLabel(action.value),
+        action:
+          action.value === "report"
+            ? "abuse report"
+            : action.value === "clear"
+              ? "report withdrawn"
+              : "report record",
         subject: String(action.subject),
         href: `/identity/${encodeURIComponent(String(action.subject))}`,
       };
@@ -1775,13 +1773,10 @@ export function resolvedLabel(
   item: OutboxItem,
   source: OutboxItem[] | Map<string, string>,
 ): OutboxLabel {
-  // An older version saved the label of a report for its withdrawal too.
-  const report = item.label.action === "abuse report";
-  if (!report && !item.label.subject.startsWith("jve1:")) return item.label;
+  if (!item.label.subject.startsWith("jve1:")) return item.label;
   try {
     const action = (JSON.parse(item.transport) as Transport).envelope.header
       .action as unknown as Record<string, unknown>;
-    if (report) return { ...item.label, action: reportLabel(action.value) };
     const target = typeof action.target === "string" ? action.target : null;
     if (!target) return item.label;
     const subject =
