@@ -198,8 +198,54 @@ for (const busy of [
     await page.evaluate(() => document.querySelector("dialog")?.close());
     await retry.click();
     await expect(again(page)).toHaveCount(0);
-    expect(await draws(page)).toBeGreaterThan(0);
+    await expect.poll(() => draws(page)).toBeGreaterThan(0);
   });
+
+test("a typed report stays open when the server is ready, and the person signs it", async ({
+  page,
+}) => {
+  await signIn(page, new Signatory());
+  // The page has the person, and only their activity is missing.
+  const server = await start(
+    page,
+    /\/api\/v1\/(?:manifest|identities\/[^?]*\/activity)/,
+  );
+  await openInApp(page, pages.identity(fixture()));
+  await expect(again(page)).toContainText(BY_ITSELF);
+  await page.getByRole("button", { name: "Report abuse", exact: true }).click();
+  const report = page.getByRole("dialog");
+  const reason = report.getByRole("textbox", {
+    name: "Explanation",
+    exact: true,
+  });
+  await reason.click();
+  await reason.pressSequentially("Many false records");
+  await countDraws(page);
+  server.end();
+  const retry = page.locator(".page-status button", {
+    hasText: "Retry reading",
+  });
+  await expect(retry).toBeAttached({ timeout: 15_000 });
+  await page.waitForTimeout(1500);
+  expect(await draws(page)).toBe(0);
+  await expect(reason).toContainText("Many false records");
+  await expect(reason).toBeFocused();
+  await report
+    .getByRole("button", { name: "Preview the public report", exact: true })
+    .click();
+  const post = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" && request.url().endsWith("/api/v1/events"),
+  );
+  await report
+    .getByRole("button", { name: "Sign and publish the report", exact: true })
+    .click();
+  await post;
+  await expect(report).toHaveCount(0);
+  await retry.click();
+  await expect(again(page)).toHaveCount(0);
+  await expect.poll(() => draws(page)).toBeGreaterThan(0);
+});
 
 test("the focus on the heading and the scroll position stay", async ({
   page,
