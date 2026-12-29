@@ -131,6 +131,7 @@ async function readOwnHistory(
   ]), storageSignal(options.signal));
   if ((await readState())?.revision !== state.revision) throw new OwnHistoryChanged();
   const remembered = heads ?? [];
+  let storedHeads = [...remembered].sort();
   if (!Array.isArray(remembered) || remembered.some((id) => !eventId(id)))
     throw new Error("Saved own-history head IDs are invalid.");
   const track = (id: string) => {
@@ -192,12 +193,11 @@ async function readOwnHistory(
     (!options.offline || !!state.complete || remembered.length > 0);
   if (!options.offline) {
     const fresh = !state.pending;
+    if (!fresh && !remote) options.progress?.(verified.size);
     const warm = fresh && verified.size > 0;
     let capture: OwnCapture = state.pending ?? {
       peer: home, snapshot: null, after: null, observed: [], capturedAt: Date.now(),
     };
-    // Reserve the unfinished mark before a response can reveal an unknown head.
-    if (fresh && !remote) await save(capture);
     let expiries = 0;
     let lastSaved = verified.size;
     let limit = 128;
@@ -228,98 +228,100 @@ async function readOwnHistory(
       if (!remote) pages = 0;
       resumed = false;
     };
-    let answered = !fresh;
-    try {
-      for (;;) {
-        try {
-          while (!capture.snapshot || capture.headAfter !== null) {
-            if (++pages > 64) throw workLimit();
-            const after = capture.headAfter ?? null;
-            const page = await identityHeads(identity, capture.snapshot, after, request);
-            answered = true;
-            if (page.next !== null && page.next === after)
-              throw new Error("Own-history pagination repeated a cursor.");
-            let last = after ?? "";
-            for (const id of page.heads) {
-              track(id);
-              if (id <= last) throw new Error("Own-history pagination did not advance in event-ID order.");
-              last = id;
-            }
-            if (page.next !== null && (!page.heads.length || page.next !== last))
-              throw new Error("Own-history pagination did not advance to its last returned head.");
-            capture = { ...capture, snapshot: page.snapshot, headAfter: page.next,
-              observed: [...new Set([...capture.observed, ...page.heads])] };
-            if (!remote) {
-              await save(capture);
-              if (page.heads.some((id) => !verified.has(id))) options.progress?.(verified.size);
-            }
-            else for (const id of page.heads) if (!verified.has(id)) await single(id);
+    for (;;) {
+      try {
+        while (!capture.snapshot || capture.headAfter !== null) {
+          if (++pages > 64) throw workLimit();
+          const after = capture.headAfter ?? null;
+          const page = await identityHeads(identity, capture.snapshot, after, request);
+          if (page.next !== null && page.next === after)
+            throw new Error("Own-history pagination repeated a cursor.");
+          let last = after ?? "";
+          for (const id of page.heads) {
+            track(id);
+            if (id <= last) throw new Error("Own-history pagination did not advance in event-ID order.");
+            last = id;
           }
-          ({ missing, frontier } = walk(capture.observed));
-          if (missing.length) options.progress?.(verified.size);
-          if (mayUseWarmHead && missing.length === 1) {
-            mayUseWarmHead = false;
-            await single(missing[0]);
-            ({ missing, frontier } = walk(capture.observed));
-          }
-          let after = capture.after;
-          while (missing.length && !remote && !options.probe) {
-            const page = await ownEnvelopePage(identity, capture.snapshot, after, limit, request).catch((error) => {
-              if (!(error instanceof TransportError) || error.kind !== "timeout" || limit === 1) throw error;
-              limit = Math.max(1, Math.floor(limit / 2));
-              return null;
-            });
-            if (!page) continue;
-            const records = [];
-            for (const record of page.envelopes) {
-              track(record.id);
-              const old = verified.get(record.id);
-              if (old && JSON.stringify(old) === JSON.stringify(record)) continue;
-              records.push(checkOwnRecord(identity, record));
-            }
-            await saveRecords(records, page.next ?? page.envelopes.at(-1)?.id ?? after);
-            if (page.next === null) break;
-            after = page.next;
-          }
-          while (({ missing, frontier } = walk(capture.observed)).missing.length) {
-            for (const id of missing) if (!verified.has(id)) await single(id);
-          }
-          if (!remote && (resumed ||
-            (verified.size !== lastCaptureSize && Date.now() - capture.capturedAt >= REQUEST_MS))) {
-            lastCaptureSize = verified.size;
-            captureAgain();
-            continue;
-          }
-          snapshot = capture.snapshot;
+          if (page.next !== null && (!page.heads.length || page.next !== last))
+            throw new Error("Own-history pagination did not advance to its last returned head.");
+          capture = { ...capture, snapshot: page.snapshot, headAfter: page.next,
+            observed: [...new Set([...capture.observed, ...page.heads])] };
+          const unknown = page.heads.some((id) => !verified.has(id));
           if (remote) {
-            if (fetched.length) await timed(Promise.resolve().then(
-              () => store.restoreServerOwn(identity, fetched),
-            )).catch(() => {});
-          } else await save(undefined, [...unmarked.values()], frontier);
-          complete = !state.pending;
-          break;
-        } catch (error) {
-          if (!snapshotExpired(error)) throw error;
-          expiries = !remote && verified.size > lastSaved ? 0 : expiries + 1;
-          lastSaved = verified.size;
-          if (expiries >= SNAPSHOT_SCAN_ATTEMPTS)
-            throw new Error("Own history is incomplete because the server snapshots kept expiring. Retry before signing.");
-          if (beforeRemote) {
-            verified.clear();
-            for (const [id, record] of beforeRemote) verified.set(id, record);
-            invalidActions.clear();
-            for (const id of invalidBeforeRemote) invalidActions.add(id);
-            capture = { ...capture, after: null, observed: [] };
-            fetched.length = 0;
+            for (const id of page.heads) if (!verified.has(id)) await single(id);
+          } else if (state.pending || unknown || missing.length) {
+            await save(capture);
+            if (unknown) options.progress?.(verified.size);
           }
-          captureAgain();
         }
+        ({ missing, frontier } = walk(capture.observed));
+        if (missing.length && state.pending) options.progress?.(verified.size);
+        if (mayUseWarmHead && missing.length === 1) {
+          mayUseWarmHead = false;
+          await single(missing[0]);
+          ({ missing, frontier } = walk(capture.observed));
+        }
+        let after = capture.after;
+        while (missing.length && !remote && !options.probe) {
+          const page = await ownEnvelopePage(identity, capture.snapshot, after, limit, request).catch((error) => {
+            if (!(error instanceof TransportError) || error.kind !== "timeout" || limit === 1) throw error;
+            limit = Math.max(1, Math.floor(limit / 2));
+            return null;
+          });
+          if (!page) continue;
+          const records = [];
+          for (const record of page.envelopes) {
+            track(record.id);
+            const old = verified.get(record.id);
+            if (old && JSON.stringify(old) === JSON.stringify(record)) continue;
+            records.push(checkOwnRecord(identity, record));
+          }
+          await saveRecords(records, page.next ?? page.envelopes.at(-1)?.id ?? after);
+          if (page.next === null) break;
+          after = page.next;
+        }
+        while (({ missing, frontier } = walk(capture.observed)).missing.length) {
+          for (const id of missing) if (!verified.has(id)) await single(id);
+        }
+        if (!remote && (resumed ||
+          (verified.size !== lastCaptureSize && Date.now() - capture.capturedAt >= REQUEST_MS))) {
+          lastCaptureSize = verified.size;
+          captureAgain();
+          continue;
+        }
+        snapshot = capture.snapshot;
+        if (remote) {
+          const committedRevision = (revision: string) => { state = { ...state, revision }; };
+          const committed = fetched.length ? await timed(Promise.resolve().then(
+            () => store.restoreServerOwn(identity, fetched, committedRevision),
+          )).catch(() => undefined) : undefined;
+          if (committed) {
+            if (committed.join(" ") !== frontier.join(" "))
+              throw new Error("The local own history changed during refresh. Refresh the history before signing.");
+            storedHeads = committed;
+          }
+        } else if (state.pending || !state.complete || unmarked.size || storedHeads.join(" ") !== frontier.join(" ")) {
+          await save(undefined, [...unmarked.values()], frontier);
+          storedHeads = frontier;
+        } else if ((await readState())?.revision !== state.revision) throw new OwnHistoryChanged();
+        complete = !state.pending;
+        break;
+      } catch (error) {
+        if (!snapshotExpired(error)) throw error;
+        expiries = !remote && verified.size > lastSaved ? 0 : expiries + 1;
+        lastSaved = verified.size;
+        if (expiries >= SNAPSHOT_SCAN_ATTEMPTS)
+          throw new Error("Own history is incomplete because the server snapshots kept expiring. Retry before signing.");
+        if (beforeRemote) {
+          verified.clear();
+          for (const [id, record] of beforeRemote) verified.set(id, record);
+          invalidActions.clear();
+          for (const id of invalidBeforeRemote) invalidActions.add(id);
+          capture = { ...capture, after: null, observed: [] };
+          fetched.length = 0;
+        }
+        captureAgain();
       }
-    } catch (error) {
-      const unreachable = error instanceof TransportError ||
-        (error instanceof RequestError && [502, 503, 504].includes(error.status));
-      if (!remote && !answered && unreachable) await save(undefined);
-      throw error;
     }
   } else if (unmarked.size) {
     await save(state.pending, [...unmarked.values()]);
@@ -475,7 +477,7 @@ async function readOwnHistory(
     }
   }
   return {
-    identity, snapshot, frontier, storedHeads: snapshot ? frontier : [...remembered].sort(),
+    identity, snapshot, frontier, storedHeads,
     events: verified, inherited, invalidActions, complete, currentComplete, pending,
     revision: state.revision ?? null,
   };

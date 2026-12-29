@@ -73,9 +73,12 @@ for (const kind of ["identity.transfer", "identity.compromise"]) {
                 heads: [restored.envelope.id],
                 next: null,
               };
-            else if (url.pathname.includes("/events/")) {
+            else if (url.searchParams.get("envelopes") === "1") {
               fetched++;
-              body = restored.envelope;
+              body = {
+                snapshot, identity: restored.backup.identity, history: "accepted",
+                envelopes: [restored.envelope], next: null,
+              };
             } else throw new Error(`Unexpected mocked request: ${url}`);
             return new Response(JSON.stringify(body));
           };

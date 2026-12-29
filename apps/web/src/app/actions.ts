@@ -111,9 +111,10 @@ export class Signer {
       loadOwnHistory(session.store, identity, { offline, registers: checked });
     const localParents = async () => {
       const history = await load(true);
-      if (history.pending) throw new Error(OWN_WAIT);
-      if (!history.frontier.length || !history.storedHeads.length)
-        throw new Error(firstTime);
+      if (history.pending || !history.frontier.length || !history.storedHeads.length) {
+        this.own?.invalidate();
+        throw new Error(history.pending ? OWN_WAIT : firstTime);
+      }
       return history;
     };
     let history: OwnHistory;
@@ -131,7 +132,7 @@ export class Signer {
         if (!unreachable) throw error;
         history = await localParents();
       }
-    if (history.pending || !history.currentComplete) throw new Error(OWN_WAIT);
+    if (history.pending) throw new Error(OWN_WAIT);
     const learnedRestriction = await session.signingDisabled(identity);
     if (learnedRestriction) throw new Error(learnedRestriction);
     const requireKey = () => {
@@ -144,6 +145,7 @@ export class Signer {
     requireKey();
     try {
       for (const item of items) await item.checkHistory?.(history);
+      if (!history.currentComplete) throw new Error(OWN_WAIT);
     } catch (error) {
       this.own?.invalidate();
       throw error;

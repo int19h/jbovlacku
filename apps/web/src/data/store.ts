@@ -1431,7 +1431,12 @@ export class LocalStore {
           failure = new OwnHistoryChanged();
           return tx.abort();
         }
-        saved = advanceOwnLoad(keys, identity, { ...state, pending, complete: frontier ? true : state.complete });
+        try {
+          saved = advanceOwnLoad(keys, identity, { ...state, pending, complete: frontier ? true : state.complete });
+        } catch (error) {
+          failure = error as Error;
+          return tx.abort();
+        }
         if (frontier) {
           const heads = tx.objectStore("heads");
           if (frontier.length) heads.put(frontier, identity);

@@ -631,17 +631,17 @@ test("a branch fetched from a peer stays known after that peer stops answering, 
   const { branch, mode } = await mirrorBranchSetup(page);
   await page.goto("/identity/transfer");
   await expect(knownHistory(page)).toContainText("1 fetched from other peers");
-  const stored = await page.evaluate(async () => {
+  const stored = await page.evaluate(async (branchId) => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const store = new LocalStore();
     const selected = await store.get("keys", "selected");
     return {
       heads: await store.get("heads", selected.identity),
-      branches: (await store.list("ownhistory")).length,
+      mirrorBranch: (await store.get("ownhistory", branchId))?.id,
     };
-  });
+  }, branch.id);
   expect(stored.heads).toEqual([branch.id]);
-  expect(stored.branches).toBe(1);
+  expect(stored.mirrorBranch).toBe(branch.id);
   // The mirror goes down. The branch is still known history, not an acknowledged loss.
   mode.down = true;
   await page.goto("/identity/transfer");

@@ -138,11 +138,12 @@ async function start() {
   const own = new OwnState(store, session, () => offlineSigning.value, (status) => {
     historyNotice.hidden = !status;
     if (!status) return;
-    const saved = `Saved ${status.saved} ${status.saved === 1 ? "record" : "records"}.`;
-    const step = status.cause
-      ? `History load stopped. ${saved} ${status.cause}`
-      : `Loading your signing history. ${saved}`;
-    historyText.textContent = `${step} Signing waits until your history is ready.`;
+    const messages = [status.cause ? "History load stopped." : "Loading your signing history."];
+    if (status.saved !== undefined)
+      messages.push(`Saved ${status.saved} ${status.saved === 1 ? "record" : "records"}.`);
+    if (status.cause) messages.push(status.cause);
+    if (status.saved !== undefined) messages.push("Signing waits until your history is ready.");
+    historyText.textContent = messages.join(" ");
     retryHistory.hidden = !status.cause;
   });
   const signer = new Signer(session, delivery, () => offlineSigning.value, own);

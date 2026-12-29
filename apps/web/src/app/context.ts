@@ -17,7 +17,7 @@ import {
 import { getIdentity, getManifest } from "../data/api.ts";
 import { describe } from "../lib/dom.ts";
 
-export type OwnProgress = { saved: number; cause?: string };
+export type OwnProgress = { saved?: number; cause?: string };
 
 /** The reader's public trust choices, one row for each person and scope. */
 export interface TrustView {
@@ -139,13 +139,17 @@ export class OwnState {
     const share = !options.offline && !options.signal;
     if (share && loading?.identity === identity && (loading.registers || !options.registers))
       return loading.result;
-    let saved = 0;
+    let saved: number | undefined;
     const show = (status: OwnProgress | null) => {
       if (identity === this.session.identity) this.progress?.(status);
     };
     const result = loadOwnHistory(this.store, identity, {
       ...options,
-      progress: (count) => { saved = count; show({ saved }); },
+      progress: (count) => {
+        if (share) this.loading = { identity, registers: options.registers, result };
+        saved = count;
+        show({ saved });
+      },
     }).then((history) => {
       if (!options.offline) show(null);
       else if (history.pending && this.offline())
@@ -161,7 +165,6 @@ export class OwnState {
     }).finally(() => {
       if (this.loading?.result === result) this.loading = null;
     });
-    if (share) this.loading = { identity, registers: options.registers, result };
     return result;
   }
   retry() {
