@@ -370,6 +370,14 @@ for (const width of [390, 1280]) {
           await expect(
             row.getByRole("link", { name: "cukta", exact: true }),
           ).toBeVisible();
+          await expect(
+            order === "meaning"
+              ? group
+              : page.getByRole("region", {
+                  name: "Search results",
+                  exact: true,
+                }),
+          ).toHaveAttribute("aria-busy", "false");
           await next.focus();
           const before = (await next.boundingBox())!.y;
           const sentence = await preview.textContent();

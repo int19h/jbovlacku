@@ -526,7 +526,7 @@ Online, the count comes from the word response and includes other languages. If 
 The local count names the definitions in the download.
 An online row uses the ranking layers from its existing word read. In the personal view it uses the personal ranking layers instead.
 If another definition is alone in the first layer, “See first” links to that definition. A tie or unavailable order gives no link.
-The online links share the headword line. Late replies leave the preview, focus, and result order in place.
+The online links share the headword line. When these links arrive, the preview, focus, and result order stay in place.
 One search box shows three groups with visible headings: Lojban words, Definitions, and Similar in meaning.
 There is no search-class or meaning-mode switch.
 Lojban words includes headword, segmented, pattern, and rafsi matches. Definitions includes gloss and text matches.
