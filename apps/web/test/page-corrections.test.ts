@@ -28,10 +28,25 @@ const doubleText = (page: Page) =>
       node.style?.setProperty("font-size", `${2 * sizes[index]}px`),
     );
   });
-/** The controls that are wider than the page or lose a part of their text. */
+/** The controls that are wider than the page, lose text or break a word. */
 const cut = (page: Page) =>
   page.evaluate(() => {
     const wide = document.documentElement.scrollWidth;
+    /** Whether a word of the label is on more than one line. */
+    const broken = (node: HTMLElement) => {
+      const texts = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      while (texts.nextNode()) {
+        const text = texts.currentNode;
+        for (const word of text.textContent!.matchAll(/[\p{L}\p{N}]+/gu)) {
+          range.setStart(text, word.index);
+          range.setEnd(text, word.index + word[0].length);
+          const lines = [...range.getClientRects()].map((box) => box.top);
+          if (new Set(lines).size > 1) return true;
+        }
+      }
+      return false;
+    };
     const found = [...document.querySelectorAll<HTMLElement>(".btn")]
       .filter((node) => {
         const { left, right, width } = node.getBoundingClientRect();
@@ -40,7 +55,8 @@ const cut = (page: Page) =>
           !node.closest(".rich-toolbar, .tabs, .table-scroll") &&
           (left < -1 ||
             right > innerWidth + 1 ||
-            node.scrollWidth > node.clientWidth + 1)
+            node.scrollWidth > node.clientWidth + 1 ||
+            broken(node))
         );
       })
       .map((node) => node.textContent);

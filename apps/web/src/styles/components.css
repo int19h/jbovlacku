@@ -12,9 +12,9 @@
   font-weight: 500;
   text-decoration: none;
   cursor: pointer;
-  /* A label never loses a part of its text. It wraps. */
+  /* A label never loses a part of its text. It wraps between its words. */
   max-width: 100%;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .btn > * {
   min-width: 0;
@@ -78,6 +78,10 @@
 }
 .draft-choices {
   margin-top: 14px;
+}
+/* These labels name a word or a meaning, which can be one long word. */
+.draft-choices > .btn {
+  overflow-wrap: anywhere;
 }
 
 /* Fields */
