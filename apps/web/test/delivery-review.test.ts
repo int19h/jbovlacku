@@ -67,6 +67,7 @@ test("outbox updates keep keyboard focus and the retained disclosure open", asyn
       signedAt: Date.now(),
       stopped,
       label: { subject: id, action: "judgment", href: "/" },
+      recipients: {},
       peers: {
         self: {
           ...freshPeer(),
@@ -150,6 +151,7 @@ test("offline delivery waits without polling and resumes on connectivity return"
       group: "test",
       order: 0,
       stopped: false,
+      recipients: {},
       peers: { mirror: freshPeer() },
     };
     let reads = 0;
@@ -210,6 +212,7 @@ test("offline rows and missing-body introductions describe the actual wait", asy
       signedAt: Date.now(),
       label: { subject: "test", action: "judgment", href: "/" },
       transport: "{}",
+      recipients: {},
       peers: {
         mirror: {
           ...freshPeer(),
@@ -281,6 +284,7 @@ test("first-delivery status covers all records and all selected peers", async ({
         id: String(index),
         record: engine.summary({
           id: String(index),
+          recipients: {},
           peers: Object.fromEntries(
             Object.entries(states).map(([peer, state]) => [peer, { state }]),
           ),
@@ -358,7 +362,7 @@ test("judgment announcements use every selected peer for arrows and Clear", asyn
       const peers = Object.fromEntries(
         Object.entries(states).map(([peer, state]) => [peer, { state }]),
       );
-      const record = engine.summary({ id: "signed", peers });
+      const record = engine.summary({ id: "signed", recipients: {}, peers });
       (window as any).outcome = {
         members: [{ id: "signed", record, saving: false }],
       };

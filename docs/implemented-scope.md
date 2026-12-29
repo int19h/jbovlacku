@@ -707,7 +707,7 @@ The worker retains at most two `PersonalRanker` instances and frees an evicted i
 The ranker processes one worker job at a time and terminates the worker when an active page render aborts.
 The personal view writes nothing to IndexedDB, `localStorage`, or browser caches, and it sends no request when a private choice or key changes.
 A missing input, a missing base, or an unsupported input version leaves personal scores unavailable with an exact reason and offers the site view without substituting site scores.
-Opening the app upgrades the browser IndexedDB database from version 6 to version 7. The upgrade deletes the inventory, records, projections, and selections stores and the projection keys in meta. Keys, drafts, the outbox, private choices, preferences, own-history caches, and saved search packages stay intact.
+The browser database `jbovlacku` starts at version 1. The app does not read a database of an earlier development build. A newer database is refused and stays unchanged, and an old tab stops when a newer version opens.
 
 Under the phone condition (390 by 844 viewport, 6x CPU restriction on the page thread) over the 89,688-record, 31,667-word English snapshot, prototype first-word ranking took 0.35 to 1.03 seconds.
 Later words and private-choice changes took 9 to 32 milliseconds, with 35 to 56 MiB of renderer PSS growth and zero persistent storage.

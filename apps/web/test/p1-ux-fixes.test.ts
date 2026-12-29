@@ -1701,6 +1701,7 @@ test("the backup reminder links to the key page and Stop names no missing row", 
             body: null,
           }),
           label: { subject: "cuntrix", action: "endorsement", href: "/" },
+          recipients: {},
           peers: { self: { ...freshPeer(), ...peer } },
         });
         const waiting = {

@@ -51,6 +51,7 @@ async function seed(
           body: { word: { spelling: "cuntrix" } },
         }),
         label: { subject: "cuntrix", action: "new definition", href: "/" },
+        recipients: {},
         peers: { self: peer() },
       };
       const endorsementPeer =
@@ -84,6 +85,7 @@ async function seed(
           body: null,
         }),
         label: { subject: defId, action: "endorsement", href: "/" },
+        recipients: {},
         peers: { self: endorsementPeer },
       };
       await store.queueGroup([definition as never, endorsement as never]);
@@ -361,6 +363,7 @@ test("U13: label lookup comparisons grow linearly with the outbox size", async (
             action: definition ? "new definition" : "endorsement",
             href: "/",
           },
+          recipients: {},
           peers: {
             self: {
               ...freshPeer(),

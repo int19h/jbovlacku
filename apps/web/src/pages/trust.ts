@@ -284,13 +284,11 @@ async function ruleLists(
     const ineffective =
       !/^ed25519:[0-9a-f]{64}$/.test(rule.issuer) || !sameActor;
     const effect = ineffective
-      ? rule.issuer === "local"
-        ? "This rule was saved before this browser had a key. It moves to your key when you create or restore one, unless your key already has a rule for the same person and scope. That rule then takes priority."
-        : !/^ed25519:[0-9a-f]{64}$/.test(rule.issuer)
-          ? "This rule has no valid issuer. Remove it or save a rule with your current key."
-          : continuity
-            ? "This rule does not apply. The ranking inputs of that snapshot do not connect its issuer to your key."
-            : "This browser holds no ranking inputs now. This rule applies only when the inputs connect its issuer to your key. Open a word in the personal view to see it."
+      ? !/^ed25519:[0-9a-f]{64}$/.test(rule.issuer)
+        ? "This rule has no valid issuer. Remove it or save a rule with your current key."
+        : continuity
+          ? "This rule does not apply. The ranking inputs of that snapshot do not connect its issuer to your key."
+          : "This browser holds no ranking inputs now. This rule applies only when the inputs connect its issuer to your key. Open a word in the personal view to see it."
       : "";
     const row = actsOn(el("div", { class: "row" }), [
       "private",

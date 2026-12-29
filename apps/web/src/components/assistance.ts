@@ -23,6 +23,7 @@ import {
   selfPeer,
   readBounded,
   retryDeadline,
+  serverFetch,
   loadDefinition,
 } from "../data/api.ts";
 import { retryDate, retryTime } from "../lib/format.ts";
@@ -169,6 +170,7 @@ class AssistanceVisibility {
   get enabled() {
     return (
       this.ready &&
+      this.app.session.storageAvailable &&
       this.profiles.length > 0 &&
       this.app.session.preferences.useAiAssistance !== false
     );
@@ -519,7 +521,7 @@ export function assistanceAction(
   async function acknowledge(run: Run) {
     if (!run.job) return;
     try {
-      await fetch(`${selfPeer.base}/jobs/${encodeURIComponent(run.job!)}`, {
+      await serverFetch(`${selfPeer.base}/jobs/${encodeURIComponent(run.job!)}`, {
         method: "DELETE",
         credentials: "same-origin",
         headers: { "X-CSRF-Token": run.csrf },
@@ -1300,7 +1302,7 @@ export function assistanceAction(
     const signal = retainCreateResponse
       ? deadline
       : AbortSignal.any([run.signal, deadline]);
-    const response = await fetch(`${selfPeer.base}${path}`, {
+    const response = await serverFetch(`${selfPeer.base}${path}`, {
       ...init,
       credentials: "same-origin",
       signal,
