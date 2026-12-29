@@ -869,7 +869,8 @@ export class DictionaryService {
     return (this.initialized ??= (async () => {
       await this.coordinator.ensureDerivedFormat?.();
       await this.initializeCheckpoint();
-      await this.loadKeptState();
+      const { state } = await this.loadKeptState();
+      if (state.snapshot) await this.coordinator.getSnapshot(state.snapshot);
     })());
   }
   private touchPart(hash: string, at = this.now()) {
@@ -2092,11 +2093,14 @@ export class DictionaryService {
     }
     throw new ApiError(503, "busy", "Snapshot publication is busy.");
   }
-  private async snapshot(value: string | null): Promise<Snapshot> {
+  private async snapshot(
+    value: string | null,
+    memoryOnly = false,
+  ): Promise<Snapshot> {
     if (value === null) return (await this.current()).snapshot;
     this.identifier(value, "sha256:");
-    let cached = await this.coordinator.getSnapshot(value);
-    if (!cached && (await this.metadata()).snapshot === value)
+    let cached = await this.coordinator.getSnapshot(value, memoryOnly);
+    if (!cached && !memoryOnly && (await this.metadata()).snapshot === value)
       cached = (await this.current()).snapshot;
     if (!cached || cached.snapshot !== value)
       throw new ApiError(
@@ -3053,6 +3057,50 @@ export class DictionaryService {
       throw new ApiError(400, "limit", `Limit must not exceed ${max}.`);
     return value;
   }
+  private afterEventId(url: URL, ids: readonly string[]): number {
+    const after = url.searchParams.get("after");
+    if (after === null) return 0;
+    this.identifier(after, "jve1:");
+    const index = lowerBound(ids, after);
+    return ids[index] === after ? index + 1 : index;
+  }
+  private async acceptedEnvelopePage(
+    url: URL,
+    identity: string,
+  ): Promise<Response> {
+    const pin = url.searchParams.get("snapshot");
+    if (pin === null)
+      throw new ApiError(400, "snapshot", "Envelope pages require a snapshot.");
+    const snapshot = await this.snapshot(pin, true);
+    const ids = snapshot.events.issuerIds(identity);
+    const start = this.afterEventId(url, ids);
+    const end = Math.min(ids.length, start + Math.min(this.limit(url), 128));
+    const prefix =
+      JSON.stringify({
+        snapshot: snapshot.snapshot,
+        identity,
+        history: "accepted",
+      }).slice(0, -1) + ',"envelopes":[';
+    const suffix = '],"next":';
+    // The framing is ASCII. Count the UTF-8 bytes of each envelope and comma.
+    let size = prefix.length + suffix.length + 1;
+    const envelopes: string[] = [];
+    let index = start;
+    for (; index < end; index++) {
+      const id = ids[index];
+      const envelope = canonicalStoredEnvelope(id, snapshot.events.get(id)!);
+      const added =
+        textEncoder.encode(envelope).length + (envelopes.length ? 1 : 0);
+      const cursorBytes = index + 1 < ids.length ? id.length + 2 : 4;
+      if (envelopes.length && size + added + cursorBytes > 512 * 1024) break;
+      size += added;
+      envelopes.push(envelope);
+    }
+    const next = index < ids.length ? ids[index - 1] : null;
+    return jsonResponse(
+      prefix + envelopes.join(",") + suffix + JSON.stringify(next) + "}",
+    );
+  }
   private async requestBytes(
     request: Request,
     max = 1024 * 1024,
@@ -3728,22 +3776,14 @@ export class DictionaryService {
       const identity = this.decodePath(path.slice(16));
       this.identifier(identity, "ed25519:");
       const snapshot = await this.snapshot(url.searchParams.get("snapshot"));
-      const own = [...snapshot.events.entries()].filter(
-        ([, e]) => e.header.issuer === identity,
-      );
-      const parents = new Set(own.flatMap(([, e]) => e.header.previous));
-      const ids = sorted(
-        own.map(([id]) => id).filter((id) => !parents.has(id)),
-      );
-      const after = url.searchParams.get("after");
-      if (after !== null) this.identifier(after, "jve1:");
-      const remaining = ids.filter((id) => after === null || id > after);
-      const page = remaining.slice(0, this.limit(url));
+      const ids = snapshot.events.issuerHeads(identity);
+      const start = this.afterEventId(url, ids);
+      const end = start + this.limit(url);
       return json({
         snapshot: snapshot.snapshot,
         identity,
-        heads: page,
-        next: remaining.length > page.length ? page.at(-1) : null,
+        heads: ids.slice(start, end),
+        next: end < ids.length ? ids[end - 1] : null,
       });
     }
     if (path.startsWith("/packages/")) {
@@ -4263,6 +4303,16 @@ export class DictionaryService {
           "accepted",
           "Accepted history requires activity and accepted=1.",
         );
+      const envelopes = url.searchParams.get("envelopes");
+      if (envelopes !== null) {
+        if (envelopes !== "1" || !accepted)
+          throw new ApiError(
+            400,
+            "envelopes",
+            "Envelope pages require accepted=1 and envelopes=1.",
+          );
+        return this.acceptedEnvelopePage(url, identity);
+      }
       const snapshot = accepted
         ? await this.snapshot(url.searchParams.get("snapshot"))
         : await this.readSnapshot(url.searchParams.get("snapshot"));
@@ -4272,11 +4322,7 @@ export class DictionaryService {
         this.identifier(view, "jve1:");
         await this.requireView(snapshot, view);
       }
-      const own = sorted(
-        [...snapshot.events.entries()]
-          .filter(([, e]) => e.header.issuer === identity)
-          .map(([id]) => id),
-      );
+      const own = snapshot.events.issuerIds(identity);
       if (section === "activity") {
         let evaluation: Evaluation | null = null;
         try {
@@ -4288,10 +4334,9 @@ export class DictionaryService {
           )
             throw error;
         }
-        const after = url.searchParams.get("after");
-        if (after !== null) this.identifier(after, "jve1:");
-        const remaining = own.filter((id) => after === null || id > after);
-        const page = remaining.slice(0, this.limit(url));
+        const start = this.afterEventId(url, own);
+        const end = start + this.limit(url);
+        const page = own.slice(start, end);
         const state = await this.coordinator.load();
         const refused = this.writePolicy().refusedBodies;
         return json({
@@ -4319,7 +4364,7 @@ export class DictionaryService {
                 : null,
             };
           }),
-          next: remaining.length > page.length ? page.at(-1) : null,
+          next: end < own.length ? own[end - 1] : null,
         });
       }
       // Without an evaluation, no definite profile, handover, or compromise state exists.

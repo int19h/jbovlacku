@@ -615,13 +615,14 @@ export class SqlRowsCoordinator {
     }
   }
   /** Concurrent calls for one snapshot share its read. */
-  async getSnapshot(id: string): Promise<Snapshot | null> {
+  async getSnapshot(id: string, memoryOnly = false): Promise<Snapshot | null> {
     if (!this.hasSnapshot(id)) {
       this.snapshotCache.delete(id);
       return null;
     }
     const cached = this.snapshotCache.get(id);
     if (cached) return cached;
+    if (memoryOnly) return null;
     let read = this.snapshotReads.get(id);
     if (!read) {
       read = this.decodeSnapshot(() =>
