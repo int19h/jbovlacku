@@ -58,15 +58,29 @@ function post(port: number, path: string, body: string) {
   });
 }
 
+const bodyRule = (hash: string) => ({
+  hash,
+  reason: "SECRET",
+  since: "2026-12-27T10:00:00Z",
+});
+const bodyRules = (...refused_bodies: unknown[]) =>
+  JSON.stringify({ version: 1, writes: "open", refused_keys: [], refused_bodies });
+
 test("5: the parser accepts the empty policy and a well formed refusal", () => {
   assert.deepEqual(parseLocalPolicy(EMPTY), {
     writes: "open",
     refusedKeys: new Set(),
+    refusedBodies: new Set(),
   });
   const stopped = parseLocalPolicy(policyText("stopped", [entry()]));
   assert.equal(stopped.writes, "stopped");
   assert.deepEqual([...stopped.refusedKeys], [KEY]);
-  // An omitted or empty refused_bodies is accepted until D3.
+  const hash = "sha256:" + "0".repeat(64);
+  assert.deepEqual(
+    [...parseLocalPolicy(bodyRules(bodyRule(hash))).refusedBodies],
+    [hash],
+  );
+  // The list of bodies can be absent.
   assert.equal(
     parseLocalPolicy('{"version":1,"writes":"open","refused_keys":[]}').writes,
     "open",
@@ -129,11 +143,16 @@ test("5: the parser rejects bad files by field and never names a reason", () => 
     ],
     [policyText("open", [entry(), entry()]), /refused_keys\[1\]\.key/],
     [policyText("open", [entry(KEY, 7)]), /refused_keys\[0\]\.reason/],
+    [bodyRules({ hash: "sha256:" + "0".repeat(64) }), /refused_bodies\[0\]\.reason/],
+    [bodyRules(bodyRule("0".repeat(64))), /refused_bodies\[0\]\.hash/],
     [
-      '{"version":1,"writes":"open","refused_keys":[],"refused_bodies":[{"hash":"sha256:' +
-        "0".repeat(64) +
-        '"}]}',
-      /refused_bodies/,
+      bodyRules(bodyRule("sha256:" + "0".repeat(64)), bodyRule("sha256:" + "0".repeat(64))),
+      /refused_bodies\[1\]\.hash/,
+    ],
+    // A rule names the text. The refusal says which field is wrong.
+    [
+      bodyRules({ event: "jve1:" + "0".repeat(64), reason: "SECRET", since: "2026-12-27T10:00:00Z" }),
+      /refused_bodies\[0\]\.event/,
     ],
     [
       '{"version":1,"writes":"open","refused_keys":[],"refused_bodies":"x"}',

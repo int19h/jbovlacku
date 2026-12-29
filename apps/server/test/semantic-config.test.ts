@@ -141,11 +141,12 @@ export const lockDataDirectory = async () => {
 };
 export const readLoadedView = async () => undefined;
 export const checkLoadedView = async () => {};
+export const removeRefusedBodies = async () => {};
 export const stateTraversalLimit = () => undefined;
 export const MAX_RATE_SETTING = 100000;
 export const POLICY_FILE = "local-policy.json";
 export const watchLocalPolicy = () => ({
-  current: () => ({ writes: "open", refusedKeys: new Set() }),
+  current: () => ({ writes: "open", refusedKeys: new Set(), refusedBodies: new Set() }),
   firstLoad: async () => {},
   refresh: async () => {},
   close: () => {},

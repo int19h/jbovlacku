@@ -639,6 +639,72 @@ export class SqlVectorStore implements VectorStore {
       )
     );
   }
+  /** Free the inputs of deleted associations that no other one needs. */
+  private release(rows: Record<string, unknown>[], profile: string) {
+    let vectors = 0;
+    let bytes = 0;
+    for (const input of new Set(
+      rows.flatMap((row) =>
+        row.input === null ? [] : [String(row.input)],
+      ),
+    )) {
+      if (
+        this.sql.exec(
+          "SELECT 1 FROM semantic_associations a JOIN semantic_generations g ON g.id=a.generation WHERE a.input=? AND g.profile=? LIMIT 1",
+          input,
+          profile,
+        ).length
+      )
+        continue;
+      const vector = this.sql.exec(
+        "SELECT length(bytes) AS bytes FROM semantic_vectors WHERE profile=? AND input=?",
+        profile,
+        input,
+      )[0];
+      const text = this.sql.exec(
+        "SELECT length(bytes) AS bytes FROM semantic_inputs WHERE profile=? AND input=?",
+        profile,
+        input,
+      )[0];
+      vectors += Number(Boolean(vector));
+      bytes += Number(vector?.bytes ?? 0) + Number(text?.bytes ?? 0);
+      this.sql.exec(
+        "DELETE FROM semantic_vectors WHERE profile=? AND input=?",
+        profile,
+        input,
+      );
+      this.sql.exec(
+        "DELETE FROM semantic_background_inputs WHERE profile=? AND input=?",
+        profile,
+        input,
+      );
+      this.sql.exec(
+        "DELETE FROM semantic_inputs WHERE profile=? AND input=?",
+        profile,
+        input,
+      );
+    }
+    this.allocation(-rows.length, -vectors, -bytes);
+  }
+  /** Delete all paid rows of records whose bodies the operator refuses. */
+  removeRecords(ids: readonly string[]) {
+    this.sql.exec("PRAGMA secure_delete=ON");
+    this.sql.transaction(() => {
+      for (const { id, profile } of this.sql.exec(
+        "SELECT id,profile FROM semantic_generations",
+      ))
+        for (const event of ids)
+          this.release(
+            this.sql.exec(
+              "DELETE FROM semantic_associations WHERE generation=? AND event=? RETURNING input",
+              String(id),
+              event,
+            ),
+            String(profile),
+          );
+    });
+    this.sql.exec("PRAGMA secure_delete=OFF");
+  }
   private allocation(associations: number, vectors: number, bytes: number) {
     if (
       (associations > 0 || vectors > 0 || bytes > 0) &&
@@ -1734,50 +1800,7 @@ export class SqlVectorStore implements VectorStore {
             id,
             String(row.event),
           );
-        let vectors = 0;
-        let bytes = 0;
-        for (const input of new Set(
-          rows.flatMap((row) =>
-            row.input === null ? [] : [String(row.input)],
-          ),
-        )) {
-          if (
-            this.sql.exec(
-              "SELECT 1 FROM semantic_associations a JOIN semantic_generations g ON g.id=a.generation WHERE a.input=? AND g.profile=? LIMIT 1",
-              input,
-              profile,
-            ).length
-          )
-            continue;
-          const vector = this.sql.exec(
-            "SELECT length(bytes) AS bytes FROM semantic_vectors WHERE profile=? AND input=?",
-            profile,
-            input,
-          )[0];
-          const text = this.sql.exec(
-            "SELECT length(bytes) AS bytes FROM semantic_inputs WHERE profile=? AND input=?",
-            profile,
-            input,
-          )[0];
-          vectors += Number(Boolean(vector));
-          bytes += Number(vector?.bytes ?? 0) + Number(text?.bytes ?? 0);
-          this.sql.exec(
-            "DELETE FROM semantic_vectors WHERE profile=? AND input=?",
-            profile,
-            input,
-          );
-          this.sql.exec(
-            "DELETE FROM semantic_background_inputs WHERE profile=? AND input=?",
-            profile,
-            input,
-          );
-          this.sql.exec(
-            "DELETE FROM semantic_inputs WHERE profile=? AND input=?",
-            profile,
-            input,
-          );
-        }
-        this.allocation(-rows.length, -vectors, -bytes);
+        this.release(rows, profile);
         return true;
       });
       if (!more) break;

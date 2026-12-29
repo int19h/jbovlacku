@@ -36,13 +36,18 @@ export const NOT_RESTORED = [
 /** What a newer supplied policy changes against the archived one. */
 function comparePolicies(archived: string | null, supplied: string | null) {
   const open = '{"version":1,"writes":"open","refused_keys":[]}';
+  const lost = (from: ReadonlySet<string>, to: ReadonlySet<string>) =>
+    [...from].filter((subject) => !to.has(subject)).length;
   const before = parseLocalPolicy(archived ?? open);
   const after = parseLocalPolicy(supplied ?? archived ?? open);
-  const lost = [...before.refusedKeys].filter((k) => !after.refusedKeys.has(k));
   return {
     archived_writes: before.writes,
     writes: after.writes,
-    archive_only_refused_keys: lost.length,
+    archive_only_refused_keys: lost(before.refusedKeys, after.refusedKeys),
+    archive_only_refused_bodies: lost(
+      before.refusedBodies,
+      after.refusedBodies,
+    ),
   };
 }
 
@@ -66,7 +71,10 @@ export async function restoreArchive(
   );
   const supplied =
     policyPath === undefined ? null : await readFile(policyPath, "utf8");
-  if (supplied !== null) parseLocalPolicy(supplied);
+  // A backup never holds a body that its own policy refuses.
+  const refused =
+    supplied === null ? null : parseLocalPolicy(supplied).refusedBodies;
+  let withheld = 0;
   await mkdir(tree, { mode: 0o700 });
   await syncDirectory(dirname(tree));
   const release = await lockDataDirectory(tree, RESTORE_ROLE);
@@ -76,10 +84,19 @@ export async function restoreArchive(
     const objects = new FileObjectStore(join(tree, "objects"));
     const next = emptyState();
     const content = await readArchive(archive, {
-      async event(id, event, { envelope, body }) {
+      async event(id, event, { envelope, body }, view) {
+        // A shared body has the same hash in each record, so no order matters.
+        if (event.body_hash !== null && refused?.has(event.body_hash)) {
+          if (view)
+            throw new Error(
+              `The supplied policy refuses the body of the selected view ${id}.`,
+            );
+          event = { ...event, body_hash: null };
+          withheld++;
+        }
         await objects.put(event.envelope_hash, utf8(envelope));
-        if (typeof body === "string")
-          await objects.put(event.body_hash!, utf8(body));
+        if (event.body_hash !== null && typeof body === "string")
+          await objects.put(event.body_hash, utf8(body));
         next.events[id] = event;
         next.journal.push({ position: event.position, id });
       },
@@ -144,7 +161,11 @@ export async function restoreArchive(
     refuseExisting(target, "Name a new directory.");
     await rename(tree, target);
     await syncDirectory(dirname(target));
-    return { content, policy: comparePolicies(content.policy, supplied) };
+    return {
+      content,
+      withheld,
+      policy: comparePolicies(content.policy, supplied),
+    };
   } catch (error) {
     throw new Error(
       `${(error as Error).message} The incomplete directory ${tree} remains. No server accepts it. You can delete it.`,

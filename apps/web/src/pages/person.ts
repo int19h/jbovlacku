@@ -189,9 +189,11 @@ export async function personPage(
           ? "body omitted by this response for size; open the record"
           : claim.body_status === "missing"
             ? "body absent from this snapshot"
-            : claim.body_status === "invalid"
-              ? "body failed validation"
-              : "body unavailable on this server";
+            : claim.body_status === "withheld"
+              ? "this server withholds the body"
+              : claim.body_status === "invalid"
+                ? "body failed validation"
+                : "body unavailable on this server";
     if (profile.state === "none")
       main.append(
         p(

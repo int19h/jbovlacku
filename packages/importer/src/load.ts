@@ -28,6 +28,8 @@ import {
   FileObjectStore,
   SqliteCoordinator,
 } from "../../../apps/server/src/storage.ts";
+import { readLocalPolicy } from "../../../apps/server/src/policy.ts";
+import { withoutRefusedBody } from "../../service/src/write-gate.ts";
 import { lockDataDirectory } from "./load-lock.ts";
 import {
   checkLoadedView,
@@ -197,6 +199,7 @@ export async function admitImportProposal(
   coordinator: Coordinator,
   objects: ObjectStore,
   quotas: ImportLoadQuotas = {},
+  refused: ReadonlySet<string> = new Set(),
 ) {
   const maxAdmittedEvents = quota(
     quotas.maxAdmittedEvents,
@@ -221,6 +224,10 @@ export async function admitImportProposal(
   )
     throw new Error(
       "The selected view must contain a signed view.publish event and its body.",
+    );
+  if (refused.has(view.header.content!.hash))
+    throw new Error(
+      `The local policy refuses the body of the selected view ${view.id}.`,
     );
   const viewBody = JSON.parse(view.body!);
   if (
@@ -268,7 +275,10 @@ export async function admitImportProposal(
   let accepted = 0;
   let duplicate = 0;
   let records = 0;
-  const add = async (p: PreparedAdmission) => {
+  let withheld = 0;
+  const add = async (supplied: PreparedAdmission) => {
+    const p = withoutRefusedBody(supplied, refused);
+    if (p !== supplied) withheld++;
     records++;
     if (maxCarrierRecords !== undefined && records > maxCarrierRecords)
       throw new Error(
@@ -359,6 +369,11 @@ export async function admitImportProposal(
   }
   const sourceRecords = new Map<string, string>();
   const eventFor = (id: string) => pending.get(id) ?? state.events[id];
+  // Without its body, a refused record has no source that a check could read.
+  const isWithheld = (id: string) => {
+    const event = eventFor(id);
+    return !event?.body_hash && refused.has(event?.header.content?.hash ?? "");
+  };
   const evidenceFor = async (id: string) => {
     const event = eventFor(id);
     if (
@@ -392,6 +407,7 @@ export async function admitImportProposal(
     return { event, evidence };
   };
   for (const id of selection.ids) {
+    if (isWithheld(id)) continue;
     const { event, evidence } = await evidenceFor(id);
     if (
       !viewBody.import_sets.some(
@@ -427,6 +443,7 @@ export async function admitImportProposal(
       ids = retained.ids;
     }
     for (const id of ids) {
+      if (isWithheld(id)) continue;
       const retained = eventFor(id);
       if (
         retained &&
@@ -481,6 +498,7 @@ export async function admitImportProposal(
     accepted,
     duplicate,
     selected: selection.count,
+    withheld,
     position,
   };
 }
@@ -511,6 +529,7 @@ export async function loadImportProposal(options: {
         maxAdmittedEvents: options.maxAdmittedEvents,
         maxCarrierRecords: options.maxCarrierRecords,
       },
+      (await readLocalPolicy(options.directory)).refusedBodies,
     );
     const configuration: LoadedView = {
       version: 1,

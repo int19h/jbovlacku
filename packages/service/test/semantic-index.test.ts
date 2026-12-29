@@ -482,6 +482,37 @@ test("retirement frees orphaned bytes and keeps vectors used by another generati
     }
   }));
 
+test("a refused record leaves every generation, and a shared input stays", async () =>
+  fixture(async (store, path) => {
+    const rows = [...documents(2, true), documents(3)[2]];
+    const old = await prepared(store, rows);
+    await new SemanticIndexer(store, embedder()).run(old.id);
+    await prepared(store, rows, hash(2001));
+    const database = new DatabaseSync(path);
+    const left = () => {
+      const { associations, vectors, bytes } = database
+        .prepare("SELECT * FROM semantic_usage")
+        .get() as Record<string, number>;
+      const { real } = database
+        .prepare("SELECT (SELECT sum(length(bytes)) FROM semantic_inputs)+(SELECT sum(length(bytes)) FROM semantic_vectors) AS real")
+        .get() as Record<string, number>;
+      assert.equal(bytes, real);
+      return [associations, vectors];
+    };
+    try {
+      assert.deepEqual(left(), [6, 2]);
+      store.removeRecords([rows[0].event]);
+      assert.deepEqual(left(), [4, 2]);
+      // The last record with this text takes the paid input with it.
+      store.removeRecords([rows[1].event]);
+      assert.deepEqual(left(), [2, 1]);
+      const inputs = database.prepare("SELECT input FROM semantic_inputs").all();
+      assert.deepEqual(inputs.map((row) => row.input), [rows[2].input_hash]);
+    } finally {
+      database.close();
+    }
+  }));
+
 test("unpublish compares the exact current generation and preserves other profile and view pointers", async () =>
   fixture(async (store, path) => {
     const old = await prepared(store, documents(2));

@@ -12,10 +12,11 @@ import { DictionaryService } from "../src/service.ts";
 interface WritePolicy {
   writes: "open" | "stopped";
   refusedKeys: ReadonlySet<string>;
+  refusedBodies: ReadonlySet<string>;
 }
 const OPEN_WRITE_POLICY: WritePolicy = {
   writes: "open",
-  refusedKeys: new Set(),
+  refusedKeys: new Set(), refusedBodies: new Set<string>(),
 };
 import { MemoryCoordinator } from "./fixtures/memory-coordinator.ts";
 import { waitFor } from "./fixtures/wait-for.ts";
@@ -176,7 +177,7 @@ test("6: one active place and 64 waiting places, and no waiter stores an object"
 test("5: a stop refuses all three write routes before reading the body", async () => {
   let policy: WritePolicy = OPEN_WRITE_POLICY;
   const f = fixture(() => policy);
-  policy = { writes: "stopped", refusedKeys: new Set() };
+  policy = { writes: "stopped", refusedKeys: new Set(), refusedBodies: new Set<string>() };
   for (const [path, type] of [
     ["/events", "application/json"],
     ["/prototype/batch", "application/x-ndjson"],
@@ -221,7 +222,7 @@ test("5: the stop comes before the development flag", async () => {
   const selection = await service.fetch(post("/import-selections", {}));
   assert.equal(selection.status, 403);
   assert.equal(((await selection.json()) as any).code, "selection_refused");
-  policy = { writes: "stopped", refusedKeys: new Set() };
+  policy = { writes: "stopped", refusedKeys: new Set(), refusedBodies: new Set<string>() };
   for (const path of ["/prototype/batch", "/import-selections"] as const) {
     const answer = await service.fetch(
       post(
@@ -246,7 +247,7 @@ test("5: a refused key stores nothing and its older record stays readable", asyn
   const putsBefore = f.puts.length;
   policy = {
     writes: "open",
-    refusedKeys: new Set([older.envelope.header.issuer]),
+    refusedKeys: new Set([older.envelope.header.issuer]), refusedBodies: new Set<string>(),
   };
   const refused = await f.service.fetch(
     post("/events", definition(1, "2".repeat(32), "klama")),
@@ -284,7 +285,7 @@ test("5: a policy change after the object put refuses without a receipt", async 
   await waitFor(() => f.puts.length > 0, "the objects were stored");
   policy = {
     writes: "open",
-    refusedKeys: new Set([event.envelope.header.issuer]),
+    refusedKeys: new Set([event.envelope.header.issuer]), refusedBodies: new Set<string>(),
   };
   hold = false;
   openGate();

@@ -115,6 +115,7 @@ import {
   OPEN_WRITE_POLICY,
   WriteQueue,
   WriteRates,
+  withoutRefusedBody,
   type WritePolicy,
   type WriteRateSetting,
 } from "./write-gate.ts";
@@ -181,16 +182,19 @@ const ACCOUNT_CONTROL_RESPONSE_BYTES = 16 * 1024 * 1024;
 const sorted = (values: readonly string[]) => [...values].sort();
 /** Whether a reader can get the body of a record from this server. */
 const bodyStatus = (
-  event: { body_hash: string | null; header: { content: unknown } },
+  event: Pick<StoredEvent, "body_hash" | "header">,
+  refused: ReadonlySet<string>,
   invalid = false,
-): "none" | "present" | "missing" | "invalid" =>
+): "none" | "present" | "missing" | "withheld" | "invalid" =>
   invalid
     ? "invalid"
     : event.body_hash
       ? "present"
-      : event.header.content
-        ? "missing"
-        : "none";
+      : !event.header.content
+        ? "none"
+        : refused.has(event.header.content.hash)
+          ? "withheld"
+          : "missing";
 const compareBytes = (a: number[], b: number[]): number => {
   for (let i = 0; i < Math.min(a.length, b.length); i++) {
     if (a[i] !== b[i]) return a[i] - b[i];
@@ -2635,6 +2639,7 @@ export class DictionaryService {
       interpretation: derived?.interpretation ?? "unavailable",
       body_status: bodyStatus(
         event,
+        this.writePolicy().refusedBodies,
         bodyInvalid || derived?.body.startsWith("invalid:"),
       ),
       cursor: this.cursor(
@@ -2807,6 +2812,11 @@ export class DictionaryService {
   ) {
     if (this.options.asyncMaterialization) await this.initialize();
     if (gated) this.checkWritePolicy(prepared);
+    const dropRefused = () => {
+      const { refusedBodies } = this.writePolicy();
+      prepared = prepared.map((p) => withoutRefusedBody(p, refusedBodies));
+    };
+    dropRefused();
     const projections = new Map<string, StoredVerifiedRecord>();
     const semanticProjections = new Map<string, StoredSemanticRecord>();
     const preparedEnvelopes = new Map<string, string>();
@@ -2836,6 +2846,8 @@ export class DictionaryService {
     const outcome = await this.withAdmissionLock(async () => {
       for (let attempt = 0; attempt < 20; attempt++) {
         if (gated) this.checkWritePolicy(prepared);
+        // A rule can come between the upload and this lock.
+        dropRefused();
         const state = await this.coordinator.load();
         const kept = this.ensureKeptState(state);
         const overrides = new Map<string, StoredEvent>();
@@ -3702,6 +3714,12 @@ export class DictionaryService {
         const snapshot = await this.snapshot(url.searchParams.get("snapshot"));
         const inventory =
           prefix === "/bodies/" ? snapshot.bodies : snapshot.import_selections;
+        if (
+          prefix === "/bodies/" &&
+          !inventory.includes(hash) &&
+          this.writePolicy().refusedBodies.has(hash)
+        )
+          throw new ApiError(403, "withheld", "This server withholds this text.");
         if (!inventory.includes(hash))
           throw new ApiError(404, "missing", "Object is unavailable.");
         return this.objectResponse(hash);
@@ -4213,9 +4231,7 @@ export class DictionaryService {
             ? "present"
             : event.body_hash
               ? "unavailable"
-              : event.header.content
-                ? "missing"
-                : "none",
+              : bodyStatus(event, this.writePolicy().refusedBodies),
         };
         // The page bound counts the encoded item bytes as the response carries them.
         const size = utf8(JSON.stringify(item)).length + (items.length ? 1 : 0);
@@ -4277,6 +4293,7 @@ export class DictionaryService {
         const remaining = own.filter((id) => after === null || id > after);
         const page = remaining.slice(0, this.limit(url));
         const state = await this.coordinator.load();
+        const refused = this.writePolicy().refusedBodies;
         return json({
           snapshot: snapshot.snapshot,
           ...(accepted ? { history: "accepted" } : { view }),
@@ -4292,6 +4309,7 @@ export class DictionaryService {
               interpretation: receipt?.interpretation ?? "unavailable",
               body_status: bodyStatus(
                 event,
+                refused,
                 receipt?.body.startsWith("invalid:"),
               ),
               reasons: receipt?.reasons ?? [],
@@ -4329,12 +4347,12 @@ export class DictionaryService {
           ? await this.objects.get(event.body_hash)
           : null;
         let body: unknown = null;
-        let bodyStatus:
-          | "present"
-          | "missing"
-          | "invalid"
-          | "unavailable"
-          | "omitted" = event?.body_hash ? "unavailable" : "missing";
+        let status: ReturnType<typeof bodyStatus> | "unavailable" | "omitted" =
+          !event
+            ? "missing"
+            : event.body_hash
+              ? "unavailable"
+              : bodyStatus(event, this.writePolicy().refusedBodies);
         if (bytes) {
           const envelope = await this.objects.get(event!.envelope_hash);
           if (
@@ -4342,21 +4360,21 @@ export class DictionaryService {
             inspectHostStoredBody(event!.header, bytes).availability === "valid"
           ) {
             if (claimBytes + bytes.length > PROFILE_CLAIM_BYTES)
-              bodyStatus = "omitted";
+              status = "omitted";
             else {
               claimBytes += bytes.length;
               body = JSON.parse(new TextDecoder().decode(bytes));
-              bodyStatus = "present";
+              status = "present";
             }
-          } else if (envelope) bodyStatus = "invalid";
+          } else if (envelope) status = "invalid";
         }
-        if (bodyStatus === "unavailable") unavailable = true;
+        if (status === "unavailable") unavailable = true;
         claims.push({
           event: head,
           issuer: event?.header.issuer ?? null,
           body_hash: event?.body_hash ?? null,
           body,
-          body_status: bodyStatus,
+          body_status: status,
         });
       }
       const counts = {

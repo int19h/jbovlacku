@@ -224,6 +224,46 @@ export class SqlRowsCoordinator {
       });
     }
   }
+  /**
+   * Take the bodies out of these records, with each stored snapshot and
+   * projection that can still show them. The references go in the same
+   * transaction. While they stay, a start repeats the whole removal.
+   */
+  removeBodies(ids: readonly string[]) {
+    this.sql.exec("PRAGMA secure_delete=ON");
+    this.sql.transaction(() => {
+      for (const table of [
+        "cached_snapshots",
+        "cached_snapshot_chunks",
+        "snapshot_cache_revisions",
+        "checkpoint_snapshot",
+        "checkpoint_snapshot_chunks",
+        "snapshot_event_versions WHERE end_revision IS NOT NULL",
+      ])
+        this.sql.exec(`DELETE FROM ${table}`);
+      for (const id of ids) {
+        this.sql.exec("DELETE FROM verified_records WHERE id=?", id);
+        this.sql.exec("DELETE FROM semantic_records WHERE id=?", id);
+        this.sql.exec(
+          "UPDATE events SET value=json_set(value,'$.body_hash',NULL) WHERE id=?",
+          id,
+        );
+        this.sql.exec(
+          "UPDATE snapshot_event_versions SET value=json_set(value,'$.body_hash',NULL) WHERE event=?",
+          id,
+        );
+      }
+      // The next publication starts from the rows, as after an offline load.
+      this.sql.exec(
+        "UPDATE metadata SET revision=revision+1, state=json_set(state,'$.revision',revision+1,'$.snapshot',NULL,'$.materialized_snapshot',NULL,'$.materialized_position',0) WHERE id=1",
+      );
+    });
+    this.sql.exec("PRAGMA secure_delete=OFF");
+    this.sql.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    this.loaded = undefined;
+    this.snapshotCache.clear();
+    this.contentKey = Symbol();
+  }
   async getVerifiedRecord(
     binding: VerifiedRecordBinding,
   ): Promise<StoredVerifiedRecord | null> {

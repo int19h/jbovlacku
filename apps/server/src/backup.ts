@@ -63,6 +63,7 @@ async function run() {
     const result = await restoreArchive(archive, target, values.policy);
     report("restore_complete", result.content, started, {
       directory: resolve(target),
+      withheld: result.withheld,
       policy: result.policy,
       not_restored: NOT_RESTORED,
     });

@@ -47,6 +47,7 @@ import { POLICY_FILE, watchLocalPolicy, type PolicyHost } from "./policy.ts";
 import { semanticVectorLimits, SqliteVectorStore } from "./semantic.ts";
 import { NodeVectorScanner } from "./semantic-scanner.ts";
 import { shutdownHost } from "./shutdown.ts";
+import { removeRefusedBodies } from "./withheld.ts";
 import {
   durableDirectory,
   FileObjectStore,
@@ -213,6 +214,13 @@ async function initializeService(
     const objects = new FileObjectStore(join(directory, "objects"));
     const parts = new FilePartStore(join(directory, "package-parts"));
     const loadedView = await readLoadedView(directory);
+    await removeRefusedBodies(
+      directory,
+      coordinator,
+      objects,
+      policy.current().refusedBodies,
+      [process.env.JVC_VIEW, loadedView?.view],
+    );
     if (loadedView) await checkLoadedView(loadedView, coordinator, objects);
     const traversal = stateTraversalLimit(
       process.env.JVC_STATE_TRAVERSAL_LIMIT ??

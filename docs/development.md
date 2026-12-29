@@ -162,7 +162,7 @@ Measured on one host, as incremental heap and external buffers after garbage col
 One active admission and 64 waiting places cover all three HTTP write routes. A request refused at the queue stores no object. The answer is built after the queue releases, so a receipt that waits for an evaluation holds no place.
 The public server accepts only action kinds that the one core catalog knows. A missing, non-string or unknown kind answers 422 `unknown_kind` at `/envelope/header/action/kind`. A signed action that is not an object, such as `null`, is the same refusal and never a 5xx. One helper reads the kind of a header, and reads still work when such a record came in offline. A known kind with an invalid action keeps its existing diagnostic.
 The local test servers open the development routes and disable the shared windows, because one network sends a whole test activity: the browser fixture server in `apps/web/playwright.config.ts`, the synthetic activity server, and the adapter comparison in `scripts/test-adapters.ts`. `scripts/measure-service-io.ts` opens the development routes because it posts an import selection. A developer who starts these scripts gets the same local settings. The public defaults have their own test in `apps/server/test/write-warning.test.ts`.
-`local-policy.json` in the data directory holds the write state and the refused keys. The [operator guide](operator.md#stop-writes-or-refuse-one-key) describes the file, its reload and its recovery.
+`local-policy.json` in the data directory holds the write state, the refused keys, and the hashes of the refused texts. The [operator guide](operator.md#stop-writes-or-refuse-one-key) describes the file, its reload and its recovery.
 The server receives complete headers within 15 seconds and the whole request within 60 seconds of its start. Both timers end at complete receipt. A timeout answers 408 or closes the connection.
 
 Use the [operator guide](operator.md) for public server setup and proxy configuration.
@@ -796,7 +796,24 @@ It never uses the coordinator class, because its constructor writes.
 It verifies each signature and ID, and the hash and length of each body. It verifies that the positions run from 1 to the count, and it applies the server's own checks for the policy, the spending records, and the submissions.
 It builds the manifest and both dictionary digests again from the content. A missing, repeated, or moved record changes them, so those faults need no checks of their own.
 `restore.ts` writes objects through the ordinary object store and commits through `commitOffline`, the last step of the offline loader. The commit reads each object file back. Then the restore reads the new rows as a backup does and compares them with the archive.
+`captureRecords` refuses a record whose body the policy refuses. A restore with another policy sets the body of such a record to null before it writes an object.
 `lockDataDirectory` refuses a directory whose name ends in `.restore-incomplete` for every role except the restore.
+
+### Removal of withheld texts
+
+A `refused_bodies` rule names a body hash. `admitPrepared` and the offline loader treat a refused body as if the writer did not send it, before they write an object. `admitPrepared` looks again under the admission lock.
+A body that the store already has follows the ordinary rules for shared bodies until the restart. An upload that a new rule overtakes can leave an object file without a reference. The next start deletes it.
+
+`removeRefusedBodies` runs under the directory lock, before the service opens the store. Its order lets each start repeat an unfinished removal:
+
+1. Delete `package-parts/` and `evaluation-cache/`.
+2. Delete the rows of the affected records in the meaning index, also when this server does not use the index.
+3. In one transaction, delete the stored snapshots and the projections of the records, and set their `body_hash` to null.
+4. Delete the object files of all refused hashes.
+
+A `body_hash` that names a refused body is the mark of an unfinished removal. After step 3 the mark is gone, and step 4 runs at each start with rules.
+The deletes of steps 2 and 3 run with `secure_delete`, which overwrites the deleted rows. It does not reach pages that were free before.
+After the removal, the server starts as after an offline load, without a published snapshot. Requests for older snapshots get HTTP 410.
 
 ## Tests and evidence
 

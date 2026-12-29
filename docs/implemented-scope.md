@@ -55,7 +55,7 @@ The Node.js server uses local object files and SQLite for admission, receipts, s
 `GET /api/v1/recent` serves rows recorded on the first public admission of a native definition or rafsi claim.
 One command saves the dictionary, that log, the local policy, the loaded view and the spending records to one archive, also beside a running server.
 Two more forms check an archive and build a new data directory from it offline. The [operator guide](operator.md#save-the-dictionary-and-restore-it) describes them.
-A policy that removes withheld text is not built yet. No backup runs by itself, and no command sends an archive to another host.
+No backup runs by itself, and no command sends an archive to another host.
 Derived search package parts live in `package-parts/`, package manifests are served from memory, and parts outside cached package sets are deleted 60 minutes after their last reference.
 The native `jvc` command reads, writes, validates, and merges dictionary carriers. It also reads exact committed Git trees locally.
 Carrier reads and `jvc` file inputs have no total size quota by default. Optional local quotas can be set with the carrier `*_with_limits` forms. The `jvc --input-limit BYTES` flag applies only to direct FILE arguments, including `--selection FILE` and `--policy FILE` arguments. Carrier DIRECTORY and REPOSITORY reads use `ReadLimits`, not that flag. Per-file and per-record bounds stay in force, and JSONL inputs are read one record at a time.
@@ -87,6 +87,7 @@ A writer that reaches a limit keeps its signed record, and the browser sends it 
 One active admission and 64 waiting places cover the three HTTP write routes, and a request refused there stores no object.
 The public server accepts only action kinds from the one core catalog. Direct offline admission still retains unknown signed records.
 `local-policy.json` lets the operator stop writes or refuse a key within ten seconds without a restart. Reads, search and AI help continue during a stop.
+A rule for a text refuses new copies within the same time, and the next restart removes the stored text from every file that the server reads. The signed records stay. The [operator guide](operator.md#withhold-a-text) describes the steps and the copies that remain.
 An optional `JVC_STORAGE_QUOTA_BYTES` counts the canonical bytes of the distinct objects the accepted inventory references. It is off by default, and nothing else limits the size of the dictionary.
 The server receives complete headers within 15 seconds and the whole request within 60 seconds. A slow answer never cancels a write already in progress.
 
