@@ -139,8 +139,10 @@ for (const width of [390, 1280]) {
           await page.evaluate(
             async ({ shown, leader, third }) => {
               const { Ranker } = await import(String("/src/data/ranker.ts"));
-              Ranker.prototype.rank = async function (_id, inputs) {
-                const word = inputs as WordResponse;
+              Ranker.prototype.rank = async function (
+                _id: string,
+                word: WordResponse,
+              ) {
                 return {
                   snapshot: word.snapshot,
                   view: word.view,
@@ -180,6 +182,7 @@ for (const width of [390, 1280]) {
           (route) => route.abort(),
         );
         let reads = 0;
+        let definitionCount = 0;
         let release!: () => void;
         const hold = new Promise<void>((resolve) => {
           release = resolve;
@@ -192,6 +195,7 @@ for (const width of [390, 1280]) {
             reads++;
             const response = await route.fetch();
             const json = await response.json();
+            definitionCount = json.definitions.length;
             await hold;
             json.layers =
               order === "tie"
@@ -219,8 +223,9 @@ for (const width of [390, 1280]) {
           await headword.focus();
           const before = await preview.boundingBox();
           release();
+          await expect.poll(() => definitionCount).toBeGreaterThan(1);
           await expect(
-            row.getByRole("link", { name: "4 definitions" }),
+            row.getByRole("link", { name: `${definitionCount} definitions` }),
           ).toBeVisible();
           const leading = row.getByRole("link", { name: "First in this view" });
           if (order === "site" || order === "personal")

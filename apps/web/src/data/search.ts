@@ -512,16 +512,17 @@ export function localSearch(
   const childOptions = { ...options, requestBudget: limit };
   const queryText =
     typeof query === "string" ? query : (query.pattern ?? query.text);
-  const statusInView = (entry: PackageEntry) => {
-    const evidence = entry.search_status;
-    const view =
-      typeof evidence === "string" ? options.packageView : evidence?.view;
-    if (!view || (options.view && view !== options.view)) return undefined;
-    return typeof evidence === "string" ? evidence : evidence?.status;
+  const compactViewMatches =
+    options.packageView &&
+    (!options.view || options.view === options.packageView);
+  const statusInView = (evidence: PackageEntry["search_status"]) => {
+    if (typeof evidence === "string")
+      return compactViewMatches ? evidence : undefined;
+    if (evidence && (!options.view || options.view === evidence.view))
+      return evidence.status;
   };
   // Search rows pass the filter explicitly. Wizard lookups keep their full set.
-  const statusForRow = (entry: PackageEntry) =>
-    options.includeRetired === undefined ? undefined : statusInView(entry);
+  const useStatus = options.includeRetired !== undefined;
   const selected = rafsiOnly
     ? selectRafsiMatches(entries, queryText, measured, {
         ...childOptions,
@@ -535,12 +536,13 @@ export function localSearch(
         entries,
         query,
         measured,
-        (entry) =>
-          options.includeRetired !== false || statusInView(entry) !== "retired",
+        options.includeRetired === false
+          ? (entry) => statusInView(entry.search_status) !== "retired"
+          : undefined,
         {
           ...childOptions,
           knownWord: (entry) => {
-            const status = statusInView(entry);
+            const status = statusInView(entry.search_status);
             return (
               status === "active" ||
               (options.includeRetired === true && status === "retired")
@@ -567,7 +569,7 @@ export function localSearch(
     // Grouping one hit costs one unit, charged before the hit is grouped.
     limit.reserve(1, "search");
     const id = wordId({ language: "jbo", spelling: entry.word.spelling });
-    const status = statusForRow(entry);
+    const status = useStatus ? statusInView(entry.search_status) : undefined;
     const preview = {
       event: entry.event,
       word_kind: entry.classification.kind,

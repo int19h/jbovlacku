@@ -998,7 +998,9 @@ function hitRow(
       el("span", {
         class: "meta",
         text: `status: ${hit.preview.status === "deprecated" ? "retired" : hit.preview.status}`,
-        title: "The status of this publication in this view.",
+        title: remote
+          ? "The status of this publication in this view."
+          : "The status in this package's snapshot.",
       }),
     );
   const selmaho = el("span", { class: "meta", lang: "jbo" });

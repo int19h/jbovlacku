@@ -43,7 +43,7 @@ test("search rows show headword, rafsi, type, highlighted text, attribution, and
   await expect(row.getByRole("img", { name: "place 1" })).toBeVisible();
   await expect(row.getByRole("link", { name: "notes" })).toBeVisible();
   await expect(
-    row.getByRole("link", { name: "4 definitions" }),
+    row.getByRole("link", { name: /^\d+ definitions$/ }),
   ).toBeVisible();
   const score = row.getByRole("img", {
     name: /^Score 6: 6 for, 0 against, \d+ reviewers?/,

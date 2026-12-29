@@ -261,8 +261,44 @@ test("an active definition wins an equal lexical match over a lower retired even
     },
   } as unknown as Evaluation;
   const [hit] = lexicalSearch(
-    [retired, active] as SearchEntry[], "broda", "en", evaluation, true,
+    [retired, active] as SearchEntry[],
+    "broda",
+    "en",
+    evaluation,
+    true,
   );
   assert.equal(hit.preview.event, active.event);
   assert.deepEqual(hit.definitions, [retired.event, active.event]);
+
+  const [stronger] = lexicalSearch(
+    [
+      { ...retired, glosses: [{ language: "en", text: "book", sense: null }] },
+      { ...active, plain_text: "A book." },
+    ] as SearchEntry[],
+    "book",
+    "en",
+    evaluation,
+    true,
+  );
+  assert.equal(stronger.preview.event, retired.event);
+});
+
+test("downloaded pattern search uses the same retired filter as ordinary search", () => {
+  const [retired, active, onlyRetired] = entries(["broda", "broda", "brode"]);
+  retired.search_status = "retired";
+  active.search_status = "active";
+  onlyRetired.search_status = "retired";
+  const source = [retired, active, onlyRetired];
+  const packageView = "jve1:" + "a".repeat(64);
+  const shape = (includeRetired: boolean) =>
+    localSearch(source, "brod*", undefined, false, {
+      packageView,
+      includeRetired,
+    }).map((hit) => [hit.preview?.event, hit.preview?.status]);
+
+  assert.deepEqual(shape(false), [[active.event, "active"]]);
+  assert.deepEqual(shape(true), [
+    [active.event, "active"],
+    [onlyRetired.event, "retired"],
+  ]);
 });
