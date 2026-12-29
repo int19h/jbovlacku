@@ -88,7 +88,7 @@ export function parseLocalPolicy(text: string): WritePolicy {
     refusedKeys: rules("refused_keys", value.refused_keys, "key", KEY),
     refusedBodies: rules(
       "refused_bodies",
-      value.refused_bodies ?? [],
+      value.refused_bodies === undefined ? [] : value.refused_bodies,
       "hash",
       HASH,
     ),

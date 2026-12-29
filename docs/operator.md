@@ -205,7 +205,7 @@ This empty policy clears every restriction:
 
 Set `"writes":"stopped"` to refuse all new dictionary writes. Reads, search and AI help keep working. Internal publication and checkpoints continue.
 To refuse one signing key, add an entry to `refused_keys`. Each entry has exactly `key`, `reason` and `since`. The key is `ed25519:` followed by 64 lowercase hexadecimal digits. The reason is private text of up to 500 characters, and the server never prints or serves it. The `since` value is a UTC timestamp such as `2026-12-27T10:00:00Z`. It records the decision and never schedules it.
-`refused_bodies` lists the hashes that the server refuses as record bodies. The next section describes it. You can leave it out.
+`refused_bodies` lists the hashes that the server refuses as record bodies. Leave it out or use `[]` for an empty list. A value of `null` makes the policy file invalid.
 
 The server compares the file contents every two seconds, so a valid replacement applies within ten seconds even when the size and the file time do not change. It reads the file again at the end of a long start.
 On application it logs `policy_loaded` with the write state and the counts. On a bad file it logs `policy_rejected` with the file name and the failing field, and it repeats that line only when the error changes.
@@ -256,8 +256,8 @@ To allow a text again, delete its rule. This does not bring the text back. The n
 
 On a dictionary with 89,688 records, one removal made the dictionary unavailable for about 65 seconds from the stop signal to the first answers of search and word pages. An ordinary restart took about 30 seconds in the same test. Live health checks kept their answers, and the slowest one took less than one second.
 The databases had 4.3 GB and 2.1 GB before it, and 1.3 GB and 1.7 GB after it. The removal needed 2.3 GB of extra disk space while it ran.
-The removal deletes all search packages and saved evaluations, and the server builds them again. The meaning search index keeps vectors that other records use.
-Removal makes no provider calls. An interrupted provider call with no saved result follows the usual retry rules.
+The removal deletes all search packages and saved evaluations, and the server builds them again. The meaning search index keeps vectors that other indexed records use.
+Removal makes no provider calls. A record still waiting for indexing can need a new request for an input that the removal deleted. An interrupted provider call with no saved result follows the usual retry rules.
 
 The removal rewrites `coordinator.sqlite` and `semantic-vectors.sqlite`, because free space in a database file can hold older copies. The files are often smaller after that. It deletes the unused `indexes.sqlite`.
 If the disk is full, the start fails, and its message names the database that can still hold old copies. Make space and start the server again.
