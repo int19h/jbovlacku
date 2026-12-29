@@ -55,7 +55,8 @@ function fixture(
   readPolicy: () => {
     writes: "open" | "stopped";
     refusedKeys: ReadonlySet<string>;
-  } = () => ({ writes: "open", refusedKeys: new Set() }),
+    refusedBodies: ReadonlySet<string>;
+  } = () => ({ writes: "open", refusedKeys: new Set(), refusedBodies: new Set<string>() }),
 ) {
   let clock = 0;
   const objects = new Map<string, Uint8Array>();
@@ -282,7 +283,7 @@ test("2: each window can be disabled on its own, and a restart clears charges", 
 });
 
 test("3: an earlier network charge stands after a later failure or refusal", async () => {
-  let policy = { writes: "open" as const, refusedKeys: new Set<string>() };
+  let policy = { writes: "open" as const, refusedKeys: new Set<string>(), refusedBodies: new Set<string>() };
   const f = fixture({ minute: 1, day: null }, () => policy);
   f.at(0);
   const broken = nextEvent(5);
@@ -296,7 +297,7 @@ test("3: an earlier network charge stands after a later failure or refusal", asy
   // The same key is admitted from another network.
   assert.equal((await f.send(nextEvent(5), "198.51.100.2")).status, 201);
   const issuer = broken.envelope.header.issuer;
-  policy = { writes: "open", refusedKeys: new Set([issuer]) };
+  policy = { writes: "open", refusedKeys: new Set([issuer]), refusedBodies: new Set<string>() };
   assert.equal((await f.send(nextEvent(5), "198.51.100.3")).status, 403);
   // That refusal spent the third network's slot, so another key there is limited.
   const other = await f.send(nextEvent(6), "198.51.100.3");
