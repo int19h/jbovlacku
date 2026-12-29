@@ -1859,6 +1859,18 @@ test("disconnect after upload or during read still reports server failures once 
       assert.equal(readReports[0].event, "service_failure");
       assert.match(readReports[0].error, /fail-read-get EIO/);
 
+      // The first pattern search starts a worker, which can be slow on a busy host.
+      const warmDeadline = Date.now() + 60_000;
+      for (;;) {
+        const warm = await sendHttp(srv.port, {
+          path: `/api/v1/search?q=${encodeURIComponent("/^warm/")}&language=en&view=${encodeURIComponent(view.envelope.id)}`,
+          headers: { host },
+        });
+        if (warm.status === 200) break;
+        assert.ok(Date.now() < warmDeadline, warm.body);
+        await new Promise((done) => setTimeout(done, 100));
+      }
+
       // 4. Quiet cases: broken upload, canceled pattern search, canceled AI request.
       srv.clearStderr();
       await sendAbortedUpload(srv.port, "/api/v1/events", 1000, '{"env');
