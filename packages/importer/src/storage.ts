@@ -9,8 +9,12 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { DatabaseSync } from "node:sqlite";
-import { openLedger, journalFromLedger, validateLedger } from "./ledger.ts";
+import {
+  openExistingLedger,
+  openLedger,
+  journalFromLedger,
+  validateLedger,
+} from "./ledger.ts";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { canonicalize, contentHash, utf8 } from "../../core/src/index.ts";
@@ -99,38 +103,9 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-export async function readJournal(
-  output: string,
-  options: { migrateMetadata?: boolean } = {},
-): Promise<Journal | undefined> {
-  const sqlite = join(output, "journal.sqlite"),
-    json = join(output, "journal.json");
-  if (await exists(sqlite)) {
-    if (await exists(json))
-      throw new Error(
-        "Both import journals exist. Resolve the two authorities through explicit recovery before another import.",
-      );
-    if (options.migrateMetadata) {
-      const metadata = new DatabaseSync(sqlite, { readOnly: true });
-      let source: string, importer: string;
-      try {
-        source = metadata
-          .prepare("SELECT value FROM state WHERE key='source'")
-          .get()?.value as string;
-        importer = metadata
-          .prepare("SELECT value FROM state WHERE key='importer'")
-          .get()?.value as string;
-      } finally {
-        metadata.close();
-      }
-      if (new URL(source).origin !== source)
-        throw new Error(
-          "The ledger uses an old source namespace. Explicit recovery must preserve its signed bodies.",
-        );
-      const migrated = openLedger(sqlite, source, importer);
-      migrated.close();
-    }
-    const db = new DatabaseSync(sqlite, { readOnly: true });
+export async function readJournal(output: string): Promise<Journal | undefined> {
+  const db = openExistingLedger(output);
+  if (db) {
     try {
       const source = db
         .prepare("SELECT value FROM state WHERE key='source'")
@@ -138,10 +113,6 @@ export async function readJournal(
       const importer = db
         .prepare("SELECT value FROM state WHERE key='importer'")
         .get()?.value as string;
-      if (new URL(source).origin !== source)
-        throw new Error(
-          "The ledger uses an old source namespace. Explicit recovery must preserve its signed bodies.",
-        );
       const result = journalFromLedger(db, source, importer);
       result.ledger_run = Number(
         db.prepare("SELECT value FROM state WHERE key='run'").get()?.value ?? 0,
@@ -151,21 +122,10 @@ export async function readJournal(
       db.close();
     }
   }
-  if (await exists(json)) {
-    const journal = parseProtocolJson<Journal>(await readFile(json));
-    if (new URL(journal.source).origin !== journal.source)
-      throw new Error(
-        "The journal uses an old source namespace. Explicit recovery must preserve its signed bodies.",
-      );
-    journal.ledger_run = 0;
-    return journal;
-  }
   for (const name of [
     "carriers.jsonl",
     "selected-view.json",
     "proposal.json",
-    "journal.json.next",
-    "journal.json.migrated",
     "journal.sqlite-journal",
     "import-selection.json",
     "source-archive",
@@ -182,17 +142,11 @@ async function commitJournal(
   manifest: CaptureManifest,
   result: ImportResult,
 ): Promise<void> {
-  const path = join(output, "journal.sqlite"),
-    legacy = join(output, "journal.json");
-  const priorExists = await exists(path),
-    legacyExists = await exists(legacy);
-  if (priorExists && legacyExists)
-    throw new Error(
-      "Both import journals exist. Resolve the two authorities through explicit recovery before another import.",
-    );
-  const db = openLedger(path, result.journal.source, result.journal.importer, {
-    migrateLegacyJson: !priorExists && legacyExists,
-  });
+  const db = openLedger(
+    join(output, "journal.sqlite"),
+    result.journal.source,
+    result.journal.importer,
+  );
   try {
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -219,62 +173,6 @@ async function commitJournal(
           throw new Error(
             "The proposal omits or changes a retained signed carrier.",
           );
-      if (legacyExists) {
-        const legacyJournal = parseProtocolJson<Journal>(
-          await readFile(legacy),
-        );
-        for (const entry of Object.values(legacyJournal.entries)) {
-          for (const version of entry.versions)
-            if (
-              retained.get(version.carrier.envelope.id) !==
-              canonical(version.carrier)
-            )
-              throw new Error(
-                "The migration omits or changes a retained signed carrier.",
-              );
-          for (const observation of entry.observations) {
-            const recovered = db
-              .prepare(
-                "INSERT INTO batches(snapshot,manifest,report,view,selection) VALUES(?,?,?,?,?)",
-              )
-              .run(
-                observation.snapshot,
-                canonical({
-                  recovered_from: "journal.json",
-                  snapshot: observation.snapshot,
-                }),
-                canonical({ recovered: true }),
-                null,
-                null,
-              );
-            const recoveredRun = Number(recovered.lastInsertRowid);
-            const record = entry.versions[0].carrier.body.legacy.record.id;
-            db.prepare("INSERT INTO observations VALUES(?,?,?,?,?,?)").run(
-              recoveredRun,
-              record,
-              observation.snapshot,
-              observation.lexical_digest,
-              observation.publication,
-              observation.disposition,
-            );
-            db.prepare("INSERT INTO observation_details VALUES(?,?,?)").run(
-              recoveredRun,
-              record,
-              canonical(observation),
-            );
-          }
-        }
-        for (const claim of legacyJournal.rafsi_claims ?? [])
-          if (retained.get(claim.envelope.id) !== canonical(claim))
-            throw new Error(
-              "The migration omits or changes a retained rafsi claim.",
-            );
-        for (const view of legacyJournal.views)
-          if (retained.get(view.envelope.id) !== canonical(view))
-            throw new Error(
-              "The migration omits or changes a retained signed view.",
-            );
-      }
       const batch = db
         .prepare(
           "INSERT INTO batches(snapshot,manifest,report,view,selection) VALUES(?,?,?,?,?)",
@@ -359,7 +257,6 @@ async function commitJournal(
   } finally {
     db.close();
   }
-  if (legacyExists) await rename(legacy, join(output, "journal.json.migrated"));
   await syncDirectory(output);
 }
 
@@ -382,6 +279,7 @@ export async function publishProposal(
     throw new Error(
       "The proposal journal and source manifest name different sources.",
     );
+  openExistingLedger(output)?.close();
   await durableDirectory(output);
   await syncDirectory(dirname(output));
   const archive = join(output, "source-archive");

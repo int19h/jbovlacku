@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -13,6 +15,7 @@ import {
 import { importSqlSnapshot } from "../src/sql.ts";
 import { publishProposal, readJournal } from "../src/storage.ts";
 
+const execFileAsync = promisify(execFile);
 const directories: string[] = [];
 const seed = new Uint8Array(32).fill(42);
 after(async () => {
@@ -162,69 +165,103 @@ test("REST rejects a broken shared signed frontier", async () => {
   await assert.rejects(readJournal(f.output), /head|frontier/i);
 });
 
-test("canonical JSON journals migrate with every retained envelope and observation", async () => {
-  const f = await fixture();
-  const first = importCapture({
-    sourceBytes: f.restBytes,
-    manifest: f.restManifest,
-    seed,
-    roots: [],
-  });
-  f.rows[0].definition = "A historical revision.";
-  const bytes = utf8(JSON.stringify({ definitions: f.rows }));
-  const second = importCapture({
-    sourceBytes: bytes,
-    manifest: { ...f.restManifest, sha256: contentHash(bytes) },
-    seed,
-    roots: [],
-    journal: first.journal,
-  });
-  const { mkdir } = await import("node:fs/promises");
-  await mkdir(f.output);
-  await writeFile(join(f.output, "journal.json"), canonical(second.journal));
-  const migrated = await rest(f);
-  const stored = (await readJournal(f.output))!;
-  assert.equal(stored.entries["4"].versions.length, 2);
-  assert.equal(stored.entries["4"].observations.length, 3);
-  assert.equal(
-    stored.entries["4"].selected,
-    first.journal.entries["4"].selected,
-  );
-  for (const carrier of second.carriers)
-    assert.ok(
-      migrated.carriers.some(
-        (retained) => canonical(retained) === canonical(carrier),
-      ),
-    );
-  await assert.rejects(readFile(join(f.output, "journal.json")), {
-    code: "ENOENT",
-  });
-  assert.equal(
-    await readFile(join(f.output, "journal.json.migrated"), "utf8"),
-    canonical(second.journal),
-  );
-});
-
-test("two active journal authorities require explicit recovery", async () => {
-  const f = await fixture();
-  const first = await rest(f);
-  await writeFile(join(f.output, "journal.json"), canonical(first.journal));
-  await assert.rejects(readJournal(f.output), /Both import journals/);
-  await assert.rejects(
-    publishProposal(f.output, f.restBytes, f.restManifest, first),
-    /Both import journals/,
-  );
-});
-
-test("an old SQL source namespace requires recovery without rewriting signed bodies", async () => {
-  const f = await fixture();
-  await rest(f);
-  const db = new DatabaseSync(join(f.output, "journal.sqlite"));
-  db.prepare("UPDATE state SET value=? WHERE key='source'").run(
-    "https://lensisku.lojban.org/source/sql-snapshot",
-  );
-  db.close();
-  await assert.rejects(readJournal(f.output), /old source namespace/);
+test("both importers refuse old journals before writing", async (t) => {
+  const cases: [string, { json?: string; mixed?: boolean; sql?: string }][] = [
+    ["JSON journal", { json: "journal.json" }],
+    ["interrupted JSON publication", { json: "journal.json.next" }],
+    ["migrated JSON journal", { json: "journal.json.migrated" }],
+    ["mixed journals", { json: "journal.json", mixed: true }],
+    ["first SQL format", {
+      sql: "UPDATE state SET value='jbovlacku-sql-import-journal-v1' WHERE key='format'",
+    }],
+    ["unsupported SQL format", {
+      sql: "UPDATE state SET value='unsupported' WHERE key='format'",
+    }],
+    ["old source namespace", {
+      sql: "UPDATE state SET value=value||'/source/sql-snapshot' WHERE key='source'",
+    }],
+    ["pre-run tables", {
+      sql: `
+        DROP TABLE batches;
+        DROP TABLE observations;
+        DROP TABLE observation_details;
+        CREATE TABLE batches(snapshot TEXT PRIMARY KEY,manifest TEXT,report TEXT,view TEXT,selection TEXT);
+        CREATE TABLE observations(record INTEGER,snapshot TEXT,digest TEXT,event TEXT,disposition TEXT,PRIMARY KEY(record,snapshot,digest));
+      `,
+    }],
+    ["migrated pre-run tables", {
+      sql: "CREATE TABLE batches_v1(snapshot TEXT PRIMARY KEY,manifest TEXT,report TEXT,view TEXT,selection TEXT)",
+    }],
+    ["pre-claim tables", { sql: "DROP TABLE rafsi_claims" }],
+    ["old version language", {
+      sql: "UPDATE versions SET lexical=canonical_json(json_set(lexical,'$.language.known',2)), digest=hash(canonical_json(json_set(lexical,'$.language.known',2)))",
+    }],
+    ["old baseline language", {
+      sql: "UPDATE entries SET baseline=canonical_json(json_set(baseline,'$.language.known',2))",
+    }],
+  ];
+  const refusal = {
+    message: "The import journal uses an unsupported format, so start with a new output directory.",
+  };
+  for (const [name, form] of cases) {
+    await t.test(name, async (formTest) => {
+      const f = await fixture();
+      const result = await rest(f);
+      if (form.json) {
+        if (!form.mixed) {
+          await rm(f.output, { recursive: true });
+          await mkdir(f.output);
+        }
+        await writeFile(join(f.output, form.json), canonical(result.journal));
+      }
+      if (form.sql) {
+        const db = new DatabaseSync(join(f.output, "journal.sqlite"));
+        db.function("canonical_json", (text) => canonical(JSON.parse(String(text))));
+        db.function("hash", (text) => contentHash(utf8(String(text))));
+        try {
+          db.exec(form.sql);
+        } finally {
+          db.close();
+        }
+      }
+      const snapshot = async () => {
+        const paths = (await readdir(f.output, { recursive: true, withFileTypes: true }))
+          .map((entry) => join(entry.parentPath, entry.name))
+          .sort();
+        return Promise.all([f.output, ...paths].map(async (path) => {
+          const info = await stat(path);
+          return [path, info.mtimeMs, info.isFile() ? await readFile(path) : null];
+        }));
+      };
+      const before = await snapshot();
+      const seedPath = join(f.root, "seed");
+      const capturePath = join(f.root, "capture.json");
+      const captureManifestPath = join(f.root, "capture-manifest.json");
+      const rootsPath = join(f.root, "roots.json");
+      await writeFile(seedPath, Buffer.from(seed).toString("hex"));
+      await writeFile(capturePath, f.restBytes);
+      await writeFile(captureManifestPath, canonical(f.restManifest));
+      await writeFile(rootsPath, "[]");
+      const restCli = () => execFileAsync(process.execPath, [
+        "--import", "tsx", new URL("../src/cli.ts", import.meta.url).pathname,
+        "--source", capturePath, "--manifest", captureManifestPath,
+        "--seed", seedPath, "--roots", rootsPath, "--output", f.output, "--sign",
+      ]).catch((error) => { throw new Error(error.stderr.trim()); });
+      const sql = { ...f, seed, roots: [] };
+      for (const [entry, run] of [
+        ["REST reader", () => readJournal(f.output)],
+        ["REST publisher", () => publishProposal(f.output, f.restBytes, f.restManifest, result)],
+        ["REST command", restCli],
+        ["SQL importer", () => importSqlSnapshot(sql)],
+        ["SQL proposal check", () => importSqlSnapshot({ ...sql, checkExisting: true })],
+      ] as const) {
+        await formTest.test(entry, async () => {
+          await assert.rejects(run, refusal);
+          assert.deepEqual(await snapshot(), before);
+        });
+      }
+    });
+  }
 });
 
 test("repeat persisted REST runs retain separate observations and original batches", async () => {
@@ -368,37 +405,6 @@ test("known REST gloss words without per-keyword languages do not invent a SQL l
   );
 });
 
-test("a retained migrated JSON journal blocks a fresh ledger after SQLite loss", async () => {
-  const f = await fixture();
-  const first = importCapture({
-    sourceBytes: f.restBytes,
-    manifest: f.restManifest,
-    seed,
-    roots: [],
-  });
-  const { mkdir } = await import("node:fs/promises");
-  await mkdir(f.output);
-  await writeFile(
-    join(f.output, "journal.json.migrated"),
-    canonical(first.journal),
-  );
-  await assert.rejects(readJournal(f.output), /journal is missing/);
-  await assert.rejects(
-    importSqlSnapshot({ ...f, seed, roots: [] }),
-    /journal is missing/,
-  );
-});
-
-test("SQL rejects a second active JSON authority beside the shared ledger", async () => {
-  const f = await fixture();
-  const first = await rest(f);
-  await writeFile(join(f.output, "journal.json"), canonical(first.journal));
-  await assert.rejects(
-    importSqlSnapshot({ ...f, seed, roots: [] }),
-    /JSON journal|authorities/,
-  );
-});
-
 test("observation lookups use a record-first index on fresh and reopened ledgers", async () => {
   const f = await fixture();
   const result = await rest(f);
@@ -475,37 +481,6 @@ test("REST commits count retained observations in one grouped query", async (con
       .length,
     1,
   );
-});
-
-test("default ledger reads stay read only and explicit metadata migration installs the record index", async () => {
-  const f = await fixture();
-  const original = await rest(f);
-  let db = new DatabaseSync(join(f.output, "journal.sqlite"));
-  db.exec("DROP INDEX observations_record");
-  db.close();
-  assert.equal((await readJournal(f.output))!.head, original.journal.head);
-  db = new DatabaseSync(join(f.output, "journal.sqlite"), { readOnly: true });
-  assert.equal(
-    db
-      .prepare("PRAGMA index_list(observations)")
-      .all()
-      .some((row) => row.name === "observations_record"),
-    false,
-  );
-  db.close();
-  assert.equal(
-    (await readJournal(f.output, { migrateMetadata: true }))!.head,
-    original.journal.head,
-  );
-  db = new DatabaseSync(join(f.output, "journal.sqlite"), { readOnly: true });
-  assert.deepEqual(
-    db
-      .prepare("PRAGMA index_info(observations_record)")
-      .all()
-      .map((row) => row.name),
-    ["record", "run"],
-  );
-  db.close();
 });
 
 test("new REST observations reference the exact archive instead of copying derived viewer values", async () => {

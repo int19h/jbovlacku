@@ -1,5 +1,6 @@
 import { readFile, mkdir, rmdir } from "node:fs/promises";
 import { resolve, join } from "node:path";
+import { openExistingLedger } from "./ledger.ts";
 import { initializeCore } from "../../core/src/index.ts";
 import {
   importCapture,
@@ -51,10 +52,7 @@ async function main() {
   const output = resolve(flags.get("--output")!);
   const sourcePath = resolve(flags.get("--source")!);
   const seedPath = resolve(flags.get("--seed")!);
-  if (
-    seedPath === join(output, "journal.json") ||
-    seedPath.startsWith(`${output}/`)
-  )
+  if (seedPath.startsWith(`${output}/`))
     throw new Error(
       "Keep the disposable seed outside the import output directory.",
     );
@@ -74,6 +72,7 @@ async function main() {
     throw new Error(
       "The disposable seed file must contain 64 lowercase hexadecimal digits.",
     );
+  openExistingLedger(output)?.close();
   await durableDirectory(output);
   const lock = join(output, ".import-lock");
   try {
@@ -86,7 +85,7 @@ async function main() {
     throw error;
   }
   try {
-    const journal = await readJournal(output, { migrateMetadata: true });
+    const journal = await readJournal(output);
     const sourceBytes = await readFile(sourcePath);
     const result = importCapture({
       sourceBytes,

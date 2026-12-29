@@ -182,7 +182,7 @@ It labels the projected loaded copy separately because extraction does not creat
 If you compare an existing proposal, copy its journal into a new scratch output directory.
 Add `--check-existing` to the SQL command for that directory.
 The command refuses an output directory that contains `carriers.jsonl` or `source-archive`.
-It refuses before opening or migrating the journal, so a retained proposal stays unchanged.
+It refuses before writing to the journal, so a retained proposal stays unchanged.
 This mode reparses the full source, refuses every new signed publication or view, and retains the original envelopes.
 It writes observations and exported proposal files only in that scratch directory.
 For another comparison, copy the retained journal into another new scratch directory.
@@ -190,18 +190,13 @@ Its estimate covers the proposal and staging only. It also has no budget unless 
 It does not load or start a service. Compare the exported carriers before using the result.
 
 Both commands append a run record and retain separate observations for source reversions.
-The REST adapter reads the shared journal into memory, as its earlier JSON implementation did.
+The REST adapter reads the shared SQLite journal into memory.
 The SQL extraction continues to stream carriers and use disk storage for joins.
 The journal indexes observations by record and run.
-The REST CLI migrates that metadata index under its import lock before reading an existing ledger.
-The default library journal reader stays read-only. Library callers can request metadata migration explicitly.
+The library journal reader opens the journal in read-only mode.
 
-An existing canonical REST `journal.json` migrates on its next successful REST import.
-The command commits `journal.sqlite`, then renames the old file to `journal.json.migrated`.
-If both active journal files remain after a crash, recover their exact state before another import.
-The commands refuse two active journals. They never choose one by date.
-An old SQL journal with the separate `/source/sql-snapshot` namespace requires explicit recovery.
-Signed bodies retain their original source identity and cannot migrate through a source-name rewrite.
+If a directory contains an older import journal, start with a new output directory.
+Keep the old files as a record of the earlier import.
 
 ## Load a signed proposal
 
