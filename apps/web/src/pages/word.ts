@@ -421,10 +421,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     else if (tab.right > strip.right)
       tabs.scrollLeft += tab.right - strip.right;
   };
-  if (!context.again) {
-    showCurrentTab();
-    requestAnimationFrame(showCurrentTab);
-  }
+  showCurrentTab();
+  requestAnimationFrame(showCurrentTab);
   // A resize or a rotation can turn the wrapped tabs into the one-row strip,
   // or make the strip narrower. Each time its width changes, a selected tab
   // outside the strip is brought into it again.
@@ -1460,7 +1458,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       "href",
       `${routes.add}?word=${encodeURIComponent(spelling)}&lang=${encodeURIComponent(addLanguage())}`,
     );
-    if (!context.again || input) showCurrentTab();
+    showCurrentTab();
     syncRevisionLinks();
     arrange(shown);
     markHeaders();
