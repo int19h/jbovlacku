@@ -5,7 +5,6 @@ import type {
   ApprovalAttempt,
   ApprovalFacts,
 } from "../lib/approval.ts";
-import type { ChoiceDescription } from "../components/choice-description.ts";
 import type { GroupItem } from "./actions.ts";
 import type { App } from "./context.ts";
 import { navigationCount } from "./router.ts";
@@ -13,17 +12,24 @@ import { navigationCount } from "./router.ts";
 export interface SigningTurn {
   app: App;
   approval: Approval;
-  generation: () => number;
   facts: () => ApprovalFacts;
-  /** The form or section frozen from the final check through the local commit. */
+  /** The form, section or dialog frozen from the final check through the local commit. */
   inert: HTMLElement;
   button: HTMLButtonElement;
-  description: string | ChoiceDescription;
+  description: string;
   /** The first record carries the confirm; the rest ride along. */
   records: GroupItem[];
   success: string;
   saved: string;
-  forget?: () => void;
+  /**
+   * Shows why nothing was signed or saved. The status line by default. `failed`
+   * says that the attempt was still the reader's when it stopped with an error.
+   */
+  tell?: (message: string, failed: boolean) => void;
+  /** Takes the preview away, because it was made for another key. */
+  outdated: () => void;
+  /** Runs once, after the local commit and before the delivery. */
+  committed?: () => void;
   after?: (result: ActionResult, navigationBefore: number) => void;
 }
 
@@ -36,8 +42,7 @@ export function holdAttempt(
   attempt: ApprovalAttempt,
   navigationBefore: number,
 ): boolean {
-  // Any navigation after the turn began ends it, including leaving the key
-  // page while a resumed claim reads its history.
+  // Any navigation after the press ends the attempt.
   if (navigationCount() !== navigationBefore) return false;
   if (!t.approval.freeze(t.facts(), attempt)) return false;
   t.inert.inert = true;
@@ -45,81 +50,87 @@ export function holdAttempt(
 }
 
 /**
- * The signing turn shared by the profile editor and the rafsi claim form.
- * An edit, Cancel, leaving the page, going back or a newer attempt ends the
- * attempt, and nothing of an ended attempt is signed at any step. The one
- * exception: a person sent away to create a key, who did not cancel, returns
- * to sign this same reviewed copy. A run that begins on a detached page is that
- * continuation; a run that begins on a live page and later detaches is a departure.
+ * A new preview ends an attempt that is not saved. Returns false when this text
+ * is saved. The attempt then stays, and shows the result of its delivery.
+ */
+export function previewAgain(app: App, approval: Approval): boolean {
+  if (!approval.saved()) approval.cancel();
+  else app.announce("This is signed and saved here. Change it to sign again.");
+  return !approval.saved();
+}
+
+/**
+ * The signing turn shared by the profile editor, the rafsi claim form and the
+ * abuse report. An edit, Cancel, leaving the page, going back or a newer
+ * attempt ends the attempt, and nothing of an ended attempt is signed at any
+ * step. Whatever stops the attempt before the local commit, the text and its
+ * preview stay on the page for another press.
  */
 export async function signingTurn(t: SigningTurn): Promise<void> {
-  const started = t.approval.begin(t.facts());
-  if (!started) return;
-  const seen = t.generation();
+  const attempt = t.approval.begin(t.facts());
+  if (!attempt) {
+    if (t.approval.idle()) previewAgain(t.app, t.approval);
+    return;
+  }
+  const navigationBefore = navigationCount();
+  const tell = t.tell ?? ((message) => t.app.announce(message));
+  const ended = () => new Error("Review the changes before signing.");
+  const requireAttempt = () => {
+    if (!t.approval.owns(attempt)) throw ended();
+  };
+  let agreed = false;
   t.button.disabled = true;
-  let runStartedLive = false;
-  let navigationBefore = 0;
-  const stale = () => seen !== t.generation() || !t.approval.owns(started);
-  const review = () => {
-    const resumed =
-      !runStartedLive &&
-      !t.facts().live &&
-      navigationCount() === navigationBefore;
-    if (stale() || (!resumed && !holdAttempt(t, started, navigationBefore)))
-      throw new Error("Review the changes before signing.");
-  };
-  const finish = () => {
-    t.inert.inert = false;
-    t.approval.end(started);
-    if (seen === t.generation() && t.button.isConnected)
-      t.button.disabled = false;
-  };
-  const run = async () => {
-    runStartedLive = t.facts().live;
-    navigationBefore = navigationCount();
-    try {
-      if (stale()) {
-        t.app.announce("Review the changes before signing.");
+  try {
+    const run = async () => {
+      requireAttempt();
+      if (!(await t.app.session.firstSignatureDisclosure(t.description)))
         return;
-      }
-      if (!(await t.app.session.firstSignatureDisclosure())) return;
-      if (stale()) {
-        t.app.announce("Review the changes before signing.");
-        return;
-      }
-      const items = t.records.map((record, index) =>
-        index === 0 ? { ...record, confirm: review } : record,
+      agreed = true;
+      requireAttempt();
+      const confirm = () => {
+        if (!holdAttempt(t, attempt, navigationBefore)) throw ended();
+      };
+      const signed = await t.app.signer.sign(
+        t.records.map((record, index) =>
+          index === 0 ? { ...record, confirm } : record,
+        ),
       );
-      const signed = await t.app.signer.sign(items);
+      t.approval.save(attempt);
       t.inert.inert = false;
-      t.forget?.();
+      t.committed?.();
       try {
         const result = await t.app.delivery.deliverGroup(
           signed.ids,
           signed.action,
         );
-        if (seen !== t.generation()) return;
+        if (!t.approval.owns(attempt)) return;
         t.after?.(result, navigationBefore);
         t.app.announce(announce.signed(result, t.success, t.saved));
       } finally {
         signed.action.release();
       }
-    } catch (error) {
-      t.inert.inert = false;
-      const replaced =
-        seen !== t.generation() &&
-        !t.approval.owns(started) &&
-        !t.approval.idle();
-      if (!replaced) t.app.announce(describe(error));
-    } finally {
-      finish();
-    }
-  };
-  try {
-    await t.app.session.requireUnlocked(t.description, run);
+    };
+    const { key } = t.facts();
+    await t.app.session.requireUnlocked(t.description, run, {
+      key,
+      refused(message) {
+        if (key !== t.app.session.identity) t.outdated();
+        throw new Error(message);
+      },
+    });
+    if (!agreed && t.approval.owns(attempt) && t.facts().live)
+      tell("Nothing was signed.", false);
+  } catch (error) {
+    const owned = t.approval.owns(attempt);
+    // The words of a newer attempt are not replaced. An attempt that ended
+    // because the person left is not a failed save.
+    if (owned || t.approval.idle())
+      tell(describe(error), owned && navigationCount() === navigationBefore);
   } finally {
-    // A missing key resumes this same run later. Ending it here would drop the
-    // reviewed copy before that signature.
-    if (t.app.session.pending?.run !== run) finish();
+    t.approval.end(attempt);
+    if (!t.approval.frozen()) t.inert.inert = false;
+    t.button.disabled = false;
+    // A disabled button lost the focus. A reader who moved on keeps theirs.
+    if (document.activeElement === document.body) t.button.focus();
   }
 }

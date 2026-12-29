@@ -1254,6 +1254,7 @@ export async function gismuPage(
           state.acknowledged = input.checked
             ? [...new Set([...state.acknowledged, key])]
             : state.acknowledged.filter((k) => k !== key);
+          draft.publishReviewer = app.session.identity;
           saver.touch();
           refreshPrimary();
         });

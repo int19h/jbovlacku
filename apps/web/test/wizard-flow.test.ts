@@ -556,6 +556,10 @@ test("gismu acknowledgments belong to the selected spelling", async ({
   await open(page, "/new/gismu");
   const roots = page.getByRole("group", { name: "Root conflicts" });
   await roots.getByRole("checkbox").check();
+  // The review belongs to the key that is selected now.
+  await expect
+    .poll(async () => (await stored(page)).publishReviewer)
+    .toMatch(/^ed25519:/);
   await page.getByLabel("Type a form yourself").fill("cukti");
   await page.getByRole("button", { name: "Choose cukti", exact: true }).click();
   await expect(roots.getByRole("checkbox")).not.toBeChecked();
@@ -590,6 +594,10 @@ test("lujvo acknowledgments belong to the selected spelling", async ({
   ]);
   const claims = page.getByRole("group", { name: "Competing rafsi claims" });
   await claims.getByRole("checkbox").check();
+  // The review belongs to the key that is selected now.
+  await expect
+    .poll(async () => (await stored(page)).publishReviewer)
+    .toMatch(/^ed25519:/);
   const next = page
     .getByRole("region", { name: "Other forms", exact: true })
     .getByRole("row")

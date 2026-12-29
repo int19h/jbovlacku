@@ -434,6 +434,7 @@ for (const target of ["authoring", "profile", "rafsi"] as const) {
       chunk = "**/src/components/rich-field.ts";
     }
     if (target === "rafsi") {
+      await createIdentity(page);
       path = "/claim/cukta";
       chunk = "**/src/components/rich-field.ts";
     }
@@ -474,6 +475,7 @@ for (const target of ["authoring", "profile", "rafsi"] as const) {
 test("a failed report-editor load gives an accessible error and recovery", async ({
   page,
 }) => {
+  await createIdentity(page);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(
@@ -499,6 +501,7 @@ test("a failed report-editor load gives an accessible error and recovery", async
 test("repeated report activation during loading opens one dialog", async ({
   page,
 }) => {
+  await createIdentity(page);
   await page.goto(
     `/identity/${encodeURIComponent(fixture().identities.author)}`,
   );

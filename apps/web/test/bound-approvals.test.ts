@@ -1,5 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
-import { acceptFirstSignature, createIdentity, PASSPHRASE } from "./helpers.ts";
+import {
+  acceptFirstSignature,
+  createIdentity,
+  fixture,
+  PASSPHRASE,
+  settledWord,
+} from "./helpers.ts";
 import { openInApp } from "./retire-rig.ts";
 
 const status = (page: Page) => page.locator("#app > [role=status]");
@@ -238,49 +244,6 @@ test("a later rafsi lookup finishes before the earlier one and the old result do
   }
 });
 
-test("a pending claim names the pair and the endorsement, and creating a key signs that copy", async ({
-  page,
-}) => {
-  await page.goto("/claim/gerna");
-  await page.getByLabel("Rafsi spelling").fill("gen");
-  await page.getByRole("button", { name: "Check claims and preview" }).click();
-  await page.getByRole("button", { name: "Sign and publish the claim" }).click();
-  await expect(
-    page.getByText(
-      "Claiming gen for gerna and endorsing that pair will continue after you create or import a key.",
-    ),
-  ).toBeVisible();
-  await page.getByLabel("New passphrase", { exact: true }).fill(PASSPHRASE);
-  await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
-  await page.getByRole("button", { name: "Create a key" }).click();
-  await acceptFirstSignature(page);
-  await expect(status(page)).toContainText(
-    "Published the claim gen for gerna with your endorsement.",
-  );
-  const bodies = await outboxBodies(page);
-  expect(JSON.stringify(bodies)).toContain('"rafsi":"gen"');
-  expect(JSON.stringify(bodies)).not.toContain("bra");
-  expect(JSON.stringify(bodies)).not.toContain("baj");
-});
-
-test("a reload drops a pending claim and creating a key signs nothing", async ({
-  page,
-}) => {
-  await page.goto("/claim/gerna");
-  await page.getByLabel("Rafsi spelling").fill("ger");
-  await page.getByRole("button", { name: "Check claims and preview" }).click();
-  await page.getByRole("button", { name: "Sign and publish the claim" }).click();
-  await expect(page.getByText(/Claiming ger for gerna/)).toBeVisible();
-  await page.reload();
-  await expect(page.getByText(/Claiming ger for gerna/)).toHaveCount(0);
-  await page.getByLabel("New passphrase", { exact: true }).fill(PASSPHRASE);
-  await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
-  await page.getByRole("button", { name: "Create a key" }).click();
-  await expect(page.getByText("Unlocked", { exact: true })).toBeVisible();
-  await expect(status(page)).not.toContainText("Published the claim");
-  expect(await outboxBodies(page)).toEqual([]);
-});
-
 async function previewClaim(page: Page, spelling: string, rafsi: string) {
   await openInApp(page, `/claim/${spelling}`);
   await page.getByLabel("Rafsi spelling").fill(rafsi);
@@ -380,10 +343,9 @@ test("leaving during the unlock prompt signs nothing", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: "Unlock your key" });
   await expect(dialog).toBeVisible();
   await openInApp(page, "/about");
-  // Completing the unlock after leaving the page signs nothing.
-  await dialog.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
-  await dialog.getByRole("button", { name: "Unlock", exact: true }).click();
+  // The prompt goes with its page.
   await expect(dialog).toHaveCount(0);
+  await expect(page.locator("main h1")).toBeFocused();
   expect(JSON.stringify(await outboxBodies(page))).not.toContain('"rafsi":"cuk"');
 });
 
@@ -401,48 +363,53 @@ test("declining the first-signature notice signs nothing of the claim", async ({
   expect(JSON.stringify(await outboxBodies(page))).not.toContain('"rafsi":"cuk"');
 });
 
-test("leaving the key page abandons the waiting claim", async ({ page }) => {
-  await page.goto("/about");
-  await previewClaim(page, "gerna", "gen");
-  await page.getByRole("button", { name: "Sign and publish the claim" }).click();
-  await expect(page.getByText(/Claiming gen for gerna/)).toBeVisible();
-  // Leaving the key page without creating a key abandons the wait.
-  await openInApp(page, "/about");
-  await openInApp(page, "/identity");
-  await expect(page.getByText(/Claiming gen for gerna/)).toHaveCount(0);
-  await page.getByLabel("New passphrase", { exact: true }).fill(PASSPHRASE);
-  await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
-  await page.getByRole("button", { name: "Create a key" }).click();
-  await expect(page.getByText("Unlocked", { exact: true })).toBeVisible();
-  expect(JSON.stringify(await outboxBodies(page))).not.toContain('"rafsi":"gen"');
-});
-
-test("leaving the key page during a resumed claim's history check signs nothing", async ({
-  page,
-}) => {
-  await page.goto("/claim/gerna");
-  await page.getByLabel("Rafsi spelling").fill("gen");
-  await page.getByRole("button", { name: "Check claims and preview" }).click();
-  await expect(
-    page.getByRole("button", { name: "Sign and publish the claim" }),
-  ).toBeVisible();
-  const held = await park(page, "**/api/v1/identity-heads/**");
-  try {
-    await page
-      .getByRole("button", { name: "Sign and publish the claim" })
-      .click();
-    await expect(page.getByText(/Claiming gen for gerna/)).toBeVisible();
-    await page.getByLabel("New passphrase", { exact: true }).fill(PASSPHRASE);
-    await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
-    await page.getByRole("button", { name: "Create a key" }).click();
-    await acceptFirstSignature(page);
-    await held.until(1);
-    // The claim resumes on the key page; leaving it ends the attempt.
-    await openInApp(page, "/about");
-    held.finish(0);
-    await expect(status(page)).toHaveText("Review the changes before signing.");
-    expect(JSON.stringify(await outboxBodies(page))).not.toContain('"rafsi":"gen"');
-  } finally {
-    held.finishAll();
-  }
-});
+const waiting = {
+  judgment: {
+    path: () => "/word/cukta",
+    async choose(page: Page) {
+      await settledWord(page);
+      await page.getByRole("button", { name: "Endorse" }).first().click();
+    },
+    text: /^Endorsing cukta .* will continue after you create/,
+  },
+  "public trust choice": {
+    path: () => `/identity/${encodeURIComponent(fixture().identities.author)}`,
+    async choose(page: Page) {
+      await page.getByRole("button", { name: "Trust their judgments" }).click();
+      await page.getByRole("radio", { name: /Publicly/ }).check();
+      await page.getByRole("button", { name: "Trust", exact: true }).click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Trust", exact: true })
+        .click();
+    },
+    text: /^Trusting .* will continue after you create/,
+  },
+};
+for (const [kind, choice] of Object.entries(waiting))
+  for (const end of ["a reload", "leaving the key page"])
+    test(`${end} drops a waiting ${kind}, and creating a key signs nothing`, async ({
+      page,
+    }) => {
+      await page.goto(choice.path());
+      await choice.choose(page);
+      await expect(page).toHaveURL(/\/identity$/);
+      await expect(page.getByText(choice.text)).toBeVisible();
+      if (end === "a reload") await page.reload();
+      else {
+        await openInApp(page, "/about");
+        await expect(page.locator("main h1")).toBeFocused();
+        await openInApp(page, "/identity");
+      }
+      await expect(
+        page.getByLabel("New passphrase", { exact: true }),
+      ).toBeVisible();
+      await expect(page.getByText(choice.text)).toHaveCount(0);
+      await page.getByLabel("New passphrase", { exact: true }).fill(PASSPHRASE);
+      await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
+      await page.getByRole("button", { name: "Create a key" }).click();
+      await expect(page.getByText("Unlocked", { exact: true })).toBeVisible();
+      await expect(page).toHaveURL(/\/identity$/);
+      await expect(page.locator("dialog")).toHaveCount(0);
+      expect(await outboxBodies(page)).toEqual([]);
+    });

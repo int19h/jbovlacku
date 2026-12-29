@@ -1298,6 +1298,7 @@ export async function lujvoPage(
           state.acknowledged = box2.checked
             ? [...new Set([...state.acknowledged, key])]
             : state.acknowledged.filter((k) => k !== key);
+          draft.publishReviewer = app.session.identity;
           saver.touch();
           refreshPrimary();
         });

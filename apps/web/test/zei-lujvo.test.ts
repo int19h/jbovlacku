@@ -1,7 +1,11 @@
 import { typeRichText } from "./rich-helpers.ts";
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { createIdentity, acceptFirstSignature, PASSPHRASE } from "./helpers.ts";
+import {
+  createIdentity,
+  acceptFirstSignature,
+  unlockIfAsked,
+} from "./helpers.ts";
 
 const imports = JSON.parse(
   readFileSync(
@@ -186,11 +190,7 @@ test("zei exact definition links survive publication, revision, and reload", asy
     .locator("aside")
     .getByRole("button", { name: "Publish", exact: true })
     .click();
-  const unlock = page.getByRole("dialog", { name: "Unlock your key" });
-  if (await unlock.isVisible()) {
-    await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
-    await unlock.getByRole("button", { name: "Unlock", exact: true }).click();
-  }
+  await unlockIfAsked(page);
   await acceptFirstSignature(page);
   await expect(page).toHaveURL(/\/word\//);
   const published = await page.evaluate(async () => {

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { corePath, createIdentity, PASSPHRASE } from "./helpers.ts";
+import { corePath, createIdentity, unlockIfAsked } from "./helpers.ts";
 
 test.use({ actionTimeout: 10000 });
 test.setTimeout(30000);
@@ -234,11 +234,7 @@ test("first-signature dialog names the rafsi assignment endorsement", async ({
     }, rafsi);
     await page.goto("/new/publish");
     await page.getByRole("button", { name: "Publish", exact: true }).click();
-    const unlock = page.getByRole("dialog", { name: "Unlock your key" });
-    if (await unlock.isVisible().catch(() => false)) {
-      await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
-      await unlock.getByRole("button", { name: "Unlock" }).click();
-    }
+    await unlockIfAsked(page);
     return page.getByRole("dialog", {
       name: "Before your first public signature",
     });
@@ -264,11 +260,7 @@ test("first-signature dialog mentions the definition being published", async ({
   await seedPublishDraft(page);
   await page.goto("/new/publish");
   await page.getByRole("button", { name: "Publish", exact: true }).click();
-  const unlock = page.getByRole("dialog", { name: "Unlock your key" });
-  if (await unlock.isVisible().catch(() => false)) {
-    await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
-    await unlock.getByRole("button", { name: "Unlock" }).click();
-  }
+  await unlockIfAsked(page);
   const dialog = page.getByRole("dialog", {
     name: "Before your first public signature",
   });

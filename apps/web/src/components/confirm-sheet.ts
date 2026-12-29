@@ -6,6 +6,8 @@ export interface ConfirmSheetOptions {
   title: string;
   lines: (string | HTMLElement)[];
   confirm: string;
+  /** The other button. "Cancel" by default. */
+  cancel?: string;
   fallbackFocus: HTMLElement;
 }
 
@@ -19,7 +21,7 @@ let sheetCounter = 0;
  * or on a button of the dialog, the result of one click.
  */
 export function confirmSheet(
-  context: RenderContext,
+  context: Pick<RenderContext, "signal">,
   options: ConfirmSheetOptions,
 ): Promise<boolean> {
   return new Promise((resolve) => {
@@ -40,7 +42,7 @@ export function confirmSheet(
       { class: "btn btn-primary" },
     );
     const cancel = button(
-      "Cancel",
+      options.cancel ?? "Cancel",
       () => finish(false, context.signal.aborted),
       { class: "btn btn-quiet" },
     );

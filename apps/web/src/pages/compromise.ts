@@ -235,11 +235,13 @@ export async function compromisePage(
   let textChain: Promise<void> = Promise.resolve();
   let signButton: HTMLButtonElement | null = null;
   let formClosed = false;
-  const noticeApproval = createApproval();
+  const noticeApproval = createApproval(() => keyField.input.value);
   const noticeFacts = (): ApprovalFacts => ({
     live: context.live(),
     ready: Boolean(history?.complete && !failure),
     approved: acknowledge && (retainedCount > 0 || approveEmpty),
+    // A change of this field also ends the approval.
+    key: keyField.input.value,
   });
   const localTransports = async (identity: string) => {
     if (transportIndex && indexedFor === identity) return transportIndex;

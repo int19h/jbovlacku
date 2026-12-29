@@ -82,8 +82,8 @@ async function clearAfterReload(page: Page, clears: number) {
       .first()
       .getByRole("button", { name: "Endorse" })
       .click();
-    const dialog = page.getByRole("dialog", { name: "Unlock your key" });
-    if (await dialog.isVisible().catch(() => false)) {
+    if (await page.getByRole("link", { name: /, key locked$/ }).count()) {
+      const dialog = page.getByRole("dialog", { name: "Unlock your key" });
       await dialog.getByLabel("Passphrase").fill(PASSPHRASE);
       await dialog.getByRole("button", { name: "Unlock" }).click();
     }

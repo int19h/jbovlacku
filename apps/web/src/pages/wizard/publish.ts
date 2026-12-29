@@ -168,15 +168,17 @@ export async function publishPage(
     ...claim,
     competitors: [],
   }));
-  const publishApproval = createApproval();
+  const publishApproval = createApproval(() => app.session.identity);
   let reviewedGroup: GroupItem[] = [];
   let acknowledged = false;
   let rootAcknowledged = false;
   let componentsAcknowledged = false;
+  let identity: string | undefined;
   const publishFacts = (): ApprovalFacts => ({
     live: context.live(),
     ready: Boolean(body && wordId && !blocking.length && app.session.identity),
     approved: acknowledged && rootAcknowledged && componentsAcknowledged,
+    key: identity,
   });
   /** The immutable group of this reviewed revision: definition, its
    * endorsement, every prepared claim, and each pair endorsement. */
@@ -552,7 +554,18 @@ export async function publishPage(
     style: "flex:1 1 300px",
   });
   const panel = el("div", { class: "card" });
-  const identity = app.session.identity;
+  if (!app.session.identity) await app.session.refreshKey();
+  identity = app.session.identity;
+  // The reviews of another key are not the reviews of this one.
+  const reviewer = draft.publishReviewer;
+  const reviewed = !reviewer || !identity || reviewer === identity;
+  if (!reviewed) {
+    draft.publishAcknowledged = [];
+    if (draft.gismu) draft.gismu.acknowledged = [];
+    if (draft.lujvo) draft.lujvo.acknowledged = [];
+    draft.publishReviewer = identity;
+    saver.touch();
+  }
   let name: string | null = null;
   if (identity)
     name = profileName(
@@ -624,6 +637,7 @@ export async function publishPage(
     draft.publishAcknowledged.includes(rootReview) ||
     foundRoots.every(
       (c) =>
+        reviewed &&
         draft.evidenceForm === reviewedSpelling &&
         ((formationMatchesForm &&
           draft.formation?.conflicts.some(
@@ -666,6 +680,7 @@ export async function publishPage(
       ),
     );
   const keepReview = (key: string, value: boolean) => {
+    draft.publishReviewer = identity;
     draft.publishAcknowledged = value
       ? [...new Set([...draft.publishAcknowledged, key])]
       : draft.publishAcknowledged.filter((known) => known !== key);
@@ -933,6 +948,21 @@ export async function publishPage(
             } finally {
               signed.action.release();
             }
+          },
+          {
+            key: identity,
+            async refused(message) {
+              // The page names the old key and holds its reviews, so it opens
+              // again. The draft and the message stay.
+              draft.publishReviewer = identity;
+              saver.touch();
+              if (identity === app.session.identity || !(await saver.flush()))
+                throw new Error(message);
+              if (!context.live()) return;
+              app.announce(message);
+              app.session.preserveStatusOnce = true;
+              navigate(location.pathname + location.search, { replace: true });
+            },
           },
         );
       } catch (error) {
