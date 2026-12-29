@@ -99,9 +99,8 @@ export class RankerError extends Error {
   constructor(
     readonly code: RankerFailureCode,
     message: string,
-    cause?: unknown,
   ) {
-    super(message, { cause });
+    super(message);
   }
 }
 
@@ -236,7 +235,6 @@ function classifyBaseFailure(error: unknown): RankerError {
     return new RankerError(
       "F3",
       "This server did not send the ranking base for this snapshot.",
-      error,
     );
   return new RankerError(
     "F4",

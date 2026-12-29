@@ -66,9 +66,9 @@ export async function personPage(
 ) {
   const { main } = context;
   const refresh = (focus = true) => {
-    context.clearMissed?.();
+    context.closeReadNotice?.();
     main.replaceChildren();
-    void personPage(route, { ...context, missed: () => {} }, app, true, focus);
+    void personPage(route, context, app, true, focus);
   };
   main.className = "";
   const identity = route.segments[1] ?? "";
@@ -113,7 +113,6 @@ export async function personPage(
     });
   } catch (error) {
     if (!context.live()) return;
-    context.missed(error);
     pending?.remove();
     const failure = el("p", {
       class: "notice",
@@ -348,10 +347,7 @@ export async function personPage(
       main.append(editorLoadError(error));
     }
   }
-  const view = await loadSiteView(context).catch((error) => {
-    context.missed(error);
-    return null;
-  });
+  const view = await loadSiteView(context.signal).catch(() => null);
   if (!context.live()) return;
   if (view?.body) {
     const root = view.body.roots.find((r) => r.identity === identity);
@@ -379,7 +375,7 @@ export async function personPage(
   let draws = 0;
   const drawChoices = async () => {
     const draw = ++draws;
-    const line = await ownChoices(app, identity, response, draw === 1 ? context.missed : undefined);
+    const line = await ownChoices(app, identity, response);
     if (context.live() && draw === draws) redraw(choices, line ? [line] : []);
   };
   onDisconnect(
@@ -465,7 +461,7 @@ export async function personPage(
   const more = el("p", { style: "margin-top:6px" });
   main.append(list, more);
   let after: string | null = null;
-  const loadMore = async (missed?: RenderContext["missed"]) => {
+  const loadMore = async () => {
     try {
       const page = await getActivity(identity, after, {
         signal: context.signal,
@@ -500,7 +496,6 @@ export async function personPage(
         );
     } catch (error) {
       if (!context.live()) return;
-      missed?.(error);
       more.replaceChildren(
         p(`Activity is unavailable: ${describe(error)}`, "notice"),
       );
@@ -516,18 +511,16 @@ export async function personPage(
         );
     }
   };
-  await loadMore(context.missed);
+  await loadMore();
 }
 /** The reader's own public and private choices about an identity, or null. */
 async function ownChoices(
   app: App,
   identity: string,
   response: IdentityResponse | null,
-  missed?: RenderContext["missed"],
 ): Promise<HTMLElement | null> {
   const overlay = await app.store.overlay().catch(() => null);
   const trust = await app.own.trust({
-    missed,
     hints: response
       ? [identity, response.successor]
           .filter((key) => key !== null)

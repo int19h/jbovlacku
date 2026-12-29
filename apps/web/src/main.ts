@@ -258,7 +258,6 @@ async function start() {
       readRetryAttempt,
       restoringHistory: options.restoringHistory,
       again,
-      missed: () => {},
       focus: (target, options) =>
         current === revision && readerFocus.focus(target, options),
       title: (value) => {
@@ -281,7 +280,7 @@ async function start() {
           renderCoreUnavailable();
           return;
         }
-        context.missed = watchReads(context, () => signer.signing > 0);
+        watchReads(context, () => signer.signing > 0);
         const pairController = new AbortController();
         const abortPair = () => pairController.abort();
         signal.addEventListener("abort", abortPair, { once: true });
@@ -382,13 +381,12 @@ async function start() {
         );
         return;
       }
-      if (readingPages.has(page)) context.missed = watchReads(context, () => signer.signing > 0);
+      if (readingPages.has(page)) watchReads(context, () => signer.signing > 0);
       await page(route, context, app);
     } catch (error) {
       if (current === revision) {
         main.append(p(describe(error), "notice"));
         appendReadRetry(main, error, context, app.announce);
-        context.missed(error);
       }
     } finally {
       readerFocus.stop();

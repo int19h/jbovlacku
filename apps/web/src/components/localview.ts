@@ -38,7 +38,7 @@ export async function viewScores(
   app: App,
   wordId: string,
   word: WordResponse,
-  options: Partial<Pick<RenderContext, "signal" | "missed">> & { personal: boolean; pinned?: boolean },
+  options: { personal: boolean; signal?: AbortSignal; pinned?: boolean },
 ): Promise<ViewScores> {
   if (!options.personal)
     return {
@@ -67,7 +67,6 @@ export async function viewScores(
       unavailable_scores: ranking.unavailable_scores,
     };
   } catch (error) {
-    options.missed?.(error instanceof RankerError ? error.cause : error);
     let reason = error instanceof Error ? error.message : String(error);
     if (
       options.pinned &&

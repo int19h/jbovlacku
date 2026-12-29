@@ -57,7 +57,6 @@ import {
   getPreferredView,
   getWord,
   loadDefinition,
-  loadRecord,
   remoteSearch,
   selfPeer,
   TransportError,
@@ -524,11 +523,7 @@ export async function searchPage(
     };
     rememberState({ dictionarySearch: state });
   };
-  const appendHits = (
-    key: SearchGroup,
-    hits: SearchHit[],
-    missed?: RenderContext["missed"],
-  ) => {
+  const appendHits = (key: SearchGroup, hits: SearchHit[]) => {
     const group = groups[key];
     group.loaded = true;
     for (const hit of hits) {
@@ -542,7 +537,6 @@ export async function searchPage(
           cached ? null : { snapshot, view: view! },
           context,
           personal,
-          missed,
         ),
       );
     }
@@ -735,11 +729,7 @@ export async function searchPage(
     appendReadRetry(notice, error, context, app.announce);
     group.rows.append(notice);
   };
-  const loadNext = async (
-    key: SearchGroup,
-    all = false,
-    missed?: RenderContext["missed"],
-  ) => {
+  const loadNext = async (key: SearchGroup, all = false) => {
     const group = groups[key];
     if (!context.live() || group.stopped || group.hits.length >= RESULT_LIMIT)
       return;
@@ -764,7 +754,7 @@ export async function searchPage(
         group.total = page.totals[0];
         if (page.segmentation === "limited") segmentation = "limited";
       }
-      appendHits(key, hits.slice(0, limit), missed);
+      appendHits(key, hits.slice(0, limit));
     } else {
       await discloseRemote();
       if (!context.live()) return;
@@ -817,7 +807,6 @@ export async function searchPage(
       appendHits(
         key,
         page.hits.filter((hit) => matchGroup(hit.match) === key),
-        missed,
       );
     }
     remember();
@@ -876,8 +865,8 @@ export async function searchPage(
           });
           if (!context.live()) return;
           group.total = page.totals[0];
-          appendHits(key, page.hits[0], context.missed);
-        } else appendHits(key, saved.groups[key].hits, context.missed);
+          appendHits(key, page.hits[0]);
+        } else appendHits(key, saved.groups[key].hits);
       } catch (error) {
         if (context.live()) showError(key, error);
       }
@@ -887,9 +876,8 @@ export async function searchPage(
       ? (["lojban"] as const)
       : (["lojban", "definitions"] as const)) {
       try {
-        await loadNext(key, false, context.missed);
+        await loadNext(key);
       } catch (error) {
-        if (!cached) context.missed(error);
         if (context.live()) showError(key, error);
         groups[key].failed = true;
         refresh();
@@ -980,7 +968,6 @@ function hitRow(
   remote: { snapshot: string; view: string } | null,
   context: RenderContext,
   personal: boolean,
-  missed?: RenderContext["missed"],
 ): HTMLElement {
   const row = el("article", { class: "hit" });
   const line1 = el("div", { class: "line1" });
@@ -1107,7 +1094,6 @@ function hitRow(
   };
   // Scores and attribution need the word response and the definition envelope.
   if (remote) {
-    const read = { signal: context.signal, missed };
     void (async () => {
       let word: WordResponse | null = null;
       try {
@@ -1117,17 +1103,14 @@ function hitRow(
           signal: context.signal,
           inputs: personal,
         });
-      } catch (error) {
-        missed?.(error);
-      }
+      } catch {}
       if (!context.live()) return;
       if (!word) {
         controlSlot.replaceChildren(
-          judgmentControl(app, target, { score: null, unavailable: true, missed }),
+          judgmentControl(app, target, { score: null, unavailable: true }),
         );
       } else if (personal) {
         const control = judgmentControl(app, target, {
-          missed,
           score: null,
           unavailable: true,
           personal: true,
@@ -1135,7 +1118,6 @@ function hitRow(
         });
         controlSlot.replaceChildren(control);
         void viewScores(app, hit.word_id, word, {
-          missed,
           personal: true,
           signal: context.signal,
           pinned: true,
@@ -1167,7 +1149,6 @@ function hitRow(
           !score;
         controlSlot.replaceChildren(
           judgmentControl(app, target, {
-            missed,
             score,
             unavailable,
             personal: false,
@@ -1176,7 +1157,7 @@ function hitRow(
         );
       }
       if (word?.assignments.length && preview?.rafsi === undefined) {
-        void loadRafsiSpellings(word, remote.snapshot, read).then(
+        void loadRafsiSpellings(word, remote.snapshot, context).then(
           (spellings) => {
             if (!context.live() || !spellings.length) return;
             rafsiSpan.textContent = spellings.join(", ");
@@ -1185,7 +1166,7 @@ function hitRow(
         );
       }
       try {
-        const record = await loadDefinition(previewId, remote.snapshot, read);
+        const record = await loadDefinition(previewId, remote.snapshot);
         if (!context.live()) return;
         if (record.body) {
           previewRich(textNode, record.body.text, query);
@@ -1233,7 +1214,7 @@ function hitRow(
     })();
   } else {
     controlSlot.replaceChildren(
-      judgmentControl(app, target, { score: null, unavailable: true, missed }),
+      judgmentControl(app, target, { score: null, unavailable: true }),
     );
     // Local grouping keeps the preview entry first, so the row reads it in
     // O(1) instead of scanning every entry of the hit.
@@ -1284,20 +1265,35 @@ function hitRow(
   void append;
   return row;
 }
-async function loadRafsiSpellings(
+const rafsiCache = new Map<string, Promise<string[]>>();
+export function loadRafsiSpellings(
   word: WordResponse,
   snapshot: string,
-  read: { signal: AbortSignal; missed?: RenderContext["missed"] },
+  context: RenderContext,
 ): Promise<string[]> {
-  const spellings = new Set<string>();
-  for (const assignment of word.assignments) {
-    if (read.signal.aborted) break;
-    const claim = assignment.claims[0];
-    if (!claim || assignment.status === "inactive") continue;
-    const record = await loadRecord<{ rafsi: string }>(
-      claim, snapshot, read,
-    ).catch(() => null);
-    if (record?.body?.rafsi) spellings.add(record.body.rafsi);
+  const key = `${snapshot}|${word.assignments.map((a) => a.id).join(",")}`;
+  let pending = rafsiCache.get(key);
+  if (!pending) {
+    pending = (async () => {
+      const spellings = new Set<string>();
+      for (const assignment of word.assignments) {
+        if (assignment.status === "inactive") continue;
+        for (const claim of assignment.claims.slice(0, 1)) {
+          try {
+            const record = await loadDefinition(claim, snapshot);
+            const body = record.body as unknown as { rafsi?: string } | null;
+            if (!body) throw new Error("The claim is unavailable.");
+            if (body.rafsi) spellings.add(body.rafsi);
+          } catch {
+            // The next visit asks again.
+            rafsiCache.delete(key);
+          }
+        }
+      }
+      return [...spellings].sort();
+    })();
+    rafsiCache.set(key, pending);
   }
-  return [...spellings].sort();
+  void context;
+  return pending;
 }

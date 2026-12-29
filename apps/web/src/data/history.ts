@@ -53,7 +53,6 @@ export interface OwnHistory {
   invalidActions?: ReadonlySet<string>;
   /** True when every reachable predecessor was loaded. */
   complete: boolean;
-  continuityFailure?: unknown;
 }
 export const SNAPSHOT_SCAN_ATTEMPTS = 3;
 /** Only this response means that a pinned inventory needs a new capture. */
@@ -142,7 +141,6 @@ export async function loadOwnHistory(
       /** Envelopes fetched from the server in this load. They are kept locally afterwards. */
       const fetched: Envelope[] = [];
       let complete = true;
-      let continuityFailure: unknown;
       const read = async (
         id: string,
         issuer: string | null = identity,
@@ -322,9 +320,7 @@ export async function loadOwnHistory(
             const link = await recognized(retired, root).catch((error) => {
               if (!(error instanceof RequestError && error.status === 503))
                 throw error;
-              if (links.get(root!.id) === transferId) return "valid";
-              continuityFailure = error;
-              return "unknown";
+              return links.get(root!.id) === transferId ? "valid" : "unknown";
             });
             if (link !== "valid") {
               verified.delete(transferId);
@@ -409,7 +405,6 @@ export async function loadOwnHistory(
         inherited,
         invalidActions,
         complete,
-        continuityFailure,
       };
     } catch (error) {
       if (options.offline || !snapshotExpired(error)) throw error;

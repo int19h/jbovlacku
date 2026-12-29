@@ -1,17 +1,9 @@
 /** The signed view in use: the server's selected view, or the one the reader chose. */
 import { describe } from "../lib/dom.ts";
-import {
-  getManifest,
-  getWord,
-  getPreferredView,
-  loadRecord,
-  type RequestOptions,
-} from "./api.ts";
+import { getManifest, getWord, getPreferredView, loadRecord } from "./api.ts";
 import type { ViewBody } from "../model/types.ts";
 /** Loads the selected public view event of this server. */
-export async function loadSiteView(
-  { signal, missed }: Pick<RequestOptions, "signal" | "missed"> = {},
-): Promise<{
+export async function loadSiteView(signal?: AbortSignal): Promise<{
   id: string;
   body: ViewBody | null;
   error: string | null;
@@ -26,10 +18,7 @@ export async function loadSiteView(
       await getWord("jvw1:" + "0".repeat(64), {
         snapshot: manifest.snapshot,
         signal,
-      }).catch((error) => {
-        missed?.(error);
-        return null;
-      })
+      }).catch(() => null)
     )?.view;
   if (!view || view === "jve1:" + "0".repeat(64))
     return {
@@ -40,7 +29,6 @@ export async function loadSiteView(
   try {
     const record = await loadRecord<ViewBody>(view, manifest.snapshot, {
       signal,
-      missed,
     });
     return {
       id: view,

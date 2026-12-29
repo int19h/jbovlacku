@@ -1,5 +1,5 @@
 import { navigate, rememberState, type RenderContext } from "../app/router.ts";
-import { getManifest, RequestError, retryAtOf } from "../data/api.ts";
+import { getManifest, RequestError, retryAtOf, serverReadEvents } from "../data/api.ts";
 import { button, describe, el, p } from "../lib/dom.ts";
 import { confirmSheet } from "./confirm-sheet.ts";
 
@@ -57,21 +57,13 @@ function retryReading(context: RenderContext): HTMLButtonElement {
 
 const GAP = "Some parts may be missing.";
 
-/**
- * The one notice of a page that lacks a part because the server starts, and the
- * one way to read that page again. A starting server has no manifest, so one
- * poll asks for it. Then the page reads itself again, one time and only if that
- * takes nothing from the reader. The notice always offers the press.
- */
-export function watchReads(
-  context: RenderContext,
-  signing: () => boolean,
-): RenderContext["missed"] {
+/** Watch for startup answers while this opening can show a notice. */
+export function watchReads(context: RenderContext, signing: () => boolean) {
   const { main } = context;
   const opening = new AbortController();
   const signal = AbortSignal.any([context.signal, opening.signal]);
-  context.clearMissed = () => opening.abort();
-  let notice: HTMLElement | undefined;
+  context.closeReadNotice = () => opening.abort();
+  let noticed = false;
   let used = false;
   context.allowRedraw = async () => {
     if (signing() || document.querySelector("dialog[open]")) return false;
@@ -87,25 +79,25 @@ export function watchReads(
   const root = document.documentElement;
   const show = () => {
     const line = el("p", { "aria-live": "polite" });
-    notice = el(
+    const notice = el(
       "section",
       { class: "page-status", "aria-label": "Page status" },
       line,
       retryReading(context),
-      button("Close notice", context.clearMissed!),
+      button("Close notice", context.closeReadNotice!),
     );
     main.after(notice);
     const keepVisible = () => {
       const active = document.activeElement;
-      if (signal.aborted || !active || active === document.body || notice!.contains(active) ||
-          active.matches("h1") || getComputedStyle(notice!).position !== "fixed") return;
+      if (signal.aborted || !active || active === document.body || notice.contains(active) ||
+          active.matches("h1") || getComputedStyle(notice).position !== "fixed") return;
       const { top, bottom } = active.getBoundingClientRect();
-      const overlap = bottom - notice!.getBoundingClientRect().top;
+      const overlap = bottom - notice.getBoundingClientRect().top;
       if (overlap > 0 && top > 0) scrollBy(0, Math.min(top, overlap));
     };
     let height = 0;
     const size = new ResizeObserver(() => {
-      const nextHeight = notice!.offsetHeight;
+      const nextHeight = notice.offsetHeight;
       root.style.setProperty("--page-status", `${nextHeight}px`);
       if (nextHeight > height) keepVisible();
       height = nextHeight;
@@ -114,7 +106,7 @@ export function watchReads(
     size.observe(notice);
     signal.addEventListener("abort", () => {
       size.disconnect();
-      notice!.remove();
+      notice.remove();
       root.style.removeProperty("--page-status");
     });
     // A screen reader reads a change of a region that it already knows.
@@ -145,7 +137,7 @@ export function watchReads(
       !document.querySelector("dialog[open]") &&
       // A meaning search can have a price.
       !main.querySelector("#meaning-heading") &&
-      !notice?.contains(active) &&
+      !active?.closest(".page-status") &&
       (!main.contains(active) || active!.matches("h1"))
     );
   };
@@ -171,10 +163,11 @@ export function watchReads(
       return;
     }
   };
-  return (error) => {
-    if (notice || signal.aborted || !context.live() || !isStarting(error)) return;
-    void poll(startAt(error), show());
-  };
+  serverReadEvents.addEventListener("starting", (event) => {
+    if (noticed || used) return;
+    noticed = true;
+    void poll(startAt((event as CustomEvent<RequestError>).detail), show());
+  }, { signal });
 }
 const isStarting = (error: unknown) =>
   error instanceof RequestError && error.code === "starting";

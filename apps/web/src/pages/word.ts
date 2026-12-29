@@ -35,7 +35,6 @@ import type { App } from "../app/context.ts";
 import {
   getWord,
   loadDefinition,
-  type RequestOptions,
   loadEnvelope,
   loadRecord,
   releaseRecord,
@@ -222,7 +221,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     if (!context.live()) return;
     stopReading();
     pendingNotice?.remove();
-    context.missed(error);
     if (error instanceof MaterializationPendingError) {
       main.append(p(describe(error), "notice"));
       main.append(
@@ -253,12 +251,10 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   stopReading();
   pendingNotice?.remove();
   if (waiting) app.own.invalidate();
-  const retryRead = { signal: context.signal };
-  const pageRead = { ...retryRead, missed: context.missed };
   const namedSpelling =
     word.word?.spelling ??
     spellingHint ??
-    (await uncountedSpelling(word, pageRead));
+    (await uncountedSpelling(word));
   if (!context.live()) return;
   const spelling = namedSpelling ?? "Word unavailable";
   context.title(spelling);
@@ -326,11 +322,10 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
           { class: "btn", style: "margin-top:12px" },
         ),
       );
-    main.append(...uncountedSections(word, conversion, pageRead));
+    main.append(...uncountedSections(word, conversion));
     return;
   }
   const viewPromise = viewScores(app, id, word, {
-    missed: context.missed,
     personal,
     signal: context.signal,
   });
@@ -568,15 +563,11 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     retrying.delete(key);
     return currentTry(key, generation);
   };
-  const readBody = (
-    definition: string,
-    generation: number,
-    read: RequestOptions,
-  ) => {
+  const readBody = (definition: string, generation: number) => {
     if (records.get(definition)?.body || bodyStarted.has(definition)) return;
     bodyStarted.add(definition);
     if (blocks.get(definition)?.dataset.state !== "ready") waitPending();
-    void loadDefinition(definition, word.snapshot, read).then(
+    void loadDefinition(definition, word.snapshot).then(
       (record) => {
         if (!acceptTry(definition, generation)) return;
         records.set(definition, record);
@@ -585,7 +576,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         );
         if (at >= 0) revisions[at] = record;
         else revisions.push(record);
-        still(() => placeRecord(definition, read.missed));
+        still(() => placeRecord(definition));
       },
       (error) => {
         if (!acceptTry(definition, generation)) return;
@@ -598,18 +589,18 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   };
   // One read for the first try and every retry. A known header reads the
   // body only when its language is on the page.
-  const readDefinition = (definition: string, read: RequestOptions = pageRead) => {
+  const readDefinition = (definition: string) => {
     if (!context.live()) return;
     failures.delete(definition);
     const generation = (attempts.get(definition) ?? 0) + 1;
     attempts.set(definition, generation);
     const known = headerLanguage.get(definition);
     if (known !== undefined) {
-      if (languageMatches(known)) readBody(definition, generation, read);
-      still(() => noteHeader(read));
+      if (languageMatches(known)) readBody(definition, generation);
+      still(() => noteHeader());
       return;
     }
-    void loadEnvelope(definition, word.snapshot, read).then(
+    void loadEnvelope(definition, word.snapshot).then(
       (envelope) => {
         if (!acceptTry(definition, generation)) return;
         const raw = envelope.header.action.language;
@@ -626,8 +617,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         // The word order, not arrival order. A private ranking must not
         // change which author is asked, or when.
         scheduleAuthors();
-        if (languageMatches(language)) readBody(definition, generation, read);
-        still(() => noteHeader(read));
+        if (languageMatches(language)) readBody(definition, generation);
+        still(() => noteHeader());
       },
       (error) => {
         if (!acceptTry(definition, generation)) return;
@@ -641,17 +632,16 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const readClaim = (
     entry: (typeof claims)[number],
     index: number,
-    read: RequestOptions = pageRead,
   ) => {
     const claimId = entry.ids[index];
     if (!claimId || !context.live()) return;
     const generation = (attempts.get(claimId) ?? 0) + 1;
     attempts.set(claimId, generation);
-    void loadRecord<RafsiBody>(claimId, word.snapshot, read).then(
+    void loadRecord<RafsiBody>(claimId, word.snapshot).then(
       (record) => {
         if (!acceptTry(claimId, generation)) return;
         entry.claims[index] = record;
-        still(() => showClaim(entry, index, read.missed));
+        still(() => showClaim(entry, index));
       },
       (error) => {
         if (!acceptTry(claimId, generation)) return;
@@ -668,12 +658,12 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         visible.add(definition);
     }
   };
-  const considerFallback = (read: RequestOptions = pageRead) => {
+  const considerFallback = () => {
     if (active === "all" || !countsSettled()) return;
     if ([...headerLanguage.values()].some((language) => language === active))
       return;
     active = "all";
-    for (const definition of word.definitions) readDefinition(definition, read);
+    for (const definition of word.definitions) readDefinition(definition);
     startAuthors();
   };
   // Reads author profiles for texts on this page. A missing header does not
@@ -739,7 +729,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     for (const claimId of entry.ids)
       if (claimId) void loadRecord(claimId, word.snapshot).catch(() => {});
   const own = app.session.preferences.myJudgmentsFirst
-    ? await app.own.registers(context.missed)
+    ? await app.own.registers()
     : null;
   if (!context.live()) return;
   // This tab has no key, but another tab can save one after this tab
@@ -895,7 +885,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   // Headers are still arriving. A card can move up when a higher one arrives.
   list.dataset.headers = "pending";
   part.append(orderSlot, list);
-  const uncountedParts = uncountedSections(word, conversion, pageRead);
+  const uncountedParts = uncountedSections(word, conversion);
   if (!word.definitions.length) part.append(...uncountedParts);
   // A late height, such as the score offer after its line is laid out,
   // moves the remembered card. Put that card back. A new window width or
@@ -1151,7 +1141,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     if (!beginRetry(definition, control)) return;
     records.delete(definition);
     bodyStarted.delete(definition);
-    readDefinition(definition, retryRead);
+    readDefinition(definition);
   };
   const failureParts = (
     title: string,
@@ -1209,11 +1199,9 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const cardFor = (
     definition: string,
     record: LoadedRecord<DefinitionBody>,
-    missed: RenderContext["missed"] = () => {},
   ) => {
     const block = definitionBlock(app, record, {
       ...blockOptions(definition),
-      context: { ...context, missed },
       resolveAuthor: false,
     });
     block.dataset.key = definition;
@@ -1416,7 +1404,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       refreshRevisionLinks(block, record, revisions, word.snapshot, context.signal);
     }
   };
-  const placeRecord = (definition: string, missed?: RenderContext["missed"]) => {
+  const placeRecord = (definition: string) => {
     const record = records.get(definition);
     if (!record) return;
     const previous = blocks.get(definition);
@@ -1433,7 +1421,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       );
       return;
     }
-    install(definition, previous, cardFor(definition, record, missed));
+    install(definition, previous, cardFor(definition, record));
   };
   // Ready when every header has arrived or failed, and every text on this
   // page has a row. Until then a higher text can still appear above the rest.
@@ -1464,8 +1452,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     install(definition, previous, unavailableSlot(definition, reason));
     markHeaders();
   };
-  const noteHeader = (read: RequestOptions) => {
-    considerFallback(read);
+  const noteHeader = () => {
+    considerFallback();
     syncVisible();
     for (const language of new Set(headerLanguage.values()))
       ensureLanguageTab(language);
@@ -1495,7 +1483,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       row.append(renderRichText(claim.body.rationale, { placeHref: null }));
     row.dataset.state = "ready";
   };
-  const showRafsiName = (entry: (typeof claims)[number], missed?: RenderContext["missed"]) => {
+  const showRafsiName = (entry: (typeof claims)[number]) => {
     const rafsi = claimName(entry);
     if (!rafsi || !entry.name) return;
     entry.name.textContent = rafsi;
@@ -1523,7 +1511,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         },
         large: true,
         onChange: refresh,
-        missed,
       },
       entry.byline,
       // The same rule as a card: a first personal draw does not know the
@@ -1538,7 +1525,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     if (!found || !beginRetry(claimId, control)) return;
     found.entry.claims[found.index] = null;
     found.entry.failed.delete(found.index);
-    readClaim(found.entry, found.index, retryRead);
+    readClaim(found.entry, found.index);
   };
   const fillClaimFailure = (
     row: HTMLElement,
@@ -1555,7 +1542,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     );
     row.dataset.state = "failed";
   };
-  const showClaim = (entry: (typeof claims)[number], index: number, missed?: RenderContext["missed"]) => {
+  const showClaim = (entry: (typeof claims)[number], index: number) => {
     const claim = entry.claims[index];
     const row = entry.rows[index];
     if (!claim || !row) return;
@@ -1573,11 +1560,11 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       return;
     }
     if (row.dataset.state === "ready") {
-      showRafsiName(entry, missed);
+      showRafsiName(entry);
       return;
     }
     fillClaimRow(row, claim);
-    showRafsiName(entry, missed);
+    showRafsiName(entry);
   };
   const showClaimFailure = (
     entry: (typeof claims)[number],
@@ -1653,7 +1640,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         entry.rows[index] = row;
         card.append(row);
       });
-      showRafsiName(entry, context.missed);
+      showRafsiName(entry);
       section.append(card);
     }
     part.append(section);

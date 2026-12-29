@@ -270,7 +270,6 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
   async function load(
     after: string | null,
     mode: "replace" | "append",
-    missed?: RenderContext["missed"],
   ) {
     if (mode === "append" && busyAppend) return;
     const token = ++generation;
@@ -311,7 +310,7 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
       const nodes = parsed.items.map(renderItem);
       if (append) list.append(...nodes);
       else {
-        context.clearMissed?.();
+        context.closeReadNotice?.();
         shown.clear();
         list.replaceChildren(...nodes);
       }
@@ -321,7 +320,6 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
       if (!context.live() || token !== generation) return;
       if (stopped(error, signal)) return;
       fail(after);
-      missed?.(error);
     } finally {
       if (token === generation) busyAppend = false;
     }
@@ -352,5 +350,5 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
     below,
   );
   main.append(column);
-  await load(null, "replace", context.missed);
+  await load(null, "replace");
 }

@@ -128,8 +128,6 @@ export async function readBounded(
   return bytes;
 }
 export interface RequestOptions extends RequestInit {
-  /** Reports a missing part to the page that asked for it. */
-  missed?: (error: unknown) => void;
   peer?: Peer;
   timeoutMs?: number;
   onRetryAfter?: (deadline: number) => void;
@@ -230,6 +228,8 @@ export async function objectBytes(
 ): Promise<Uint8Array> {
   return (await objectBytesWithDeadline(path, limit, options)).bytes;
 }
+export const serverReadEvents = new EventTarget();
+
 /** Reads a response and its absolute Retry-After deadline, if it has one. */
 async function objectBytesWithDeadline(
   path: string,
@@ -300,13 +300,17 @@ async function objectBytesWithDeadline(
       if (typeof parsed.message === "string") message = parsed.message;
       if (typeof parsed.code === "string") code = parsed.code;
     } catch {}
-    throw new RequestError(
+    const error = new RequestError(
       response.status,
       message,
       code,
       retryAt === null ? null : Math.max(0, retryAt - received),
       retryAt,
     );
+    if (code === "starting" && localPeer(peer) &&
+        (!options.method || options.method === "GET"))
+      serverReadEvents.dispatchEvent(new CustomEvent("starting", { detail: error }));
+    throw error;
   }
   return { bytes, retryAt };
 }
@@ -416,7 +420,6 @@ function recordKey(
 function sharedRequest(options: RequestOptions): RequestOptions {
   const request = { ...options };
   delete request.signal;
-  delete request.missed;
   return request;
 }
 /** Fetches and verifies one envelope. Callers for the same peer, snapshot and event share it. */
@@ -434,11 +437,6 @@ export function loadEnvelope(
       if (envelopeCache.get(key) === pending) envelopeCache.delete(key);
     });
   }
-  const { missed, signal } = options;
-  if (missed)
-    pending.catch((error) => {
-      if (!signal?.aborted) missed(error);
-    });
   return pending;
 }
 /** Drops one cached record so the next read fetches its body again. The envelope stays. */
@@ -513,13 +511,6 @@ export function loadRecord<B = unknown>(
     pending.catch(() => {
       if (recordCache.get(key) === pending) recordCache.delete(key);
     });
-  }
-  const { missed, signal } = options;
-  if (missed) {
-    const report = (error: unknown) => {
-      if (!signal?.aborted) missed(error);
-    };
-    pending.then(({ bodyCause }) => bodyCause && report(bodyCause), report);
   }
   return pending as Promise<LoadedRecord<B>>;
 }

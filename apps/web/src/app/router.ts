@@ -25,12 +25,7 @@ export interface RenderContext {
   restoringHistory?: boolean;
   /** This render reads the same page again after a start of the server. */
   again?: boolean;
-  /**
-   * Reports a part of the page that did not load. Actions, signing, delivery
-   * and editors never report.
-   */
-  missed: (error: unknown) => void;
-  clearMissed?: () => void;
+  closeReadNotice?: () => void;
   hasUnsavedText?: () => boolean;
   allowRedraw?: () => boolean | Promise<boolean>;
   /** Focuses a connected page control and preserves it when this render finishes.
@@ -50,11 +45,7 @@ export function currentRoute(): Route {
 }
 type Listener = (
   route: Route,
-  options: {
-    focusHeading: boolean;
-    restoringHistory?: boolean;
-    again?: boolean;
-  },
+  options: { focusHeading: boolean; restoringHistory?: boolean; again?: boolean },
 ) => void;
 const listeners = new Set<Listener>();
 /**

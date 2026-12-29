@@ -89,13 +89,13 @@ export async function trustPage(
   // Each can send requests, so Remove of a private row and the Make public
   // preview do not start another one. That request would reveal that a private
   // row exists.
-  let read = app.own.trust({ ask: true, missed: context.missed });
-  const site = loadSiteView(context);
-  site.catch(context.missed);
+  let read = app.own.trust({ ask: true });
+  let view: ReturnType<typeof loadSiteView> | undefined;
+  const loadView = () => (view ??= loadSiteView(context.signal));
   /** The loaded view, or why the page does not have the view in use. */
   const viewInUse = async (): ReturnType<typeof loadSiteView> => {
     const view: Awaited<ReturnType<typeof loadSiteView>> =
-      await site.catch((error) => ({
+      await loadView().catch((error) => ({
         id: "",
         body: null,
         error: describe(error),
@@ -137,7 +137,7 @@ export async function trustPage(
   );
   await draw();
   if (!context.live()) return;
-  await siteView(app, context, site);
+  await siteView(app, context, loadView());
 }
 /** What a private row makes public, with the person as the row shows them. */
 type PrivateChoice = [

@@ -606,7 +606,7 @@ test("a read that ends with its page leaves the read of the next page", async ({
   expect(words).toBeLessThanOrEqual(2);
 });
 
-test("a late search record cannot report to the next page", async ({
+test("a late search record cannot put a notice on About", async ({
   page,
   browserName,
 }) => {
@@ -659,7 +659,7 @@ test("a late search record cannot report to the next page", async ({
   expect(server.polls()).toBe(0);
 });
 
-test("a public trust preview cannot report a missing page part", async ({ page }) => {
+test("a public trust preview keeps startup failure in the dialog", async ({ page }) => {
   await signIn(page, new Signatory());
   await openInApp(page, pages.identity(fixture()));
   await page.getByRole("button", { name: "Trust their judgments" }).click();
@@ -684,53 +684,16 @@ for (const path of [
   "/identity/transfer",
   "/identity/compromise",
 ])
-  test(`the ${path} page installs no page read watch`, async ({ page }) => {
-    await page.addInitScript(() => {
-      const listen = EventTarget.prototype.addEventListener;
-      EventTarget.prototype.addEventListener = function (kind, listener, options) {
-        if (
-          this instanceof HTMLElement &&
-          this.matches("main") &&
-          kind === "input" &&
-          typeof options === "object" &&
-          options.capture &&
-          options.signal
-        )
-          document.documentElement.setAttribute("data-read-watches", "1");
-        listen.call(this, kind, listener, options);
-      };
-    });
+  test(`the ${path} page shows no notice for a startup answer`, async ({ page }) => {
     await page.goto(path);
     await expect(page.locator("main h1")).toBeVisible();
-    await expect(page.locator("html")).not.toHaveAttribute("data-read-watches", "1");
-  });
-
-for (const part of ["events", "bodies"])
-  test(`two live callers of one shared read each hear about failed ${part}`, async ({ page }) => {
-    await page.goto("/about");
-    // Reading a signed record needs the browser's WebAssembly core.
-    await expect(page.getByRole("heading", { name: "About jbovlacku" })).toBeVisible();
-    const server = await start(page, new RegExp(`/api/v1/${part}/`));
-    const reports = await page.evaluate(async ({ id, part }) => {
-      const { loadEnvelope, loadRecord } = await import(String("/src/data/api.ts"));
-      const read = part === "events" ? loadEnvelope : loadRecord;
-      const reports: string[][] = [];
-      const report = (caller: string) => (error: unknown) =>
-        reports.push([caller, error instanceof Error ? error.message : String(error)]);
-      const first = new AbortController();
-      const reading = read(id, undefined, {
-        signal: first.signal,
-        missed: report("left"),
-      });
-      const second = read(id, undefined, { missed: report("second") });
-      const third = read(id, undefined, { missed: report("third") });
-      first.abort();
-      await Promise.allSettled([reading, second, third]);
-      return reports;
-    }, { id: fixture().definitions.cukta1, part });
-    const message = "The server is starting. Try again soon.";
-    expect(reports).toEqual([["second", message], ["third", message]]);
-    expect(server.refused()).toBe(1);
+    const server = await start(page, /\/api\/v1\/manifest/);
+    await page.evaluate(async () => {
+      const { getManifest } = await import(String("/src/data/api.ts"));
+      await getManifest().catch(() => {});
+    });
+    expect(server.refused()).toBeGreaterThan(0);
+    await expect(page.locator(".page-status")).toHaveCount(0);
   });
 
 for (const check of ["keeps focused edits visible", "asks before replacing edits"])
@@ -746,7 +709,7 @@ for (const check of ["keeps focused edits visible", "asks before replacing edits
     });
     await openInApp(page, `/identity/${encodeURIComponent(reader.id)}`);
     const choice = page.getByRole("textbox", { name: "Links", exact: true });
-    await choice.fill("https://example.invalid/profile");
+    await choice.focus();
     await choice.evaluate((field) => {
       scrollBy(0, field.getBoundingClientRect().bottom - innerHeight + 4);
     });
@@ -760,6 +723,7 @@ for (const check of ["keeps focused edits visible", "asks before replacing edits
         expect(field.y + field.height).toBeLessThanOrEqual(notice.y + 1);
       }).toPass({ timeout: 4000 });
     } else {
+      await choice.fill("https://example.invalid/profile");
       await again(page).getByRole("button", RETRY).click();
       await page.getByRole("button", { name: "Keep editing" }).click();
       await expect(choice).toHaveValue("https://example.invalid/profile");
