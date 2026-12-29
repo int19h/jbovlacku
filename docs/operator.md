@@ -237,7 +237,7 @@ Until that restart, readers can still get a text that the server already has. If
    ```
 
 4. Wait for `policy_loaded` in the log. Its `refused_bodies` is the number of your rules.
-5. Restart the server with the same data directory. After the removal, the log has `bodies_withheld` with the number of records that lost their text.
+5. Make sure that the disk has free space of twice the size of the largest database file in the data directory. Then restart the server with the same data directory. After the removal, the log has `bodies_withheld` with the number of records that lost their text.
 6. Search for the sentence again.
 7. Make a new [backup](#save-the-dictionary-and-restore-it), and delete the older ones or keep them private. An older archive still holds the text.
 
@@ -251,16 +251,18 @@ If a rule refuses the text of the view that the server uses, the start fails bef
 If a start stops during the removal, the next start does it again.
 To allow a text again, delete its rule. This does not bring the text back. The next writer who sends it fills all of its records at their old places.
 
-On a dictionary with 89,688 records, one removal made the dictionary unavailable for about 45 seconds from the stop signal to the first answers of search and word pages. An ordinary restart took about 30 seconds in the same test. Live health checks kept their answers, and the slowest one took less than one second.
+On a dictionary with 89,688 records, one removal made the dictionary unavailable for about 65 seconds from the stop signal to the first answers of search and word pages. An ordinary restart took about 30 seconds in the same test. Live health checks kept their answers, and the slowest one took less than one second.
+The databases had 4.3 GB and 2.1 GB before it, and 1.3 GB and 1.7 GB after it. The removal needed 2.3 GB of extra disk space while it ran.
 The removal deletes all search packages and saved evaluations, and the server builds them again. It deletes only the refused text from the meaning search index, so it costs no provider work.
 
-The removal covers everything that a program can read from the directory. It does not cover these copies:
+The removal deletes the text from every file of the directory. It also rewrites `coordinator.sqlite` and `semantic-vectors.sqlite`, because the free space in a database file can hold older copies. The files are often smaller after that. It deletes the unused `indexes.sqlite`.
+If the disk is full, the start fails, and its message names the database that can still hold old copies. Make space and start the server again.
+A stop signal during the removal can take some seconds.
 
-- free pages of the databases, which can hold older copies of the text from before the removal
+The removal does not reach these copies:
+
 - old archives and disk snapshots
 - browsers, proxies, saved search packages, other servers, and AI providers that already got the text
-
-For a clean database file, make a backup after the restart and [restore](#save-the-dictionary-and-restore-it) it to a new directory. Then delete the old directory. The new directory has no meaning search index.
 
 ### Give the dictionary more room
 

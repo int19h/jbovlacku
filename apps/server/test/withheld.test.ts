@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -17,6 +17,7 @@ import {
 } from "../../../packages/service/test/fixtures/recent-harness.ts";
 import { createBackup } from "../src/capture.ts";
 import { restoreArchive } from "../src/restore.ts";
+import { SqliteVectorStore } from "../src/semantic.ts";
 import { FileObjectStore, SqliteCoordinator } from "../src/storage.ts";
 import { removeRefusedBodies } from "../src/withheld.ts";
 import { startedRead } from "../../../packages/service/test/fixtures/started-read.ts";
@@ -32,11 +33,25 @@ before(async () =>
   ),
 );
 
-/** Each place in the directory that holds the text in a live or decodable form. */
+/** Leaves the text in free pages, as the deletes of an ordinary server do. */
+function litter(path: string) {
+  const db = new DatabaseSync(path);
+  db.exec(
+    `CREATE TABLE litter(value TEXT);
+     INSERT INTO litter VALUES('${SECRET} ${"x".repeat(20_000)}'),('${SECRET}');
+     DROP TABLE litter; PRAGMA wal_checkpoint(TRUNCATE)`,
+  );
+  db.close();
+  assert.ok(readFileSync(path).includes(SECRET));
+}
+
+/** Each place in the directory that holds the text, as bytes or in a decodable form. */
 function places(directory: string): string[] {
   const found: string[] = [];
   for (const file of readdirSync(directory, { recursive: true }) as string[]) {
     const path = join(directory, file);
+    if (statSync(path).isDirectory()) continue;
+    if (readFileSync(path).includes(SECRET)) found.push(file);
     if (/\.sqlite$/.test(file)) {
       const db = new DatabaseSync(path, { readOnly: true });
       const tables = db
@@ -138,6 +153,14 @@ test("a restart removes a refused text from every store and answer", async (cont
   const old = (await (await before.get("/manifest")).json()) as any;
   const parts = readdirSync(join(directory, "package-parts"));
   await before.stop();
+  const databases = ["coordinator.sqlite", "semantic-vectors.sqlite"].map((name) => join(directory, name));
+  new SqliteVectorStore(databases[1]).close();
+  for (const path of [...databases, join(directory, "indexes.sqlite")]) litter(path);
+  // An interrupted upload and a search part of an older version, beside a file that stays.
+  const unused = (name: string) => join(directory, "objects", name);
+  await writeFile(unused(".pending-1"), SECRET);
+  await writeFile(unused(`sha256-${"1".repeat(64)}`), JSON.stringify([{ body: hash, plain_text: SECRET }]));
+  await writeFile(unused(`sha256-${"2".repeat(64)}`), "[]");
   // The object, both projections, a search part and the checkpoint.
   const stored = places(directory).join();
   for (const place of [/objects/, /verified_records|semantic_records/, /package-parts/])
@@ -182,7 +205,8 @@ test("a restart removes a refused text from every store and answer", async (cont
     assert.equal(after.output().includes('"bodies_withheld"'), round === 0);
     await after.stop();
     assert.deepEqual(places(directory), []);
-    assert.equal(existsSync(join(directory, "objects", hash.replace(":", "-"))), false);
+    assert.equal(existsSync(unused(hash.replace(":", "-"))), false);
+    assert.ok(existsSync(unused(`sha256-${"2".repeat(64)}`)));
     // The list hides the rows, and the rows keep their numbers.
     assert.deepEqual(submissionRows(source.path), rows);
   }
@@ -253,9 +277,18 @@ test("a removal that stops at any point is finished by the next start", async (c
   };
   for (const name of ["package-parts", "evaluation-cache"]) mkdirSync(join(directory, name));
   // The derived files are gone, and the references still ask for the rest.
-  await assert.rejects(() => run(({ coordinator }) => (coordinator.removeBodies = stop)), /stopped here/);
+  await assert.rejects(() => run(({ coordinator }) => (coordinator.removeBodyCopies = stop)), /stopped here/);
   assert.equal(existsSync(join(directory, "package-parts")), false);
   assert.ok(await objects.get(hash));
+  // Another process keeps the old pages alive: the server says so, and the references stay.
+  const path = join(directory, "coordinator.sqlite");
+  litter(path);
+  const reader = new DatabaseSync(path);
+  reader.exec("BEGIN; SELECT count(*) FROM events");
+  await assert.rejects(() => run(), /is not complete.*coordinator\.sqlite.*The next start tries again/s);
+  assert.ok(places(directory).includes("coordinator.sqlite"));
+  reader.close();
+  await assert.rejects(() => run(({ coordinator }) => (coordinator.removeBodyReferences = stop)), /stopped here/);
   // The references are gone, and the object files still wait.
   await assert.rejects(() => run(({ objects }) => (objects.delete = stop)), /stopped here/);
   assert.ok(await objects.get(hash));

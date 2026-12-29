@@ -806,13 +806,16 @@ A body that the store already has follows the ordinary rules for shared bodies u
 
 `removeRefusedBodies` runs under the directory lock, before the service opens the store. Its order lets each start repeat an unfinished removal:
 
-1. Delete `package-parts/` and `evaluation-cache/`.
-2. Delete the rows of the affected records in the meaning index, also when this server does not use the index.
-3. In one transaction, delete the stored snapshots and the projections of the records, and set their `body_hash` to null.
-4. Delete the object files of all refused hashes.
+1. Delete `package-parts/`, `evaluation-cache/` and the unused `indexes.sqlite`.
+2. Delete the stored snapshots and the projections of the records, and rewrite `coordinator.sqlite`.
+3. Delete the rows of the records in the meaning index, and rewrite that database. This also covers an index that the server does not use.
+4. Delete the files in `objects/` that no row names and that contain a refused hash. Older versions stored search parts there. Interrupted uploads go too.
+5. Set the `body_hash` of the records to null.
+6. Delete the object files of all refused hashes.
 
-A `body_hash` that names a refused body is the mark of an unfinished removal. After step 3 the mark is gone, and step 4 runs at each start with rules.
-The deletes of steps 2 and 3 run with `secure_delete`, which overwrites the deleted rows. It does not reach pages that were free before.
+A `body_hash` that names a refused body is the mark of an unfinished removal. After step 5 the mark is gone, and only step 6 runs at each start with rules.
+A rewrite is `VACUUM` and a truncating checkpoint, because free pages and the write-ahead log can hold older copies. It runs in a worker, so the health checks keep their answers. If it fails, the start fails and the mark stays.
+The server sets `SQLITE_TMPDIR` to the data directory if it has no value. `VACUUM` then needs its temporary space on the data disk.
 After the removal, the server starts as after an offline load, without a published snapshot. Requests for older snapshots get HTTP 410.
 
 ## Tests and evidence

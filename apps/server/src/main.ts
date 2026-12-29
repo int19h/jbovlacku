@@ -352,6 +352,9 @@ async function initializeService(
 
 // Step 2: Take the data directory lock.
 await durableDirectory(directory);
+// SQLite reads this once, at the first open. A rewrite of a database then needs
+// its space on the data disk and not in a small temporary folder.
+process.env.SQLITE_TMPDIR ??= directory;
 const release = await lockDataDirectory(directory, "node-server");
 
 // Step 3: Listen and log the listening event before initializing the service.

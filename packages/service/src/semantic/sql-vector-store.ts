@@ -688,7 +688,6 @@ export class SqlVectorStore implements VectorStore {
   }
   /** Delete all paid rows of records whose bodies the operator refuses. */
   removeRecords(ids: readonly string[]) {
-    this.sql.exec("PRAGMA secure_delete=ON");
     this.sql.transaction(() => {
       for (const { id, profile } of this.sql.exec(
         "SELECT id,profile FROM semantic_generations",
@@ -703,7 +702,6 @@ export class SqlVectorStore implements VectorStore {
             String(profile),
           );
     });
-    this.sql.exec("PRAGMA secure_delete=OFF");
   }
   private allocation(associations: number, vectors: number, bytes: number) {
     if (
