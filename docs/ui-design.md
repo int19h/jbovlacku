@@ -113,6 +113,7 @@ Links use the accent and an underline offset of 0.18em. Selected actions retain 
 ## Shared components
 
 Buttons use an 8px radius, a 1px border, 16px horizontal padding, and a minimum 44px height.
+A button label that does not fit wraps. It never loses text or widens the page, also at double text size. Icon buttons and toolbar controls stay on one line.
 Outlined fields and buttons use ink3 or accent boundaries that meet at least 3:1 contrast in every enabled state.
 Line and line2 remain decorative. Primary buttons use the accent and on-accent text.
 Quiet text actions remain visibly identifiable without a forced box and can use a sunk hover background.
@@ -263,7 +264,7 @@ The place strip uses the sunk surface and lists each place number and its short 
 Missing descriptions offer “Add descriptions.” A revision notice names its proposer and provides “Compare.”
 Source and History remain named disclosures. Source exposes original Lensisku text and numeric account evidence when available.
 Each block includes “Revise.” A native definition that the selected key controls also has “Retire” or “Restore” there, as quiet buttons.
-The public status follows the byline in small text. The author's own status messages stand above these tools, in small text, with “Refresh status” when the page can be behind.
+The byline ends with the link “This definition”. Its accessible name adds the first 60 characters of the text, or the event ID. A preview has no such link, because its record does not exist yet. The public status follows the byline in small text. The author's own status messages stand above these tools, in small text, with “Refresh status” when the page can be behind.
 Retire and Restore open the shared confirmation sheet. It lists the definition, language, record and signing key as text, and long IDs wrap at 360px.
 After the confirmation, focus moves to the definition and stays there through the refresh. After a cancel, it returns to the button.
 Lower-ranked definitions retain the same block layout with secondary text.

@@ -4,7 +4,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 0 16px;
+  padding: 8px 16px;
   border-radius: 8px;
   border: 1px solid var(--ink3);
   background: var(--surface);
@@ -12,7 +12,15 @@
   font-weight: 500;
   text-decoration: none;
   cursor: pointer;
-  white-space: nowrap;
+  /* A label never loses a part of its text. It wraps between its words. */
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+.btn > * {
+  min-width: 0;
+}
+.btn > svg {
+  flex-shrink: 0;
 }
 .btn:hover {
   border-color: var(--ink);
@@ -36,7 +44,7 @@
   border-color: transparent;
   background: transparent;
   color: var(--accent);
-  padding: 0 10px;
+  padding-inline: 10px;
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }
@@ -68,16 +76,33 @@
     padding-inline-start: 0;
   }
 }
-/* These labels name a word or a meaning, so they wrap. */
 .draft-choices {
   margin-top: 14px;
 }
+/* These labels name a word or a meaning, which can be one long word. */
 .draft-choices > .btn {
-  min-width: 0;
-  max-width: 100%;
-  padding-block: 8px;
-  white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.editor-word-class {
+  flex: 1 1 min(100%, 24em);
+  min-width: 0;
+}
+.field-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+}
+.field-row-input {
+  flex: 1 1 min(100%, 13em);
+  min-width: 0;
+}
+.field-row-input:not(:has(> [placeholder])) {
+  flex-basis: min(100%, 16em);
+}
+.field-row-input > .field:not([placeholder]) {
+  padding-inline: clamp(4px, calc(50% - 8.5em), 12px);
 }
 
 /* Fields */
@@ -1312,7 +1337,8 @@ label:is(.check, .opt, .chip):has(> input:only-of-type)
   min-height: 44px;
 }
 .rich-toolbar .btn {
-  padding-inline: 8px;
+  padding: 0 8px;
+  white-space: nowrap;
 }
 .rich-toolbar .rich-action {
   font-size: 13px;

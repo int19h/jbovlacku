@@ -753,7 +753,7 @@ test("mixed-language definitions keep their language attributes, and navigation 
   await page.goForward();
   await article
     .getByRole("link", { name: "record", exact: true })
-    .or(article.getByRole("link", { name: "link", exact: true }))
+    .or(article.getByRole("link", { name: /^This definition, / }))
     .first()
     .click();
   await expect(page).toHaveTitle("Definition: klamatest · jbovlacku");
