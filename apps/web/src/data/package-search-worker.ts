@@ -34,7 +34,7 @@ const packages = new Map<
     pkg: CachedPackage;
     entries: Map<CachedPackage["entries"][number], number>;
     events: Map<string, number>;
-    definitionCounts: Map<string, number>;
+    definitionCounts?: Map<string, number>;
   }
 >();
 let cacheRevision = 0;
@@ -147,20 +147,13 @@ self.onmessage = ({ data }) => {
           // One unit per map insertion, charged before the maps grow.
           const entries = new Map<CachedPackage["entries"][number], number>();
           const events = new Map<string, number>();
-          const definitionCounts = new Map<string, number>();
           for (const [index, entry] of pkg.entries.entries()) {
             requestBudget.reserve(1, "prepare");
             entries.set(entry, index);
             requestBudget.reserve(1, "prepare");
             events.set(entry.event, index);
-            requestBudget.reserve(1, "prepare");
-            const spelling = stripAcuteAccents(entry.word.spelling);
-            definitionCounts.set(
-              spelling,
-              (definitionCounts.get(spelling) ?? 0) + 1,
-            );
           }
-          packages.set(data.key, { pkg, entries, events, definitionCounts });
+          packages.set(data.key, { pkg, entries, events });
         } catch (error) {
           if (error instanceof RangeError) {
             tooLarge(data.request, data.key);
@@ -184,6 +177,25 @@ self.onmessage = ({ data }) => {
       packages.set(data.key, stored);
       if (packages.size > 2) packages.delete(packages.keys().next().value!);
       const options: PackageSearchOptions = data.options ?? {};
+      // Only the search page needs counts for definitions outside the matches.
+      const searchRows = options.includeRetired !== undefined;
+      if (searchRows && data.queries.length && !stored.definitionCounts) {
+        try {
+          const counts = new Map<string, number>();
+          for (const entry of stored.pkg.entries) {
+            requestBudget.reserve(1, "prepare");
+            const spelling = stripAcuteAccents(entry.word.spelling);
+            counts.set(spelling, (counts.get(spelling) ?? 0) + 1);
+          }
+          stored.definitionCounts = counts;
+        } catch (error) {
+          if (error instanceof RangeError) {
+            tooLarge(data.request, data.key);
+            return;
+          }
+          throw error;
+        }
+      }
       if (
         options.patterns !== false &&
         !options.nearby &&
@@ -279,10 +291,14 @@ self.onmessage = ({ data }) => {
             entries,
             definitions,
             preview: stored.events.get(hit.preview!.event)!,
-            status: hit.preview!.status,
-            definition_count: stored.definitionCounts.get(
-              stripAcuteAccents(hit.word.spelling),
-            ),
+            ...(searchRows
+              ? {
+                  status: hit.preview!.status,
+                  definition_count: stored.definitionCounts!.get(
+                    stripAcuteAccents(hit.word.spelling),
+                  ),
+                }
+              : {}),
             ...(hit.matchingRafsi ? { rafsi: hit.matchingRafsi } : {}),
           };
         }),

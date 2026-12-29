@@ -55,6 +55,7 @@ async function routeImportedPreview(page: Page, edit?: (hit: Hit) => void) {
 test("server search rows show rafsi, attribution, date, and notes from the search response", async ({
   page,
 }) => {
+  // A preceding test on the shared server can add cuk beside the seeded cku.
   // The row fields come from the search response itself. Reads that used to
   // fill them per row are refused, so a row that still needs them stays empty.
   await page.route("**/api/v1/words/**", (route) => route.abort());
@@ -65,7 +66,7 @@ test("server search rows show rafsi, attribution, date, and notes from the searc
   const cukta = results.locator("article").filter({
     has: page.getByRole("link", { name: "cukta", exact: true }),
   });
-  await expect(cukta.locator(".rafsi")).toHaveText("cku");
+  await expect(cukta.locator(".rafsi")).toHaveText(/^cku(?:, cuk)?$/);
   await expect(
     cukta.locator(".attribution-line a[href^='/identity/']"),
   ).toBeVisible();
@@ -103,7 +104,7 @@ test("a server search page with an over-long preview field still shows the hit",
   const cukta = results.locator("article").filter({
     has: page.getByRole("link", { name: "cukta", exact: true }),
   });
-  await expect(cukta.locator(".rafsi")).toHaveText("cku");
+  await expect(cukta.locator(".rafsi")).toHaveText(/^cku(?:, cuk)?$/);
   await expect(cukta.getByText("BAI", { exact: true })).toBeVisible();
   await expect(
     cukta.locator(".attribution-line a[href^='/identity/']"),
@@ -278,5 +279,5 @@ test("a malformed preview list takes the documented fallback", async ({
     .locator("article")
     .filter({ has: page.getByRole("link", { name: "cukta", exact: true }) });
   // The row reads the rafsi from the word's claims, as an older response does.
-  await expect(cukta.locator(".rafsi")).toHaveText("cku");
+  await expect(cukta.locator(".rafsi")).toHaveText(/^cku(?:, cuk)?$/);
 });
