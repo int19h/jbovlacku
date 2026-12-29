@@ -734,6 +734,33 @@ for (const route of ["editor", "form"])
         }
       }
     }
+    if (route === "editor") {
+      await page.setViewportSize({ width: 1280, height: 844 });
+      const type = page.getByLabel("Type", { exact: true });
+      await type.selectOption("compound");
+      await expect(type).toHaveValue("compound");
+      const { room, textWidth } = await type.evaluate((node) => {
+        const select = node as HTMLSelectElement;
+        const style = getComputedStyle(select);
+        const canvas = document.createElement("canvas").getContext("2d")!;
+        canvas.font = style.font;
+        // Leave one em for the native select arrow.
+        return {
+          room:
+            select.clientWidth -
+            parseFloat(style.paddingLeft) -
+            parseFloat(style.paddingRight) -
+            parseFloat(style.fontSize),
+          textWidth: Math.ceil(
+            canvas.measureText(select.selectedOptions[0].label).width,
+          ),
+        };
+      });
+      expect(
+        room,
+        "room for compound beside the arrow at double text size",
+      ).toBeGreaterThanOrEqual(textWidth);
+    }
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ forcedColors: "active" });
     await first.fill("UI");
