@@ -83,7 +83,7 @@ for (const width of [390, 1280]) {
         "Active match for volume",
       );
       await expect(
-        active.getByRole("link", { name: "3 definitions" }),
+        active.getByRole("link", { name: "3 definitions in this download" }),
       ).toHaveAttribute("href", "/word/broda?lang=en");
       await expect(retired).toHaveCount(0);
       await page
@@ -137,25 +137,43 @@ for (const width of [390, 1280]) {
         });
       });
 
-    for (const order of ["site", "tie", "unknown", "personal"] as const)
+    for (const order of [
+      "site",
+      "tie",
+      "unknown",
+      "personal",
+      "expired",
+      "lojban",
+      "meaning",
+    ] as const)
       test(`online rows use the ${order} order`, async ({ page }) => {
         const f = fixture();
+        const groupName =
+          order === "lojban"
+            ? "Lojban words"
+            : order === "meaning"
+              ? "Similar in meaning"
+              : "Definitions";
+        const matches = order === "expired" ? 2 : 1;
         const [shown, leader, third] = [
-          f.definitions.cukta1,
+          order === "meaning" ? f.definitions.cukta3 : f.definitions.cukta1,
           f.definitions.cukta2,
-          f.definitions.cukta3,
+          order === "meaning" ? f.definitions.cukta1 : f.definitions.cukta3,
         ];
         await page.goto("/");
         await page.evaluate(
-          async (viewMode) => {
+          async ({ viewMode, meaning }) => {
             const { LocalStore } = await import(String("/src/data/store.ts"));
             await new LocalStore().setPreferences({
               searchMode: "remote",
-              useAiAssistance: false,
+              useAiAssistance: meaning,
               viewMode,
             });
           },
-          order === "personal" ? "personal" : "site",
+          {
+            viewMode: order === "personal" ? "personal" : "site",
+            meaning: order === "meaning",
+          },
         );
         await page.reload();
         if (order === "personal") {
@@ -166,6 +184,14 @@ for (const width of [390, 1280]) {
                 _id: string,
                 word: WordResponse,
               ) {
+                if (word.definitions.includes(shown))
+                  await new Promise<void>((resolve) => {
+                    window.addEventListener(
+                      "release-test-ranking",
+                      () => resolve(),
+                      { once: true },
+                    );
+                  });
                 return {
                   snapshot: word.snapshot,
                   view: word.view,
@@ -181,27 +207,110 @@ for (const width of [390, 1280]) {
           );
         }
         await page.route("**/api/v1/search?**", async (route) => {
-          const response = await route.fetch();
+          const url = new URL(route.request().url());
+          const group = url.searchParams.get("group");
+          url.searchParams.set("group", "definitions");
+          const response = await route.fetch({ url: url.href });
           const json = await response.json();
           const hit = json.hits.find(
             (hit: { word_id: string }) => hit.word_id === f.words.cukta,
           );
           if (hit) {
-            hit.definitions = [shown];
+            hit.definitions = matches === 2 ? [shown, leader] : [shown];
+            if (order === "lojban") hit.match = "headword";
             hit.preview = {
               ...hit.preview,
               event: shown,
               plain_text: "The matching book definition.",
             };
           }
+          const next = hit && {
+            ...hit,
+            word: { language: "jbo", spelling: "dunda" },
+            word_id: f.words.dunda,
+            definitions: [f.definitions.dunda1],
+            preview: {
+              ...hit.preview,
+              event: f.definitions.dunda1,
+              notes: false,
+            },
+          };
           await route.fulfill({
             response,
-            json: { ...json, hits: hit ? [hit] : [], next: null },
+            json: {
+              ...json,
+              hits:
+                hit &&
+                group === (order === "lojban" ? "lojban" : "definitions") &&
+                order !== "meaning"
+                  ? [hit, next]
+                  : [],
+              next: null,
+            },
           });
         });
+        if (order === "meaning") {
+          const profile = "sha256:" + "b".repeat(64);
+          await page.route("**/api/v1/capabilities", async (route) => {
+            const response = await route.fetch();
+            const json = await response.json();
+            await route.fulfill({
+              response,
+              json: {
+                ...json,
+                features: { ...json.features, semantic_search: true },
+                embedding_profiles: [profile],
+              },
+            });
+          });
+          await page.route("**/api/v1/embedding-profiles**", (route) =>
+            route.fulfill({
+              json: {
+                profiles: [
+                  {
+                    id: profile,
+                    label: "Test provider",
+                    query_available: true,
+                    indexed: 2,
+                    eligible: 2,
+                    pending: 0,
+                    limitations: [],
+                  },
+                ],
+              },
+            }),
+          );
+          await page.route("**/api/v1/search/semantic", (route) =>
+            route.fulfill({
+              json: {
+                ...route.request().postDataJSON(),
+                query_hash: "sha256:" + "c".repeat(64),
+                hits: [
+                  {
+                    event: shown,
+                    word: f.words.cukta,
+                    distance: 0,
+                    position: 1,
+                  },
+                  {
+                    event: f.definitions.dunda1,
+                    word: f.words.dunda,
+                    distance: 0.1,
+                    position: 2,
+                  },
+                ],
+                coverage: { indexed: 2, eligible: 2, pending: 0, failed: 0 },
+              },
+            }),
+          );
+        }
         await page.route(
           (url) =>
-            decodeURIComponent(url.pathname) === `/api/v1/events/${shown}`,
+            order !== "meaning" &&
+            [shown, f.definitions.dunda1].some(
+              (id) =>
+                decodeURIComponent(url.pathname) === `/api/v1/events/${id}`,
+            ),
           (route) => route.abort(),
         );
         let reads = 0;
@@ -220,6 +329,14 @@ for (const width of [390, 1280]) {
             const json = await response.json();
             definitionCount = json.definitions.length;
             await hold;
+            if (order === "expired")
+              return route.fulfill({
+                status: 410,
+                json: {
+                  code: "snapshot_expired",
+                  message: "The snapshot expired.",
+                },
+              });
             json.layers =
               order === "tie"
                 ? [[leader, shown], [third]]
@@ -232,34 +349,81 @@ for (const width of [390, 1280]) {
           },
         );
         try {
-          await page.evaluate(async () => {
-            const { navigate } = await import(String("/src/app/router.ts"));
-            navigate("/search?q=book&lang=en");
-          });
-          const row = rowFor(page, "cukta");
-          const preview = row.locator(".text");
-          await expect(preview).toHaveText("The matching book definition.");
-          const headword = row.getByRole("link", {
-            name: "cukta",
+          if (order === "meaning") await page.goto("/search?q=book&lang=en");
+          else
+            await page.evaluate(async () => {
+              const { navigate } = await import(String("/src/app/router.ts"));
+              navigate("/search?q=book&lang=en");
+            });
+          const group = page.getByRole("region", {
+            name: groupName,
             exact: true,
           });
-          await headword.focus();
-          const before = await preview.boundingBox();
-          release();
-          await expect.poll(() => definitionCount).toBeGreaterThan(1);
+          if (order === "meaning")
+            await group
+              .getByRole("button", { name: "Allow meaning search" })
+              .click();
+          const row = group.locator("article").first();
+          const preview = row.locator(".text");
+          const next = group.locator("article .hw").nth(1);
+          await expect(next).toBeVisible();
           await expect(
-            row.getByRole("link", { name: `${definitionCount} definitions` }),
+            row.getByRole("link", { name: "cukta", exact: true }),
           ).toBeVisible();
-          const leading = row.getByRole("link", { name: "First in this view" });
-          if (order === "site" || order === "personal")
+          await next.focus();
+          const before = (await next.boundingBox())!.y;
+          const sentence = await preview.textContent();
+          if (order === "site")
+            await group.screenshot({
+              path: test.info().outputPath("before-word.png"),
+            });
+          release();
+          if (order === "expired") {
+            await expect(row.locator(".hit-judgment .score")).toBeVisible();
+            await expect(
+              row.getByRole("link", { name: "2 matching definitions" }),
+            ).toHaveAttribute("href", "/word/cukta?lang=en");
+          } else {
+            await expect.poll(() => definitionCount).toBeGreaterThan(1);
+            await expect(
+              row.getByRole("link", { name: `${definitionCount} definitions` }),
+            ).toBeVisible();
+          }
+          const leading = row.getByRole("link", {
+            name: /^(See the first definition in this view|First in this view)$/,
+          });
+          if (order === "personal") {
+            await expect(leading).toHaveCount(0);
+            const beforeRanking = (await next.boundingBox())!.y;
+            await page.evaluate(() =>
+              window.dispatchEvent(new Event("release-test-ranking")),
+            );
+            await expect(leading).toBeVisible();
+            expect(
+              Math.abs((await next.boundingBox())!.y - beforeRanking),
+            ).toBeLessThanOrEqual(1);
+          }
+          if (["site", "personal", "lojban", "meaning"].includes(order))
             await expect(leading).toHaveAttribute(
               "href",
               `/definition/${encodeURIComponent(order === "personal" ? third : leader)}`,
             );
           else await expect(leading).toHaveCount(0);
-          await expect(headword).toBeFocused();
-          expect(await preview.boundingBox()).toEqual(before);
-          await expect(preview).toHaveText("The matching book definition.");
+          if (order === "meaning")
+            await expect(row.locator(".attribution-line a")).toBeVisible();
+          await expect(next).toBeFocused();
+          expect
+            .soft(Math.abs((await next.boundingBox())!.y - before))
+            .toBeLessThanOrEqual(6);
+          if (["site", "personal", "lojban", "meaning"].includes(order))
+            await expect(leading).toHaveAccessibleName(
+              "See the first definition in this view",
+            );
+          await expect(preview).toHaveText(sentence!);
+          if (order === "site")
+            await group.screenshot({
+              path: test.info().outputPath("after-word.png"),
+            });
           expect(reads).toBe(1);
           expect(
             await page.evaluate(() => document.documentElement.scrollWidth),

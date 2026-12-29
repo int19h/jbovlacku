@@ -1124,7 +1124,7 @@ test("local search ranks match classes, keeps the strongest match, and sends not
       broda.getByText("a stronger later match", { exact: true }),
     ).toBeVisible();
     await expect(
-      broda.getByRole("link", { name: "2 definitions" }),
+      broda.getByRole("link", { name: "2 definitions in this download" }),
     ).toBeVisible();
     await expect(
       page.getByText(/This package cannot tell you which definitions are retired in this view/),
@@ -1306,7 +1306,7 @@ test("local search pages through many results in stable order, keeps equal-class
   ).toHaveCount(0);
   await expect(results.getByText("lujvo", { exact: true })).toBeVisible();
   await expect(
-    results.getByRole("link", { name: "3 definitions" }),
+    results.getByRole("link", { name: "3 definitions in this download" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Show all" }).click();
   await expect(results.locator("article")).toHaveCount(121);

@@ -511,6 +511,26 @@ details.disclosure > .body {
   align-items: baseline;
   gap: 4px 10px;
 }
+/* Late word links share the height of the headword's existing target. */
+.hit-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(140px, 45%);
+  gap: 8px;
+}
+.hit .hit-heading > * {
+  display: flex;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.hit-heading > .meta {
+  gap: 8px;
+  justify-content: safe flex-end;
+}
+.hit-heading a:focus-visible {
+  outline-offset: -3px;
+}
 .hw {
   font-size: 21px;
   font-weight: 640;

@@ -522,10 +522,11 @@ A text link labeled “notes” opens existing notes.
 A lexical row shows the definition with the strongest match for its word in that group.
 At equal match rank, an active definition comes before every other one. Event IDs break ties after that.
 If the word has several definitions, the count links to its word page. It includes definitions that do not match the query.
-Online, the count comes from the word response and includes its other languages. Local search counts the definitions in its downloaded language.
+Online, the count comes from the word response and includes other languages. If the response is missing, the row can link with the count of matching definitions.
+The local count names the definitions in the download.
 An online row uses the ranking layers from its existing word read. In the personal view it uses the personal ranking layers instead.
-If another definition is alone in the first layer, “First in this view” links to it. A tie or unavailable order gives no link.
-The link leaves the preview, focus, and result order in place.
+If another definition is alone in the first layer, “See first” links to that definition. A tie or unavailable order gives no link.
+The online links share the headword line. Late replies leave the preview, focus, and result order in place.
 One search box shows three groups with visible headings: Lojban words, Definitions, and Similar in meaning.
 There is no search-class or meaning-mode switch.
 Lojban words includes headword, segmented, pattern, and rafsi matches. Definitions includes gloss and text matches.

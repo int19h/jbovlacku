@@ -178,8 +178,8 @@ The controls keep the accessible names “Turn off meaning search” and “Turn
 Each row has three content lines, separated from the next row by a thin rule and 16px vertical padding.
 The first line shows the linked headword, italic rafsi, type, and selma'o for cmavo.
 The second line shows definition text, place markers, and highlighted query matches.
-The third line shows author attribution, month and year, optional “notes,” and the word's definition count if it has several definitions.
-An online lexical row can add “First in this view” on the same line. The judgment control stays at the right end.
+Online rows keep the definition count and “See first” beside the headword when those links apply.
+The third line shows author attribution, month and year, optional “notes,” and the count for a download. The judgment control stays at the right end.
 Meaning results keep “Matched definition” inside the attribution, before the judgment control.
 Search cards have no reviewer disclosure or visible reviewer count. Score availability remains accessible on the judgment value.
 “notes” opens that definition's notes. The definition count links to the word page.

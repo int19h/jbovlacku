@@ -1004,7 +1004,23 @@ function hitRow(
   const selmaho = el("span", { class: "meta", lang: "jbo" });
   selmaho.hidden = true;
   line1.append(selmaho);
-  row.append(line1);
+  const countLink = link("", routes.word(hit.word.spelling, language));
+  const showDefinitionCount = (count: number, matching = false) => {
+    const label = matching
+      ? plural(count, "matching definition")
+      : plural(count, "definition") + (remote ? "" : " in this download");
+    countLink.hidden = count < 2;
+    countLink.textContent = matching ? plural(count, "match") : label;
+    countLink.setAttribute("aria-label", label);
+  };
+  const wordLinks = el("span", { class: "meta" }, countLink);
+  if (remote) {
+    showDefinitionCount(hit.definitions.length, true);
+    row.append(el("div", { class: "hit-heading" }, line1, wordLinks));
+  } else {
+    showDefinitionCount(hit.definition_count ?? 0);
+    row.append(line1);
+  }
   const previewId = hit.preview?.event ?? hit.definitions[0];
   const textNode = hit.preview
     ? previewText(hit.preview.plain_text, query)
@@ -1013,23 +1029,18 @@ function hitRow(
   row.append(textNode);
   const line3 = el("div", { class: "line3" });
   const meta = el("span", { class: "meta attribution-line" });
-  const also = el("span", { class: "meta" });
-  const attributionSlot = el("div", { class: "hit-attribution" }, meta, also);
+  const attributionSlot = el("div", { class: "hit-attribution" }, meta);
+  if (!remote && !countLink.hidden) attributionSlot.append(wordLinks);
   const controlSlot = el("div", { class: "hit-judgment" });
   line3.append(attributionSlot, controlSlot);
   row.append(line3);
-  const showDefinitionCount = (count: number) => {
-    if (count > 1)
-      also.append(
-        link(plural(count, "definition"), routes.word(hit.word.spelling, language)),
-      );
-  };
-  if (!remote) showDefinitionCount(hit.definition_count ?? 0);
   const showLeader = (view: ViewScores) => {
     const first = view.layers[0];
     if (view.calculation && first?.length === 1 && first[0] !== previewId)
-      also.after(
-        link("First in this view", routes.definition(first[0]), { class: "meta" }),
+      wordLinks.append(
+        link("See first", routes.definition(first[0]), {
+          "aria-label": "See the first definition in this view",
+        }),
       );
   };
   // The server preview already carries the bounded row fields, so the row
