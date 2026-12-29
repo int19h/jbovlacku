@@ -475,12 +475,14 @@ for (const [name, size] of [
     // Keyboard focus never goes under the notice.
     for (const row of [hits.nth(1), hits.nth(3), hits.last()]) {
       await row.locator(".hw").focus();
-      const focused = await box(row.locator(".hw"));
-      const bar = await box(again(page));
-      expect(
-        focused.y + focused.height <= bar.y + 1 ||
-          focused.y >= bar.y + bar.height,
-      ).toBe(true);
+      await expect(async () => {
+        const focused = await box(row.locator(".hw"));
+        const bar = await box(again(page));
+        expect(
+          focused.y + focused.height <= bar.y + 1 ||
+            focused.y >= bar.y + bar.height,
+        ).toBe(true);
+      }).toPass({ timeout: 2000 });
     }
     // Firefox scrolls back to a focused link, also on a page without a notice.
     await expect(async () => {

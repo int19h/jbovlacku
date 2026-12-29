@@ -95,19 +95,22 @@ export function watchReads(
       button("Close notice", context.clearMissed!),
     );
     main.after(notice);
-    let height = 0;
-    const size = new ResizeObserver(() => {
-      const nextHeight = notice!.offsetHeight;
-      root.style.setProperty("--page-status", `${nextHeight}px`);
-      const grew = nextHeight > height;
-      height = nextHeight;
+    const keepVisible = () => {
       const active = document.activeElement;
-      if (!grew || !active || active === document.body || notice!.contains(active) ||
+      if (signal.aborted || !active || active === document.body || notice!.contains(active) ||
           active.matches("h1") || getComputedStyle(notice!).position !== "fixed") return;
       const { top, bottom } = active.getBoundingClientRect();
       const overlap = bottom - notice!.getBoundingClientRect().top;
       if (overlap > 0 && top > 0) scrollBy(0, Math.min(top, overlap));
+    };
+    let height = 0;
+    const size = new ResizeObserver(() => {
+      const nextHeight = notice!.offsetHeight;
+      root.style.setProperty("--page-status", `${nextHeight}px`);
+      if (nextHeight > height) keepVisible();
+      height = nextHeight;
     });
+    main.addEventListener("focusin", () => requestAnimationFrame(keepVisible), { signal });
     size.observe(notice);
     signal.addEventListener("abort", () => {
       size.disconnect();
