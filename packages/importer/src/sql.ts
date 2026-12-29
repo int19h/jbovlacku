@@ -38,6 +38,7 @@ import { parseProtocolJson, syncDirectory } from "./storage.ts";
 import { encodeOriginal, parseSourceJson } from "./source-json.ts";
 import { hashFile, readCopyRows, type CopyRow } from "./sql-copy.ts";
 import {
+  openExistingLedger,
   openLedger as openJournal,
   validateLedger as validateJournal,
 } from "./ledger.ts";
@@ -923,58 +924,6 @@ function extract(
   return { body, lexical };
 }
 
-function normalizeLanguage(lexical: Lexical, carrier: Carrier): Lexical {
-  const result = structuredClone(lexical);
-  if ("known" in result.language) {
-    const current = result.language.known as any;
-    if (!current || typeof current !== "object" || !("source_id" in current))
-      result.language = known({
-        source_id: current,
-        tag: carrier.body.language,
-      });
-  }
-  return result;
-}
-function migrateLanguageEvidence(db: DatabaseSync) {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    for (const version of db
-      .prepare("SELECT event,lexical,carrier FROM versions")
-      .iterate()) {
-      const old = JSON.parse(version.lexical as string);
-      const lexical = normalizeLanguage(
-        old,
-        JSON.parse(version.carrier as string),
-      );
-      if (!same(old, lexical))
-        db.prepare("UPDATE versions SET lexical=?,digest=? WHERE event=?").run(
-          canonical(lexical),
-          digest(lexical),
-          version.event,
-        );
-    }
-    for (const entry of db
-      .prepare(
-        "SELECT entries.record,entries.baseline,versions.carrier FROM entries JOIN versions ON entries.selected=versions.event",
-      )
-      .iterate()) {
-      const old = JSON.parse(entry.baseline as string);
-      const lexical = normalizeLanguage(
-        old,
-        JSON.parse(entry.carrier as string),
-      );
-      if (!same(old, lexical))
-        db.prepare("UPDATE entries SET baseline=? WHERE record=?").run(
-          canonical(lexical),
-          entry.record,
-        );
-    }
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
 /** Run a core spelling rule. The core throws a string if it refuses the source text. */
 function sourceSpelling(rule: () => string): string {
   try {
@@ -1324,6 +1273,7 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
   const sourcePath = resolve(options.sourcePath);
   const manifestPath = resolve(options.manifestPath);
   const journalPath = join(output, "journal.sqlite");
+  openExistingLedger(output)?.close();
   if (options.checkExisting) {
     await requireCheckScratch(output);
     const existing = await stat(journalPath).catch((error) => {
@@ -1388,7 +1338,6 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
         "proposal.json",
         "import-selection.json",
         "source-archive",
-        "journal.json.migrated",
       ]) {
         let leftover = false;
         try {
@@ -1405,7 +1354,6 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
     }
     journal = openJournal(journalPath, manifest.source, importer);
     validateJournal(journal, manifest.source, importer);
-    migrateLanguageEvidence(journal);
     let sizeEstimate: ImportSizeEstimate;
     const estimateSize = async (
       stageBytes: number,
