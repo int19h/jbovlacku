@@ -743,7 +743,7 @@ for (const viewport of [
                   {
                     ...get.result,
                     rafsiClaims: [
-                      { rafsi: "cku", rationale: "A synthetic layout claim." },
+                      { rafsi: "cku", rationale: [["A synthetic layout claim."]] },
                     ],
                   },
                   "current",

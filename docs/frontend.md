@@ -1583,7 +1583,7 @@ Changing a component or weight invalidates dependent candidate scores and cached
 For gismu sources, language, algorithm input, and weight determine the scores. Notes, native words, and pronunciation fields do not change those scores.
 Source edits update the copy used for publication. An empty alternative row does not change the formation.
 A source reopened from signed evidence remains present even when its algorithm input is null.
-Validation preserves the draft. Loading an older draft synchronizes descriptive source edits once.
+Validation preserves the draft. Opening a draft synchronizes its descriptive source edits.
 Source synchronization preserves the formation's headword binding, including after AI source acceptance or conditional Undo.
 If scoring inputs change, publication waits for a new form selection or removal of the old evidence.
 Using manual Form with changed scoring inputs replaces the stale scores with manual evidence bound to the current headword.
@@ -1606,7 +1606,7 @@ The link also continues a current draft that already is the requested one:
 A draft that a link or “Add a word” created, and that its author never changed, gives way without a question and leaves no saved row.
 The first edit ends this for good, also an edit that the author takes back. Moving between steps and automatic detection are not edits.
 The app proves this with a private mark that names the exact revision that the app itself wrote. An automatic save renews the mark only if the draft had no other change since that revision.
-Any other save makes the mark invalid, also a save that copies every field. A draft without a valid mark, such as a converted or restored draft, always counts as the author's work.
+Any other save makes the mark invalid, also a save that copies every field. A draft without a valid mark, such as a restored draft, always counts as the author's work.
 For every other current draft, the page says “A draft is already saved” and offers “Continue my draft for …” or “Keep my draft and start …”.
 Each answer names its word, meaning, or language. For a revision, the page also links to the original definition.
 Continuing, or leaving with Back, writes nothing.

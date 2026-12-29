@@ -58,10 +58,6 @@ for (const value of values) {
     const stored = example();
     (stored.places[0].hint!.alternatives[0].relation_arity as any).count =
       value;
-    // Older drafts can omit these outer fields even when another fragment is invalid.
-    delete (stored as Partial<typeof stored>).formation;
-    delete (stored as Partial<typeof stored>).compound;
-    delete (stored as Partial<typeof stored>).sources;
     const original = structuredClone(stored);
     const loaded = normalizeDraft(stored);
     assert.deepEqual(

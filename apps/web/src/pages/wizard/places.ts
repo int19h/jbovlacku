@@ -1,4 +1,3 @@
-import { richValue } from "../../model/rich-values.ts";
 import {
   richField,
   type RichFieldOptions,
@@ -94,11 +93,9 @@ import {
   focusRow,
   loadDraft,
   numberField,
-  pendingLegacyDraft,
   rowPath,
   stepBar,
 } from "./common.ts";
-import { renderLegacyDraft } from "./meaning.ts";
 import { emptyRequest, openRequest, revisionRequest } from "./request.ts";
 import { describeArity } from "../../components/definition.ts";
 import { showSignedAddress } from "../../components/signed-addresses.ts";
@@ -502,11 +499,6 @@ export async function placesPage(
   const request = reviseId ? revisionRequest(reviseId) : null;
   let draft = await loadDraft(app, { signal: context.signal });
   if (!context.live()) return;
-  const legacy = draft ? null : pendingLegacyDraft();
-  if (legacy && (full || request)) {
-    renderLegacyDraft(app, main, route, legacy);
-    return;
-  }
   if (request || (full && !draft))
     draft = await openRequest(
       app,
@@ -2118,7 +2110,7 @@ export async function placesPage(
             local: false,
             multiline: true,
             rows: 2,
-            value: richValue(claim.rationale),
+            value: claim.rationale,
             wrapperClass: "",
           });
           rationale.input.addEventListener("input", () => {

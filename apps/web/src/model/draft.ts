@@ -1,5 +1,5 @@
 import { numberMeaningParts } from "../../../../packages/core/src/place-assistance.ts";
-import { editedRich, richHasContent, richValue } from "./rich-values.ts";
+import { editedRich, richHasContent } from "./rich-values.ts";
 import { circledPlace } from "./place-glyphs.ts";
 import {
   keepTyped,
@@ -52,8 +52,8 @@ import { placeGlyph } from "../lib/format.ts";
 import { cloneAssistance } from "./assistance.ts";
 import {
   syncFormationSources,
-  normalizeLujvoEvidence,
   formationSourcesFromRows,
+  rememberLujvoEvidence,
   sameFormationSources,
 } from "./builders.ts";
 import {
@@ -223,7 +223,7 @@ import {
 } from "./builders.ts";
 export interface DraftRafsiClaim {
   rafsi: string;
-  rationale: string | RichText;
+  rationale: RichText;
 }
 /**
  * One rafsi claim prepared for the reviewed group, with the actual word. The
@@ -261,7 +261,7 @@ export interface DraftFormation extends Omit<Formation, "sources"> {
   sources: DraftFormationSource[];
 }
 export interface Draft extends TypedFields {
-  /** A display copy of the independent saved index. Older drafts keep this for migration. */
+  /** Links from the saved index, added to the draft for display. */
   savedDrafts?: { key: string; label: string }[];
   /** The ordinary revision notice waits until the editor first shows it. */
   revisionNotice?: string[];
@@ -294,7 +294,7 @@ export interface Draft extends TypedFields {
   kind: LexicalKind | null;
   selmaho: string[];
   /** Attributed morphology notes from the manual Form step. */
-  formNotes: string | RichText;
+  formNotes: RichText | "";
   /** The definition. Structured mode reads typed circled numerals as place references. */
   text: RichText;
   structured: boolean;
@@ -442,7 +442,7 @@ export function newDraft(patch: DraftInput = {}): Draft {
     spelling: "",
     kind: null,
     selmaho: [],
-    formNotes: "",
+    formNotes: [],
     structured,
     frameMode: "none",
     fixedZeroApproved: false,
@@ -528,64 +528,24 @@ export function interpretDraftDefinition<T>(body: unknown): T {
   }
 }
 export type DraftAlternative = TypeHint["alternatives"][number] & TypedFields;
-/**
- * Fills fields that an older draft of this prototype lacks. Nothing is
- * dropped: the old single gloss and the old single derivation become
- * one-item lists.
- */
+/** Prepare a saved draft for editing, including its retained private evidence. */
 export function normalizeDraft(stored: Draft): Draft {
-  const old = stored as unknown as DraftInput & {
-    places: (PlaceInput & { gloss?: string; from?: DraftDerivation | null })[];
-    original?: unknown;
-  };
-  const structured = old.structured ?? true;
-  const nested = interpretDraftDefinition<DefinitionBody>({
-    etymology: {
-      formation: old.formation === undefined ? null : old.formation,
-      compound: old.compound === undefined ? null : old.compound,
-    },
-    sources: old.sources === undefined ? [] : old.sources,
-    frame: {
-      places: (old.places ?? []).map((place) => ({
-        type_hints: place.hint ? [place.hint] : [],
-      })),
-      tail: old.tail
-        ? { type_hints: old.tail.hint ? [old.tail.hint] : [] }
-        : null,
-    },
-  });
-  const places: PlaceInput[] = (old.places ?? []).map((place, index) => {
-    const { gloss, from, ...rest } = place as PlaceInput & {
-      gloss?: string;
-      from?: DraftDerivation | null;
-    };
-    return {
-      ...rest,
-      hint: nested.frame!.places[index].type_hints[0] ?? null,
-      glosses:
-        place.glosses?.map((gloss) => ({
-          ...gloss,
-          sense: gloss.sense ?? null,
-        })) ??
-        (gloss?.trim()
-          ? [{ language: old.language ?? "en", text: gloss.trim(), sense: null }]
-          : []),
-      derivations:
-        place.derivations?.map((derivation) => ({
-          ...derivation,
-          definition: derivation.definition ?? null,
-        })) ?? (from ? [{ ...from, explanation: from.explanation ?? "" }] : []),
-    };
-  });
-  const { original, ...rest } = old;
-  void original;
-  const gismu = old.gismu
-    ? { ...old.gismu, rows: old.gismu.rows.map(normalizeSourceRow) }
+  const gismu = stored.gismu
+    ? { ...stored.gismu, rows: stored.gismu.rows.map(normalizeSourceRow) }
     : null;
   // Give old undo snapshots the same row identities as the current draft.
-  const ai = old.ai ? cloneAssistance(old.ai) : undefined;
+  const ai = stored.ai ? cloneAssistance(stored.ai) : undefined;
+  const snapshotSource = (row: import("./builders.ts").GismuRowState) => {
+    const { wordIpa, stemIpa, ...canonical } = row as typeof row & {
+      wordIpa?: string;
+      stemIpa?: string;
+    };
+    if (!Object.hasOwn(row, "word_ipa") && wordIpa) canonical.word_ipa = wordIpa;
+    if (!Object.hasOwn(row, "ipa") && stemIpa) canonical.ipa = stemIpa;
+    return normalizeSourceRow(canonical);
+  };
   const sourceValue = (row: import("./builders.ts").GismuRowState) => {
-    const { id, ...value } = normalizeSourceRow(row);
+    const { id, ...value } = snapshotSource(row);
     void id;
     return JSON.stringify(
       Object.fromEntries(
@@ -622,46 +582,34 @@ export function normalizeDraft(stored: Draft): Draft {
       if (migratedRow) record.key = sourceRowKey(migratedRow);
     }
     for (const snapshot of [record.before, record.after]) {
-      if (snapshot?.lujvo) normalizeLujvoEvidence(snapshot.lujvo);
+      const lujvo = snapshot?.lujvo;
+      if (lujvo?.restoredEvidence) {
+        rememberLujvoEvidence(
+          lujvo,
+          lujvo.restoredEvidence.spelling,
+          lujvo.restoredEvidence.profile,
+        );
+        delete lujvo.restoredEvidence;
+      }
       if (!snapshot?.gismu) continue;
       snapshot.gismu.rows = snapshot.gismu.rows.map((row, index) => {
         const current =
           legacy && index === Number(legacy[1])
             ? migratedRow
             : matchingSource(row);
-        return normalizeSourceRow({
+        return snapshotSource({
           ...row,
           id: row.id ?? current?.id,
         });
       });
     }
   }
-  const draft = newDraft({
-    ...rest,
-    formation: nested.etymology.formation,
-    compound: nested.etymology.compound,
-    sources: nested.sources,
-    glosses:
-      old.glosses?.map((gloss) => ({ ...gloss, sense: gloss.sense ?? null })) ??
-      [],
-    operands:
-      old.operands?.map((operand) => ({
-        ...operand,
-        maximum: operand.maximum ?? null,
-      })) ?? [],
-    tail: old.tail
-      ? { ...old.tail, hint: nested.frame!.tail!.type_hints[0] ?? null }
-      : null,
+  const draft = {
+    ...stored,
     gismu,
     ...(ai ? { ai } : {}),
-    places,
-    frameRole: old.frameRole ?? "predicate",
-    evidenceForm:
-      old.evidenceForm ??
-      (old.formation || old.compound ? (old.spelling ?? "") : null),
-  });
-  if (draft.formation) draft.formation = { ...draft.formation };
-  if (draft.lujvo) normalizeLujvoEvidence(draft.lujvo);
+    formation: stored.formation ? { ...stored.formation } : null,
+  };
   syncFormationSources(draft);
   return draft;
 }
@@ -2196,7 +2144,7 @@ export function draftToBody(input: Draft): {
     value: notes,
     local: true,
   });
-  const etymologyText = [...draft.etymologyText, ...richValue(draft.formNotes)];
+  const etymologyText = [...draft.etymologyText, ...(draft.formNotes || [])];
   rich.push({
     field: "etymology",
     key: richFieldKey(draft, "etymologyText", false),
@@ -2512,7 +2460,7 @@ export function draftToBody(input: Draft): {
         `You already used ${rafsi} in claim ${first.row}. Change or remove this claim.`,
       );
     const known = problems.length;
-    const rationale = richValue(claim.rationale);
+    const rationale = claim.rationale;
     richProblems(
       {
         field: "rafsi",
@@ -2653,7 +2601,7 @@ export function draftFromBody(
       ...(e.text.trim() ? {} : { fromParent: true as const }),
     })),
     etymologyText: structuredClone(body.etymology.text),
-    formNotes: "",
+    formNotes: [],
     formation: body.etymology.formation,
     retainedFormationSources: body.etymology.formation?.sources.map(
       (_, index) => index,
