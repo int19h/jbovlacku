@@ -758,26 +758,15 @@ impl WordAttempt {
                 }
             }
         };
-        let presentation: Vec<_> = p
-            .summary
-            .targets
-            .iter()
-            .zip(&scores)
-            .enumerate()
-            .filter(|(_, (t, _))| t.definition)
-            .map(|(i, (t, s))| {
-                d::Presentation::from_score(
-                    t.id.clone(),
-                    s.as_ref(),
-                    p.starting_kinds
-                        .get(i)
-                        .copied()
-                        .unwrap_or(d::StartingKind::NativeReviewed),
-                )
-            })
-            .collect();
         if !layers.incomplete {
-            if let Err(e) = d::order_unjudged(&mut layers, &presentation) {
+            let targets = p.summary.targets.iter().zip(&scores).zip(&p.starting_kinds);
+            let kinds: BTreeMap<_, _> = targets
+                .filter(|((t, _), _)| t.definition)
+                .filter_map(|((t, score), &kind)| {
+                    Some((t.id.as_str(), score.as_ref()?.presentation_kind(kind)?))
+                })
+                .collect();
+            if let Err(e) = d::order_unjudged(&mut layers, |id| kinds.get(id).copied()) {
                 ordering_error = Some(numeric(e).to_string());
                 layers.incomplete = true;
                 layers.layers.clear();

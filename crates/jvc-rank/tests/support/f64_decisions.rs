@@ -701,7 +701,7 @@ pub fn layer_vectors() -> BTreeMap<String, Vec<u64>> {
     )
     .unwrap();
     assert!(partial.incomplete);
-    assert!(d::order_unjudged(&mut partial.clone(), &[]).is_err());
+    assert!(d::order_unjudged(&mut partial.clone(), |_| None).is_err());
     assert_eq!(partial.unavailable, vec!["missing"]);
     out.insert(
         "layers-unavailable-remains-disclosed".into(),
@@ -748,16 +748,15 @@ pub fn layer_vectors() -> BTreeMap<String, Vec<u64>> {
         d::StartingKind::VirtualUnreviewed,
         d::StartingKind::NativeReviewed,
     ];
-    let data: Vec<_> = defs
+    let data = defs
         .iter()
         .zip(&scores)
         .zip(kinds)
         .enumerate()
-        .map(|(i, ((c, s), k))| {
-            d::Presentation::from_score(c.id.clone(), if i == 4 { None } else { Some(s) }, k)
-        })
-        .collect();
-    d::order_unjudged(&mut result, &data).unwrap();
+        .filter(|(i, _)| *i != 4)
+        .filter_map(|(_, ((c, s), k))| Some((c.id.as_str(), s.presentation_kind(k)?)))
+        .collect::<BTreeMap<_, _>>();
+    d::order_unjudged(&mut result, |id| data.get(id).copied()).unwrap();
     assert_eq!(
         result.layers,
         vec![vec![
@@ -793,15 +792,14 @@ pub fn layer_vectors() -> BTreeMap<String, Vec<u64>> {
             &limits,
         )
         .unwrap();
-        let presentation = [
-            d::Presentation::from_score(native.id, Some(&score), d::StartingKind::NativeReviewed),
-            d::Presentation::from_score(
-                imported.id,
-                Some(&import_score),
-                d::StartingKind::Imported,
-            ),
-        ];
-        d::order_unjudged(&mut ranked, &presentation).unwrap();
+        d::order_unjudged(&mut ranked, |id| {
+            if id == native.id {
+                score.presentation_kind(d::StartingKind::NativeReviewed)
+            } else {
+                import_score.presentation_kind(d::StartingKind::Imported)
+            }
+        })
+        .unwrap();
         assert_eq!(ranked.layers, vec![vec!["a-native", "z-import"]]);
         out.insert(format!("layers-flushed-{sign:?}"), layers(&ranked));
     }
@@ -1175,7 +1173,7 @@ pub fn review_status_vectors() -> BTreeMap<String, Vec<u64>> {
     )
     .unwrap();
     assert_eq!(
-        d::order_unjudged(&mut partial, &[]).unwrap_err(),
+        d::order_unjudged(&mut partial, |_| None).unwrap_err(),
         a::PreparationError::Graph(jvc_rank::RankError::InvalidGraph(
             "incomplete layers".into()
         ))
@@ -1221,11 +1219,14 @@ pub fn review_status_vectors() -> BTreeMap<String, Vec<u64>> {
             &limits,
         )
         .unwrap();
-        let presentation = [
-            d::Presentation::from_score(a.id.clone(), Some(&sa), d::StartingKind::NativeReviewed),
-            d::Presentation::from_score(z.id.clone(), Some(&sz), d::StartingKind::Imported),
-        ];
-        d::order_unjudged(&mut ranked, &presentation).unwrap();
+        d::order_unjudged(&mut ranked, |id| {
+            if id == a.id {
+                sa.presentation_kind(d::StartingKind::NativeReviewed)
+            } else {
+                sz.presentation_kind(d::StartingKind::Imported)
+            }
+        })
+        .unwrap();
         assert_eq!(
             ranked.layers,
             if deprecated {
@@ -1474,56 +1475,6 @@ pub fn stage_two_vectors() -> BTreeMap<String, Vec<u64>> {
         .unwrap()
         .incomplete
     );
-    // Add isolated actors to increase the common graph proof budget.
-    for (actors, expected) in [
-        (16, vec!["z-import", "blocked"]),
-        (4, vec!["blocked", "z-import"]),
-    ] {
-        let mut roots = vec![0.0; actors];
-        roots[0] = 1.0;
-        let g = graph(
-            roots,
-            &[
-                (0, 1, 0.5),
-                (0, 2, 0.5),
-                (1, 2, 0.5),
-                (2, 1, 0.5),
-                (1, 3, 0.5),
-                (2, 3, 0.5),
-            ],
-            &[(0, 3)],
-        );
-        let partial = params(3.0, 0.5, 1);
-        let r = a::rank(&g, &partial, limits.clone()).unwrap();
-        let ctx = d::DecisionContext::new(&g, &partial, &r, &limits).unwrap();
-        let imported = candidate("z-import", vec![Absent; actors]);
-        let import_score = d::score(&ctx, &imported, &limits).unwrap();
-        let mut verdicts = vec![Absent; actors];
-        verdicts[3] = Curse;
-        let c = candidate("blocked", verdicts);
-        let score = d::score(&ctx, &c, &limits).unwrap();
-        assert!(score.opposition.upper > 0.0);
-        let mut ranking = d::Layers {
-            layers: vec![vec![c.id.clone(), imported.id.clone()]],
-            comparison_cycle: false,
-            incomplete: false,
-            unavailable: vec![],
-        };
-        let presentation = [
-            d::Presentation::from_score(
-                c.id.clone(),
-                Some(&score),
-                d::StartingKind::NativeReviewed,
-            ),
-            d::Presentation::from_score(
-                imported.id.clone(),
-                Some(&import_score),
-                d::StartingKind::Imported,
-            ),
-        ];
-        d::order_unjudged(&mut ranking, &presentation).unwrap();
-        assert_eq!(ranking.layers, vec![expected]);
-    }
     out.insert("review-structural-exhaustion-is-unknown".into(), vec![1]);
 
     // Estimate snapshots share a graph but carry separate dropped mass.
@@ -1651,7 +1602,7 @@ pub fn stage_two_vectors() -> BTreeMap<String, Vec<u64>> {
     let mut ranked = d::nondominated_layers(&entries, &limits).unwrap();
     assert!(!ranked.incomplete);
     assert_eq!(ranked.layers, vec![vec!["winner"], vec!["retired"]]);
-    d::order_unjudged(&mut ranked, &[]).unwrap();
+    d::order_unjudged(&mut ranked, |_| None).unwrap();
     out.insert(
         "review-retired-layer-without-context".into(),
         layers(&ranked),

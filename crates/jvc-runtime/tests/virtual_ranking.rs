@@ -1338,7 +1338,7 @@ fn strangers_do_not_change_starting_order_with_a_relaxed_tail() {
                 );
             }
         }
-        f.trust(34, 1, scope, "heed");
+        f.trust(34, 1, scope.clone(), "heed");
         f.set_view_with_work(profile, &[(1, 1, 1)], selections, 200_000, (1, 2));
         for (actor, target, sign) in [(34, &native, "bless"), (78, &imported, "curse")] {
             let before = f.events.len();
@@ -1366,13 +1366,29 @@ fn strangers_do_not_change_starting_order_with_a_relaxed_tail() {
             }
             f.events.truncate(before);
         }
+
+        f.trust(101, 34, scope.clone(), "heed");
+        f.trust(1, 34, scope, "shun");
+        f.judge_stored(34, vec![native.clone()], &native, "bless");
+        for overlay in [None, f.overlay.clone()] {
+            f.overlay = overlay;
+            let ranked = rank_in_profile(&f, profile, &word, &[], None).unwrap();
+            let expected = if profile == "simple-routes-bounds-v1" {
+                assert!(ranked.net_positive(&native, profile));
+                vec![vec![native.clone()], vec![imported.clone()]]
+            } else {
+                assert!(!ranked.net_positive(&native, profile));
+                vec![vec![imported.clone(), native.clone()]]
+            };
+            assert_eq!(ranked.layers, expected, "{profile}, root shuns the author");
+        }
     }
 }
 
 #[test]
 fn starting_order_uses_refusals_and_ignores_flushed_tails() {
     for profile in ["simple-routes-bounds-v1", EXACT_PROFILE, FLOAT_PROFILE] {
-        for scenario in ["permitted", "refused", "exhausted", "flush"] {
+        for scenario in ["permitted", "refused", "flush"] {
             let (mut f, word, imported, native, selections) = starting_pair();
             let scope = json!({"kind": "*", "word": "*", "language": "*"});
             f.trust(1, 101, scope.clone(), "heed");
@@ -1380,10 +1396,7 @@ fn starting_order_uses_refusals_and_ignores_flushed_tails() {
             if scenario != "flush" {
                 f.trust(101, 34, scope.clone(), "heed");
             }
-            if scenario == "exhausted" {
-                f.trust(102, 101, scope.clone(), "heed");
-            }
-            if matches!(scenario, "refused" | "exhausted") {
+            if scenario == "refused" {
                 f.trust(1, 34, scope, "shun");
             }
             f.judge_stored(34, vec![native.clone()], &native, "bless");
@@ -1409,6 +1422,29 @@ fn starting_order_uses_refusals_and_ignores_flushed_tails() {
             };
             assert_eq!(ranked.layers, vec![expected], "{profile}, {scenario}");
         }
+    }
+}
+
+#[test]
+fn a_shun_between_intermediate_actors_keeps_the_slot() {
+    for profile in ["simple-routes-bounds-v1", EXACT_PROFILE, FLOAT_PROFILE] {
+        let (mut f, word, imported, native, selections) = starting_pair();
+        let scope = json!({"kind": "*", "word": "*", "language": "*"});
+        for (from, to) in [(1, 101), (101, 102), (102, 103), (103, 34), (104, 105)] {
+            f.trust(from, to, scope.clone(), "heed");
+        }
+        f.trust(101, 103, scope, "shun");
+        f.judge_stored(34, vec![native.clone()], &native, "bless");
+        f.set_view(profile, &[(1, 1, 1)], selections);
+        let ranked = rank_in_profile(&f, profile, &word, &[], None).unwrap();
+        let expected = if profile == "simple-routes-bounds-v1" {
+            assert!(ranked.net_positive(&native, profile));
+            vec![vec![native], vec![imported]]
+        } else {
+            assert!(ranked.is_zero_score(&native, profile));
+            vec![vec![native, imported]]
+        };
+        assert_eq!(ranked.layers, expected, "{profile}");
     }
 }
 

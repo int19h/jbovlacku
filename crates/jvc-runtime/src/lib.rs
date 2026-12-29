@@ -1030,22 +1030,12 @@ fn rank_word_with_limits(
         layers.push(layer);
     }
     if !definition_incomplete {
-        let unjudged: Vec<_> = ids
-            .iter()
-            .map(|id| {
-                let (candidate, _, graph, _, kind) = &scored[id];
-                jvc_rank::UnjudgedCandidate {
-                    id: id.clone(),
-                    unjudged_zero: !candidate.deprecated
-                        && graphs[graph]
-                            .1
-                            .no_influential_reviewers(&candidate.verdicts, limits),
-                    kind: *kind,
-                }
-            })
-            .collect();
-        jvc_rank::order_unjudged_layers(&mut layers, &unjudged)
-            .map_err(|e| Error::new("ranking", e.to_string()))?;
+        jvc_rank::order_unjudged_layers(&mut layers, |id| {
+            let (candidate, _, graph, _, kind) = &scored[id];
+            let influence = &graphs[graph].1;
+            (!candidate.deprecated && influence.no_influential_reviewers(&candidate.verdicts))
+                .then_some(*kind)
+        });
     }
     let calculation = if graphs.is_empty() {
         Value::Null

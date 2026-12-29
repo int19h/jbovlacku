@@ -97,7 +97,7 @@ pub struct DecisionContext<'a> {
     ranking: &'a Ranking,
     h: f64,
     alpha: f64,
-    influence: OnceCell<Influence>,
+    influence: Influence,
 }
 impl<'a> DecisionContext<'a> {
     pub fn new(
@@ -168,27 +168,19 @@ impl<'a> DecisionContext<'a> {
         for &w in &ranking.weights {
             interval(w, true)?;
         }
+        let rows = graph.rows.iter().map(|row| row.iter().map(|edge| edge.to));
         Ok(Self {
             graph,
             ranking,
             h: parameters.h,
             alpha: parameters.alpha,
-            influence: OnceCell::new(),
-        })
-    }
-    fn influence(&self) -> &Influence {
-        self.influence.get_or_init(|| {
-            Influence::new(
-                self.graph.q.iter().map(|&q| q > 0.0),
-                self.graph
-                    .rows
-                    .iter()
-                    .map(|row| row.iter().map(|edge| edge.to).collect())
-                    .collect(),
-                self.graph.refusals.clone(),
-                self.h > 0.0,
-                self.alpha > 0.0,
-            )
+            influence: Influence::new(
+                graph.q.iter().map(|&q| q > 0.0),
+                rows,
+                graph.refusals.clone(),
+                parameters.h > 0.0,
+                parameters.alpha > 0.0,
+            ),
         })
     }
     fn details(&self) -> GraphMargin {
@@ -295,6 +287,106 @@ fn dimensions(c: &Candidate, context: &DecisionContext<'_>, limits: &Limits) -> 
     Ok(())
 }
 
+/// Prove zero from structure. An exhausted proof leaves support possible.
+fn structural_zero(context: &DecisionContext<'_>, verdicts: &[Verdict], limits: &Limits) -> bool {
+    if !verdicts.contains(&Verdict::Bless) {
+        return true;
+    }
+    let g = context.graph;
+    // Plain reachability ignores refusals and all numerical products.
+    let mut reached = vec![false; g.actors.len()];
+    let mut stack = Vec::new();
+    for (i, &q) in g.q.iter().enumerate() {
+        if q > 0.0 {
+            if verdicts[i] == Verdict::Bless {
+                return false;
+            }
+            reached[i] = true;
+            if context.h > 0.0 {
+                stack.push(i);
+            }
+        }
+    }
+    let mut reachable_blessing = false;
+    while let Some(from) = stack.pop() {
+        for edge in &g.rows[from] {
+            if verdicts[edge.to] == Verdict::Bless {
+                reachable_blessing = true;
+            }
+            if !reached[edge.to] {
+                reached[edge.to] = true;
+                if context.alpha > 0.0 {
+                    stack.push(edge.to);
+                }
+            }
+        }
+    }
+    if !reachable_blessing {
+        return true;
+    }
+    // Merge equivalent simple-route states, as the propagation kernel does.
+    let mut pending = BTreeSet::new();
+    for (i, &q) in g.q.iter().enumerate() {
+        if q > 0.0 && context.h > 0.0 {
+            pending.insert((vec![i], i));
+        }
+    }
+    let mut seen = pending.clone();
+    let mut entries = pending.len();
+    let mut attempts = 0usize;
+    let mut tests = 0;
+    if seen.len() > limits.max_prefixes || entries > limits.max_visited_actor_entries {
+        return false;
+    }
+    while let Some((path, from)) = pending.pop_first() {
+        for edge in &g.rows[from] {
+            let Some(next_attempts) = attempts.checked_add(1) else {
+                return false;
+            };
+            attempts = next_attempts;
+            if attempts > limits.max_candidate_actor_terms {
+                return false;
+            }
+            if path.binary_search(&edge.to).is_ok() {
+                continue;
+            }
+            match crate::refused(
+                &path,
+                &g.refusals[edge.to],
+                &mut tests,
+                limits.max_refusal_tests,
+            ) {
+                Ok(true) => continue,
+                Err(_) => return false,
+                Ok(false) => (),
+            }
+            if verdicts[edge.to] == Verdict::Bless {
+                return false;
+            }
+            if context.alpha > 0.0 && !g.rows[edge.to].is_empty() {
+                let mut next = path.clone();
+                let at = next.binary_search(&edge.to).unwrap_err();
+                next.insert(at, edge.to);
+                let state = (next, edge.to);
+                if seen.contains(&state) {
+                    continue;
+                }
+                let Some(next_entries) = entries.checked_add(state.0.len()) else {
+                    return false;
+                };
+                if seen.len() >= limits.max_prefixes
+                    || next_entries > limits.max_visited_actor_entries
+                {
+                    return false;
+                }
+                entries = next_entries;
+                seen.insert(state.clone());
+                pending.insert(state);
+            }
+        }
+    }
+    true
+}
 #[derive(Clone, Debug)]
 pub struct Score<'a> {
     pub support: Estimate,
@@ -310,13 +402,9 @@ pub struct Score<'a> {
 }
 impl Score<'_> {
     pub fn structural_known_zero(&self) -> bool {
-        *self.structural_known_zero.get_or_init(|| {
-            !self.retained.contains(&Verdict::Bless)
-                || self.context.influence().excludes(
-                    |actor| self.retained[actor] == Verdict::Bless,
-                    &self.structural_limits,
-                )
-        })
+        *self
+            .structural_known_zero
+            .get_or_init(|| structural_zero(self.context, &self.retained, &self.structural_limits))
     }
     /// Retained reviewers, for stored-definition presentation.
     pub fn direct_reviewers(&self) -> usize {
@@ -327,6 +415,13 @@ impl Score<'_> {
         self.effective_direct_reviewers
     }
 }
+impl Score<'_> {
+    pub fn presentation_kind(&self, kind: StartingKind) -> Option<StartingKind> {
+        let influence = &self.context.influence;
+        (!self.deprecated && influence.no_influential_reviewers(&self.retained)).then_some(kind)
+    }
+}
+
 fn valid_score(s: &Score<'_>) -> Result<()> {
     interval(s.support, true)?;
     interval(s.opposition, true)?;
@@ -880,42 +975,15 @@ fn layers_from_edges(ids: Vec<String>, edges: Vec<Vec<usize>>) -> Result<Layers>
     })
 }
 pub use crate::StartingKind;
-#[derive(Clone, Debug)]
-pub struct Presentation {
-    pub id: String,
-    unjudged_zero: bool,
-    pub kind: StartingKind,
-}
-impl Presentation {
-    pub fn from_score(id: String, score: Option<&Score<'_>>, kind: StartingKind) -> Self {
-        Self {
-            id,
-            unjudged_zero: score.is_some_and(|s| {
-                !s.deprecated
-                    && s.context
-                        .influence()
-                        .no_influential_reviewers(&s.retained, &s.structural_limits)
-            }),
-            kind,
-        }
-    }
-}
 /// Reorder only slots with no influential judgments in each complete layer.
-pub fn order_unjudged(layers: &mut Layers, presentation: &[Presentation]) -> Result<()> {
+pub fn order_unjudged(
+    layers: &mut Layers,
+    kind: impl Fn(&str) -> Option<StartingKind>,
+) -> Result<()> {
     if layers.incomplete {
         return Err(invalid("incomplete layers"));
     }
-    let candidates: Vec<_> = presentation
-        .iter()
-        .map(|item| crate::UnjudgedCandidate {
-            id: item.id.clone(),
-            unjudged_zero: item.unjudged_zero,
-            kind: item.kind,
-        })
-        .collect();
-    let mut next = layers.layers.clone();
-    crate::order_unjudged_layers(&mut next, &candidates).map_err(PreparationError::Graph)?;
-    layers.layers = next;
+    crate::order_unjudged_layers(&mut layers.layers, kind);
     Ok(())
 }
 #[derive(Clone, Debug, PartialEq)]

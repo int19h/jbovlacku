@@ -1442,10 +1442,12 @@ Within a layer, start with full target ID order for stable presentation.
 Label the result as presentation order. The client offers more computation and exposes the intervals.
 
 In each active layer, select candidates only when the view's trust graph shows that every effective reviewer lacks influence.
-A reviewer has influence if they have a positive root weight or a permitted simple route from such a root.
-Use the selected profile's route rules, including its rules for refusals, a first step with positive H, and later steps with positive alpha.
-The same proof applies to blessings and curses. All profiles use the same proof limit for a graph.
-An unfinished proof or missing evidence leaves the candidate in its original slot.
+For each reviewer, start with the view's resolved trust graph and its positive-share edges.
+For either shun profile, remove each actor whose effective shun applies to that reviewer, along with that actor's edges and root weight.
+For `simple-routes-bounds-v1`, use the resolved graph as it stands.
+A reviewer has influence for this order if a root with positive weight can reach the reviewer in the resulting graph.
+A root can reach itself. With H zero, only roots count. With positive H and alpha zero, only roots and their direct contacts count.
+A shun against an intermediate actor can forbid a route for scoring and still leave it available for this order.
 A judgment from a person with zero influence leaves this order unchanged.
 Candidates with influential judgments or unresolved score or reviewer evidence keep their positions.
 Sort the selected candidates in this group order, then by full target ID within each group.
@@ -2583,7 +2585,7 @@ Implementation starts with shared fixtures for these cases:
 36. Source-author shuns and blocks that remove only the ordinary influence and routes, while independent reviewers and retained derived content remain eligible.
 37. Imports before native definitions and reviewed-frame virtuals, then unreviewed-frame virtuals. Certified positive or negative score differences take precedence.
 38. Full target ID order within each group and fixed slots for candidates with influential judgments or unresolved evidence.
-39. The same starting order with or without a zero-weight reviewer. Unavailable content stays out of the starting order.
+39. The same starting order with or without a reviewer who lacks influence under this rule. Unavailable content stays out of the starting order.
 40. Derived conversion indexes with mismatched base hashes or descriptors, incomplete morphology evidence, withheld bases, bounded enumeration, and explicit missing coverage.
 41. Canonical converted spellings at the 256-byte bound and rejected longer forms, with readable bases and no false resource-unavailable result.
 42. Exact virtual embedding inputs, independent target associations, permitted exact-input deduplication, and rejected base-vector reuse based only on provenance or semantic similarity.

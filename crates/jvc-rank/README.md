@@ -319,7 +319,7 @@ A reviewer with zero influence still counts as a reviewer. Their judgment does n
 
 The existing native/Wasm kernel script also executes the decision vectors.
 They cover margin crossings, tiny residues, counted allowances, structural potential, selection gates, cycles, and presentation permutations.
-The exact module uses fractions for scores and shares the route proof with the float module.
+Both modules use the same graph reachability rule for presentation order.
 
 ## Owned numerical tasks
 

@@ -1,169 +1,106 @@
-//! Reachability for the resolved graph, independent of numerical ranking.
-use crate::{refused, Graph, Limits, Parameters, Verdict};
+//! Reachability for presentation order.
+use crate::{Graph, Parameters, Verdict};
 use num_traits::Zero;
-use std::collections::BTreeSet;
+use std::cell::OnceCell;
 
 #[cfg(test)]
 thread_local! {
-    static PLAIN_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static PASSES: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
-/// Plain reachability is shared by all proofs for this graph.
 #[derive(Debug)]
 pub struct Influence {
     roots: Vec<usize>,
-    reachable: Vec<bool>,
     rows: Vec<Vec<usize>>,
-    refusals: Vec<Vec<usize>>,
-    continue_routes: bool,
+    refusals: Vec<(Vec<usize>, OnceCell<bool>)>,
+    plain: OnceCell<Vec<bool>>,
 }
 
 impl Influence {
-    pub fn from_exact(graph: Graph, parameters: &Parameters) -> Self {
+    pub fn from_exact(graph: Graph, p: &Parameters) -> Self {
+        let rows = graph
+            .rows
+            .into_iter()
+            .map(|row| row.into_iter().map(|edge| edge.to));
         Self::new(
             graph.q.iter().map(|q| !q.is_zero()),
-            graph
-                .rows
-                .into_iter()
-                .map(|row| row.into_iter().map(|edge| edge.to).collect())
-                .collect(),
+            rows,
             graph.refusals,
-            !parameters.h.is_zero(),
-            !parameters.alpha.is_zero(),
+            !p.h.is_zero(),
+            !p.alpha.is_zero(),
         )
     }
 
     pub(crate) fn new(
-        positive_roots: impl Iterator<Item = bool>,
-        rows: Vec<Vec<usize>>,
+        roots: impl Iterator<Item = bool>,
+        rows: impl Iterator<Item = impl Iterator<Item = usize>>,
         refusals: Vec<Vec<usize>>,
         first_step: bool,
         continue_routes: bool,
     ) -> Self {
-        let mut roots = Vec::new();
-        let mut reachable = vec![false; rows.len()];
-        for (actor, positive) in positive_roots.enumerate() {
-            if positive {
-                reachable[actor] = true;
-                roots.push(actor);
-            }
-        }
-        let mut stack = if first_step {
-            roots.clone()
-        } else {
-            Vec::new()
-        };
-        #[cfg(test)]
-        PLAIN_PASSES.with(|passes| passes.set(passes.get() + 1));
-        while let Some(from) = stack.pop() {
-            for &to in &rows[from] {
-                if !reachable[to] {
-                    reachable[to] = true;
-                    if continue_routes {
-                        stack.push(to);
-                    }
+        let roots: Vec<_> = roots.collect();
+        // With alpha zero, every allowed edge starts at a retained root.
+        let rows = rows
+            .enumerate()
+            .map(|(i, row)| {
+                if first_step && (continue_routes || roots[i]) {
+                    row.collect()
+                } else {
+                    Vec::new()
                 }
-            }
-        }
+            })
+            .collect();
         Self {
-            roots,
-            reachable,
+            roots: roots
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &root)| root.then_some(i))
+                .collect(),
             rows,
-            refusals,
-            continue_routes,
+            refusals: refusals
+                .into_iter()
+                .map(|row| (row, OnceCell::new()))
+                .collect(),
+            plain: OnceCell::new(),
         }
     }
 
-    /// Bound each presentation proof by the same graph size in every profile.
-    pub fn no_influential_reviewers(&self, verdicts: &[Verdict], limits: &Limits) -> bool {
-        // The float word budget reserves at least one proof term per actor.
-        let terms = self.rows.len();
-        let mut limits = limits.clone();
-        limits.max_candidate_actor_terms = limits.max_candidate_actor_terms.min(terms);
-        limits.max_refusal_tests = limits.max_refusal_tests.min(terms as u64);
-        limits.max_prefixes = limits.max_prefixes.min(terms);
-        limits.max_visited_actor_entries = limits.max_visited_actor_entries.min(terms);
-        self.excludes(|actor| verdicts[actor] != Verdict::Absent, &limits)
-    }
-
-    /// Prove that no permitted route reaches a matching actor.
-    /// False also covers an exhausted proof.
-    pub fn excludes(&self, judged: impl Fn(usize) -> bool, limits: &Limits) -> bool {
-        if self.roots.iter().copied().any(&judged) {
-            return false;
-        }
-        if !self
-            .reachable
+    pub fn no_influential_reviewers(&self, verdicts: &[Verdict]) -> bool {
+        verdicts
             .iter()
             .enumerate()
-            .any(|(actor, &reached)| reached && judged(actor))
-        {
-            return true;
+            .all(|(actor, &verdict)| verdict == Verdict::Absent || !self.reaches(actor))
+    }
+
+    fn reaches(&self, actor: usize) -> bool {
+        self.plain.get_or_init(|| self.reachable(&[]))[actor]
+            && self.refusals.get(actor).is_none_or(|(shunners, result)| {
+                shunners.is_empty() || *result.get_or_init(|| self.reachable(shunners)[actor])
+            })
+    }
+
+    fn reachable(&self, omit: &[usize]) -> Vec<bool> {
+        #[cfg(test)]
+        PASSES.with(|p| {
+            let (plain, filtered) = p.get();
+            p.set((
+                plain + usize::from(omit.is_empty()),
+                filtered + usize::from(!omit.is_empty()),
+            ));
+        });
+        let mut seen = vec![false; self.rows.len()];
+        for &actor in omit {
+            seen[actor] = true;
         }
-        if self.refusals.iter().all(Vec::is_empty) {
-            return false;
+        let mut enter = |actor| !std::mem::replace(&mut seen[actor], true);
+        let mut stack: Vec<_> = self.roots.iter().copied().filter(|&i| enter(i)).collect();
+        while let Some(from) = stack.pop() {
+            stack.extend(self.rows[from].iter().copied().filter(|&i| enter(i)));
         }
-        // Merge equivalent simple-route states, as the propagation kernel does.
-        let mut pending: BTreeSet<_> = self
-            .roots
-            .iter()
-            .map(|&actor| (vec![actor], actor))
-            .collect();
-        let mut seen = pending.clone();
-        let mut entries = pending.len();
-        let mut attempts = 0usize;
-        let mut tests = 0;
-        if seen.len() > limits.max_prefixes || entries > limits.max_visited_actor_entries {
-            return false;
+        for &actor in omit {
+            seen[actor] = false;
         }
-        while let Some((path, from)) = pending.pop_first() {
-            for &to in &self.rows[from] {
-                let Some(next_attempts) = attempts.checked_add(1) else {
-                    return false;
-                };
-                attempts = next_attempts;
-                if attempts > limits.max_candidate_actor_terms {
-                    return false;
-                }
-                if path.binary_search(&to).is_ok() {
-                    continue;
-                }
-                match refused(
-                    &path,
-                    &self.refusals[to],
-                    &mut tests,
-                    limits.max_refusal_tests,
-                ) {
-                    Ok(true) => continue,
-                    Err(_) => return false,
-                    Ok(false) => (),
-                }
-                if judged(to) {
-                    return false;
-                }
-                if self.continue_routes && !self.rows[to].is_empty() {
-                    let mut next = path.clone();
-                    let at = next.binary_search(&to).unwrap_err();
-                    next.insert(at, to);
-                    let state = (next, to);
-                    if seen.contains(&state) {
-                        continue;
-                    }
-                    let Some(next_entries) = entries.checked_add(state.0.len()) else {
-                        return false;
-                    };
-                    if seen.len() >= limits.max_prefixes
-                        || next_entries > limits.max_visited_actor_entries
-                    {
-                        return false;
-                    }
-                    entries = next_entries;
-                    seen.insert(state.clone());
-                    pending.insert(state);
-                }
-            }
-        }
-        true
+        seen
     }
 }
 
@@ -171,79 +108,126 @@ impl Influence {
 mod tests {
     use super::*;
     use crate::approximate::{self as float, decisions};
-    use crate::{rational, Candidate, Eligibility, StartingKind};
+    use crate::{rational, Candidate, Edge, Eligibility, Limits, Profile, StartingKind};
+    use Verdict::{Absent, Bless, Curse};
 
     #[test]
-    fn one_plain_pass_for_two_candidates_in_each_profile() {
-        use Verdict::{Absent, Bless, Curse};
-
-        let candidates = [Bless, Curse].map(|sign| Candidate {
-            id: format!("{sign:?}"),
-            verdicts: vec![Absent, sign],
-            eligibility: Eligibility::Eligible,
-            deprecated: false,
-        });
-        let actors = vec!["a".into(), "b".into()];
+    fn one_plain_pass_and_at_most_one_pass_per_shunned_reviewer() {
+        let actors = vec!["a".into(), "b".into(), "c".into()];
+        let edges = [vec![1], vec![2], vec![]];
+        let refusals = vec![vec![], vec![], vec![0]];
         let limits = Limits::default();
-        let passes = || PLAIN_PASSES.with(std::cell::Cell::get);
-        for profile in [crate::Profile::BoundsV1, crate::Profile::ShunV1] {
-            let before = passes();
+
+        for profile in [Profile::BoundsV1, Profile::ShunV1] {
+            PASSES.with(|p| p.set((0, 0)));
             let graph = Graph::with_refusals(
                 profile,
                 actors.clone(),
-                vec![rational(1, 1), rational(0, 1)],
-                vec![vec![]; 2],
-                vec![vec![]; 2],
+                vec![rational(1, 1), rational(0, 1), rational(0, 1)],
+                edges
+                    .iter()
+                    .map(|row| {
+                        row.iter()
+                            .map(|&to| Edge {
+                                to,
+                                share: rational(1, 1),
+                            })
+                            .collect()
+                    })
+                    .collect(),
+                refusals.clone(),
                 &limits,
             )
             .unwrap();
-            let proof = Influence::from_exact(graph, &Parameters::default());
-            for candidate in &candidates {
-                assert!(proof.no_influential_reviewers(&candidate.verdicts, &limits));
+            let influence = Influence::from_exact(graph, &Parameters::default());
+            let shun = profile == Profile::ShunV1;
+            for sign in [Bless, Curse] {
+                assert!(!influence.no_influential_reviewers(&[Absent, sign, Absent]));
+                assert_eq!(
+                    influence.no_influential_reviewers(&[Absent, Absent, sign]),
+                    shun
+                );
             }
-            assert_eq!(passes() - before, 1);
-            println!("{}: one plain pass for two candidates", profile.name());
+            let passes = PASSES.with(std::cell::Cell::get);
+            assert_eq!(passes, (1, usize::from(shun)));
+            println!(
+                "{} plain={} filtered={}",
+                profile.name(),
+                passes.0,
+                passes.1
+            );
         }
 
-        let before = passes();
+        PASSES.with(|p| p.set((0, 0)));
         let graph = float::Graph::new(
             actors,
-            vec![1.0, 0.0],
-            vec![vec![]; 2],
-            vec![vec![]; 2],
+            vec![1.0, 0.0, 0.0],
+            edges
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|&to| float::Edge { to, share: 1.0 })
+                        .collect()
+                })
+                .collect(),
+            refusals,
             &limits,
         )
         .unwrap();
-        let parameters = float::Parameters {
+        let p = float::Parameters {
             h: 3.0,
             alpha: 0.5,
-            work: 1,
+            work: 100,
         };
-        let ranking = float::rank(&graph, &parameters, limits.clone()).unwrap();
-        let context =
-            decisions::DecisionContext::new(&graph, &parameters, &ranking, &limits).unwrap();
-        let mut presentation = Vec::new();
-        for (candidate, kind) in candidates
-            .iter()
-            .zip([StartingKind::NativeReviewed, StartingKind::Imported])
-        {
-            let score = decisions::score(&context, candidate, &limits).unwrap();
-            assert!(score.structural_known_zero());
-            presentation.push(decisions::Presentation::from_score(
-                candidate.id.clone(),
-                Some(&score),
-                kind,
-            ));
+        let ranking = float::rank(&graph, &p, limits.clone()).unwrap();
+        let context = decisions::DecisionContext::new(&graph, &p, &ranking, &limits).unwrap();
+        for sign in [Bless, Curse] {
+            for (actor, shunned) in [(1, false), (2, true)] {
+                let mut verdicts = vec![Absent; 3];
+                verdicts[actor] = sign;
+                let candidate = Candidate {
+                    id: actor.to_string(),
+                    eligibility: Eligibility::Eligible,
+                    deprecated: false,
+                    verdicts,
+                };
+                let score = decisions::score(&context, &candidate, &limits).unwrap();
+                assert_eq!(
+                    score
+                        .presentation_kind(StartingKind::NativeReviewed)
+                        .is_some(),
+                    shunned
+                );
+            }
         }
-        let mut layers = decisions::Layers {
-            layers: vec![vec!["Bless".into(), "Curse".into()]],
-            comparison_cycle: false,
-            incomplete: false,
-            unavailable: vec![],
-        };
-        decisions::order_unjudged(&mut layers, &presentation).unwrap();
-        assert_eq!(layers.layers, vec![vec!["Curse", "Bless"]]);
-        assert_eq!(passes() - before, 1);
-        println!("{}: one plain pass for two candidates", float::ALGORITHM);
+        let passes = PASSES.with(std::cell::Cell::get);
+        assert_eq!(passes, (1, 1));
+        println!(
+            "{} plain={} filtered={}",
+            float::ALGORITHM,
+            passes.0,
+            passes.1
+        );
+    }
+
+    #[test]
+    fn root_and_direct_contact_rules() {
+        for (h, alpha, expected) in [
+            (false, true, vec![true, false, false]),
+            (true, false, vec![true, true, false]),
+            (true, true, vec![true, true, true]),
+        ] {
+            let influence = Influence::new(
+                [true, false, false].into_iter(),
+                [vec![1], vec![2], vec![]].into_iter().map(Vec::into_iter),
+                vec![],
+                h,
+                alpha,
+            );
+            assert_eq!(
+                (0..3).map(|id| influence.reaches(id)).collect::<Vec<_>>(),
+                expected
+            );
+        }
     }
 }
