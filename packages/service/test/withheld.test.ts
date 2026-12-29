@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, rm } from "node:fs/promises";
 import { before, test, type TestContext } from "node:test";
-import { initializeCore, utf8 } from "../../core/src/index.ts";
+import { identityFromSeed, initializeCore, utf8 } from "../../core/src/index.ts";
 import type { WritePolicy } from "../src/write-gate.ts";
 import { directory, openRecent, viewBody, Writer } from "./fixtures/recent-harness.ts";
 
@@ -144,4 +144,27 @@ test("after the rule goes, the text can be supplied again at its first place", a
   assert.equal(again.status, 200);
   assert.equal(again.value.body_status, "present");
   assert.equal((await h.call("/recent")).value.items.at(-1).event, event.envelope.id);
+});
+
+test("the records page, the activity list and a profile name the withheld status", async (t) => {
+  const h = await host(t);
+  const profile = h.writer.sign(
+    author,
+    { kind: "identity.profile" },
+    { name: "la .alis.", bio: [["Test profile."]], links: [] },
+  );
+  h.refused.add(bodyOf(profile));
+  assert.equal((await h.call("/events", profile)).status, 201);
+  const id = profile.envelope.id;
+  const records = await h.call("/records?limit=200");
+  const record = records.value.items.find((item: any) => item.id === id);
+  assert.deepEqual([record.body, record.body_status], [null, "withheld"]);
+  const identity = `/identities/${encodeURIComponent(identityFromSeed(author))}`;
+  const activity = await h.call(`${identity}/activity?limit=10`);
+  assert.equal(
+    activity.value.items.find((item: any) => item.id === id).body_status,
+    "withheld",
+  );
+  const [claim] = (await h.call(identity)).value.profile.claims;
+  assert.deepEqual([claim.event, claim.body, claim.body_status], [id, null, "withheld"]);
 });
