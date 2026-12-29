@@ -1,13 +1,27 @@
+import type { PreparedAdmission } from "../../core/src/index.ts";
+
 /** The local write policy that the host reads from the data directory. */
 export interface WritePolicy {
   writes: "open" | "stopped";
   refusedKeys: ReadonlySet<string>;
+  /** Hashes of texts that this server neither takes nor keeps. */
+  refusedBodies: ReadonlySet<string>;
 }
 
 export const OPEN_WRITE_POLICY: WritePolicy = {
   writes: "open",
   refusedKeys: new Set(),
+  refusedBodies: new Set(),
 };
+
+/** The record as if its writer had sent no body, when the body is refused. */
+export const withoutRefusedBody = (
+  p: PreparedAdmission,
+  refused: ReadonlySet<string>,
+): PreparedAdmission =>
+  p.body !== null && refused.has(p.header.content!.hash)
+    ? { ...p, body: null }
+    : p;
 
 /** One active admission and this many waiting places, across the write routes. */
 const WAITING_PLACES = 64;

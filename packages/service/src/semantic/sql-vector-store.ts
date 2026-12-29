@@ -639,6 +639,115 @@ export class SqlVectorStore implements VectorStore {
       )
     );
   }
+  /** Free the inputs of deleted associations that no other one needs. */
+  private release(rows: Record<string, unknown>[], profile: string) {
+    let vectors = 0;
+    let bytes = 0;
+    for (const input of new Set(
+      rows.flatMap((row) =>
+        row.input === null ? [] : [String(row.input)],
+      ),
+    )) {
+      if (
+        this.sql.exec(
+          "SELECT 1 FROM semantic_associations a JOIN semantic_generations g ON g.id=a.generation WHERE a.input=? AND g.profile=? LIMIT 1",
+          input,
+          profile,
+        ).length
+      )
+        continue;
+      const vector = this.sql.exec(
+        "SELECT length(bytes) AS bytes FROM semantic_vectors WHERE profile=? AND input=?",
+        profile,
+        input,
+      )[0];
+      const text = this.sql.exec(
+        "SELECT length(bytes) AS bytes FROM semantic_inputs WHERE profile=? AND input=?",
+        profile,
+        input,
+      )[0];
+      vectors += Number(Boolean(vector));
+      bytes += Number(vector?.bytes ?? 0) + Number(text?.bytes ?? 0);
+      this.sql.exec(
+        "DELETE FROM semantic_vectors WHERE profile=? AND input=?",
+        profile,
+        input,
+      );
+      this.sql.exec(
+        "DELETE FROM semantic_background_inputs WHERE profile=? AND input=?",
+        profile,
+        input,
+      );
+      this.sql.exec(
+        "DELETE FROM semantic_inputs WHERE profile=? AND input=?",
+        profile,
+        input,
+      );
+    }
+    this.allocation(-rows.length, -vectors, -bytes);
+  }
+  /** Delete all paid rows of records whose bodies the operator refuses. */
+  removeRecords(ids: readonly string[]) {
+    this.sql.transaction(() => {
+      for (const { id, profile } of this.sql.exec(
+        "SELECT id,profile FROM semantic_generations",
+      )) {
+        const generation = String(id);
+        const removed = [];
+        for (const event of ids)
+          removed.push(
+            ...this.sql.exec(
+              "DELETE FROM semantic_associations WHERE generation=? AND event=? RETURNING input",
+              generation,
+              event,
+            ),
+          );
+        if (!removed.length) continue;
+        this.release(removed, String(profile));
+        this.sql.exec(
+          "UPDATE semantic_generations SET eligible=eligible-? WHERE id=?",
+          removed.length,
+          generation,
+        );
+        const unbound = this.sql.exec(
+          `DELETE FROM semantic_batch_inputs WHERE generation=?
+           AND NOT EXISTS (SELECT 1 FROM semantic_associations a
+             WHERE a.generation=semantic_batch_inputs.generation AND a.input=semantic_batch_inputs.input)
+           RETURNING input`,
+          generation,
+        );
+        if (!unbound.length) continue;
+        const gone = new Set(unbound.map((row) => row.input));
+        // Completed batches count past work. Only the other batches can retry.
+        for (const batch of this.sql.exec(
+          "SELECT id,inputs FROM semantic_batches WHERE generation=? AND state!='completed'",
+          generation,
+        )) {
+          const inputs = JSON.parse(String(batch.inputs)) as string[];
+          const remaining = inputs.filter((input) => !gone.has(input));
+          if (remaining.length === inputs.length) continue;
+          this.sql.exec(
+            "UPDATE semantic_batches SET inputs=?,retry=CASE WHEN ?=0 THEN 0 ELSE retry END WHERE id=?",
+            JSON.stringify(remaining),
+            remaining.length,
+            String(batch.id),
+          );
+          this.sql.exec(
+            "UPDATE semantic_capacity_reservations SET bytes=bytes/vectors*?,vectors=? WHERE batch=?",
+            remaining.length,
+            remaining.length,
+            String(batch.id),
+          );
+          if (!remaining.length)
+            this.sql.exec(
+              "DELETE FROM semantic_background_recovery WHERE generation=? AND json_extract(value,'$.batch')=?",
+              generation,
+              String(batch.id),
+            );
+        }
+      }
+    });
+  }
   private allocation(associations: number, vectors: number, bytes: number) {
     if (
       (associations > 0 || vectors > 0 || bytes > 0) &&
@@ -1515,6 +1624,7 @@ export class SqlVectorStore implements VectorStore {
       const generation = this.active(batch.generation);
       if (
         generation.state !== "paused" ||
+        !batch.inputs.length ||
         !["failed", "ambiguous"].includes(batch.state)
       )
         fail(
@@ -1734,50 +1844,7 @@ export class SqlVectorStore implements VectorStore {
             id,
             String(row.event),
           );
-        let vectors = 0;
-        let bytes = 0;
-        for (const input of new Set(
-          rows.flatMap((row) =>
-            row.input === null ? [] : [String(row.input)],
-          ),
-        )) {
-          if (
-            this.sql.exec(
-              "SELECT 1 FROM semantic_associations a JOIN semantic_generations g ON g.id=a.generation WHERE a.input=? AND g.profile=? LIMIT 1",
-              input,
-              profile,
-            ).length
-          )
-            continue;
-          const vector = this.sql.exec(
-            "SELECT length(bytes) AS bytes FROM semantic_vectors WHERE profile=? AND input=?",
-            profile,
-            input,
-          )[0];
-          const text = this.sql.exec(
-            "SELECT length(bytes) AS bytes FROM semantic_inputs WHERE profile=? AND input=?",
-            profile,
-            input,
-          )[0];
-          vectors += Number(Boolean(vector));
-          bytes += Number(vector?.bytes ?? 0) + Number(text?.bytes ?? 0);
-          this.sql.exec(
-            "DELETE FROM semantic_vectors WHERE profile=? AND input=?",
-            profile,
-            input,
-          );
-          this.sql.exec(
-            "DELETE FROM semantic_background_inputs WHERE profile=? AND input=?",
-            profile,
-            input,
-          );
-          this.sql.exec(
-            "DELETE FROM semantic_inputs WHERE profile=? AND input=?",
-            profile,
-            input,
-          );
-        }
-        this.allocation(-rows.length, -vectors, -bytes);
+        this.release(rows, profile);
         return true;
       });
       if (!more) break;

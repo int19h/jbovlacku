@@ -109,7 +109,13 @@ export class Inventory {
 
 /** Receives the checked dictionary while a restore reads the archive. */
 export interface ArchiveVisitor {
-  event(id: string, event: StoredEvent, record: ArchiveRecord): Promise<void>;
+  /** `view` is true for the record of the selected view. */
+  event(
+    id: string,
+    event: StoredEvent,
+    record: ArchiveRecord,
+    view: boolean,
+  ): Promise<void>;
   selection(hash: string, text: string): Promise<void>;
 }
 
@@ -190,7 +196,7 @@ export async function readArchive(path: string, visitor?: ArchiveVisitor) {
       signature: p.signature_bytes,
       position: record.position,
     };
-    await visitor?.event(p.id, event, record);
+    await visitor?.event(p.id, event, record, p.id === head!.view.id);
   };
   let viewKept = false;
   try {

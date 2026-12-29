@@ -2455,27 +2455,27 @@ IdentityResponse = {
   successor: identity-string | null, retired: boolean, compromised: boolean, suspended: boolean,
   profile: {state: "none" | "known" | "conflicted" | "unavailable",
             claims: [{event: event-ID, issuer: identity-string | null, body_hash: ID | null,
-                      body: ProfileBody | null, body_status: "present" | "missing" | "invalid" | "unavailable" | "omitted"}],
+                      body: ProfileBody | null, body_status: "present" | "missing" | "withheld" | "invalid" | "unavailable" | "omitted"}],
             claims_count: integer, claims_complete: boolean},
   counts: {definitions: integer, rafsi: integer, judgments: integer, trust: integer, reports: integer, other: integer}
 }
 ActivityResponse = {
   snapshot: ID, view: event-ID, identity: identity-string,
   items: [{id: event-ID, action: action-object, interpretation: interpretation-string,
-           body_status: "none" | "present" | "missing" | "invalid", reasons: [code-string],
+           body_status: "none" | "present" | "missing" | "withheld" | "invalid", reasons: [code-string],
            ignored_safe?: [event-ID], seen: cursor | null}],
   next: event-ID | null
 }
 AcceptedActivityResponse = {
   snapshot: ID, identity: identity-string, history: "accepted",
   items: [{id: event-ID, action: action-object, interpretation: "unavailable",
-           body_status: "none" | "present" | "missing" | "invalid", reasons: [], seen: cursor | null}],
+           body_status: "none" | "present" | "missing" | "withheld" | "invalid", reasons: [], seen: cursor | null}],
   next: event-ID | null
 }
 RecordsResponse = {
   snapshot: ID, logical_inventory: ID,
   items: [{id: event-ID, envelope: envelope-object, body: canonical-object | null,
-           body_status: "present" | "missing" | "unavailable" | "none"}],
+           body_status: "present" | "missing" | "withheld" | "unavailable" | "none"}],
   next: event-ID | null
 }
 PublicationStatus = {
@@ -2543,7 +2543,7 @@ An older server omits the field. A client distinguishes that omission from an em
 Identity responses resolve the profile register under the effective continuity rules. Concurrent profile claims appear together with state `conflicted`.
 A response lists at most 16 claims in event-ID order with at most 1 MiB of claim bodies in total. `claims_count` is the number of concurrent heads, and `claims_complete` is false when the list or a body was cut. A cut body has `body_status` `omitted`.
 
-A body absent from the snapshot has `missing`. Returned bytes that fail body validation have `invalid`. These claims keep state `known` unless concurrent heads conflict. A retained body or envelope that storage did not return has `unavailable`. Only that storage failure sets profile state `unavailable`.
+A body absent from the snapshot has `missing`. If the local policy of the server refuses that body, it has `withheld` instead. Returned bytes that fail body validation have `invalid`. These claims keep state `known` unless concurrent heads conflict. A retained body or envelope that storage did not return has `unavailable`. Only that storage failure sets profile state `unavailable`.
 
 If the selected view cannot be evaluated, the identity route returns HTTP 503 with code `resource_unavailable`, like the search and word routes. It never asserts that an identity has no profile, successor, or compromise notice without an evaluation. The activity route still answers, with interpretation `unavailable` per item.
 The server keeps the evaluated fields of this answer for its last four published snapshots under the selected view of the server, the current snapshot included. So a page that is open while others write still gets the answer of its own snapshot, without a new evaluation. Another view or an older snapshot needs an evaluation. A snapshot that the server does not retain returns HTTP 410 in each case.

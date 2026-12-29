@@ -5,6 +5,7 @@ import {
   readdir,
   readFile,
   link,
+  rm,
   stat,
   unlink,
 } from "node:fs/promises";
@@ -62,6 +63,12 @@ export class FileObjectStore implements ObjectStore {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;
     }
+  }
+  /** Delete objects, also those that are already gone. */
+  async delete(hashes: Iterable<string>): Promise<void> {
+    await durableDirectory(this.directory);
+    for (const hash of hashes) await rm(this.path(hash), { force: true });
+    await syncDirectory(this.directory);
   }
   async put(hash: string, bytes: Uint8Array): Promise<void> {
     await durableDirectory(this.directory);

@@ -545,7 +545,7 @@ test("a source that does not agree with itself fails the backup and leaves no fi
   await fails(/changed during the backup/, { step: () => writeFile(policy, policyText([])) });
   await fails(/changed during the backup/, { step: () => unlink(policy) });
   await writeFile(policy, "{");
-  await fails(/"local policy"/);
+  await fails(/local-policy\.json field \(json\)/);
   await writeFile(policy, before);
   await fails(/"view"/, { env: { JVC_VIEW: one.envelope.id } });
 
@@ -590,6 +590,7 @@ test("a supplied policy wins as a whole and the archived one stays beside it", a
     archived_writes: "open",
     writes: "open",
     archive_only_refused_keys: 0,
+    archive_only_refused_bodies: 0,
   });
   assert.equal(await read("plain", "local-policy.json"), archived);
   const supplied = join(work, "current.json");
@@ -599,7 +600,7 @@ test("a supplied policy wins as a whole and the archived one stays beside it", a
   ] as const) {
     await writeFile(supplied, text);
     const result = await restoreArchive(archive, join(work, name), supplied);
-    assert.deepEqual(result.policy, { archived_writes: "open", ...expected });
+    assert.deepEqual(result.policy, { archived_writes: "open", archive_only_refused_bodies: 0, ...expected });
     assert.equal(await read(name, "local-policy.json"), text);
     assert.equal(await read(name, ARCHIVED_POLICY_FILE), archived);
   }
