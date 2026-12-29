@@ -2,7 +2,11 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/components.css";
 import { initializeCore } from "../../../packages/core/src/browser.ts";
-import { LocalStore, NewerVersionError } from "./data/store.ts";
+import {
+  BlockedStorageError,
+  LocalStore,
+  NewerVersionError,
+} from "./data/store.ts";
 import { DeliveryEngine } from "./data/delivery.ts";
 import { shareKeyChanges, stopPosts } from "./data/api.ts";
 import { Session } from "./app/session.ts";
@@ -174,6 +178,8 @@ async function start() {
   });
   if (session.storageError instanceof NewerVersionError) {
     stopPosts(session.storageError);
+    warn(session.storageError.message);
+  } else if (session.storageError instanceof BlockedStorageError) {
     warn(session.storageError.message);
   } else if (!session.storageAvailable) {
     warn(

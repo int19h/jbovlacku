@@ -31,18 +31,18 @@ test("an upgrade keeps the data, and a failed upgrade changes nothing", async ({
       const tx = db.transaction(["drafts", "prefs"]);
       const draft = tx.objectStore("drafts").get("current");
       const prefs = tx.objectStore("prefs").get("preferences");
-      return new Promise((resolve, reject) => {
+      await new Promise<void>((resolve, reject) => {
         tx.onabort = () => reject(tx.error);
-        tx.oncomplete = () => {
-          resolve({
-            version: db.version,
-            stores: [...db.objectStoreNames],
-            draft: draft.result,
-            theme: prefs.result.theme,
-          });
-          db.close();
-        };
+        tx.oncomplete = () => resolve();
       });
+      const seen = {
+        version: db.version,
+        stores: [...db.objectStoreNames],
+        draft: draft.result,
+        theme: prefs.result.theme,
+      };
+      db.close();
+      return seen;
     };
     const first = new LocalStore(name);
     await first.put("drafts", "current", { version: 2, spelling: "cukta" });
@@ -131,7 +131,39 @@ test("a blocked upgrade reports the open tab and closes its late connection", as
     latest.close();
     return outcome;
   });
-  expect(outcome).toEqual(["Local storage is blocked by another open tab.", 3, "dark"]);
+  expect(outcome).toEqual([
+    expect.stringContaining("Local storage is blocked by another open tab."),
+    3,
+    "dark",
+  ]);
+});
+
+test("an app blocked by another tab asks the reader to close it and reload", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/about");
+  const name = await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const store = new LocalStore();
+    const db = await store.database;
+    db.onversionchange = () => {};
+    return db.name;
+  });
+  const upgrading = await context.newPage();
+  await upgrading.addInitScript((name) => {
+    const open = indexedDB.open.bind(indexedDB);
+    indexedDB.open = (database, version) =>
+      open(database, database === name && version ? version + 1 : version);
+  }, name);
+  await upgrading.goto("/search?q=book&lang=en");
+  await expect(upgrading.getByRole("alert")).toContainText(
+    "Close the other tabs that use this app, then reload this page.",
+  );
+  await expect(upgrading.getByRole("link", { name: "cukta", exact: true })).not.toHaveCount(0);
+  await page.close();
+  await upgrading.reload();
+  await expect(upgrading.getByRole("alert")).toHaveCount(0);
 });
 
 test("the first version starts empty and leaves the database of a development build alone", async ({

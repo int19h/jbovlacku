@@ -291,6 +291,7 @@ export const databaseSteps: readonly DatabaseStep[] = [
 ];
 /** The data of this browser belongs to a newer version of the app. */
 export class NewerVersionError extends Error {}
+export class BlockedStorageError extends Error {}
 export interface SavedDraftIndex {
   kind: "saved-drafts";
   version: 1;
@@ -407,7 +408,11 @@ export class LocalStore {
         );
       request.onblocked = () => {
         blocked = true;
-        reject(new Error("Local storage is blocked by another open tab."));
+        reject(
+          new BlockedStorageError(
+            "Local storage is blocked by another open tab. Close the other tabs that use this app, then reload this page.",
+          ),
+        );
       };
     });
     void this.database.catch(() => {});
