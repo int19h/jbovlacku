@@ -306,6 +306,7 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
     "absent",
     "missing parent",
     "bad signature",
+    "foreign record",
     "invalid action",
     "quota",
     "rediscovery",
@@ -315,7 +316,7 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
     const seed = new Uint8Array(32).fill(fill);
     const identity = identityFromSeed(seed);
     const original = createEvent(
-      seed,
+      mode === "foreign record" ? new Uint8Array(32).fill(140) : seed,
       mode === "missing parent" ? [target(9000)] : [],
       nonce(1),
       {
@@ -325,6 +326,9 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
       },
       null,
     );
+    // An envelope can use all 32 JSON levels before it is wrapped in a page.
+    let invalidSuccessor: unknown = false;
+    for (let depth = 0; depth < 29; depth++) invalidSuccessor = [invalidSuccessor];
     const envelope =
       mode === "bad signature"
         ? {
@@ -334,7 +338,7 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
         : mode === "invalid action"
           ? signHeader(seed, {
               ...original.envelope.header,
-              action: { kind: "identity.transfer", successor: false },
+              action: { kind: "identity.transfer", successor: invalidSuccessor },
             })
           : original.envelope;
     await page.route(
@@ -398,12 +402,14 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
       });
       expect(outcome.error).toContain("parent record is missing");
     }
-    if (mode === "bad signature" || mode === "quota")
+    if (mode === "bad signature" || mode === "foreign record" || mode === "quota")
       expect(outcome).toMatchObject({
         saved: 0,
         frontier: null,
         pending: true,
       });
+    if (mode === "foreign record")
+      expect(outcome.error).toContain("The server sent an invalid page");
     if (mode === "invalid action")
       expect(outcome).toMatchObject({
         saved: 1,

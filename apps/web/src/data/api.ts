@@ -6,6 +6,7 @@ import { describeProfile } from "../model/profiles.ts";
 import {
   STATE_EXPORT_VERSION,
   canonicalize,
+  canonicalizeStorageWrapper,
   contentHash,
   inspectBody,
   interpretDefinition,
@@ -1644,7 +1645,7 @@ export async function ownEnvelopePage(
 ): Promise<{ envelopes: Envelope[]; next: string | null }> {
   const query = new URLSearchParams({ accepted: "1", envelopes: "1", snapshot, limit: String(limit) });
   if (after) query.set("after", after);
-  const page: unknown = JSON.parse(canonicalize(await objectBytes(
+  const page: unknown = JSON.parse(canonicalizeStorageWrapper(await objectBytes(
     `/identities/${encodeURIComponent(identity)}/activity?${query}`, 512 * 1024, options,
   )));
   const bad = () => new Error("The server sent an invalid page of your signed records.");
