@@ -513,6 +513,7 @@ export function definitionBlock(
       calculation: options.calculation,
       large: true,
       onChange: options.onChange,
+      missed: options.context?.missed,
     };
     if (body)
       slots.set(

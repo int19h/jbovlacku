@@ -89,10 +89,7 @@ export async function trustPage(
   // Each can send requests, so Remove of a private row and the Make public
   // preview do not start another one. That request would reveal that a private
   // row exists.
-  const firstRead = app.own.trust({ ask: true, missed: (error) => {
-    if (read === firstRead) context.missed(error, rules);
-  } });
-  let read = firstRead;
+  let read = app.own.trust({ ask: true, missed: context.missed });
   const site = loadSiteView(context);
   site.catch(context.missed);
   /** The loaded view, or why the page does not have the view in use. */
@@ -127,7 +124,6 @@ export async function trustPage(
     if (!context.live() || current !== draws) return;
     shown = own;
     redraw(rules, nodes);
-    if (read !== firstRead) context.clearMissed?.(rules);
   };
   const readAgain = () => {
     read = app.own.trust({ ask: true });
@@ -726,6 +722,7 @@ function viewChooser(app: App, current: string, context: RenderContext) {
     style: "width:100%;max-width:40rem;",
     spellcheck: "false",
   });
+  context.hasUnsavedText = () => input.value !== "";
   const status = el("p", { class: "meta", role: "status" });
   let viewRequest = 0;
   const apply = async () => {

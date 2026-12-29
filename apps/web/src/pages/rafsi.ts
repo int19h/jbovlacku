@@ -308,6 +308,7 @@ async function pairCard(
           large: true,
           // The card joins the document after the claim records load.
           signal: context.signal,
+          missed: context.missed,
         },
         byline,
         true,
@@ -351,6 +352,7 @@ async function pairCard(
           large: true,
           // The card joins the document after the claim records load.
           signal: context.signal,
+          missed: context.missed,
         },
         byline,
         false,

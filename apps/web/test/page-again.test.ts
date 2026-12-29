@@ -9,8 +9,8 @@ import {
 } from "./retire-rig.ts";
 
 const again = (page: Page) => page.getByRole("region", { name: "Page status" });
-const FAILED = "Some parts of this page did not load.";
-const STARTING = `The server is starting. ${FAILED}`;
+const FAILED = "The server was starting when this page opened. Some parts may be missing.";
+const STARTING = "The server is starting. Some parts may be missing.";
 const AGAIN = "The server is ready. This page reads again.";
 /** The notice after the server is ready, if the page did not read again. */
 const offered = (page: Page) =>
@@ -235,7 +235,6 @@ for (const busy of [
       expect(await page.evaluate(() => String(getSelection()))).not.toBe("");
     await page.evaluate(() => document.querySelector("dialog")?.close());
     await retry.click();
-    if (busy === "typed text") await page.getByRole("button", { name: "Leave without saving" }).click();
     await expect(again(page)).toHaveCount(0);
     await expect.poll(() => draws(page)).toBeGreaterThan(0);
   });
@@ -561,7 +560,7 @@ test("a failed Refresh keeps the existing offer without starting a poll", async 
   ).toBeVisible();
   await page.waitForTimeout(1500);
   expect(restarted.polls()).toBe(0);
-  await expect(again(page)).toHaveText(/Some parts of this page did not load/);
+  await expect(again(page)).toContainText(FAILED);
   await expect(again(page)).not.toContainText(STARTING);
   await expect(offer).toBeVisible();
   server.end();
@@ -799,27 +798,44 @@ test("an author's opening status controls report a failed identity read", async 
   await expect(again(page)).toContainText(STARTING);
 });
 
-test("replacing one opening part leaves the notice for another failed part", async ({ page }) => {
-  await start(page, /\/api\/v1\/manifest/);
-  await page.goto("/about");
-  await expect(page.getByRole("heading", { name: "About jbovlacku" })).toBeVisible();
-  await page.evaluate(async () => {
-    const { watchReads } = await import(String("/src/components/readretry.ts"));
-    const { RequestError } = await import(String("/src/data/api.ts"));
-    const main = document.querySelector("main")!;
-    const part = document.createElement("section");
-    main.append(part);
-    const context = { main, signal: new AbortController().signal, live: () => true, clearMissed: (_part?: HTMLElement) => {} };
-    const missed = watchReads(context, () => false);
-    const failure = new RequestError(503, "The server is starting.", "starting");
-    missed(failure, part);
-    missed(failure);
-    (window as any).replacePart = () => context.clearMissed(part);
-    (window as any).replacePage = () => context.clearMissed();
-  });
-  await expect(again(page)).toHaveCount(1);
-  await page.evaluate(() => (window as any).replacePart());
-  await expect(again(page)).toHaveCount(1);
-  await page.evaluate(() => (window as any).replacePage());
+test("closing a startup notice stops its poll for this opening", async ({ page }) => {
+  const server = await start(page, /\/api\/v1\/(?:recent|manifest)/);
+  await page.goto("/recent");
+  await expect(again(page)).toContainText(STARTING);
+  await expect.poll(server.polls).toBeGreaterThan(0);
+  await again(page).getByRole("button", { name: "Close notice" }).click();
   await expect(again(page)).toHaveCount(0);
+  const polls = server.polls();
+  await page.waitForTimeout(1500);
+  expect(server.polls()).toBe(polls);
+  await page.reload();
+  await expect(again(page)).toContainText(STARTING);
+});
+
+test("a saved view mode and erased text do not require retry confirmation", async ({ page }) => {
+  await signIn(page, new Signatory());
+  await start(page, /\/api\/v1\/bodies\//);
+  await openInApp(page, "/trust");
+  await expect(again(page)).toContainText(STARTING);
+  const mode = page.getByRole("radio", { name: /^Mine:/ });
+  await mode.check();
+  await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
+  const view = page.getByLabel("Signed view event ID");
+  await view.fill(fixture().view);
+  await view.fill("");
+  await countDraws(page);
+  await again(page).getByRole("button", RETRY).click();
+  await expect.poll(() => draws(page)).toBeGreaterThan(0);
+  await expect(page.getByRole("button", { name: "Keep editing" })).toHaveCount(0);
+  await expect(mode).toBeChecked();
+  await expect(again(page)).toContainText(STARTING);
+});
+
+test("an opening search judgment reports unavailable own history", async ({ page }) => {
+  await signIn(page, new Signatory());
+  const server = await start(page, /\/api\/v1\/identity-heads\//);
+  await openInApp(page, pages.search(fixture()));
+  await expect.poll(server.refused).toBeGreaterThan(0);
+  await expect(page.getByText("Your judgment is unknown here").first()).toBeVisible();
+  await expect(again(page)).toContainText(STARTING);
 });

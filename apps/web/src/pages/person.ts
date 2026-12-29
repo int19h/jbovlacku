@@ -65,9 +65,10 @@ export async function personPage(
   focusResult = false,
 ) {
   const { main } = context;
-  const refresh = () => {
+  const refresh = (focus = true) => {
+    context.clearMissed?.();
     main.replaceChildren();
-    void personPage(route, { ...context, missed: () => {} }, app, true, true);
+    void personPage(route, { ...context, missed: () => {} }, app, true, focus);
   };
   main.className = "";
   const identity = route.segments[1] ?? "";
@@ -123,7 +124,7 @@ export async function personPage(
     main.append(
       el("h1", { class: "page", text: shortIdentity(identity) }),
       failure,
-      button("Refresh the profile", refresh, { class: "btn" }),
+      button("Refresh the profile", () => refresh(), { class: "btn" }),
     );
     if (focusResult) context.focus(failure);
     return;
@@ -328,11 +329,8 @@ export async function personPage(
         ? (response.profile.claims[0]?.body ?? null)
         : null;
     try {
-      const editor = await profileEditor(app, identity, current, () => {
-        if (!context.live()) return;
-        main.replaceChildren();
-        context.clearMissed?.();
-        void personPage(route, { ...context, missed: () => {} }, app, true);
+      const editor = await profileEditor(app, identity, current, context, () => {
+        if (context.live()) refresh(false);
       });
       if (!context.live()) return;
       main.append(editor);
@@ -381,14 +379,8 @@ export async function personPage(
   let draws = 0;
   const drawChoices = async () => {
     const draw = ++draws;
-    const missed = draw === 1 ? (error: unknown) => {
-      if (draw === draws) context.missed(error, choices);
-    } : undefined;
-    const line = await ownChoices(app, identity, response, missed);
-    if (context.live() && draw === draws) {
-      redraw(choices, line ? [line] : []);
-      if (draw > 1) context.clearMissed?.(choices);
-    }
+    const line = await ownChoices(app, identity, response, draw === 1 ? context.missed : undefined);
+    if (context.live() && draw === draws) redraw(choices, line ? [line] : []);
   };
   onDisconnect(
     choices,
@@ -520,7 +512,7 @@ export async function personPage(
             "The refresh draws this page again. It drops text and choices here that you did not save or sign.",
             "small",
           ),
-          button("Refresh the profile", refresh, { class: "btn" }),
+          button("Refresh the profile", () => refresh(), { class: "btn" }),
         );
     }
   };
@@ -727,6 +719,7 @@ async function profileEditor(
   app: App,
   identity: string,
   current: ProfileBody | null,
+  context: RenderContext,
   onSigned: () => void,
 ): Promise<HTMLElement> {
   const { richField } = await import("../components/rich-field.ts");
@@ -776,6 +769,9 @@ async function profileEditor(
     value: (current?.links ?? []).join("\n"),
     hint: `One HTTPS address per line, at most ${PROFILE_LIMITS.links}.`,
   });
+  const profileText = () => JSON.stringify([name.input.value, links.input.value, bio.input.value]);
+  const initialText = profileText();
+  context.hasUnsavedText = () => section.isConnected && profileText() !== initialText;
   showSignedAddress(links.input, (typed) =>
     typed
       .split("\n")

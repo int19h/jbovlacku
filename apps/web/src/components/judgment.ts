@@ -62,14 +62,16 @@ export interface JudgmentOptions {
   large?: boolean;
   /** The render scope, for a control built before it joins the document. */
   signal?: AbortSignal;
+  missed?: (error: unknown) => void;
   /** Called after a judgment is signed and the first delivery attempt finished. */
   onChange?: () => void;
 }
 async function ownValue(
   app: App,
   id: string,
+  missed?: JudgmentOptions["missed"],
 ): Promise<RegisterState<JudgmentValue>> {
-  const registers = await app.own.registers();
+  const registers = await app.own.registers(missed);
   // A register that the authenticated history does not name is a known
   // absence only when that history is complete. History saved in this
   // browser alone never proves completeness against the server.
@@ -306,7 +308,7 @@ export function judgmentControl(
     const current = () =>
       !released && read === reads && identity === app.session.identity;
     try {
-      const state = await ownValue(app, target.id);
+      const state = await ownValue(app, target.id, read === 1 ? options.missed : undefined);
       if (!current()) return;
       const branches =
         state.known && state.conflicted
@@ -794,7 +796,7 @@ function renderOwnActions(
     // A record that this tab just saved replaces the heads that the drawn
     // actions name. The read that holds it draws the new actions.
     if (judged?.has(target.id)) clear(slot);
-    const state = await ownValue(app, target.id);
+    const state = await ownValue(app, target.id, read === 1 ? options.missed : undefined);
     if (!current()) return;
     const nodes: Node[] = [];
     if (state.known && state.conflicted)

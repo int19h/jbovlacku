@@ -764,7 +764,7 @@ export async function searchPage(
         group.total = page.totals[0];
         if (page.segmentation === "limited") segmentation = "limited";
       }
-      appendHits(key, hits.slice(0, limit));
+      appendHits(key, hits.slice(0, limit), missed);
     } else {
       await discloseRemote();
       if (!context.live()) return;
@@ -876,7 +876,7 @@ export async function searchPage(
           });
           if (!context.live()) return;
           group.total = page.totals[0];
-          appendHits(key, page.hits[0]);
+          appendHits(key, page.hits[0], context.missed);
         } else appendHits(key, saved.groups[key].hits, context.missed);
       } catch (error) {
         if (context.live()) showError(key, error);
@@ -1123,10 +1123,11 @@ function hitRow(
       if (!context.live()) return;
       if (!word) {
         controlSlot.replaceChildren(
-          judgmentControl(app, target, { score: null, unavailable: true }),
+          judgmentControl(app, target, { score: null, unavailable: true, missed }),
         );
       } else if (personal) {
         const control = judgmentControl(app, target, {
+          missed,
           score: null,
           unavailable: true,
           personal: true,
@@ -1166,6 +1167,7 @@ function hitRow(
           !score;
         controlSlot.replaceChildren(
           judgmentControl(app, target, {
+            missed,
             score,
             unavailable,
             personal: false,
@@ -1231,7 +1233,7 @@ function hitRow(
     })();
   } else {
     controlSlot.replaceChildren(
-      judgmentControl(app, target, { score: null, unavailable: true }),
+      judgmentControl(app, target, { score: null, unavailable: true, missed }),
     );
     // Local grouping keeps the preview entry first, so the row reads it in
     // O(1) instead of scanning every entry of the hit.

@@ -55,7 +55,7 @@ function retryReading(context: RenderContext): HTMLButtonElement {
   });
 }
 
-const FAILED = "Some parts of this page did not load.";
+const GAP = "Some parts may be missing.";
 
 /**
  * The one notice of a page that lacks a part because the server starts, and the
@@ -68,21 +68,14 @@ export function watchReads(
   signing: () => boolean,
 ): RenderContext["missed"] {
   const { main } = context;
-  const parts = new Set<HTMLElement | undefined>();
-  let opening: AbortController | undefined;
-  context.clearMissed = (part) => {
-    if (part) parts.delete(part);
-    else parts.clear();
-    if (!parts.size) opening?.abort();
-  };
+  const opening = new AbortController();
+  const signal = AbortSignal.any([context.signal, opening.signal]);
+  context.clearMissed = () => opening.abort();
   let notice: HTMLElement | undefined;
-  let line: HTMLElement;
-  let asking = false;
   let used = false;
-  const edited = new Set<Node>();
   context.allowRedraw = async () => {
     if (signing() || document.querySelector("dialog[open]")) return false;
-    if (![...edited].some((field) => field.isConnected)) return true;
+    if (!context.hasUnsavedText?.()) return true;
     return await confirmSheet(context, {
       title: "Leave without saving?",
       lines: ["This page will read again. Unsaved changes will be lost."],
@@ -92,48 +85,45 @@ export function watchReads(
     }) && !signing();
   };
   const root = document.documentElement;
-  const show = (message: string, signal: AbortSignal) => {
-    if (!notice) {
-      line = el("p", { "aria-live": "polite" });
-      notice = el(
-        "section",
-        { class: "page-status", "aria-label": "Page status" },
-        line,
-        retryReading(context),
-      );
-      main.after(notice);
-      let height = 0;
-      const size = new ResizeObserver(() => {
-        const nextHeight = notice!.offsetHeight;
-        root.style.setProperty("--page-status", `${nextHeight}px`);
-        const grew = nextHeight > height;
-        height = nextHeight;
-        const active = document.activeElement;
-        if (!grew || !active || active === document.body || notice!.contains(active) ||
-            active.matches("h1") || getComputedStyle(notice!).position !== "fixed") return;
-        const { top, bottom } = active.getBoundingClientRect();
-        const overlap = bottom - notice!.getBoundingClientRect().top;
-        if (overlap > 0 && top > 0) scrollBy(0, Math.min(top, overlap));
-      });
-      size.observe(notice);
-      signal.addEventListener("abort", () => {
-        size.disconnect();
-        notice!.remove();
-        notice = opening = undefined;
-        asking = false;
-        root.style.removeProperty("--page-status");
-      });
-    }
+  const show = () => {
+    const line = el("p", { "aria-live": "polite" });
+    notice = el(
+      "section",
+      { class: "page-status", "aria-label": "Page status" },
+      line,
+      retryReading(context),
+      button("Close notice", context.clearMissed!),
+    );
+    main.after(notice);
+    let height = 0;
+    const size = new ResizeObserver(() => {
+      const nextHeight = notice!.offsetHeight;
+      root.style.setProperty("--page-status", `${nextHeight}px`);
+      const grew = nextHeight > height;
+      height = nextHeight;
+      const active = document.activeElement;
+      if (!grew || !active || active === document.body || notice!.contains(active) ||
+          active.matches("h1") || getComputedStyle(notice!).position !== "fixed") return;
+      const { top, bottom } = active.getBoundingClientRect();
+      const overlap = bottom - notice!.getBoundingClientRect().top;
+      if (overlap > 0 && top > 0) scrollBy(0, Math.min(top, overlap));
+    });
+    size.observe(notice);
+    signal.addEventListener("abort", () => {
+      size.disconnect();
+      notice!.remove();
+      root.style.removeProperty("--page-status");
+    });
     // A screen reader reads a change of a region that it already knows.
     setTimeout(() => {
-      if (!signal.aborted && line.textContent !== message) line.textContent = message;
+      if (!signal.aborted) line.textContent = `The server is starting. ${GAP}`;
     }, 50);
+    return line;
   };
   for (const kind of ["input", "click"])
     main.addEventListener(
       kind,
       ({ type, target }) => {
-        if (type === "input" && target instanceof Node) edited.add(target);
         used ||=
           type === "input" ||
           (target as Element).closest("button, summary") !== null;
@@ -156,7 +146,7 @@ export function watchReads(
       (!main.contains(active) || active!.matches("h1"))
     );
   };
-  const poll = async (at: number, signal: AbortSignal) => {
+  const poll = async (at: number, line: HTMLElement) => {
     for (;;) {
       const wait = Math.max(1000, at - Date.now());
       await new Promise((resolve) => setTimeout(resolve, wait));
@@ -174,18 +164,13 @@ export function watchReads(
       if (signal.aborted || !context.live()) return;
       if (!reason && free())
         navigate(currentTarget(), { replace: true, again: true });
-      else show(FAILED + reason, signal);
+      else line.textContent = `The server was starting when this page opened. ${GAP}${reason}`;
       return;
     }
   };
-  return (error, part) => {
-    if (!context.live() || context.signal.aborted || !isStarting(error)) return;
-    parts.add(part);
-    if (asking) return;
-    asking = true;
-    const signal = AbortSignal.any([context.signal, (opening ??= new AbortController()).signal]);
-    show(`The server is starting. ${FAILED}`, signal);
-    void poll(startAt(error), signal).finally(() => { if (!signal.aborted) asking = false; });
+  return (error) => {
+    if (notice || signal.aborted || !context.live() || !isStarting(error)) return;
+    void poll(startAt(error), show());
   };
 }
 const isStarting = (error: unknown) =>
