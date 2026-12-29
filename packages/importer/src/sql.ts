@@ -36,7 +36,6 @@ import {
   createEvent,
   identityFromSeed,
   isHttpsAddress,
-  isLanguageTag,
   prepareAdmission,
   prepareSelection,
   utf8,
@@ -600,10 +599,7 @@ function language(row: Row): string {
   const tag = text(row.tag);
   if (tag === null || tag === "")
     throw new SourceRowError("The source language lacks a language tag.");
-  const normalized = tag.toLowerCase();
-  if (!isLanguageTag(normalized))
-    throw new SourceRowError(`Invalid source language tag: ${tag}`);
-  return normalized;
+  return tag.toLowerCase();
 }
 
 function extract(

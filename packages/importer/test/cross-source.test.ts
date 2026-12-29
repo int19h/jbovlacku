@@ -281,10 +281,11 @@ test("a gloss language learned by reuse still distinguishes a new SQL publicatio
   assert.equal((await batches.sql(1)).entry.selected, first.selected);
 });
 
-test("an invalid SQL gloss language never teaches the journal", async (t) => {
-  const source = (tag: string, changed = false) => (sql: string) => sql
+test("SQL validates gloss language syntax without restricting numbered place evidence", async (t) => {
+  const source = (tag: string, changed = false, place = 0) => (sql: string) => sql
     .replace("2\ten\tEnglish", `20\t${tag}\tAmerican English\tgli\tAmerican English\tLojban\t\\N\r\n2\ten\tEnglish`)
     .replace("4\t2\trun\t", "4\t20\trun\t")
+    .replace("4\t4\t0\r\n", `4\t4\t${place}\r\n`)
     .replace("runs on surface", changed ? "runs along surface" : "runs on surface");
   await t.test("first import and repeat", async () => {
     const batches = await stagedImports();
@@ -316,6 +317,23 @@ test("an invalid SQL gloss language never teaches the journal", async (t) => {
     assert.equal(fixed.report.revised, 0);
     assert.equal(fixed.entry.selected, second.selected);
     assert.equal(fixed.entry.versions.length, 2);
+  });
+  await t.test("numbered place and definition edit", async () => {
+    const batches = await stagedImports();
+    const first = await batches.sqlCapture(source("en_US", false, 2), { languages: 5 });
+    assert.equal(first.estimate.new_publication_count, 4);
+    assert.equal(first.report.added, 4);
+    assert.deepEqual(first.report.unresolved, []);
+    assert.deepEqual(first.entry.versions[0].comparison.sqlKeywords?.values, [
+      { place: 2, word: "run", meaning: null, language: "en_us" },
+    ]);
+
+    const edited = await batches.sqlCapture(source("en_US", true, 2), { languages: 5 });
+    assert.equal(edited.estimate.new_publication_count, 1);
+    assert.equal(edited.report.revised, 1);
+    assert.deepEqual(edited.report.unresolved, []);
+    assert.notEqual(edited.entry.selected, first.entry.selected);
+    assert.equal(edited.entry.versions.length, 2);
   });
 });
 
