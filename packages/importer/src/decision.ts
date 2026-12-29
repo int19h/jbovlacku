@@ -1,3 +1,4 @@
+import { contentHash, inspectHostStoredBody, omitDefinitionDefaults, utf8 } from "../../core/src/index.ts";
 import { canonical, type Carrier } from "./index.ts";
 
 const FIELDS = [
@@ -62,17 +63,10 @@ export function decidePublication(
       canonical(comparison.sqlKeywords.values) === canonical(incoming.sqlKeywords.values)
     );
   });
-  // Only SQL can distinguish a full match from one with unknown keyword evidence.
-  const exact = incoming.sqlKeywords
-    ? matches.filter(({ comparison }) =>
-        comparison.sqlKeywords && canonical(comparison.lexical) === canonical(incoming.lexical),
-      )
-    : [];
-  const candidates = exact.length ? exact : matches;
   const match =
-    candidates.find(({ event }) => event === selected) ??
-    (candidates.length === 1 ? candidates[0] : undefined);
-  if (!match) return { kind: candidates.length ? "ambiguous" : "publish" };
+    matches.find(({ event }) => event === selected) ??
+    (matches.length === 1 ? matches[0] : undefined);
+  if (!match) return { kind: matches.length ? "ambiguous" : "publish" };
   const prior = match.comparison;
   return {
     kind: match.event === selected ? "reused" : "reverted",
@@ -84,6 +78,20 @@ export function decidePublication(
       sqlKeywords: prior.sqlKeywords ?? incoming.sqlKeywords,
     },
   };
+}
+
+/** Check the unsigned draft with the same core schema used for signed bodies. */
+export function checkDefinition(body: Carrier["body"], word: string, issuer: string): void {
+  const bytes = utf8(canonical(omitDefinitionDefaults(body)));
+  if (bytes.length > 256 * 1024)
+    throw new Error("The retained definition and source history exceed the 256 KiB body limit.");
+  const checked = inspectHostStoredBody({
+    version: 1, issuer, previous: [], nonce: "0".repeat(32),
+    action: { kind: "definition.publish", word, language: body.language, parents: [], origin: "import" },
+    content: { hash: contentHash(bytes), bytes: bytes.length },
+  }, bytes);
+  if (checked.availability !== "valid")
+    throw new Error(`Draft does not satisfy version 1 action and body rules. ${checked.reason}`);
 }
 
 export function revisionParents(

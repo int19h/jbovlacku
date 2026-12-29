@@ -67,11 +67,12 @@ Existing source files remain immutable at their hash paths. The command refuses 
 
 Changed known lexical fields create revisions with valid parent links. Source reversions reuse an earlier matching publication. Missing fields and absent rows never erase prior evidence or prove source deletion.
 
-A unique exact lexical digest takes priority over poorer compatible historical versions. Without an exact match, a poorer capture can match prior publications through jointly known fields. The importer requires no known field conflicts and exactly one matching prior revision.
+The importer keeps the current publication if all jointly known fields agree.
+Otherwise it returns to an earlier publication only if exactly one fits.
 
 The importer retains the chosen prior revision's richer field evidence. Different coverage does not establish that omitted fields stayed unchanged. The archived observation preserves the poorer capture as separate evidence.
 
-If multiple prior revisions match, the report marks the reversion unresolved. The current selection and richer evidence remain unchanged. This result does not assert which historical revision the partial capture represents.
+If the current publication conflicts and multiple earlier publications match, the report marks the reversion unresolved. The current selection and richer evidence remain unchanged. This result does not assert which historical revision the partial capture represents.
 
 Problem rows remain in the exact source archive. The report marks the proposal incomplete and names each unresolved row's source ID, source position, and reason. Valid rows continue through the same batch.
 
@@ -192,7 +193,7 @@ It does not load or start a service. Compare the exported carriers before using 
 Both commands use the same rule to keep, return to, or publish a definition.
 The journal keeps each publication's comparison values separately from its signed record.
 SQL can add place numbers and keyword languages to those values.
-If an older state matches several publications, the importer keeps the selection and reports the ambiguity.
+If only earlier publications match and several fit, the importer keeps the selection and reports the ambiguity.
 Failed and ambiguous rows do not enter the successful observation history.
 
 Both commands append a run record and retain separate observations for source reversions.

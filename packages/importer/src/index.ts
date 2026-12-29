@@ -1,5 +1,6 @@
 import {
   ambiguousReturn,
+  checkDefinition,
   coverage,
   decidePublication,
   revisionParents,
@@ -676,6 +677,9 @@ export function importCapture(options: ImportOptions): ImportResult {
         version.carrier.envelope.id, version,
       ]));
       const current = entry && versions.get(entry.selected);
+      const body = definition(row, id, manifest, current, kind, account);
+      const word = wordId(body.word);
+      checkDefinition(body, word, importer);
       const incoming = { lexical };
       const decision = decidePublication(incoming, entry?.selected,
         [...versions].map(([event, version]) => ({ event, comparison: version.comparison })),
@@ -699,8 +703,6 @@ export function importCapture(options: ImportOptions): ImportResult {
       }
       let disposition: "revised" | "added" | "enriched-observation" | "reused" | "reverted";
       if (decision.kind === "publish") {
-        const body = definition(row, id, manifest, current, kind, account);
-        const word = wordId(body.word);
         const latestFirst = function* () {
           for (const observation of [...(entry?.observations ?? [])].reverse())
             yield versions.get(observation.publication)!.carrier;

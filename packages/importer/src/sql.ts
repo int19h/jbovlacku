@@ -1,5 +1,6 @@
 import {
   ambiguousReturn,
+  checkDefinition,
   coverage,
   decidePublication,
   revisionParents,
@@ -35,7 +36,7 @@ import {
   createEvent,
   identityFromSeed,
   isHttpsAddress,
-  omitDefinitionDefaults,
+  isLanguageTag,
   prepareAdmission,
   prepareSelection,
   utf8,
@@ -599,7 +600,10 @@ function language(row: Row): string {
   const tag = text(row.tag);
   if (tag === null || tag === "")
     throw new SourceRowError("The source language lacks a language tag.");
-  return tag.toLowerCase();
+  const normalized = tag.toLowerCase();
+  if (!isLanguageTag(normalized))
+    throw new SourceRowError(`Invalid source language tag: ${tag}`);
+  return normalized;
 }
 
 function extract(
@@ -958,6 +962,7 @@ function planDefinition(
   journal: DatabaseSync,
   id: number,
   manifest: SqlManifest,
+  importer: string,
   result: SqlReport,
 ) {
   const rows = getRows(stage, "definitions", "source_id", id);
@@ -999,18 +1004,17 @@ function planDefinition(
     result.notices.push(
       `Definition ${id}: attribution or source dates changed. This provenance observation does not create a lexical edit.`,
     );
-  if (decision.kind === "publish") {
-    if (current)
-      body.sources.push({
-        label: "Prior imported source version",
-        url: null,
-        event: selected,
-        locator: `definitions/definitionid=${id}`,
-      });
-    if (Buffer.byteLength(canonical(omitDefinitionDefaults(body))) > 256 * 1024)
-      throw new SourceRowError(
-        "The retained definition and source history exceed the 256 KiB body limit.",
-      );
+  if (decision.kind === "publish" && current)
+    body.sources.push({
+      label: "Prior imported source version",
+      url: null,
+      event: selected,
+      locator: `definitions/definitionid=${id}`,
+    });
+  try {
+    checkDefinition(body, word, importer);
+  } catch (error) {
+    throw new SourceRowError(error instanceof Error ? error.message : String(error));
   }
   return { body, word, comparison, lexicalDigest, prior: selected, decision, row: rows[0] };
 }
@@ -1586,6 +1590,7 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
           journal,
           group.source_id as number,
           manifest,
+          importer,
           report(),
         );
         plannedRecords.add(group.source_id as number);
@@ -1656,7 +1661,7 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
         journal.exec("SAVEPOINT source_row");
         try {
           const { body, word, comparison, lexicalDigest, prior, decision, row } =
-            planDefinition(stage, journal, id, manifest, result);
+            planDefinition(stage, journal, id, manifest, importer, result);
           let selected: string;
           let disposition: "added" | "revised" | "reused" | "reverted";
           if (decision.kind !== "publish") {
