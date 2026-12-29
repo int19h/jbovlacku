@@ -332,7 +332,10 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
             signature: "A" + original.envelope.signature.slice(1),
           }
         : mode === "invalid action"
-          ? signHeader(seed, { ...original.envelope.header, action: { kind: "identity.transfer", successor: false } })
+          ? signHeader(seed, {
+              ...original.envelope.header,
+              action: { kind: "identity.transfer", successor: false },
+            })
           : original.envelope;
     await page.route(
       "**/api/v1/{identity-heads,events,identities}/**",
@@ -402,7 +405,11 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
         pending: true,
       });
     if (mode === "invalid action")
-      expect(outcome).toMatchObject({ saved: 1, frontier: [envelope.id], invalid: [envelope.id] });
+      expect(outcome).toMatchObject({
+        saved: 1,
+        frontier: [envelope.id],
+        invalid: [envelope.id],
+      });
     if (mode === "rediscovery")
       expect(outcome).toMatchObject({
         saved: 1,
@@ -423,7 +430,11 @@ async function openHarness(page: Page) {
   );
   await page.goto("/history-load-fixture");
 }
-async function browserRead(page: Page, identity: string, quota = false) {
+async function browserRead(
+  page: Page,
+  identity: string,
+  quota: boolean | "complete" = false,
+) {
   return page.evaluate(
     async ({ corePath, identity, quota }) => {
       const core = await import(corePath);
@@ -436,7 +447,14 @@ async function browserRead(page: Page, identity: string, quota = false) {
       const put = IDBObjectStore.prototype.put;
       if (quota)
         IDBObjectStore.prototype.put = function (value, key) {
-          if (this.name === "ownhistory")
+          if (
+            quota === "complete"
+              ? this.name === "keys" &&
+                key === ownLoadKey(identity) &&
+                value.complete &&
+                !value.pending
+              : this.name === "ownhistory"
+          )
             throw new DOMException("Full disk", "QuotaExceededError");
           return put.call(this, value, key);
         };
@@ -775,4 +793,82 @@ test("a previously prepared choice cannot sign after another tab starts an unfin
     queued: 0,
     error: expect.stringContaining("Finish loading"),
   });
+});
+
+test("a resumed load checks fresh heads even when its saved pages close the previous graph", async ({
+  page,
+}) => {
+  await initializeCore(
+    await readFile("packages/core/generated/jvc_runtime_bg.wasm"),
+  );
+  const seed = new Uint8Array(32).fill(75);
+  const identity = identityFromSeed(seed);
+  const parent = createEvent(
+    seed,
+    [],
+    nonce(1),
+    {
+      kind: "judgment.set",
+      target: target(1),
+      value: "bless",
+    },
+    null,
+  ).envelope;
+  let branch = parent;
+  for (let n = 2; branch.id >= parent.id; n++)
+    branch = createEvent(
+      seed,
+      [],
+      nonce(n),
+      {
+        kind: "judgment.set",
+        target: target(n),
+        value: "curse",
+      },
+      null,
+    ).envelope;
+  let restarted = false;
+  let heads = 0;
+  await openHarness(page);
+  await page.route(
+    "**/api/v1/{identity-heads,events,identities}/**",
+    (route) => {
+      const url = new URL(route.request().url());
+      const pin = restarted ? secondSnapshot : snapshot;
+      if (url.pathname.includes("/identity-heads/")) {
+        heads++;
+        return route.fulfill({
+          json: {
+            identity,
+            snapshot: pin,
+            heads: restarted ? [branch.id, parent.id] : [parent.id],
+            next: null,
+          },
+        });
+      }
+      if (url.pathname.includes("/events/"))
+        return route.fulfill({ json: branch });
+      return route.fulfill({
+        json: {
+          identity,
+          snapshot: pin,
+          history: "accepted",
+          envelopes: restarted ? [] : [parent],
+          next: null,
+        },
+      });
+    },
+  );
+  expect(await browserRead(page, identity, "complete")).toMatchObject({
+    saved: 1,
+    pending: true,
+  });
+  restarted = true;
+  await page.reload();
+  expect(await browserRead(page, identity)).toMatchObject({
+    saved: 2,
+    frontier: [branch.id, parent.id],
+    pending: false,
+  });
+  expect(heads).toBe(2);
 });

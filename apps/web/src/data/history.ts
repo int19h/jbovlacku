@@ -178,6 +178,8 @@ async function readOwnHistory(
     };
   };
   const remote = !!options.peer;
+  const beforeRemote = remote ? new Map(verified) : null;
+  const invalidBeforeRemote = remote ? [...invalidActions] : [];
   const deadline = remote ? AbortSignal.timeout(120000) : undefined;
   const request = {
     peer: options.peer,
@@ -202,6 +204,7 @@ async function readOwnHistory(
     let pages = 0;
     let mayUseWarmHead = warm && missing.length === 0;
     let lastCaptureSize = verified.size;
+    let resumed = !fresh && capture.snapshot !== null;
     const fetched: Envelope[] = [];
     const saveRecords = async (records: CheckedOwn[], after = capture.after) => {
       capture = { ...capture, after };
@@ -222,7 +225,8 @@ async function readOwnHistory(
     };
     const captureAgain = () => {
       capture = { ...capture, snapshot: null, headAfter: undefined, capturedAt: Date.now() };
-      pages = 0;
+      if (!remote) pages = 0;
+      resumed = false;
     };
     let answered = !fresh;
     try {
@@ -280,7 +284,8 @@ async function readOwnHistory(
           while (({ missing, frontier } = walk(capture.observed)).missing.length) {
             for (const id of missing) if (!verified.has(id)) await single(id);
           }
-          if (!remote && verified.size !== lastCaptureSize && Date.now() - capture.capturedAt >= REQUEST_MS) {
+          if (!remote && (resumed ||
+            (verified.size !== lastCaptureSize && Date.now() - capture.capturedAt >= REQUEST_MS))) {
             lastCaptureSize = verified.size;
             captureAgain();
             continue;
@@ -295,10 +300,18 @@ async function readOwnHistory(
           break;
         } catch (error) {
           if (!snapshotExpired(error)) throw error;
-          expiries = verified.size > lastSaved ? 0 : expiries + 1;
+          expiries = !remote && verified.size > lastSaved ? 0 : expiries + 1;
           lastSaved = verified.size;
           if (expiries >= SNAPSHOT_SCAN_ATTEMPTS)
-            throw new Error("The server snapshots kept expiring. Retry to finish loading your history.");
+            throw new Error("Own history is incomplete because the server snapshots kept expiring. Retry before signing.");
+          if (beforeRemote) {
+            verified.clear();
+            for (const [id, record] of beforeRemote) verified.set(id, record);
+            invalidActions.clear();
+            for (const id of invalidBeforeRemote) invalidActions.add(id);
+            capture = { ...capture, after: null, observed: [] };
+            fetched.length = 0;
+          }
           captureAgain();
         }
       }

@@ -1033,6 +1033,10 @@ test("own registers inherit only the accepted transfer ancestry across two hando
     },
     "/api/v1/identities/": (url) => {
       assert.equal(url.searchParams.get("snapshot"), snapshot);
+      if (url.searchParams.get("envelopes") === "1")
+        return { snapshot, history: "accepted", identity: current,
+          envelopes: (head === clear.id ? [secondAccept, clear] : [secondAccept])
+            .sort((a, b) => a.id.localeCompare(b.id)), next: null };
       assert.equal(url.searchParams.get("view"), view);
       const issuer = decodeURIComponent(url.pathname.split("/").at(-1)!);
       return {
@@ -1058,6 +1062,12 @@ test("own registers inherit only the accepted transfer ancestry across two hando
       meta.set(key, value),
     list: async (name: string) =>
       name === "ownhistory" ? [...local.values()] : [],
+    saveOwnLoad: async (_issuer: string, state: object, pending: unknown, events: (typeof first)[]) => {
+      for (const event of events) local.set(event.id, event);
+      const next = { ...state, pending, revision: crypto.randomUUID() };
+      meta.set(`own-load:${current}`, next);
+      return next;
+    },
     restoreServerOwn: async (_issuer: string, events: (typeof first)[]) => {
       for (const event of events) local.set(event.id, event);
       return [head];
