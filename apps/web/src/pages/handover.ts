@@ -466,6 +466,7 @@ export async function handoverPage(
     }
     // Lifecycle state comes from the complete authenticated union, including fetched branches.
     for (const envelope of history.events.values()) {
+      if (history.invalidActions?.has(envelope.id)) continue;
       if (envelope.header.action.kind === "identity.transfer")
         existingTransfer = {
           id: envelope.id,
@@ -486,7 +487,8 @@ export async function handoverPage(
     }
     const transferIds = new Set([
       ...[...history.events.values()]
-        .filter((event) => event.header.action.kind === "identity.transfer")
+        .filter((event) => !history.invalidActions?.has(event.id) &&
+          event.header.action.kind === "identity.transfer")
         .map((event) => event.id),
       ...knowledge.flatMap((k) => k.transfers.map((t) => t.id)),
     ]);
@@ -547,6 +549,7 @@ export async function handoverPage(
       transfer = history.events.get(existingTransfer.id) ?? null;
       if (
         !transfer ||
+        history.invalidActions?.has(transfer.id) ||
         transfer.id !== existingTransfer.id ||
         transfer.header.issuer !== old.identity ||
         transfer.header.action.kind !== "identity.transfer" ||
@@ -562,6 +565,7 @@ export async function handoverPage(
       successorRevision = successorHistory.revision;
       for (const event of successorHistory.events.values())
         if (
+          !successorHistory.invalidActions?.has(event.id) &&
           event.header.action.kind === "identity.accept" &&
           event.header.action.transfer === existingTransfer.id
         )

@@ -134,7 +134,7 @@ export class OwnState {
     return read;
   }
   private loading: { identity: string; registers?: boolean; result: Promise<OwnHistory> } | null = null;
-  load(identity: string, options: { offline?: boolean; registers?: boolean; signal?: AbortSignal }) {
+  load(identity: string, options: { offline?: boolean; registers?: boolean; signal?: AbortSignal; probe?: boolean }) {
     const loading = this.loading;
     const share = !options.offline && !options.signal;
     if (share && loading?.identity === identity && (loading.registers || !options.registers))

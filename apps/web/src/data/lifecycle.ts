@@ -446,6 +446,7 @@ export async function fetchBranches(
     if (k.outcome !== "complete" || !k.snapshot) continue;
     for (;;) {
       const learned = new Map<string, Envelope>();
+      const invalid = new Set<string>();
       const context = scanContexts.get(k);
       const pending = k.heads.filter((h) => !history.events.has(h));
       try {
@@ -468,7 +469,8 @@ export async function fetchBranches(
               peer: k.peer,
               signal: context?.budget.signal ?? signal,
             });
-            verifyEnvelope(utf8(JSON.stringify(envelope)));
+            if (!verifyEnvelope(utf8(JSON.stringify(envelope))).action_valid)
+              invalid.add(id);
           } catch (error) {
             if (snapshotExpired(error) || error instanceof ScanIncomplete)
               throw error;
@@ -523,6 +525,7 @@ export async function fetchBranches(
         ...learned.values(),
       ], (revision) => { history.revision = revision; }, history.revision);
       for (const [id, envelope] of learned) history.events.set(id, envelope);
+      if (invalid.size) history.invalidActions = new Set([...history.invalidActions ?? [], ...invalid]);
       fetched += learned.size;
       break;
     }

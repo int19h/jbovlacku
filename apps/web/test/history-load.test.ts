@@ -4,6 +4,7 @@ import {
   createEvent,
   identityFromSeed,
   initializeCore,
+  signHeader,
 } from "../../../packages/core/src/index.ts";
 import { corePath } from "./helpers.ts";
 
@@ -305,6 +306,7 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
     "absent",
     "missing parent",
     "bad signature",
+    "invalid action",
     "quota",
     "rediscovery",
   ] as const;
@@ -329,7 +331,9 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
             ...original.envelope,
             signature: "A" + original.envelope.signature.slice(1),
           }
-        : original.envelope;
+        : mode === "invalid action"
+          ? signHeader(seed, { ...original.envelope.header, action: { kind: "identity.transfer", successor: false } })
+          : original.envelope;
     await page.route(
       "**/api/v1/{identity-heads,events,identities}/**",
       (route) => {
@@ -397,6 +401,8 @@ test("absent, missing, unverified, and unsaved history stay distinct", async ({
         frontier: null,
         pending: true,
       });
+    if (mode === "invalid action")
+      expect(outcome).toMatchObject({ saved: 1, frontier: [envelope.id], invalid: [envelope.id] });
     if (mode === "rediscovery")
       expect(outcome).toMatchObject({
         saved: 1,
@@ -436,8 +442,11 @@ async function browserRead(page: Page, identity: string, quota = false) {
         };
       let frontier = null;
       let error;
+      let invalid: string[] = [];
       try {
-        frontier = (await loadOwnHistory(store, identity)).frontier;
+        const result = await loadOwnHistory(store, identity);
+        frontier = result.frontier;
+        invalid = [...(result.invalidActions ?? [])];
       } catch (failure) {
         error = String(failure);
       } finally {
@@ -451,6 +460,7 @@ async function browserRead(page: Page, identity: string, quota = false) {
         frontier,
         error,
         saved,
+        invalid,
         pending: !!(
           await store.get(
             "keys",

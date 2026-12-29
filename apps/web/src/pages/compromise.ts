@@ -334,11 +334,12 @@ export async function compromisePage(
     const limitLine = el("p", { class: "meta", "aria-live": "polite" });
     for (const envelope of order) {
       const transport = index.get(envelope.id) ?? { envelope, body: null };
-      const described = describeTransport(transport);
-      const kind = envelope.header.action.kind;
+      const action = history.invalidActions?.has(envelope.id) ? null : envelope.header.action;
+      const described = action ? describeTransport(transport) : { action: "Record with an invalid action", subject: "" };
+      const kind = action?.kind ?? "";
       const target =
-        typeof envelope.header.action.target === "string"
-          ? envelope.header.action.target
+        typeof action?.target === "string"
+          ? action.target
           : "";
       const own =
         loadedText.get(envelope.id) ?? plainOf(transport.body, kind) ?? "";
@@ -623,6 +624,7 @@ export async function compromisePage(
     const { peers } = configuredPeers(app);
     const current = await app.own.load(identity, {
       offline,
+      probe: identity !== app.session.identity,
       signal: context.signal,
     });
     if (!current.complete)
