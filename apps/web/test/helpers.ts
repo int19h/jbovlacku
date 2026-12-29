@@ -399,3 +399,18 @@ export async function press(page: Page, control: Locator, how: Press) {
   await page.mouse.down();
   return () => page.mouse.up();
 }
+
+/** Opens the app's database as a made-up next version of the app does. */
+export async function openNextVersion(page: Page) {
+  await page.evaluate(async () => {
+    const { LocalStore, databaseSteps } = await import(
+      String("/src/data/store.ts")
+    );
+    const next = new LocalStore("jbovlacku", [
+      ...databaseSteps,
+      (db: IDBDatabase) => db.createObjectStore("next"),
+    ]);
+    await next.database;
+    (window as any).nextStore = next;
+  });
+}

@@ -423,33 +423,32 @@ test("the person page counts a rule as the reader's own when the ranking inputs 
   );
 });
 
-test("a rule saved before this browser had a key is described as such", async ({
+test("an anonymous reader keeps a private block and personal scores after reload", async ({
   page,
 }) => {
-  const subject = fixture().identities.curator;
-  await page.goto("/identity");
-  await page.evaluate(async (subject) => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
+  const fx = fixture();
+  await page.goto("/about");
+  await page.evaluate(async (curator) => {
+    const { LocalStore, emptyOverlay } = await import(String("/src/data/store.ts"));
     const store = new LocalStore();
-    const overlay = await store.overlay();
-    overlay.trust.push({
-      issuer: "local",
-      subject,
-      scope: { kind: "*", word: "*", language: "*" },
-      value: "heed",
-      weight: null,
+    await store.setPreferences({ viewMode: "personal" });
+    await store.setOverlay({
+      ...emptyOverlay(),
+      blocked: [{
+        identity: curator,
+        scope: { kind: "*", word: "*", language: "*" },
+        saved_name: { name: "Curator", at: "2026-12-24T00:00:00.000Z" },
+      }],
     });
-    await store.setOverlay(overlay);
-  }, subject);
-  await page.goto(`/identity/${encodeURIComponent(subject)}`);
-  await expect(choicesLine(page)).toHaveText(
-    "Private rules saved before this browser had a key: Trusted privately for all judgments. They move to your key when you create or restore one, unless your key already has a rule for the same person and scope. That rule then takes priority. Manage on the Trust page",
-  );
-  await page.goto("/trust");
-  await expect(
-    page.locator("main .row", { hasText: "all judgments" }),
-  ).toContainText(
-    "This rule was saved before this browser had a key. It moves to your key when you create or restore one, unless your key already has a rule for the same person and scope. That rule then takes priority.",
+  }, fx.identities.curator);
+  await page.goto("/word/cukta");
+  await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
+  const curated = page.locator("article.definition").filter({
+    has: page.locator(`a[href="/definition/${encodeURIComponent(fx.definitions.cukta1)}"]`),
+  });
+  await expect(curated.locator(".score")).toHaveAttribute(
+    "aria-label",
+    /^Score 0: 0 for, 0 against, \d+ reviewers?, in your personal view$/,
   );
 });
 

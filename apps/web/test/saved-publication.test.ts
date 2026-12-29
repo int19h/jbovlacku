@@ -35,6 +35,7 @@ async function savedView(page: Page, failure = "none") {
         stopped: false,
         transport: "{}",
         label: { action: "signed record", subject: String(order), href: "/" },
+        recipients: {},
         peers: {
           self: {
             ...freshPeer(),

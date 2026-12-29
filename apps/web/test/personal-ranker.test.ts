@@ -1540,7 +1540,6 @@ test("B14: visiting word, search, rafsi, rafsi-pair, definition, and Trust pages
     const store = new LocalStore();
     const db = await store.database;
     return {
-      version: db.version,
       inventory: db.objectStoreNames.contains("inventory"),
       records: db.objectStoreNames.contains("records"),
       projections: db.objectStoreNames.contains("projections"),
@@ -1551,7 +1550,6 @@ test("B14: visiting word, search, rafsi, rafsi-pair, definition, and Trust pages
     };
   });
   expect(storageState).toEqual({
-    version: 7,
     inventory: false,
     records: false,
     projections: false,

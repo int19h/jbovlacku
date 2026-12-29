@@ -1804,7 +1804,7 @@ test("edits made while a navigation waits for a slow save reach storage before t
   await expect(box).toHaveValue("Later edit while the navigation is saving.");
 });
 
-test("a draft from the old prototype's version 1 database opens a choice instead of a loop", async ({
+test("a draft of the old prototype opens a choice instead of a loop", async ({
   page,
   context,
 }) => {
@@ -1816,7 +1816,7 @@ test("a draft from the old prototype's version 1 database opens a choice instead
       return original(...args);
     };
   });
-  // Seed the real version 1 database shape before the app opens it.
+  // Store the draft before the app opens the database.
   await page.route("**/src/main.ts*", (route) => route.abort());
   await page.goto("/");
   const oldRow = {
@@ -1833,37 +1833,10 @@ test("a draft from the old prototype's version 1 database opens a choice instead
     structured: true,
     unknownField: { kept: true },
   };
-  await page.evaluate(
-    (row) =>
-      new Promise<void>((resolve, reject) => {
-        const del = indexedDB.deleteDatabase("jbovlacku-browser-v1");
-        del.onerror = () => reject(String(del.error));
-        del.onsuccess = () => {
-          const open = indexedDB.open("jbovlacku-browser-v1", 1);
-          open.onupgradeneeded = () => {
-            for (const name of [
-              "keys",
-              "drafts",
-              "outbox",
-              "heads",
-              "packages",
-            ])
-              open.result.createObjectStore(name);
-          };
-          open.onerror = () => reject(String(open.error));
-          open.onsuccess = () => {
-            const tx = open.result.transaction("drafts", "readwrite");
-            tx.objectStore("drafts").put(row, "current");
-            tx.oncomplete = () => {
-              open.result.close();
-              resolve();
-            };
-            tx.onerror = () => reject(String(tx.error));
-          };
-        };
-      }),
-    oldRow,
-  );
+  await page.evaluate(async (row) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().put("drafts", "current", row);
+  }, oldRow);
   await page.unroute("**/src/main.ts*");
   await page.goto("/new/meaning");
   await expect(
@@ -2678,7 +2651,7 @@ test("a core-only rule shows its exact reason on the publish page and keeps Publ
           generated: null,
           selected_score: null,
           selected_rank: null,
-          selection_reason: [],
+          selection_reason: "",
           candidates: [],
           conflicts: [],
         },

@@ -7,6 +7,7 @@ import {
   fixture,
   tickHandoverApprovals,
   openWord,
+  openNextVersion,
   PASSPHRASE,
   failLifecycleListener,
 } from "./helpers.ts";
@@ -766,73 +767,54 @@ test("a key restored into fresh storage signs a notice about its server history"
   await fresh.close();
 });
 
-test("a migrated row keeps fresh receipt evidence recorded while its old receipt was being checked", async ({
+test("a handover does not start its second signature after another tab upgrades", async ({
   page,
+  context,
 }) => {
-  await page.goto("/");
-  const result = await page.evaluate(async (corePath) => {
-    const core = await import(corePath);
-    await core.initializeCore();
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const { outboxItem } = await import(String("/src/data/lifecycle.ts"));
-    const seed = new Uint8Array(32).fill(188);
-    const head = core.createEvent(
-      seed,
-      [],
-      "c".repeat(32),
-      { kind: "identity.merge" },
-      null,
-    );
-    const store = new LocalStore(`migration-race-${Date.now()}`);
-    const item = outboxItem(head, "race", 0, {
-      self: { origin: location.origin, base: "/api/v1", label: "self" },
-    });
-    item.migrated = true;
-    item.peers.self.state = "unknown";
-    item.peers.self.receipt = { id: head.envelope.id, admission: "accepted" };
-    await store.put("outbox", item.id, item);
-    let begin: () => void = () => {};
-    const started = new Promise<void>((resolve) => (begin = resolve));
-    let finish: () => void = () => {};
-    const held = new Promise<void>((resolve) => (finish = resolve));
-    const reconcile = store.reconcileMigrated(async () => {
-      begin();
-      await held;
-      return {
-        state: "unknown",
-        error: "Earlier receipt lacks complete evidence.",
-      };
-    });
-    await started;
-    // A delivery attempt records a fresh accepted receipt while the old one is being checked.
-    await store.mergeOutbox(item.id, (stored: any) => ({
-      ...stored,
-      peers: {
-        ...stored.peers,
-        self: {
-          ...stored.peers.self,
-          state: "accepted",
-          error: null,
-          receipt: {
-            id: head.envelope.id,
-            admission: "accepted",
-            proof: "fresh",
-          },
-        },
-      },
-    }));
-    finish();
-    await reconcile;
-    const after = await store.get("outbox", item.id);
-    return {
-      state: after.peers.self.state,
-      receipt: after.peers.self.receipt,
-      migrated: after.migrated ?? null,
+  const old = await createIdentity(page);
+  await endorseFirst(page);
+  await acceptFirstSignature(page);
+  await expect(page.locator("#app > [role=status]")).toHaveText(
+    "Your endorsement is published.",
+  );
+  await page.getByRole("link", { name: /key (unlocked|locked)/ }).click();
+  await page.getByRole("link", { name: "Start" }).click();
+  await createSuccessor(page);
+  const sign = page.getByRole("button", { name: "Sign the handover" });
+  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  await expect(sign).toBeEnabled();
+  await page.evaluate(() => {
+    const original = crypto.subtle.sign.bind(crypto.subtle);
+    const state = { calls: 0, release: () => {} };
+    const held = new Promise<void>((resolve) => (state.release = resolve));
+    (window as any).heldSignature = state;
+    crypto.subtle.sign = async (...args) => {
+      state.calls++;
+      if (state.calls === 1) await held;
+      return original(...args);
     };
-  }, corePath);
-  expect(result.state).toBe("accepted");
-  expect(result.receipt.proof).toBe("fresh");
-  expect(result.migrated).toBeNull();
+  });
+  const calls = () => page.evaluate(() => (window as any).heldSignature.calls);
+  await sign.click();
+  try {
+    await expect.poll(calls).toBe(1);
+    const newer = await context.newPage();
+    await newer.goto("/about");
+    await openNextVersion(newer);
+    await expect(page.getByRole("alert")).toContainText("A newer version");
+    await page.evaluate(() => (window as any).heldSignature.release());
+    await expect(page.locator("#app > [role=status]")).toContainText(
+      "Nothing was sent",
+    );
+    expect(await calls()).toBe(1);
+    expect(await newer.evaluate(async () => {
+      const store = (window as any).nextStore;
+      const backup = await store.get("keys", "selected");
+      return [backup.identity, (await store.list("outbox")).length];
+    })).toEqual([old.identity, 1]);
+  } finally {
+    await page.evaluate(() => (window as any).heldSignature.release());
+  }
 });
 
 test("a lost connection, a timeout, or a malformed activity shape after the heads arrived blocks the handover page", async ({

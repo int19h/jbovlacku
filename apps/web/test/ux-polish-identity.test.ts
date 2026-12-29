@@ -388,9 +388,9 @@ test("stored-key unlock keeps concurrency and container errors truthful", async 
   });
   expect(messages.concurrent).toContain("Another backup is still opening.");
   expect(messages.wrong).toContain("That passphrase did not unlock the key.");
-  expect(messages.unsupported).toContain(
-    "This backup format is not supported.",
-  );
+  const newerBackup =
+    "A newer version of this app made this backup. Reload this page to get the newer version, then open the file again. The file stays as it is.";
+  expect(messages.unsupported).toContain(newerBackup);
   await page.evaluate(async (value) => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("keys", "selected", { ...value, version: 2 });
@@ -398,9 +398,7 @@ test("stored-key unlock keeps concurrency and container errors truthful", async 
   await page.goto("/identity");
   await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
   await page.getByRole("button", { name: "Unlock", exact: true }).click();
-  await expect(page.getByRole("alert")).toHaveText(
-    "This backup format is not supported.",
-  );
+  await expect(page.getByRole("alert")).toHaveText(newerBackup);
 });
 
 test("compromise unlock of a stored key uses the stored-key sentence", async ({

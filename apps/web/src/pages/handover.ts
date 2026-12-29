@@ -1153,6 +1153,8 @@ export async function handoverPage(
           kind: "identity.transfer",
           successor: copy.successor,
         });
+        // A newer tab can take over while the first signature is in progress.
+        await app.store.database;
         const accept = await signWith(successorKey, copy.successor, [], {
           kind: "identity.accept",
           transfer: transfer.envelope.id,
