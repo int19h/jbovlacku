@@ -54,7 +54,7 @@ function definition(seedByte: number) {
 }
 
 function fixture() {
-  let policy: WritePolicy = { writes: "open", refusedKeys: new Set() };
+  let policy: WritePolicy = { writes: "open", refusedKeys: new Set(), refusedBodies: new Set<string>() };
   const objects = new Map<string, Uint8Array>();
   const puts: string[] = [];
   const coordinator = new MemoryCoordinator();
@@ -93,10 +93,10 @@ function fixture() {
       policy = next;
     },
     refuse: (key: string) => {
-      policy = { writes: "open", refusedKeys: new Set([key]) };
+      policy = { writes: "open", refusedKeys: new Set([key]), refusedBodies: new Set<string>() };
     },
     stop: () => {
-      policy = { writes: "stopped", refusedKeys: new Set() };
+      policy = { writes: "stopped", refusedKeys: new Set(), refusedBodies: new Set<string>() };
     },
   };
 }

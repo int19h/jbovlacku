@@ -30,7 +30,7 @@ import {
   type ArchiveHead,
   type ArchiveRecord,
 } from "./archive.ts";
-import { POLICY_FILE } from "./policy.ts";
+import { parseLocalPolicy, POLICY_FILE } from "./policy.ts";
 import { FileObjectStore, syncDirectory } from "./storage.ts";
 
 const VIEW_FILE = "loaded-view.json";
@@ -120,6 +120,8 @@ async function* captureRecords(
   inventory: Inventory,
 ): AsyncGenerator<ArchiveRecord | { selection: string }> {
   const objects = new FileObjectStore(join(directory, "objects"));
+  const { policy } = capture.head;
+  const refused = policy === null ? null : parseLocalPolicy(policy).refusedBodies;
   for await (const { value: row, result } of orderedPrefetch(
     capture.events,
     async ({ value }) => {
@@ -132,6 +134,10 @@ async function* captureRecords(
   )) {
     const { event, body } = result;
     const hash = event.body_hash;
+    if (hash !== null && refused?.has(hash))
+      throw new Error(
+        `The local policy refuses the body ${hash}, but the directory still holds it. Restart the server, then run the backup again.`,
+      );
     const envelope = canonicalStoredEnvelope(row.id, event);
     if (
       !result.envelope ||
