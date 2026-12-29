@@ -476,6 +476,13 @@ test("4.6.3 injected unresolved service promise serves live, 503 starting withou
     assert.equal(manifestRes.headers.vary, "Origin");
     assert.deepEqual(JSON.parse(manifestRes.body), expectedStartingBody);
 
+    const history = await sendHttp(port, {
+      path: `/api/v1/identities/ed25519:${"0".repeat(64)}/activity?accepted=1&envelopes=1&snapshot=sha256:${"0".repeat(64)}`,
+    });
+    assert.equal(history.status, 503);
+    assert.equal(history.headers["retry-after"], "5");
+    assert.deepEqual(JSON.parse(history.body), expectedStartingBody);
+
     // Unended streaming POST proves the server does not read or wait for the request body.
     const unended = await sendUnendedPost(
       port,
