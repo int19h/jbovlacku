@@ -1444,7 +1444,8 @@ Label the result as presentation order. The client offers more computation and e
 In each active layer, select candidates only when the view's trust graph shows that every effective reviewer lacks influence.
 A reviewer has influence if they have a positive root weight or a permitted simple route from such a root.
 Use the selected profile's route rules, including its rules for refusals, a first step with positive H, and later steps with positive alpha.
-The same proof applies to blessings and curses. An unfinished proof or missing evidence leaves the candidate in its original slot.
+The same proof applies to blessings and curses. All profiles use the same proof limit for a graph.
+An unfinished proof or missing evidence leaves the candidate in its original slot.
 A judgment from a person with zero influence leaves this order unchanged.
 Candidates with influential judgments or unresolved score or reviewer evidence keep their positions.
 Sort the selected candidates in this group order, then by full target ID within each group.

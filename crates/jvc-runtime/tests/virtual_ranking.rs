@@ -1372,7 +1372,7 @@ fn strangers_do_not_change_starting_order_with_a_relaxed_tail() {
 #[test]
 fn starting_order_uses_refusals_and_ignores_flushed_tails() {
     for profile in ["simple-routes-bounds-v1", EXACT_PROFILE, FLOAT_PROFILE] {
-        for scenario in ["permitted", "refused", "flush"] {
+        for scenario in ["permitted", "refused", "exhausted", "flush"] {
             let (mut f, word, imported, native, selections) = starting_pair();
             let scope = json!({"kind": "*", "word": "*", "language": "*"});
             f.trust(1, 101, scope.clone(), "heed");
@@ -1380,7 +1380,10 @@ fn starting_order_uses_refusals_and_ignores_flushed_tails() {
             if scenario != "flush" {
                 f.trust(101, 34, scope.clone(), "heed");
             }
-            if scenario == "refused" {
+            if scenario == "exhausted" {
+                f.trust(102, 101, scope.clone(), "heed");
+            }
+            if matches!(scenario, "refused" | "exhausted") {
                 f.trust(1, 34, scope, "shun");
             }
             f.judge_stored(34, vec![native.clone()], &native, "bless");

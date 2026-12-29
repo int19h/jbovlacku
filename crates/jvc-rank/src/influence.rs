@@ -74,14 +74,15 @@ impl Influence {
         }
     }
 
-    /// Use the same presentation budget for each profile, within the caller's limits.
+    /// Bound each presentation proof by the same graph size in every profile.
     pub fn no_influential_reviewers(&self, verdicts: &[Verdict], limits: &Limits) -> bool {
-        const TERMS: usize = 4096;
+        // The float word budget reserves at least one proof term per actor.
+        let terms = self.rows.len();
         let mut limits = limits.clone();
-        limits.max_candidate_actor_terms = limits.max_candidate_actor_terms.min(TERMS);
-        limits.max_refusal_tests = limits.max_refusal_tests.min(TERMS as u64);
-        limits.max_prefixes = limits.max_prefixes.min(TERMS);
-        limits.max_visited_actor_entries = limits.max_visited_actor_entries.min(TERMS);
+        limits.max_candidate_actor_terms = limits.max_candidate_actor_terms.min(terms);
+        limits.max_refusal_tests = limits.max_refusal_tests.min(terms as u64);
+        limits.max_prefixes = limits.max_prefixes.min(terms);
+        limits.max_visited_actor_entries = limits.max_visited_actor_entries.min(terms);
         self.excludes(|actor| verdicts[actor] != Verdict::Absent, &limits)
     }
 

@@ -1474,17 +1474,35 @@ pub fn stage_two_vectors() -> BTreeMap<String, Vec<u64>> {
         .unwrap()
         .incomplete
     );
-    let partial = params(3.0, 0.5, 1);
-    let r = a::rank(&g, &partial, limits.clone()).unwrap();
-    let ctx = d::DecisionContext::new(&g, &partial, &r, &limits).unwrap();
-    let imported = candidate("z-import", vec![Absent; 4]);
-    let import_score = d::score(&ctx, &imported, &limits).unwrap();
-    for (proof_limits, expected) in [
-        (&limits, vec!["z-import", "blocked"]),
-        (&tight, vec!["blocked", "z-import"]),
+    // Add isolated actors to increase the common graph proof budget.
+    for (actors, expected) in [
+        (16, vec!["z-import", "blocked"]),
+        (4, vec!["blocked", "z-import"]),
     ] {
-        let score = d::score(&ctx, &c, proof_limits).unwrap();
-        assert!(score.support.upper > 0.0);
+        let mut roots = vec![0.0; actors];
+        roots[0] = 1.0;
+        let g = graph(
+            roots,
+            &[
+                (0, 1, 0.5),
+                (0, 2, 0.5),
+                (1, 2, 0.5),
+                (2, 1, 0.5),
+                (1, 3, 0.5),
+                (2, 3, 0.5),
+            ],
+            &[(0, 3)],
+        );
+        let partial = params(3.0, 0.5, 1);
+        let r = a::rank(&g, &partial, limits.clone()).unwrap();
+        let ctx = d::DecisionContext::new(&g, &partial, &r, &limits).unwrap();
+        let imported = candidate("z-import", vec![Absent; actors]);
+        let import_score = d::score(&ctx, &imported, &limits).unwrap();
+        let mut verdicts = vec![Absent; actors];
+        verdicts[3] = Curse;
+        let c = candidate("blocked", verdicts);
+        let score = d::score(&ctx, &c, &limits).unwrap();
+        assert!(score.opposition.upper > 0.0);
         let mut ranking = d::Layers {
             layers: vec![vec![c.id.clone(), imported.id.clone()]],
             comparison_cycle: false,
