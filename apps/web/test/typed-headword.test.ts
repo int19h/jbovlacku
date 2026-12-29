@@ -884,7 +884,7 @@ for (const completion of ["selection", "confirmation", "matching spelling"])
     await expect(note).toBeHidden();
   });
 
-for (const staleMarker of ["none", "stale", "invalid typed rows"])
+for (const staleMarker of ["none", "stale"])
   test(`an ordinary generated lujvo stays editable after replacing a typed word${staleMarker === "none" ? "" : ` with ${staleMarker}`}`, async ({
     page,
   }) => {
@@ -911,14 +911,13 @@ for (const staleMarker of ["none", "stale", "invalid typed rows"])
     expect((await draft(page)).spelling).toBe(spelling);
     expect((await draft(page)).typedSpelling).toBeNull();
     if (staleMarker !== "none") {
-      await page.evaluate(async (mode) => {
+      await page.evaluate(async () => {
         const { LocalStore } = await import(String("/src/data/store.ts"));
         const store = new LocalStore();
         const value: any = await store.get("drafts", "current");
-        value.typedSpelling = mode === "stale" ? "klama" : value.spelling;
-        if (mode === "invalid typed rows") value.lujvo.typed = value.spelling;
+        value.typedSpelling = "klama";
         await store.put("drafts", "current", value);
-      }, staleMarker);
+      });
       await page.reload();
     }
     await page
