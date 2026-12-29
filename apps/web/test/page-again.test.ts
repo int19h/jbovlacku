@@ -67,6 +67,21 @@ async function text(page: Page) {
     .toBe(true);
   return last;
 }
+/** Waits for the page to show the same text after its reads finish. */
+const sameText = (page: Page, expected: string) =>
+  expect
+    .poll(() => page.locator("main").innerText(), { timeout: 20_000 })
+    .toBe(expected);
+
+/** Waits for the seeded search row to show its definition and score. */
+async function searchRowReady(page: Page) {
+  const row = page.locator("main article.hit").first();
+  await expect(
+    row.getByRole("img", { name: "place 1", exact: true }),
+  ).toBeVisible();
+  await expect(row.getByRole("img", { name: /^Score -?\d/ })).toBeVisible();
+}
+
 /** Counts how often the page is drawn from the start. */
 const countDraws = async (page: Page) => {
   await expect(page.locator("main")).toBeAttached();
@@ -113,6 +128,7 @@ for (const [phase, paths] of [
       await page.goto(url);
       await countDraws(page);
       await openInApp(page, url);
+      if (surface === "search") await searchRowReady(page);
       if (surface === "rafsi" || surface === "rafsi pair")
         await expect(
           page.getByText("Classic assignment.", { exact: true }),
@@ -134,7 +150,7 @@ for (const [phase, paths] of [
       await countDraws(page);
       server.end();
       await expect(again(page)).toHaveCount(0, { timeout: 15_000 });
-      expect(await text(page)).toBe(ordinary);
+      await sameText(page, ordinary);
       const drawn = await draws(page);
       expect(drawn).toBeGreaterThan(0);
       expect(drawn).toBeLessThanOrEqual(once);
@@ -167,7 +183,7 @@ test("leaving a page that waits ends its poll, and the next page starts its own"
   await expect(again(page)).toContainText(STARTING);
   server.end();
   await expect(again(page)).toHaveCount(0, { timeout: 15_000 });
-  expect(await text(page)).toBe(ordinary);
+  await sameText(page, ordinary);
 });
 
 const RETRY = { name: "Retry reading", exact: true };
@@ -352,6 +368,7 @@ for (const [step, urls] of Object.entries(steps))
     );
     const [first, second] = urls(fixture());
     await page.goto(second);
+    if (second.startsWith("/search")) await searchRowReady(page);
     const ordinary = await text(page);
     await page.goto("/about");
     const server = await start(page, LOADING);
@@ -362,7 +379,7 @@ for (const [step, urls] of Object.entries(steps))
     await expect(again(page)).toContainText(STARTING);
     server.end();
     await expect(again(page)).toHaveCount(0, { timeout: 15_000 });
-    expect(await text(page)).toBe(ordinary);
+    await sameText(page, ordinary);
   });
 
 for (const place of ["person", "Trust"] as const)
@@ -494,7 +511,7 @@ for (const surface of ["word", "definition", "rafsi"] as const)
     await expect(again(page)).toContainText(STARTING);
     server.end();
     await expect(again(page)).toHaveCount(0, { timeout: 15_000 });
-    expect(await text(page)).toBe(ordinary);
+    await sameText(page, ordinary);
   });
 
 test("a page reads itself again one time, and then the offer stays", async ({
