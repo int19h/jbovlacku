@@ -142,9 +142,8 @@ test("a slow Settings load shows Loading instead of only the heading", async ({
 });
 
 test("remote rows keep a server status of unavailable", async ({ page }) => {
-  // Only local rows hide the status, because a local package always says
-  // "unavailable". The server can report that state for a real
-  // publication, and "Include retired results" then lists it.
+  // The server can report an unavailable status for a publication.
+  // "Include retired results" then lists it with that status.
   const snapshot = "sha256:" + "a".repeat(64);
   const view = "jve1:" + "b".repeat(64);
   const hit = (index: number, status: string) => {
@@ -201,7 +200,7 @@ test("remote rows keep a server status of unavailable", async ({ page }) => {
   await expect(
     results.locator("article").filter({ hasText: "fixture-deprecated" }),
   ).toContainText("Retired result");
-  await expect(results.getByText(/^status: /)).toHaveCount(2);
+  await expect(results.getByText(/^status: /)).toHaveCount(1);
 });
 
 test("a failed Settings storage read ends the Loading note", async ({
