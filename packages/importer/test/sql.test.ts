@@ -943,58 +943,6 @@ test("SQL lock tells the operator to settle the prior import", async () => {
   );
 });
 
-test("numeric-only old language baselines migrate from signed tags without republishing", async () => {
-  const input = await setup();
-  const first = await importSqlSnapshot(input);
-  const db = new DatabaseSync(join(input.output, "journal.sqlite"));
-  try {
-    for (const version of db.prepare("SELECT * FROM versions").all()) {
-      const lexical = JSON.parse(version.lexical as string);
-      const body = JSON.parse(version.carrier as string).body;
-      lexical.language = { known: body.legacy.original.definitions.langid };
-      const encoded = canonical(lexical);
-      db.prepare("UPDATE versions SET lexical=?,digest=? WHERE event=?").run(
-        encoded,
-        contentHash(utf8(encoded)),
-        version.event as string,
-      );
-      db.prepare("UPDATE entries SET baseline=? WHERE selected=?").run(
-        encoded,
-        version.event as string,
-      );
-    }
-  } finally {
-    db.close();
-  }
-  await updateSource(
-    input,
-    Buffer.concat([fixture, Buffer.from("-- New observation\r\n")]),
-  );
-  const same = await importSqlSnapshot(input);
-  assert.equal(same.selection, first.selection);
-  assert.equal(same.report.revised, 0);
-  const after = new DatabaseSync(join(input.output, "journal.sqlite"));
-  try {
-    const stored = JSON.parse(
-      after.prepare("SELECT baseline FROM entries WHERE record=4").get()!
-        .baseline as string,
-    );
-    assert.deepEqual(stored.language.known, {
-      source_id: { $source_number: "2" },
-      tag: "en",
-    });
-  } finally {
-    after.close();
-  }
-  await updateSource(
-    input,
-    tableMutation(fixture, "languages", (fields) =>
-      fields[0] === "2" ? [fields[0], "en-simple", ...fields.slice(2)] : fields,
-    ),
-  );
-  assert.equal((await importSqlSnapshot(input)).report.revised, 2);
-});
-
 test("historical candidates with equal lexical digests retain the right gloss languages", async () => {
   const source = tableMutation(fixture, "natlangwords", (fields) =>
     fields[0] === "41609" ? [fields[0], "2", ...fields.slice(2)] : fields,

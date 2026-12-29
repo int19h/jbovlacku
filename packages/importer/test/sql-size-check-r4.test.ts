@@ -189,13 +189,10 @@ test("an opt-in estimate budget refuses before signing and no budget is the defa
   assert.ok(versionCount(input.output) > 0);
 });
 
-test("a check refuses retained output before any journal migration or write", async () => {
+test("a check refuses retained output before any write", async () => {
   const input = await setup();
   await updateSource(input, fixture);
   await importSqlSnapshot(input);
-  const db = new DatabaseSync(join(input.output, "journal.sqlite"));
-  db.exec("DROP INDEX observations_record");
-  db.close();
   const before = await readFile(join(input.output, "journal.sqlite"));
   const carriers = await readFile(join(input.output, "carriers.jsonl"));
   await assert.rejects(

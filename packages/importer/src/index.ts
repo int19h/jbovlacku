@@ -564,42 +564,6 @@ export function importCapture(options: ImportOptions): ImportResult {
     throw new Error(
       "The journal head does not name its complete signed frontier.",
     );
-  // Old lexical bookkeeping can change. Original signed carriers stay unchanged.
-  for (const entry of Object.values(journal.entries)) {
-    for (const version of entry.versions) {
-      const language = version.lexical.language;
-      if (
-        "known" in language &&
-        !(
-          language.known &&
-          typeof language.known === "object" &&
-          "source_id" in language.known
-        )
-      ) {
-        version.lexical.language = known({
-          source_id: language.known,
-          tag: version.carrier.body.language,
-        });
-        version.digest = digest(version.lexical);
-      }
-    }
-    const selected = entry.versions.find(
-      (version) => version.carrier.envelope.id === entry.selected,
-    )!;
-    const language = entry.baseline.language;
-    if (
-      "known" in language &&
-      !(
-        language.known &&
-        typeof language.known === "object" &&
-        "source_id" in language.known
-      )
-    )
-      entry.baseline.language = known({
-        source_id: language.known,
-        tag: selected.carrier.body.language,
-      });
-  }
   const parsed = sourceObject(
     parseSourceJson(
       new TextDecoder("utf-8", { fatal: true }).decode(sourceBytes),
