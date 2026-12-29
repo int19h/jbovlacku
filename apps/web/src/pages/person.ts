@@ -43,6 +43,7 @@ import { authorText } from "../../../../packages/core/src/browser.ts";
 import { createApproval } from "../lib/approval.ts";
 import { previewAgain, signingTurn } from "../app/signing-turn.ts";
 import {
+  newDraw,
   routes,
   setLeaveQuestion,
   type RenderContext,
@@ -59,16 +60,17 @@ import { loadSiteView } from "./trust.ts";
 
 export async function personPage(
   route: Route,
-  context: RenderContext,
+  page: RenderContext,
   app: App,
   fresh = false,
   focusResult = false,
 ) {
+  page.hasUnsavedChanges = undefined;
+  const context = newDraw(page);
   const { main } = context;
   const refresh = (focus = true) => {
-    context.closeReadNotice?.();
-    main.replaceChildren();
-    void personPage(route, context, app, true, focus);
+    page.closeReadNotice?.();
+    void personPage(route, page, app, true, focus);
   };
   main.className = "";
   const identity = route.segments[1] ?? "";
@@ -311,7 +313,7 @@ export async function personPage(
     ];
     if (c.rafsi) parts.push(plural(c.rafsi, "rafsi claim"));
     if (c.trust) parts.push(plural(c.trust, "trust choice"));
-    if (c.reports) parts.push(plural(c.reports, "report"));
+    if (c.reports) parts.push(plural(c.reports, "report record"));
     main.append(p(parts.join(" · "), "meta"));
   }
   if (isSelf) {
@@ -328,7 +330,7 @@ export async function personPage(
         ? (response.profile.claims[0]?.body ?? null)
         : null;
     try {
-      const editor = await profileEditor(app, identity, current, context, () => {
+      const editor = await profileEditor(app, identity, current, page, () => {
         if (context.live()) refresh(false);
       });
       if (!context.live()) return;
@@ -336,7 +338,7 @@ export async function personPage(
       // The key page links here with #edit. Focus the connected first field.
       const firstField = editor.querySelector<HTMLInputElement>("input");
       if (
-        !focusResult &&
+        !fresh && !page.samePage &&
         location.hash === "#edit" &&
         firstField &&
         context.focus(firstField)
@@ -376,7 +378,8 @@ export async function personPage(
   const drawChoices = async () => {
     const draw = ++draws;
     const line = await ownChoices(app, identity, response);
-    if (context.live() && draw === draws) redraw(choices, line ? [line] : []);
+    if (context.live() && draw === draws)
+      redraw(choices, line ? [line] : []);
   };
   onDisconnect(
     choices,
@@ -389,18 +392,18 @@ export async function personPage(
     const actions = el("div", { class: "actions", style: "margin-top:20px" });
     const slot = el("div");
     const open = (mode: "trust" | "ignore") => () => {
-      slot.replaceChildren(
-        trustPanel(app, {
-          subject: identity,
-          name,
-          mode,
-          onDone: () => {
-            slot.replaceChildren();
-            trustButton.focus();
-            void drawChoices();
-          },
-        }),
-      );
+      const { panel, hasChanges } = trustPanel(app, {
+        subject: identity,
+        name,
+        mode,
+        onDone: () => {
+          slot.replaceChildren();
+          trustButton.focus();
+          void drawChoices();
+        },
+      });
+      slot.replaceChildren(panel);
+      page.hasUnsavedChanges = () => panel.isConnected && hasChanges();
       trustButton.setAttribute("aria-expanded", String(mode === "trust"));
       ignoreButton.setAttribute("aria-expanded", String(mode === "ignore"));
     };
@@ -654,17 +657,29 @@ function activityRow(
     );
   } else if (kind === "identity.profile")
     node.append(text("Updated the public profile"));
-  else if (kind === "report.set")
+  else if (
+    kind === "report.set" &&
+    (action.value === "report" || action.value === "clear")
+  )
     node.append(
-      text(`Reported `),
+      text(
+        action.value === "report"
+          ? "Reported "
+          : "Withdrew the report about ",
+      ),
       identityLink(String(action.subject)),
       text(` for ${String(action.category)}`),
     );
   else
     node.append(
-      text(kind),
-      text(" "),
-      link(item.id, routes.definition(item.id), { class: "fingerprint" }),
+      ...(kind === "report.set"
+        ? [link("Report record", routes.definition(item.id))]
+        : [
+            text(`${kind} `),
+            link(item.id, routes.definition(item.id), {
+              class: "fingerprint",
+            }),
+          ]),
     );
   if (item.interpretation !== "effective")
     node.append(text(` · ${item.interpretation}`, "meta"));
@@ -754,7 +769,7 @@ async function profileEditor(
   });
   const profileText = () => JSON.stringify([name.input.value, links.input.value, bio.input.value]);
   const initialText = profileText();
-  context.hasUnsavedText = () => section.isConnected && profileText() !== initialText;
+  context.hasUnsavedChanges = () => section.isConnected && profileText() !== initialText;
   showSignedAddress(links.input, (typed) =>
     typed
       .split("\n")

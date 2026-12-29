@@ -67,7 +67,7 @@ export function watchReads(context: RenderContext, signing: () => boolean) {
   let used = false;
   context.allowRedraw = async () => {
     if (signing() || document.querySelector("dialog[open]")) return false;
-    if (!context.hasUnsavedText?.()) return true;
+    if (!context.hasUnsavedChanges?.()) return true;
     return await confirmSheet(context, {
       title: "Leave without saving?",
       lines: ["This page will read again. Unsaved changes will be lost."],
@@ -159,7 +159,7 @@ export function watchReads(context: RenderContext, signing: () => boolean) {
       if (signal.aborted || !context.live()) return;
       if (!reason && free())
         navigate(currentTarget(), { replace: true, again: true });
-      else line.textContent = `The server was starting when this page opened. ${GAP}${reason}`;
+      else line.textContent = `The server reported that it was starting. ${GAP}${reason}`;
       return;
     }
   };

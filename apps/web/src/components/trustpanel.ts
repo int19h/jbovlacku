@@ -161,7 +161,7 @@ export interface TrustPanelOptions {
   onDone: () => void;
 }
 /** Just for me or Publicly, with a default all-judgments scope and a narrower scope choice. */
-export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
+export function trustPanel(app: App, options: TrustPanelOptions) {
   const { subject, mode } = options;
   const panel = el("section", {
     class: "card",
@@ -395,5 +395,8 @@ export function trustPanel(app: App, options: TrustPanelOptions): HTMLElement {
     button("Cancel", () => options.onDone(), { class: "btn btn-quiet" }),
   );
   panel.append(actions);
-  return panel;
+  const hasChanges = () =>
+    chosen !== "private" || kind.input.value !== "*" ||
+    language.input.value !== "" || word.input.value !== "";
+  return { panel, hasChanges };
 }

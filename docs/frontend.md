@@ -517,6 +517,7 @@ Signed headers contain no creation timestamp. Source dates require provenance.
 A receipt date reads “Seen …” and identifies the receiving server in its details.
 It never implies the original creation date. Unknown dates remain omitted.
 Identity activity can use receipt chronology for navigation, never causal conflict resolution.
+The activity says “Reported” only for a report. For a withdrawal it says “Withdrew the report about”. The number beside the profile counts report records, so it includes withdrawals.
 A text link labeled “notes” opens existing notes. An “also:” link exposes another matching definition of the same word.
 Language filters never erase the existence of alternatives.
 One search box shows three groups with visible headings: Lojban words, Definitions, and Similar in meaning.
@@ -827,6 +828,7 @@ Status unavailable
 Loading recent submissions…
 Loading older submissions…
 No submissions match this filter.
+There are no submissions yet.
 No matching submissions in this part of the list.
 Show older submissions
 End of the list.
@@ -842,6 +844,8 @@ Lojban spellings and rafsi use `lang="jbo"`.
 Focus moves to the first new row.
 On the last page, focus moves to the first new row of that page.
 A failed older page keeps the rows and the place.
+A new request replaces the request in flight. The loading message of the replaced request goes away, and its button works again.
+If the list is empty without `retired=1`, the page also asks for the list with it. It says `There are no submissions yet.` only when that list is empty too.
 
 `GET /api/v1/recent` returns the newest qualifying rows for the completed snapshot and the site view.
 The filter in the page address is `retired=1`.
@@ -2239,11 +2243,11 @@ The parents of a new record come from the accepted records of the key. The brows
 No read in the browser waits for the start. When a read from the home server returns code `starting`, the open reading page can show one notice at the bottom edge. It says “The server is starting. Some parts may be missing.” The notice offers “Retry reading” and “Close notice”. The answer can come from an earlier page or a background read. The notice only appears before the reader presses a control or types in the page.
 These pages are the pages of a word, a search, recent changes, a record, a rafsi, a rafsi pair, a person and trust. A screen reader hears the notice once. If the notice would cover the focused control, the page scrolls to keep the control visible and leaves focus there.
 One poll asks for `GET /manifest`. It waits as long as `Retry-After` says, and at least one second. When the manifest arrives, the page says “The server is ready. This page reads again.” and reads itself again, with the same address, history state and scroll position. The focus stays in the header or on the heading. A page that read itself again does not do it a second time.
-The page does not read by itself if the reader typed, chose or pressed something in it, if the focus is on a control in it or in the notice, if the reader selected text, if a dialog is open, or if a meaning search shows. When the poll ends and the page stays open, the notice says “The server was starting when this page opened. Some parts may be missing.” If the poll ends with another failure, the notice adds the reason. A read of the same page never changes the text in the search field of the header.
+The page does not read by itself if the reader typed, chose or pressed something in it, if the focus is on a control in it or in the notice, if the reader selected text, if a dialog is open, or if a meaning search shows. When the poll ends and the page stays open, the notice says “The server reported that it was starting. Some parts may be missing.” If the poll ends with another failure, the notice adds the reason. A render of the same address keeps the search text in the header. It ignores the `fresh` parameter when it compares addresses.
 The poll and notice end when the reader closes the notice, leaves the page, or redraws the whole page or its whole list. A dismissed notice stays closed for that opening. Previews and button actions handle their own failures after the reader uses the page. Signing and delivery keep their own messages. About, Outbox, Preferences, the key pages, and the editors have no page notice for startup failures.
 After an HTTP 503 read failure, a word or search page keeps the reason visible and offers “Retry reading”.
 On the word page, a failed word read says “Could not load this word.” The page does not treat that failure as an empty word.
-The retry preserves the route, language, and selected view. It replaces the current history entry. The retry asks before it replaces editable text that differs from its starting value. A signature or delivery already in progress can finish.
+The retry preserves the route, language, and selected view. It replaces the current history entry. The retry asks before it replaces edited form values, including the scope and visibility of an open trust or ignore panel. A signature or delivery already in progress can finish.
 If a retry fails, the page shows its retry number and keeps the current error reason visible.
 It announces the retry number and reason through the shell status region, even when the new failure differs from HTTP 503.
 
@@ -3009,6 +3013,7 @@ Public clients cannot turn an inference request into an arbitrary outbound URL f
 
 The first AI request shows one consent dialog for the selected provider and its declared tasks and data scope.
 The search page uses inline consent with the same provider and scope rules instead of that dialog.
+The dialog opens with the focus on its heading, and it shows the server and the provider directly below. Tab goes to “Allow these tasks”, then to “Not now”.
 The dialog names the server, provider, and fields sent. A broad scope is permitted only when the dialog declares it explicitly.
 Remembered consent applies only to that provider and scope. A new provider or expanded scope requires a new disclosure.
 Related public dictionary definitions and analysis of an already supplied spelling do not expand that scope.

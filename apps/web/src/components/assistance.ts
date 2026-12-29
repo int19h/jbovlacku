@@ -281,8 +281,14 @@ async function consent(
       { class: "btn btn-primary" },
     );
     const status = p("", "notice");
+    // The question starts at its top, however long the statement is.
+    const heading = el("h2", {
+      id: "ai-consent-title",
+      tabindex: "-1",
+      text: "Before using AI assistance",
+    });
     dialog.append(
-      el("h2", { id: "ai-consent-title", text: "Before using AI assistance" }),
+      heading,
       p(`Server: ${d.server}. Provider: ${d.provider}.`),
       p(`Declared tasks: ${d.tasks.join(", ")}.`),
       p(`Fields sent: ${d.data_scope.join(", ")}.`),
@@ -317,7 +323,8 @@ async function consent(
       { once: true },
     );
     showDialog(dialog, opener);
-    accept.focus();
+    heading.focus();
+    dialog.scrollTop = 0;
   });
 }
 const json = (value: unknown) => JSON.stringify(value, null, 2);

@@ -720,7 +720,7 @@ function viewChooser(app: App, current: string, context: RenderContext) {
     style: "width:100%;max-width:40rem;",
     spellcheck: "false",
   });
-  context.hasUnsavedText = () => input.value !== "";
+  context.hasUnsavedChanges = () => input.value !== "";
   const status = el("p", { class: "meta", role: "status" });
   let viewRequest = 0;
   const apply = async () => {

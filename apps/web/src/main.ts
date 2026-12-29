@@ -217,6 +217,7 @@ async function start() {
     trustPage,
   ]);
   let revision = 0;
+  let lastAddress: string | undefined;
   let controller = new AbortController();
   const render = async (
     route: Route,
@@ -235,8 +236,11 @@ async function start() {
     session.preserveStatusOnce = false;
     if (!preserveStatus && shell.status.textContent !== preferenceMessage)
       shell.announce(again ? "The server is ready. This page reads again." : "");
-    // A read of the same page keeps what the reader typed in the header.
-    if (!again && !readRetryAttempt) syncSearchField(shell, route);
+    const address = new URL(location.href);
+    address.searchParams.delete("fresh");
+    const samePage = lastAddress === address.href;
+    lastAddress = address.href;
+    if (!samePage) syncSearchField(shell, route);
     if (session.storageAvailable)
       void coreReady.then((ok) => {
         if (ok && current === revision) void delivery.invalidate();
@@ -258,8 +262,9 @@ async function start() {
       readRetryAttempt,
       restoringHistory: options.restoringHistory,
       again,
+      samePage,
       focus: (target, options) =>
-        current === revision && readerFocus.focus(target, options),
+        !again && current === revision && readerFocus.focus(target, options),
       title: (value) => {
         if (current === revision) document.title = `${value} · jbovlacku`;
       },

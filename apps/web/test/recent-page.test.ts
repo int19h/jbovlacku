@@ -375,7 +375,7 @@ test("B10 records an empty list and a failed load", async ({ page }) => {
   );
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/recent");
-  await expect(page.getByText("No submissions match this filter.")).toBeVisible();
+  await expect(page.getByText("There are no submissions yet.")).toBeVisible();
   await expect(page.getByText("Could not load recent submissions. Try again.")).toHaveCount(0);
   await shot(page, "empty-390x844");
   await page.setViewportSize({ width: 1360, height: 900 });

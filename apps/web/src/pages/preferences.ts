@@ -215,8 +215,9 @@ async function preferencesBody(context: RenderContext, app: App) {
     languageNote,
   );
   main.append(el("h2", { class: "section", text: "Assistance" }));
+  const capabilitiesRead = getCapabilities({ signal: context.signal });
   try {
-    const capabilities = await getCapabilities({ signal: context.signal });
+    const capabilities = await capabilitiesRead;
     if (!context.live()) return;
     // Why the meaning search profiles did not load, or null after a read.
     let profilesError = null as string | null;
@@ -300,10 +301,10 @@ async function preferencesBody(context: RenderContext, app: App) {
     } else main.append(p("Not available on this server.", "small"));
   } catch (error) {
     // A server that did not answer has not said that it lacks assistance.
-    if (context.live())
-      main.append(
-        p(`Assistance settings did not load: ${describe(error)}`, "small"),
-      );
+    if (!context.live()) return;
+    main.append(
+      p(`Assistance settings did not load: ${describe(error)}`, "small"),
+    );
   }
   // Search mode.
   main.append(el("h2", { class: "section", text: "Search" }));
@@ -940,7 +941,7 @@ async function preferencesBody(context: RenderContext, app: App) {
   main.append(el("h2", { class: "section", text: "Delivery" }));
   let serverId: string | null = null;
   try {
-    serverId = (await getCapabilities({ signal: context.signal })).server_id;
+    serverId = (await capabilitiesRead).server_id;
   } catch {}
   if (!context.live()) return;
   main.append(
@@ -970,6 +971,7 @@ async function preferencesBody(context: RenderContext, app: App) {
     }
   };
   await describeStorage();
+  if (!context.live()) return;
   // The outcome of the request stays in place under the button.
   const persistNote = p("", "small");
   persistNote.hidden = true;
@@ -1138,7 +1140,7 @@ async function preferencesBody(context: RenderContext, app: App) {
   // Optional services.
   main.append(el("h2", { class: "section", text: "Optional services" }));
   try {
-    const capabilities = await getCapabilities({ signal: context.signal });
+    const capabilities = await capabilitiesRead;
     if (!context.live()) return;
     const f = capabilities.features;
     main.append(

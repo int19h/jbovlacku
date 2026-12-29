@@ -9,7 +9,7 @@ import {
 } from "./retire-rig.ts";
 
 const again = (page: Page) => page.getByRole("region", { name: "Page status" });
-const FAILED = "The server was starting when this page opened. Some parts may be missing.";
+const FAILED = "The server reported that it was starting. Some parts may be missing.";
 const STARTING = "The server is starting. Some parts may be missing.";
 const AGAIN = "The server is ready. This page reads again.";
 /** The notice after the server is ready, if the page did not read again. */
@@ -330,7 +330,7 @@ test("another failure ends the poll and offers a press", async ({ page }) => {
   await page.goto(pages.recent(fixture()));
   await expect(again(page)).toContainText(STARTING);
   broken = true;
-  await expect(again(page)).toContainText("The evaluation failed.", {
+  await expect(again(page)).toContainText(`${FAILED} The evaluation failed.`, {
     timeout: 15_000,
   });
   await expect(again(page).getByRole("button", RETRY)).toBeVisible();
@@ -804,4 +804,96 @@ test("an opening search judgment reports unavailable own history", async ({ page
   await expect.poll(server.refused).toBeGreaterThan(0);
   await expect(page.getByText("Your judgment is unknown here").first()).toBeVisible();
   await expect(again(page)).toContainText(STARTING);
+});
+
+test("retry asks about changed trust choices and accepts restored values", async ({ page }) => {
+  await signIn(page, new Signatory());
+  await start(page, /\/api\/v1\/identities\/[^?]*\/activity/);
+  await openInApp(page, pages.identity(fixture()));
+  await expect(again(page)).toContainText(STARTING);
+  for (const action of ["Trust their judgments", "Ignore their judgments"]) {
+    await page.getByRole("button", { name: action }).click();
+    await page.getByRole("button", { name: "limit by language, word, or rafsi" }).click();
+    const word = page.getByLabel("Word ID", { exact: true });
+    await word.fill("cukta");
+    await again(page).getByRole("button", RETRY).click();
+    await page.getByRole("button", { name: "Keep editing" }).click({ timeout: 4000 });
+    await expect(word).toHaveValue("cukta");
+    await word.fill("");
+  }
+  await countDraws(page);
+  await again(page).getByRole("button", RETRY).click();
+  await expect.poll(() => draws(page)).toBeGreaterThan(0);
+});
+
+test("automatic profile retry preserves header focus and scroll", async ({ page }) => {
+  const reader = new Signatory();
+  await signIn(page, reader);
+  const server = await start(page, /\/api\/v1\/identities\/[^?]*\/activity/);
+  await openInApp(page, `/identity/${encodeURIComponent(reader.id)}#edit`);
+  await expect(again(page)).toContainText(STARTING);
+  await expect(page.getByRole("textbox", { name: "Name", exact: true })).toBeFocused();
+  const header = page.getByRole("searchbox");
+  await header.fill("a search in progress");
+  const before = await page.evaluate(() => scrollY);
+  server.end();
+  await expect(again(page)).toHaveCount(0);
+  await text(page);
+  await expect(header).toBeFocused();
+  expect(await page.evaluate(() => scrollY)).toBe(before);
+});
+
+test("a fresh score retry keeps the header query", async ({ page }) => {
+  await signIn(page, new Signatory(), { viewMode: "personal" });
+  await start(page, /\/api\/v1\/ranking-base/);
+  await openInApp(page, pages.word(fixture()));
+  const header = page.getByRole("searchbox");
+  await header.fill("next spelling");
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(page).toHaveURL(/fresh=1/);
+  await expect(header).toHaveValue("next spelling");
+});
+
+test("a refused word row retry leaves its button enabled", async ({ page }) => {
+  const reader = new Signatory();
+  await signIn(page, reader);
+  await page.route(`**/api/v1/events/${encodeURIComponent(fixture().definitions.cukta1)}**`,
+    (route) => refuse(route, 410, "snapshot_expired", "The snapshot expired."),
+    { times: 1 });
+  await openInApp(page, pages.word(fixture()));
+  const retry = page.getByRole("button", RETRY);
+  await expect(retry).toBeEnabled();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let started = false;
+  await page.route("**/api/v1/identity-heads/**", async (route) => {
+    started = true;
+    await held;
+    await route.continue();
+  }, { times: 1 });
+  await page.getByRole("button", { name: "Endorse", exact: true }).first().click();
+  try {
+    await expect.poll(() => started).toBe(true);
+    await retry.click();
+    await expect(retry).toBeEnabled({ timeout: 3000 });
+  } finally {
+    release();
+  }
+});
+
+test("Recent keeps its notice when the retired check fails", async ({ page }) => {
+  await page.route(/\/api\/v1\/recent(?:\?|$)/, (route) => {
+    const retired = new URL(route.request().url()).searchParams.has("retired");
+    return retired
+      ? refuse(route, 503, "starting", "The server is starting. Try again soon.")
+      : route.fulfill({ json: { items: [], next: null } });
+  });
+  await page.goto("/recent");
+  await expect(again(page)).toContainText(STARTING);
+  await again(page).getByRole("button", { name: "Close notice" }).focus();
+  await offered(page);
+  await page.route("**/api/v1/recent?retired=1", (route) =>
+    route.fulfill({ json: { items: [], next: null } }));
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(again(page)).toHaveCount(0);
 });

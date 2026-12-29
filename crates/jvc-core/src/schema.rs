@@ -742,7 +742,7 @@ fn etymology(v: &Value, r: &mut Context) -> Result<()> {
         r.text(&c["notes"], false)
     })
 }
-fn legacy(v: &Value, r: &mut Context) -> Result<()> {
+fn legacy(h: &Header, v: &Value, r: &mut Context) -> Result<()> {
     fields(
         v,
         &[
@@ -764,7 +764,12 @@ fn legacy(v: &Value, r: &mut Context) -> Result<()> {
         return Err(bad("extraction version exceeds 80 ASCII characters"));
     }
     fields(&v["record"], &["kind", "id"])?;
-    oneof(&v["record"]["kind"], &["definition", "word"])?;
+    let kind = oneof(&v["record"]["kind"], &["definition", "word"])?;
+    if kind == "word" && h.action["kind"] == "definition.publish" {
+        return Err(bad(
+            "imported definition requires legacy.record.kind to be definition",
+        ));
+    }
     integer(&v["record"]["id"], 1, MAX_SAFE_INTEGER)?;
     string(&v["locator"])?;
     if !v["original"].is_object() {
@@ -866,7 +871,7 @@ fn publication_legacy(h: &Header, b: &Value, r: &mut Context) -> Result<()> {
             return Err(bad("native publication requires null legacy"));
         }
     } else {
-        legacy(&b["legacy"], r)?;
+        legacy(h, &b["legacy"], r)?;
     }
     Ok(())
 }

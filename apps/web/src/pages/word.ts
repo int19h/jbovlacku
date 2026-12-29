@@ -209,6 +209,13 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     pressed
       ? new Promise<void>((resolve) => released.push(resolve))
       : Promise.resolve();
+  const rerender = async (dropRecords = false) => {
+    if ((await context.allowRedraw?.()) === false || !context.live()) return;
+    if (dropRecords) clearRecordCache();
+    const url = new URL(location.href);
+    url.searchParams.set("fresh", "1");
+    navigate(url.href, { replace: true });
+  };
   const personal = wantsRankingInputs(app);
   let word: WordResponse;
   try {
@@ -226,9 +233,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       main.append(
         button(
           "Refresh the word",
-          () => {
-            navigate(`${wordPath(spellingHint, requestedLanguage)}&fresh=1`);
-          },
+          () => void rerender(),
           { class: "btn" },
         ),
       );
@@ -238,12 +243,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     main.append(p(describe(error), "small"));
     if (appendReadRetry(main, error, context, app.announce)) return;
     main.append(
-      button("Retry reading", async () => {
-        if ((await context.allowRedraw?.()) === false || !context.live()) return;
-        const url = new URL(location.href);
-        url.searchParams.set("fresh", "1");
-        navigate(url.pathname + url.search, { replace: true });
-      }),
+      button("Retry reading", () => void rerender()),
     );
     return;
   }
@@ -434,14 +434,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   });
   stripWatch.observe(tabs);
   onDisconnect(tabs, () => stripWatch.disconnect(), context.signal);
-  // A retry fetches the word again without the 15-second cache, so content
-  // and scores come from one fresh response.
-  const rerender = async () => {
-    if ((await context.allowRedraw?.()) === false || !context.live()) return;
-    const url = new URL(location.href);
-    url.searchParams.set("fresh", "1");
-    navigate(url.pathname + url.search, { replace: true });
-  };
   // Scores under the selected view. In the personal view the page always
   // draws first without scores in the order of the word response. When the
   // local ranking settles, the page updates in place: every definition,
@@ -769,7 +761,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     ? personalScoresNote(app, context, {
         insert: (note) => part.prepend(note),
         order: orderSentence,
-        onRetry: rerender,
+        onRetry: () => void rerender(),
       })
     : null;
   scoresNote?.scheduleNotReady();
@@ -1126,13 +1118,12 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   };
   const beginRetry = (key: string, control: HTMLButtonElement) => {
     if (!context.live()) return false;
-    parkFocus(control);
-    control.disabled = true;
     if (snapshotGone(failureCause.get(key))) {
-      clearRecordCache();
-      rerender();
+      void rerender(true);
       return false;
     }
+    parkFocus(control);
+    control.disabled = true;
     retrying.add(key);
     releaseRecord(key, word.snapshot);
     return true;

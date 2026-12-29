@@ -25,8 +25,9 @@ export interface RenderContext {
   restoringHistory?: boolean;
   /** This render reads the same page again after a start of the server. */
   again?: boolean;
+  samePage?: boolean;
   closeReadNotice?: () => void;
-  hasUnsavedText?: () => boolean;
+  hasUnsavedChanges?: () => boolean;
   allowRedraw?: () => boolean | Promise<boolean>;
   /** Focuses a connected page control and preserves it when this render finishes.
    * Returns false for an old render, a reader's focus choice, or an open dialog.
@@ -34,6 +35,19 @@ export interface RenderContext {
   focus: (target: HTMLElement, options?: FocusOptions) => boolean;
   /** Sets the document title. */
   title: (value: string) => void;
+}
+const draws = new WeakMap<HTMLElement, AbortController>();
+/** Empties the page for a new draw, and ends the draw that it replaces. */
+export function newDraw(page: RenderContext): RenderContext {
+  draws.get(page.main)?.abort();
+  const draw = new AbortController();
+  draws.set(page.main, draw);
+  page.main.replaceChildren();
+  return {
+    ...page,
+    signal: AbortSignal.any([page.signal, draw.signal]),
+    live: () => page.live() && !draw.signal.aborted,
+  };
 }
 export function currentRoute(): Route {
   const url = new URL(location.href);

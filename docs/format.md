@@ -1991,8 +1991,9 @@ A legacy object contains source, snapshot, extraction, record, locator, original
 `source` is an HTTPS namespace or stable operator-defined source name. `snapshot` is a source-file digest.
 The legacy object also requires `extraction`, a nonempty extraction-version string of at most 80 ASCII characters.
 
-Record contains exactly kind and id. Kind is definition or word for the Lensisku adapter. Id is the positive numeric source record ID.
-Definition publications use the source definition ID. Rafsi publications can cite either source kind according to their provenance.
+Record contains exactly `kind` and `id`. The ID is the positive numeric ID of the source record.
+For an imported definition publication, `kind` must be `"definition"`.
+For an imported rafsi publication, `kind` can be `"word"` or `"definition"`, according to the source record.
 Locator is a human-readable table or endpoint position, independent of that stable record identity.
 
 Original is an open source object with arbitrary field names and preserved source strings, booleans, nulls, arrays, and objects.
