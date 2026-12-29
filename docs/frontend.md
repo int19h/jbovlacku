@@ -2168,6 +2168,7 @@ Public reads need no account. Public event admission follows published quotas an
 | `GET /inventory?kind=K&snapshot=S&after=ID&limit=N`               | Sorted event, body, or import-selection IDs from one immutable snapshot, with next cursor.                                                                                                                           |
 | `GET /events/ID?snapshot=S`                                       | Exact envelope representation from the named snapshot, or explicit missing/withheld result.                                                                                                                          |
 | `GET /identity-heads/KEY?snapshot=S&after=ID&limit=N`             | Known maximal own event IDs for that key, from one snapshot.                                                                                                                                                         |
+| `GET /identities/KEY/activity?accepted=1&envelopes=1&snapshot=S`  | One page of accepted envelopes signed by that key, from the named snapshot. |
 | `GET /account-control?origin=O&account=A&view=V&snapshot=S`       | Controller candidates, claim chains, witness contributions, and certificate evidence.                                                                                                                                |
 | `GET /import-selections/HASH`                                     | Canonical accepted-publication inventory, limited to 16 MiB.                                                                                                                                                         |
 | `POST /import-selections`                                         | One canonical publication-ID array. Return its hash. Admission grants no trust.                                                                                                                                      |
@@ -2572,6 +2573,20 @@ Its response includes `history: "accepted"`, and every item has interpretation `
 It omits `view` because it supplies no evaluated result.
 Other values of `accepted` return HTTP 400.
 Ordinary activity responses keep their completed-view behavior and omit this marker.
+
+With `accepted=1&envelopes=1`, the activity route returns `identity`, `snapshot`, `history: "accepted"`, `envelopes`, and `next`.
+Use the snapshot from `/identity-heads/KEY` as the required `snapshot` parameter. Omit `after` on the first request.
+The server returns the stored signed envelopes in increasing event-ID order, strictly after `after` when supplied.
+Pages include accepted envelopes with invalid actions. The response omits bodies and evaluation results.
+
+Each page holds up to 128 envelopes. A smaller positive `limit` lowers this count.
+The full UTF-8 JSON response body has a limit of 512 KiB before compression. A single envelope can exceed this limit.
+If more envelopes remain, `next` contains the last event ID in the page. Otherwise, `next` is null.
+An absent key returns an empty list and null `next`.
+
+If the snapshot is outside memory, the server returns HTTP 410 with `snapshot_expired`. Get a fresh snapshot from `/identity-heads/KEY`.
+While the server prepares its first snapshot, it returns HTTP 503 with `starting` and `Retry-After: 5`.
+Once it has that snapshot, the route can answer during evaluation.
 
 A lifecycle scan must require the accepted-history marker and its pinned snapshot on every activity page.
 An ignored mode, incomplete page sequence, unavailable record, or invalid signature cannot establish an empty history.
