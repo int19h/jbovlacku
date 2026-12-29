@@ -103,6 +103,49 @@ for (const step of ["capabilities", "storage"] as const)
     await expect(status(page)).toHaveText("");
   });
 
+const read: Record<string, (f: ReturnType<typeof fixture>) => string> = {
+  word: () => "/word/cukta",
+  definition: (f) => `/definition/${encodeURIComponent(f.definitions.cukta1)}`,
+  view: (f) => `/definition/${encodeURIComponent(f.view)}`,
+  search: () => "/search?q=cukta&lang=en",
+  rafsi: () => "/rafsi/cku",
+  "rafsi pair": (f) => `/rafsi-pair/${encodeURIComponent(f.pair)}`,
+  person: (f) => `/identity/${encodeURIComponent(f.identities.author)}`,
+  Trust: () => "/trust",
+  recent: () => "/recent",
+  about: () => "/about",
+  handover: () => "/identity/transfer",
+  "stolen key": () => "/identity/compromise",
+};
+for (const [name, address] of Object.entries(read))
+  test(`a read of the ${name} page adds nothing to the next page`, async ({
+    page,
+  }) => {
+    await createIdentity(page);
+    await openInApp(page, "/outbox");
+    await page.waitForTimeout(300);
+    const before = await main(page).innerText();
+    const url = address(fixture());
+    // Each read fails or answers after the person left the page.
+    for (const step of [0, 1, 2]) {
+      const wait = gate();
+      let asked = 0;
+      await page.route("**/api/v1/**", async (route) => {
+        if (asked++ < step) return route.fallback();
+        await wait.opened;
+        await route.continue().catch(() => {});
+      });
+      await openInApp(page, url);
+      await page.waitForTimeout(300);
+      await openInApp(page, "/outbox");
+      wait.open();
+      await page.waitForTimeout(400);
+      await expect(page.locator("main")).toHaveCount(1);
+      expect(await main(page).innerText()).toBe(before);
+      await page.unroute("**/api/v1/**");
+    }
+  });
+
 test("a profile that is published during another read draws its page once", async ({
   page,
 }) => {
