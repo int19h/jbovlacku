@@ -811,7 +811,7 @@ A body that the store already has follows the ordinary rules for shared bodies u
 3. Delete the rows of the records in the meaning index, and rewrite that database. This also covers an index that the server does not use.
 4. Delete the files in `objects/` that no row names and that contain a refused hash. Older versions stored search parts there. Interrupted uploads go too.
 5. Set the `body_hash` of the records to null.
-6. Delete the object files of all refused hashes.
+6. Delete object files of refused hashes that no accepted record or selection still needs.
 
 A `body_hash` that names a refused body is the mark of an unfinished removal. After step 5 the mark is gone, and only step 6 runs at each start with rules.
 A rewrite is `VACUUM` and a truncating checkpoint, because free pages and the write-ahead log can hold older copies. It runs in a worker, so the health checks keep their answers. If it fails, the start fails and the mark stays.

@@ -691,16 +691,61 @@ export class SqlVectorStore implements VectorStore {
     this.sql.transaction(() => {
       for (const { id, profile } of this.sql.exec(
         "SELECT id,profile FROM semantic_generations",
-      ))
+      )) {
+        const generation = String(id);
+        const removed = [];
         for (const event of ids)
-          this.release(
-            this.sql.exec(
+          removed.push(
+            ...this.sql.exec(
               "DELETE FROM semantic_associations WHERE generation=? AND event=? RETURNING input",
-              String(id),
+              generation,
               event,
             ),
-            String(profile),
           );
+        if (!removed.length) continue;
+        this.release(removed, String(profile));
+        this.sql.exec(
+          "UPDATE semantic_generations SET eligible=eligible-? WHERE id=?",
+          removed.length,
+          generation,
+        );
+        const unbound = this.sql.exec(
+          `DELETE FROM semantic_batch_inputs WHERE generation=?
+           AND NOT EXISTS (SELECT 1 FROM semantic_associations a
+             WHERE a.generation=semantic_batch_inputs.generation AND a.input=semantic_batch_inputs.input)
+           RETURNING input`,
+          generation,
+        );
+        if (!unbound.length) continue;
+        const gone = new Set(unbound.map((row) => row.input));
+        // Completed batches count past work. Only the other batches can retry.
+        for (const batch of this.sql.exec(
+          "SELECT id,inputs FROM semantic_batches WHERE generation=? AND state!='completed'",
+          generation,
+        )) {
+          const inputs = JSON.parse(String(batch.inputs)) as string[];
+          const remaining = inputs.filter((input) => !gone.has(input));
+          if (remaining.length === inputs.length) continue;
+          this.sql.exec(
+            "UPDATE semantic_batches SET inputs=?,retry=CASE WHEN ?=0 THEN 0 ELSE retry END WHERE id=?",
+            JSON.stringify(remaining),
+            remaining.length,
+            String(batch.id),
+          );
+          this.sql.exec(
+            "UPDATE semantic_capacity_reservations SET bytes=bytes/vectors*?,vectors=? WHERE batch=?",
+            remaining.length,
+            remaining.length,
+            String(batch.id),
+          );
+          if (!remaining.length)
+            this.sql.exec(
+              "DELETE FROM semantic_background_recovery WHERE generation=? AND json_extract(value,'$.batch')=?",
+              generation,
+              String(batch.id),
+            );
+        }
+      }
     });
   }
   private allocation(associations: number, vectors: number, bytes: number) {
@@ -1579,6 +1624,7 @@ export class SqlVectorStore implements VectorStore {
       const generation = this.active(batch.generation);
       if (
         generation.state !== "paused" ||
+        !batch.inputs.length ||
         !["failed", "ambiguous"].includes(batch.state)
       )
         fail(

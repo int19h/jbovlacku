@@ -76,9 +76,14 @@ export async function removeRefusedBodies(
       throw new Error(
         `The local policy refuses the body of the selected view ${view}. Nothing was removed. Select another view, or take the rule out.`,
       );
-  const ids = Object.keys(events).filter((id) =>
-    refused.has(events[id].body_hash ?? ""),
-  );
+  const used = new Set(selections);
+  const ids: string[] = [];
+  for (const [id, event] of Object.entries(events)) {
+    used.add(event.envelope_hash);
+    if (event.body_hash === null) continue;
+    if (refused.has(event.body_hash)) ids.push(id);
+    else used.add(event.body_hash);
+  }
   if (ids.length) {
     for (const name of ["package-parts", "evaluation-cache"])
       await rm(join(directory, name), { recursive: true, force: true });
@@ -100,12 +105,15 @@ export async function removeRefusedBodies(
       await rewriteDatabase(path);
     }
     await removeUnusedCopies(join(directory, "objects"), refused, [
-      ...selections,
-      ...Object.values(events).flatMap((e) => [e.envelope_hash, e.body_hash]),
+      ...used,
+      ...refused,
     ]);
     coordinator.removeBodyReferences(ids);
   }
-  await objects.delete(refused);
+  await objects.delete([...refused].filter((hash) => !used.has(hash)));
+  for (const hash of refused)
+    if (used.has(hash))
+      console.log(JSON.stringify({ event: "withheld_object_retained", hash }));
   if (ids.length)
     console.log(
       JSON.stringify({ event: "bodies_withheld", records: ids.length }),

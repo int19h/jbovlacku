@@ -87,7 +87,7 @@ A writer that reaches a limit keeps its signed record, and the browser sends it 
 One active admission and 64 waiting places cover the three HTTP write routes, and a request refused there stores no object.
 The public server accepts only action kinds from the one core catalog. Direct offline admission still retains unknown signed records.
 `local-policy.json` lets the operator stop writes or refuse a key within ten seconds without a restart. Reads, search and AI help continue during a stop.
-A rule for a text refuses new copies within the same time, and the next restart removes the stored text from every file that the server reads. The signed records stay. The [operator guide](operator.md#withhold-a-text) describes the steps and the copies that remain.
+A rule for a text refuses new bodies within the same time. The next restart removes stored bodies and their derived copies. Signed envelopes and import selections stay. The [operator guide](operator.md#withhold-a-text) describes the steps and the copies that remain.
 An optional `JVC_STORAGE_QUOTA_BYTES` counts the canonical bytes of the distinct objects the accepted inventory references. It is off by default, and nothing else limits the size of the dictionary.
 The server receives complete headers within 15 seconds and the whole request within 60 seconds. A slow answer never cancels a write already in progress.
 

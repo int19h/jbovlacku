@@ -205,7 +205,7 @@ This empty policy clears every restriction:
 
 Set `"writes":"stopped"` to refuse all new dictionary writes. Reads, search and AI help keep working. Internal publication and checkpoints continue.
 To refuse one signing key, add an entry to `refused_keys`. Each entry has exactly `key`, `reason` and `since`. The key is `ed25519:` followed by 64 lowercase hexadecimal digits. The reason is private text of up to 500 characters, and the server never prints or serves it. The `since` value is a UTC timestamp such as `2026-12-27T10:00:00Z`. It records the decision and never schedules it.
-`refused_bodies` lists the texts that the server must not hold. The next section describes it. You can leave it out.
+`refused_bodies` lists the hashes that the server refuses as record bodies. The next section describes it. You can leave it out.
 
 The server compares the file contents every two seconds, so a valid replacement applies within ten seconds even when the size and the file time do not change. It reads the file again at the end of a long start.
 On application it logs `policy_loaded` with the write state and the counts. On a bad file it logs `policy_rejected` with the file name and the failing field, and it repeats that line only when the error changes.
@@ -218,8 +218,8 @@ A writer that reaches a limit keeps its signed record. The browser sends it agai
 
 ### Withhold a text
 
-A rule in `refused_bodies` keeps one text off your server. The signed records of the text stay, with their positions and signatures. Only the text goes.
-The rule works in two steps. Within ten seconds, the server takes no new copy of the text. At the next restart, it removes the stored text.
+A rule in `refused_bodies` withholds one text by its hash. The signed records of the text stay with their positions and signatures.
+Within ten seconds, the server stops accepting the text as a new record body. At the next restart, it removes the stored body and its derived copies.
 Until that restart, readers can still get a text that the server already has. If this is urgent, restart immediately.
 
 1. Find the hash of the text. On the page of the definition, the address ends with the ID of its record. It starts with `jve1:` or `jve1%3A`, and both forms work here. Ask the server for that record:
@@ -237,7 +237,7 @@ Until that restart, readers can still get a text that the server already has. If
    ```
 
 4. Wait for `policy_loaded` in the log. Its `refused_bodies` is the number of your rules.
-5. Make sure that the disk has free space of twice the size of the largest database file in the data directory. Then restart the server with the same data directory. After the removal, the log has `bodies_withheld` with the number of records that lost their text.
+5. Leave free space equal to twice the size of the largest database file in the data directory. Restart the server with the same data directory. If records lost stored bodies, `bodies_withheld` gives their count.
 6. Search for the sentence again.
 7. Make a new [backup](#save-the-dictionary-and-restore-it), and delete the older ones or keep them private. An older archive still holds the text.
 
@@ -245,7 +245,10 @@ Each entry has exactly `hash`, `reason` and `since`. The rule names the text and
 Keep the rule after the restart. It refuses the text when an author, another reader or an import sends it again. The answer to such a write has `"body_status":"withheld"`. `GET /api/v1/bodies/HASH` answers 403 `withheld`.
 A changed sentence is a new text with a new hash, and it needs a new rule. A later import of the same source keeps the hash only with its [journal](development.md#initial-lensisku-data), so keep that file.
 The offline loader reads the same policy file. It leaves the refused texts out and prints their number as `withheld`.
-A backup fails while the directory still holds a refused text. Restart the server first.
+
+A record can name a signed envelope or an import selection as its body. These files stay available in their original roles and in new backups.
+`withheld_object_retained` gives the hash of each such file. The body route still refuses it after restart.
+A backup fails if a record still refers to a refused hash as a stored body. Restart the server first.
 
 If a rule refuses the text of the view that the server uses, the start fails before it removes anything, and the message names the view. Take the rule out, or load or select another view first.
 If a start stops during the removal, the next start does it again.
@@ -253,9 +256,10 @@ To allow a text again, delete its rule. This does not bring the text back. The n
 
 On a dictionary with 89,688 records, one removal made the dictionary unavailable for about 65 seconds from the stop signal to the first answers of search and word pages. An ordinary restart took about 30 seconds in the same test. Live health checks kept their answers, and the slowest one took less than one second.
 The databases had 4.3 GB and 2.1 GB before it, and 1.3 GB and 1.7 GB after it. The removal needed 2.3 GB of extra disk space while it ran.
-The removal deletes all search packages and saved evaluations, and the server builds them again. It deletes only the refused text from the meaning search index, so it costs no provider work.
+The removal deletes all search packages and saved evaluations, and the server builds them again. The meaning search index keeps vectors that other records use.
+Removal makes no provider calls. An interrupted provider call with no saved result follows the usual retry rules.
 
-The removal deletes the text from every file of the directory. It also rewrites `coordinator.sqlite` and `semantic-vectors.sqlite`, because the free space in a database file can hold older copies. The files are often smaller after that. It deletes the unused `indexes.sqlite`.
+The removal rewrites `coordinator.sqlite` and `semantic-vectors.sqlite`, because free space in a database file can hold older copies. The files are often smaller after that. It deletes the unused `indexes.sqlite`.
 If the disk is full, the start fails, and its message names the database that can still hold old copies. Make space and start the server again.
 A stop signal during the removal can take some seconds.
 

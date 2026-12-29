@@ -19,6 +19,7 @@ import { lockDataDirectory } from "../../importer/src/load-lock.ts";
 import { SqliteAssistanceBudgetStore } from "../../../apps/server/src/assistance.ts";
 import { AssistanceService } from "../src/assistance.ts";
 import { AssistanceError, providerConfig } from "../src/inference.ts";
+import { BackgroundSemanticIndexer } from "../src/semantic/background.ts";
 import {
   createQwenProfile,
   inputHash,
@@ -511,6 +512,119 @@ test("a refused record leaves every generation, and a shared input stays", async
     } finally {
       database.close();
     }
+  }));
+
+for (const state of ["prepared", "sent", "retry", "held"] as const) {
+  test(`removal leaves a ${state} batch able to index its other input`, async () =>
+    fixture(async (store, path) => {
+      const [paid, refused, kept] = documents(3);
+      const provider = embedder();
+      const indexer = new SemanticIndexer(store, provider);
+      const old = await prepared(store, [paid]);
+      await indexer.run(old.id);
+      await store.publish(old.id, null);
+      const job = await prepared(store, [paid, refused, kept], hash(2001));
+      await store.setBackgroundGeneration(job.id);
+      await store.publish(job.id, old.id);
+      await store.start(job.id);
+      const batch = await store.claim(job.id);
+      assert.ok(batch);
+      assert.deepEqual(new Set(batch.inputs), new Set([refused.input_hash, kept.input_hash]));
+      if (state === "sent") await store.sent(batch.id, "embedding:index:interrupted");
+      if (state === "retry" || state === "held") {
+        await store.fail(batch.id, "index_paused");
+        await store.pause(job.id, "index_paused");
+        if (state === "retry") await store.retry(batch.id);
+        else await store.holdBackgroundInputs(batch, {
+          next_attempt: 2000, not_before: 2000, sent_attempts: 1,
+          refusals: 0, exhausted: false, reason: "embedding_timeout",
+        }, false, 1000);
+      }
+
+      // Repeat the removal as startup does after an interruption before the body mark goes.
+      store.removeRecords([refused.event]);
+      store.removeRecords([refused.event]);
+      const database = new DatabaseSync(path, { readOnly: true });
+      const reserved = database.prepare("SELECT vectors,bytes FROM semantic_capacity_reservations WHERE batch=?").get(batch.id);
+      const removedOwners = database.prepare("SELECT input FROM semantic_batch_inputs WHERE input=?").all(refused.input_hash);
+      const removedHolds = database.prepare("SELECT input FROM semantic_background_inputs WHERE input=?").all(refused.input_hash);
+      database.close();
+
+      const next = source([paid, kept], hash(2002));
+      const failures: string[] = [];
+      const background = new BackgroundSemanticIndexer({
+        store, profile: job.profile, view: job.view, assistance: provider,
+        source: async () => next, probe: async () => {}, needed: async () => true,
+        now: () => 2000, report: (error) => failures.push(String(error)),
+      });
+      if (state === "retry") await indexer.run(job.id, { operator: true });
+      else await background.cycle();
+      assert.deepEqual(failures, []);
+      assert.equal((await store.generation(job.id)).state, "completed");
+      assert.deepEqual(await store.coverage(job.id), { eligible: 2, indexed: 2, failed: 0, pending: 0 });
+      assert.deepEqual(provider.calls, [[paid.input_hash], [kept.input_hash]]);
+      assert.deepEqual(removedOwners, []);
+      assert.deepEqual(removedHolds, []);
+      assert.equal(reserved?.vectors, state === "sent" || state === "prepared" ? 1 : undefined);
+      if (reserved) assert.equal(reserved.bytes, unit().byteLength);
+      const retry = (await store.batches(job.id)).find((row) => row.previous === batch.id);
+      assert.deepEqual(retry?.inputs, [kept.input_hash]);
+
+      await background.cycle();
+      const current = await store.current(job.profile, job.view);
+      assert.ok(current && current !== job.id);
+      assert.deepEqual(await store.coverage(current), { eligible: 2, indexed: 2, failed: 0, pending: 0 });
+      assert.deepEqual(provider.calls, [[paid.input_hash], [kept.input_hash]]);
+      assert.deepEqual(failures, []);
+    }));
+}
+
+test("removal fixes completed coverage and keeps completed spending counts", async () =>
+  fixture(async (store) => {
+    const [refused, kept] = documents(2);
+    const provider = embedder();
+    const indexer = new SemanticIndexer(store, provider);
+    const job = await prepared(store, [refused, kept]);
+    await indexer.run(job.id);
+    const summary = await store.summary(job.id);
+    store.removeRecords([refused.event]);
+    assert.deepEqual(await store.coverage(job.id), { eligible: 1, indexed: 1, failed: 0, pending: 0 });
+    assert.deepEqual(await store.summary(job.id), summary);
+    const next = await prepared(store, [kept], hash(2001));
+    assert.equal((await indexer.run(next.id)).generation.state, "completed");
+    assert.equal(provider.calls.length, 1);
+  }));
+
+test("the retry wait for an empty batch does not delay other inputs", async () =>
+  fixture(async (store) => {
+    const rows = documents(2);
+    const [refused, kept] = [...rows].sort((a, b) => a.input_hash!.localeCompare(b.input_hash!));
+    const job = await prepared(store, rows);
+    await store.setBackgroundGeneration(job.id);
+    await store.publish(job.id, null);
+    await store.start(job.id);
+    const batch = await store.claim(job.id, undefined, { batchSize: 1, batchBytes: 32768 });
+    assert.ok(batch);
+    assert.deepEqual(batch.inputs, [refused.input_hash]);
+    await store.fail(batch.id, "index_paused");
+    await store.pause(job.id, "index_paused");
+    await store.retry(batch.id);
+    await store.setBackgroundRecovery(job.id, {
+      next_attempt: 60000, not_before: 0, sent_attempts: 0,
+      refusals: 1, exhausted: false, reason: "index_paused", batch: batch.id,
+    });
+
+    store.removeRecords([refused.event]);
+    const provider = embedder();
+    const background = new BackgroundSemanticIndexer({
+      store, profile: job.profile, view: job.view, assistance: provider,
+      source: async () => source([kept], hash(2001)), probe: async () => {},
+      now: () => 2000, report: assert.fail,
+    });
+    await background.cycle();
+    assert.equal((await store.generation(job.id)).state, "completed");
+    assert.deepEqual(provider.calls, [[kept.input_hash]]);
+    assert.deepEqual(await store.coverage(job.id), { eligible: 1, indexed: 1, failed: 0, pending: 0 });
   }));
 
 test("unpublish compares the exact current generation and preserves other profile and view pointers", async () =>

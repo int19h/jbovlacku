@@ -7,7 +7,8 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { before, test, type TestContext } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { initializeCore, wordId } from "../../../packages/core/src/index.ts";
+import { identityFromSeed, initializeCore, prepareSelection, signHeader, utf8, wordId } from "../../../packages/core/src/index.ts";
+import { writeLoadedView } from "../../../packages/importer/src/load-config.ts";
 import {
   directory as makeDirectory,
   openRecent,
@@ -95,6 +96,8 @@ async function start(context: TestContext, directory: string, view: string) {
   );
   context.after(() => server.kill("SIGKILL"));
   let output = "";
+  let errors = "";
+  server.stderr.on("data", (chunk) => { errors += chunk; });
   const port = await new Promise<number>((done, reject) => {
     server.stdout.on("data", (chunk) => {
       output += chunk;
@@ -104,7 +107,7 @@ async function start(context: TestContext, directory: string, view: string) {
     server.once("exit", () => reject(new Error(output)));
   });
   return {
-    output: () => output,
+    output: () => output + errors,
     get: (path: string) =>
       startedRead(() => fetch(`http://127.0.0.1:${port}/api/v1${path}`)),
     post: async (event: unknown) => {
@@ -239,6 +242,76 @@ const rules = (...hashes: string[]) =>
   });
 const bodyOf = (event: { envelope: unknown }) =>
   (event.envelope as any).header.content.hash as string;
+
+test("a body rule keeps accepted envelopes and selections in their own roles", async (context) => {
+  const work = await makeDirectory("withheld-shared-objects-");
+  context.after(() => rm(work, { recursive: true, force: true }));
+  const directory = join(work, "source");
+  mkdirSync(directory);
+  const clock = { value: 60_000 };
+  const writer = new Writer(clock);
+  const kept = writer.define(author, "jbovlackub8daa", "kept text");
+  const selection = prepareSelection(utf8(JSON.stringify([kept.envelope.id])));
+  const view = writer.sign(author, { kind: "view.publish", parents: [] }, {
+    ...viewBody(author),
+    import_sets: [{ selection: selection.hash, source: "lensisku", importer: identityFromSeed(author) }],
+  });
+  const source = openRecent(directory, () => clock.value, {
+    extra: { selectedView: view.envelope.id, allowPrototypeBatch: true },
+  });
+  const posted = await source.service.fetch(new Request("http://localhost/api/v1/import-selections", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: selection.canonical,
+  }));
+  assert.equal(posted.status, 201);
+  await writer.post(source.service, kept);
+  await writer.post(source.service, view);
+  const envelopeHash = (await source.coordinator.load()).events[kept.envelope.id].envelope_hash;
+  const hashes = [envelopeHash, selection.hash];
+  const originals = await Promise.all(hashes.map((hash) => source.objects.get(hash)));
+  for (const [i, hash] of hashes.entries()) {
+    assert.ok(originals[i]);
+    const envelope = signHeader(other, {
+      version: 1,
+      issuer: identityFromSeed(other),
+      previous: [],
+      nonce: String(i + 1).repeat(32),
+      action: (kept.envelope.header as any).action,
+      content: { hash, bytes: originals[i].length },
+    });
+    await writer.post(source.service, { envelope, body: null });
+  }
+  source.coordinator.close();
+  await writeLoadedView(directory, { version: 1, view: view.envelope.id, selection: selection.hash });
+  const policy = join(directory, "local-policy.json");
+  await writeFile(policy, rules(...hashes));
+
+  const check = async (path: string) => {
+    const server = await start(context, path, view.envelope.id);
+    const search = await server.get("/search?q=kept&language=en").catch((error) => {
+      throw new Error(server.output(), { cause: error });
+    });
+    assert.equal(search.status, 200);
+    assert.equal((await server.get(`/events/${encodeURIComponent(kept.envelope.id)}`)).status, 200);
+    assert.equal((await server.get(`/import-selections/${encodeURIComponent(selection.hash)}`)).status, 200);
+    for (const [i, hash] of hashes.entries()) {
+      assert.equal((await server.get(`/bodies/${encodeURIComponent(hash)}`)).status, 403);
+      assert.deepEqual(await new FileObjectStore(join(path, "objects")).get(hash), originals[i]);
+      assert.ok(server.output().split("\n").some((line) =>
+        line.includes('"withheld_object_retained"') && line.includes(hash),
+      ));
+    }
+    assert.doesNotMatch(server.output(), /"bodies_withheld"|PRIVATE REASON/);
+    await server.stop();
+  };
+  await check(directory);
+  const archive = join(work, "archive");
+  const target = join(work, "restored");
+  await createBackup(directory, archive, { JVC_VIEW: view.envelope.id });
+  assert.equal((await restoreArchive(archive, target)).withheld, 0);
+  await check(target);
+});
 
 /** A stopped directory with a view and two records that share one text. */
 async function stopped(context: TestContext) {
