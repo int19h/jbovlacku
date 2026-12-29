@@ -520,7 +520,7 @@ Identity activity can use receipt chronology for navigation, never causal confli
 The activity says “Reported” only for a report. For a withdrawal it says “Withdrew the report about”. The number beside the profile counts report records, so it includes withdrawals.
 A text link labeled “notes” opens existing notes.
 A lexical row shows the definition with the strongest match for its word in that group.
-At equal match rank, an active definition takes precedence over a retired one. Event IDs break ties within the same status.
+At equal match rank, an active definition comes before every other one. Event IDs break ties after that.
 If the word has several definitions, the count links to its word page. It includes definitions that do not match the query.
 Online, the count comes from the word response and includes its other languages. Local search counts the definitions in its downloaded language.
 An online row uses the ranking layers from its existing word read. In the personal view it uses the personal ranking layers instead.
@@ -548,12 +548,12 @@ Server ordering applies its language, effective-receipt, eligibility, and retire
 For virtual rows, receipt and eligibility checks resolve their authenticated base. They never require a synthetic virtual receipt.
 Local ordering uses view-bound evidence in version 3 packages from the same snapshot. It follows the same eligibility and retired-results rules.
 
-Older packages without that evidence cannot establish known words. A visible notice asks for a new package, and Definitions comes first.
-Evidence for a different selected view also cannot establish known words. The notice names its server-view limit and says that Definitions comes first.
-It offers remote search for the chosen view without asking for another download. No local query reaches a server to resolve missing evidence.
+A package without status for the chosen view cannot establish known words in that view. The page puts Definitions first when it cannot establish the query words.
+One notice explains the missing status. For an older package, it links to Settings to download a new package.
+For a package that covers another view, it links to Settings to use server search. Local search keeps the query in the browser.
 For the selected view, known retired definitions only match when “Include retired results” is on.
-If the package places the preview in its retired results, the row labels it “Retired result”.
-If the package has no status for the selected view, the search keeps those matches and says that their status is unknown.
+A stronger retired match can supply the preview when the filter includes it. Both online and downloaded rows label a retired preview “Retired result”.
+If the package has no status for the selected view, local search keeps those matches. The same notice says that it cannot tell which definitions are retired.
 Pattern queries show only Lojban words.
 
 Similar in meaning uses `POST /search/semantic` after one inline consent in the search page, without a modal.

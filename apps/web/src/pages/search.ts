@@ -335,26 +335,26 @@ export async function searchPage(
         if (!view) missingEvidence = true;
         else if (chosen && view !== chosen) differentView = true;
       }
-    if ((missingEvidence || differentView) && !isPatternQuery(query))
-      results.before(
-        differentView
-          ? p(
-              "Known-word ordering evidence in this package covers the server view. It cannot establish known words in your chosen view. Definitions comes first. Remote search can use your chosen view.",
-              "notice",
-            )
-          : el(
-              "p",
-              { class: "notice" },
-              text(
-                "Known-word ordering is unavailable for this package. Download a new package in ",
-              ),
-              link("Settings", routes.preferences),
-              text(". Definitions comes first."),
-            ),
-      );
     if (missingEvidence || differentView)
       results.before(
-        p("Publication status is unknown for entries without evidence for this view.", "notice"),
+        el(
+          "p",
+          { class: "notice" },
+          text(
+            "This package cannot tell you which definitions are retired in this view. ",
+          ),
+          text(
+            differentView
+              ? "Use server search for this view in "
+              : "Download a new package in ",
+          ),
+          link("Settings", routes.preferences),
+          text(
+            !isPatternQuery(query) && !initialLocal?.allLojban
+              ? ". Definitions comes first."
+              : ".",
+          ),
+        ),
       );
   }
 
@@ -989,16 +989,13 @@ function hitRow(
   rafsiSpan.hidden = true;
   line1.append(rafsiSpan);
   if (kind && kind !== "unknown") line1.append(text(kindLabel(kind), "meta"));
-  if (
-    hit.preview &&
-    (remote ? hit.preview.status !== "active" : hit.preview.status === "retired")
-  )
+  const status = hit.preview?.status;
+  const retired = status === "retired" || status === "deprecated";
+  if (retired || (remote && status && status !== "active"))
     line1.append(
       el("span", {
         class: "meta",
-        text: remote
-          ? `status: ${hit.preview.status === "deprecated" ? "retired" : hit.preview.status}`
-          : "Retired result",
+        text: retired ? "Retired result" : `status: ${status}`,
         title: remote
           ? "The status of this publication in this view."
           : "This package lists the definition under retired results.",

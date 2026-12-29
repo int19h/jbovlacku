@@ -6,7 +6,7 @@ const event = (n: number) => "jve1:" + n.toString(16).padStart(64, "0");
 const selectedView = event(20);
 const entries = [
   ["broda", "Retired match", "retired", true],
-  ["broda", "Active match", "active", true],
+  ["broda", "Active match for volume", "active", true],
   ["broda", "A different definition", "active", false],
   ["brode", "Only retired match", "retired", true],
 ] as const;
@@ -38,7 +38,9 @@ async function savePackage(page: Page, evidence: "same" | "other" | "none") {
             word: { language: "jbo", spelling },
             language: "en",
             glosses: matches
-              ? [{ language: "en", text: "needle", sense: null }]
+              ? (index === 0 ? ["needle", "volume"] : ["needle"]).map(
+                  (text) => ({ language: "en", text, sense: null }),
+                )
               : [],
             plain_text,
             classification: { kind: "gismu", selmaho: [] },
@@ -77,7 +79,9 @@ for (const width of [390, 1280]) {
       await page.goto("/search?q=needle&lang=en");
       const active = rowFor(page, "broda");
       const retired = rowFor(page, "brode");
-      await expect(active.locator(".text")).toHaveText("Active match");
+      await expect(active.locator(".text")).toHaveText(
+        "Active match for volume",
+      );
       await expect(
         active.getByRole("link", { name: "3 definitions" }),
       ).toHaveAttribute("href", "/word/broda?lang=en");
@@ -89,12 +93,22 @@ for (const width of [390, 1280]) {
         retired.getByText("Retired result", { exact: true }),
       ).toBeVisible();
       await expect(retired.locator(".text")).toHaveText("Only retired match");
-      await expect(active.locator(".text")).toHaveText("Active match");
+      await expect(active.locator(".text")).toHaveText(
+        "Active match for volume",
+      );
       await active.screenshot({
         path: test.info().outputPath("downloaded-active.png"),
       });
       await retired.screenshot({
         path: test.info().outputPath("downloaded-retired.png"),
+      });
+      await page.goto("/search?q=volume&lang=en&retired=1");
+      await expect(active.locator(".text")).toHaveText("Retired match");
+      await expect(
+        active.getByText("Retired result", { exact: true }),
+      ).toBeVisible();
+      await active.screenshot({
+        path: test.info().outputPath("downloaded-stronger-retired.png"),
       });
     });
 
@@ -111,8 +125,13 @@ for (const width of [390, 1280]) {
         ).toHaveCount(0);
         await expect(rowFor(page, "brode")).toHaveCount(1);
         await expect(
-          page.getByText(/Publication status is unknown/),
-        ).toBeVisible();
+          page.getByText(
+            /This package cannot tell you which definitions are retired in this view/,
+          ),
+        ).toHaveCount(1);
+        await expect(
+          page.getByText(/Known-word ordering|Publication status is unknown/),
+        ).toHaveCount(0);
         await row.screenshot({
           path: test.info().outputPath(`downloaded-${evidence}.png`),
         });
