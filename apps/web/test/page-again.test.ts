@@ -860,22 +860,25 @@ test("a fresh score retry keeps the header query", async ({ page }) => {
 
 test("a refused word row retry leaves its button enabled", async ({ page }) => {
   const reader = new Signatory();
-  await signIn(page, reader);
+  await signIn(page, reader, { firstSignatureAcknowledged: false });
   await page.route(`**/api/v1/events/${encodeURIComponent(fixture().definitions.cukta1)}**`,
     (route) => refuse(route, 410, "snapshot_expired", "The snapshot expired."),
     { times: 1 });
   await openInApp(page, pages.word(fixture()));
   const retry = page.getByRole("button", RETRY);
   await expect(retry).toBeEnabled();
+  await page.getByRole("button", { name: "Endorse", exact: true }).first().click();
+  const sign = page.getByRole("button", { name: "Sign endorsement", exact: true });
+  await expect(sign).toBeVisible();
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
   let started = false;
-  await page.route("**/api/v1/identity-heads/**", async (route) => {
+  await page.route(`**/api/v1/identity-heads/${encodeURIComponent(reader.id)}?*`, async (route) => {
     started = true;
     await held;
     await route.continue();
-  }, { times: 1 });
-  await page.getByRole("button", { name: "Endorse", exact: true }).first().click();
+  });
+  await sign.click();
   try {
     await expect.poll(() => started).toBe(true);
     await retry.click();
