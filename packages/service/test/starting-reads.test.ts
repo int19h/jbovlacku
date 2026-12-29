@@ -154,6 +154,14 @@ test("before the first evaluation an interpreted read answers starting, and othe
       `/identities/${identity}/activity?accepted=1`,
     ])
       assert.equal((await f.send(path)).status, 200, path);
+    const page = await f.send(
+      `/identities/${identity}/activity?accepted=1&envelopes=1&${pin}&limit=1`,
+    );
+    assert.equal(page.status, 200);
+    const history = await page.json();
+    assert.equal(history.snapshot, f.snapshot);
+    assert.equal(history.envelopes.length, 1);
+    assert.ok(history.next);
     const written = await f.send("/events", {
       method: "POST",
       headers: { "content-type": "application/json" },

@@ -96,7 +96,19 @@ function context(
         Object.fromEntries(
           documents.map((r) => [
             r.event,
-            { envelope_hash: r.envelope, body_hash: r.body } as any,
+            {
+              envelope_hash: r.envelope,
+              body_hash: r.body,
+              signature: [],
+              header: {
+                version: 1,
+                issuer: hash(1, "ed25519:"),
+                previous: [],
+                nonce: "0".repeat(32),
+                action: { kind: "definition.publish" },
+                content: null,
+              },
+            },
           ]),
         ),
       ),
