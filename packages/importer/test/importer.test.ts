@@ -586,8 +586,8 @@ test("a poorer reversion with multiple compatible prior versions remains unresol
     third.journal.entries["4"].baseline,
   );
   assert.equal(
-    result.journal.entries["4"].observations.at(-1)!.disposition,
-    "unresolved-reversion",
+    result.journal.entries["4"].observations.length,
+    third.journal.entries["4"].observations.length,
   );
 });
 
