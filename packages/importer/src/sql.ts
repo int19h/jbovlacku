@@ -1658,7 +1658,7 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
           const { body, word, comparison, lexicalDigest, prior, decision, row } =
             planDefinition(stage, journal, id, manifest, result);
           let selected: string;
-          let disposition: string;
+          let disposition: "added" | "revised" | "reused" | "reverted";
           if (decision.kind !== "publish") {
             selected = decision.event;
             disposition = decision.kind;
