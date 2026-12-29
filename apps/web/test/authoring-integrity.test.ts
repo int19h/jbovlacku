@@ -321,10 +321,29 @@ test("an unchanged revision keeps uppercase word links and derivations publishab
       [],
       "native",
     );
+    const parent = core.createEvent(
+      new Uint8Array(32).fill(138),
+      [],
+      "a".repeat(32),
+      {
+        kind: "definition.publish",
+        word: core.wordId(body.word),
+        language: body.language,
+        parents: [],
+        origin: "native",
+      },
+      body,
+    );
+    const accepted = await fetch("/api/v1/events", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(parent),
+    });
+    if (!accepted.ok) throw new Error(await accepted.text());
     await new LocalStore().put(
       "drafts",
       "current",
-      model.draftFromBody(body, "jve1:" + "a".repeat(64), "native"),
+      model.draftFromBody(body, parent.envelope.id, "native"),
     );
     return problems;
   }, corePath);
