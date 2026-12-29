@@ -706,22 +706,27 @@ for (const path of [
 for (const part of ["events", "bodies"])
   test(`two live callers of one shared read each hear about failed ${part}`, async ({ page }) => {
     await page.goto("/about");
+    // Reading a signed record needs the browser's WebAssembly core.
+    await expect(page.getByRole("heading", { name: "About jbovlacku" })).toBeVisible();
     const server = await start(page, new RegExp(`/api/v1/${part}/`));
     const reports = await page.evaluate(async ({ id, part }) => {
       const { loadEnvelope, loadRecord } = await import(String("/src/data/api.ts"));
       const read = part === "events" ? loadEnvelope : loadRecord;
-      const reports: string[] = [];
+      const reports: string[][] = [];
+      const report = (caller: string) => (error: unknown) =>
+        reports.push([caller, error instanceof Error ? error.message : String(error)]);
       const first = new AbortController();
       const reading = read(id, undefined, {
         signal: first.signal,
-        missed: () => reports.push("left"),
+        missed: report("left"),
       });
-      const second = read(id, undefined, { missed: () => reports.push("second") });
-      const third = read(id, undefined, { missed: () => reports.push("third") });
+      const second = read(id, undefined, { missed: report("second") });
+      const third = read(id, undefined, { missed: report("third") });
       first.abort();
       await Promise.allSettled([reading, second, third]);
       return reports;
     }, { id: fixture().definitions.cukta1, part });
-    expect(reports).toEqual(["second", "third"]);
+    const message = "The server is starting. Try again soon.";
+    expect(reports).toEqual([["second", message], ["third", message]]);
     expect(server.refused()).toBe(1);
   });
