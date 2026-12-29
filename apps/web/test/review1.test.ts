@@ -484,8 +484,8 @@ test("retries use the address saved with the record after the peer preference ch
     const store = new LocalStore();
     const [item] = await store.list("outbox");
     await store.mergeOutbox(item.id, (current: any) => {
-      const { recipients, ...rest } = current;
-      return rest;
+      const { mirror, ...recipients } = current.recipients;
+      return { ...current, recipients };
     });
   });
   await page.getByRole("button", { name: "Try now" }).click();
