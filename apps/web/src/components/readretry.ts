@@ -101,11 +101,15 @@ export function watchReads(
         retryReading(context),
       );
       shell.main.after(notice);
+      let height = 0;
       const size = new ResizeObserver(() => {
-        root.style.setProperty("--page-status", `${notice!.offsetHeight}px`);
+        const nextHeight = notice!.offsetHeight;
+        root.style.setProperty("--page-status", `${nextHeight}px`);
+        const grew = nextHeight > height;
+        height = nextHeight;
         const active = document.activeElement;
-        if (!active || active === document.body || notice!.contains(active) ||
-            getComputedStyle(notice!).position !== "fixed") return;
+        if (!grew || !active || active === document.body || notice!.contains(active) ||
+            active.matches("h1") || getComputedStyle(notice!).position !== "fixed") return;
         const { top, bottom } = active.getBoundingClientRect();
         const overlap = bottom - notice!.getBoundingClientRect().top;
         if (overlap > 0 && top > 0) scrollBy(0, Math.min(top, overlap));
