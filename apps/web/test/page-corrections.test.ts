@@ -667,3 +667,56 @@ test("a server with retired submissions only keeps the text about the box", asyn
   await recent(page, ["retired", "retired"]);
   await expect(main(page)).toContainText("No submissions match this filter.");
 });
+
+for (const route of ["editor", "form"])
+  test(`word class rows leave room for fields at phone width: ${route}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/about");
+    await main(page).locator("h1").waitFor();
+    await page.evaluate(async (editor) => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const { newDraft } = await import(String("/src/model/draft.ts"));
+      await new LocalStore().put(
+        "drafts",
+        "current",
+        newDraft({
+          kind: "cmavo",
+          spelling: "ui",
+          meaning: "A test word.",
+          selmaho: editor ? ["", "UI"] : [],
+        }),
+      );
+    }, route === "editor");
+    await openInApp(page, `/new/${route}`);
+    const first = page.getByLabel("selma'o 1", { exact: true });
+    await expect(first).toBeVisible();
+    const fields = [first];
+    if (route === "editor") {
+      await expect(
+        page.getByText("From the original", { exact: true }),
+      ).toBeVisible();
+      fields.push(page.getByLabel("selma'o 2", { exact: true }));
+      await page.getByText("Labels", { exact: true }).click();
+      fields.push(page.getByLabel("Label 1", { exact: true }));
+    }
+    const example = page
+      .getByText(
+        route === "editor" ? "for example BY" : "for example UI, or BAI*",
+        { exact: true },
+      )
+      .first();
+    const fieldWidths = async () =>
+      Promise.all(fields.map(async (field) => (await field.boundingBox())!.width));
+    // On main the unbroken example fits a field about 183 CSS pixels wide.
+    for (const width of await fieldWidths())
+      expect.soft(width).toBeGreaterThanOrEqual(183);
+    await expect.soft(example).toBeVisible();
+    await doubleText(page);
+    for (const width of await fieldWidths())
+      expect.soft(width).toBeGreaterThanOrEqual(200);
+    await expect.soft(example).toBeVisible();
+    expect(await example.evaluate((p) => p.scrollWidth)).toBeLessThanOrEqual(
+      await example.evaluate((p) => p.clientWidth),
+    );
+    expect(await cut(page)).toEqual({ wide: 0, found: [] });
+  });
