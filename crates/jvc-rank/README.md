@@ -315,11 +315,11 @@ The layer builder collapses comparison cycles before it computes successive laye
 `order_unjudged` reorders only active definitions whose reviewers are all known to have zero influence.
 Presentation data retains deprecation from its matching score, so retired positions keep their ID order.
 An incomplete layer list is invalid input to this helper, rather than a resource-ceiling failure.
-A zero-influence reviewer still occupies its position, and missing reviewer information grants no preference.
+A reviewer with zero influence still counts as a reviewer. Their judgment does not change the starting order.
 
 The existing native/Wasm kernel script also executes the decision vectors.
 They cover margin crossings, tiny residues, counted allowances, structural potential, selection gates, cycles, and presentation permutations.
-The exact module remains the fraction-based reference and stays unchanged.
+The exact module uses fractions for scores and shares the route proof with the float module.
 
 ## Owned numerical tasks
 

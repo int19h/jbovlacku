@@ -1441,8 +1441,10 @@ Stored native definitions, imports, and virtual definitions use the comparison r
 Within a layer, start with full target ID order for stable presentation.
 Label the result as presentation order. The client offers more computation and exposes the intervals.
 
-In each active layer, select candidates whose support and opposition intervals both end at zero.
-For the float profile, also use graph structure to prove that no root or permitted route gives influence to a reviewer of either sign.
+In each active layer, select candidates only when the view's trust graph shows that every effective reviewer lacks influence.
+A reviewer has influence if they have a positive root weight or a permitted simple route from such a root.
+Use the selected profile's route rules, including its rules for refusals, a first step with positive H, and later steps with positive alpha.
+The same proof applies to blessings and curses. An unfinished proof or missing evidence leaves the candidate in its original slot.
 A judgment from a person with zero influence leaves this order unchanged.
 Candidates with influential judgments or unresolved score or reviewer evidence keep their positions.
 Sort the selected candidates in this group order, then by full target ID within each group.

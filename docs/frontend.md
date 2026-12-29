@@ -736,7 +736,7 @@ When a known revision exists, the old block says “A newer base revision is ava
 The page retains the exact old content, score, and target. An unavailable child does not replace that content or establish a new preferred revision.
 Deprecating or retracting the base deactivates its virtual's judgments. Restoring eligibility reactivates those same judgments.
 The format's [base-state table](format.md#identity-eligibility-and-authorship) defines score status, layers, virtual eligibility, and package status for every base state.
-An `inactive` virtual has a known deprecated base and readable converted content. It sorts after active candidates and never enters the zero-reviewer sublist.
+An `inactive` virtual has a known deprecated base and readable converted content. It sorts after active candidates and stays out of the starting order.
 Deactivated judgments supply no score or effective direct-reviewer count. They remain inspectable as history and resolve normally after restoration.
 Withheld or missing base bytes make the virtual unavailable. A cached converted copy never bypasses a content refusal.
 Virtuals have no separate Retire or Restore control. Those actions apply to the controlled base publication.

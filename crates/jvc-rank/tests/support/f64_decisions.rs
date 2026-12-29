@@ -1474,6 +1474,38 @@ pub fn stage_two_vectors() -> BTreeMap<String, Vec<u64>> {
         .unwrap()
         .incomplete
     );
+    let partial = params(3.0, 0.5, 1);
+    let r = a::rank(&g, &partial, limits.clone()).unwrap();
+    let ctx = d::DecisionContext::new(&g, &partial, &r, &limits).unwrap();
+    let imported = candidate("z-import", vec![Absent; 4]);
+    let import_score = d::score(&ctx, &imported, &limits).unwrap();
+    for (proof_limits, expected) in [
+        (&limits, vec!["z-import", "blocked"]),
+        (&tight, vec!["blocked", "z-import"]),
+    ] {
+        let score = d::score(&ctx, &c, proof_limits).unwrap();
+        assert!(score.support.upper > 0.0);
+        let mut ranking = d::Layers {
+            layers: vec![vec![c.id.clone(), imported.id.clone()]],
+            comparison_cycle: false,
+            incomplete: false,
+            unavailable: vec![],
+        };
+        let presentation = [
+            d::Presentation::from_score(
+                c.id.clone(),
+                Some(&score),
+                d::StartingKind::NativeReviewed,
+            ),
+            d::Presentation::from_score(
+                imported.id.clone(),
+                Some(&import_score),
+                d::StartingKind::Imported,
+            ),
+        ];
+        d::order_unjudged(&mut ranking, &presentation).unwrap();
+        assert_eq!(ranking.layers, vec![expected]);
+    }
     out.insert("review-structural-exhaustion-is-unknown".into(), vec![1]);
 
     // Estimate snapshots share a graph but carry separate dropped mass.

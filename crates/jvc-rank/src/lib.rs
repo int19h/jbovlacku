@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub mod approximate;
+mod influence;
+pub use influence::Influence;
 
 pub type Rational = num_rational::BigRational;
 pub const ALGORITHM: &str = "simple-routes-bounds-v1";
