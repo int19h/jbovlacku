@@ -392,10 +392,11 @@ export async function personPage(
     const actions = el("div", { class: "actions", style: "margin-top:20px" });
     const slot = el("div");
     const open = (mode: "trust" | "ignore") => () => {
-      const { panel, hasChanges } = trustPanel(app, {
+      const panel = trustPanel(app, {
         subject: identity,
         name,
         mode,
+        watchChanges: (hasChanges) => { page.hasUnsavedChanges = hasChanges; },
         onDone: () => {
           slot.replaceChildren();
           trustButton.focus();
@@ -403,7 +404,6 @@ export async function personPage(
         },
       });
       slot.replaceChildren(panel);
-      page.hasUnsavedChanges = () => panel.isConnected && hasChanges();
       trustButton.setAttribute("aria-expanded", String(mode === "trust"));
       ignoreButton.setAttribute("aria-expanded", String(mode === "ignore"));
     };
