@@ -346,6 +346,7 @@ export async function meaningSearchGroup(
                 word: record.body.word,
                 word_id: hit.word,
                 definitions: [hit.event],
+                definition_count: hit.definition_count,
                 match: "token",
                 preview: {
                   event: hit.event,

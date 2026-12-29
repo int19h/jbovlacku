@@ -375,7 +375,7 @@ export interface SearchHit {
   word_id: string;
   match: MatchKind;
   definitions: string[];
-  /** All retained definitions of this word in the downloaded language. */
+  /** The word page’s All count online, or the count in this download. */
   definition_count?: number;
   preview?: {
     event: string;

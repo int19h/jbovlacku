@@ -16,7 +16,7 @@ import {
 } from "../../morphology/src/index.ts";
 import type { MaterializedPackages } from "./packages.ts";
 import type { Snapshot } from "./storage.ts";
-import { publicationsByWord } from "./word-publications.ts";
+import { publicationsByWord, selectedPublication } from "./word-publications.ts";
 
 export const CONVERSION_MORPHOLOGY_PROFILE: MorphologyProfile = "extended-v4";
 const MAX_CONVERSION_GROUPS = 16;
@@ -250,11 +250,7 @@ export function collectWord(
     spelling === null ? null : baseCandidates(spelling, evaluation, packages);
   const index = publicationsByWord(evaluation.publications);
   const selected = (word: string | null) =>
-    (index.get(word ?? "") ?? []).filter(
-      (publication) =>
-        publication.eligible !== "not_selected" &&
-        !publication.reasons?.includes("not_selected"),
-    );
+    (index.get(word ?? "") ?? []).filter(selectedPublication);
   // A definition and a rafsi claim count under the same condition: an
   // effective receipt. An excluded, inert or bodyless claim is left out.
   const publications = selected(id).filter(

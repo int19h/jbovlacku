@@ -2,7 +2,7 @@ import type { lexicalSearch } from "./lexical-search.ts";
 
 type Ordered = ReturnType<typeof lexicalSearch>;
 export type SearchResult = {
-  hits: Ordered[number][];
+  hits: (Ordered[number] & { definition_count: number })[];
   segmentation: Ordered["segmentation"];
   allLojban: Ordered["allLojban"];
   /** The number of hits of the search. `hits` can be shorter. */

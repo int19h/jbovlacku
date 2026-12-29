@@ -521,12 +521,12 @@ The activity says “Reported” only for a report. For a withdrawal it says “
 A text link labeled “notes” opens existing notes.
 A lexical row shows the definition with the strongest match for its word in that group.
 At equal match rank, an active definition comes before every other one. Event IDs break ties after that.
-If the word has several definitions, the count links to its word page. It includes definitions that do not match the query.
-Online, the count comes from the word response and includes other languages. If the response is missing, the row can link with the count of matching definitions.
-The local count names the definitions in the download.
-An online row uses the ranking layers from its existing word read. In the personal view it uses the personal ranking layers instead.
-If another definition is alone in the first layer, “See first” links to that definition. A tie or unavailable order gives no link.
-The headword and its details wrap. The online links stay together beside them or below them when space is tight. When the links arrive, the preview, focus, and result order stay in place.
+If the word has several definitions, a separate line links the count to its word page from the first draw.
+Online, each result carries the count from its search snapshot. It is the same as All on the word page, including other languages, retired definitions, and definitions that did not match.
+A failed word read leaves the count in place. The local count names the definitions in the download.
+An online row with a count link uses the ranking layers from its existing word read. In the personal view it uses the personal ranking layers instead.
+If another definition is alone in the first layer, “See first” links to it on the count line. A tie or unavailable order gives no link.
+The headword and its details wrap across the full row. A late “See first” link leaves the preview, focus, and row positions in place.
 One search box shows three groups with visible headings: Lojban words, Definitions, and Similar in meaning.
 There is no search-class or meaning-mode switch.
 Lojban words includes headword, segmented, pattern, and rafsi matches. Definitions includes gloss and text matches.
@@ -2516,7 +2516,7 @@ SearchResponse = {
   snapshot: ID, view: event-ID, query: string, language: string,
   segmentation?: "complete" | "limited", all_lojban?: boolean,
   hits: [{word: WordObject, word_id: word-ID, match: match-kind,
-          definitions: [candidate-ID], preview?: SearchPreview}],
+          definitions: [candidate-ID], definition_count: integer, preview?: SearchPreview}],
   virtuals: [VirtualReference],
   virtual_statuses: [VirtualStatus], next: cursor | null
 }
@@ -2708,6 +2708,7 @@ New servers return `segmentation` on every page. Older servers can omit it.
 `complete` means that segmentation completed within its limits. It does not assert that every query run has a Lojban reading.
 `limited` states that a query or headword indexing limit prevents complete sequence coverage.
 Search cursors bind the matching version as well as their query, language, retired flag, view, and snapshot.
+Each lexical and meaning hit carries `definition_count`, the number of definitions under All for that word in the response snapshot and view.
 Search responses identify candidates but carry no unqualified quality score. The word response supplies ranking when requested.
 A calculation failure leaves calculation null and lists every affected target in unavailable_scores. It does not replace unknown scores with zero.
 A no-judgment candidate has an exact zero score when complete graph inputs support that conclusion.
@@ -3089,7 +3090,7 @@ Language is a definition-language tag. Snapshot and profile are hashes. View is 
 The selected profile can impose a tighter input limit, including its literal prefix. The server rejects that limit before paid dispatch.
 
 The response contains snapshot, view, profile, query_hash, hits, and coverage.
-Each hit contains `target`, nullable `event`, nullable `virtual`, nullable `base_body`, `word`, `distance`, and `position`.
+Each hit contains `target`, nullable `event`, nullable `virtual`, nullable `base_body`, `word`, `distance`, `position`, and `definition_count`.
 A publication uses its event as target. A virtual uses its own ID, descriptor, and authenticated base body hash, with null event.
 Word is the candidate's canonical word ID. Distance is a finite JSON number under this external API.
 

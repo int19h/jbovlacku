@@ -511,25 +511,6 @@ details.disclosure > .body {
   align-items: baseline;
   gap: 4px 10px;
 }
-/* Keep room for late links without narrowing the headword at large text sizes. */
-.hit-heading {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: 8px;
-}
-.hit-heading > .line1 {
-  flex: 1 1 9em;
-  min-width: 0;
-}
-.hit-heading > .meta {
-  display: flex;
-  flex: 0 1 11em;
-  margin-inline-start: auto;
-  min-height: 44px;
-  gap: 6px;
-  justify-content: flex-end;
-  white-space: nowrap;
-}
 .hw {
   font-size: 21px;
   font-weight: 640;
@@ -563,6 +544,11 @@ details.disclosure > .body {
   gap: 4px 8px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.hit-links {
+  display: flex;
+  gap: 8px;
+  white-space: nowrap;
 }
 .hit .hit-judgment {
   justify-self: end;

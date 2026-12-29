@@ -148,23 +148,26 @@ for (const width of [390, 1280]) {
       "rafsi",
       "lojban",
       "meaning",
+      "meaning-expired",
     ] as const)
       test(`online rows use the ${order} order`, async ({ page }) => {
         const f = fixture();
+        const meaning = order.startsWith("meaning");
         const groupName =
           order === "lojban"
             ? "Lojban words"
-            : order === "meaning"
+            : meaning
               ? "Similar in meaning"
               : "Definitions";
-        const matches = order === "expired" ? 2 : 1;
-        const expired = order.startsWith("expired");
+        const expired = order.includes("expired");
+        const single = order === "expired-single";
+        const countLabel = "3 definitions";
         const wrapping = order === "long" || order === "rafsi";
         const spelling = order === "long" ? "broda".repeat(8) : "cukta";
         const [shown, leader, third] = [
-          order === "meaning" ? f.definitions.cukta3 : f.definitions.cukta1,
+          meaning ? f.definitions.cukta3 : f.definitions.cukta1,
           f.definitions.cukta2,
-          order === "meaning" ? f.definitions.cukta1 : f.definitions.cukta3,
+          meaning ? f.definitions.cukta1 : f.definitions.cukta3,
         ];
         await page.goto("/");
         await page.evaluate(
@@ -178,7 +181,7 @@ for (const width of [390, 1280]) {
           },
           {
             viewMode: order === "personal" ? "personal" : "site",
-            meaning: order === "meaning",
+            meaning,
           },
         );
         await page.reload();
@@ -222,7 +225,8 @@ for (const width of [390, 1280]) {
             (hit: { word_id: string }) => hit.word_id === f.words.cukta,
           );
           if (hit) {
-            hit.definitions = matches === 2 ? [shown, leader] : [shown];
+            hit.definitions = [shown];
+            hit.definition_count = single ? 1 : 3;
             hit.word.spelling = spelling;
             if (order === "lojban") hit.match = "headword";
             hit.preview = {
@@ -243,6 +247,7 @@ for (const width of [390, 1280]) {
             word: { language: "jbo", spelling: "dunda" },
             word_id: f.words.dunda,
             definitions: [f.definitions.dunda1],
+            definition_count: 1,
             preview: {
               ...hit.preview,
               event: f.definitions.dunda1,
@@ -256,14 +261,14 @@ for (const width of [390, 1280]) {
               hits:
                 hit &&
                 group === (order === "lojban" ? "lojban" : "definitions") &&
-                order !== "meaning"
+                !meaning
                   ? [hit, next]
                   : [],
               next: null,
             },
           });
         });
-        if (order === "meaning") {
+        if (meaning) {
           const profile = "sha256:" + "b".repeat(64);
           await page.route("**/api/v1/capabilities", async (route) => {
             const response = await route.fetch();
@@ -303,15 +308,26 @@ for (const width of [390, 1280]) {
                   {
                     event: shown,
                     word: f.words.cukta,
+                    definition_count: 3,
                     distance: 0,
                     position: 1,
                   },
                   {
                     event: f.definitions.dunda1,
                     word: f.words.dunda,
+                    definition_count: 1,
                     distance: 0.1,
                     position: 2,
                   },
+                  ...(expired
+                    ? [{
+                        event: third,
+                        word: f.words.cukta,
+                        definition_count: 3,
+                        distance: 0.2,
+                        position: 3,
+                      }]
+                    : []),
                 ],
                 coverage: { indexed: 2, eligible: 2, pending: 0, failed: 0 },
               },
@@ -320,7 +336,7 @@ for (const width of [390, 1280]) {
         }
         await page.route(
           (url) =>
-            order !== "meaning" &&
+            !meaning &&
             [shown, f.definitions.dunda1].some(
               (id) =>
                 decodeURIComponent(url.pathname) === `/api/v1/events/${id}`,
@@ -328,7 +344,6 @@ for (const width of [390, 1280]) {
           (route) => route.abort(),
         );
         let reads = 0;
-        let definitionCount = 0;
         let release!: () => void;
         const hold = new Promise<void>((resolve) => {
           release = resolve;
@@ -341,7 +356,6 @@ for (const width of [390, 1280]) {
             reads++;
             const response = await route.fetch();
             const json = await response.json();
-            definitionCount = json.definitions.length;
             await hold;
             if (expired)
               return route.fulfill({
@@ -363,7 +377,7 @@ for (const width of [390, 1280]) {
           },
         );
         try {
-          if (order === "meaning") await page.goto("/search?q=book&lang=en");
+          if (meaning) await page.goto("/search?q=book&lang=en");
           else
             await page.evaluate(async () => {
               const { navigate } = await import(String("/src/app/router.ts"));
@@ -373,7 +387,7 @@ for (const width of [390, 1280]) {
             name: groupName,
             exact: true,
           });
-          if (order === "meaning")
+          if (meaning)
             await group
               .getByRole("button", { name: "Allow meaning search" })
               .click();
@@ -385,14 +399,14 @@ for (const width of [390, 1280]) {
             row.getByRole("link", { name: spelling, exact: true }),
           ).toBeVisible();
           await expect(
-            order === "meaning"
+            meaning
               ? group
               : page.getByRole("region", {
                   name: "Search results",
                   exact: true,
                 }),
           ).toHaveAttribute("aria-busy", "false");
-          const header = row.locator(".hit-heading");
+          const header = row.locator(".line1");
           const verifyWrap = async (phase: string) => {
             expect(
               await header.evaluate((node) => {
@@ -440,12 +454,12 @@ for (const width of [390, 1280]) {
           const zoom = wrapping
             ? await page.addStyleTag({
                 content:
-                  ".hit-heading { font-size: 32px } .hit-heading .hw { font-size: 42px } .hit-heading .meta, .hit-heading .rafsi { font-size: 26px }",
+                  ".hit .line1 { font-size: 32px } .hit .hw { font-size: 42px } .hit .meta, .hit .rafsi { font-size: 26px }",
               })
             : null;
           if (wrapping) await verifyWrap("before-double");
           await expect(
-            order === "meaning"
+            meaning
               ? group
               : page.getByRole("region", {
                   name: "Search results",
@@ -459,25 +473,37 @@ for (const width of [390, 1280]) {
             await group.screenshot({
               path: test.info().outputPath("before-word.png"),
             });
+          const countedRows =
+            meaning && expired ? [row, group.locator("article").nth(2)] : [row];
+          const checkCount = async () => {
+            for (const countedRow of countedRows) {
+              const count = countedRow.getByRole("link", {
+                name: countLabel,
+                exact: true,
+              });
+              if (single) await expect(count).toHaveCount(0);
+              else
+                await expect(count).toHaveAttribute(
+                  "href",
+                  `/word/${spelling}?lang=en`,
+                );
+            }
+          };
+          await checkCount();
+          const wordLinks = row.locator(".hit-links");
+          const linkHeight = single
+            ? undefined
+            : (await wordLinks.boundingBox())?.height;
+          expect(await header.evaluate((line) => line.clientWidth)).toBe(
+            await row.evaluate((article) => article.clientWidth),
+          );
+          await expect(group.locator("article").nth(1).locator(".hit-links"))
+            .toHaveCount(0);
           release();
-          if (expired) {
-            await expect(row.locator(".hit-judgment .score")).toBeVisible();
-            const count = row.getByRole("link", {
-              name:
-                matches === 1
-                  ? "1 matching definition"
-                  : "2 matching definitions",
-            });
-            await expect(count).toHaveAttribute("href", "/word/cukta?lang=en");
-            await expect(count).toHaveText(
-              matches === 1 ? "1 match" : "2 matches",
-            );
-          } else {
-            await expect.poll(() => definitionCount).toBeGreaterThan(1);
-            await expect(
-              row.getByRole("link", { name: `${definitionCount} definitions` }),
-            ).toBeVisible();
-          }
+          if (expired)
+            for (const countedRow of countedRows)
+              await expect(countedRow.locator(".hit-judgment .score")).toBeVisible();
+          await checkCount();
           const leading = row.getByRole("link", {
             name: /^(See the first definition in this view|First in this view)$/,
           });
@@ -502,7 +528,9 @@ for (const width of [390, 1280]) {
               `/definition/${encodeURIComponent(order === "personal" ? third : leader)}`,
             );
           else await expect(leading).toHaveCount(0);
-          if (order === "meaning")
+          if (single) await expect(wordLinks).toHaveCount(0);
+          else expect((await wordLinks.boundingBox())?.height).toBe(linkHeight);
+          if (meaning && !expired)
             await expect(row.locator(".attribution-line a")).toBeVisible();
           await expect(next).toBeFocused();
           expect
@@ -534,7 +562,7 @@ for (const width of [390, 1280]) {
               ),
             ).toBeGreaterThanOrEqual(0);
           }
-          expect(reads).toBe(1);
+          if (!meaning || !expired) expect(reads).toBe(1);
           expect(
             await page.evaluate(() => document.documentElement.scrollWidth),
           ).toBeLessThanOrEqual(width);

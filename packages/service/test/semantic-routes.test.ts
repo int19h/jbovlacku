@@ -414,6 +414,7 @@ test("SiliconFlow requests for an existing Nebius profile advertise compatible p
       {
         event: definition.envelope.id,
         word: wordId(word),
+        definition_count: 1,
         distance: 0,
         position: 1,
       },
