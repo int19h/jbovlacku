@@ -282,7 +282,7 @@ const stores = [
   "ownhistory",
   "meta",
 ];
-type DatabaseStep = (db: IDBDatabase, tx: IDBTransaction) => void;
+type DatabaseStep = (db: IDBDatabase, tx: IDBTransaction) => void | Promise<void>;
 /** A step never changes after a public version contains it. */
 export const databaseSteps: readonly DatabaseStep[] = [
   (db) => {
@@ -356,6 +356,7 @@ export class LocalStore {
   /**
    * `steps` holds one upgrade for each version of the database. A browser
    * that already has data runs only the steps that it misses.
+   * A step that waits returns a promise and waits only for upgrade requests.
    */
   constructor(
     readonly name = "jbovlacku",
@@ -366,13 +367,16 @@ export class LocalStore {
     this.database = new Promise((resolve, reject) => {
       const request = indexedDB.open(name, steps.length);
       // A step that fails takes back the whole upgrade, so the old data stays.
-      request.onupgradeneeded = (event) => {
+      request.onupgradeneeded = async (event) => {
         const tx = request.transaction!;
         try {
           for (const step of steps.slice(event.oldVersion))
-            step(request.result, tx);
+            await step(request.result, tx);
         } catch {
-          tx.abort();
+          // A failed request can already have aborted the transaction.
+          try {
+            tx.abort();
+          } catch {}
         }
       };
       let blocked = false;

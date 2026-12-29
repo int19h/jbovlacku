@@ -2062,6 +2062,7 @@ Persistence reduces some eviction risks. Browser clearing or eviction can still 
 
 The browser database is named `jbovlacku`, and its first version is 1. Each later version adds one upgrade step. A public version never changes the step of an earlier one.
 An upgrade runs in one transaction. If a step fails, the database keeps its old version and all its data.
+The steps run in order, and a step that waits returns a promise and waits only for requests in that transaction.
 If the database belongs to a newer version of the app, the app does not read or change it. The app says so and asks the reader to reload the page.
 When a newer version of the app opens in another tab, the old tab closes its database. It saves, signs, and sends nothing more. It starts no AI help and no search by meaning.
 The old tab says this in a notice. Unsaved text stays on the page until the reader leaves it, and “Export draft” still works.
