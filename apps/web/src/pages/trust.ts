@@ -89,7 +89,7 @@ export async function trustPage(
   // Each can send requests, so Remove of a private row and the Make public
   // preview do not start another one. That request would reveal that a private
   // row exists.
-  let read = app.own.trust({ ask: true });
+  let read = app.own.trust({ ask: true, missed: context.missed });
   const site = loadSiteView(context);
   site.catch(context.missed);
   /** The loaded view, or why the page does not have the view in use. */

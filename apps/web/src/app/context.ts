@@ -27,7 +27,9 @@ export interface TrustView {
   /** True when a complete online read confirms the rows. */
   complete: boolean;
 }
+type Missed = (error: unknown) => void;
 interface TrustOptions {
+  missed?: Missed;
   /** Ask the home server for the person of each key that has no saved answer. */
   ask?: boolean;
   /** Keys with their person, from an answer that the caller already holds. */
@@ -41,6 +43,7 @@ export interface OwnChange {
   restated?: ReadonlySet<string>;
 }
 interface OwnRead {
+  failure?: unknown;
   history: Promise<OwnHistory | null>;
   registers?: Promise<OwnRegisters | null>;
   /** The server did not confirm the whole history, so the next page reads again. */
@@ -71,16 +74,16 @@ export class OwnState {
     return () => this.listeners.delete(listener);
   }
   /** Returns the authenticated history, or null when it cannot be read. */
-  history(): Promise<OwnHistory | null> {
-    return this.current((read) => read.history);
+  history(missed?: Missed): Promise<OwnHistory | null> {
+    return this.current((read) => read.history, missed);
   }
   /** Returns the judgments, or null when no history can be read. */
-  registers(): Promise<OwnRegisters | null> {
+  registers(missed?: Missed): Promise<OwnRegisters | null> {
     return this.current((read) => {
       return (read.registers ??= read.history.then(
         (history) => history && deriveRegisters(history),
       ));
-    });
+    }, missed);
   }
   /**
    * Returns the public trust choices, or null when no history can be read.
@@ -99,15 +102,18 @@ export class OwnState {
         history,
         complete: history.complete && history.snapshot !== null,
       };
-    });
+    }, options.missed);
   }
   /** A result belongs to the identity that asked for it. */
   private async current<T>(
     result: (read: OwnRead) => Promise<T | null>,
+    missed?: Missed,
   ): Promise<T | null> {
     const identity = this.session.identity;
     if (!identity || !this.session.storageAvailable) return null;
-    const value = await result((this.cache ??= this.read(identity)));
+    const read = (this.cache ??= this.read(identity));
+    const value = await result(read);
+    if (read.failure && identity === this.session.identity) missed?.(read.failure);
     return identity === this.session.identity ? value : null;
   }
   private read(identity: string): OwnRead {
@@ -118,9 +124,11 @@ export class OwnState {
       history: load(offline).then(
         (history) => {
           read.onePage = !offline && !history.complete;
+          read.failure = history.continuityFailure;
           return history;
         },
-        () => {
+        (failure) => {
+          read.failure = failure;
           read.onePage = true;
           return offline ? null : load(true).catch(() => null);
         },
@@ -136,7 +144,7 @@ export class OwnState {
   private async trustActors(
     history: OwnHistory,
     scopes: ReadonlyMap<string, ReadonlySet<string>>,
-    { ask = false, hints = [] }: TrustOptions,
+    { ask = false, hints = [], missed }: TrustOptions,
   ): Promise<ReadonlyMap<string, string>> {
     const key = `own-trust-actors:${history.identity}`;
     const saved = new Map(
@@ -164,10 +172,11 @@ export class OwnState {
           for (const answer of answers)
             if (answer.status === "fulfilled")
               actors.set(answer.value.identity, answer.value.actor);
+            else missed?.(answer.reason);
           if (answers.some((answer) => answer.status === "rejected")) break;
         }
-      } catch {
-        // The next view that asks tries these keys again.
+      } catch (error) {
+        missed?.(error);
       }
     const learned = subjects.filter(
       (subject) =>

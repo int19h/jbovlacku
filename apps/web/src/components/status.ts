@@ -430,10 +430,10 @@ export function definitionStatus(
   };
 
   /** Reads the author's side. Null means that the card is not the author's. */
-  const readDecision = async (): Promise<Decision | null> => {
+  const readDecision = async (missed?: RenderContext["missed"]): Promise<Decision | null> => {
     const identity = app.session.identity;
     if (!identity) return null;
-    const history: OwnHistory = (await app.own.history()) ?? {
+    const history: OwnHistory = (await app.own.history(missed)) ?? {
       identity,
       snapshot: null,
       frontier: [],
@@ -456,12 +456,15 @@ export function definitionStatus(
     const actor =
       !controllable(status) || (await app.session.signingDisabled(identity))
         ? null
-        : await actorOf(identity, word).catch(() => undefined);
+        : await actorOf(identity, word).catch((error) => {
+            missed?.(error);
+            return undefined;
+          });
     return decide(record, status, history, actor, word);
   };
   let reads = 0;
   let released = false;
-  const read = async ({ restated }: OwnChange = {}) => {
+  const read = async ({ restated }: OwnChange = {}, missed?: RenderContext["missed"]) => {
     const current = ++reads;
     delete own.dataset.ownRead;
     const identity = app.session.identity;
@@ -470,7 +473,7 @@ export function definitionStatus(
       app.announce(`${CHOICES[signing].requested} ${SENDING}`);
       paint();
     }
-    const next = await readDecision().catch(() => null);
+    const next = await readDecision(missed).catch(() => null);
     if (released || current !== reads || identity !== app.session.identity)
       return;
     if (next?.problem === "changed" && !readAgain.has(word)) {
@@ -660,7 +663,7 @@ export function definitionStatus(
     },
     context.signal,
   );
-  void read();
+  void read({}, context.missed);
   return parts;
 }
 

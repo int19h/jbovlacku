@@ -313,6 +313,7 @@ async function pairCard(
         true,
       );
       void viewScores(app, id, word, {
+        missed: context.missed,
         personal: true,
         signal: context.signal,
       }).then(
@@ -498,11 +499,11 @@ export async function rafsiPage(
   const cards = el("div");
   const moreLine = el("p", { class: "meta" });
   let shown = 0;
-  const render = async (limit: number) => {
+  const render = async (limit: number, readContext: RenderContext) => {
     while (shown < Math.min(limit, words.length)) {
       if (!context.live()) return;
       const word = words[shown];
-      const card = await pairCard(app, context, word, word.rafsi, personal);
+      const card = await pairCard(app, readContext, word, word.rafsi, personal);
       if (!context.live()) return;
       cards.append(card);
       shown++;
@@ -514,7 +515,7 @@ export async function rafsiPage(
         async () => {
           more.disabled = true;
           try {
-            await render(words.length);
+            await render(words.length, { ...context, missed: () => {} });
           } catch (error) {
             if (context.live()) main.append(p(describe(error), "notice"));
           }
@@ -525,7 +526,7 @@ export async function rafsiPage(
     }
   };
   main.append(cards, moreLine);
-  await render(20);
+  await render(20, context);
   if (!context.live()) return;
   main.append(
     p(

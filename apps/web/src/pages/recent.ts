@@ -311,6 +311,7 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
       const nodes = parsed.items.map(renderItem);
       if (append) list.append(...nodes);
       else {
+        context.clearMissed?.();
         shown.clear();
         list.replaceChildren(...nodes);
       }

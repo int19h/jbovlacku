@@ -168,6 +168,7 @@ export async function definitionPage(
   const viewPromise =
     personal && word
       ? viewScores(app, wordKey, word, {
+          missed: context.missed,
           personal: true,
           signal: context.signal,
         })

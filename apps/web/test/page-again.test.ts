@@ -235,6 +235,7 @@ for (const busy of [
       expect(await page.evaluate(() => String(getSelection()))).not.toBe("");
     await page.evaluate(() => document.querySelector("dialog")?.close());
     await retry.click();
+    if (busy === "typed text") await page.getByRole("button", { name: "Leave without saving" }).click();
     await expect(again(page)).toHaveCount(0);
     await expect.poll(() => draws(page)).toBeGreaterThan(0);
   });
@@ -730,3 +731,70 @@ for (const part of ["events", "bodies"])
     expect(reports).toEqual([["second", message], ["third", message]]);
     expect(server.refused()).toBe(1);
   });
+
+for (const check of ["keeps focused edits visible", "asks before replacing edits"])
+  test(`a late startup notice ${check}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const reader = new Signatory();
+    await signIn(page, reader);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(/\/api\/v1\/identities\/[^?]*\/activity/, async (route) => {
+      await held;
+      await refuse(route, 503, "starting", "The server is starting. Try again soon.");
+    });
+    await openInApp(page, `/identity/${encodeURIComponent(reader.id)}`);
+    const choice = page.getByRole("textbox", { name: "Links", exact: true });
+    await choice.fill("https://example.invalid/profile");
+    await choice.evaluate((field) => {
+      scrollBy(0, field.getBoundingClientRect().bottom - innerHeight + 4);
+    });
+    release();
+    await expect(again(page)).toContainText(FAILED);
+    if (check === "keeps focused edits visible") {
+      await expect(async () => {
+        await expect(choice).toBeFocused();
+        const field = (await choice.boundingBox())!;
+        const notice = (await again(page).boundingBox())!;
+        expect(field.y + field.height).toBeLessThanOrEqual(notice.y + 1);
+      }).toPass({ timeout: 4000 });
+    } else {
+      await again(page).getByRole("button", RETRY).click();
+      await page.getByRole("button", { name: "Keep editing" }).click();
+      await expect(choice).toHaveValue("https://example.invalid/profile");
+    }
+  });
+
+test("an opening personal ranking reports the startup failure", async ({ page }) => {
+  await signIn(page, new Signatory(), { viewMode: "personal" });
+  const server = await start(page, /\/api\/v1\/ranking-base/);
+  await openInApp(page, pages.word(fixture()));
+  await expect.poll(server.refused).toBeGreaterThan(0);
+  await expect(again(page)).toContainText(STARTING);
+});
+
+test("a successful Refresh clears the opening notice", async ({ page }) => {
+  const server = await start(page, /\/api\/v1\/(?:recent|manifest)/);
+  await page.goto("/recent");
+  await expect(again(page)).toContainText(STARTING);
+  await page.route(/\/api\/v1\/recent(?:\?|$)/, (route) => route.continue());
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toHaveCount(0);
+  await expect(again(page)).toHaveCount(0);
+  const polls = server.polls();
+  await page.waitForTimeout(1500);
+  expect(server.polls()).toBe(polls);
+});
+
+test("an author's opening status controls report a failed identity read", async ({ page }) => {
+  const author = new Signatory();
+  await signIn(page, author);
+  const record = author.define("zvixu", "A word for testing author controls.");
+  await deliver(page, record);
+  const identity = encodeURIComponent(author.id);
+  await page.route(`**/api/v1/identities/${identity}?snapshot=*`, (route) =>
+    refuse(route, 503, "starting", "The server is starting. Try again soon."),
+  );
+  await openInApp(page, `/definition/${encodeURIComponent(record.envelope.id)}`);
+  await expect(again(page)).toContainText(STARTING);
+});

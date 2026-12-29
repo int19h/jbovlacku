@@ -239,8 +239,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     main.append(p(describe(error), "small"));
     if (appendReadRetry(main, error, context, app.announce)) return;
     main.append(
-      button("Retry reading", () => {
-        if (!context.live() || context.signal.aborted) return;
+      button("Retry reading", async () => {
+        if ((await context.allowRedraw?.()) === false || !context.live()) return;
         const url = new URL(location.href);
         url.searchParams.set("fresh", "1");
         navigate(url.pathname + url.search, { replace: true });
@@ -329,6 +329,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     return;
   }
   const viewPromise = viewScores(app, id, word, {
+    missed: context.missed,
     personal,
     signal: context.signal,
   });
@@ -439,7 +440,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   onDisconnect(tabs, () => stripWatch.disconnect(), context.signal);
   // A retry fetches the word again without the 15-second cache, so content
   // and scores come from one fresh response.
-  const rerender = () => {
+  const rerender = async () => {
+    if ((await context.allowRedraw?.()) === false || !context.live()) return;
     const url = new URL(location.href);
     url.searchParams.set("fresh", "1");
     navigate(url.pathname + url.search, { replace: true });
@@ -736,7 +738,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     for (const claimId of entry.ids)
       if (claimId) void loadRecord(claimId, word.snapshot).catch(() => {});
   const own = app.session.preferences.myJudgmentsFirst
-    ? await app.own.registers()
+    ? await app.own.registers(context.missed)
     : null;
   if (!context.live()) return;
   // This tab has no key, but another tab can save one after this tab

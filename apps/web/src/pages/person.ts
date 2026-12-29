@@ -329,7 +329,8 @@ export async function personPage(
       const editor = await profileEditor(app, identity, current, () => {
         if (!context.live()) return;
         main.replaceChildren();
-        void personPage(route, context, app, true);
+        context.clearMissed?.();
+        void personPage(route, { ...context, missed: () => {} }, app, true);
       });
       if (!context.live()) return;
       main.append(editor);
@@ -378,7 +379,7 @@ export async function personPage(
   let draws = 0;
   const drawChoices = async () => {
     const draw = ++draws;
-    const line = await ownChoices(app, identity, response);
+    const line = await ownChoices(app, identity, response, context.missed);
     if (context.live() && draw === draws)
       redraw(choices, line ? [line] : []);
   };
@@ -523,9 +524,11 @@ async function ownChoices(
   app: App,
   identity: string,
   response: IdentityResponse | null,
+  missed: RenderContext["missed"],
 ): Promise<HTMLElement | null> {
   const overlay = await app.store.overlay().catch(() => null);
   const trust = await app.own.trust({
+    missed,
     hints: response
       ? [identity, response.successor]
           .filter((key) => key !== null)

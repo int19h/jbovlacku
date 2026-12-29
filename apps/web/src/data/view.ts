@@ -26,7 +26,10 @@ export async function loadSiteView(
       await getWord("jvw1:" + "0".repeat(64), {
         snapshot: manifest.snapshot,
         signal,
-      }).catch(() => null)
+      }).catch((error) => {
+        missed?.(error);
+        return null;
+      })
     )?.view;
   if (!view || view === "jve1:" + "0".repeat(64))
     return {

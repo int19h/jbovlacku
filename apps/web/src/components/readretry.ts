@@ -2,6 +2,7 @@ import { navigate, rememberState, type RenderContext } from "../app/router.ts";
 import type { Shell } from "../app/shell.ts";
 import { getManifest, RequestError, retryAtOf } from "../data/api.ts";
 import { button, describe, el, p } from "../lib/dom.ts";
+import { confirmSheet } from "./confirm-sheet.ts";
 
 const stateKey = "jvcReadRetry";
 const currentTarget = () => location.pathname + location.search + location.hash;
@@ -40,8 +41,8 @@ export function appendReadRetry(
 function retryReading(context: RenderContext): HTMLButtonElement {
   const target = currentTarget();
   const attempt = (context.readRetryAttempt ?? 0) + 1;
-  return button("Retry reading", () => {
-    if (context.live() && !context.signal.aborted)
+  return button("Retry reading", async () => {
+    if ((await context.allowRedraw?.()) !== false && context.live())
       navigate(target, {
         replace: true,
         state: {
@@ -66,12 +67,29 @@ const FAILED = "Some parts of this page did not load.";
 export function watchReads(
   context: RenderContext,
   shell: Shell,
+  signing: () => boolean,
 ): RenderContext["missed"] {
-  const { main, live, signal } = context;
+  const { main } = context;
+  const opening = new AbortController();
+  context.clearMissed = () => opening.abort();
+  const signal = AbortSignal.any([context.signal, opening.signal]);
+  const live = () => !signal.aborted && context.live();
   let notice: HTMLElement | undefined;
   let line: HTMLElement;
   let asking = false;
   let used = false;
+  const edited = new Set<Node>();
+  context.allowRedraw = async () => {
+    if (signing() || document.querySelector("dialog[open]")) return false;
+    if (![...edited].some((field) => field.isConnected)) return true;
+    return await confirmSheet(context, {
+      title: "Leave without saving?",
+      lines: ["This page will read again. Unsaved changes will be lost."],
+      confirm: "Leave without saving",
+      cancel: "Keep editing",
+      fallbackFocus: main,
+    }) && !signing();
+  };
   const root = document.documentElement;
   const show = (message: string) => {
     if (!notice) {
@@ -83,9 +101,15 @@ export function watchReads(
         retryReading(context),
       );
       shell.main.after(notice);
-      const size = new ResizeObserver(() =>
-        root.style.setProperty("--page-status", `${notice!.offsetHeight}px`),
-      );
+      const size = new ResizeObserver(() => {
+        root.style.setProperty("--page-status", `${notice!.offsetHeight}px`);
+        const active = document.activeElement;
+        if (!active || active === document.body || notice!.contains(active) ||
+            getComputedStyle(notice!).position !== "fixed") return;
+        const { top, bottom } = active.getBoundingClientRect();
+        const overlap = bottom - notice!.getBoundingClientRect().top;
+        if (overlap > 0 && top > 0) scrollBy(0, Math.min(top, overlap));
+      });
       size.observe(notice);
       signal.addEventListener("abort", () => {
         size.disconnect();
@@ -102,17 +126,19 @@ export function watchReads(
     main.addEventListener(
       kind,
       ({ type, target }) => {
+        if (type === "input" && target instanceof Node) edited.add(target);
         used ||=
           type === "input" ||
           (target as Element).closest("button, summary") !== null;
       },
-      { signal, capture: true },
+      { signal: context.signal, capture: true },
     );
   /** True if a redraw takes nothing from the reader and repeats no action. */
   const free = () => {
     const active = document.activeElement;
     return (
       !used &&
+      !signing() &&
       !context.again &&
       // The reader can copy a selected text.
       getSelection()?.isCollapsed !== false &&

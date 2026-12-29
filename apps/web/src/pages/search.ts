@@ -1134,6 +1134,7 @@ function hitRow(
         });
         controlSlot.replaceChildren(control);
         void viewScores(app, hit.word_id, word, {
+          missed,
           personal: true,
           signal: context.signal,
           pinned: true,
