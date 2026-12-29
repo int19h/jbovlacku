@@ -102,7 +102,7 @@
   flex-basis: min(100%, 16em);
 }
 .field-row-input > .field:not([placeholder]) {
-  padding-inline: clamp(4px, calc(50% - 8.5rem), 12px);
+  padding-inline: clamp(4px, calc(50% - 8.5em), 12px);
 }
 
 /* Fields */
