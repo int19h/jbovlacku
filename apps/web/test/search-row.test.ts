@@ -523,7 +523,9 @@ for (const width of [390, 1280]) {
             });
           if (wrapping) {
             await verifyWrap("after-double");
-            await zoom!.evaluate((style) => style.remove());
+            await zoom!.evaluate((style) => {
+              style.parentNode?.removeChild(style);
+            });
             await verifyWrap("after");
             await leading.focus();
             expect(
