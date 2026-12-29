@@ -1653,7 +1653,7 @@ const writeClaimDraft = (
         structured: false,
         frameMode: "none",
         step: 5,
-        rafsiClaims: [{ rafsi, rationale: "Disposable claim." }],
+        rafsiClaims: [{ rafsi, rationale: [["Disposable claim."]] }],
       }),
     );
   }, rafsi);

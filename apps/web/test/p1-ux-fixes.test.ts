@@ -1339,7 +1339,7 @@ async function openPublish(page: Page, options: PublishCase) {
           compound,
           formation,
           rafsiClaims: options.claim
-            ? [{ rafsi: options.claim, rationale: "Disposable claim." }]
+            ? [{ rafsi: options.claim, rationale: [["Disposable claim."]] }]
             : [],
           evidenceForm: compound || formation ? spelling : null,
         }),

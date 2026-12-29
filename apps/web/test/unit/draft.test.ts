@@ -662,7 +662,7 @@ test("builder metadata for a chosen lujvo and a generated gismu satisfies the bo
         snapshot: "sha256:" + "0".repeat(64),
       },
     ],
-    reason: "Shortest form.",
+    reason: [["Shortest form."]],
   });
   assert.equal(formation.selected_score!.numerator, "1");
   assert.equal(formation.selected_rank, 1);
@@ -691,7 +691,7 @@ test("builder metadata for a chosen lujvo and a generated gismu satisfies the bo
   assert.ok(admissible(built.body));
   const manual = manualFormation(
     rows.map((r) => ({ ...r, input: "" })),
-    "A name-like root.",
+    [["A name-like root."]],
   );
   assert.equal(manual!.method, "non-algorithmic");
   assert.equal(manual!.algorithm, null);
@@ -737,7 +737,7 @@ test("builders sign word pronunciation and keep stem evidence in their input row
     {
       name: "manual",
       build: (rows: GismuRowState[]) =>
-        manualFormation(rows, "A manual root.")!,
+        manualFormation(rows, [["A manual root."]])!,
     },
     {
       name: "generated",
@@ -748,7 +748,7 @@ test("builders sign word pronunciation and keep stem evidence in their input row
           rows,
           preset: null,
           acknowledged: [],
-          reason: "A generated root.",
+          reason: [["A generated root."]],
         }),
     },
   ];
@@ -1075,7 +1075,7 @@ test("source stems stay private through draft reload, export, publication, and R
     input: "ran",
     weight: null,
   };
-  const formation = manualFormation([row], "A manual root.")!;
+  const formation = manualFormation([row], [["A manual root."]])!;
   assert.deepEqual(formation.sources[0], {
     language: "en",
     word: "running",
@@ -1126,16 +1126,16 @@ test("source stems stay private through draft reload, export, publication, and R
   assert.equal(word_ipa, "ˈrʌnɪŋ");
   assert.equal(stem, "run");
   assert.equal(ipa, "rʌn");
-  const unknown = manualFormation([older], "Older evidence.")!;
+  const unknown = manualFormation([older], [["Older evidence."]])!;
   assert.equal(Object.hasOwn(unknown.sources[0], "word_ipa"), false);
   const nulls = manualFormation(
     [{ ...older, word_ipa: null, stem: null, ipa: null }],
-    "Unknown evidence.",
+    [["Unknown evidence."]],
   )!;
   assert.deepEqual(nulls.sources, unknown.sources);
   const evidenceOnly = manualFormation(
     [{ ...row, word: "", input: "" }],
-    "Partial historical evidence.",
+    [["Partial historical evidence."]],
   )!;
   assert.equal(evidenceOnly.sources.length, 1);
   assert.equal(evidenceOnly.sources[0].word_ipa, row.word_ipa);
@@ -1155,7 +1155,7 @@ test("cached draft formation keeps private evidence but publishes signed source 
         weight: null,
       },
     ],
-    "Retained evidence.",
+    [["Retained evidence."]],
   )!;
   const notes = [["A retained source note."]];
   for (const structured of [true, false]) {
@@ -1201,7 +1201,7 @@ test("cached draft formation keeps private evidence but publishes signed source 
 });
 
 test("signed evidence alone decides whether cached draft source rows publish", () => {
-  const formation = manualFormation([], "A manual root.")!;
+  const formation = manualFormation([], [["A manual root."]])!;
   const emptySource: FormationSource = {
     language: "en",
     word: "",
@@ -1309,7 +1309,7 @@ test("an empty signed source with a known weight survives publication and Revise
     notes: [],
   };
   const formation = {
-    ...manualFormation([], "Retained historical evidence.")!,
+    ...manualFormation([], [["Retained historical evidence."]])!,
     sources: [source],
   };
   const draft = newDraft({
@@ -1340,7 +1340,7 @@ for (const word of ["", " \t "])
       }),
     ).body!;
     body.etymology.formation = {
-      ...manualFormation([], "Retained historical evidence.")!,
+      ...manualFormation([], [["Retained historical evidence."]])!,
       sources: [{ language: "zh", word, input: null, weight: null, notes: [] }],
     };
     assert.ok(admissible(body));
@@ -1987,7 +1987,7 @@ test("the place and minimum bounds hold at 256 and fail at 257, and morphology n
     },
   } as never;
   const draft = draftFromBody(parent, "jve1:" + "d".repeat(64), "native");
-  draft.formNotes = "my note";
+  draft.formNotes = [["my note"]];
   assert.deepEqual(draftToBody(draft).body!.etymology.text, [
     ["from ", { url: "https://e.org", label: "e" }],
     ["my note"],
@@ -2052,7 +2052,7 @@ test("validation reads the final values, an edit changes only its own control, a
   assert.ok(admissible(richPlace));
   const d2 = draftFromBody(richPlace, parentId, "native");
   d2.places[0].glosses.push({ language: "en", text: "something", sense: null });
-  d2.formNotes = "Added note";
+  d2.formNotes = [["Added note"]];
   const r2 = draftToBody(d2).body!;
   assert.deepEqual(r2.frame!.places[0].description, [
     [{ code: "first\n\nsecond" }],
@@ -2898,7 +2898,7 @@ test("browser source aliases migrate once with null precedence and independent s
         word_ipa: "evidence",
       },
     ],
-    "",
+    [],
   )!;
   assert.equal(pronunciationOnly.sources[0].word_ipa, "evidence");
   for (const field of ["stem", "ipa"] as const) {
@@ -2914,7 +2914,7 @@ test("browser source aliases migrate once with null precedence and independent s
             [field]: "private evidence",
           },
         ],
-        "",
+        [],
       ),
       null,
     );
@@ -2933,7 +2933,7 @@ test("browser source aliases migrate once with null precedence and independent s
         word_ipa: " ",
       },
     ],
-    "",
+    [],
   )!;
   assert.equal(blankEvidence, null);
 });
@@ -2980,7 +2980,7 @@ test("accepted sources keep supplementary note bytes and private stems through p
     sourceCurrent(draft, 0).formation!.sources[0].notes,
     expected,
   );
-  draft.formation = manualFormation(draft.gismu!.rows, "Manual evidence.");
+  draft.formation = manualFormation(draft.gismu!.rows, [["Manual evidence."]]);
   draft.evidenceForm = "broda";
   const restored = normalizeDraft(JSON.parse(JSON.stringify(draft)));
   const built = draftToBody(restored);

@@ -125,11 +125,11 @@ for (const [kind, label] of [
               : [],
           rafsiClaims:
             kind === "rationale"
-              ? [{ rafsi: "rod", rationale: "left\nright" }]
+              ? [{ rafsi: "rod", rationale: [["left\nright"]] }]
               : [],
         });
         await new LocalStore().put("drafts", "current", draft);
-        return kind === "rationale" ? "left\nright" : rich;
+        return kind === "rationale" ? [["left\nright"]] : rich;
       },
       { path: corePath, kind },
     );

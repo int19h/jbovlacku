@@ -518,7 +518,7 @@ const generator = (preset: string | null, rows: object[]) => ({
   selected: null,
   manual: "",
   acknowledged: [],
-  reason: "",
+  reason: [],
   window: 12,
 });
 /** Goes back in the history, which takes no focus from the field. */

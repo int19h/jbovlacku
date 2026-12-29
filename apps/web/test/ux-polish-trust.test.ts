@@ -423,36 +423,6 @@ test("the person page counts a rule as the reader's own when the ranking inputs 
   );
 });
 
-test("a rule saved before this browser had a key is described as such", async ({
-  page,
-}) => {
-  const subject = fixture().identities.curator;
-  await page.goto("/identity");
-  await page.evaluate(async (subject) => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const store = new LocalStore();
-    const overlay = await store.overlay();
-    overlay.trust.push({
-      issuer: "local",
-      subject,
-      scope: { kind: "*", word: "*", language: "*" },
-      value: "heed",
-      weight: null,
-    });
-    await store.setOverlay(overlay);
-  }, subject);
-  await page.goto(`/identity/${encodeURIComponent(subject)}`);
-  await expect(choicesLine(page)).toHaveText(
-    "Private rules saved before this browser had a key: Trusted privately for all judgments. They move to your key when you create or restore one, unless your key already has a rule for the same person and scope. That rule then takes priority. Manage on the Trust page",
-  );
-  await page.goto("/trust");
-  await expect(
-    page.locator("main .row", { hasText: "all judgments" }),
-  ).toContainText(
-    "This rule was saved before this browser had a key. It moves to your key when you create or restore one, unless your key already has a rule for the same person and scope. That rule then takes priority.",
-  );
-});
-
 test("public trust Undo cannot sign twice while its first clear is pending", async ({
   page,
 }) => {

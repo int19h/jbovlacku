@@ -1,11 +1,4 @@
-/**
- * Local IndexedDB storage. Version 2 adds preferences, the private overlay,
- * delivery groups, and own-history caches, and migrates version 1 outbox rows.
- * Version 5 adds authenticated projection rows and their metadata.
- * Version 6 discards records from before body tracking for a fresh sync.
- * Version 7 removes the record, inventory, projection, and selection stores
- * and the projection keys in meta.
- */
+/** Local IndexedDB storage. */
 import { utf8, verifyEnvelope } from "../../../../packages/core/src/browser.ts";
 import {
   ownGraph,
@@ -172,12 +165,9 @@ export interface OutboxItem {
   transport: string;
   /**
    * Saved addresses by recipient ID. Retries use these, never the current
-   * preferences. Rows queued before this field exists have none, and their
-   * recipients stay unresolved.
+   * preferences. A recipient without an address stays unresolved.
    */
-  recipients?: Record<string, SavedRecipient>;
-  /** Set by the version 1 migration until the receipt evidence is checked. */
-  migrated?: boolean;
+  recipients: Record<string, SavedRecipient>;
   /** Group of records persisted together before any send. */
   group: string;
   /** Dispatch order inside the group. */
@@ -292,6 +282,15 @@ const stores = [
   "ownhistory",
   "meta",
 ];
+type DatabaseStep = (db: IDBDatabase, tx: IDBTransaction) => void;
+/** A step never changes after a public version contains it. */
+export const databaseSteps: readonly DatabaseStep[] = [
+  (db) => {
+    for (const store of stores) db.createObjectStore(store);
+  },
+];
+/** The data of this browser belongs to a newer version of the app. */
+export class NewerVersionError extends Error {}
 export interface SavedDraftIndex {
   kind: "saved-drafts";
   version: 1;
@@ -315,7 +314,9 @@ function idbRequest<T>(request: IDBRequest<T>): Promise<T> {
 }
 export class LocalStore {
   /** The open database. Lifecycle transactions span several stores. */
-  readonly database: Promise<IDBDatabase>;
+  database: Promise<IDBDatabase>;
+  /** Resolves when a newer version of the app takes over the database. */
+  readonly replaced: Promise<NewerVersionError>;
   private readonly packageCache = new Map<
     string,
     { revision: string; value: unknown }
@@ -351,48 +352,22 @@ export class LocalStore {
       }
     };
   }
-  constructor(readonly name = "jbovlacku-browser-v1") {
+  /**
+   * `steps` holds one upgrade for each version of the database. A browser
+   * that already has data runs only the steps that it misses.
+   */
+  constructor(
+    readonly name = "jbovlacku",
+    steps: readonly DatabaseStep[] = databaseSteps,
+  ) {
+    let replace!: (error: NewerVersionError) => void;
+    this.replaced = new Promise((resolve) => (replace = resolve));
     this.database = new Promise((resolve, reject) => {
-      const request = indexedDB.open(name, 7);
+      const request = indexedDB.open(name, steps.length);
+      // A step that fails takes back the whole upgrade, so the old data stays.
       request.onupgradeneeded = (event) => {
-        const db = request.result;
-        for (const store of stores)
-          if (!db.objectStoreNames.contains(store)) db.createObjectStore(store);
-        if (event.oldVersion > 0 && event.oldVersion < 7) {
-          for (const store of [
-            "inventory",
-            "records",
-            "projections",
-            "selections",
-          ])
-            if (db.objectStoreNames.contains(store))
-              db.deleteObjectStore(store);
-          const meta = request.transaction!.objectStore("meta");
-          const metaKeys = meta.getAllKeys();
-          metaKeys.onsuccess = () => {
-            for (const key of metaKeys.result)
-              if (typeof key === "string" && key.startsWith("projection:"))
-                meta.delete(key);
-          };
-        }
-        if (event.oldVersion < 2 && event.oldVersion > 0) {
-          const outbox = request.transaction!.objectStore("outbox");
-          const cursor = outbox.openCursor();
-          cursor.onsuccess = () => {
-            const current = cursor.result;
-            if (!current) return;
-            const old = current.value as {
-              id: string;
-              identity: string;
-              transport: string;
-              state: string;
-              receipt?: import("../model/types.ts").Receipt;
-              error?: string;
-            };
-            if (!("peers" in old)) current.update(migrateOutboxItem(old));
-            current.continue();
-          };
-        }
+        for (const step of steps.slice(event.oldVersion))
+          step(request.result, request.transaction!);
       };
       let blocked = false;
       request.onsuccess = () => {
@@ -401,17 +376,29 @@ export class LocalStore {
           db.close();
           return;
         }
-        db.onversionchange = () => {
+        db.onversionchange = (event) => {
           this.packageCache.clear();
           db.close();
+          // A deletion of the database has no new version.
+          if (event.newVersion === null) return;
+          const error = new NewerVersionError(
+            "A newer version of this app opened in another tab. Reload this page.",
+          );
+          this.database = Promise.reject(error);
+          void this.database.catch(() => {});
+          replace(error);
         };
         resolve(db);
       };
       request.onerror = () =>
         reject(
-          new Error(
-            "Local storage did not open. Export your draft before closing this page.",
-          ),
+          request.error?.name === "VersionError"
+            ? new NewerVersionError(
+                "A newer version of this app wrote the data in this browser. This version does not read or change that data. Reload this page to get the newer version.",
+              )
+            : new Error(
+                "Local storage did not open. Export your draft before closing this page.",
+              ),
         );
       request.onblocked = () => {
         blocked = true;
@@ -1069,10 +1056,7 @@ export class LocalStore {
   }
   async preferences(): Promise<Preferences> {
     const stored = await this.get<Partial<Preferences>>("prefs", "preferences");
-    const preferences = { ...defaultPreferences, ...(stored ?? {}) };
-    delete (preferences as Preferences & { keepUnlocked?: boolean })
-      .keepUnlocked;
-    return preferences;
+    return { ...defaultPreferences, ...(stored ?? {}) };
   }
   /** Read saved preferences and selected key backup in one readonly transaction. */
   async loadSessionState(): Promise<{
@@ -1093,10 +1077,10 @@ export class LocalStore {
         >,
       ),
     ]);
-    const preferences = { ...defaultPreferences, ...(stored ?? {}) };
-    delete (preferences as Preferences & { keepUnlocked?: boolean })
-      .keepUnlocked;
-    return { preferences, backup };
+    return {
+      preferences: { ...defaultPreferences, ...(stored ?? {}) },
+      backup,
+    };
   }
   async setPreferences(patch: Partial<Preferences>): Promise<Preferences> {
     const db = await this.database;
@@ -1108,7 +1092,6 @@ export class LocalStore {
       let next: Preferences;
       request.onsuccess = () => {
         next = { ...defaultPreferences, ...(request.result ?? {}), ...patch };
-        delete (next as Preferences & { keepUnlocked?: boolean }).keepUnlocked;
         prefs.put(next, "preferences");
       };
       tx.oncomplete = () => resolve(next);
@@ -1168,9 +1151,8 @@ export class LocalStore {
     mode: "create" | "restore" = "create",
   ): Promise<void> {
     const db = await this.database;
-    let migrated = false;
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(["keys", "prefs"], "readwrite");
+      const tx = db.transaction("keys", "readwrite");
       const keys = tx.objectStore("keys");
       let failure: Error | undefined;
       const request = keys.get("selected");
@@ -1188,32 +1170,6 @@ export class LocalStore {
         }
         keys.put(backup, "selected");
         if (mode === "restore") keys.put(true, `tested:${backup.identity}`);
-        const prefs = tx.objectStore("prefs");
-        const overlayRequest = prefs.get("overlay");
-        overlayRequest.onsuccess = () => {
-          const overlay: Overlay | undefined = overlayRequest.result;
-          if (!overlay?.trust.some((rule) => rule.issuer === "local")) return;
-          // A rule already saved with this key takes priority over a legacy copy.
-          overlay.trust = overlay.trust
-            .filter(
-              (rule) =>
-                rule.issuer !== "local" ||
-                !overlay.trust.some(
-                  (current) =>
-                    current.issuer === backup.identity &&
-                    current.subject === rule.subject &&
-                    JSON.stringify(current.scope) ===
-                      JSON.stringify(rule.scope),
-                ),
-            )
-            .map((rule) =>
-              rule.issuer === "local"
-                ? { ...rule, issuer: backup.identity }
-                : rule,
-            );
-          prefs.put(overlay, "overlay");
-          migrated = true;
-        };
       };
       tx.oncomplete = () => resolve();
       tx.onabort = () =>
@@ -1224,7 +1180,6 @@ export class LocalStore {
         );
       tx.onerror = () => {};
     });
-    if (migrated) this.onOverlayChange?.();
   }
   /**
    * Saves a signed group and advances the remembered heads in one transaction.
@@ -1553,104 +1508,6 @@ export class LocalStore {
       tx.onerror = () => {};
     });
   }
-  /**
-   * Finishes the version 1 migration once the core is available. A migrated
-   * row is accepted only when its retained receipt satisfies the same rules
-   * as a fresh delivery. Otherwise it stays unknown with its exact bytes.
-   */
-  async reconcileMigrated(
-    classify: (
-      item: OutboxItem,
-      receipt: import("../model/types.ts").Receipt,
-    ) => Promise<{ state: PeerState; error: string | null }>,
-  ): Promise<number> {
-    let changed = 0;
-    for (const item of await this.list<OutboxItem>("outbox")) {
-      if (!item.migrated) continue;
-      const peer = item.peers.self;
-      let next: PeerDelivery = { ...peer };
-      if (peer?.receipt) {
-        const result = await classify(item, peer.receipt);
-        next = {
-          ...peer,
-          state: result.state,
-          error: result.state === "accepted" ? null : result.error,
-          nextAttempt:
-            result.state === "accepted" || result.state === "refused"
-              ? null
-              : 0,
-        };
-      }
-      // Classification waited on the network. Another tab or a delivery attempt
-      // can have recorded fresh evidence meanwhile. That evidence stays.
-      const before = JSON.stringify(peer);
-      await this.mergeOutbox(item.id, (stored) => {
-        const { migrated, ...rest } = stored;
-        if (!migrated) return stored;
-        const current = stored.peers.self;
-        const unchanged = JSON.stringify(current) === before;
-        return {
-          ...rest,
-          peers: { ...stored.peers, self: unchanged ? next : current },
-        };
-      });
-      changed++;
-    }
-    return changed;
-  }
-}
-function migrateOutboxItem(old: {
-  id: string;
-  identity: string;
-  transport: string;
-  state: string;
-  receipt?: import("../model/types.ts").Receipt;
-  error?: string;
-}): OutboxItem {
-  // A stored mark is never accepted here. The receipt is kept, and the
-  // reconciliation after the core loads applies the full delivery rules:
-  // the receipt must name the stored envelope hash and the required body hash.
-  const receipt = old.receipt ?? null;
-  const accepted = false;
-  const peer: PeerDelivery = {
-    state:
-      old.state === "refused"
-        ? "refused"
-        : old.state === "ready"
-          ? "queued"
-          : "unknown",
-    attempts: old.state === "ready" ? 0 : 1,
-    lastAttempt: null,
-    nextAttempt: old.state === "refused" ? null : 0,
-    error: accepted
-      ? null
-      : old.state === "stored"
-        ? "The earlier delivery record is checked against the stored envelope and body hashes before it counts as delivered."
-        : (old.error ?? null),
-    failure: old.state === "refused" ? "refused" : old.error ? "server" : null,
-    receipt,
-  };
-  let label: OutboxLabel = {
-    action: "signed record",
-    subject: old.id,
-    href: `/definition/${encodeURIComponent(old.id)}`,
-  };
-  try {
-    const transport = JSON.parse(old.transport) as Transport;
-    label = describeTransport(transport);
-  } catch {}
-  return {
-    id: old.id,
-    identity: old.identity,
-    transport: old.transport,
-    group: old.id,
-    order: 0,
-    label,
-    peers: { self: peer },
-    stopped: false,
-    signedAt: 0,
-    migrated: true,
-  };
 }
 /** A plain description of a signed record for lists. */
 export function describeTransport(transport: Transport): OutboxLabel {

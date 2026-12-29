@@ -1,5 +1,5 @@
 import type { TypedFields } from "./typed-fields.ts";
-import { richHasContent, richValue } from "./rich-values.ts";
+import { richHasContent } from "./rich-values.ts";
 /**
  * Builder state kept in the draft, inventories from the local package, and
  * the formation and compound metadata that a chosen form records.
@@ -360,7 +360,7 @@ export interface GismuState {
   manual: string;
   /** Root conflict keys bound to the chosen spelling and snapshot. */
   acknowledged: string[];
-  reason: string | RichText;
+  reason: RichText;
   window: number;
 }
 export const newLujvoState = (): LujvoState => ({
@@ -376,7 +376,7 @@ export const newGismuState = (): GismuState => ({
   selected: null,
   manual: "",
   acknowledged: [],
-  reason: "",
+  reason: [],
   window: 12,
 });
 let counter = 0;
@@ -797,7 +797,7 @@ export function formationMetadata(options: {
     rule: "identical" | "final-vowel" | "similar-consonant";
     snapshot: string;
   }[];
-  reason: string | RichText;
+  reason: RichText;
   /** True when the form is the candidate the author chose from the run or entered under it. */
 }): Formation {
   const { result, candidate, rows, preset } = options;
@@ -828,7 +828,7 @@ export function formationMetadata(options: {
       denominator: candidate.score.denominator,
     },
     selected_rank: candidate.rank,
-    selection_reason: richValue(options.reason),
+    selection_reason: options.reason,
     candidates: result.candidates.slice(0, 32).map((c) => ({
       form: c.form,
       score: {
@@ -843,10 +843,10 @@ export function formationMetadata(options: {
 /** Formation metadata for a manual gismu without a run: no algorithm, no fabricated scores. */
 export function manualFormation(
   rows: GismuRowState[],
-  reason: string | RichText,
+  reason: RichText,
 ): Formation | null {
   const sources = formationSourcesFromRows(rows);
-  if (!sources.length && !richHasContent(richValue(reason))) return null;
+  if (!sources.length && !richHasContent(reason)) return null;
   return {
     method: "non-algorithmic",
     algorithm: null,
@@ -855,7 +855,7 @@ export function manualFormation(
     generated: null,
     selected_score: null,
     selected_rank: null,
-    selection_reason: richValue(reason),
+    selection_reason: reason,
     candidates: [],
     conflicts: [],
   };

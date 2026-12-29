@@ -497,177 +497,7 @@ test("own-history has an overall deadline and respects caller cancellation", asy
   expect(results.timeouts).toContain(20000);
 });
 
-test("version 1 browser data migrates without losing bytes, branches, or body evidence", async ({
-  page,
-}) => {
-  await page.goto("/");
-  // Freeze a version 1 database in a separate name, then open it with the current store.
-  const result = await page.evaluate(async (corePath) => {
-    const core = await import(corePath);
-    await core.initializeCore();
-    const seed = new Uint8Array(32).fill(111);
-    const a = core.createEvent(
-      seed,
-      [],
-      "1".repeat(32),
-      { kind: "identity.merge" },
-      null,
-    );
-    const b = core.createEvent(
-      seed,
-      [a.envelope.id],
-      "2".repeat(32),
-      { kind: "identity.merge" },
-      null,
-    );
-    const c = core.createEvent(
-      seed,
-      [a.envelope.id],
-      "3".repeat(32),
-      { kind: "identity.merge" },
-      null,
-    );
-    const d = core.createEvent(
-      seed,
-      [b.envelope.id],
-      "4".repeat(32),
-      { kind: "identity.merge" },
-      null,
-    );
-    const e = core.createEvent(
-      seed,
-      [d.envelope.id],
-      "5".repeat(32),
-      { kind: "identity.profile" },
-      { name: "migrated", bio: [], links: [] },
-    );
-    const identity = a.envelope.header.issuer;
-    const name = `migration-${Date.now()}`;
-    await new Promise<void>((resolve, reject) => {
-      const request = indexedDB.open(name, 1);
-      request.onupgradeneeded = () => {
-        for (const store of ["keys", "drafts", "outbox", "heads", "packages"])
-          request.result.createObjectStore(store);
-      };
-      request.onsuccess = () => {
-        const db = request.result;
-        const tx = db.transaction(["outbox", "heads", "drafts"], "readwrite");
-        const old = (record: any, state: string, receipt?: unknown) => ({
-          id: record.envelope.id,
-          identity,
-          transport: JSON.stringify(record),
-          state,
-          receipt,
-        });
-        const receipt = (record: any, patch: Record<string, unknown>) => ({
-          id: record.envelope.id,
-          admission: "accepted",
-          interpretation: "effective",
-          body_status: "none",
-          cursor: "1",
-          snapshot: null,
-          view: "jve1:" + "0".repeat(64),
-          reasons: [],
-          envelope_hash: core.contentHash(
-            core.utf8(
-              core.canonicalize(core.utf8(JSON.stringify(record.envelope))),
-            ),
-          ),
-          ...patch,
-        });
-        // a: full evidence. b: no receipt. c: unknown. d: contradictory envelope hash. e: body without its hash.
-        tx.objectStore("outbox").put(
-          old(a, "stored", receipt(a, {})),
-          a.envelope.id,
-        );
-        tx.objectStore("outbox").put(old(b, "stored"), b.envelope.id);
-        tx.objectStore("outbox").put(old(c, "unknown"), c.envelope.id);
-        tx.objectStore("outbox").put(
-          old(
-            d,
-            "stored",
-            receipt(d, { envelope_hash: "sha256:" + "1".repeat(64) }),
-          ),
-          d.envelope.id,
-        );
-        tx.objectStore("outbox").put(
-          old(
-            e,
-            "stored",
-            receipt(e, { body_status: "present", body_hash: null }),
-          ),
-          e.envelope.id,
-        );
-        tx.objectStore("heads").put(
-          [e.envelope.id, c.envelope.id].sort(),
-          identity,
-        );
-        tx.objectStore("drafts").put({ text: "old draft" }, "current");
-        tx.oncomplete = () => {
-          db.close();
-          resolve();
-        };
-        tx.onerror = () => reject(tx.error);
-      };
-      request.onerror = () => reject(request.error);
-    });
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const { ownHeads } = await import(String("/src/data/history.ts"));
-    const { classifyReceipt } = await import(String("/src/data/delivery.ts"));
-    const store = new LocalStore(name);
-    const before = Object.fromEntries(
-      (await store.list("outbox")).map((item: any) => [
-        item.id,
-        item.peers.self.state,
-      ]),
-    );
-    await store.reconcileMigrated((item: any, receipt: any) =>
-      classifyReceipt(item, receipt, () =>
-        Promise.reject(new Error("no variant lookup")),
-      ),
-    );
-    const items = await store.list("outbox");
-    const frontier = await ownHeads(store, identity, true);
-    return {
-      states: Object.fromEntries(
-        items.map((item: any) => [item.id, item.peers.self.state]),
-      ),
-      transports: items.map((item: any) => item.transport),
-      expectedTransports: [a, b, c, d, e].map((r) => JSON.stringify(r)).sort(),
-      frontier,
-      expectedFrontier: [e.envelope.id, c.envelope.id].sort(),
-      draft: await store.get("drafts", "current"),
-      ids: {
-        a: a.envelope.id,
-        b: b.envelope.id,
-        c: c.envelope.id,
-        d: d.envelope.id,
-        e: e.envelope.id,
-      },
-      before,
-      migratedFlags: items.map((item: any) => item.migrated ?? null),
-    };
-  }, corePath);
-  // Before the receipt rules run, every stored row is unknown. Nothing is accepted by its old mark alone.
-  expect(result.before[result.ids.a]).toBe("unknown");
-  expect(result.before[result.ids.d]).toBe("unknown");
-  // Full evidence: the receipt names the stored envelope hash and the required body status.
-  expect(result.states[result.ids.a]).toBe("accepted");
-  // A stored mark without receipt evidence does not prove delivery. The bytes stay and a receipt is requested.
-  expect(result.states[result.ids.b]).toBe("unknown");
-  expect(result.states[result.ids.c]).toBe("unknown");
-  // A contradictory envelope hash and a body receipt without its hash stay unknown.
-  expect(result.states[result.ids.d]).toBe("unknown");
-  expect(result.states[result.ids.e]).toBe("unknown");
-  expect(result.migratedFlags.every((flag: unknown) => flag === null)).toBe(
-    true,
-  );
-  expect([...result.transports].sort()).toEqual(result.expectedTransports);
-  expect(result.frontier).toEqual(result.expectedFrontier);
-  expect(result.draft).toEqual({ text: "old draft" });
-});
-
-test("a native IndexedDB open failure keeps a warning and allows anonymous online reading", async ({
+test("a newer database is refused with a warning, and the page still allows anonymous online reading", async ({
   page,
 }) => {
   const pageErrors: string[] = [];
@@ -695,7 +525,7 @@ test("a native IndexedDB open failure keeps a warning and allows anonymous onlin
       ...emptyOverlay(),
       trust: [
         {
-          issuer: "local",
+          issuer: "ed25519:" + "0".repeat(64),
           subject: curator,
           scope: { kind: "*", word: "*", language: "*" },
           value: "heed",
@@ -728,7 +558,7 @@ test("a native IndexedDB open failure keeps a warning and allows anonymous onlin
       return request;
     };
     await new Promise<void>((resolve, reject) => {
-      const request = indexedDB.open("jbovlacku-browser-v1", 8);
+      const request = indexedDB.open("jbovlacku", 2);
       request.onupgradeneeded = () => {
         // The store exists when data was written before the failure.
         if (!request.result.objectStoreNames.contains("keys"))
@@ -976,7 +806,7 @@ test("a record without a saved recipient address says that export is the only pa
   await expect
     .poll(async () => (await outboxItems(page))[0]?.peers.self.state)
     .toBe("accepted");
-  // A migrated row keeps its bytes and no address. Current preferences never supply one.
+  // A record without an address keeps its bytes. Current preferences never supply one.
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const { freshPeer } = await import(String("/src/data/delivery.ts"));

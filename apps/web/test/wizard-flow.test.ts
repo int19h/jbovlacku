@@ -120,7 +120,7 @@ async function seed(
           selected: "cukte",
         },
         rafsiClaims: options.claims
-          ? [{ rafsi: "cku", rationale: "Disposable claim." }]
+          ? [{ rafsi: "cku", rationale: [["Disposable claim."]] }]
           : [],
       });
       if (!options.formation && !options.selected) draft.gismu = null;

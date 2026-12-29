@@ -65,7 +65,7 @@ function example() {
     text: "A book.",
     evidenceForm: "brodu",
     gismu: { ...newGismuState(), rows },
-    formation: manualFormation(rows, ""),
+    formation: manualFormation(rows, []),
   });
 }
 const suggestion = (source: unknown): any => ({
@@ -324,7 +324,7 @@ test("new unknown pronunciations keep raw absence and use null in interpreted cu
   Object.assign(row, { word: "volume", input: "volum" });
   assert.equal(Object.hasOwn(formationSource(row), "word_ipa"), false);
   draft.gismu!.rows = [row];
-  draft.formation = manualFormation([row], "");
+  draft.formation = manualFormation([row], []);
   assert.equal(
     Object.hasOwn(
       draftToBody(draft).body!.etymology.formation!.sources[0],
@@ -366,7 +366,7 @@ test("signed null Said survives reload, reordered sources, Revise and requests w
   draft.gismu!.rows = [fresh, ...sourceRowsFromFormation([original])];
   draft.gismu!.rows.unshift({ ...alternativeSourceRow(fresh), weight: null });
   draft.gismu!.rows.reverse();
-  draft.formation = manualFormation(draft.gismu!.rows, "");
+  draft.formation = manualFormation(draft.gismu!.rows, []);
   const loaded = normalizeDraft(JSON.parse(JSON.stringify(draft)));
   const published = draftToBody(loaded).body!;
   const sameEvidence = (sources: FormationSource[]) => {

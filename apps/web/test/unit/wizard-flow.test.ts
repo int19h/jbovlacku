@@ -175,7 +175,7 @@ test("normalizing a revision preserves both historical formation fields and priv
     ],
     "",
   );
-  const formation = manualFormation([], "Historical note.");
+  const formation = manualFormation([], [["Historical note."]]);
   const draft = newDraft({
     spelling: candidate.spelling,
     kind: "lujvo",

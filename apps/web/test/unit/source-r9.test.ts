@@ -54,7 +54,7 @@ function example() {
     text: "A book.",
     evidenceForm: "brodu",
     gismu: { ...newGismuState(), rows },
-    formation: manualFormation(rows, ""),
+    formation: manualFormation(rows, []),
   });
 }
 const suggestion = (source: unknown) =>
@@ -121,7 +121,7 @@ test("removing evidence preserves row reviews and type Undo restores them", asyn
       row.sourceReview?.some((mark) => mark.field === "input"),
       true,
     );
-    draft.formation = manualFormation(draft.gismu!.rows, "");
+    draft.formation = manualFormation(draft.gismu!.rows, []);
     assert.equal(needsReview(draft), true);
     const beforeType = {
       kind: draft.kind,

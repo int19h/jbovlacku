@@ -588,7 +588,7 @@ test("P10 [F]: saving the English package in Tab 2 leaves gismu closeness on /ne
       manual: "cukte",
       selected: "cukte",
       acknowledged: [],
-      reason: "",
+      reason: [],
     },
   });
   await tab1.goto("/new/gismu");
@@ -817,7 +817,7 @@ test("P15 [F]: /new/gismu?evidence=1 keeps live evidence mode and drops a consum
         manual: "cukte",
         selected: "cukte",
         acknowledged: [],
-        reason: "",
+        reason: [],
       },
     });
     const first = await store.switchDraft(null, evidenceDraft);
@@ -1052,7 +1052,7 @@ async function seedEvidenceGismuOnType(page: Page) {
       manual: "",
       selected: null,
       acknowledged: [],
-      reason: "",
+      reason: [],
     },
   });
 }
@@ -1342,7 +1342,7 @@ test("P20 [F]: uncommitted values in all four change-only fields survive a packa
       manual: "",
       selected: null,
       acknowledged: [],
-      reason: "",
+      reason: [],
     },
   });
   await tab1.goto("/new/gismu");
@@ -1395,7 +1395,7 @@ test("P20 [F]: uncommitted values in all four change-only fields survive a packa
       manual: "",
       selected: null,
       acknowledged: [],
-      reason: "",
+      reason: [],
     },
   });
   await tab1.goto("/new/gismu");

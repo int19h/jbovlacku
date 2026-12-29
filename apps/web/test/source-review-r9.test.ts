@@ -53,7 +53,7 @@ async function seed(page: Page, row: Record<string, unknown> = source()) {
           selected: null,
           manual: "",
           acknowledged: [],
-          reason: "",
+          reason: [],
           window: 12,
         },
       }),

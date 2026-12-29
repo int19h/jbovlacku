@@ -155,7 +155,7 @@ async function addCompetingClaimFixture(page: Page) {
   return page.evaluate(
     () =>
       new Promise<string[]>((resolve, reject) => {
-        const request = indexedDB.open("jbovlacku-browser-v1");
+        const request = indexedDB.open("jbovlacku");
         request.onerror = () => reject(request.error);
         request.onsuccess = () => {
           const db = request.result;
@@ -731,7 +731,7 @@ for (const viewport of [
       await page.evaluate(
         () =>
           new Promise<void>((resolve, reject) => {
-            const request = indexedDB.open("jbovlacku-browser-v1");
+            const request = indexedDB.open("jbovlacku");
             request.onerror = () => reject(request.error);
             request.onsuccess = () => {
               const db = request.result;
@@ -743,7 +743,7 @@ for (const viewport of [
                   {
                     ...get.result,
                     rafsiClaims: [
-                      { rafsi: "cku", rationale: "A synthetic layout claim." },
+                      { rafsi: "cku", rationale: [["A synthetic layout claim."]] },
                     ],
                   },
                   "current",
@@ -1357,7 +1357,7 @@ for (const viewport of [
       await page.evaluate(
         () =>
           new Promise<void>((resolve, reject) => {
-            const request = indexedDB.open("jbovlacku-browser-v1");
+            const request = indexedDB.open("jbovlacku");
             request.onerror = () => reject(request.error);
             request.onsuccess = () => {
               const db = request.result;
@@ -1564,7 +1564,7 @@ for (const viewport of [
       const identity = await page.evaluate(
         () =>
           new Promise<string>((resolve, reject) => {
-            const request = indexedDB.open("jbovlacku-browser-v1");
+            const request = indexedDB.open("jbovlacku");
             request.onerror = () => reject(request.error);
             request.onsuccess = () => {
               const db = request.result;
@@ -1645,7 +1645,7 @@ for (const viewport of [
             successor: string;
             signedAt: number;
           }>((resolve, reject) => {
-            const request = indexedDB.open("jbovlacku-browser-v1");
+            const request = indexedDB.open("jbovlacku");
             request.onerror = () => reject(request.error);
             request.onsuccess = () => {
               const db = request.result;
@@ -1684,7 +1684,7 @@ for (const viewport of [
       await page.evaluate(
         (record) =>
           new Promise<void>((resolve, reject) => {
-            const request = indexedDB.open("jbovlacku-browser-v1");
+            const request = indexedDB.open("jbovlacku");
             request.onerror = () => reject(request.error);
             request.onsuccess = () => {
               const db = request.result;

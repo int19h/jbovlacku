@@ -36,6 +36,8 @@ export class Session {
   workingKey: CryptoKey | undefined;
   keepUnlocked = false;
   storageAvailable = true;
+  /** Why the storage did not open. */
+  storageError: unknown;
   preferences!: Preferences;
   private lockTimer: ReturnType<typeof setTimeout> | undefined;
   private unlockAttempt: AbortController | undefined;
@@ -100,8 +102,9 @@ export class Session {
       this.preferences = state.preferences;
       setPreferredView(this.preferences.view);
       this.backup = state.backup;
-    } catch {
+    } catch (error) {
       this.storageAvailable = false;
+      this.storageError = error;
       this.preferences = (await import("../data/store.ts")).defaultPreferences;
     }
   }

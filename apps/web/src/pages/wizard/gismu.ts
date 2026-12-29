@@ -1,5 +1,4 @@
 import { richField } from "../../components/rich-field.ts";
-import { richValue } from "../../model/rich-values.ts";
 import { detectWord, selectGismuSpelling } from "../../model/typed-headword.ts";
 import {
   assistanceAction,
@@ -1307,7 +1306,7 @@ export async function gismuPage(
       local: false,
       multiline: true,
       rows: 2,
-      value: richValue(state.reason),
+      value: state.reason,
       hint: "Optional. Pronunciation, a preferred rafsi, or another reason. Saved as the selection reason.",
     });
     reason.input.addEventListener("input", () => {

@@ -647,7 +647,7 @@ test("spelling review depends on retained fields after AI or gismu selection", (
       if (retained === "places") draft.places = [newPlace(1)];
       if (retained === "review") draft.review = ["spelling"];
       if (retained === "formation") {
-        draft.formation = manualFormation([], "Retained evidence.");
+        draft.formation = manualFormation([], [["Retained evidence."]]);
         draft.evidenceForm = "original binding";
       }
       const result = suggestion();
@@ -663,7 +663,7 @@ test("spelling review depends on retained fields after AI or gismu selection", (
     draft.glosses = retained === "glosses" ? draft.glosses : [];
     if (retained === "places") draft.places = [newPlace(1)];
     if (retained === "review") draft.review = ["spelling"];
-    draft.formation = manualFormation([], "Previous formation.");
+    draft.formation = manualFormation([], [["Previous formation."]]);
     const formation = gismuFormation(draft, "cukte");
     selectGismuSpelling(draft, "cukte", formation);
     assert.deepEqual(draft.review, retained === "none" ? [] : ["spelling"]);

@@ -1026,7 +1026,7 @@ test("source requests cover each language and retain empty rows, pronunciation, 
         selected: null,
         manual: "",
         acknowledged: [],
-        reason: "",
+        reason: [],
         window: 12,
       },
     },
@@ -1701,7 +1701,7 @@ async function sourceDraft(page: Page, row: Record<string, unknown>) {
         selected: "makru",
         manual: "makru",
         acknowledged: [],
-        reason: "",
+        reason: [],
         window: 12,
       },
     },
@@ -2122,7 +2122,7 @@ test("operator-disabled assistance hides saved AI decorations and preserves acce
       selected: null,
       manual: "",
       acknowledged: [],
-      reason: "",
+      reason: [],
       window: 12,
     },
     ai: {
@@ -2455,7 +2455,7 @@ test("old browser source aliases migrate without inventing null or missing evide
         selected: null,
         manual: "",
         acknowledged: [],
-        reason: "",
+        reason: [],
         window: 12,
       },
     },
@@ -2525,7 +2525,7 @@ test("accepted source evidence survives a generated form independently of edited
         selected: null,
         manual: "",
         acknowledged: [],
-        reason: "",
+        reason: [],
         window: 12,
       },
     },
@@ -3352,7 +3352,7 @@ async function scoredGismu(page: Page) {
         selected: "makru",
         manual: "makru",
         acknowledged: [],
-        reason: "",
+        reason: [],
         window: 12,
       },
     },
@@ -3824,7 +3824,7 @@ test("null type keeps the current card and formation, asks a question and permit
       candidates: [],
       conflicts: [],
     },
-    formNotes: "Keep my evidence.",
+    formNotes: [["Keep my evidence."]],
   });
   const before = await stored(page);
   await page
@@ -3872,7 +3872,7 @@ test("type existing word adds a definition while the original draft stays saved"
   };
   await mockAssistant(page, options);
   await draft(page, {
-    formNotes: "Original evidence.",
+    formNotes: [["Original evidence."]],
     notes: "Keep authored notes.",
     glosses: [{ language: "en", text: "draft gloss", sense: "meaning" }],
     sources: [
@@ -3953,7 +3953,7 @@ test("type existing word adds a definition while the original draft stays saved"
   await expect
     .poll(async () => (await stored(page)).spelling)
     .toBe(before.spelling);
-  expect((await stored(page)).formNotes).toBe("Original evidence.");
+  expect((await stored(page)).formNotes).toEqual([["Original evidence."]]);
   expect(await savedRows()).toHaveLength(1);
   for (const path of [
     "/new/type",

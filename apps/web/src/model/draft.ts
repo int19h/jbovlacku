@@ -1,5 +1,5 @@
 import { numberMeaningParts } from "../../../../packages/core/src/place-assistance.ts";
-import { editedRich, richHasContent, richValue } from "./rich-values.ts";
+import { editedRich, richHasContent } from "./rich-values.ts";
 import { circledPlace } from "./place-glyphs.ts";
 import {
   keepTyped,
@@ -223,7 +223,7 @@ import {
 } from "./builders.ts";
 export interface DraftRafsiClaim {
   rafsi: string;
-  rationale: string | RichText;
+  rationale: RichText;
 }
 /**
  * One rafsi claim prepared for the reviewed group, with the actual word. The
@@ -294,7 +294,7 @@ export interface Draft extends TypedFields {
   kind: LexicalKind | null;
   selmaho: string[];
   /** Attributed morphology notes from the manual Form step. */
-  formNotes: string | RichText;
+  formNotes: RichText;
   /** The definition. Structured mode reads typed circled numerals as place references. */
   text: RichText;
   structured: boolean;
@@ -442,7 +442,7 @@ export function newDraft(patch: DraftInput = {}): Draft {
     spelling: "",
     kind: null,
     selmaho: [],
-    formNotes: "",
+    formNotes: [],
     structured,
     frameMode: "none",
     fixedZeroApproved: false,
@@ -2196,7 +2196,7 @@ export function draftToBody(input: Draft): {
     value: notes,
     local: true,
   });
-  const etymologyText = [...draft.etymologyText, ...richValue(draft.formNotes)];
+  const etymologyText = [...draft.etymologyText, ...draft.formNotes];
   rich.push({
     field: "etymology",
     key: richFieldKey(draft, "etymologyText", false),
@@ -2512,7 +2512,7 @@ export function draftToBody(input: Draft): {
         `You already used ${rafsi} in claim ${first.row}. Change or remove this claim.`,
       );
     const known = problems.length;
-    const rationale = richValue(claim.rationale);
+    const rationale = claim.rationale;
     richProblems(
       {
         field: "rafsi",
@@ -2653,7 +2653,7 @@ export function draftFromBody(
       ...(e.text.trim() ? {} : { fromParent: true as const }),
     })),
     etymologyText: structuredClone(body.etymology.text),
-    formNotes: "",
+    formNotes: [],
     formation: body.etymology.formation,
     retainedFormationSources: body.etymology.formation?.sources.map(
       (_, index) => index,

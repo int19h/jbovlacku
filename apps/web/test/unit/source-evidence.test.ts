@@ -115,7 +115,7 @@ test("manual evidence retains an IPA input when the source word is unknown", () 
   const input = { format: "ipa" as const, text: "ˈbʊk" };
   const formation = builders.manualFormation(
     [{ ...row(), word: "", inputOriginal: input }],
-    "",
+    [],
   );
   assert.deepEqual(formation?.sources[0].input, input);
 });

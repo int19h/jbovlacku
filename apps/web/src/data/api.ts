@@ -208,6 +208,19 @@ export function retryAtOf(error: unknown): number | null {
   const at = (error as { retryAt?: unknown } | null)?.retryAt;
   return typeof at === "number" && Number.isFinite(at) ? at : null;
 }
+let newerVersion: Error | null = null;
+/** Stops what this tab posts, because a newer version of the app has the storage. */
+export function stopPosts(reason: Error) {
+  newerVersion = reason;
+}
+/**
+ * Every request to a server starts here. A signed record, AI help and a search
+ * by meaning are posts, so an old tab sends no record and starts no paid call.
+ */
+export async function serverFetch(url: string, init: RequestInit) {
+  if (newerVersion && init.method === "POST") throw newerVersion;
+  return fetch(url, init);
+}
 export async function objectBytes(
   path: string,
   limit: number,
@@ -229,12 +242,13 @@ async function objectBytesWithDeadline(
   let response: Response;
   try {
     signal.throwIfAborted();
-    response = await fetch(`${peer.base}${path}`, {
+    response = await serverFetch(`${peer.base}${path}`, {
       ...fetchOptions,
       credentials: "omit",
       signal,
     });
   } catch (error) {
+    if (error === newerVersion) throw error;
     // A quota failure is a physical failure, not a lost connection. It keeps
     // its own error so package downloads can report it as running out of room.
     if ((error as { name?: string } | null)?.name === "QuotaExceededError")

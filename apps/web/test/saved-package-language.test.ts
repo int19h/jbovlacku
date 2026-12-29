@@ -503,7 +503,7 @@ for (const [path, draft, copy] of [
         manual: "cukte",
         selected: "cukte",
         acknowledged: [],
-        reason: "",
+        reason: [],
       },
     },
     "Conflict coverage is unknown.",
@@ -661,7 +661,7 @@ test("LocalStore.get keeps a cross-tab refreshed language as most recently used"
     };
     const readOtherDatabase = () =>
       new Promise<void>((resolve, reject) => {
-        const request = indexedDB.open("jbovlacku-browser-v1");
+        const request = indexedDB.open("jbovlacku");
         request.onerror = () => reject(request.error);
         request.onsuccess = () => {
           const db = request.result;
