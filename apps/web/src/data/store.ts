@@ -366,8 +366,13 @@ export class LocalStore {
       const request = indexedDB.open(name, steps.length);
       // A step that fails takes back the whole upgrade, so the old data stays.
       request.onupgradeneeded = (event) => {
-        for (const step of steps.slice(event.oldVersion))
-          step(request.result, request.transaction!);
+        const tx = request.transaction!;
+        try {
+          for (const step of steps.slice(event.oldVersion))
+            step(request.result, tx);
+        } catch {
+          tx.abort();
+        }
       };
       let blocked = false;
       request.onsuccess = () => {

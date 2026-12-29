@@ -680,7 +680,7 @@ async function openPublishWithClaim(
           structured: false,
           frameMode: "none",
           step: 5,
-          rafsiClaims: [{ rafsi, rationale: [["Disposable claim."]] }],
+          rafsiClaims: [{ rafsi, rationale: "Disposable claim." }],
         }),
       );
     },
@@ -736,7 +736,7 @@ test("a requested rafsi claim is signed even when every lookup fails, and a know
         structured: false,
         frameMode: "none",
         step: 5,
-        rafsiClaims: [{ rafsi: "rod", rationale: [["Disposable claim."]] }],
+        rafsiClaims: [{ rafsi: "rod", rationale: "Disposable claim." }],
       }),
     );
   });
@@ -935,7 +935,7 @@ test("a failed local group write keeps the real draft, reports the failure, and 
   });
   expect(draft.spelling).toBe("brodo");
   expect(draft.rafsiClaims).toEqual([
-    { rafsi: "rod", rationale: [["Disposable claim."]] },
+    { rafsi: "rod", rationale: "Disposable claim." },
   ]);
 });
 
@@ -962,7 +962,7 @@ test("a fully disconnected author signs a complete definition into storage and l
           structured: false,
           frameMode: "none",
           step: 5,
-          rafsiClaims: [{ rafsi, rationale: [["Disposable claim."]] }],
+          rafsiClaims: [{ rafsi, rationale: "Disposable claim." }],
         }),
       );
     },
@@ -1080,7 +1080,7 @@ async function writeReviewedDraft(page: Page, spelling: string) {
       structured: false,
       frameMode: "none",
       step: 5,
-      rafsiClaims: [{ rafsi: "rod", rationale: [["Disposable claim."]] }],
+      rafsiClaims: [{ rafsi: "rod", rationale: "Disposable claim." }],
     });
     await new LocalStore().put("drafts", "current", draft);
     return draft.revision as string;
@@ -2485,7 +2485,7 @@ test("root conflicts of a gismu are checked again against the current package be
         selected: null,
         manual: "cukta",
         acknowledged: [],
-        reason: [],
+        reason: "",
         window: 12,
       },
     });
@@ -2651,7 +2651,7 @@ test("a core-only rule shows its exact reason on the publish page and keeps Publ
           generated: null,
           selected_score: null,
           selected_rank: null,
-          selection_reason: [],
+          selection_reason: "",
           candidates: [],
           conflicts: [],
         },

@@ -1,4 +1,5 @@
 import { richField } from "../../components/rich-field.ts";
+import { richValue } from "../../model/rich-values.ts";
 import { wordFormStatus } from "../../components/word-form-feedback.ts";
 import { changeTypedWord, useManualForm } from "../../model/typed-headword.ts";
 import { assistanceAction } from "../../components/assistance.ts";
@@ -145,7 +146,7 @@ export async function formPage(route: Route, context: RenderContext, app: App) {
     local: false,
     multiline: true,
     rows: 3,
-    value: draft.formNotes,
+    value: richValue(draft.formNotes),
     hint: "Optional. Why this form, which parts it comes from, or an experimental classification. Saved as etymology text under your name, after any etymology kept from a revised parent.",
   });
   notes.input.addEventListener("input", () => {

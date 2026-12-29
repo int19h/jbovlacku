@@ -52,7 +52,7 @@ for (const present of [true, false]) {
     };
     const rows = sourceRowsFromFormation([source]);
     samePresence(formationSource(rows[0]));
-    const formation = manualFormation(rows, [["An unchanged source."]])!;
+    const formation = manualFormation(rows, "An unchanged source.")!;
     samePresence(formation.sources[0]);
     const draft = newDraft({
       kind: "gismu",
@@ -126,7 +126,7 @@ test("source requests interpret absent pronunciation without changing raw rows o
       kind: "gismu",
       spelling: "brodu",
       text: "A book.",
-      formation: manualFormation(rows, []),
+      formation: manualFormation(rows, ""),
       evidenceForm: "brodu",
       gismu: { ...newGismuState(), rows },
     });

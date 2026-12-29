@@ -154,7 +154,7 @@ test("source Undo follows its row ID after an earlier row is removed", () => {
       selected: null,
       manual: "",
       acknowledged: [],
-      reason: [],
+      reason: "",
       window: 12,
     },
   });

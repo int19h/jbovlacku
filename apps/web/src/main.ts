@@ -155,18 +155,19 @@ async function start() {
     );
   session.subscribe(updateViewLabel);
   updateViewLabel();
-  const warn = (message: string) =>
-    shell.main.before(
-      el("p", {
-        class: "notice",
-        role: "alert",
-        style: "max-width:64rem;margin:12px auto 0;padding:12px 20px",
-        text: message,
-      }),
-    );
+  const warning = el("p", {
+    class: "notice",
+    role: "alert",
+    style: "max-width:64rem;margin:12px auto 0;padding:12px 20px",
+  });
+  const warn = (message: string) => {
+    warning.textContent = message;
+    shell.main.before(warning);
+  };
   void store.replaced.then((error) => {
     session.storageAvailable = false;
     stopPosts(error);
+    session.lock();
     warn(
       "A newer version of this app opened in another tab. This tab no longer saves, signs or sends anything, and it starts no AI help or search by meaning. Text that is not saved stays on this page until you leave it. Export the text that you need, then reload this page.",
     );

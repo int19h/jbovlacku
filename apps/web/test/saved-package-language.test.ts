@@ -503,7 +503,7 @@ for (const [path, draft, copy] of [
         manual: "cukte",
         selected: "cukte",
         acknowledged: [],
-        reason: [],
+        reason: "",
       },
     },
     "Conflict coverage is unknown.",

@@ -18,7 +18,11 @@ export function parseBackup(raw: string): KeyBackup {
   } catch {
     throw new Error("This backup is not valid JSON.");
   }
-  if (value?.format === "jbovlacku-key-backup" && value.version > 1)
+  if (
+    value?.format === "jbovlacku-key-backup" &&
+    Number.isInteger(value.version) &&
+    value.version > 1
+  )
     throw new Error(
       "A newer version of this app made this backup. Reload this page to get the newer version, then open the file again. The file stays as it is.",
     );

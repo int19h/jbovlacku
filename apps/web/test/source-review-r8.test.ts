@@ -27,7 +27,7 @@ const builder = (rows: unknown[], preset: string | null = null) => ({
   selected: null,
   manual: "",
   acknowledged: [],
-  reason: [],
+  reason: "",
   window: 12,
 });
 const formation = (sources: unknown[]) => ({

@@ -1,3 +1,4 @@
+import { richValue } from "../../model/rich-values.ts";
 import {
   richField,
   type RichFieldOptions,
@@ -2117,7 +2118,7 @@ export async function placesPage(
             local: false,
             multiline: true,
             rows: 2,
-            value: claim.rationale,
+            value: richValue(claim.rationale),
             wrapperClass: "",
           });
           rationale.input.addEventListener("input", () => {

@@ -219,7 +219,7 @@ for (const { name, viewport, vowel } of SCREENS)
                   },
                 ],
                 rafsiClaims: [
-                  { rafsi: repaired ? "bid" : "b\u0378d", rationale: [] },
+                  { rafsi: repaired ? "bid" : "b\u0378d", rationale: "" },
                   {
                     rafsi: "bod",
                     rationale: link(url("https://e_x.example/")),

@@ -170,6 +170,7 @@ class AssistanceVisibility {
   get enabled() {
     return (
       this.ready &&
+      this.app.session.storageAvailable &&
       this.profiles.length > 0 &&
       this.app.session.preferences.useAiAssistance !== false
     );

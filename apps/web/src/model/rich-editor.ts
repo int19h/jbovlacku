@@ -1280,3 +1280,6 @@ export function pastedRichText(text: string, convertPlaces: boolean): RichText {
         : ["\n"];
     });
 }
+
+/** Older private drafts stored a few rich fields as plain strings. */
+export { richValue } from "./rich-values.ts";

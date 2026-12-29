@@ -497,6 +497,24 @@ test("own-history has an overall deadline and respects caller cancellation", asy
   expect(results.timeouts).toContain(20000);
 });
 
+test("a failed database creation leaves anonymous online reading available", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const open = indexedDB.open.bind(indexedDB);
+    indexedDB.open = (...args) => {
+      const request = open(...args);
+      request.addEventListener("upgradeneeded", () => request.transaction!.abort());
+      return request;
+    };
+  });
+  await page.goto("/search?q=book&lang=en");
+  await expect(page.getByRole("alert")).toContainText("Browser storage is unavailable.");
+  await page.getByRole("link", { name: "cukta", exact: true }).first().click();
+  await expect(page.locator("article.definition").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Endorse" }).first()).toBeDisabled();
+});
+
 test("a newer database is refused with a warning, and the page still allows anonymous online reading", async ({
   page,
 }) => {
@@ -579,7 +597,7 @@ test("a newer database is refused with a warning, and the page still allows anon
   await page.goto("/search?q=book&lang=en");
   const warning = page.getByRole("alert");
   await expect(warning).toHaveText(
-    "Browser storage is unavailable. You can read online. Drafts, keys, signing, and downloaded search are disabled. Restore storage access and reload this page.",
+    "A newer version of this app wrote the data in this browser. This version does not read or change that data. Reload this page to get the newer version.",
   );
   await expect(
     page.getByRole("link", { name: "cukta", exact: true }),

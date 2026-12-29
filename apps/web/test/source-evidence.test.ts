@@ -49,7 +49,7 @@ const state = (rows: unknown[]) => ({
   selected: null,
   manual: "",
   acknowledged: [],
-  reason: [],
+  reason: "",
   window: 12,
 });
 async function stored(page: Page): Promise<any> {

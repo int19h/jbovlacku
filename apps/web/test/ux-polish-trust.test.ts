@@ -423,6 +423,35 @@ test("the person page counts a rule as the reader's own when the ranking inputs 
   );
 });
 
+test("an anonymous reader keeps a private block and personal scores after reload", async ({
+  page,
+}) => {
+  const fx = fixture();
+  await page.goto("/about");
+  await page.evaluate(async (curator) => {
+    const { LocalStore, emptyOverlay } = await import(String("/src/data/store.ts"));
+    const store = new LocalStore();
+    await store.setPreferences({ viewMode: "personal" });
+    await store.setOverlay({
+      ...emptyOverlay(),
+      blocked: [{
+        identity: curator,
+        scope: { kind: "*", word: "*", language: "*" },
+        saved_name: { name: "Curator", at: "2026-12-24T00:00:00.000Z" },
+      }],
+    });
+  }, fx.identities.curator);
+  await page.goto("/word/cukta");
+  await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
+  const curated = page.locator("article.definition").filter({
+    has: page.locator(`a[href="/definition/${encodeURIComponent(fx.definitions.cukta1)}"]`),
+  });
+  await expect(curated.locator(".score")).toHaveAttribute(
+    "aria-label",
+    /^Score 0: 0 for, 0 against, \d+ reviewers?, in your personal view$/,
+  );
+});
+
 test("public trust Undo cannot sign twice while its first clear is pending", async ({
   page,
 }) => {

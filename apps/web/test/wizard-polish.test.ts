@@ -227,7 +227,7 @@ test("first-signature dialog names the rafsi assignment endorsement", async ({
           step: 5,
           rafsiClaims: claims.map((claim) => ({
             rafsi: claim,
-            rationale: [["Disposable claim."]],
+            rationale: "Disposable claim.",
           })),
         }),
       );

@@ -126,7 +126,7 @@ test("invalid selected source text survives both current projections without cha
     kind: "gismu",
     text: "A test root.",
     gismu: { ...newGismuState(), rows },
-    formation: manualFormation(rows, []),
+    formation: manualFormation(rows, ""),
     evidenceForm: "broda",
   });
   const loaded = normalizeDraft(structuredClone(draft));

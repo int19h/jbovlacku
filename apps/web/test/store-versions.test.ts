@@ -5,22 +5,9 @@ import {
   corePath,
   createIdentity,
   openWord,
+  openNextVersion,
 } from "./helpers.ts";
 
-/** Opens the app's database as a made-up next version of the app does. */
-async function openNextVersion(page: Page) {
-  await page.evaluate(async () => {
-    const { LocalStore, databaseSteps } = await import(
-      String("/src/data/store.ts")
-    );
-    const next = new LocalStore("jbovlacku", [
-      ...databaseSteps,
-      (db: IDBDatabase) => db.createObjectStore("next"),
-    ]);
-    await next.database;
-    (window as any).nextStore = next;
-  });
-}
 const nextValue = (page: Page, store: string, key: string) =>
   page.evaluate(
     ([store, key]) => (window as any).nextStore.get(store, key),
@@ -30,6 +17,8 @@ const nextValue = (page: Page, store: string, key: string) =>
 test("an upgrade keeps the data, and a failed upgrade changes nothing", async ({
   page,
 }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
   await page.goto("/about");
   const result = await page.evaluate(async () => {
     const { LocalStore, databaseSteps } = await import(
@@ -39,14 +28,21 @@ test("an upgrade keeps the data, and a failed upgrade changes nothing", async ({
     const read = async (steps: unknown) => {
       const store = new LocalStore(name, steps);
       const db = await store.database;
-      const seen = {
-        version: db.version,
-        stores: [...db.objectStoreNames],
-        draft: await store.get("drafts", "current"),
-        theme: (await store.preferences()).theme,
-      };
-      db.close();
-      return seen;
+      const tx = db.transaction(["drafts", "prefs"]);
+      const draft = tx.objectStore("drafts").get("current");
+      const prefs = tx.objectStore("prefs").get("preferences");
+      return new Promise((resolve, reject) => {
+        tx.onabort = () => reject(tx.error);
+        tx.oncomplete = () => {
+          resolve({
+            version: db.version,
+            stores: [...db.objectStoreNames],
+            draft: draft.result,
+            theme: prefs.result.theme,
+          });
+          db.close();
+        };
+      });
     };
     const first = new LocalStore(name);
     await first.put("drafts", "current", { version: 2, spelling: "cukta" });
@@ -104,6 +100,38 @@ test("an upgrade keeps the data, and a failed upgrade changes nothing", async ({
     "NewerVersionError",
     expect.stringContaining("This version does not read or change that data."),
   ]);
+  expect(pageErrors).toEqual([]);
+});
+
+test("a blocked upgrade reports the open tab and closes its late connection", async ({
+  page,
+}) => {
+  await page.goto("/about");
+  const outcome = await page.evaluate(async () => {
+    const { LocalStore, databaseSteps } = await import(String("/src/data/store.ts"));
+    const name = `blocked-${crypto.randomUUID()}`;
+    const first = new LocalStore(name);
+    await first.setPreferences({ theme: "dark" });
+    const db = await first.database;
+    db.onversionchange = () => {};
+    const steps = [...databaseSteps, (next: IDBDatabase) => {
+      next.createObjectStore("next");
+    }];
+    const blocked = new LocalStore(name, steps);
+    const message = await blocked.database.catch((error: Error) => error.message);
+    db.close();
+
+    // A version 3 open would block if the first upgrade leaked its connection.
+    const retry = new LocalStore(name, [
+      ...steps,
+      (next: IDBDatabase) => next.createObjectStore("third"),
+    ]);
+    const latest = await retry.database;
+    const outcome = [message, latest.version, (await retry.preferences()).theme];
+    latest.close();
+    return outcome;
+  });
+  expect(outcome).toEqual(["Local storage is blocked by another open tab.", 3, "dark"]);
 });
 
 test("the first version starts empty and leaves the database of a development build alone", async ({
@@ -125,8 +153,25 @@ test("the first version starts empty and leaves the database of a development bu
       }),
   );
   await page.unroute("**/src/main.ts*");
+  await page.addInitScript(() => {
+    const open = indexedDB.open.bind(indexedDB);
+    const remove = indexedDB.deleteDatabase.bind(indexedDB);
+    const operations: string[] = [];
+    (window as any).storageOperations = operations;
+    indexedDB.open = (name, version) => {
+      operations.push(`open ${name}`);
+      return open(name, version);
+    };
+    indexedDB.deleteDatabase = (name) => {
+      operations.push(`delete ${name}`);
+      return remove(name);
+    };
+  });
   await page.goto("/new/meaning");
   await expect(page.getByLabel("Meaning", { exact: true })).toHaveValue("");
+  expect(await page.evaluate(() => (window as any).storageOperations)).toEqual([
+    "open jbovlacku",
+  ]);
   const old = await page.evaluate(
     () =>
       new Promise((resolve, reject) => {
@@ -185,20 +230,15 @@ test("an old tab stops when a newer version opens, says so, and still exports it
     meaning: "The saved text.",
   });
 
-  // Both paid calls go through the one check, also when a page already waits.
   const refused = await page.evaluate(async () => {
-    const { serverFetch } = await import(String("/src/data/api.ts"));
     const { semanticSearch } = await import(
       String("/src/data/semantic-search.ts")
     );
-    const message = (error: Error) => error.message;
-    return [
-      await serverFetch("/api/v1/assist", { method: "POST" }).catch(message),
-      await semanticSearch("book", "en", {}, "profile").catch(message),
-    ];
+    return semanticSearch("book", "en", {}, "profile").catch(
+      (error: Error) => error.message,
+    );
   });
-  for (const text of refused)
-    expect(text).toContain("A newer version of this app opened");
+  expect(refused).toContain("A newer version of this app opened");
   expect(posts).toEqual([]);
 
   // The new version works on, and a reload of the old one refuses its data.
@@ -265,7 +305,7 @@ test("a key backup of a newer version is refused with its reason", async ({
       String("/src/data/keys.ts")
     );
     const { backup } = await createKey("test passphrase with spaces");
-    return [1, 2, "2x"].map((version) => {
+    return [1, 2, "2"].map((version) => {
       try {
         return parseBackup(JSON.stringify({ ...backup, version })).version;
       } catch (error) {

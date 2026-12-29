@@ -7,6 +7,7 @@ import {
   fixture,
   tickHandoverApprovals,
   openWord,
+  openNextVersion,
   PASSPHRASE,
   failLifecycleListener,
 } from "./helpers.ts";
@@ -764,6 +765,56 @@ test("a key restored into fresh storage signs a notice about its server history"
     1,
   );
   await fresh.close();
+});
+
+test("a handover does not start its second signature after another tab upgrades", async ({
+  page,
+  context,
+}) => {
+  const old = await createIdentity(page);
+  await endorseFirst(page);
+  await acceptFirstSignature(page);
+  await expect(page.locator("#app > [role=status]")).toHaveText(
+    "Your endorsement is published.",
+  );
+  await page.getByRole("link", { name: /key (unlocked|locked)/ }).click();
+  await page.getByRole("link", { name: "Start" }).click();
+  await createSuccessor(page);
+  const sign = page.getByRole("button", { name: "Sign the handover" });
+  for (const box of await page.getByRole("checkbox").all()) await box.check();
+  await expect(sign).toBeEnabled();
+  await page.evaluate(() => {
+    const original = crypto.subtle.sign.bind(crypto.subtle);
+    const state = { calls: 0, release: () => {} };
+    const held = new Promise<void>((resolve) => (state.release = resolve));
+    (window as any).heldSignature = state;
+    crypto.subtle.sign = async (...args) => {
+      state.calls++;
+      if (state.calls === 1) await held;
+      return original(...args);
+    };
+  });
+  const calls = () => page.evaluate(() => (window as any).heldSignature.calls);
+  await sign.click();
+  try {
+    await expect.poll(calls).toBe(1);
+    const newer = await context.newPage();
+    await newer.goto("/about");
+    await openNextVersion(newer);
+    await expect(page.getByRole("alert")).toContainText("A newer version");
+    await page.evaluate(() => (window as any).heldSignature.release());
+    await expect(page.locator("#app > [role=status]")).toContainText(
+      "Nothing was sent",
+    );
+    expect(await calls()).toBe(1);
+    expect(await newer.evaluate(async () => {
+      const store = (window as any).nextStore;
+      const backup = await store.get("keys", "selected");
+      return [backup.identity, (await store.list("outbox")).length];
+    })).toEqual([old.identity, 1]);
+  } finally {
+    await page.evaluate(() => (window as any).heldSignature.release());
+  }
 });
 
 test("a lost connection, a timeout, or a malformed activity shape after the heads arrived blocks the handover page", async ({
