@@ -27,6 +27,7 @@ async function seed(page: import("@playwright/test").Page) {
         body: { text: id },
       }),
       label: { subject: id, action: "test record", href: "/" },
+      recipients: {},
       peers: {
         self: {
           ...freshPeer(),
@@ -443,6 +444,7 @@ test("only verified server evidence clears a discard marker and notice claims ar
       group: "stale",
       order: 0,
       label: { subject: "test", action: "profile", href: "/" },
+      recipients: {},
       peers: { self: freshPeer() },
       stopped: false,
       signedAt: 1,
@@ -646,6 +648,7 @@ test("history refresh keeps its exact stored-head guard and rejects an unseen co
       group: "concurrent",
       order: 0,
       label: { subject: "test", action: "merge", href: "/" },
+      recipients: {},
       peers: { self: freshPeer() },
       stopped: false,
       signedAt: 1,

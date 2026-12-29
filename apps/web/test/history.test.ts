@@ -142,6 +142,7 @@ test("two tabs preserve concurrent signed branches in one storage transaction", 
         group: `g${order}`,
         order: 0,
         label: { action: "merge", subject: "test", href: "/" },
+        recipients: {},
         peers: {
           self: {
             state: "queued",
