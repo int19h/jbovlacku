@@ -103,7 +103,7 @@ The table below lists every file and subdirectory in `JVC_DATA_DIR` and what los
 | `coordinator.sqlite`         | Accepted records, their order, receipts, the submission list, and derived snapshot rows | Loss of the dictionary                |
 | `objects/`                   | Signed envelopes, bodies, and import selections                                         | Loss of the dictionary                |
 | `loaded-view.json`           | The selected view and the work budget that the loader recorded                          | Must be configured again by hand      |
-| `local-policy.json`          | The local write policy: the write state and the refused signing keys                    | The policy is lost at the next start  |
+| `local-policy.json`          | The local write policy: the write state, and the refused signing keys and texts         | The policy is lost at the next start  |
 | `local-policy.archived.json` | The policy of an archive, after a restore with another policy. No program reads it      | Nothing                               |
 | `assistance-spending.sqlite` | Spending records for AI assistance and embeddings                                       | The spending windows start again      |
 | `semantic-vectors.sqlite`    | The meaning-search vector index                                                         | Paid provider work to build it again  |
@@ -117,7 +117,7 @@ The table below lists every file and subdirectory in `JVC_DATA_DIR` and what los
 That table starts empty in this release.
 The server does not fill it from older receipts.
 Each row stores the server clock at first acceptance. It does not store an author date.
-When text is withheld, this release does not delete the row.
+The removal of a [withheld text](#withhold-a-text) does not delete the row. The recent list hides it, and its number stays.
 A restore keeps each saved number and server id.
 The next submission sorts above the highest restored number.
 A new server id applies only to rows accepted after the restore.
@@ -144,7 +144,7 @@ JVC_DATA_DIR="$new_directory" node apps/server/dist/main.js
 Square brackets mark an optional part. Type the command without the brackets.
 The first command works beside a running server. It saves every record that the server accepted before the command read the database, and no later one.
 Run it with the same `JVC_VIEW` and `JVC_STATE_TRAVERSAL_LIMIT` as the server. Do not change the policy or the view while it runs.
-The archive is private, and it is not encrypted. It holds the reasons for refused keys and the spending records. It holds no provider keys and no author keys.
+The archive is private, and it is not encrypted. It holds the reasons for refused keys and texts, and the spending records. It holds no provider keys and no author keys.
 Each command prints one line. Keep the line of the backup in another place than the archive, because its `digest` is the SHA-256 of the file. The line of a check has the same `digest` if the file is the same.
 A check needs no server and no data directory. It verifies every signature, but it cannot tell you whether a newer backup exists.
 A command that fails exits with status 1 and names the problem. A failed backup leaves no archive. If a stop leaves `ARCHIVE.partial`, delete it and run the backup again.
@@ -152,7 +152,8 @@ A command that fails exits with status 1 and names the problem. A failed backup 
 Check the archive before each restore. Then restore to a path that does not exist yet, on a disk with room for the archive and a complete second dictionary.
 The restore works in `NEW_DIRECTORY.restore-incomplete` and gives the directory its final name as the last step. No server starts on a directory with the first name.
 After a failure or a stop, the command does not continue or delete that directory. Delete it yourself and run the restore again.
-Without `--policy`, the archived policy applies, also its `writes` state. With `--policy`, the file that you name replaces the archived policy completely, and the archived policy stays in `local-policy.archived.json`. The printed line counts the refused keys that only the archive has.
+Without `--policy`, the archived policy applies, also its `writes` state. With `--policy`, the file that you name replaces the archived policy completely, and the archived policy stays in `local-policy.archived.json`. The printed line counts the refused keys and texts that only the archive has.
+If the file that you name refuses texts of the archive, the restore leaves them out. `withheld` in the printed line counts their records. If it is not 0, the `snapshot` of the new server differs from the one in that line.
 The [empty policy](#stop-writes-or-refuse-one-key) is a valid JSON file without restrictions. It opens the writes and refuses no key, whatever the archive says. The command refuses a file of zero bytes.
 
 A restore does not bring back these things. Set them again on the new host:
@@ -204,7 +205,7 @@ This empty policy clears every restriction:
 
 Set `"writes":"stopped"` to refuse all new dictionary writes. Reads, search and AI help keep working. Internal publication and checkpoints continue.
 To refuse one signing key, add an entry to `refused_keys`. Each entry has exactly `key`, `reason` and `since`. The key is `ed25519:` followed by 64 lowercase hexadecimal digits. The reason is private text of up to 500 characters, and the server never prints or serves it. The `since` value is a UTC timestamp such as `2026-12-27T10:00:00Z`. It records the decision and never schedules it.
-Leave `refused_bodies` out or empty. This version refuses a file that lists bodies.
+`refused_bodies` lists the hashes that the server refuses as record bodies. Leave it out or use `[]` for an empty list. A value of `null` makes the policy file invalid.
 
 The server compares the file contents every two seconds, so a valid replacement applies within ten seconds even when the size and the file time do not change. It reads the file again at the end of a long start.
 On application it logs `policy_loaded` with the write state and the counts. On a bad file it logs `policy_rejected` with the file name and the failing field, and it repeats that line only when the error changes.
@@ -214,6 +215,58 @@ If the file is absent at the first start, writes are open and the server logs `p
 If the first file is invalid, the process stays alive and unready. Live health checks answer 200 and other API calls answer 503 `starting`. Correct the file and the start continues without a restart.
 
 A writer that reaches a limit keeps its signed record. The browser sends it again later by itself. A refusal answers 429 `write_limit` with `Retry-After` in seconds, or 503 `writes_stopped` with 300, or 403 `admission_refused` for a refused key.
+
+### Withhold a text
+
+A rule in `refused_bodies` withholds one text by its hash. The signed records of the text stay with their positions and signatures.
+Within ten seconds, the server stops accepting the text as a new record body. At the next restart, it removes the stored body and its derived copies.
+Until that restart, readers can still get a text that the server already has. If this is urgent, restart immediately.
+
+1. Find the hash of the text. On the page of the definition, the address ends with the ID of its record. It starts with `jve1:` or `jve1%3A`, and both forms work here. Ask the server for that record:
+
+   ```sh
+   curl -s "https://$server/api/v1/events/$record_id" |
+     node -p 'JSON.parse(require("fs").readFileSync(0)).header.content.hash'
+   ```
+
+2. Search for the sentence on your server. Another record can have the same sentence with other notes, sources, or another language. Such a record has another hash, so find its hash in the same way and give it its own rule. Two records with the same hash need one rule.
+3. Add an entry for each hash to `refused_bodies`, and replace the file as the section above describes:
+
+   ```json
+   {"hash":"sha256:<64 lowercase hex digits>","reason":"private note","since":"2026-12-28T10:00:00Z"}
+   ```
+
+4. Wait for `policy_loaded` in the log. Its `refused_bodies` is the number of your rules.
+5. Leave free space equal to twice the size of the largest database file in the data directory. Restart the server with the same data directory. If records lost stored bodies, `bodies_withheld` gives their count.
+6. Search for the sentence again.
+7. Make a new [backup](#save-the-dictionary-and-restore-it), and delete the older ones or keep them private. An older archive still holds the text.
+
+Each entry has exactly `hash`, `reason` and `since`. The rule names the text and not the record. If an entry has the field `event`, the server refuses the file and names that field.
+Keep the rule after the restart. It refuses the text when an author, another reader or an import sends it again. The answer to such a write has `"body_status":"withheld"`. `GET /api/v1/bodies/HASH` answers 403 `withheld`.
+A changed sentence is a new text with a new hash, and it needs a new rule. A later import of the same source keeps the hash only with its [journal](development.md#initial-lensisku-data), so keep that file.
+The offline loader reads the same policy file. It leaves the refused texts out and prints their number as `withheld`.
+
+A record can name a signed envelope or an import selection as its body. These files stay available in their original roles and in new backups.
+`withheld_object_retained` gives the hash of each such file. The body route still refuses it after restart.
+A backup fails if a record still refers to a refused hash as a stored body. Restart the server first.
+
+If a rule refuses the text of the view that the server uses, the start fails before it removes anything, and the message names the view. Take the rule out, or load or select another view first.
+If a start stops during the removal, the next start does it again.
+To allow a text again, delete its rule. This does not bring the text back. The next writer who sends it fills all of its records at their old places.
+
+On a dictionary with 89,688 records, one removal made the dictionary unavailable for about 65 seconds from the stop signal to the first answers of search and word pages. An ordinary restart took about 30 seconds in the same test. Live health checks kept their answers, and the slowest one took less than one second.
+The databases had 4.3 GB and 2.1 GB before it, and 1.3 GB and 1.7 GB after it. The removal needed 2.3 GB of extra disk space while it ran.
+The removal deletes all search packages and saved evaluations, and the server builds them again. The meaning search index keeps vectors that other indexed records use.
+Removal makes no provider calls. A record still waiting for indexing can need a new request for an input that the removal deleted. An interrupted provider call with no saved result follows the usual retry rules.
+
+The removal rewrites `coordinator.sqlite` and `semantic-vectors.sqlite`, because free space in a database file can hold older copies. The files are often smaller after that. It deletes the unused `indexes.sqlite`.
+If the disk is full, the start fails, and its message names the database that can still hold old copies. Make space and start the server again.
+A stop signal during the removal can take some seconds.
+
+The removal does not reach these copies:
+
+- old archives and disk snapshots
+- browsers, proxies, saved search packages, other servers, and AI providers that already got the text
 
 ### Give the dictionary more room
 

@@ -7,6 +7,7 @@ import { test } from "node:test";
 import {
   POLICY_FILE,
   parseLocalPolicy,
+  readLocalPolicy,
   watchLocalPolicy,
 } from "../src/policy.ts";
 
@@ -58,19 +59,30 @@ function post(port: number, path: string, body: string) {
   });
 }
 
+const bodyRule = (hash: string) => ({
+  hash,
+  reason: "SECRET",
+  since: "2026-12-27T10:00:00Z",
+});
+const bodyRules = (...refused_bodies: unknown[]) =>
+  JSON.stringify({ version: 1, writes: "open", refused_keys: [], refused_bodies });
+
 test("5: the parser accepts the empty policy and a well formed refusal", () => {
   assert.deepEqual(parseLocalPolicy(EMPTY), {
     writes: "open",
     refusedKeys: new Set(),
+    refusedBodies: new Set(),
   });
   const stopped = parseLocalPolicy(policyText("stopped", [entry()]));
   assert.equal(stopped.writes, "stopped");
   assert.deepEqual([...stopped.refusedKeys], [KEY]);
-  // An omitted or empty refused_bodies is accepted until D3.
-  assert.equal(
-    parseLocalPolicy('{"version":1,"writes":"open","refused_keys":[]}').writes,
-    "open",
+  const hash = "sha256:" + "0".repeat(64);
+  assert.deepEqual(
+    [...parseLocalPolicy(bodyRules(bodyRule(hash))).refusedBodies],
+    [hash],
   );
+  // The list of bodies can be absent.
+  assert.deepEqual(parseLocalPolicy(policyText("open")), parseLocalPolicy(EMPTY));
   // 500 code points are allowed, 501 are not.
   assert.equal(
     parseLocalPolicy(policyText("open", [entry(KEY, "x".repeat(500))]))
@@ -129,11 +141,16 @@ test("5: the parser rejects bad files by field and never names a reason", () => 
     ],
     [policyText("open", [entry(), entry()]), /refused_keys\[1\]\.key/],
     [policyText("open", [entry(KEY, 7)]), /refused_keys\[0\]\.reason/],
+    [bodyRules({ hash: "sha256:" + "0".repeat(64) }), /refused_bodies\[0\]\.reason/],
+    [bodyRules(bodyRule("0".repeat(64))), /refused_bodies\[0\]\.hash/],
     [
-      '{"version":1,"writes":"open","refused_keys":[],"refused_bodies":[{"hash":"sha256:' +
-        "0".repeat(64) +
-        '"}]}',
-      /refused_bodies/,
+      bodyRules(bodyRule("sha256:" + "0".repeat(64)), bodyRule("sha256:" + "0".repeat(64))),
+      /refused_bodies\[1\]\.hash/,
+    ],
+    // A rule names the text. The refusal says which field is wrong.
+    [
+      bodyRules({ event: "jve1:" + "0".repeat(64), reason: "SECRET", since: "2026-12-27T10:00:00Z" }),
+      /refused_bodies\[0\]\.event/,
     ],
     [
       '{"version":1,"writes":"open","refused_keys":[],"refused_bodies":"x"}',
@@ -251,6 +268,60 @@ test("5: the last good policy survives bad data and a vanished file", async () =
     assert.equal(host.current().refusedKeys.size, 0);
   } finally {
     host.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+const NULL_BODIES =
+  '{"version":1,"writes":"open","refused_keys":[],"refused_bodies":null}';
+
+test("a null body list does not replace the live policy", async () => {
+  const directory = await mkdtemp(join(testRoot, "policy-null-live-"));
+  const path = join(directory, POLICY_FILE);
+  const lines: string[] = [];
+  const host = watchLocalPolicy(path, (line) => lines.push(line));
+  const hash = "sha256:" + "0".repeat(64);
+  try {
+    await writeFile(
+      path,
+      JSON.stringify({
+        version: 1,
+        writes: "stopped",
+        refused_keys: [entry()],
+        refused_bodies: [bodyRule(hash)],
+      }),
+    );
+    await host.firstLoad();
+    const good = structuredClone(host.current());
+    assert.equal(good.writes, "stopped");
+    assert.deepEqual([...good.refusedKeys], [KEY]);
+    assert.deepEqual([...good.refusedBodies], [hash]);
+
+    await writeFile(path, NULL_BODIES);
+    await host.refresh();
+    assert.deepEqual(host.current(), good);
+    assert.deepEqual(JSON.parse(lines.at(-1)!), {
+      event: "policy_rejected",
+      file: POLICY_FILE,
+      field: "refused_bodies",
+    });
+  } finally {
+    host.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("the offline policy reader requires an array when the body list is present", async () => {
+  const directory = await mkdtemp(join(testRoot, "policy-null-offline-"));
+  const path = join(directory, POLICY_FILE);
+  try {
+    for (const text of [policyText("open"), EMPTY]) {
+      await writeFile(path, text);
+      assert.equal((await readLocalPolicy(directory)).refusedBodies.size, 0);
+    }
+    await writeFile(path, NULL_BODIES);
+    await assert.rejects(readLocalPolicy(directory), /field refused_bodies is invalid/);
+  } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });

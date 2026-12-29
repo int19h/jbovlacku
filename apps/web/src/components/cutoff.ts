@@ -112,6 +112,8 @@ function bodyOf(record: LoadedRecord): CutoffFacts["body"] {
   if (record.body) return "present";
   if (!record.envelope.header.content) return "none";
   const cause = record.bodyCause;
+  if (cause instanceof RequestError && cause.code === "withheld")
+    return "withheld";
   return cause instanceof RequestError &&
     cause.status === 404 &&
     cause.code === "missing"

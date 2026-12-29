@@ -1,11 +1,16 @@
 import { readFile } from "node:fs/promises";
-import type { WritePolicy } from "../../../packages/service/src/write-gate.ts";
+import { join } from "node:path";
+import {
+  OPEN_WRITE_POLICY,
+  type WritePolicy,
+} from "../../../packages/service/src/write-gate.ts";
 
 /** The file name in the data directory. A text editor and a rename suffice. */
 export const POLICY_FILE = "local-policy.json";
 /** How often the contents are compared, so a replacement applies within 10 s. */
 const POLL_MS = 2000;
 const KEY = /^ed25519:[0-9a-f]{64}$/;
+const HASH = /^sha256:[0-9a-f]{64}$/;
 const SINCE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 
 /** A rejection names the failing field, never the private reason text. */
@@ -33,6 +38,34 @@ const exact = (
   for (const name of required) if (!(name in value)) fail(`${field}.${name}`);
 };
 
+/** One list of rules. Each names a subject, a private reason and a date. */
+function rules(list: string, value: unknown, name: string, pattern: RegExp) {
+  if (!Array.isArray(value)) fail(list);
+  const subjects = new Set<string>();
+  value.forEach((entry, index) => {
+    const at = `${list}[${index}]`;
+    if (!isRecord(entry)) fail(at);
+    exact(entry, [name, "reason", "since"], [name, "reason", "since"], at);
+    const subject = entry[name];
+    if (
+      typeof subject !== "string" ||
+      !pattern.test(subject) ||
+      subjects.has(subject)
+    )
+      fail(`${at}.${name}`);
+    if (typeof entry.reason !== "string" || [...entry.reason].length > 500)
+      fail(`${at}.reason`);
+    if (
+      typeof entry.since !== "string" ||
+      !SINCE.test(entry.since) ||
+      !Number.isFinite(Date.parse(entry.since))
+    )
+      fail(`${at}.since`);
+    subjects.add(subject);
+  });
+  return subjects;
+}
+
 /** Parse the whole policy or reject it. No part of a bad file is applied. */
 export function parseLocalPolicy(text: string): WritePolicy {
   let value: unknown;
@@ -50,30 +83,29 @@ export function parseLocalPolicy(text: string): WritePolicy {
   );
   if (value.version !== 1) fail("version");
   if (value.writes !== "open" && value.writes !== "stopped") fail("writes");
-  if (!Array.isArray(value.refused_keys)) fail("refused_keys");
-  const refusedKeys = new Set<string>();
-  value.refused_keys.forEach((entry, index) => {
-    const at = `refused_keys[${index}]`;
-    if (!isRecord(entry)) fail(at);
-    exact(entry, ["key", "reason", "since"], ["key", "reason", "since"], at);
-    if (typeof entry.key !== "string" || !KEY.test(entry.key))
-      fail(`${at}.key`);
-    if (typeof entry.reason !== "string" || [...entry.reason].length > 500)
-      fail(`${at}.reason`);
-    if (
-      typeof entry.since !== "string" ||
-      !SINCE.test(entry.since) ||
-      !Number.isFinite(Date.parse(entry.since))
-    )
-      fail(`${at}.since`);
-    if (refusedKeys.has(entry.key)) fail(`${at}.key`);
-    refusedKeys.add(entry.key);
-  });
-  if (value.refused_bodies !== undefined) {
-    if (!Array.isArray(value.refused_bodies)) fail("refused_bodies");
-    if (value.refused_bodies.length > 0) fail("refused_bodies");
+  return {
+    writes: value.writes,
+    refusedKeys: rules("refused_keys", value.refused_keys, "key", KEY),
+    refusedBodies: rules(
+      "refused_bodies",
+      value.refused_bodies === undefined ? [] : value.refused_bodies,
+      "hash",
+      HASH,
+    ),
+  };
+}
+
+/** The policy of a directory that no server uses now. No file means open. */
+export async function readLocalPolicy(directory: string): Promise<WritePolicy> {
+  try {
+    return parseLocalPolicy(
+      await readFile(join(directory, POLICY_FILE), "utf8"),
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      return OPEN_WRITE_POLICY;
+    throw error;
   }
-  return { writes: value.writes, refusedKeys };
 }
 
 export interface PolicyHost {
@@ -93,8 +125,7 @@ export function watchLocalPolicy(
   path: string,
   log: (line: string) => void = (line) => console.log(line),
 ): PolicyHost {
-  const open: WritePolicy = { writes: "open", refusedKeys: new Set() };
-  let policy = open;
+  let policy = OPEN_WRITE_POLICY;
   let lastText: string | undefined;
   let lastError: string | undefined;
   let started = false;
@@ -113,7 +144,7 @@ export function watchLocalPolicy(
         event: "policy_loaded",
         writes: next.writes,
         refused_keys: next.refusedKeys.size,
-        refused_bodies: 0,
+        refused_bodies: next.refusedBodies.size,
       }),
     );
   };

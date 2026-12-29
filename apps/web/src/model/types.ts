@@ -293,6 +293,7 @@ export interface IdentityResponse {
       body_status?:
         | "present"
         | "missing"
+        | "withheld"
         | "invalid"
         | "unavailable"
         | "omitted";

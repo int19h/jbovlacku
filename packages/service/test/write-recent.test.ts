@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFile, rm } from "node:fs/promises";
 import { before, test } from "node:test";
+import { OPEN_WRITE_POLICY } from "../src/write-gate.ts";
 import {
   createEvent,
   identityFromSeed,
@@ -113,11 +114,7 @@ test("D1: a rate refusal adds no submission row, and the accepted one does", asy
 test("D1: a refused key, a stop, a quota and an unknown kind add no row", async (context) => {
   const dir = await directory("jvc-d1-recent-policy-");
   context.after(() => rm(dir, { recursive: true, force: true }));
-  let policy: { writes: "open" | "stopped"; refusedKeys: ReadonlySet<string> } =
-    {
-      writes: "open",
-      refusedKeys: new Set<string>(),
-    };
+  let policy = OPEN_WRITE_POLICY;
   const f = harness({ writePolicy: () => policy });
   await f.open(dir);
   const first = f.define("klama");
@@ -126,7 +123,7 @@ test("D1: a refused key, a stop, a quota and an unknown kind add no row", async 
   assert.equal(baseline.length, 1);
 
   policy = {
-    writes: "open",
+    ...OPEN_WRITE_POLICY,
     refusedKeys: new Set([identityFromSeed(f.author)]),
   };
   assert.equal((await f.post(f.define("broda"))).status, 403);
@@ -137,11 +134,11 @@ test("D1: a refused key, a stop, a quota and an unknown kind add no row", async 
   );
   assert.equal(older.status, 200);
 
-  policy = { writes: "stopped", refusedKeys: new Set() };
+  policy = { ...OPEN_WRITE_POLICY, writes: "stopped" };
   assert.equal((await f.post(f.define("broda"))).status, 503);
   assert.deepEqual(rows(f.path), baseline, "a stop adds nothing");
 
-  policy = { writes: "open", refusedKeys: new Set() };
+  policy = OPEN_WRITE_POLICY;
   f.coordinator.close();
   f.at(1);
   await f.open(dir, { storageQuotaBytes: 1 });
