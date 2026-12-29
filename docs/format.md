@@ -1089,7 +1089,7 @@ Never combine those groups, guess one base, or merge their judgments because the
 
 A virtual is eligible only when its exact base is eligible in the selected snapshot and view, and its conversion is computable.
 Imported bases require the ordinary import-selection and account-status rules. Native bases retain the ordinary native-publication rules.
-A missing selection, unavailable body, uncertain authority, or unresolved status remains unavailable. It never becomes an unjudged zero-score candidate.
+A missing selection, unavailable body, uncertain authority, or unresolved status remains unavailable. It stays out of the starting order.
 A known invalid body or unsupported permutation supplies no eligible virtual content.
 Withholding base content also withholds the derived content. A cached converted copy cannot bypass the retention decision.
 
@@ -1122,7 +1122,7 @@ Retiring or retracting a base uses its ordinary native or imported deprecation c
 Deprecating the exact base deactivates judgments on all its virtuals. Their signed judgment records remain stored.
 For a known deprecated virtual, support, opposition, and net are exactly `[0,0]`, and `direct_reviewers` counts zero effective reviewers.
 Historical judgments remain inspectable as inactive history. They supply no score, effective reviewer, or comparison coefficient while deactivated.
-Deprecated virtuals never enter the unjudged-zero sublist, regardless of their frame review claim or retained judgment count.
+Deprecated virtuals stay out of the starting order.
 
 Restoration resolves the retained judgment registers normally, including judgments signed during deactivation. It never copies judgments from another target.
 Restoring that base reactivates those same judgments when eligibility and computability also return.
@@ -1439,17 +1439,17 @@ Their `[0,0]` score values remain on score objects but take no part in dominance
 
 Stored native definitions, imports, and virtual definitions use the comparison rules of their selected profile.
 Within a layer, start with full target ID order for stable presentation.
-The starting-order rule below refines only known unjudged zero-score candidates. Label the result as presentation order, not a quality distinction.
-The client offers more computation and exposes the intervals.
+Label the result as presentation order. The client offers more computation and exposes the intervals.
 
-For each active layer, select only active candidates with a known count of zero effective direct reviewers.
-For exact profiles, further restrict that sublist to candidates with an exact net interval `[0,0]`.
-For the float profile, require structural known zero as defined below. Computed or flushed zero does not suffice.
-Every other candidate retains its occupied position, including candidates with nonzero reviewer counts or unresolved score or reviewer information.
-Sort that sublist by the following categories, then by full target ID. Write it back into only its original positions:
+In each active layer, select candidates whose support and opposition intervals both end at zero.
+For the float profile, also use graph structure to prove that no root or permitted route gives influence to a reviewer of either sign.
+A judgment from a person with zero influence leaves this order unchanged.
+Candidates with influential judgments or unresolved score or reviewer evidence keep their positions.
+Sort the selected candidates in this group order, then by full target ID within each group.
+Write them back into their original slots.
 
-1. Stored native definitions and virtual definitions whose base has a reviewed frame.
-2. Stored imported definitions.
+1. Stored imported definitions.
+2. Stored native definitions and virtual definitions whose base has a reviewed frame.
 3. Virtual definitions whose base frame is unreviewed.
 
 A valid native publication with an explicit predicate frame supplies its author's review claim for that frame.
@@ -1458,7 +1458,6 @@ These are provenance claims, not guarantees of expertise or correctness. A frame
 An unavailable or uncomputable virtual never receives this preference. Without a computable virtual, the ordinary import remains in the list.
 
 This rule adds no numerical score, author weight, blessing, or reviewer.
-A judgment from an actor with zero influence still counts as a direct review and excludes that candidate from the selected sublist.
 Apply the rule to each completed layer as a whole. A pairwise native-versus-import tie exception cannot replace this deterministic ordering.
 
 A resumable calculation retains its complete-stage prefixes and lower totals. It never resumes by treating upper-bound contributions as exact credit. It never silently substitutes a hop limit or random estimate.
@@ -2579,16 +2578,16 @@ Implementation starts with shared fixtures for these cases:
 34. A newer base revision with new virtual targets, unchanged old judgments, and a reader notice that never silently changes the target.
 35. Exact-base retirement and restoration, unavailable imported status, and inert attempts to control virtual status independently.
 36. Source-author shuns and blocks that remove only the ordinary influence and routes, while independent reviewers and retained derived content remain eligible.
-37. Reviewed-frame virtuals before unjudged imports at exact zero, unreviewed-frame virtuals after imports, and certified positive or negative score differences that override presentation order.
-38. Stable full-target ordering within categories and unchanged occupied positions for judged or unresolved candidates during the zero-sublist sort.
-39. A zero-weight effective reviewer that excludes its candidate from that sublist, and unavailable content that never qualifies as a zero-score candidate.
+37. Imports before native definitions and reviewed-frame virtuals, then unreviewed-frame virtuals. Certified positive or negative score differences take precedence.
+38. Full target ID order within each group and fixed slots for candidates with influential judgments or unresolved evidence.
+39. The same starting order with or without a zero-weight reviewer. Unavailable content stays out of the starting order.
 40. Derived conversion indexes with mismatched base hashes or descriptors, incomplete morphology evidence, withheld bases, bounded enumeration, and explicit missing coverage.
 41. Canonical converted spellings at the 256-byte bound and rejected longer forms, with readable bases and no false resource-unavailable result.
 42. Exact virtual embedding inputs, independent target associations, permitted exact-input deduplication, and rejected base-vector reuse based only on provenance or semantic similarity.
 43. Required nullable embedding-index fields, semantic projection versions, wrong descriptor and body bindings, duplicate targets, and sorting by full target ID.
 44. Base-selection changes, retirement, withholding, restoration, and revised targets without moving old vector associations or judgments.
 45. Bounded virtual-indexing jobs and explicit coverage counts that include eligible virtual targets without inventing coverage from unavailable source evidence.
-46. Base-state mappings with inactive deprecated virtuals after active candidates, zero effective reviewers during deactivation, and no retired candidate in the unjudged-zero sublist.
+46. Base-state mappings with inactive deprecated virtuals after active candidates, zero effective reviewers during deactivation, and no retired candidate in the starting order.
 47. One semantic admission procedure for signed and virtual targets, with recomputed inputs and no invented virtual envelope or body.
 48. Shared coverage objects with separate signed and virtual partitions, complete count arithmetic, and one count per base with indeterminate conversions.
 

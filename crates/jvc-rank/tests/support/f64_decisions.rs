@@ -761,9 +761,9 @@ pub fn layer_vectors() -> BTreeMap<String, Vec<u64>> {
     assert_eq!(
         result.layers,
         vec![vec![
+            "a-import",
             "c-native",
             "b-reviewed",
-            "a-import",
             "d-virtual",
             "e-unknown"
         ]]
@@ -772,6 +772,39 @@ pub fn layer_vectors() -> BTreeMap<String, Vec<u64>> {
         "layers-reorder-only-known-unjudged-structural-zero-slots".into(),
         layers(&result),
     );
+    let g = graph(vec![f64::MIN_POSITIVE, 0.0], &[(0, 1, 0.5)], &[]);
+    let p = params(1.0, 0.5, 1);
+    let r = a::rank(&g, &p, limits.clone()).unwrap();
+    let ctx = d::DecisionContext::new(&g, &p, &r, &limits).unwrap();
+    for sign in [Bless, Curse] {
+        let native = candidate("a-native", vec![Absent, sign]);
+        let imported = candidate("z-import", vec![Absent; 2]);
+        let score = d::score(&ctx, &native, &limits).unwrap();
+        let import_score = d::score(&ctx, &imported, &limits).unwrap();
+        assert_eq!(score.support.upper, 0.0);
+        assert_eq!(score.opposition.upper, 0.0);
+        let mut ranked = d::layers_from_comparisons(
+            vec![native.id.clone(), imported.id.clone()],
+            &[(
+                0,
+                1,
+                d::difference(&native, &imported, &ctx, &limits).unwrap(),
+            )],
+            &limits,
+        )
+        .unwrap();
+        let presentation = [
+            d::Presentation::from_score(native.id, Some(&score), d::StartingKind::NativeReviewed),
+            d::Presentation::from_score(
+                imported.id,
+                Some(&import_score),
+                d::StartingKind::Imported,
+            ),
+        ];
+        d::order_unjudged(&mut ranked, &presentation).unwrap();
+        assert_eq!(ranked.layers, vec![vec!["a-native", "z-import"]]);
+        out.insert(format!("layers-flushed-{sign:?}"), layers(&ranked));
+    }
     out
 }
 pub fn validation_vectors() -> BTreeMap<String, Vec<u64>> {
@@ -1167,8 +1200,8 @@ pub fn review_status_vectors() -> BTreeMap<String, Vec<u64>> {
         vec![1],
     );
 
-    let mut a = candidate("a-import", vec![Absent]);
-    let mut z = candidate("z-native", vec![Absent]);
+    let mut a = candidate("a-native", vec![Absent]);
+    let mut z = candidate("z-import", vec![Absent]);
     for deprecated in [false, true] {
         a.deprecated = deprecated;
         z.deprecated = deprecated;
@@ -1189,16 +1222,16 @@ pub fn review_status_vectors() -> BTreeMap<String, Vec<u64>> {
         )
         .unwrap();
         let presentation = [
-            d::Presentation::from_score(a.id.clone(), Some(&sa), d::StartingKind::Imported),
-            d::Presentation::from_score(z.id.clone(), Some(&sz), d::StartingKind::NativeReviewed),
+            d::Presentation::from_score(a.id.clone(), Some(&sa), d::StartingKind::NativeReviewed),
+            d::Presentation::from_score(z.id.clone(), Some(&sz), d::StartingKind::Imported),
         ];
         d::order_unjudged(&mut ranked, &presentation).unwrap();
         assert_eq!(
             ranked.layers,
             if deprecated {
-                vec![vec!["a-import", "z-native"]]
+                vec![vec!["a-native", "z-import"]]
             } else {
-                vec![vec!["z-native", "a-import"]]
+                vec![vec!["z-import", "a-native"]]
             }
         );
         out.insert(

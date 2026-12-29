@@ -786,7 +786,6 @@ fn rank_word_with_limits(
         jvc_rank::Score,
         String,
         bool,
-        usize,
         jvc_rank::StartingKind,
     );
     let mut scores = BTreeMap::new();
@@ -935,7 +934,6 @@ fn rank_word_with_limits(
                             score,
                             graph_key.clone(),
                             *definition,
-                            reviewers,
                             *starting_kind,
                         ),
                     );
@@ -969,8 +967,8 @@ fn rank_word_with_limits(
     let mut comparison_terms = 0usize;
     for (position, a) in ids.iter().enumerate() {
         for b in &ids[position + 1..] {
-            let (ca, sa, ga, _, _, _) = &scored[a];
-            let (cb, sb, gb, _, _, _) = &scored[b];
+            let (ca, sa, ga, _, _) = &scored[a];
+            let (cb, sb, gb, _, _) = &scored[b];
             if ca.deprecated != cb.deprecated {
                 if ca.deprecated {
                     higher.get_mut(a).unwrap().insert(b.clone());
@@ -1035,13 +1033,12 @@ fn rank_word_with_limits(
         let unjudged: Vec<_> = ids
             .iter()
             .map(|id| {
-                let (candidate, score, _, _, reviewers, kind) = &scored[id];
+                let (candidate, score, _, _, kind) = &scored[id];
                 jvc_rank::UnjudgedCandidate {
                     id: id.clone(),
                     unjudged_zero: !candidate.deprecated
-                        && *reviewers == 0
-                        && score.net.lower == zero
-                        && score.net.upper == zero,
+                        && score.support.upper == zero
+                        && score.opposition.upper == zero,
                     kind: *kind,
                 }
             })

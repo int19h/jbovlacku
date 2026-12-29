@@ -820,8 +820,8 @@ pub fn nondominated_layers(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StartingKind {
-    NativeReviewed,
     Imported,
+    NativeReviewed,
     VirtualUnreviewed,
 }
 
@@ -832,7 +832,7 @@ pub struct UnjudgedCandidate {
     pub kind: StartingKind,
 }
 
-/// Reorder only active, known unjudged zero-score slots inside each layer.
+/// Reorder only slots with no influential judgments inside each layer.
 pub fn order_unjudged_layers(
     layers: &mut [Vec<String>],
     candidates: &[UnjudgedCandidate],

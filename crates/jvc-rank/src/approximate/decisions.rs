@@ -278,9 +278,14 @@ fn dimensions(c: &Candidate, context: &DecisionContext<'_>, limits: &Limits) -> 
     Ok(())
 }
 
-/// Prove zero from structure. An exhausted proof leaves support possible.
-fn structural_zero(context: &DecisionContext<'_>, verdicts: &[Verdict], limits: &Limits) -> bool {
-    if !verdicts.contains(&Verdict::Bless) {
+/// Prove zero for one judgment sign. An exhausted proof leaves influence possible.
+fn structural_zero(
+    context: &DecisionContext<'_>,
+    verdicts: &[Verdict],
+    sign: Verdict,
+    limits: &Limits,
+) -> bool {
+    if !verdicts.contains(&sign) {
         return true;
     }
     let g = context.graph;
@@ -289,7 +294,7 @@ fn structural_zero(context: &DecisionContext<'_>, verdicts: &[Verdict], limits: 
     let mut stack = Vec::new();
     for (i, &q) in g.q.iter().enumerate() {
         if q > 0.0 {
-            if verdicts[i] == Verdict::Bless {
+            if verdicts[i] == sign {
                 return false;
             }
             reached[i] = true;
@@ -298,11 +303,11 @@ fn structural_zero(context: &DecisionContext<'_>, verdicts: &[Verdict], limits: 
             }
         }
     }
-    let mut reachable_blessing = false;
+    let mut reachable_judgment = false;
     while let Some(from) = stack.pop() {
         for edge in &g.rows[from] {
-            if verdicts[edge.to] == Verdict::Bless {
-                reachable_blessing = true;
+            if verdicts[edge.to] == sign {
+                reachable_judgment = true;
             }
             if !reached[edge.to] {
                 reached[edge.to] = true;
@@ -312,7 +317,7 @@ fn structural_zero(context: &DecisionContext<'_>, verdicts: &[Verdict], limits: 
             }
         }
     }
-    if !reachable_blessing {
+    if !reachable_judgment {
         return true;
     }
     // Merge equivalent simple-route states, as the propagation kernel does.
@@ -351,7 +356,7 @@ fn structural_zero(context: &DecisionContext<'_>, verdicts: &[Verdict], limits: 
                 Err(_) => return false,
                 Ok(false) => (),
             }
-            if verdicts[edge.to] == Verdict::Bless {
+            if verdicts[edge.to] == sign {
                 return false;
             }
             if context.alpha > 0.0 && !g.rows[edge.to].is_empty() {
@@ -393,9 +398,14 @@ pub struct Score<'a> {
 }
 impl Score<'_> {
     pub fn structural_known_zero(&self) -> bool {
-        *self
-            .structural_known_zero
-            .get_or_init(|| structural_zero(self.context, &self.retained, &self.structural_limits))
+        *self.structural_known_zero.get_or_init(|| {
+            structural_zero(
+                self.context,
+                &self.retained,
+                Verdict::Bless,
+                &self.structural_limits,
+            )
+        })
     }
     /// Retained reviewers, for stored-definition presentation.
     pub fn direct_reviewers(&self) -> usize {
@@ -962,32 +972,25 @@ pub use crate::StartingKind;
 #[derive(Clone, Debug)]
 pub struct Presentation {
     pub id: String,
-    direct_reviewers: Option<usize>,
-    structural_known_zero: bool,
-    deprecated: bool,
+    unjudged_zero: bool,
     pub kind: StartingKind,
 }
 impl Presentation {
     pub fn from_score(id: String, score: Option<&Score<'_>>, kind: StartingKind) -> Self {
-        let direct_reviewers = score.map(|s| {
-            if id.starts_with("jvv1:") {
-                s.effective_direct_reviewers
-            } else {
-                s.direct_reviewers
-            }
-        });
         Self {
             id,
-            direct_reviewers,
-            structural_known_zero: score.is_some_and(|s| {
-                !s.deprecated && direct_reviewers == Some(0) && s.structural_known_zero()
+            unjudged_zero: score.is_some_and(|s| {
+                !s.deprecated
+                    && s.support.upper == 0.0
+                    && s.opposition.upper == 0.0
+                    && s.structural_known_zero()
+                    && structural_zero(s.context, &s.retained, Verdict::Curse, &s.structural_limits)
             }),
-            deprecated: score.is_some_and(|s| s.deprecated),
             kind,
         }
     }
 }
-/// Reorder only known unjudged structural-zero slots inside each complete layer.
+/// Reorder only slots with no influential judgments in each complete layer.
 pub fn order_unjudged(layers: &mut Layers, presentation: &[Presentation]) -> Result<()> {
     if layers.incomplete {
         return Err(invalid("incomplete layers"));
@@ -996,9 +999,7 @@ pub fn order_unjudged(layers: &mut Layers, presentation: &[Presentation]) -> Res
         .iter()
         .map(|item| crate::UnjudgedCandidate {
             id: item.id.clone(),
-            unjudged_zero: !item.deprecated
-                && item.direct_reviewers == Some(0)
-                && item.structural_known_zero,
+            unjudged_zero: item.unjudged_zero,
             kind: item.kind,
         })
         .collect();
