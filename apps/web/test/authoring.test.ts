@@ -582,6 +582,12 @@ test("a restored revision checks the signed parent before copying the Lensisku n
   }, { original, corePath });
   await page.goto(`/new/editor?revise=${encodeURIComponent(parent.id)}`);
   await expect(page.getByLabel("Source 2 position")).toHaveValue("footer.publicDomainNotice");
+  await page.getByLabel("Source 2 label").fill("A different notice");
+  await page.getByRole("button", { name: "Review" }).click();
+  await expect(page.getByText("Remove the conflicting Lensisku notice before publishing.")).toBeVisible();
+  await expect(page.locator("aside").getByRole("button", { name: "Publish" })).toBeDisabled();
+  await page.getByRole("link", { name: "Back", exact: true }).click();
+  await page.getByRole("button", { name: "Remove source 2" }).click();
   await page.getByRole("button", { name: "Review" }).click();
   const message = "The importer cites Lensisku’s public-domain notice. Your CC0 release covers only your own text.";
   await expect(page.getByText(message, { exact: true })).toBeVisible();

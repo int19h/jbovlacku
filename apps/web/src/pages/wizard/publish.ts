@@ -253,7 +253,7 @@ export async function publishPage(
   const problemList = el("div", { style: "margin-top:10px" });
   left.append(preview, problemList);
   const refreshPreview = () => {
-    ({ body, problems, wordId } = draftToBody(draft));
+    ({ body, problems, wordId } = previewBody());
     blocking = problems.filter((pr) => pr.blocking);
     // One immutable group per reviewed revision. A change makes a new preview.
     reviewedGroup = buildGroup();
