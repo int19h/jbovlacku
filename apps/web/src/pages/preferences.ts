@@ -300,10 +300,10 @@ async function preferencesBody(context: RenderContext, app: App) {
     } else main.append(p("Not available on this server.", "small"));
   } catch (error) {
     // A server that did not answer has not said that it lacks assistance.
-    if (context.live())
-      main.append(
-        p(`Assistance settings did not load: ${describe(error)}`, "small"),
-      );
+    if (!context.live()) return;
+    main.append(
+      p(`Assistance settings did not load: ${describe(error)}`, "small"),
+    );
   }
   // Search mode.
   main.append(el("h2", { class: "section", text: "Search" }));
@@ -970,6 +970,7 @@ async function preferencesBody(context: RenderContext, app: App) {
     }
   };
   await describeStorage();
+  if (!context.live()) return;
   // The outcome of the request stays in place under the button.
   const persistNote = p("", "small");
   persistNote.hidden = true;

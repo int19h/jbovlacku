@@ -43,6 +43,7 @@ import { authorText } from "../../../../packages/core/src/browser.ts";
 import { createApproval } from "../lib/approval.ts";
 import { previewAgain, signingTurn } from "../app/signing-turn.ts";
 import {
+  newDraw,
   routes,
   setLeaveQuestion,
   type RenderContext,
@@ -59,11 +60,12 @@ import { loadSiteView } from "./trust.ts";
 
 export async function personPage(
   route: Route,
-  context: RenderContext,
+  page: RenderContext,
   app: App,
   fresh = false,
   focusResult = false,
 ) {
+  const context = newDraw(page);
   const { main } = context;
   main.className = "";
   const identity = route.segments[1] ?? "";
@@ -120,10 +122,7 @@ export async function personPage(
       failure,
       button(
         "Refresh the profile",
-        () => {
-          main.replaceChildren();
-          void personPage(route, context, app, true, true);
-        },
+        () => void personPage(route, page, app, true, true),
         { class: "btn" },
       ),
     );
@@ -311,7 +310,7 @@ export async function personPage(
     ];
     if (c.rafsi) parts.push(plural(c.rafsi, "rafsi claim"));
     if (c.trust) parts.push(plural(c.trust, "trust choice"));
-    if (c.reports) parts.push(plural(c.reports, "report"));
+    if (c.reports) parts.push(plural(c.reports, "report record"));
     main.append(p(parts.join(" · "), "meta"));
   }
   if (isSelf) {
@@ -330,8 +329,7 @@ export async function personPage(
     try {
       const editor = await profileEditor(app, identity, current, () => {
         if (!context.live()) return;
-        main.replaceChildren();
-        void personPage(route, context, app, true);
+        void personPage(route, page, app, true);
       });
       if (!context.live()) return;
       main.append(editor);
@@ -512,10 +510,7 @@ export async function personPage(
           ),
           button(
             "Refresh the profile",
-            () => {
-              main.replaceChildren();
-              void personPage(route, context, app, true, true);
-            },
+            () => void personPage(route, page, app, true, true),
             { class: "btn" },
           ),
         );
@@ -674,17 +669,29 @@ function activityRow(
     );
   } else if (kind === "identity.profile")
     node.append(text("Updated the public profile"));
-  else if (kind === "report.set")
+  else if (
+    kind === "report.set" &&
+    (action.value === "report" || action.value === "clear")
+  )
     node.append(
-      text(`Reported `),
+      text(
+        action.value === "report"
+          ? "Reported "
+          : "Withdrew the report about ",
+      ),
       identityLink(String(action.subject)),
       text(` for ${String(action.category)}`),
     );
   else
     node.append(
-      text(kind),
-      text(" "),
-      link(item.id, routes.definition(item.id), { class: "fingerprint" }),
+      ...(kind === "report.set"
+        ? [link("Report record", routes.definition(item.id))]
+        : [
+            text(`${kind} `),
+            link(item.id, routes.definition(item.id), {
+              class: "fingerprint",
+            }),
+          ]),
     );
   if (item.interpretation !== "effective")
     node.append(text(` · ${item.interpretation}`, "meta"));

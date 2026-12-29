@@ -30,6 +30,19 @@ export interface RenderContext {
   /** Sets the document title. */
   title: (value: string) => void;
 }
+const draws = new WeakMap<HTMLElement, AbortController>();
+/** Empties the page for a new draw, and ends the draw that it replaces. */
+export function newDraw(page: RenderContext): RenderContext {
+  draws.get(page.main)?.abort();
+  const draw = new AbortController();
+  draws.set(page.main, draw);
+  page.main.replaceChildren();
+  return {
+    ...page,
+    signal: AbortSignal.any([page.signal, draw.signal]),
+    live: () => page.live() && !draw.signal.aborted,
+  };
+}
 export function currentRoute(): Route {
   const url = new URL(location.href);
   return {

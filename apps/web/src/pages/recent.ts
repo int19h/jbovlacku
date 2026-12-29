@@ -197,6 +197,8 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
   let busyAppend = false;
   let flight: AbortController | null = null;
   let pressed: HTMLElement | null = null;
+  /** Takes away the loading state of the request in flight. */
+  let stopWaiting = () => {};
   const shown = new Set<string>();
 
   const query = (after: string | null) => {
@@ -239,13 +241,16 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
     next: string | null,
     added: number,
     first: HTMLElement | null,
+    none: boolean,
   ) => {
     const keep = moved();
     const empty = shown.size === 0 && next === null;
     const gap = added === 0 && next !== null;
     const notice = el("p", {
       text: empty
-        ? "No submissions match this filter."
+        ? none
+          ? "There are no submissions yet."
+          : "No submissions match this filter."
         : gap
           ? "No matching submissions in this part of the list."
           : "End of the list.",
@@ -270,15 +275,22 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
   async function load(after: string | null, mode: "replace" | "append") {
     if (mode === "append" && busyAppend) return;
     const token = ++generation;
-    if (mode === "append") busyAppend = true;
     const append = mode === "append";
+    busyAppend = append;
     flight?.abort();
+    stopWaiting();
     const local = new AbortController();
     flight = local;
     const signal = AbortSignal.any([context.signal, local.signal]);
+    const host = append ? below : above;
+    const before = [...host.childNodes];
+    const control = below.querySelector("button");
+    stopWaiting = () => {
+      host.replaceChildren(...before);
+      if (append && control) control.disabled = false;
+    };
     if (append) {
-      const control = below.querySelector("button");
-      if (control instanceof HTMLButtonElement) control.disabled = true;
+      if (control) control.disabled = true;
       const loading = el("p", { text: "Loading older submissions…" });
       const prior = below.querySelector("p");
       if (prior) prior.replaceWith(loading);
@@ -311,13 +323,26 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
         list.replaceChildren(...nodes);
       }
       for (const row of parsed.items) shown.add(row.event);
-      finish(after, parsed.next, parsed.items.length, nodes[0] ?? null);
+      // Retired entries alone also give an empty list without the box.
+      const none =
+        !retired &&
+        !shown.size &&
+        parsed.next === null &&
+        (await api<unknown>("/recent?retired=1", { signal }, LIMIT)
+          .then(parseAnswer)
+          .then((all) => !!all && !all.items.length && all.next === null)
+          .catch(() => false));
+      if (!context.live() || token !== generation) return;
+      finish(after, parsed.next, parsed.items.length, nodes[0] ?? null, none);
     } catch (error) {
       if (!context.live() || token !== generation) return;
       if (stopped(error, signal)) return;
       fail(after);
     } finally {
-      if (token === generation) busyAppend = false;
+      if (token === generation) {
+        busyAppend = false;
+        stopWaiting = () => {};
+      }
     }
   }
 

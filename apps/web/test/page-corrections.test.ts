@@ -1,0 +1,559 @@
+import { test, expect, type Page } from "@playwright/test";
+import { PASSPHRASE, createIdentity, fixture, settledWord } from "./helpers.ts";
+import { Signatory, openInApp, signIn, startCore } from "./retire-rig.ts";
+
+test.beforeAll(startCore);
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
+const main = (page: Page) => page.locator("main");
+const status = (page: Page) => page.locator("#app > [role=status]");
+/** A gate that a route waits for. */
+function gate() {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  let reach!: () => void;
+  const reached = new Promise<void>((resolve) => (reach = resolve));
+  return { open, opened, reach, reached };
+}
+/** Doubles the size of every text, as a browser setting for text does. */
+const doubleText = (page: Page) =>
+  page.evaluate(() => {
+    const nodes = [...document.querySelectorAll<HTMLElement>("body, body *")];
+    const sizes = nodes.map((node) =>
+      parseFloat(getComputedStyle(node).fontSize),
+    );
+    nodes.forEach((node, index) =>
+      node.style?.setProperty("font-size", `${2 * sizes[index]}px`),
+    );
+  });
+/** The controls that are wider than the page or lose a part of their text. */
+const cut = (page: Page) =>
+  page.evaluate(() => {
+    const wide = document.documentElement.scrollWidth;
+    const found = [...document.querySelectorAll<HTMLElement>(".btn")]
+      .filter((node) => {
+        const { left, right, width } = node.getBoundingClientRect();
+        return (
+          width > 0 &&
+          !node.closest(".rich-toolbar, .tabs, .table-scroll") &&
+          (left < -1 ||
+            right > innerWidth + 1 ||
+            node.scrollWidth > node.clientWidth + 1)
+        );
+      })
+      .map((node) => node.textContent);
+    return { wide: wide > innerWidth ? wide : 0, found };
+  });
+
+for (const step of ["capabilities", "storage"] as const)
+  test(`leaving Settings during the ${step} read adds nothing to the next page`, async ({
+    page,
+  }) => {
+    const wait = gate();
+    if (step === "capabilities")
+      await page.route("**/api/v1/capabilities", async (route) => {
+        wait.reach();
+        await wait.opened;
+        await route.continue().catch(() => {});
+      });
+    else {
+      await page.exposeFunction("reachStorage", () => wait.reach());
+      await page.addInitScript(() => {
+        const scope = window as any;
+        navigator.storage.estimate = () => {
+          scope.reachStorage();
+          return new Promise(
+            (resolve) => (scope.openStorage = () => resolve({})),
+          );
+        };
+      });
+    }
+    await page.goto("/outbox");
+    const heading = main(page).locator("h1");
+    const first = await heading.innerText();
+    await openInApp(page, "/preferences");
+    await wait.reached;
+    await page.goBack();
+    await expect(heading).toHaveText(first);
+    await page.waitForTimeout(300);
+    const before = await main(page).innerText();
+    if (step === "capabilities") wait.open();
+    else await page.evaluate(() => (window as any).openStorage());
+    await page.waitForTimeout(700);
+    await expect(page.locator("main")).toHaveCount(1);
+    expect(await main(page).innerText()).toBe(before);
+    await expect(status(page)).toHaveText("");
+  });
+
+test("a profile that is published during another read draws its page once", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  const wait = gate();
+  await page.route(/\/api\/v1\/events\/[^/]*\?snapshot=/, async (route) => {
+    wait.reach();
+    await wait.opened;
+    await route.continue().catch(() => {});
+  });
+  await page.getByRole("link", { name: "Edit public profile" }).click();
+  await wait.reached;
+  await page.getByLabel("Name", { exact: true }).fill("A person");
+  await page.getByRole("button", { name: "Preview the signed claim" }).click();
+  await page
+    .getByRole("button", { name: "Sign and publish the profile" })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^(Sign|Continue|I understand)/ })
+    .click();
+  await expect(status(page)).toContainText("The profile is signed");
+  wait.open();
+  await expect(
+    main(page).getByRole("heading", { name: "Recent", exact: true }),
+  ).not.toHaveCount(0);
+  await page.waitForTimeout(1000);
+  await expect(
+    main(page).getByRole("heading", { name: "Recent", exact: true }),
+  ).toHaveCount(1);
+  await expect(
+    main(page).getByRole("region", { name: "Edit public profile" }),
+  ).toHaveCount(1);
+});
+
+test("a second draw of the key page ends the first", async ({ page }) => {
+  await page.goto("/about");
+  const headings = await page.evaluate(async () => {
+    const { identityPage } = await import(String("/src/pages/identity.ts"));
+    let open = () => {};
+    const read = new Promise<void>((resolve) => (open = resolve));
+    const main = document.createElement("main");
+    const context = {
+      main,
+      live: () => true,
+      signal: new AbortController().signal,
+      focus: () => true,
+      title: () => {},
+    };
+    const session = {
+      storageAvailable: true,
+      backup: null,
+      pending: null,
+      refreshKey: () => read,
+      subscribe: () => () => {},
+    };
+    const draws = [0, 1].map(() =>
+      identityPage({ segments: ["identity"] }, context, { session }),
+    );
+    open();
+    await Promise.all(draws);
+    return [...main.querySelectorAll("h1")].map((node) => node.textContent);
+  });
+  expect(headings).toEqual(["Your key"]);
+});
+
+test("the activity of a key tells a report from its withdrawal", async ({
+  page,
+}) => {
+  const author = fixture().identities.author;
+  const subject = fixture().identities.curator;
+  const row = (value: string, index: number) => ({
+    id: `jve1:${String(index).repeat(64)}`,
+    action: { kind: "report.set", subject, category: "impersonation", value },
+    interpretation: "effective",
+    seen: null,
+    reasons: [],
+    body_status: "none",
+  });
+  await page.route(/\/identities\/[^/]*\/activity/, async (route) => {
+    const answer = await (await route.fetch()).json();
+    await route.fulfill({
+      json: {
+        ...answer,
+        items: [row("report", 1), row("clear", 2)],
+        next: null,
+      },
+    });
+  });
+  await page.route(/\/identities\/[^/?]*(\?|$)/, async (route) => {
+    const answer = await (await route.fetch()).json();
+    if (answer.counts) answer.counts.reports = 2;
+    await route.fulfill({ json: answer });
+  });
+  await page.goto(`/identity/${encodeURIComponent(author)}`);
+  const rows = page
+    .getByRole("list", { name: "Recent activity" })
+    .locator("li");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText(/^Reported .* for impersonation/);
+  await expect(rows.nth(1)).toContainText(
+    /^Withdrew the report about .* for impersonation/,
+  );
+  await expect(main(page)).toContainText("2 report records");
+  const labels = await page.evaluate(async (subject) => {
+    const { describeTransport, resolvedLabel } = await import(
+      String("/src/data/store.ts")
+    );
+    return ["report", "clear", "other"].map((value) => {
+      const transport = {
+        envelope: {
+          id: "jve1:0",
+          header: {
+            issuer: subject,
+            action: { kind: "report.set", subject, value },
+          },
+        },
+        body: null,
+      };
+      const label = describeTransport(transport);
+      const saved = {
+        transport: JSON.stringify(transport),
+        label: { ...label, action: "abuse report" },
+      };
+      return [label.action, resolvedLabel(saved, new Map()).action];
+    });
+  }, subject);
+  expect(labels).toEqual([
+    ["abuse report", "abuse report"],
+    ["report withdrawn", "report withdrawn"],
+    ["report record", "report record"],
+  ]);
+});
+
+/** A draft on the publish page. */
+async function seedDraft(page: Page, spelling: string) {
+  await page.evaluate(async (spelling) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { newDraft } = await import(String("/src/model/draft.ts"));
+    const text = "A disposable meaning.";
+    await new LocalStore().put(
+      "drafts",
+      "current",
+      newDraft({
+        spelling,
+        kind: "gismu",
+        meaning: text,
+        text,
+        structured: false,
+        step: 5,
+      }),
+    );
+  }, spelling);
+}
+
+test("the preview of a definition has no link to a record that does not exist", async ({
+  page,
+}) => {
+  await createIdentity(page);
+  await seedDraft(page, "vlacku");
+  await openInApp(page, "/new/publish");
+  await main(page).locator("article.definition").first().waitFor();
+  await expect(main(page)).toContainText(
+    "1 definition of vlacku already exists in the selected view.",
+  );
+  const preview = main(page).locator("article.definition").first();
+  await expect(preview).toContainText("A disposable meaning.");
+  await expect(preview.locator('a[href^="/definition/"]')).toHaveCount(0);
+});
+
+test("the link of a definition says what it opens", async ({ page }) => {
+  await page.goto("/word/cukta");
+  await settledWord(page);
+  const cards = main(page).locator("article.definition");
+  const names = await cards
+    .locator(".byline")
+    .getByRole("link", { name: /^This definition, / })
+    .evaluateAll((links) =>
+      links.map((node) => node.getAttribute("aria-label")),
+    );
+  expect(names).toHaveLength(await cards.count());
+  for (const name of names) expect(name).toMatch(/^This definition, \S/);
+  // The visible label starts the accessible name.
+  await expect(
+    cards.first().getByText("This definition", { exact: true }),
+  ).toBeVisible();
+});
+
+const PROVIDER = "Mock provider";
+/** A server with an assistant whose statement is long. */
+async function assistant(page: Page) {
+  const sent: string[] = [];
+  await page.route("**/api/v1/capabilities", async (route) => {
+    const caps = await (await route.fetch()).json();
+    await route.fulfill({
+      json: {
+        ...caps,
+        features: { ...caps.features, assistance: true },
+        assistance_profiles: [
+          {
+            id: "default",
+            label: "Local test assistant",
+            provider: PROVIDER,
+            model: "mock-model",
+            operations: ["places-glosses"],
+            disclosure:
+              "The server sends the fields of the draft to the provider. ".repeat(
+                25,
+              ),
+          },
+        ],
+      },
+    });
+  });
+  await page.route("**/api/v1/session", (route) =>
+    route.fulfill({ json: { csrf: "disposable-csrf" } }),
+  );
+  await page.route("**/api/v1/assist", (route) => {
+    sent.push(route.request().method());
+    return route.fulfill({
+      status: 503,
+      json: { code: "offline", message: "No answer in this test." },
+    });
+  });
+  return sent;
+}
+async function openPlaces(page: Page) {
+  await page.goto("/about");
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { newDraft, newPlace } = await import(String("/src/model/draft.ts"));
+    await new LocalStore().put(
+      "drafts",
+      "current",
+      newDraft({
+        kind: "gismu",
+        spelling: "brodu",
+        meaning: "A book.",
+        text: "A book.",
+        frameMode: "fixed",
+        places: [newPlace(1)],
+      }),
+    );
+  });
+  await openInApp(page, "/new/places");
+}
+const SUGGEST = { name: "Suggest places and glosses", exact: true };
+
+for (const size of [
+  { width: 390, height: 844 },
+  { width: 195, height: 422 },
+])
+  test(`the question before AI help starts at its heading at ${size.width} pixels`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    const sent = await assistant(page);
+    await openPlaces(page);
+    const ask = page.getByRole("button", SUGGEST);
+    await ask.focus();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", {
+      name: "Before using AI assistance",
+    });
+    const heading = dialog.getByRole("heading");
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByText(`Provider: ${PROVIDER}.`)).toBeInViewport();
+    await page.keyboard.press("Tab");
+    await expect(
+      dialog.getByRole("button", { name: "Allow these tasks" }),
+    ).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(dialog.getByRole("button", { name: "Not now" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(ask).toBeFocused();
+    expect(sent).toEqual([]);
+    await page.keyboard.press("Enter");
+    await expect(heading).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => sent.length).toBe(1);
+  });
+
+const LONG = "a".repeat(60);
+const surfaces: Record<string, (page: Page) => Promise<void>> = {
+  "a new key": async (page) => {
+    await openInApp(page, "/identity");
+    await page.getByLabel("New passphrase", { exact: true }).fill(PASSPHRASE);
+    await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
+    await page.getByRole("button", { name: /^Create/ }).click();
+    await page
+      .getByRole("button", { name: /^Download the encrypted backup/ })
+      .waitFor();
+  },
+  "your key": async (page) => {
+    await createIdentity(page);
+    await openInApp(page, "/identity");
+    await main(page).getByRole("button", { name: "Download again" }).waitFor();
+  },
+  handover: async (page) => {
+    await createIdentity(page);
+    await openInApp(page, "/identity/transfer");
+    await main(page).locator("form, .btn").first().waitFor();
+  },
+  "a stolen key": async (page) => {
+    await createIdentity(page);
+    await openInApp(page, "/identity/compromise");
+    await page.getByLabel("Which key").selectOption({ index: 1 });
+    await main(page).locator(".btn").first().waitFor();
+  },
+  places: async (page) => {
+    await assistant(page);
+    await openPlaces(page);
+    await page.getByRole("button", SUGGEST).waitFor();
+  },
+  "the AI question": async (page) => {
+    await assistant(page);
+    await openPlaces(page);
+    await page.getByRole("button", SUGGEST).click();
+    await page.getByRole("dialog").waitFor();
+  },
+  meaning: async (page) => openInApp(page, "/new/meaning"),
+  type: async (page) => {
+    await openPlaces(page);
+    await openInApp(page, "/new/type");
+  },
+  gismu: async (page) => {
+    await openPlaces(page);
+    await openInApp(page, "/new/gismu");
+  },
+  editor: async (page) => {
+    await openPlaces(page);
+    await openInApp(page, "/new/editor");
+  },
+  publish: async (page) => {
+    await createIdentity(page);
+    await seedDraft(page, "cukta");
+    await openInApp(page, "/new/publish");
+    await main(page).locator("article.definition").first().waitFor();
+  },
+  "a search for a long word": async (page) =>
+    openInApp(page, `/search?q=${LONG}&lang=en`),
+  search: async (page) => openInApp(page, "/search?q=cukta&lang=en"),
+  word: async (page) => openInApp(page, "/word/cukta"),
+  Settings: async (page) => openInApp(page, "/preferences"),
+  "Not delivered": async (page) => openInApp(page, "/outbox"),
+  Trust: async (page) => openInApp(page, "/trust"),
+  "a person": async (page) => {
+    await signIn(page, new Signatory());
+    await openInApp(
+      page,
+      `/identity/${encodeURIComponent(fixture().identities.author)}`,
+    );
+    await page.getByRole("button", { name: "Report abuse" }).click();
+    await page.getByRole("dialog").waitFor();
+  },
+  "a claim": async (page) => {
+    await signIn(page, new Signatory());
+    await openInApp(page, "/claim/cukta");
+    await page
+      .getByRole("button", { name: "Check claims and preview" })
+      .waitFor();
+  },
+  recent: async (page) => openInApp(page, "/recent"),
+};
+for (const [name, open] of Object.entries(surfaces))
+  test(`every control fits a phone at double text size: ${name}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/about");
+    await open(page);
+    await page.waitForTimeout(800);
+    await doubleText(page);
+    expect(await cut(page)).toEqual({ wide: 0, found: [] });
+  });
+
+/** The list of recent submissions, with an answer for each request in turn. */
+async function recent(
+  page: Page,
+  answers: ("list" | "held" | "fail" | "empty" | "retired")[],
+) {
+  let asked = 0;
+  const wait = gate();
+  await page.route("**/api/v1/recent*", async (route) => {
+    const kind = answers[asked++] ?? "list";
+    if (kind === "held") {
+      wait.reach();
+      await wait.opened;
+      return route.abort().catch(() => {});
+    }
+    if (kind === "fail")
+      return route.fulfill({
+        status: 500,
+        json: { code: "x", message: "No." },
+      });
+    if (
+      kind === "empty" ||
+      (kind === "retired" && !route.request().url().includes("retired=1"))
+    )
+      return route.fulfill({ json: { items: [], next: null } });
+    const items = [3, 2].map((n) => ({
+      event: `jve1:${String(asked * 10 + n).padStart(64, "0")}`,
+      kind: "definition",
+      spelling: "dj\u00e1n",
+      language: "en",
+      rafsi: null,
+      issuer: fixture().identities.author,
+      status: "active",
+      admitted_at: 1_790_000_000_000,
+      server: "browser-test",
+    }));
+    return route.fulfill({ json: { items, next: String(100 - asked) } });
+  });
+  await page.goto("/recent");
+  return { wait, asked: () => asked };
+}
+const OLDER = { name: "Show older submissions", exact: true };
+const REFRESH = { name: "Refresh", exact: true };
+
+for (const second of ["list", "fail"] as const)
+  test(`a refresh ends the wait of the older submissions (${second})`, async ({
+    page,
+  }) => {
+    const { wait } = await recent(page, ["list", "held", second, "list"]);
+    await page.getByRole("button", OLDER).click();
+    await wait.reached;
+    await page.getByRole("button", REFRESH).click();
+    if (second === "fail")
+      await expect(main(page)).toContainText(
+        "Could not load recent submissions.",
+      );
+    await expect(main(page)).not.toContainText("Loading");
+    await expect(page.getByRole("button", OLDER)).toBeEnabled();
+    await expect(main(page).locator("article")).toHaveCount(2);
+    await page.getByRole("button", OLDER).click();
+    await expect(main(page).locator("article")).toHaveCount(4);
+  });
+
+for (const second of ["list", "fail"] as const)
+  test(`older submissions end the wait of a refresh (${second})`, async ({
+    page,
+  }) => {
+    const { wait } = await recent(page, ["list", "held", second, "list"]);
+    await expect(main(page).locator("article")).toHaveCount(2);
+    await page.getByRole("button", REFRESH).click();
+    await wait.reached;
+    await page.getByRole("button", OLDER).click();
+    if (second === "fail")
+      await expect(main(page)).toContainText(
+        "Could not load older submissions.",
+      );
+    else await expect(main(page).locator("article")).toHaveCount(4);
+    await expect(main(page)).not.toContainText("Loading");
+  });
+
+test("a server without submissions says so", async ({ page }) => {
+  await recent(page, ["empty", "empty"]);
+  await expect(main(page)).toContainText("There are no submissions yet.");
+  await expect(main(page)).not.toContainText("filter");
+});
+
+test("a server with retired submissions only keeps the text about the box", async ({
+  page,
+}) => {
+  await recent(page, ["retired", "retired"]);
+  await expect(main(page)).toContainText("No submissions match this filter.");
+});

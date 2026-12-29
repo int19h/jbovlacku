@@ -17,6 +17,7 @@ import {
 import { fingerprintText, shortIdentity } from "../lib/format.ts";
 import {
   navigate,
+  newDraw,
   routes,
   type RenderContext,
   type Route,
@@ -69,10 +70,11 @@ function trackSubmitFocus(): {
 
 export async function identityPage(
   route: Route,
-  context: RenderContext,
+  page: RenderContext,
   app: App,
   focusResult = false,
 ) {
+  const context = newDraw(page);
   const { main } = context;
   const { session } = app;
   context.title("Your key");
@@ -97,8 +99,7 @@ export async function identityPage(
     cancelProfile();
     cancelDraw();
     if (!context.live()) return;
-    main.replaceChildren();
-    void identityPage(route, context, app);
+    void identityPage(route, page, app);
   };
   if (!session.backup) {
     renderCreate(main, app, rerender);

@@ -517,6 +517,7 @@ Signed headers contain no creation timestamp. Source dates require provenance.
 A receipt date reads “Seen …” and identifies the receiving server in its details.
 It never implies the original creation date. Unknown dates remain omitted.
 Identity activity can use receipt chronology for navigation, never causal conflict resolution.
+The activity says “Reported” only for a report. For a withdrawal it says “Withdrew the report about”. The number beside the profile counts report records, so it includes withdrawals.
 A text link labeled “notes” opens existing notes. An “also:” link exposes another matching definition of the same word.
 Language filters never erase the existence of alternatives.
 One search box shows three groups with visible headings: Lojban words, Definitions, and Similar in meaning.
@@ -827,6 +828,7 @@ Status unavailable
 Loading recent submissions…
 Loading older submissions…
 No submissions match this filter.
+There are no submissions yet.
 No matching submissions in this part of the list.
 Show older submissions
 End of the list.
@@ -842,6 +844,8 @@ Lojban spellings and rafsi use `lang="jbo"`.
 Focus moves to the first new row.
 On the last page, focus moves to the first new row of that page.
 A failed older page keeps the rows and the place.
+A new request replaces the request in flight. The loading message of the replaced request goes away, and its button works again.
+If the list is empty without `retired=1`, the page also asks for the list with it. It says `There are no submissions yet.` only when that list is empty too.
 
 `GET /api/v1/recent` returns the newest qualifying rows for the completed snapshot and the site view.
 The filter in the page address is `retired=1`.
@@ -2998,6 +3002,7 @@ Public clients cannot turn an inference request into an arbitrary outbound URL f
 
 The first AI request shows one consent dialog for the selected provider and its declared tasks and data scope.
 The search page uses inline consent with the same provider and scope rules instead of that dialog.
+The dialog opens with the focus on its heading, and it shows the server and the provider directly below. Tab goes to “Allow these tasks”, then to “Not now”.
 The dialog names the server, provider, and fields sent. A broad scope is permitted only when the dialog declares it explicitly.
 Remembered consent applies only to that provider and scope. A new provider or expanded scope requires a new disclosure.
 Related public dictionary definitions and analysis of an already supplied spelling do not expand that scope.
