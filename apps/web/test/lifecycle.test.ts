@@ -504,9 +504,9 @@ async function mirrorBranchSetup(page: Page) {
     envelope: { id: string; header: { previous: string[] } };
   } | null = null;
   await page.route("**/api/v1/events", async (route) => {
-    if (route.request().method() !== "POST" || captured)
+    if (route.request().method() !== "POST")
       return route.continue();
-    captured = JSON.parse(route.request().postData() ?? "{}");
+    captured ??= JSON.parse(route.request().postData() ?? "{}");
     await route.fulfill({
       status: 503,
       json: { code: "busy", message: "Later.", event: null, field: null },
@@ -516,17 +516,18 @@ async function mirrorBranchSetup(page: Page) {
   await expect(
     page.getByRole("link", { name: "1 not delivered" }),
   ).toBeVisible();
-  await page.unroute("**/api/v1/events");
   const branch = captured!.envelope;
   await page.evaluate(
     async ({ id, identity, head }) => {
       const { LocalStore } = await import(String("/src/data/store.ts"));
       const store = new LocalStore();
       await store.delete("outbox", id);
+      await store.delete("ownhistory", id);
       await store.put("heads", identity, [head]);
     },
     { id: branch.id, identity: old.identity, head: branch.header.previous[0] },
   );
+  await page.unroute("**/api/v1/events");
   await addMirrorPeer(page);
   const mode: MirrorMode = {
     down: false,

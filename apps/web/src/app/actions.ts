@@ -112,7 +112,8 @@ export class Signer {
     const localParents = async () => {
       const history = await load(true);
       if (history.pending) throw new Error(OWN_WAIT);
-      if (!history.frontier.length) throw new Error(firstTime);
+      if (!history.frontier.length || !history.storedHeads.length)
+        throw new Error(firstTime);
       return history;
     };
     let history: OwnHistory;
