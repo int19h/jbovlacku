@@ -61,9 +61,10 @@ export async function definitionPage(
     );
     return;
   }
+  const read = { signal: context.signal, missed: context.missed };
   let record: LoadedRecord;
   try {
-    record = await loadRecord(id);
+    record = await loadRecord(id, undefined, read);
   } catch (error) {
     if (!context.live()) return;
     main.append(
@@ -176,7 +177,7 @@ export async function definitionPage(
     await Promise.all(
       word.definitions.map(async (sibling) => {
         try {
-          siblings.push(await loadDefinition(sibling, word!.snapshot));
+          siblings.push(await loadDefinition(sibling, word!.snapshot, read));
         } catch {}
       }),
     );
@@ -286,7 +287,7 @@ export async function definitionPage(
   const compareTo = route.params.get("compare");
   if (compareTo && eventId(compareTo)) {
     try {
-      const parent = await loadDefinition(compareTo);
+      const parent = await loadDefinition(compareTo, undefined, read);
       if (!context.live()) return;
       const parents =
         (definition.envelope.header.action.parents as string[] | undefined) ??

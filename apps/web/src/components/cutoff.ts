@@ -14,6 +14,7 @@ import {
   loadRecord,
   RequestError,
   type LoadedRecord,
+  type RequestOptions,
 } from "../data/api.ts";
 import { cutoffLines, IGNORED, type CutoffFacts } from "../model/cutoff.ts";
 import { plainText } from "../model/richtext.ts";
@@ -140,6 +141,7 @@ function uncountedRecord(
   { id, kind }: { id: string; kind: Kind },
   reason: CutoffReason,
   snapshot: string,
+  read: RequestOptions,
   conversion: string | null = null,
 ): { node: HTMLElement; settled: Promise<void> } {
   const open = link(NAMES[kind], routes.definition(id), {
@@ -186,7 +188,7 @@ function uncountedRecord(
     node.append(
       p("Could not load this record. Open its link to try again.", "meta"),
     );
-  return { node, settled: loadRecord(id, snapshot).then(show, unread) };
+  return { node, settled: loadRecord(id, snapshot, read).then(show, unread) };
 }
 
 /**
@@ -196,6 +198,7 @@ function uncountedRecord(
 export const uncountedSections = (
   word: WordResponse,
   conversion: string | null,
+  read: RequestOptions,
 ): HTMLElement[] =>
   REASONS.filter((reason) => recordsOf(word, reason).length).map((reason) =>
     el(
@@ -210,7 +213,8 @@ export const uncountedSections = (
             : "Records that do not count",
       }),
       ...recordsOf(word, reason).map(
-        (item) => uncountedRecord(item, reason, word.snapshot, conversion).node,
+        (item) =>
+          uncountedRecord(item, reason, word.snapshot, read, conversion).node,
       ),
     ),
   );
@@ -218,9 +222,10 @@ export const uncountedSections = (
 /** The spelling that such records of a word give, when one can be read. */
 export async function uncountedSpelling(
   word: WordResponse,
+  read: RequestOptions,
 ): Promise<string | null> {
   for (const { id } of REASONS.flatMap((reason) => recordsOf(word, reason))) {
-    const record = await loadRecord(id, word.snapshot).catch(() => null);
+    const record = await loadRecord(id, word.snapshot, read).catch(() => null);
     const body = record?.body as DefinitionBody | RafsiBody | null | undefined;
     if (body) return body.word.spelling;
   }
@@ -243,17 +248,21 @@ export const uncounted = (word: WordResponse) =>
 export async function uncountedClaims(
   word: WordResponse,
   pair: string,
+  read: RequestOptions,
 ): Promise<HTMLElement[]> {
   const found = await Promise.all(
     REASONS.flatMap((reason) =>
       word[reason].rafsi.map((id) => ({ id, reason })),
     ).map(async ({ id, reason }) => {
-      const envelope = await loadEnvelope(id, word.snapshot).catch(() => null);
+      const envelope = await loadEnvelope(id, word.snapshot, read).catch(
+        () => null,
+      );
       if (envelope?.header.action.assignment !== pair) return null;
       const { node, settled } = uncountedRecord(
         { id, kind: "rafsi" },
         reason,
         word.snapshot,
+        read,
       );
       await settled;
       return node;

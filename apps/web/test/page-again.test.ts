@@ -113,6 +113,10 @@ for (const [phase, paths] of [
       await page.goto(url);
       await countDraws(page);
       await openInApp(page, url);
+      if (surface === "rafsi" || surface === "rafsi pair")
+        await expect(
+          page.getByText("Classic assignment.", { exact: true }),
+        ).toBeVisible();
       const ordinary = await text(page);
       const once = await draws(page);
       const server = await start(page, paths);
@@ -480,6 +484,10 @@ for (const surface of ["word", "definition", "rafsi"] as const)
   }) => {
     const url = pages[surface](fixture());
     await page.goto(url);
+    if (surface === "rafsi")
+      await expect(
+        page.getByText("Classic assignment.", { exact: true }),
+      ).toBeVisible();
     const ordinary = await text(page);
     const server = await start(page, /\/api\/v1\/(?:manifest|bodies\/)/);
     await page.reload();
@@ -506,7 +514,7 @@ test("a page reads itself again one time, and then the offer stays", async ({
   const read = words;
   await page.waitForTimeout(4000);
   expect(words).toBe(read);
-  // A failure after a press tells the state again, and the offer stays.
+  // The page keeps its offer after the reader starts a fresh read.
   const offer = again(page).getByRole("button", RETRY);
   await expect(offer).toBeVisible();
   await page.locator("main").getByRole("button", RETRY).first().click();
@@ -514,7 +522,7 @@ test("a page reads itself again one time, and then the offer stays", async ({
   await expect(offer).toBeVisible();
 });
 
-test("a second failure of a used page keeps the offer", async ({ page }) => {
+test("a failed Refresh keeps the existing offer without starting a poll", async ({ page }) => {
   const server = await start(
     page,
     /\/api\/v1\/(?:manifest|identities\/[^?]*\/activity|recent)/,
@@ -528,9 +536,15 @@ test("a second failure of a used page keeps the offer", async ({ page }) => {
   await page.route("**/api/v1/manifest", (route) => route.continue());
   await offered(page);
   await page.unroute("**/api/v1/manifest");
-  await start(page, /\/api\/v1\/manifest/);
+  const restarted = await start(page, /\/api\/v1\/manifest/);
   await refresh.click();
-  await expect(again(page)).toContainText(STARTING);
+  await expect(
+    page.getByText("Could not load recent submissions. Try again."),
+  ).toBeVisible();
+  await page.waitForTimeout(1500);
+  expect(restarted.polls()).toBe(0);
+  await expect(again(page)).toHaveText(/Some parts of this page did not load/);
+  await expect(again(page)).not.toContainText(STARTING);
   await expect(offer).toBeVisible();
   server.end();
 });
@@ -572,3 +586,125 @@ test("a read that ends with its page leaves the read of the next page", async ({
   expect(words).toBeGreaterThan(0);
   expect(words).toBeLessThanOrEqual(2);
 });
+
+test("a late search record cannot report to the next page", async ({
+  page,
+  browserName,
+}) => {
+  const spelling = browserName === "firefox" ? "zvexu" : "zvaxu";
+  const author = new Signatory();
+  const definition = author.define(spelling, "A word for a late search read.");
+  const word = definition.envelope.header.action.word as string;
+  await page.goto("/about");
+  await deliver(
+    page,
+    definition,
+    author.claim(spelling, spelling.slice(0, 3)),
+    author.claim(spelling, spelling.slice(0, 4)),
+  );
+  let events: string[] = [];
+  await expect.poll(async () => {
+    const response = await page.request.get(`/api/v1/words/${encodeURIComponent(word)}`);
+    const record = await response.json();
+    events = record.assignments?.map((item: { claims: string[] }) => item.claims[0]) ?? [];
+    return events.length;
+  }).toBe(2);
+  // Exercise the fallback for search answers that do not include rafsi.
+  await page.route("**/api/v1/search*", async (route) => {
+    const response = await route.fetch();
+    const answer = await response.json();
+    for (const hit of answer.hits) if (hit.preview) delete hit.preview.rafsi;
+    await route.fulfill({ response, json: answer });
+  });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let reads = 0;
+  await page.route(/\/events\//, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const id = decodeURIComponent(path.split("/").at(-1)!);
+    if (!events.includes(id)) return route.fallback();
+    if (++reads === 1) {
+      await held;
+      return route.continue();
+    }
+    return refuse(route, 503, "starting", "The server is starting. Try again soon.");
+  });
+  await openInApp(page, `/search?q=${spelling}&lang=en`);
+  await expect.poll(() => reads).toBe(1);
+  await openInApp(page, "/about");
+  await expect(page.locator("main h1")).toContainText("About");
+  const server = await start(page, /\/api\/v1\/manifest/);
+  release();
+  await page.waitForTimeout(1500);
+  await expect(again(page)).toHaveCount(0);
+  expect(server.polls()).toBe(0);
+});
+
+test("a public trust preview cannot report a missing page part", async ({ page }) => {
+  await signIn(page, new Signatory());
+  await openInApp(page, pages.identity(fixture()));
+  await page.getByRole("button", { name: "Trust their judgments" }).click();
+  await page.getByRole("radio", { name: /^Publicly/ }).check();
+  await text(page);
+  await page.evaluate(async () => {
+    const { clearRecordCache } = await import(String("/src/data/api.ts"));
+    clearRecordCache();
+  });
+  const server = await start(page, /\/api\/v1\/bodies\//);
+  await page.locator("main .btn-primary", { hasText: "Trust" }).click();
+  await expect.poll(server.refused).toBeGreaterThan(0);
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.locator(".page-status")).toHaveCount(0);
+});
+
+for (const path of [
+  "/about",
+  "/outbox",
+  "/preferences",
+  "/identity",
+  "/identity/transfer",
+  "/identity/compromise",
+])
+  test(`the ${path} page installs no page read watch`, async ({ page }) => {
+    await page.addInitScript(() => {
+      const listen = EventTarget.prototype.addEventListener;
+      EventTarget.prototype.addEventListener = function (kind, listener, options) {
+        if (
+          this instanceof HTMLElement &&
+          this.matches("main") &&
+          kind === "input" &&
+          typeof options === "object" &&
+          options.capture &&
+          options.signal
+        )
+          document.documentElement.setAttribute("data-read-watches", "1");
+        listen.call(this, kind, listener, options);
+      };
+    });
+    await page.goto(path);
+    await expect(page.locator("main h1")).toBeVisible();
+    await expect(page.locator("html")).not.toHaveAttribute("data-read-watches", "1");
+  });
+
+for (const part of ["events", "bodies"])
+  test(`two live callers of one shared read each hear about failed ${part}`, async ({ page }) => {
+    await page.goto("/about");
+    const server = await start(page, new RegExp(`/api/v1/${part}/`));
+    const reports = await page.evaluate(async ({ id, part }) => {
+      const { loadEnvelope, loadRecord } = await import(String("/src/data/api.ts"));
+      const read = part === "events" ? loadEnvelope : loadRecord;
+      const reports: string[] = [];
+      const first = new AbortController();
+      const reading = read(id, undefined, {
+        signal: first.signal,
+        missed: () => reports.push("left"),
+      });
+      const second = read(id, undefined, { missed: () => reports.push("second") });
+      const third = read(id, undefined, { missed: () => reports.push("third") });
+      first.abort();
+      await Promise.allSettled([reading, second, third]);
+      return reports;
+    }, { id: fixture().definitions.cukta1, part });
+    expect(reports).toEqual(["second", "third"]);
+    expect(server.refused()).toBe(1);
+  });

@@ -90,13 +90,12 @@ export async function trustPage(
   // preview do not start another one. That request would reveal that a private
   // row exists.
   let read = app.own.trust({ ask: true });
-  let view: ReturnType<typeof loadSiteView> | undefined;
-  const loadView = () => (view ??= loadSiteView(context.signal));
-  loadView().catch((error) => context.missed(error));
+  const site = loadSiteView(context);
+  site.catch(context.missed);
   /** The loaded view, or why the page does not have the view in use. */
   const viewInUse = async (): ReturnType<typeof loadSiteView> => {
     const view: Awaited<ReturnType<typeof loadSiteView>> =
-      await loadView().catch((error) => ({
+      await site.catch((error) => ({
         id: "",
         body: null,
         error: describe(error),
@@ -138,7 +137,7 @@ export async function trustPage(
   );
   await draw();
   if (!context.live()) return;
-  await siteView(app, context, loadView());
+  await siteView(app, context, site);
 }
 /** What a private row makes public, with the person as the row shows them. */
 type PrivateChoice = [

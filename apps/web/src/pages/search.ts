@@ -57,6 +57,7 @@ import {
   getPreferredView,
   getWord,
   loadDefinition,
+  loadRecord,
   remoteSearch,
   selfPeer,
   TransportError,
@@ -523,7 +524,11 @@ export async function searchPage(
     };
     rememberState({ dictionarySearch: state });
   };
-  const appendHits = (key: SearchGroup, hits: SearchHit[]) => {
+  const appendHits = (
+    key: SearchGroup,
+    hits: SearchHit[],
+    missed?: RenderContext["missed"],
+  ) => {
     const group = groups[key];
     group.loaded = true;
     for (const hit of hits) {
@@ -537,6 +542,7 @@ export async function searchPage(
           cached ? null : { snapshot, view: view! },
           context,
           personal,
+          missed,
         ),
       );
     }
@@ -727,10 +733,13 @@ export async function searchPage(
         : p(describe(error), "notice"),
     );
     appendReadRetry(notice, error, context, app.announce);
-    if (!cached) context.missed(error);
     group.rows.append(notice);
   };
-  const loadNext = async (key: SearchGroup, all = false) => {
+  const loadNext = async (
+    key: SearchGroup,
+    all = false,
+    missed?: RenderContext["missed"],
+  ) => {
     const group = groups[key];
     if (!context.live() || group.stopped || group.hits.length >= RESULT_LIMIT)
       return;
@@ -808,6 +817,7 @@ export async function searchPage(
       appendHits(
         key,
         page.hits.filter((hit) => matchGroup(hit.match) === key),
+        missed,
       );
     }
     remember();
@@ -867,7 +877,7 @@ export async function searchPage(
           if (!context.live()) return;
           group.total = page.totals[0];
           appendHits(key, page.hits[0]);
-        } else appendHits(key, saved.groups[key].hits);
+        } else appendHits(key, saved.groups[key].hits, context.missed);
       } catch (error) {
         if (context.live()) showError(key, error);
       }
@@ -877,8 +887,9 @@ export async function searchPage(
       ? (["lojban"] as const)
       : (["lojban", "definitions"] as const)) {
       try {
-        await loadNext(key);
+        await loadNext(key, false, context.missed);
       } catch (error) {
+        if (!cached) context.missed(error);
         if (context.live()) showError(key, error);
         groups[key].failed = true;
         refresh();
@@ -969,6 +980,7 @@ function hitRow(
   remote: { snapshot: string; view: string } | null,
   context: RenderContext,
   personal: boolean,
+  missed?: RenderContext["missed"],
 ): HTMLElement {
   const row = el("article", { class: "hit" });
   const line1 = el("div", { class: "line1" });
@@ -1095,6 +1107,7 @@ function hitRow(
   };
   // Scores and attribution need the word response and the definition envelope.
   if (remote) {
+    const read = { signal: context.signal, missed };
     void (async () => {
       let word: WordResponse | null = null;
       try {
@@ -1105,7 +1118,7 @@ function hitRow(
           inputs: personal,
         });
       } catch (error) {
-        context.missed(error);
+        missed?.(error);
       }
       if (!context.live()) return;
       if (!word) {
@@ -1160,7 +1173,7 @@ function hitRow(
         );
       }
       if (word?.assignments.length && preview?.rafsi === undefined) {
-        void loadRafsiSpellings(word, remote.snapshot, context).then(
+        void loadRafsiSpellings(word, remote.snapshot, read).then(
           (spellings) => {
             if (!context.live() || !spellings.length) return;
             rafsiSpan.textContent = spellings.join(", ");
@@ -1169,7 +1182,7 @@ function hitRow(
         );
       }
       try {
-        const record = await loadDefinition(previewId, remote.snapshot);
+        const record = await loadDefinition(previewId, remote.snapshot, read);
         if (!context.live()) return;
         if (record.body) {
           previewRich(textNode, record.body.text, query);
@@ -1268,35 +1281,20 @@ function hitRow(
   void append;
   return row;
 }
-const rafsiCache = new Map<string, Promise<string[]>>();
-export function loadRafsiSpellings(
+async function loadRafsiSpellings(
   word: WordResponse,
   snapshot: string,
-  context: RenderContext,
+  read: { signal: AbortSignal; missed?: RenderContext["missed"] },
 ): Promise<string[]> {
-  const key = `${snapshot}|${word.assignments.map((a) => a.id).join(",")}`;
-  let pending = rafsiCache.get(key);
-  if (!pending) {
-    pending = (async () => {
-      const spellings = new Set<string>();
-      for (const assignment of word.assignments) {
-        if (assignment.status === "inactive") continue;
-        for (const claim of assignment.claims.slice(0, 1)) {
-          try {
-            const record = await loadDefinition(claim, snapshot);
-            const body = record.body as unknown as { rafsi?: string } | null;
-            if (!body) throw new Error("The claim is unavailable.");
-            if (body.rafsi) spellings.add(body.rafsi);
-          } catch {
-            // The next visit asks again.
-            rafsiCache.delete(key);
-          }
-        }
-      }
-      return [...spellings].sort();
-    })();
-    rafsiCache.set(key, pending);
+  const spellings = new Set<string>();
+  for (const assignment of word.assignments) {
+    if (read.signal.aborted) break;
+    const claim = assignment.claims[0];
+    if (!claim || assignment.status === "inactive") continue;
+    const record = await loadRecord<{ rafsi: string }>(
+      claim, snapshot, read,
+    ).catch(() => null);
+    if (record?.body?.rafsi) spellings.add(record.body.rafsi);
   }
-  void context;
-  return pending;
+  return [...spellings].sort();
 }

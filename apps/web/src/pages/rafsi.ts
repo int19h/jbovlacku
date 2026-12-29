@@ -356,12 +356,11 @@ async function pairCard(
       );
     }
     card.append(byline);
+    const read = { signal: context.signal, missed: context.missed };
     for (const claim of assignment?.claims ?? []) {
       if (!context.live()) return card;
       try {
-        const record = await loadRecord<RafsiBody>(claim, word.snapshot, {
-          signal: context.signal,
-        });
+        const record = await loadRecord<RafsiBody>(claim, word.snapshot, read);
         if (!context.live()) return card;
         const row = el("div", {
           class: "small claim-source",
@@ -380,7 +379,7 @@ async function pairCard(
         card.append(row);
       } catch {}
     }
-    card.append(...(await uncountedClaims(word, pair)));
+    card.append(...(await uncountedClaims(word, pair, read)));
   } catch (error) {
     context.missed(error);
     card.append(

@@ -128,6 +128,8 @@ export async function readBounded(
   return bytes;
 }
 export interface RequestOptions extends RequestInit {
+  /** Reports a missing part to the page that asked for it. */
+  missed?: (error: unknown) => void;
   peer?: Peer;
   timeoutMs?: number;
   onRetryAfter?: (deadline: number) => void;
@@ -400,13 +402,9 @@ function recordKey(
 function sharedRequest(options: RequestOptions): RequestOptions {
   const request = { ...options };
   delete request.signal;
+  delete request.missed;
   return request;
 }
-/** Tells the page on the screen that a record or a body did not load. */
-let missedRecord: (error: unknown) => void = () => {};
-export const onMissedRecord = (report: typeof missedRecord) => {
-  missedRecord = report;
-};
 /** Fetches and verifies one envelope. Callers for the same peer, snapshot and event share it. */
 export function loadEnvelope(
   id: string,
@@ -422,7 +420,11 @@ export function loadEnvelope(
       if (envelopeCache.get(key) === pending) envelopeCache.delete(key);
     });
   }
-  pending.catch(missedRecord);
+  const { missed, signal } = options;
+  if (missed)
+    pending.catch((error) => {
+      if (!signal?.aborted) missed(error);
+    });
   return pending;
 }
 /** Drops one cached record so the next read fetches its body again. The envelope stays. */
@@ -498,9 +500,13 @@ export function loadRecord<B = unknown>(
       if (recordCache.get(key) === pending) recordCache.delete(key);
     });
   }
-  // The page that asks now, not the page at the time of the answer.
-  const missed = missedRecord;
-  pending.then(({ bodyCause }) => bodyCause && missed(bodyCause), missed);
+  const { missed, signal } = options;
+  if (missed) {
+    const report = (error: unknown) => {
+      if (!signal?.aborted) missed(error);
+    };
+    pending.then(({ bodyCause }) => bodyCause && report(bodyCause), report);
+  }
   return pending as Promise<LoadedRecord<B>>;
 }
 export const loadDefinition = (

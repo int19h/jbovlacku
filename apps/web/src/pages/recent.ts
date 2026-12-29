@@ -267,7 +267,11 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
     if (keep) context.focus(target ?? notice, { preventScroll: true });
   };
 
-  async function load(after: string | null, mode: "replace" | "append") {
+  async function load(
+    after: string | null,
+    mode: "replace" | "append",
+    missed?: RenderContext["missed"],
+  ) {
     if (mode === "append" && busyAppend) return;
     const token = ++generation;
     if (mode === "append") busyAppend = true;
@@ -316,7 +320,7 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
       if (!context.live() || token !== generation) return;
       if (stopped(error, signal)) return;
       fail(after);
-      if (!shown.size) context.missed(error);
+      missed?.(error);
     } finally {
       if (token === generation) busyAppend = false;
     }
@@ -347,5 +351,5 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
     below,
   );
   main.append(column);
-  await load(null, "replace");
+  await load(null, "replace", context.missed);
 }

@@ -4,7 +4,7 @@ import "./styles/components.css";
 import { initializeCore } from "../../../packages/core/src/browser.ts";
 import { LocalStore } from "./data/store.ts";
 import { DeliveryEngine } from "./data/delivery.ts";
-import { onMissedRecord, shareKeyChanges } from "./data/api.ts";
+import { shareKeyChanges } from "./data/api.ts";
 import { Session } from "./app/session.ts";
 import { Signer } from "./app/actions.ts";
 import { buildShell, syncSearchField } from "./app/shell.ts";
@@ -199,6 +199,15 @@ async function start() {
     recent: recentPage,
     review: unavailable("Review queue", "This server has no review queue."),
   };
+  const readingPages = new Set<Page>([
+    searchPage,
+    wordPage,
+    definitionPage,
+    rafsiPage,
+    recentPage,
+    personPage,
+    trustPage,
+  ]);
   let revision = 0;
   let controller = new AbortController();
   const render = async (
@@ -248,10 +257,6 @@ async function start() {
         if (current === revision) document.title = `${value} · jbovlacku`;
       },
     };
-    // An editor works without the server, and keeps its own messages.
-    if (!["new", "draft", "claim"].includes(route.segments[0] ?? ""))
-      context.missed = watchReads(context, shell);
-    onMissedRecord(context.missed);
     const renderCoreUnavailable = () => {
       main.replaceChildren();
       main.className = "";
@@ -268,6 +273,7 @@ async function start() {
           renderCoreUnavailable();
           return;
         }
+        context.missed = watchReads(context, shell);
         const pairController = new AbortController();
         const abortPair = () => pairController.abort();
         signal.addEventListener("abort", abortPair, { once: true });
@@ -368,6 +374,7 @@ async function start() {
         );
         return;
       }
+      if (readingPages.has(page)) context.missed = watchReads(context, shell);
       await page(route, context, app);
     } catch (error) {
       if (current === revision) {

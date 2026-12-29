@@ -65,6 +65,10 @@ export async function personPage(
   focusResult = false,
 ) {
   const { main } = context;
+  const refresh = () => {
+    main.replaceChildren();
+    void personPage(route, { ...context, missed: () => {} }, app, true, true);
+  };
   main.className = "";
   const identity = route.segments[1] ?? "";
   if (!identityId(identity)) {
@@ -119,14 +123,7 @@ export async function personPage(
     main.append(
       el("h1", { class: "page", text: shortIdentity(identity) }),
       failure,
-      button(
-        "Refresh the profile",
-        () => {
-          main.replaceChildren();
-          void personPage(route, context, app, true, true);
-        },
-        { class: "btn" },
-      ),
+      button("Refresh the profile", refresh, { class: "btn" }),
     );
     if (focusResult) context.focus(failure);
     return;
@@ -350,7 +347,7 @@ export async function personPage(
       main.append(editorLoadError(error));
     }
   }
-  const view = await loadSiteView(context.signal).catch((error) => {
+  const view = await loadSiteView(context).catch((error) => {
     context.missed(error);
     return null;
   });
@@ -468,7 +465,7 @@ export async function personPage(
   const more = el("p", { style: "margin-top:6px" });
   main.append(list, more);
   let after: string | null = null;
-  const loadMore = async () => {
+  const loadMore = async (missed?: RenderContext["missed"]) => {
     try {
       const page = await getActivity(identity, after, {
         signal: context.signal,
@@ -503,7 +500,7 @@ export async function personPage(
         );
     } catch (error) {
       if (!context.live()) return;
-      context.missed(error);
+      missed?.(error);
       more.replaceChildren(
         p(`Activity is unavailable: ${describe(error)}`, "notice"),
       );
@@ -515,18 +512,11 @@ export async function personPage(
             "The refresh draws this page again. It drops text and choices here that you did not save or sign.",
             "small",
           ),
-          button(
-            "Refresh the profile",
-            () => {
-              main.replaceChildren();
-              void personPage(route, context, app, true, true);
-            },
-            { class: "btn" },
-          ),
+          button("Refresh the profile", refresh, { class: "btn" }),
         );
     }
   };
-  await loadMore();
+  await loadMore(context.missed);
 }
 /** The reader's own public and private choices about an identity, or null. */
 async function ownChoices(
