@@ -27,6 +27,111 @@ async function outboxActions(page: Page) {
 const meaningBox = (page: Page) =>
   page.getByRole("textbox", { name: "Meaning" });
 
+for (const opening of [
+  "reopen",
+  "reopen with a blank language",
+  "resume",
+] as const)
+  test(`both gloss lists bind their languages on ${opening}`, async ({ page }) => {
+    await page.goto("/new/editor");
+    await page.getByLabel("Headword").fill("brogu");
+    await page.getByLabel("Type", { exact: true }).selectOption("gismu");
+    await page.getByRole("button", { name: "+ Add a place" }).click();
+    await typeRichText(
+      page.getByLabel("Description for place 1", { exact: true }),
+      "a reader",
+    );
+    await typeRichText(
+      page.getByRole("textbox", { name: "Definition text" }),
+      "① reads.",
+    );
+    const definitionLanguage = page.getByLabel("Definition language");
+    await definitionLanguage.fill("");
+    for (const [label, implicit, explicit] of [
+      ["Add a gloss", "read", "leer"],
+      ["Add a gloss for place 1", "reader", "lector"],
+    ]) {
+      const input = page.getByLabel(label, { exact: true });
+      for (const text of [implicit, `es: ${explicit} (literary)`]) {
+        await input.fill(text);
+        await input.press("Enter");
+      }
+    }
+    const languageAtOpen =
+      opening === "reopen with a blank language" ? "" : "en";
+    await definitionLanguage.fill(languageAtOpen);
+    await page.getByRole("button", { name: "Approve the numbering" }).click();
+    const stored = () =>
+      page.evaluate(async () => {
+        const { LocalStore } = await import(String("/src/data/store.ts"));
+        return new LocalStore().get("drafts", "current");
+      });
+    await expect
+      .poll(async () => {
+        const row = await stored();
+        return [
+          row.language,
+          row.glosses[0]?.language,
+          row.places[0]?.glosses[0]?.language,
+          row.numberingApproved,
+        ];
+      })
+      .toEqual([languageAtOpen, "", "", true]);
+    const chips = page.locator(".gloss-chip bdi");
+    const languages = ["en", "es", "en", "es"];
+    if (opening === "resume") {
+      await page.goto("/new/meaning?word=broda");
+      await page
+        .getByRole("button", { name: /^Keep my draft and start/ })
+        .click();
+      await page.getByRole("link", { name: "Return to the saved draft" }).click();
+      await expect(page.getByLabel("Lojban word")).toHaveValue("brogu");
+      const language = page.getByLabel("Language", { exact: true });
+      await language.selectOption("other");
+      await page.getByLabel("Other language tag").fill("fr");
+      await expect.poll(async () => (await stored()).language).toBe("fr");
+      await page.goto("/new/editor");
+    } else {
+      await page.reload();
+      await expect(definitionLanguage).toHaveValue(languageAtOpen);
+      for (const [index, tag] of languages.entries())
+        await expect.soft(chips.nth(index)).toHaveAttribute("lang", tag);
+      await definitionLanguage.fill("fr");
+      await expect.poll(async () => (await stored()).language).toBe("fr");
+    }
+    await expect(definitionLanguage).toHaveValue("fr");
+    const projections = await page.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const { draftToBody } = await import(String("/src/model/draft.ts"));
+      const { currentDraft } = await import(String("/src/model/assistance.ts"));
+      const row = await new LocalStore().get("drafts", "current");
+      const { body, problems } = draftToBody(row);
+      return { body, problems, current: currentDraft(row) };
+    });
+    const wordGlosses = [
+      { language: "en", text: "read", sense: null },
+      { language: "es", text: "leer", sense: "literary" },
+    ];
+    const placeGlosses = [
+      { language: "en", text: "reader", sense: null },
+      { language: "es", text: "lector", sense: "literary" },
+    ];
+    expect(projections.problems).toEqual([]);
+    for (const value of [projections.body, projections.current]) {
+      expect.soft(value.glosses).toEqual(wordGlosses);
+      expect.soft(value.frame.places[0].glosses).toEqual(placeGlosses);
+    }
+    await page.goto("/new/publish");
+    const preview = page.getByRole("region", { name: "Preview" });
+    await preview.getByText("Places in detail", { exact: true }).click();
+    for (const { language, text } of [...wordGlosses, ...placeGlosses]) {
+      const gloss = preview.locator("bdi")
+        .filter({ hasText: new RegExp(`^${text}\\b`) })
+        .first();
+      await expect.soft(gloss).toHaveAttribute("lang", language);
+    }
+  });
+
 test("a first-time contributor writes a short literal definition and publishes it with an endorsement", async ({
   page,
 }) => {

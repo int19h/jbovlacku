@@ -427,6 +427,16 @@ function richPlace(place: PlaceInput, structured: boolean): DraftPlace {
     })),
   };
 }
+/** Bind an untagged gloss to the definition language when the draft opens. */
+function bindGlossLanguages(
+  glosses: DraftGloss[],
+  language?: string,
+): DraftGloss[] {
+  return glosses.map((gloss) => ({
+    ...gloss,
+    language: gloss.language || language || "en",
+  }));
+}
 export function newDraft(patch: DraftInput = {}): Draft {
   const now = Date.now();
   const structured = patch.structured ?? true;
@@ -462,10 +472,7 @@ export function newDraft(patch: DraftInput = {}): Draft {
     review: [],
     numberingApproved: false,
     ...patch,
-    glosses: (patch.glosses ?? []).map((g) => ({
-      ...g,
-      language: g.language || patch.language || "en",
-    })),
+    glosses: bindGlossLanguages(patch.glosses ?? [], patch.language),
     text: rich(patch.text, structured),
     notes: rich(patch.notes, structured),
     etymologyText: rich(patch.etymologyText, structured, false),
@@ -477,10 +484,7 @@ export function newDraft(patch: DraftInput = {}): Draft {
       : null,
     places: (patch.places ?? []).map((pl) => ({
       ...richPlace(pl, structured),
-      glosses: pl.glosses.map((g) => ({
-        ...g,
-        language: g.language || patch.language || "en",
-      })),
+      glosses: bindGlossLanguages(pl.glosses, patch.language),
     })),
     examples: (patch.examples ?? []).map((e) => ({
       ...e,
@@ -606,6 +610,11 @@ export function normalizeDraft(stored: Draft): Draft {
   }
   const draft = {
     ...stored,
+    glosses: bindGlossLanguages(stored.glosses, stored.language),
+    places: stored.places.map((place) => ({
+      ...place,
+      glosses: bindGlossLanguages(place.glosses, stored.language),
+    })),
     gismu,
     ...(ai ? { ai } : {}),
     formation: stored.formation ? { ...stored.formation } : null,

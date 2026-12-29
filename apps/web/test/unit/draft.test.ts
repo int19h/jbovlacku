@@ -2720,23 +2720,23 @@ test("literal-mode removal keeps stable field ownership when literal values matc
 });
 
 test("glosses without a stored language bind when the draft loads", () => {
-  const draft = newDraft({
+  const stored = newDraft({
     spelling: "broda",
     kind: "gismu",
-    language: "en",
+    language: "de",
     text: "plain",
     frameMode: "fixed",
-    places: [
-      { ...newPlace(1), glosses: [{ language: "", text: "dog", sense: "" }] },
-    ],
-    glosses: [{ language: "", text: "canine", sense: "" }],
+    places: [newPlace(1)],
   });
+  stored.glosses.push({ language: "", text: "Hund", sense: null });
+  stored.places[0].glosses.push({ language: "", text: "Tier", sense: null });
+  const draft = normalizeDraft(stored);
   draft.language = "fr";
-  assert.equal(draftToBody(draft).body!.glosses[0].language, "en");
-  assert.equal(
-    draftToBody(draft).body!.frame!.places[0].glosses[0].language,
-    "en",
-  );
+  const { body } = draftToBody(draft);
+  assert.equal(body!.glosses[0].language, "de");
+  assert.equal(body!.frame!.places[0].glosses[0].language, "de");
+  assert.equal(stored.glosses[0].language, "");
+  assert.equal(stored.places[0].glosses[0].language, "");
 });
 
 test("literal-mode moves keep distinct owners with identical visible descriptions", () => {

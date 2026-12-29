@@ -1596,6 +1596,7 @@ The form action stays disabled while the generator recalculates. A chosen score 
 Changing the chosen form invalidates morphology and conflict review. It marks formation-dependent annotations for review rather than deleting them.
 
 A language change marks translations and language-specific glosses for review. It never relabels their text silently.
+When a draft opens, a gloss with no language takes the definition language, or English if that language is blank.
 Back navigation, mode changes, reloads, and failed provider calls preserve the draft. The author can export it at any step.
 
 “Add a definition”, “Add a translation”, “Add it”, and “Revise” ask the editor for one word, meaning, or parent. The form then shows exactly that request.
