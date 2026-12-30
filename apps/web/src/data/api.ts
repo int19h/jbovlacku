@@ -131,6 +131,9 @@ export async function readBounded(
 export interface RequestOptions extends RequestInit {
   peer?: Peer;
   timeoutMs?: number;
+  readStarted?: number;
+  /** The page's pin outside the URL, or null for a read of independent history or a preview. */
+  readSnapshot?: string | null;
   onRetryAfter?: (deadline: number) => void;
 }
 /**
@@ -230,14 +233,41 @@ export async function objectBytes(
   return (await objectBytesWithDeadline(path, limit, options)).bytes;
 }
 export const serverReadEvents = new EventTarget();
+export interface MissedRead {
+  snapshot: string;
+  started: number;
+  expired: boolean;
+}
+function reportMissed(snapshot: string, started: number, expired = false) {
+  serverReadEvents.dispatchEvent(new CustomEvent<MissedRead>("missed", {
+    detail: { snapshot, started, expired },
+  }));
+}
+function objectBytesWithDeadline(path: string, limit: number, options: RequestOptions) {
+  const started = options.readStarted ?? performance.now();
+  return readResponse(path, limit, options).catch((error: unknown) => {
+    const expired = error instanceof RequestError && error.code === "snapshot_expired";
+    if (expired ||
+        (error instanceof RequestError && error.code === "resource_unavailable") ||
+        (error instanceof TransportError && error.kind === "timeout")) {
+      const snapshot =
+        options.readSnapshot === undefined && (!options.method || options.method === "GET")
+          ? new URLSearchParams(path.split("?")[1]).get("snapshot")
+          : options.readSnapshot;
+      if (hashId(snapshot) && localPeer(options.peer ?? selfPeer))
+        reportMissed(snapshot, started, expired);
+    }
+    throw error;
+  });
+}
 
 /** Reads a response and its absolute Retry-After deadline, if it has one. */
-async function objectBytesWithDeadline(
+async function readResponse(
   path: string,
   limit: number,
   options: RequestOptions = {},
 ): Promise<{ bytes: Uint8Array; retryAt: number | null }> {
-  const { onRetryAfter, ...fetchOptions } = options;
+  const { onRetryAfter, readStarted: _started, readSnapshot: _snapshot, ...fetchOptions } = options;
   const peer = options.peer ?? selfPeer;
   const signals = [AbortSignal.timeout(options.timeoutMs ?? 20000)];
   if (options.signal) signals.push(options.signal);
@@ -464,7 +494,7 @@ export function loadRecord<B = unknown>(
   const key = recordKey(id, snapshot, options);
   let pending = recordCache.get(key);
   if (!pending) {
-    const request = sharedRequest(options);
+    const request = sharedRequest({ ...options, readStarted: performance.now() });
     pending = (async () => {
       const envelope = await loadEnvelope(id, snapshot, request);
       let body: unknown = null;
@@ -1051,6 +1081,7 @@ export function getWord(
   let pending = wordCache.get(key);
   if (!pending) {
     const limit = withInputs ? WORD_INPUTS_BYTE_LIMIT : API_BYTE_LIMIT;
+    const started = performance.now();
     pending = (async () => {
       if (request.fresh && !snapshot) await waitForMaterialization(request);
       return api<unknown>(
@@ -1069,6 +1100,11 @@ export function getWord(
         throw new Error(
           "The server answered the word request for another snapshot or view.",
         );
+      if (!word.calculation && word.unavailable_scores.length) {
+        forget();
+        if ((!request.fresh || request.signal) && !request.signal?.aborted && localPeer(peer))
+          reportMissed(word.snapshot, started);
+      }
       return word;
     });
     wordCache.set(key, pending);
@@ -1416,7 +1452,7 @@ const KEY_CHANGES = new Set([
 const forgetters = new Set<() => void>([() => wordCache.clear()]);
 /** Adds a cache of answers that a key change or view change empties. */
 export const onKeyChange = (forget: () => void) => void forgetters.add(forget);
-const forgetHere = () => forgetters.forEach((forget) => forget());
+export const forgetHere = () => forgetters.forEach((forget) => forget());
 let tabs: BroadcastChannel | undefined;
 /** Connects this tab to the others. The app calls it once when it starts. */
 export function shareKeyChanges() {
@@ -1689,7 +1725,7 @@ export async function identityHeads(
       await objectBytes(
         `/identity-heads/${encodeURIComponent(identity)}?limit=256${snapshot ? `&snapshot=${encodeURIComponent(snapshot)}` : ""}${after ? `&after=${encodeURIComponent(after)}` : ""}`,
         65536,
-        options,
+        { ...options, readSnapshot: null },
       ),
     ),
   ) as unknown;
@@ -1778,7 +1814,7 @@ export async function getActivity(
   if (after) query.set("after", after);
   const value = await api<unknown>(
     `/identities/${encodeURIComponent(identity)}/activity?${query}`,
-    options,
+    options.accepted ? { ...options, readSnapshot: null } : options,
   );
   if (
     !isObject(value) ||

@@ -1,3 +1,10 @@
+# Exact credit across words
+
+Each `EvaluationSession` and `PersonalRanker` keeps up to 16 complete graph keys and their results within 8 MiB.
+A hit supplies final actor intervals or a deterministic graph failure. The word still computes influence and scores.
+A new session starts empty. A personal ranker clears credit when the overlay changes.
+The standalone `rank_word_state` and `rank_word_state_with_groups` functions run without this cache.
+
 # Session ranking preparation
 
 Float preparation attaches to the existing `EvaluationSession`.

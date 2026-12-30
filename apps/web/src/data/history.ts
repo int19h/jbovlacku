@@ -197,7 +197,7 @@ async function readOwnHistory(
   };
   const transferReady = () => options.transfer !== undefined &&
     ownAncestors({ events: verified }, [options.transfer], true).size > 0;
-  const request = { peer: options.peer, signal: options.signal, timeoutMs: REQUEST_MS };
+  const request = { peer: options.peer, signal: options.signal, timeoutMs: REQUEST_MS, readSnapshot: null };
   let { missing, frontier } = walk(state.pending?.observed ?? []);
   let snapshot: string | null = null;
   const serverHeads: string[] = [];

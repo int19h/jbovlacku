@@ -223,6 +223,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     word = await getWord(id, {
       signal: context.signal,
       fresh: route.params.has("fresh"),
+      snapshot: context.update?.manifest.snapshot,
       inputs: personal,
     });
   } catch (error) {
@@ -878,7 +879,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const orderSlot = el("div", { class: "word-order-note" });
   const list = el("div", { class: "definition-list" });
   // Headers are still arriving. A card can move up when a higher one arrives.
-  list.dataset.headers = "pending";
+  list.dataset.headers = word.definitions.length ? "pending" : "ready";
   part.append(orderSlot, list);
   const uncountedParts = uncountedSections(word, conversion);
   if (!word.definitions.length) part.append(...uncountedParts);
@@ -947,6 +948,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         v.unavailable_scores.includes(target) ||
         !score,
       calculation: v.calculation,
+      view: word.view,
     };
   };
   // One node per definition. A late body replaces its own node.
@@ -1106,11 +1108,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     // know yet. The update adds them. A later card already knows.
     deferScoreDetails: personal && !personalSettled,
   });
-  const snapshotGone = (error: unknown) =>
-    snapshotExpired(error) ||
-    (error instanceof RequestError &&
-      error.status === 404 &&
-      error.code === "missing");
+  const bodyMissing = (error: unknown) =>
+    error instanceof RequestError && error.status === 404 && error.code === "missing";
   // Disabling the focused control drops focus. Park it on the place that
   // stays, so the card that replaces that place can take it.
   const parkFocus = (control: HTMLButtonElement) => {
@@ -1121,7 +1120,12 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   };
   const beginRetry = (key: string, control: HTMLButtonElement) => {
     if (!context.live()) return false;
-    if (snapshotGone(failureCause.get(key))) {
+    const cause = failureCause.get(key);
+    if (snapshotExpired(cause) && context.updateOldPage) {
+      void context.updateOldPage();
+      return false;
+    }
+    if (bodyMissing(cause)) {
       void rerender(true);
       return false;
     }
@@ -1197,10 +1201,9 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   ) => {
     const block = definitionBlock(app, record, {
       ...blockOptions(definition),
-      scrollToSource: retried || !context.again,
+      scrollToSource: retried || (!context.again && !context.update),
       resolveAuthor: false,
     });
-    block.dataset.key = definition;
     block.dataset.state = "ready";
     const prose = block.querySelector(":scope > .prose");
     const kind = record.body?.classification.kind;

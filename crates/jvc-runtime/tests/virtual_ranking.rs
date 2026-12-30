@@ -705,6 +705,19 @@ fn r2_page_independence_between_canonical_and_alias_word_in_both_paths() {
         )
         .unwrap();
 
+        if profile != FLOAT_PROFILE {
+            let session = EvaluationSession::new(&f.wire_bytes()).unwrap();
+            let groups = serde_json::to_vec(&[json!({
+                "base_word": group.base_word, "conversion": group.conversion,
+                "context_word": group.context_word,
+            })])
+            .unwrap();
+            for (word, expected) in [(&canonical_word, &on_canonical), (&alias_word, &on_alias)] {
+                let bytes = session.rank_groups(word, Some(16), &groups).unwrap();
+                assert_eq!(bytes, expected.raw.to_string());
+            }
+        }
+
         let v1 = vid(&b1, "te");
         let v2 = vid(&b2, "te");
         assert!(
@@ -762,7 +775,7 @@ fn r2_page_independence_between_canonical_and_alias_word_in_both_paths() {
         } else {
             let ev = evaluate(&f.evaluation_input());
             let extra = std::collections::BTreeSet::from([v1, v2]);
-            let ctx = jvc_state::evaluate_context_with_targets(
+            let ctx = jvc_state::evaluate_context_with_all_word_publications(
                 &ev,
                 &jvc_state::Context {
                     kind: "definition".into(),

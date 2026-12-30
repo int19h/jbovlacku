@@ -76,6 +76,7 @@ export async function semanticSearch(
   const result = await api<unknown>("/search/semantic", {
     ...options,
     method: "POST",
+    readSnapshot: context.snapshot,
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ query, language, ...context, profile, limit: 100 }),
   });

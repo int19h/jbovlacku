@@ -349,6 +349,8 @@ export class Ranker {
       word.view,
       wordId,
       baseId,
+      logicalInventory,
+      identity,
       digest,
     ]);
     const cached = this.results.get(resultKey);
@@ -364,7 +366,14 @@ export class Ranker {
         wordId,
         snapshot: word.snapshot,
         view: word.view,
-        baseId,
+        // A public base can survive a change of snapshot or reader.
+        baseId: JSON.stringify([
+          baseId,
+          word.snapshot,
+          logicalInventory,
+          word.view,
+          identity,
+        ]),
         base,
         inputs,
         logicalInventory,

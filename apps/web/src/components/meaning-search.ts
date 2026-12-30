@@ -163,7 +163,7 @@ export async function meaningSearchGroup(
   context.signal.addEventListener("abort", unsubscribeOff, { once: true });
   try {
     let saved =
-      context.restoringHistory || context.readRetryAttempt || context.again
+      !context.update?.depth && (context.restoringHistory || context.readRetryAttempt || context.again)
         ? savedMeaning(query, language)
         : null;
     const consented = (provider: string, scope: string) =>
@@ -185,7 +185,7 @@ export async function meaningSearchGroup(
       if (!live() || !capabilities.features.semantic_search) return;
       if (pinned) source = pinned;
       else {
-        const manifest = await getManifest({ signal });
+        const manifest = context.update?.manifest ?? await getManifest({ signal });
         const view = getPreferredView() ?? manifest.view;
         if (!view || !eventId(view)) return;
         source = { snapshot: manifest.snapshot, view };
@@ -317,6 +317,7 @@ export async function meaningSearchGroup(
         };
         const renderRow = (hit: SearchHit) => {
           const row = renderHit(hit, source);
+          row.dataset.key = `meaning:${hit.definitions[0]}`;
           const permanent = link(
             "Matched definition",
             routes.definition(hit.definitions[0]),
@@ -415,7 +416,7 @@ export async function meaningSearchGroup(
             }
           }
         };
-        const count = saved?.count ?? 20;
+        const count = saved?.count ?? context.update?.depth?.meaning ?? 20;
         saved = null;
         await reveal(count);
         if (!result.hits.length)
@@ -556,7 +557,11 @@ export async function meaningSearchGroup(
       body.replaceChildren(notice);
       if (focus) accept.focus();
     };
-    if (allowed() && !savingOff && consentVersion === 0) await run();
+    if (allowed() && !savingOff && consentVersion === 0) {
+      if (context.restoringHistory && history.state?.dictionaryMeaning === null)
+        body.append(button("Try meaning search again", () => void run(true)));
+      else await run();
+    }
     else consent();
   } catch {
     group.remove();
