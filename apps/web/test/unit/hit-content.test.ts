@@ -35,6 +35,12 @@ const entry = (index: number): PackageEntry => ({
   plain_text: `x${index} is a book`,
   classification: { kind: "gismu", selmaho: [] },
   body: null,
+  issuer: "ed25519:" + "c".repeat(64),
+  notes: false,
+  rafsi: [],
+  rafsi_complete: true,
+  attribution: null,
+  search_status: "active",
 });
 
 test("capped entries keep the strongest first entries of a huge hit", () => {
@@ -227,19 +233,12 @@ test("part summaries keep every entry in order with bounded text", () => {
 });
 
 test("part rafsi keep every distinct spelling in first-occurrence order", () => {
-  const v2 = (index: number, rafsi: string[]) => ({
-    ...entry(index),
-    issuer: "ed25519:" + "a".repeat(64),
-    notes: false,
-    rafsi,
-    rafsi_complete: true,
-    attribution: null,
-  });
+  const withRafsi = (index: number, rafsi: string[]) => ({ ...entry(index), rafsi });
   const rafsi = distinctHitRafsi(
-    [v2(0, ["raf0", "raf1"]), v2(1, ["raf1", "raf2"]), v2(2, [])] as never,
+    [withRafsi(0, ["raf0", "raf1"]), withRafsi(1, ["raf1", "raf2"]), withRafsi(2, [])],
   );
   assert.deepEqual(rafsi, ["raf0", "raf1", "raf2"]);
-  assert.deepEqual(distinctHitRafsi([entry(0)] as never), []);
+  assert.deepEqual(distinctHitRafsi([entry(0)]), []);
 });
 
 test("the row entry is the hit's first entry when it previews", () => {

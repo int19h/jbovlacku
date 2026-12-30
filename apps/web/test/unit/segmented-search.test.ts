@@ -34,6 +34,12 @@ const entries = (spellings: string[]): PackageEntry[] =>
     plain_text: "Synthetic definition.",
     classification: { kind: "cmavo", selmaho: [] },
     body: null,
+    issuer: "ed25519:" + "c".repeat(64),
+    notes: false,
+    rafsi: [],
+    rafsi_complete: true,
+    attribution: null,
+    search_status: "active",
   }));
 
 test("local and server search share sequence rank, fallback order, display, and query limits", () => {
@@ -141,7 +147,6 @@ test("known-word ordering agrees locally and remotely for whole query tokens and
       source.map((row) => [row.event, { interpretation: "effective" }]),
     ),
   } as unknown as Evaluation;
-  for (const row of source) row.search_status = { view, status: "active" };
   for (const [query, expected] of [
     ["love", false],
     ["time", false],
@@ -151,7 +156,7 @@ test("known-word ordering agrees locally and remotely for whole query tokens and
   ] as const) {
     for (const group of ["lojban", "definitions"] as const) {
       assert.equal(
-        localSearch(source, query, undefined, false, { group, view }).allLojban,
+        localSearch(source, query, undefined, false, { group, view, packageView: view }).allLojban,
         expected,
         query,
       );
@@ -171,12 +176,12 @@ test("known-word ordering agrees locally and remotely for whole query tokens and
       );
     }
   }
-  (source[5].search_status as { status: string }).status = "retired";
+  source[5].search_status = "retired";
   evaluation.publications[source[5].event].status = "deprecated";
   for (const includeRetired of [false, true])
     for (const query of ["klama", "mi klama"])
       assert.equal(
-        localSearch(source, query, undefined, false, { view, includeRetired })
+        localSearch(source, query, undefined, false, { view, packageView: view, includeRetired })
           .allLojban,
         lexicalSearch(
           source as unknown as SearchEntry[],
@@ -189,7 +194,7 @@ test("known-word ordering agrees locally and remotely for whole query tokens and
   evaluation.publications[source[5].event].status = "unknown" as any;
   assert.equal(
     localSearch(source, "klama", undefined, false, {
-      view,
+      view, packageView: view,
       includeRetired: true,
     }).allLojban,
     lexicalSearch(
@@ -200,41 +205,27 @@ test("known-word ordering agrees locally and remotely for whole query tokens and
       true,
     ).allLojban,
   );
-  (source[5].search_status as { status: string }).status = "ineligible";
+  source[5].search_status = "ineligible";
   evaluation.publications[source[5].event].eligible = "unknown";
   assert.equal(
     localSearch(source, "mi klama", undefined, false, {
-      view,
+      view, packageView: view,
       includeRetired: true,
     }).allLojban,
     false,
   );
-  assert.equal(
-    localSearch(
-      source.map(({ search_status, ...row }) => row),
-      "klama",
-    ).allLojban,
-    false,
-  );
+
 });
 
-test("ordering evidence is optional v2 metadata with strict field validation", async () => {
+test("ordering evidence is required metadata with strict field validation", async () => {
   const { validateEntry } = await import("../../src/data/search.ts");
   const { identityFromSeed } =
     await import("../../../../packages/core/src/index.ts");
   const base = entries(["klama"])[0];
   const search_status = { view: "jve1:" + "a".repeat(64), status: "active" };
-  const v2 = {
-    ...base,
-    issuer: identityFromSeed(new Uint8Array(32).fill(71)),
-    notes: false,
-    rafsi: [],
-    rafsi_complete: true,
-    attribution: null,
-  };
-  assert.doesNotThrow(() => validateEntry(v2, "en", 2));
-  assert.doesNotThrow(() => validateEntry({ ...v2, search_status }, "en", 2));
-  assert.throws(() => validateEntry({ ...base, search_status }, "en", 1));
+  const valid = { ...base, issuer: identityFromSeed(new Uint8Array(32).fill(71)) };
+  assert.doesNotThrow(() => validateEntry(valid, "en", search_status.view));
+  assert.throws(() => validateEntry({ ...valid, search_status }, "en", search_status.view));
   for (const invalid of [
     null,
     {},
@@ -243,7 +234,7 @@ test("ordering evidence is optional v2 metadata with strict field validation", a
     { ...search_status, extra: true },
   ])
     assert.throws(() =>
-      validateEntry({ ...v2, search_status: invalid }, "en", 2),
+      validateEntry({ ...valid, search_status: invalid }, "en", search_status.view),
     );
 });
 

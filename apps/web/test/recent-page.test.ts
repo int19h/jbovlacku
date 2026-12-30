@@ -195,6 +195,8 @@ test("B10 links the list from the footer and from empty search", async ({ page }
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "en", {
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "a".repeat(64),
       entries: [],
     });

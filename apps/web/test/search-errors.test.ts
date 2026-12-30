@@ -716,7 +716,7 @@ test("wizard first step marks retired definitions and does not count them as act
       const { LocalStore } = await import(String("/src/data/store.ts"));
       const store = new LocalStore();
       await store.put("packages", "en", {
-        version: 2,
+        version: 3,
         snapshot: "sha256:" + "a".repeat(64),
         search_view: view,
         entries: [

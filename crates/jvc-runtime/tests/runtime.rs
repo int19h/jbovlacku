@@ -1225,7 +1225,11 @@ fn streamed_search_projection_uses_original_body_authentication() {
     ] {
         assert_eq!(projection["body"][field], source[field]);
     }
-    assert!(projection["body"].get("frame").is_none());
+    let second = &source["frame"]["places"][1];
+    assert_eq!(
+        projection["body"]["frame"],
+        json!({"places":[{"index":second["index"],"glosses":second["glosses"]}]})
+    );
     let limited_options = canonical_value(&json!({"selected_view":fixture.selected_view,"import_selections":{},"limits":{"events":0,"traversal":1000,"claim_depth":10}})).unwrap();
     let mut limited = jvc_runtime::EvaluationSessionBuilder::new(&limited_options).unwrap();
     let limited_projection: Value = serde_json::from_str(
@@ -1651,6 +1655,11 @@ fn evaluation_record_payload_keeps_the_original_version_two_fields() {
             "\"version\":2",
             1,
         );
+        // Version 13 added the package frame. Keep checking every original byte.
+        let record: Value = serde_json::from_str(&payload).unwrap();
+        if let Some(frame) = record["package"]["body"].get("frame") {
+            payload = payload.replacen(&format!(",\"frame\":{frame}"), "", 1);
+        }
         if let Some(start) = payload.find(",\"conversions\":") {
             let tail = &payload[start..];
             let end_offset = tail.find('}').unwrap();

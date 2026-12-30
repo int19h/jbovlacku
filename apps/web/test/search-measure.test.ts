@@ -58,8 +58,18 @@ test("measure real package routes and browser main-thread CPU", async ({
   await page.evaluate(async (entries) => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "en", {
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "d".repeat(64),
-      entries,
+      entries: entries.map((entry: object) => ({
+        issuer: "ed25519:" + "a".repeat(64),
+        notes: false,
+        rafsi: [],
+        rafsi_complete: true,
+        attribution: null,
+        search_status: "active",
+        ...entry,
+      })),
     });
   }, entries);
   const cdp = await page.context().newCDPSession(page);

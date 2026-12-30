@@ -366,9 +366,14 @@ test("a package download keeps its requested language after the selector changes
     await core.initializeCore();
     const snapshot = "sha256:" + "b".repeat(64);
     const entry = {
+      issuer: "ed25519:" + "a".repeat(64),
+      notes: false,
+      rafsi: [],
+      attribution: null,
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + "c".repeat(64),
-      word: { language: "jbo", spelling: "broda" },
-      language: "en",
+      spelling:"broda",
       glosses: [],
       plain_text: "English definition",
       classification: { kind: "gismu", selmaho: [] },
@@ -379,7 +384,8 @@ test("a package download keeps its requested language after the selector changes
     const pkg = core.canonicalize(
       core.utf8(
         JSON.stringify({
-          version: 1,
+          version:3, search_view:"jve1:"+"a".repeat(64),
+          morphology:{id:"https://github.com/int19h/jbovlacku/blob/main/docs/morphology.md#extended-lujvo",version:"4"},
           language: "en",
           snapshot,
           parts: [{ hash, bytes: core.utf8(part).length, count: 1 }],

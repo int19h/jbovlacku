@@ -232,7 +232,7 @@ export function watchReads(context: RenderContext, notices: HTMLElement, signing
       updating = true;
       const moved = watchPlace(signal);
       try {
-        const { snapshot, view, packages, packages_available, package_versions } = await getManifest({ signal });
+        const { snapshot, view, packages, packages_available } = await getManifest({ signal });
         const preservePlace = !moved.signal.aborted;
         if (signal.aborted || (await context.allowRedraw?.()) === false || signal.aborted) return;
         const rows = entries(main);
@@ -245,7 +245,7 @@ export function watchReads(context: RenderContext, notices: HTMLElement, signing
           : rows.find((entry) => visible(entry) && entry.querySelector(".judgment-details[open]"))
           ?? (scrollY > 0 ? rows.find(visible) : undefined);
         const place: PageUpdate = {
-          manifest: { snapshot, view, packages, packages_available, package_versions },
+          manifest: { snapshot, view, packages, packages_available },
           rows: rows.length, key: row?.dataset.key,
           index: row ? rows.indexOf(row) : 0,
           reviewers: Boolean(row?.querySelector(".judgment-details[open]")),

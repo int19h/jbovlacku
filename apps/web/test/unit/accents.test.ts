@@ -43,8 +43,10 @@ const entry = (spelling: string, digit: string): PackageEntry => ({
   plain_text: "A synthetic name.",
   classification: { kind: "cmevla", selmaho: [] },
   body: null,
+  issuer:"ed25519:"+"a".repeat(64), notes:false, rafsi:[], rafsi_complete:true, attribution:null, search_status:"active",
 });
 const cache = (): CachedPackage => ({
+  version:3 as const, search_view:"jve1:"+"a".repeat(64),
   snapshot: "sha256:" + "a".repeat(64),
   entries: [entry("dján", "a"), entry("djan", "b")],
 });

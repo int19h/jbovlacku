@@ -162,7 +162,7 @@ export async function meaningPage(
     "en",
     app.session.preferences.definitionLanguage,
   ]);
-  for (const key of await app.store.keys("packages").catch(() => []))
+  for (const key of await app.store.packageLanguages().catch(() => []))
     languages.add(key);
   if (!context.live()) return;
   const language = field("Language", {
@@ -299,10 +299,6 @@ export async function meaningPage(
     // Further rows render in the app's usual 50-row batches.
     const MAX_SHOWN_DEFINITIONS = 100;
     const SHOW_BATCH = 50;
-    const entryRetired = (e: PackageEntry, pkg: CachedPackage, view: string | null) =>
-      typeof e.search_status === "string"
-        ? !!pkg.search_view && (!view || pkg.search_view === view) && e.search_status === "retired"
-        : (!view || e.search_status?.view === view) && e.search_status?.status === "retired";
     const showExisting = (
       entries: readonly PackageEntry[],
       coverage: string,
@@ -423,7 +419,7 @@ export async function meaningPage(
         showExisting(
           entries,
           `Local package for ${draft.language}, snapshot ${shortSnapshot(packageData.snapshot)}.`,
-          new Set(entries.filter((e) => entryRetired(e, packageData!, view)).map((e) => e.event)),
+          new Set(entries.filter((e) => (!view || packageData!.search_view === view) && e.search_status === "retired").map((e) => e.event)),
         );
       } else
         typedStatus.append(
