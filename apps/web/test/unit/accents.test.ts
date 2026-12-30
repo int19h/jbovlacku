@@ -17,7 +17,7 @@ import {
 } from "../../src/model/typed-headword.ts";
 import { detectWord, wordFormFeedback } from "../../src/model/word-form.ts";
 import type { CachedPackage } from "../../src/data/search.ts";
-import type { DefinitionBody, PackageEntry, PackageRow } from "../../src/model/types.ts";
+import type { DefinitionBody, PackageEntry } from "../../src/model/types.ts";
 
 let localSearch: typeof import("../../src/data/search.ts").localSearch;
 before(async () => {
@@ -35,7 +35,7 @@ before(async () => {
   });
   localSearch = (await import("../../src/data/search.ts")).localSearch;
 });
-const entry = (spelling: string, digit: string): PackageRow => ({
+const entry = (spelling: string, digit: string): PackageEntry => ({
   event: "jve1:" + digit.repeat(64),
   word: { language: "jbo", spelling },
   language: "en",

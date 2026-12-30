@@ -12,6 +12,8 @@ import type { OutboxItem } from "../data/store.ts";
 
 export interface Shell {
   main: HTMLElement;
+  notices: HTMLElement;
+  resetNoticeSpace: () => void;
   status: HTMLElement;
   announce: (message: string) => void;
   searchInput: HTMLInputElement;
@@ -107,14 +109,43 @@ export function buildShell(
   );
   footer.append(footerInner);
   const recovered = el("section", {
-    class: "notice",
+    class: "shell-notice",
     "aria-label": "Rediscovered public record",
-    role: "region",
     "aria-live": "polite",
-    style: "margin:16px 20px",
+    hidden: true,
   });
-  recovered.hidden = true;
-  root.replaceChildren(header, recovered, main, status, footer);
+  const notices = el("div", { class: "shell-notices" }, recovered);
+  root.replaceChildren(header, main, notices, status, footer);
+  const keepVisible = (limit = innerHeight) => {
+    const active = document.activeElement;
+    if (!notices.offsetHeight || !active || !root.contains(active) ||
+        active.closest("dialog[open], h1") || getComputedStyle(notices).position !== "fixed") return;
+    const box = notices.getBoundingClientRect();
+    const { top, bottom } = active.getBoundingClientRect();
+    if (notices.contains(active)) {
+      notices.scrollTop += bottom > box.bottom ? Math.min(top - box.top, bottom - box.bottom) : top < box.top ? top - box.top : 0;
+      return;
+    }
+    if (bottom > box.top && top > 0 && top < limit) scrollBy(0, Math.min(top, bottom - box.top));
+  };
+  let noticeHeight = 0, noticeSpace = 0, noticeTop = Infinity, viewHeight = innerHeight;
+  const setSpace = (px: number) => ((noticeSpace = px) ? document.documentElement.style.setProperty("--shell-space", `${px}px`) : document.documentElement.style.removeProperty("--shell-space"));
+  const fixedHeight = () => (getComputedStyle(notices).position === "fixed" ? notices.offsetHeight : 0);
+  const syncNotices = () => {
+    const next = fixedHeight();
+    const nextTop = next ? innerHeight - next : Infinity;
+    if (next !== noticeHeight)
+      (noticeHeight = next) ? document.documentElement.style.setProperty("--shell-notices", `${next}px`) : document.documentElement.style.removeProperty("--shell-notices");
+    if (next > noticeSpace) setSpace(next);
+    if (nextTop < noticeTop || notices.contains(document.activeElement)) keepVisible(Math.min(noticeTop, viewHeight));
+    noticeTop = nextTop;
+    viewHeight = innerHeight;
+  };
+  new ResizeObserver(syncNotices).observe(notices);
+  new MutationObserver(syncNotices).observe(notices, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
+  addEventListener("resize", syncNotices);
+  matchMedia("(max-height: 16em)").addEventListener("change", syncNotices);
+  root.addEventListener("focusin", () => requestAnimationFrame(() => keepVisible()));
   const showRediscovery = async (identity = session.identity) => {
     if (!session.storageAvailable || !identity) return;
     const ids = await session.store
@@ -176,6 +207,8 @@ export function buildShell(
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
   return {
     main,
+    notices,
+    resetNoticeSpace: () => { setSpace(fixedHeight()); syncNotices(); },
     status,
     searchInput,
     announce(message: string) {

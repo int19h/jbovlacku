@@ -164,7 +164,7 @@ export async function meaningPage(
     "en",
     app.session.preferences.definitionLanguage,
   ]);
-  for (const key of await app.store.keys("packages").catch(() => []))
+  for (const key of await app.store.packageLanguages().catch(() => []))
     languages.add(key);
   if (!context.live()) return;
   const language = field("Language", {

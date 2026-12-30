@@ -1022,28 +1022,6 @@ test("failed meaning expansion focuses its definition retry and an empty result 
   );
 });
 
-test("an old package asks for a fresh download without sending a local query", async ({
-  page,
-}) => {
-  await localPackage(page);
-  await page.evaluate(async () => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const store = new LocalStore();
-    const pkg = await store.get("packages", "en");
-    pkg.version = 2;
-    await store.put("packages", "en", pkg);
-  });
-  const requests: string[] = [];
-  page.on("request", r=>{if(r.url().includes("/api/v1/search?")) requests.push(r.url());});
-  await page.goto("/search?q=se&lang=en");
-  await expect(page.getByText(/Download a new search package/)).toBeVisible();
-  await expect(page.getByText("Searching…", {exact:true})).toHaveCount(0);
-  expect(requests).toEqual([]);
-  await page.locator("main").getByRole("link", {name:"Settings", exact:true}).click();
-  await page.getByRole("button", {name:"Refresh English"}).click();
-  await expect(page.locator("main")).toContainText("version 3");
-});
-
 test("Back retains the meaning context when incomplete lexical history reads a newer snapshot", async ({
   page,
 }) => {

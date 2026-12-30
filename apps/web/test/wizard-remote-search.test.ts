@@ -1201,26 +1201,7 @@ test("S1 [F]: search.ts package notes and identity.ts backup note render links t
     emptyLocalNote.getByRole("link", { name: "Settings", exact: true }),
   ).toHaveAttribute("href", "/preferences", { timeout: 3000 });
 
-  // 2. search.ts:346 (saved package without known-word ordering view evidence)
-  await downloadEnglishPackage(page);
-  await page.evaluate(async () => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const store = new LocalStore();
-    const pkg: any = await store.get("packages", "en");
-    pkg.version = 2;
-    await store.put("packages", "en", pkg);
-  });
-  await page.goto("/search?q=se&lang=en");
-  const orderingNote = page.locator("main p.notice", {
-    hasText:
-      "Download a new search package in Settings.",
-  });
-  await expect(orderingNote).toBeVisible();
-  await expect(
-    orderingNote.getByRole("link", { name: "Settings", exact: true }),
-  ).toHaveAttribute("href", "/preferences", { timeout: 3000 });
-
-  // 3. search.ts:700 (remote search TransportError)
+  // 2. search.ts:700 (remote search TransportError)
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const store = new LocalStore();

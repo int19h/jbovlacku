@@ -386,7 +386,7 @@ Later reads in that page fail until the page reloads.
 `LocalStore.listPackages` reads all stored packages without revision markers and supplies no reuse evidence.
 A missing legacy revision supplies no reuse evidence.
 A page uses a freshly read package only after the package header, storage-key language tag, and every row pass validation for that language. No whole-package verdict is persisted in storage.
-Settings, the rafsi pair route, the `/rafsi` and `/claim` lookups, the Meaning typed-word check, and the wizard conflict inventory apply the full package and row rules on the main thread without a request budget. Those rules include exact field sets, strictly ascending event order, version 2 attribution shapes, `search_status` and `search_view` pairing, spelling checks, dense list shapes, and rafsi claim limits.
+Settings, the rafsi pair route, the `/rafsi` and `/claim` lookups, the Meaning typed-word check, and the wizard conflict inventory apply the full package and row rules on the main thread without a request budget. Those rules include exact field sets, strictly ascending event order, attribution shapes, `search_status` and `search_view` pairing, spelling checks, dense list shapes, and rafsi claim limits.
 Search and Meaning nearby check only the package header, storage-key language tag, dense list shapes, and row field shapes on the main thread during client transfer (lujvo part lookup searches a package that already passed the wizard inventory).
 The search worker then applies the full package and row rules (including spellings, rafsi claim limits, exact field sets, strictly ascending event order, and `search_status` and `search_view` pairing) under the request budget after the list-shape pass before returning results.
 A failed download leaves the saved package and revision unchanged.
@@ -506,7 +506,7 @@ If the history for signing is incomplete, the app refuses the judgment. The app 
 For the current key, the app first reads heads from its home server and follows the signed parent links. If it needs more records, it reads accepted envelopes in pages and saves each verified page before it asks for the next.
 The app keeps unfinished history across reloads. If the server loses the snapshot, the app reads fresh heads and uses the saved position as a hint. A Retry after a missing record also starts with fresh heads.
 Saved unfinished history blocks signing in every tab, including offline. A read that fails while a reported head is still missing stops the signing attempt. A later attempt uses the saved history. Signing can resume after the app finds all parents of the known branches.
-The app shows the saved count while it loads history. If the read stops, it shows the reason and a Retry button. Each request has its own 20-second limit.
+If a history read takes more than one second, the app shows the saved count at the bottom edge without moving the page. A fast read shows nothing. If the read stops, the notice appears at once with the reason and a Retry button. A screen reader hears a long read once and hears the cause of a stop. The notice stacks with the page status notice and the rediscovered-record notice in one bottom region that leaves at least half the window free and covers no focused control. Each request has its own 20-second limit.
 A status choice for an own definition uses the same history, the same signing path and the same rules for saved history.
 A judgment names its target through the waiting page, the unlock prompt and the first-signature notice. A definition shows its word, language and sentence, excerpted when long with the full text one press away; a rafsi pair shows its rafsi and word. The exact IDs stay under “Details”. The notice button reads “Sign endorsement”, “Sign opposition” or “Clear judgment”. A definition card with no readable text draws no Endorse or Oppose, even when own judgments conflict, but keeps Clear for a judgment of one's own, so taking back stays possible.
 A search row names the whole definition text once the row holds it. Where only a shortened preview is there, the choice says so and never calls it the full text. Reading the whole text adds no request for a person who only searches.
@@ -560,7 +560,7 @@ For virtual rows, receipt and eligibility checks resolve their authenticated bas
 Local ordering uses view-bound evidence in version 3 packages from the same snapshot. It follows the same eligibility and retired-results rules.
 
 A package without status for the chosen view cannot establish known words in that view. The page puts Definitions first when it cannot establish the query words.
-One notice explains the missing status. For an older package, it links to Settings to download a new package.
+One notice explains the missing status.
 For a package that covers another view, it links to Settings to use server search. Local search keeps the query in the browser.
 For the selected view, known retired definitions only match when “Include retired results” is on.
 A stronger retired match can supply the preview when the filter includes it. Both online and downloaded rows label a retired preview “Retired result”.
@@ -2824,7 +2824,9 @@ An empty list allows the spelling without a gloss. An absent key supplies neithe
 The package contains no virtual records. A reader needs the signed base to verify a conversion.
 
 The browser saves a checked package only after the last part passes. A failed refresh leaves the earlier package in place.
-Local search asks readers with an older format to download again in Settings. It sends no query for that upgrade.
+A saved package in another format counts as absent. Local mode uses the server when a package is absent.
+Settings offers Download for that language. A complete download replaces the old copy.
+Language lists use the IndexedDB version index so that they can skip other formats without loading every package.
 
 ## 12. Admission, privacy, and rendering
 

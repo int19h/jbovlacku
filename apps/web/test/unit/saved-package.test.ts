@@ -27,7 +27,7 @@ before(async () => {
 
 const INVALID =
   "The search package is invalid. Search this server or download another package.";
-const v1Row = (over: Record<string, unknown> = {}) => ({
+const packageRow = (over: Record<string, unknown> = {}) => ({
   event: "jve1:" + "1".repeat(64),
   word: { language: "jbo", spelling: "cukta" },
   language: "en",
@@ -35,10 +35,6 @@ const v1Row = (over: Record<string, unknown> = {}) => ({
   plain_text: "book",
   classification: { kind: "gismu", selmaho: [] },
   body: null,
-  ...over,
-});
-const v2Row = (over: Record<string, unknown> = {}) => ({
-  ...v1Row(),
   issuer: "ed25519:" + "a".repeat(64),
   notes: false,
   rafsi: ["cuk"],
@@ -81,6 +77,8 @@ const workerAccepts = (value: unknown) => {
 
 test("nothing saved reads as no package", () => {
   assert.equal(saved.savedPackage(undefined), null);
+  for (const version of [undefined, 1, 2, 4])
+    assert.equal(readAll(pkg([], { version })), null);
 });
 
 test("the reported malformed saved values are unusable", () => {
@@ -88,15 +86,15 @@ test("the reported malformed saved values are unusable", () => {
   rejects(pkg([null]));
   rejects("package");
   rejects([]);
-  rejects(pkg([v2Row({ rafsi: undefined })].map(strip)));
+  rejects(pkg([packageRow({ rafsi: undefined })].map(strip)));
   rejects(
-    pkg([v2Row({ word: { language: "jbo", spelling: "cukta", extra: 1 } })]),
+    pkg([packageRow({ word: { language: "jbo", spelling: "cukta", extra: 1 } })]),
   );
-  rejects(pkg([v1Row({ classification: null })]));
-  rejects(pkg([v1Row({ glosses: [null] })]));
-  rejects(pkg([v2Row({ rafsi: [1] })]));
-  rejects(pkg([v2Row({ rafsi_complete: "no" })]));
-  for (const version of [undefined, 1, 2]) assert.throws(()=>readAll(pkg([], {version})), /Download a new search package/);
+  rejects(pkg([packageRow({ classification: null })]));
+  rejects(pkg([packageRow({ glosses: [null] })]));
+  rejects(pkg([packageRow({ rafsi: [1] })]));
+  rejects(pkg([packageRow({ rafsi_complete: "no" })]));
+
 });
 
 /** Drops fields whose value is undefined, as a stored row has none. */
@@ -107,15 +105,9 @@ function strip(row: Record<string, unknown>) {
 }
 
 test("every package that the search worker accepts is usable", () => {
-  const view = "jve1:" + "9".repeat(64);
-  const accepted = [
-    pkg([v2Row()]),
-    pkg([v2Row({ search_status: "active" })], { search_view: view }),
-  ];
-  for (const value of accepted) {
-    assert.ok(workerAccepts(value), JSON.stringify(value));
-    assert.equal(readAll(value), value);
-  }
+  const value = pkg([packageRow()]);
+  assert.ok(workerAccepts(value));
+  assert.equal(readAll(value), value);
 });
 
 test("the rule and the worker agree on every field of a package and its rows", () => {
@@ -139,7 +131,7 @@ test("the rule and the worker agree on every field of a package and its rows", (
     ["x"],
   ];
   const cases: [string, unknown][] = [];
-  for (const base of [pkg([v2Row()])]) {
+  for (const base of [pkg([packageRow()])]) {
     for (const field of Object.keys(base))
       for (const value of odd)
         cases.push([`package.${field}`, strip({ ...base, [field]: value })]);
@@ -226,12 +218,12 @@ test("the rule and the worker agree on every field of a package and its rows", (
   for (const status of ["unknown", 1, null, ""])
     cases.push([
       "row.search_status",
-      pkg([v2Row({ search_status: status })], { search_view: view }),
+      pkg([packageRow({ search_status: status })], { search_view: view }),
     ]);
   for (const status of [{ view, status: "unknown" }, { view }, {view,status:"active"}])
-    cases.push(["row.search_status", pkg([v2Row({ search_status: status })])]);
+    cases.push(["row.search_status", pkg([packageRow({ search_status: status })])]);
   const over = pkg([
-    v2Row({ rafsi: Array.from({ length: 65 }, (_, i) => `r${i}`) }),
+    packageRow({ rafsi: Array.from({ length: 65 }, (_, i) => `r${i}`) }),
   ]);
   cases.push(["row.rafsi", over]);
   let rejected = 0;
@@ -239,7 +231,7 @@ test("the rule and the worker agree on every field of a package and its rows", (
   for (const [label, value] of cases) {
     let usable = true;
     try {
-      readAll(value);
+      usable = readAll(value) !== null;
     } catch {
       usable = false;
     }
@@ -266,7 +258,7 @@ test("a word that the core rejects is unusable", () => {
     saved.PackageValidationError,
   );
   // The row check accepts this row, and the inventory finds the bad word.
-  const value = pkg([v2Row({ word: { language: "jbo", spelling: " cukta" } })]);
+  const value = pkg([packageRow({ word: { language: "jbo", spelling: " cukta" } })]);
   assert.equal(readAll(value), value);
   assert.equal(workerAccepts(value), false);
   assert.throws(
@@ -281,7 +273,7 @@ const listStore = (values: [string, unknown][]) => ({
 });
 
 test("an unusable package does not hide a usable one on the wizard pages", async () => {
-  const good = pkg([v2Row()]);
+  const good = pkg([packageRow()]);
   const malformed = pkg([null, null]);
   // A stored null fails at once. The malformed package ranks first (same
   // version, more rows) and fails when its inventory reads the rows.
@@ -310,10 +302,10 @@ test("an unusable package does not hide a usable one on the wizard pages", async
 
 test("a package with a word that the core rejects gives way to the next one", async () => {
   const bad = pkg([
-    v2Row({ word: { language: "jbo", spelling: " cukta" } }),
-    v2Row({ event: "jve1:" + "2".repeat(64) }),
+    packageRow({ word: { language: "jbo", spelling: " cukta" } }),
+    packageRow({ event: "jve1:" + "2".repeat(64) }),
   ]);
-  const good = pkg([v2Row()]);
+  const good = pkg([packageRow()]);
   const read = await builders.savedPackages(
     listStore([
       ["en", bad],
@@ -331,12 +323,12 @@ test("a package with a word that the core rejects gives way to the next one", as
 });
 
 test("the best usable package is chosen as on main", async () => {
-  const v1 = pkg([v1Row(), v1Row()], { version: 1 });
-  const small = pkg([v2Row()]);
-  const large = pkg([v2Row(), v2Row()]);
+  const older = pkg([packageRow(), packageRow()], { version: 1 });
+  const small = pkg([packageRow()]);
+  const large = pkg([packageRow(), packageRow()]);
   const read = await builders.savedPackages(
     listStore([
-      ["en", v1],
+      ["en", older],
       ["en", small],
       ["en", large],
     ]),
@@ -345,7 +337,7 @@ test("the best usable package is chosen as on main", async () => {
     read.packages.map(({ pkg }) => pkg),
     [large, small],
   );
-  assert.equal(read.invalid, true);
+  assert.equal(read.invalid, false);
   assert.deepEqual(
     await builders.savedPackages({
       listPackages: async () => {
@@ -363,7 +355,7 @@ test("the best usable package is chosen as on main", async () => {
 
 test("the word index counts rows that fail the row check", async () => {
   const index = search.createPackageWordIndex();
-  const value = pkg([v2Row(), null, v2Row({ glosses: null })]) as never;
+  const value = pkg([packageRow(), null, packageRow({ glosses: null })]) as never;
   assert.equal(
     index(value, "en", wordId({ language: "jbo", spelling: "cukta" })).length,
     0,
@@ -373,7 +365,7 @@ test("the word index counts rows that fail the row check", async () => {
 
 test("the word index checks the language even if it saw the package object before", () => {
   const index = search.createPackageWordIndex();
-  const value = pkg([v2Row()]) as never;
+  const value = pkg([packageRow()]) as never;
   const id = wordId({ language: "jbo", spelling: "cukta" });
   assert.equal(index(value, "en", id).length, 1);
   assert.equal(index(value, "fr", id).length, 0);
@@ -382,10 +374,10 @@ test("the word index checks the language even if it saw the package object befor
 
 test("wizard inventory skips a package whose rows disagree with its key", async () => {
   const wrongLanguage = pkg([
-    v2Row(),
-    v2Row({ event: "jve1:" + "2".repeat(64) }),
+    packageRow(),
+    packageRow({ event: "jve1:" + "2".repeat(64) }),
   ]);
-  const good = pkg([v2Row()]);
+  const good = pkg([packageRow()]);
   const read = await builders.savedPackages(
     listStore([
       ["fr", wrongLanguage],
@@ -398,39 +390,39 @@ test("wizard inventory skips a package whose rows disagree with its key", async 
 });
 
 test("a rafsi with a lone surrogate fails in both readers", () => {
-  const lone = pkg([v2Row({ rafsi: ["\ud800"] })]);
+  const lone = pkg([packageRow({ rafsi: ["\ud800"] })]);
   rejects(lone);
   assert.equal(workerAccepts(lone), false);
   // A surrogate pair is well-formed and stays usable.
-  const paired = pkg([v2Row({ rafsi: ["😀"] })]);
+  const paired = pkg([packageRow({ rafsi: ["😀"] })]);
   assert.equal(readAll(paired), paired);
   assert.equal(workerAccepts(paired), true);
 });
 
 test("an event or row language with a lone surrogate is unusable", () => {
   for (const over of [{ event: "\ud800" }, { language: "en\udc00" }]) {
-    const value = pkg([v2Row(over)]);
+    const value = pkg([packageRow(over)]);
     rejects(value);
     assert.equal(workerAccepts(value), false);
   }
 });
 
 test("dense lists reject missing indices and extra keys in both readers", () => {
-  const gloss = v1Row().glosses[0];
+  const gloss = packageRow().glosses[0];
   for (const value of [
-    pkg(Object.assign([v2Row()], { entries: 0 })),
-    pkg(Object.assign([v2Row()], { "01": 0 })),
+    pkg(Object.assign([packageRow()], { entries: 0 })),
+    pkg(Object.assign([packageRow()], { "01": 0 })),
     pkg(new Array(0xffffffff)),
-    pkg([v2Row({ glosses: [, gloss] })]),
-    pkg([v2Row({ rafsi: ["cuk", , "cku"] })]),
+    pkg([packageRow({ glosses: [, gloss] })]),
+    pkg([packageRow({ rafsi: ["cuk", , "cku"] })]),
     pkg([
-      v2Row({ rafsi: Object.assign(new Array(2), { 0: "cuk", foo: true }) }),
+      packageRow({ rafsi: Object.assign(new Array(2), { 0: "cuk", foo: true }) }),
     ]),
-    pkg([v2Row({ glosses: Object.assign([gloss], { map: false }) })]),
-    pkg([v2Row({ rafsi: Object.assign(["cuk"], { includes: 1 }) })]),
-    pkg([v2Row({ rafsi: ["cuk", undefined] })]),
+    pkg([packageRow({ glosses: Object.assign([gloss], { map: false }) })]),
+    pkg([packageRow({ rafsi: Object.assign(["cuk"], { includes: 1 }) })]),
+    pkg([packageRow({ rafsi: ["cuk", undefined] })]),
     pkg([
-      v2Row({
+      packageRow({
         classification: {
           kind: "gismu",
           selmaho: Object.assign([], { join: 2 }),
@@ -438,7 +430,7 @@ test("dense lists reject missing indices and extra keys in both readers", () => 
       }),
     ]),
     pkg([
-      v2Row({
+      packageRow({
         attribution: { source: "test", author: null, account: null, dates: [] },
       }),
     ]),
@@ -450,10 +442,10 @@ test("dense lists reject missing indices and extra keys in both readers", () => 
 
 test("both readers enforce the UTF-8 rafsi boundary", () => {
   const boundary = "ü".repeat(32);
-  const accepted = pkg([v2Row({ rafsi: [boundary] })]);
+  const accepted = pkg([packageRow({ rafsi: [boundary] })]);
   assert.equal(readAll(accepted), accepted);
   assert.equal(workerAccepts(accepted), true);
-  const oversized = pkg([v2Row({ rafsi: [boundary + "a"] })]);
+  const oversized = pkg([packageRow({ rafsi: [boundary + "a"] })]);
   rejects(oversized);
   assert.equal(workerAccepts(oversized), false);
 });
@@ -462,7 +454,7 @@ test("the worker and wizard inventory count the union by canonical word ID", () 
   const claims = (start: number, count: number) =>
     Array.from({ length: count }, (_, i) => `r${start + i}`);
   const row = (index: number, spelling: string, rafsi: string[]) =>
-    v2Row({
+    packageRow({
       event: "jve1:" + String(index).repeat(64),
       word: { language: "jbo", spelling },
       rafsi,
@@ -554,8 +546,8 @@ test("samePackageStructure detects holes, extra array keys, order changes, and s
   const { SearchBudgetError, SearchRequestBudget, searchMetrics } =
     await import("../../../../packages/search/src/index.ts");
   const base = pkg([
-    v2Row({ event: "jve1:" + "1".repeat(64) }),
-    v2Row({ event: "jve1:" + "2".repeat(64), plain_text: "volume" }),
+    packageRow({ event: "jve1:" + "1".repeat(64) }),
+    packageRow({ event: "jve1:" + "2".repeat(64), plain_text: "volume" }),
   ]) as never;
   const equal = structuredClone(base);
   const budget = () => new SearchRequestBudget(searchMetrics());
@@ -563,19 +555,19 @@ test("samePackageStructure detects holes, extra array keys, order changes, and s
 
   // A permitted spelling without a gloss differs from an absent key.
   const gloss = { language: "en", text: "book", sense: "volume" };
-  const converted = pkg([v2Row({ conversions: { se: [], te: [gloss] } })]);
+  const converted = pkg([packageRow({ conversions: { se: [], te: [gloss] } })]);
   assert.ok(workerAccepts(converted));
   const clone = structuredClone(converted);
   assert.equal(samePackageStructure(clone, converted as never, budget()), true);
   gloss.sense = "work";
   assert.equal(samePackageStructure(clone, converted as never, budget()), false);
-  const fewer = pkg([v2Row({ conversions: { te: [gloss] } })]);
+  const fewer = pkg([packageRow({ conversions: { te: [gloss] } })]);
   assert.equal(samePackageStructure(fewer, converted as never, budget()), false);
 
   // Changed row order.
   const swapped = pkg([
-    v2Row({ event: "jve1:" + "2".repeat(64), plain_text: "volume" }),
-    v2Row({ event: "jve1:" + "1".repeat(64) }),
+    packageRow({ event: "jve1:" + "2".repeat(64), plain_text: "volume" }),
+    packageRow({ event: "jve1:" + "1".repeat(64) }),
   ]);
   assert.equal(samePackageStructure(swapped, base, budget()), false);
 
@@ -619,33 +611,33 @@ test("samePackageStructure detects holes, extra array keys, order changes, and s
 
 test("wizard inventory skips a package with invalid attribution source and selects the valid fallback", async () => {
   const english = pkg([
-    v2Row({
+    packageRow({
       event: "jve1:" + "1".repeat(64),
       word: { language: "jbo", spelling: "cukta" },
       glosses: [{ language: "en", text: "bad English source", sense: null }],
       rafsi: ["cku"],
       attribution: { source: [], author: null, account: null, dates: {} },
     }),
-    v2Row({
+    packageRow({
       event: "jve1:" + "2".repeat(64),
       word: { language: "jbo", spelling: "zbasu" },
       rafsi: ["zba"],
     }),
-    v2Row({
+    packageRow({
       event: "jve1:" + "3".repeat(64),
       word: { language: "jbo", spelling: "broda" },
       rafsi: [],
     }),
   ]);
   const french = pkg([
-    v2Row({
+    packageRow({
       event: "jve1:" + "4".repeat(64),
       word: { language: "jbo", spelling: "cukta" },
       language: "fr",
       glosses: [{ language: "fr", text: "valid French source", sense: null }],
       rafsi: ["cku"],
     }),
-    v2Row({
+    packageRow({
       event: "jve1:" + "5".repeat(64),
       word: { language: "jbo", spelling: "zbasu" },
       language: "fr",
@@ -671,7 +663,7 @@ test("sparse lists always fail as invalid package before budget charges, and val
     await import("../../../../packages/search/src/index.ts");
   const { searchPackage } = await import("../../src/data/package-search.ts");
   const makeRow = (ordinal: number) =>
-    v2Row({
+    packageRow({
       event: "jve1:" + (ordinal + 1).toString(16).padStart(64, "0"),
       glosses: [],
       plain_text: "",
@@ -836,12 +828,12 @@ test("typed reconstruction keeps claims from an over-long alias that shares a wo
     wordId({ language: "jbo", spelling: shortSpelling }),
     wordId({ language: "jbo", spelling: longSpelling }),
   );
-  const shortRow = v2Row({
+  const shortRow = packageRow({
     event: "jve1:" + "1".repeat(64),
     word: { language: "jbo", spelling: shortSpelling },
     rafsi: ["bab"],
   });
-  const longRow = v2Row({
+  const longRow = packageRow({
     event: "jve1:" + "2".repeat(64),
     word: { language: "jbo", spelling: longSpelling },
     rafsi: ["bax"],
@@ -915,11 +907,11 @@ test("later-row nested list holes and over-cap lists reject before budget across
 
   // Case A: valid row 1 exceeds workLimit 20; row 2 has a hole in selmaho.
   const base = pkg([
-    v2Row({
+    packageRow({
       event: "jve1:" + "1".repeat(64),
       plain_text: "x".repeat(4000),
     }),
-    v2Row({
+    packageRow({
       event: "jve1:" + "2".repeat(64),
       classification: { kind: "gismu", selmaho: ["BAI", "BAI"] },
     }),
@@ -927,11 +919,11 @@ test("later-row nested list holes and over-cap lists reject before budget across
   const holeySelmaho: unknown[] = ["BAI", "BAI"];
   delete holeySelmaho[0];
   const caseA = pkg([
-    v2Row({
+    packageRow({
       event: "jve1:" + "1".repeat(64),
       plain_text: "x".repeat(4000),
     }),
-    v2Row({
+    packageRow({
       event: "jve1:" + "2".repeat(64),
       classification: { kind: "gismu", selmaho: holeySelmaho as string[] },
     }),
@@ -967,21 +959,21 @@ test("later-row nested list holes and over-cap lists reject before budget across
   }) as typeof Reflect.ownKeys;
   try {
     const overGlossPkg = pkg([
-      v2Row({
+      packageRow({
         event: "jve1:" + "1".repeat(64),
         plain_text: "x".repeat(4000),
       }),
-      v2Row({
+      packageRow({
         event: "jve1:" + "2".repeat(64),
         glosses: overCapGlosses as never,
       }),
     ]);
     const overRafsiPkg = pkg([
-      v2Row({
+      packageRow({
         event: "jve1:" + "1".repeat(64),
         plain_text: "x".repeat(4000),
       }),
-      v2Row({
+      packageRow({
         event: "jve1:" + "2".repeat(64),
         rafsi: overCapRafsi as never,
       }),
@@ -1021,7 +1013,7 @@ test("savedRafsiClaims and savedSpellingChecks do not hide invalid rows behind a
   const claims = (start: number, count: number) =>
     Array.from({ length: count }, (_, i) => `r${start + i}`);
   const rowAt = (n: number, extra: Record<string, unknown>) =>
-    v2Row({
+    packageRow({
       event: "jve1:" + (n + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling: "cukta" },
       glosses: [],
@@ -1065,7 +1057,7 @@ test("savedRafsiClaims and savedSpellingChecks do not hide invalid rows behind a
 });
 
 test("validateCachedPackage and createPackageWordIndex reject lone-surrogate rafsi and invalid empty-package language keys", () => {
-  const loneSurrogate = pkg([v2Row({ rafsi: ["\ud800"] })]);
+  const loneSurrogate = pkg([packageRow({ rafsi: ["\ud800"] })]);
   assert.throws(
     () => search.validateCachedPackage(loneSurrogate, "en"),
     { message: saved.INVALID_PACKAGE_MESSAGE },
@@ -1097,17 +1089,17 @@ test("samePackageStructure rejects extra array keys, compares own array values, 
 
   // List-shape rules reject extra own properties on stored package lists.
   const nonEmptyOne = pkg([
-    v2Row({ rafsi: Object.assign(["cuk"], { tag: "one" }) }),
+    packageRow({ rafsi: Object.assign(["cuk"], { tag: "one" }) }),
   ]) as never;
   const nonEmptyTwo = pkg([
-    v2Row({ rafsi: Object.assign(["cuk"], { tag: "two" }) }),
+    packageRow({ rafsi: Object.assign(["cuk"], { tag: "two" }) }),
   ]);
   assert.throws(
     () => samePackageStructure(nonEmptyTwo, nonEmptyOne, budget()),
     saved.PackageValidationError,
   );
   const emptyWithKey = pkg([
-    v2Row({ rafsi: Object.assign([], { tag: "one" }) }),
+    packageRow({ rafsi: Object.assign([], { tag: "one" }) }),
   ]) as never;
   assert.throws(
     () =>
@@ -1118,20 +1110,20 @@ test("samePackageStructure rejects extra array keys, compares own array values, 
   // Structural equality itself compares non-index own array property values
   // and accepts identical clones of empty arrays carrying own properties.
   const nonEmptyAuxOne = {
-    ...pkg([v2Row()]),
-    downgrade: Object.assign(["a"], { tag: "one" }),
+    ...pkg([packageRow()]),
+    extra: Object.assign(["a"], { tag: "one" }),
   } as never;
   const nonEmptyAuxTwo = {
-    ...pkg([v2Row()]),
-    downgrade: Object.assign(["a"], { tag: "two" }),
+    ...pkg([packageRow()]),
+    extra: Object.assign(["a"], { tag: "two" }),
   };
   assert.equal(
     samePackageStructure(nonEmptyAuxTwo, nonEmptyAuxOne, budget()),
     false,
   );
   const emptyAux = {
-    ...pkg([v2Row()]),
-    downgrade: Object.assign([], { tag: "one" }),
+    ...pkg([packageRow()]),
+    extra: Object.assign([], { tag: "one" }),
   } as never;
   assert.equal(
     samePackageStructure(structuredClone(emptyAux), emptyAux, budget()),
@@ -1139,7 +1131,7 @@ test("samePackageStructure rejects extra array keys, compares own array values, 
   );
 
   const base = pkg([
-    v2Row({
+    packageRow({
       attribution: {
         source: "jbovlaste",
         author: "alice",
@@ -1151,7 +1143,7 @@ test("samePackageStructure rejects extra array keys, compares own array values, 
 
   const nullProtoDates = Object.create(null);
   const plainNull = pkg([
-    v2Row({
+    packageRow({
       attribution: {
         source: "jbovlaste",
         author: "alice",
@@ -1168,7 +1160,7 @@ test("samePackageStructure rejects extra array keys, compares own array values, 
     new ArrayBuffer(8),
   ]) {
     const corrupted = pkg([
-      v2Row({
+      packageRow({
         attribution: {
           source: "jbovlaste",
           author: "alice",
@@ -1193,7 +1185,7 @@ test("requireSavedRowLists meters uncapped classification.selmaho reads under a 
     },
   });
   const big = pkg([
-    v2Row({
+    packageRow({
       classification: { kind: "gismu", selmaho: proxied as string[] },
     }),
   ]);
@@ -1283,7 +1275,7 @@ test("samePackageStructure rejects non-plain objects with the same prototype (Da
   const budget = () => new SearchRequestBudget(searchMetrics());
 
   const dateA = pkg([
-    v2Row({
+    packageRow({
       attribution: {
         source: "jbovlaste",
         author: "alice",
@@ -1293,7 +1285,7 @@ test("samePackageStructure rejects non-plain objects with the same prototype (Da
     }),
   ]) as never;
   const dateB = pkg([
-    v2Row({
+    packageRow({
       attribution: {
         source: "jbovlaste",
         author: "alice",
@@ -1309,7 +1301,7 @@ test("samePackageStructure rejects non-plain objects with the same prototype (Da
   );
 
   const mapA = pkg([
-    v2Row({
+    packageRow({
       attribution: {
         source: "jbovlaste",
         author: "alice",
@@ -1319,7 +1311,7 @@ test("samePackageStructure rejects non-plain objects with the same prototype (Da
     }),
   ]) as never;
   const mapB = pkg([
-    v2Row({
+    packageRow({
       attribution: {
         source: "jbovlaste",
         author: "alice",
@@ -1347,7 +1339,7 @@ test("samePackageStructure rejects cyclic own array properties and cyclic object
   // On stored package lists, the dense-list check rejects the extra own key up front.
   const cyclicRafsi = ["cuk"];
   Object.assign(cyclicRafsi, { self: cyclicRafsi });
-  const cyclicRafsiPkg = pkg([v2Row({ rafsi: cyclicRafsi })]) as never;
+  const cyclicRafsiPkg = pkg([packageRow({ rafsi: cyclicRafsi })]) as never;
   assert.throws(
     () =>
       samePackageStructure(
@@ -1362,8 +1354,8 @@ test("samePackageStructure rejects cyclic own array properties and cyclic object
   const cyclicAux = ["a"];
   Object.assign(cyclicAux, { self: cyclicAux });
   const cyclicAuxPkg = {
-    ...pkg([v2Row()]),
-    downgrade: cyclicAux,
+    ...pkg([packageRow()]),
+    extra: cyclicAux,
   } as never;
   assert.equal(
     samePackageStructure(
@@ -1377,7 +1369,7 @@ test("samePackageStructure rejects cyclic own array properties and cyclic object
   const cyclicDates: Record<string, unknown> = {};
   cyclicDates.self = cyclicDates;
   const cyclicObjPkg = pkg([
-    v2Row({
+    packageRow({
       attribution: {
         source: "jbovlaste",
         author: "alice",
@@ -1398,7 +1390,7 @@ test("samePackageStructure rejects cyclic own array properties and cyclic object
 
 test("validateEntry and validateCachedPackage reject an empty array carrying package row fields and search_status", () => {
   const view = "jve1:" + "9".repeat(64);
-  const perRowArray = Object.assign([], v2Row(), {
+  const perRowArray = Object.assign([], packageRow(), {
     search_status: { view, status: "active" },
   });
   assert.throws(
@@ -1410,7 +1402,7 @@ test("validateEntry and validateCachedPackage reject an empty array carrying pac
     { message: saved.INVALID_PACKAGE_MESSAGE },
   );
 
-  const compactArray = Object.assign([], v2Row(), {
+  const compactArray = Object.assign([], packageRow(), {
     search_status: "active",
   });
   assert.throws(
@@ -1549,7 +1541,7 @@ test("samePackageStructure accepts shared records and shared arrays at default b
     const sharedSelmaho = Array.from({ length: n }, () => "UI");
     const base = pkg(
       Array.from({ length: n }, (_, i) =>
-        v2Row({
+        packageRow({
           event: "jve1:" + (i + 1).toString(16).padStart(64, "0"),
           glosses: [],
           rafsi: [],
@@ -1599,7 +1591,7 @@ test("createPackageWordIndex checks a shared selmaho list once across rows witho
   });
   const sharedPkg = pkg(
     Array.from({ length: n }, (_, i) =>
-      v2Row({
+      packageRow({
         event: "jve1:" + (i + 1).toString(16).padStart(64, "0"),
         glosses: [],
         rafsi: [],
@@ -1615,12 +1607,12 @@ test("createPackageWordIndex checks a shared selmaho list once across rows witho
   // (rejects lone surrogates) must still reject the package.
   const crossField = ["\ud800", "a", "b", "c"];
   const mixed = pkg([
-    v2Row({
+    packageRow({
       event: "jve1:" + "1".repeat(64),
       classification: { kind: "gismu", selmaho: crossField },
       rafsi: [],
     }),
-    v2Row({
+    packageRow({
       event: "jve1:" + "2".repeat(64),
       classification: { kind: "gismu", selmaho: [] },
       rafsi: crossField,
@@ -1657,7 +1649,7 @@ test("requirePackageListShapes and savedRowReader check shared selmaho arrays an
   });
   const sharedPkg = pkg(
     Array.from({ length: n }, (_, i) =>
-      v2Row({
+      packageRow({
         event: "jve1:" + (i + 1).toString(16).padStart(64, "0"),
         glosses: [],
         rafsi: [],
@@ -1694,7 +1686,7 @@ test("requirePackageListShapes and savedRowReader check shared selmaho arrays an
 test("requirePackageListShapes and savedRowReader allocate no cache Sets on ordinary unshared rows", () => {
   const unshared = pkg(
     Array.from({ length: 64 }, (_, i) =>
-      v2Row({
+      packageRow({
         event: "jve1:" + (i + 1).toString(16).padStart(64, "0"),
         glosses: [{ language: "en", text: "book", sense: null }],
         rafsi: ["cuk"],
@@ -1754,7 +1746,7 @@ test("samePackageStructure accepts equal-content squares 8, 16, and 32 at defaul
         return pkg(
           Array.from({ length: k * k }, (_, i) => {
             const value = shared[byColumn ? i % k : Math.floor(i / k)];
-            return v2Row({
+            return packageRow({
               event: "jve1:" + (i + 1).toString(16).padStart(64, "0"),
               glosses: [],
               rafsi: [],
@@ -1829,7 +1821,7 @@ test("samePackageStructure accepts equal-content squares 8, 16, and 32 at defaul
   assert.equal(
     samePackageStructure(
       pkg([
-        v2Row({
+        packageRow({
           attribution: {
             source: "fixture",
             author: null,
@@ -1839,7 +1831,7 @@ test("samePackageStructure accepts equal-content squares 8, 16, and 32 at defaul
         }),
       ]),
       pkg([
-        v2Row({
+        packageRow({
           attribution: {
             source: "fixture",
             author: null,
@@ -1866,7 +1858,7 @@ test("samePackageStructure accepts equal-content squares 8, 16, and 32 at defaul
   assert.equal(
     samePackageStructure(
       pkg([
-        v2Row({
+        packageRow({
           event: "jve1:" + "1".repeat(64),
           attribution: {
             source: "fixture",
@@ -1875,7 +1867,7 @@ test("samePackageStructure accepts equal-content squares 8, 16, and 32 at defaul
             dates: bigA,
           },
         }),
-        v2Row({
+        packageRow({
           event: "jve1:" + "2".repeat(64),
           attribution: {
             source: "fixture",
@@ -1886,7 +1878,7 @@ test("samePackageStructure accepts equal-content squares 8, 16, and 32 at defaul
         }),
       ]),
       pkg([
-        v2Row({
+        packageRow({
           event: "jve1:" + "1".repeat(64),
           attribution: {
             source: "fixture",
@@ -1895,7 +1887,7 @@ test("samePackageStructure accepts equal-content squares 8, 16, and 32 at defaul
             dates: bigB1,
           },
         }),
-        v2Row({
+        packageRow({
           event: "jve1:" + "2".repeat(64),
           attribution: {
             source: "fixture",
@@ -1924,7 +1916,7 @@ test("samePackageStructure treats equal content with different sharing as equal 
   const fields = (n: number) =>
     Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, "x"]));
   const makeRow = (i: number) =>
-    v2Row({
+    packageRow({
       event: "jve1:" + (i + 1).toString(16).padStart(64, "0"),
       glosses: [],
       rafsi: [],
@@ -2004,7 +1996,7 @@ test("samePackageStructure treats equal content with different sharing as equal 
     root[`d${d}`] = obj;
   }
   const foldedPkg = pkg([
-    v2Row({
+    packageRow({
       attribution: {
         source: "fixture",
         author: null,
@@ -2057,7 +2049,7 @@ test("requireSavedRowLists skips Object.getOwnPropertySymbols on cached attribut
   });
   const sharedPkg = pkg(
     Array.from({ length: n }, (_, i) =>
-      v2Row({
+      packageRow({
         event: "jve1:" + (i + 1).toString(16).padStart(64, "0"),
         glosses: [],
         rafsi: [],
@@ -2092,11 +2084,11 @@ test("samePackageStructure requires exact container prototypes and accepts unmod
 
   // Mismatched null vs Object.prototype, altered array prototypes, and
   // self-identical non-plain roots must all compare as not equal.
-  const base = pkg([v2Row({ rafsi: ["cuk"] })]) as never;
-  const rootNull = Object.assign(Object.create(null), pkg([v2Row({ rafsi: ["cuk"] })]));
-  const rowNull = pkg([Object.assign(Object.create(null), v2Row({ rafsi: ["cuk"] }))]);
+  const base = pkg([packageRow({ rafsi: ["cuk"] })]) as never;
+  const rootNull = Object.assign(Object.create(null), pkg([packageRow({ rafsi: ["cuk"] })]));
+  const rowNull = pkg([Object.assign(Object.create(null), packageRow({ rafsi: ["cuk"] }))]);
   const wordNull = pkg([
-    v2Row({
+    packageRow({
       rafsi: ["cuk"],
       word: Object.assign(Object.create(null), {
         language: "jbo",
@@ -2105,11 +2097,11 @@ test("samePackageStructure requires exact container prototypes and accepts unmod
     }),
   ]);
   const nullProtoArr = pkg([
-    v2Row({ rafsi: Object.setPrototypeOf(["cuk"], null) }),
+    packageRow({ rafsi: Object.setPrototypeOf(["cuk"], null) }),
   ]);
   class SubArray extends Array {}
-  const subArr = pkg([v2Row({ rafsi: SubArray.from(["cuk"]) })]);
-  const dateRoot = Object.assign(new Date(), pkg([v2Row({ rafsi: ["cuk"] })]));
+  const subArr = pkg([packageRow({ rafsi: SubArray.from(["cuk"]) })]);
+  const dateRoot = Object.assign(new Date(), pkg([packageRow({ rafsi: ["cuk"] })]));
   assert.equal(samePackageStructure(rootNull, base, budget()), false);
   assert.equal(samePackageStructure(rowNull, base, budget()), false);
   assert.equal(samePackageStructure(wordNull, base, budget()), false);
@@ -2119,7 +2111,7 @@ test("samePackageStructure requires exact container prototypes and accepts unmod
 
   // Two null-prototype records on both sides still match.
   const nullDatesA = pkg([
-    v2Row({
+    packageRow({
       attribution: {
         source: "jbovlaste",
         author: "alice",
@@ -2129,7 +2121,7 @@ test("samePackageStructure requires exact container prototypes and accepts unmod
     }),
   ]);
   const nullDatesB = pkg([
-    v2Row({
+    packageRow({
       attribution: {
         source: "jbovlaste",
         author: "alice",
@@ -2143,7 +2135,7 @@ test("samePackageStructure requires exact container prototypes and accepts unmod
   // Unmodified fresh clones of usable packages with shared parts must
   // compare as equal regardless of sharing size.
   const makeRow = (i: number, overrides: Record<string, unknown> = {}) =>
-    v2Row({
+    packageRow({
       event: "jve1:" + (i + 1).toString(16).padStart(64, "0"),
       glosses: [],
       rafsi: [],
@@ -2199,7 +2191,7 @@ test("samePackageStructure charges zero units for empty packages and only row un
   assert.equal(b.snapshot().spent, 0);
 
   // One-row package charges only the row's own content units, not the header.
-  const oneRow = pkg([v2Row()]);
+  const oneRow = pkg([packageRow()]);
   const expectedRowUnits = 1 + entryContentUnits(oneRow.entries[0]);
   const exactBudget = new SearchRequestBudget(searchMetrics(), {
     workLimit: expectedRowUnits,
@@ -2223,14 +2215,14 @@ test("savedRafsiClaims invokes an optional callback with batched canonical word 
   // Queue 520 distinct spellings plus a duplicate to span a batch flush and a cache hit.
   const rows = [
     ...Array.from({ length: 520 }, (_, i) =>
-      v2Row({
+      packageRow({
         event: "jve1:" + (i + 1).toString(16).padStart(64, "0"),
         word: { language: "jbo", spelling: `djan${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}n` },
         classification: { kind: "cmevla", selmaho: [] },
         rafsi: ["dja"],
       }),
     ),
-    v2Row({
+    packageRow({
       event: "jve1:" + (521).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling: "djanaan" },
       classification: { kind: "cmevla", selmaho: [] },
@@ -2255,7 +2247,7 @@ test("typedLujvoState and sourceOptions read each package row once across matche
     kind: "gismu" | "cmevla",
     plain_text = "shared book",
   ) =>
-    v2Row({
+    packageRow({
       event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling },
       classification: { kind, selmaho: [] },
@@ -2338,28 +2330,28 @@ test("typedLujvoState and sourceOptions read each package row once across matche
 });
 
 test("structured-cloned packages keep exact dense-list, plain-date, and hex ID checks", () => {
-  const gloss = v1Row().glosses[0];
-  const valid = pkg([v2Row()]);
+  const gloss = packageRow().glosses[0];
+  const valid = pkg([packageRow()]);
   saved.markStructuredPackage(valid);
   saved.requireSavedEntriesList(valid);
   const readValid = saved.savedRowReader(valid as any, "en");
   assert.equal(readValid(valid.entries[0]), valid.entries[0]);
 
   for (const bad of [
-    pkg(Object.assign([v2Row()], { "01": 0 })),
+    pkg(Object.assign([packageRow()], { "01": 0 })),
     pkg(new Array(0xffffffff)),
-    pkg([v2Row({ glosses: [, gloss] })]),
-    pkg([v2Row({ rafsi: Object.assign(["cuk"], { includes: 1 }) })]),
+    pkg([packageRow({ glosses: [, gloss] })]),
+    pkg([packageRow({ rafsi: Object.assign(["cuk"], { includes: 1 }) })]),
     pkg([
-      v2Row({ rafsi: Object.assign(new Array(2), { 0: "cuk", foo: true }) }),
+      packageRow({ rafsi: Object.assign(new Array(2), { 0: "cuk", foo: true }) }),
     ]),
     pkg([
-      v2Row({
+      packageRow({
         classification: { kind: "gismu", selmaho: Object.assign([], { join: 2 }) },
       }),
     ]),
     pkg([
-      v2Row({
+      packageRow({
         attribution: {
           source: "test",
           author: null,
@@ -2369,7 +2361,7 @@ test("structured-cloned packages keep exact dense-list, plain-date, and hex ID c
       }),
     ]),
     pkg([
-      v2Row({
+      packageRow({
         attribution: {
           source: "test",
           author: null,
@@ -2378,9 +2370,9 @@ test("structured-cloned packages keep exact dense-list, plain-date, and hex ID c
         },
       }),
     ]),
-    pkg([v2Row({ event: "jve1:" + "A".repeat(64) })]),
-    pkg([v2Row({ body: "sha256:" + "é" + "0".repeat(63) })]),
-    pkg([v2Row({ issuer: "ed25519:" + "0".repeat(63) + "g" })]),
+    pkg([packageRow({ event: "jve1:" + "A".repeat(64) })]),
+    pkg([packageRow({ body: "sha256:" + "é" + "0".repeat(63) })]),
+    pkg([packageRow({ issuer: "ed25519:" + "0".repeat(63) + "g" })]),
   ]) {
     saved.markStructuredPackage(bad);
     assert.throws(() => {
@@ -2402,14 +2394,14 @@ test("resolvePackageHits records the first fitting alias beyond HIT_CONTENT_LIMI
   const longSpelling = "bá".repeat(43) + "n";
   const entries = [
     ...Array.from({ length: 1005 }, (_, i) =>
-      v2Row({
+      packageRow({
         event: "jve1:" + (i + 1).toString(16).padStart(64, "0"),
         word: { language: "jbo", spelling: longSpelling },
         classification: { kind: "cmevla", selmaho: [] },
         rafsi: ["bab"],
       }),
     ),
-    v2Row({
+    packageRow({
       event: "jve1:" + (1006).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling: shortSpelling },
       classification: { kind: "cmevla", selmaho: [] },
@@ -2449,7 +2441,7 @@ test("sourceOptions keeps event order across interleaved competing claims withou
     for (let n = 0; n < 64; n++) {
       const idx = entries.length + 1;
       entries.push(
-        v2Row({
+        packageRow({
           event: "jve1:" + idx.toString(16).padStart(64, "0"),
           word: { language: "jbo", spelling: names[n] },
           classification: { kind: "cmevla", selmaho: [] },

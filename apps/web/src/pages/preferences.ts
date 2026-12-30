@@ -171,7 +171,7 @@ async function preferencesBody(context: RenderContext, app: App) {
     // their languages stay available.
     if (session.storageAvailable)
       try {
-        for (const tag of await app.store.keys("packages")) languages.add(tag);
+        for (const tag of await app.store.packageLanguages()) languages.add(tag);
       } catch {}
   }
   if (!context.live()) return;
@@ -615,20 +615,22 @@ async function preferencesBody(context: RenderContext, app: App) {
       );
       return null;
     }
-    const keys = await app.store.keys("packages");
-    for (const key of keys) {
+    const keys: string[] = [];
+    for (const key of await app.store.keys("packages")) {
       // An unusable package keeps its row and Remove control, with the
       // invalid-package message in place of its definition count.
       let cached: CachedPackage | null = null;
       let invalid = "";
       try {
         cached = savedPackage(await app.store.get("packages", key), key);
+        if (!cached) continue;
       } catch (error) {
         if (!(error instanceof PackageValidationError)) throw error;
         invalid = error.message;
       }
+      keys.push(key);
       const detail = el("small", {
-        text: invalid || (cached ? "Checking saved package…" : "unreadable"),
+        text: invalid || "Checking saved package…",
       });
       const row = el("div", { class: "row" });
       row.append(

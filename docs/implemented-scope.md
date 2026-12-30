@@ -135,7 +135,7 @@ The search page uses one box and separate Lojban word, definition, and optional 
 Each group has its own pages and show all action. Known complete dictionary spellings put word matches first. Other queries put definitions first.
 Pause periods, commas, and the `h` apostrophe alias count as the same complete dictionary spellings.
 
-Version 3 packages store their ordering view once, with a status per entry. Older formats require a fresh download in Settings. A failed refresh leaves the saved package usable.
+Version 3 packages store their ordering view once, with a status per entry. Other formats count as absent. Settings offers the usual Download action. A failed refresh leaves the saved package usable.
 A chosen view that differs from the package view keeps Definitions first and explains that limit without asking for another download.
 
 Meaning search uses inline consent for the named provider and scope. It stays absent when AI is off or the service is unavailable.

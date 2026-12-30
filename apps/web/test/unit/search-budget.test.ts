@@ -8,7 +8,7 @@ import {
   SearchBudgetError,
   SearchRequestBudget,
 } from "../../../../packages/search/src/index.ts";
-import type { PackageEntry, PackageRow } from "../../src/model/types.ts";
+import type { PackageEntry } from "../../src/model/types.ts";
 
 Object.assign(globalThis, {
   location: new URL("http://local.invalid"),
@@ -34,7 +34,7 @@ const {
   resolvePackageHits,
 } = await import("../../src/data/package-search.ts");
 
-const packageEntry = (index: number): PackageRow => ({
+const packageEntry = (index: number): PackageEntry => ({
   event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
   word: { language: "jbo", spelling: `broda${index}` },
   language: "en",
