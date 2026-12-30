@@ -600,7 +600,7 @@ test("B11 a later page appends even when its snapshot field differs", async ({ p
   await page.getByRole("button", { name: "Show older submissions" }).click();
   await expect(page.getByText("The list changed. Refresh to see the latest submissions.")).toHaveCount(0);
   await expect(page.getByText("word1")).toBeVisible();
-  await expect(page.getByText("other")).toBeVisible();
+  await expect(page.getByRole("link", { name: "other", exact: true })).toBeVisible();
 });
 
 test("B11 lost connectivity keeps the rows", async ({ page }) => {

@@ -280,6 +280,7 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
     if (mode === "append" && busyAppend) return;
     const token = ++generation;
     const append = mode === "append";
+    const priorBottomHeight = append ? below.offsetHeight : 0;
     busyAppend = append;
     flight?.abort();
     stopWaiting();
@@ -338,6 +339,11 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
         list.replaceChildren(...nodes);
       }
       for (const row of parsed.items) shown.add(row.event);
+      // Keep the reading place when the last page replaces the older button.
+      below.style.minHeight =
+        append && shown.size && !nodes.length && parsed.next === null
+          ? `${priorBottomHeight}px`
+          : "";
       finish(parsed.next, parsed.items.length, nodes[0] ?? null, none);
     } catch (error) {
       if (!context.live() || token !== generation) return;
