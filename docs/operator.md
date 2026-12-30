@@ -172,7 +172,7 @@ Give the new server another `JVC_SERVER_ID`, because old page positions of reade
 Keep AI help off until you compare the restored spending records with the provider's bill. Charges after the backup are not in the archive.
 The first start builds the search packages and the evaluation again. The meaning search index costs paid provider work, so rebuild it only with its [spending limits](#meaning-index-limits).
 The archive omits import files, and a new journal can publish a second copy of a definition.
-Keep the source archive, `journal.sqlite`, and the importer's key separately from the backup (see the [importer README](../packages/importer/README.md)).
+Keep the source archive, `journal.sqlite`, and the importer's key separately from the backup, along with each external dump at its recorded path for a SQL import (see the [importer README](../packages/importer/README.md)).
 
 To move the dictionary to another host without a lost write:
 

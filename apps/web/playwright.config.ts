@@ -33,7 +33,7 @@ export default defineConfig({
     { name: "chromium", use: { browserName: "chromium" } },
     {
       name: "webkit",
-      grep: new RegExp([
+      grep: [
         "reading\\.test\\.ts .*search rows show headword, rafsi, type",
         "reading\\.test\\.ts .*the word page orders definitions by the two-root view",
         "reading\\.test\\.ts .*SPA routes update the title",
@@ -45,7 +45,7 @@ export default defineConfig({
         "ux-polish-identity\\.test\\.ts .*unlock uses its own message",
         "ux-polish-settings\\.test\\.ts .*a package download and refresh show progress",
         "personal-ranker-states\\.test\\.ts .*the definition page shows the personal score",
-      ].join("|")),
+      ].map((pattern) => new RegExp(pattern)),
       use: { browserName: "webkit" },
     },
     {
@@ -92,7 +92,10 @@ export default defineConfig({
     {
       name: "firefox-authoring",
       testMatch: /authoring\.test\.ts/,
-      grep: /a first-time contributor writes a short literal definition|the full editor preserves every structured field/,
+      grep: [
+        /a first-time contributor writes a short literal definition/,
+        /the full editor preserves every structured field/,
+      ],
       use: { browserName: "firefox" },
     },
     {
@@ -143,7 +146,12 @@ export default defineConfig({
     {
       name: "firefox-key-pages",
       testMatch: /(?:key-notice|key-recovery)\.test\.ts/,
-      grep: /keyboard opens the older retired key|brodu branch and excludes the sibling|transfer learned on Trust|backup for another key/,
+      grep: [
+        /keyboard opens the older retired key/,
+        /brodu branch and excludes the sibling/,
+        /transfer learned on Trust/,
+        /backup for another key/,
+      ],
       use: { browserName: "firefox" },
     },
     {
