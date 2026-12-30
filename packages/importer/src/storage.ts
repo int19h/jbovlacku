@@ -50,7 +50,7 @@ export async function durableDirectory(path: string): Promise<void> {
   }
 }
 
-async function immutableFile(path: string, bytes: Uint8Array): Promise<void> {
+export async function immutableFile(path: string, bytes: Uint8Array): Promise<void> {
   try {
     const existing = await readFile(path);
     if (!existing.equals(Buffer.from(bytes)))

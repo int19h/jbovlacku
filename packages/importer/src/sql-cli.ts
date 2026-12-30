@@ -9,10 +9,15 @@ async function main() {
   const args = process.argv.slice(2);
   const flags = new Map<string, string>();
   let sign = false;
+  let lensiskuPublicDomain = false;
   let checkExisting = false;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--sign" && !sign) {
       sign = true;
+      continue;
+    }
+    if (args[i] === "--lensisku-public-domain" && !lensiskuPublicDomain) {
+      lensiskuPublicDomain = true;
       continue;
     }
     if (args[i] === "--check-existing" && !checkExisting) {
@@ -84,6 +89,7 @@ async function main() {
     seed: Buffer.from(seedText, "hex"),
     roots,
     checkExisting,
+    lensiskuPublicDomain,
     budgetBytes: budgetText === undefined ? undefined : Number(budgetText),
     estimate: (estimate) =>
       process.stderr.write(

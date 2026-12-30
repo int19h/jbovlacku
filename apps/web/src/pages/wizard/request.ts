@@ -83,7 +83,7 @@ export function revisionRequest(parent: string): DraftRequest {
     matches: (draft) => draft.parents[0] === parent,
     prepare: async () => {
       const record = await loadDefinition(parent);
-      if (!record.body)
+      if (!record.body || record.envelope.header.action.kind !== "definition.publish")
         throw new Error(
           record.bodyError ??
             "The parent body is unavailable, so it cannot be revised.",

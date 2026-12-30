@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { LENSISKU_NOTICE } from "../../../packages/core/src/lensisku-rights.ts";
 import { setRichNodes, typeRichText, expectRichText } from "./rich-helpers.ts";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type Route } from "@playwright/test";
 import {
   acceptFirstSignature,
   establishOwnHistory,
@@ -587,7 +588,7 @@ test("the full editor preserves every structured field and supports manual headw
   await expect(page.getByText(/Revision of jve1:/)).toBeVisible();
 });
 
-test("revising an imported definition keeps the parent, cites it, copies the rights notice, and inherits no judgments", async ({
+test("revising an import with unknown rights cites its parent and inherits no judgments", async ({
   page,
 }) => {
   const f = fixture();
@@ -615,12 +616,10 @@ test("revising an imported definition keeps the parent, cites it, copies the rig
   await expect(page.getByLabel("Source 1 record")).toHaveValue(
     f.definitions.imported,
   );
-  await expect(page.getByLabel("Source 2 position")).toHaveValue(
-    "footer.publicDomainNotice",
-  );
+  await expect(page.getByLabel("Source 2 position")).toHaveCount(0);
   await expect(
     page.getByText("Required for a revision of imported text"),
-  ).toHaveCount(2);
+  ).toHaveCount(1);
   await typeRichText(
     page.getByRole("textbox", { name: "Definition text" }),
     "① is a library of books ②, revised.",
@@ -632,7 +631,7 @@ test("revising an imported definition keeps the parent, cites it, copies the rig
   await page.getByRole("button", { name: "Review" }).click();
   await expect(
     page.getByText(
-      "The imported text keeps its source rights claim and attribution through the parent link and sources.",
+      "The rights to the imported text are unknown. Your CC0 release covers only your own text.",
     ),
   ).toBeVisible();
   await page.locator("aside").getByRole("button", { name: "Publish" }).click();
@@ -647,7 +646,7 @@ test("revising an imported definition keeps the parent, cites it, copies the rig
   expect(publish.body).not.toHaveProperty("legacy");
   expect(publish.body.license.expression).toBe("CC0-1.0");
   expect(publish.body.sources[0].event).toBe(f.definitions.imported);
-  expect(publish.body.sources.at(-1).locator).toBe("footer.publicDomainNotice");
+  expect(publish.body.sources.some((source: { locator: string }) => source.locator === "footer.publicDomainNotice")).toBe(false);
   // The revision shows beside the import with its own endorsement only.
   const articles = page.locator("article.definition");
   await expect(articles).toHaveCount(2);
@@ -663,6 +662,121 @@ test("revising an imported definition keeps the parent, cites it, copies the rig
   const original = articles.filter({ hasText: "x1 is a library" });
   await expect(original.getByText(/Revision proposed by/)).toBeVisible();
   await expect(original.getByText("arj", { exact: true })).toBeVisible();
+});
+
+function overlappingCitations() {
+  const { cukta1, cukta2 } = fixture().definitions;
+  return [
+    { label: "Translation notes", url: "https://example.org/translations", event: cukta1, locator: LENSISKU_NOTICE.locator },
+    { label: LENSISKU_NOTICE.label, url: "https://example.org/another-source", event: cukta2, locator: "section 8" },
+  ];
+}
+const { event: _defaultEvent, ...signedNotice } = LENSISKU_NOTICE;
+const verifiedRights = "The importer cites Lensisku’s public-domain notice. Your CC0 release covers only your own text.";
+
+async function publishRightsFixture(page: Page, origin: "import" | "native", parents: string[] = [], spelling?: string) {
+  return page.evaluate(async ({ original, corePath, origin, parents, spelling, overlappingCitations, signedNotice }) => {
+    const { loadDefinition } = await import(String("/src/data/api.ts"));
+    const { createEvent, initializeCore, wordId } = await import(corePath);
+    await initializeCore();
+    const { envelope, body } = await loadDefinition(original);
+    const { legacy, ...text } = body!;
+    const imported = origin === "import";
+    const word = spelling ? { ...text.word, spelling } : text.word;
+    const seedByte = (imported ? 137 : 139) + (spelling ? 10 : 0);
+    const carrier = createEvent(new Uint8Array(32).fill(seedByte), [], "a".repeat(31) + "b",
+      { ...envelope.header.action, word: wordId(word), origin, parents }, {
+        ...text,
+        word,
+        license: imported
+          ? { expression: "LicenseRef-Lensisku-Public-Domain", url: signedNotice.url }
+          : { expression: "CC0-1.0", url: "https://creativecommons.org/publicdomain/zero/1.0/" },
+        ...(imported ? {
+          legacy: { ...legacy, source: "https://lensisku.lojban.org", extraction: "lensisku-sql-fidelity-v3" },
+        } : {}),
+        sources: [
+          ...overlappingCitations,
+          ...(imported ? [signedNotice] : []),
+          ...parents.map((event) => ({ label: "Original definition", event })),
+        ],
+      });
+    const response = await fetch("/api/v1/events", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(carrier),
+    });
+    if (!response.ok) throw new Error(await response.text());
+    return { id: carrier.envelope.id, hash: carrier.envelope.header.content.hash };
+  }, { original: fixture().definitions.imported, corePath, origin, parents, spelling, overlappingCitations: overlappingCitations(), signedNotice });
+}
+
+for (const origin of ["native", "import"] as const) {
+  test(`a restored ${origin} revision preserves citations that overlap the Lensisku notice`, async ({ page }) => {
+    await createIdentity(page);
+    const parent = await publishRightsFixture(page, origin);
+    const citations = overlappingCitations();
+    await page.goto(`/new/editor?revise=${encodeURIComponent(parent.id)}`);
+    const imported = origin === "import";
+    const first = imported ? 2 : 1;
+    await expect(page.getByLabel(`Source ${first} position`)).toHaveValue(citations[0].locator);
+    await page.reload();
+    await expect(page.getByLabel(`Source ${first + 1} label`)).toHaveValue(citations[1].label);
+    if (imported) {
+      // The preview supplies the authenticated notice even when the draft omits it.
+      await page.getByRole("button", { name: "Remove source 4" }).click();
+    }
+    await page.getByRole("button", { name: "Review" }).click();
+    await page.locator(".preview-card").getByText("Sources", { exact: true }).click();
+    for (const citation of citations)
+      await expect(page.locator(".preview-card").getByRole("link", { name: citation.url })).toBeVisible();
+    if (imported) {
+      await expect(page.getByText(verifiedRights, { exact: true })).toBeVisible();
+      const bodyRoute = `**/api/v1/bodies/${encodeURIComponent(parent.hash)}*`;
+      for (const result of [{ status: 404 }, { json: { text: [["A different body."]] } }]) {
+        await page.route(bodyRoute, (route) => route.fulfill(result));
+        await page.reload();
+        await expect(page.getByText(/The signed parent could not be read/)).toBeVisible();
+        await expect(page.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
+        await page.unroute(bodyRoute);
+      }
+      await page.reload();
+      await expect(page.getByText(verifiedRights, { exact: true })).toBeVisible();
+    }
+    await page.locator("aside").getByRole("button", { name: "Publish" }).click();
+    const unlock = page.getByRole("dialog", { name: "Unlock your key" });
+    await unlock.getByLabel("Passphrase").fill(PASSPHRASE);
+    await unlock.getByRole("button", { name: "Unlock" }).click();
+    await acceptFirstSignature(page);
+    await expect(page).toHaveTitle("ckusro · jbovlacku");
+    const [{ transport }] = await outboxActions(page);
+    expect(transport.body.license.expression).toBe("CC0-1.0");
+    expect(transport.body.sources).toEqual(imported ? [
+      { label: "Imported publication revised by this definition", event: parent.id },
+      ...citations,
+      signedNotice,
+    ] : citations);
+    if (imported) {
+      await page.goto(`/definition/${encodeURIComponent(transport.envelope.id)}`);
+      await expect(page.getByText(verifiedRights, { exact: true })).toBeVisible();
+      await expect(page.getByText("Imported publication signed by")).toBeVisible();
+    }
+  });
+}
+
+test("revision details show comparison and receipt while the imported parent waits", async ({ page }) => {
+  await page.goto("/");
+  const parent = (await publishRightsFixture(page, "import", [], "zirdu")).id;
+  const child = await publishRightsFixture(page, "native", [parent], "zirdu");
+  let missingParent: Route | undefined;
+  await page.route(`**/api/v1/events/${encodeURIComponent(parent)}*`, (route) => {
+    missingParent = route;
+  });
+  await page.goto(`/definition/${encodeURIComponent(child.id)}?compare=${encodeURIComponent(fixture().definitions.cukta1)}`);
+  await expect.poll(() => Boolean(missingParent)).toBe(true);
+  await expect(page.getByRole("heading", { name: "Compare with another revision" })).toBeVisible({ timeout: 4000 });
+  await expect(page.getByText(/This server: admission accepted/)).toBeVisible({ timeout: 4000 });
+  await expect(page.getByRole("status").filter({ hasText: "Checking the parent’s source rights." })).toBeVisible();
+  await missingParent!.fulfill({ status: 404 });
+  await expect(page.getByText("The signed parent could not be read. Its source rights are unavailable.")).toBeVisible();
 });
 
 test("a standalone rafsi claim shows competing words, signs the claim with its pair blessing, and the rafsi page lists both", async ({

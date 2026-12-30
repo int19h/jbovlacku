@@ -907,7 +907,9 @@ A record without a `license` field does not state its rights.
 The [frontend specification](frontend.md#5-add-a-definition) defines the publication flow and notice.
 The software license (`AGPL-3.0-only`) is separate from submitted and imported content rights.
 
-Imported Lensisku dictionary text uses `expression: "LicenseRef-Lensisku-Public-Domain"`.
+The operator may apply the Lensisku notice only to a capture whose `source` is exactly `https://lensisku.lojban.org`. Reject the option for any other source.
+The choice covers every definition in the capture and all its text fields, including notes, glosses, and etymology.
+With that choice, each new imported definition uses `expression: "LicenseRef-Lensisku-Public-Domain"`.
 Its `url` is `https://github.com/lojban/lensisku/blob/d5a12821ed1e8c24ede711b63625b0782d2f6ae8/frontend/src/locales/en.json#L362`.
 This expression records the source public-domain claim. It does not mean that Lensisku selected CC0.
 The importer keeps original author attribution in `license.attribution`, for example `Lensisku source author: USER`.
@@ -917,19 +919,21 @@ The rights source reference uses this exact statement as its `label`:
 
 > All content is public domain. By submitting content, you agree to place it in the public domain to the fullest extent allowed by local law.
 
-That reference uses the pinned URL above, `event: null`, and `locator: "footer.publicDomainNotice"`.
+That reference uses the pinned URL above and `locator: "footer.publicDomainNotice"`. Its `event` is null after defaults. New definition writers omit `event` here.
 Retain the statement and pinned source evidence in the import archive.
-This is the importer's report of the source notice, not proof of historical contributor consent or authorship.
-The notice covers imported dictionary text. It does not establish rights for third-party images or other separately sourced artifacts.
+The importer reports what the source says. This does not prove historical consent.
+Rafsi claims and comments make no rights statement. Separate works need their own evidence.
+By default new imports use `expression: "unknown"` with a null URL and no notice. Retain available source evidence. Reuse preserves the signed rights.
 
-Imports without established rights retain `expression: "unknown"` and their available source evidence.
-Existing signed bodies with unknown rights remain immutable. Section 11 defines how an explicit enriched extraction records newly established rights.
 A native revision uses the same CC0 fields for the contributor's own contribution.
 The reference client also leaves its interpreted `license.attribution` empty and omits that field from the new body.
 Its parent link retains the imported publication, including the original author attribution and numeric account evidence.
-Its `sources` include two separate references. The first sets `event` to that exact imported publication's ID.
-The second copies the rights reference defined above, including its notice `label`, pinned `url`, null `event`, and `locator: "footer.publicDomainNotice"`.
-That action does not relicense the imported source.
+Cite the exact imported publication in `sources` by event ID. Verify its envelope and body.
+Copy the notice once only from an imported definition whose `legacy.source` is exactly `https://lensisku.lojban.org`.
+Require `lensisku-list-fidelity-v3` or `lensisku-sql-fidelity-v3`, the expression and URL above, and exactly one matching rights reference in that body.
+A reference counts as the notice only when all four fields match after defaults. Keep every other reference as an ordinary citation, even if it shares a field with the notice.
+The reference client sets the notice from the authenticated parent. If the parent does not qualify, leave the source rights unknown and omit exact notice references.
+The contributor releases only their own text under CC0 1.0.
 Prototype fixtures declare their own rights and do not establish rights for real source content.
 
 ### Example of a structured definition
@@ -2020,6 +2024,8 @@ Only source-id evidence establishes source authorship for management or imported
 Username-lookup evidence can support attribution display only. A current profile lookup cannot prove which account authored an older row bearing that username.
 The audited listing is `/api/jbovlaste/definitions/list?user_id=ID`. It filters the definition author's numeric ID and returns definition IDs.
 
+Use `source-id` only for a reliable numeric author field or confirmed membership in a capture filtered by numeric author ID.
+A placeholder, an editor ID, or a username cannot supply it. Conflicting numeric evidence leaves the row unresolved.
 Positive membership supplies current source-id evidence. Missing pages or absent rows do not prove different authorship. Version user IDs identify editors instead.
 Conversion contains method, tool, version, model, review, mappings, and warnings.
 
@@ -2096,18 +2102,17 @@ A poorer capture cannot erase richer historical evidence. Newly exposed fields e
 A deliberate enriched extraction can create a new imported revision, labeled enrichment rather than a historical author edit.
 
 Changing extraction software alone does not automatically republish every definition.
-A deliberate rights enrichment uses an updated extraction version and creates a new imported publication with the previous publication as its parent.
-It retains the source notice and labels the change as importer evidence, not a historical author edit.
-This applies even when the lexical digest is unchanged. It never rewrites an existing signed body.
-Parent links still require the same word and language. Across contexts, use a source reference instead.
+Record the operator’s choice and the SHA-256 digest of the exact UTF-8 notice, without a final newline, in the archived manifest.
+The choice alone never creates a revision, even under the enrichment rule. Reuse the existing publication and tell the operator that its rights have not changed.
 When the importer completes an enrichment, it updates the local ledger's reuse association for the source origin, record ID, coverage, and lexical digest.
 Later ordinary batches reuse that associated publication, even when their routine extraction software version differs.
 The ledger retains older observations and publications.
 If ledger recovery finds ambiguous reuse associations, require explicit selection. Never choose by timestamp or hash order.
 The reuse association is local importer state, not view adoption.
 The view publisher explicitly selects the new publication under the existing import-selection rules.
-A changed known lexical value creates a new imported revision. Its parent is the preceding known version for the same word and language.
-If the source changes word or language, use a source reference rather than an invalid parent link across contexts.
+A changed known lexical value creates a revision unless the importer reuses an identical earlier publication.
+Use the preceding known publication with the same source identity, word ID, and definition language as parent. A stress change alone keeps the same word ID.
+If no parent qualifies, cite the prior publication as a source when one exists.
 A source reversion can reuse a prior identical publication and its existing judgments. The ledger records the new observation separately.
 
 A current import selection contains at most one definition publication per source definition ID for each selected importer.

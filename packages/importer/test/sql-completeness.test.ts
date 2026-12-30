@@ -371,7 +371,10 @@ test("a version-3-like probe accepts the pinned partial archive manifest", async
   );
   const repeated = await run(directory, "v3like", "", 1, options);
   assert.equal(repeated.result.report.reused, 1);
-  assert.deepEqual(repeated.result.report.notices, first.result.report.notices);
+  assert.deepEqual(repeated.result.report.notices, [
+    ...first.result.report.notices,
+    "Reused definitions keep their original rights. Changing the notice option does not create a revision.",
+  ]);
   assert.equal(repeated.result.selection, first.result.selection);
   assert.deepEqual(repeated.entry.baseline, first.entry.baseline);
   assert.deepEqual(repeated.entry.versions, first.entry.versions);

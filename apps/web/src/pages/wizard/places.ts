@@ -1,3 +1,4 @@
+import { importCitation, sameSourceReference } from "../../model/import-rights.ts";
 import {
   richField,
   type RichFieldOptions,
@@ -1913,8 +1914,7 @@ export async function placesPage(
           );
         const fixed =
           draft.revisedImport &&
-          (source.event === draft.revisedImport.event ||
-            source.locator === "footer.publicDomainNotice");
+          sameSourceReference(source, importCitation(draft.revisedImport.event));
         if (fixed)
           row.append(text("Required for a revision of imported text", "meta"));
         else

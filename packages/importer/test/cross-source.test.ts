@@ -6,11 +6,12 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { contentHash, initializeCore, utf8 } from "../../core/src/index.ts";
+import { contentHash, createEvent, identityFromSeed, initializeCore, rankWord, utf8 } from "../../core/src/index.ts";
 import {
   canonical,
   importCapture,
   type CaptureManifest,
+  type Carrier,
 } from "../src/index.ts";
 import { importSqlSnapshot } from "../src/sql.ts";
 import { publishProposal, readJournal } from "../src/storage.ts";
@@ -177,11 +178,11 @@ async function command(f: Awaited<ReturnType<typeof fixture>>, adapter: "rest" |
     await writeFile(captureManifestPath, canonical(f.restManifest));
   }
   const cli = adapter === "rest" ? "cli.ts" : "sql-cli.ts";
-  return (nodeArgs: string[] = []) => execFileAsync(process.execPath, [
+  return (nodeArgs: string[] = [], flags: string[] = []) => execFileAsync(process.execPath, [
     ...nodeArgs, "--import", "tsx", new URL(`../src/${cli}`, import.meta.url).pathname,
     "--source", adapter === "rest" ? capturePath : f.sourcePath,
     "--manifest", adapter === "rest" ? captureManifestPath : f.manifestPath,
-    "--seed", seedPath, "--roots", rootsPath, "--output", f.output, "--sign",
+    "--seed", seedPath, "--roots", rootsPath, "--output", f.output, "--sign", ...flags,
   ]).catch((error) => { throw new Error(error.stderr.trim()); });
 }
 
@@ -368,10 +369,133 @@ test("a failed row cannot supply comparison values or a revision parent", async 
 
 test("a stress-only spelling change keeps the parent in the normalized word context", async () => {
   const batches = await stagedImports();
-  const first = (await batches.rest({ type_name: "cmevla", valsiword: "djan" })).entry;
-  const revised = (await batches.rest({ type_name: "cmevla", valsiword: "dján" })).entry;
+  const first = (await batches.rest({ type_name: "cmevla", valsiword: "alis" })).entry;
+  const revised = (await batches.rest({ type_name: "cmevla", valsiword: "ális" })).entry;
   assert.notEqual(revised.selected, first.selected);
   assert.deepEqual(revised.versions.at(-1)!.carrier.envelope.header.action.parents, [first.selected]);
+});
+
+test("SQL archives the rights choice and keeps signed rights across restarts and adapters", async () => {
+  const f = await fixture();
+  const sql = await command(f, "sql");
+  const list = await command(f, "rest");
+  const run = async (on: boolean) =>
+    JSON.parse((await sql([], on ? ["--lensisku-public-domain"] : [])).stdout);
+  const journal = async () => (await readJournal(f.output))!;
+  await run(true);
+  const first = await journal();
+  const entry = first.entries["4"];
+  const signed = entry.versions[0].carrier;
+  assert.equal(signed.body.license.expression, "LicenseRef-Lensisku-Public-Domain");
+  assert.equal(signed.body.sources.filter((ref: { locator: string }) => ref.locator === "footer.publicDomainNotice").length, 1);
+  for (const on of [false, true]) {
+    const repeated = await run(on);
+    assert.equal(repeated.report.reused, 4);
+    assert.equal(repeated.report.rights_preserved, 4);
+    assert.match(repeated.report.notices.join("\n"), /Reused definitions keep their original rights/);
+    assert.equal((await journal()).entries["4"].selected, entry.selected);
+  }
+  await list();
+  assert.equal((await journal()).entries["4"].selected, entry.selected);
+  await run(false);
+  assert.deepEqual((await journal()).entries["4"].versions[0].carrier, signed);
+  const db = new DatabaseSync(join(f.output, "journal.sqlite"), { readOnly: true });
+  const choices = db.prepare("SELECT manifest FROM batches ORDER BY run").all()
+    .map(({ manifest }) => JSON.parse(manifest as string));
+  db.close();
+  assert.deepEqual(choices.map((manifest) => manifest.lensisku_public_domain), [true, false, true, undefined, false]);
+  const archive = join(f.output, "source-archive");
+  const files = (await readdir(archive)).filter((name) => name.endsWith(".manifest.json"));
+  const archived = await Promise.all(files.map(async (name) => JSON.parse(await readFile(join(archive, name), "utf8"))));
+  for (const flag of [true, false])
+    assert.ok(archived.some((manifest) => manifest.lensisku_public_domain === flag &&
+      manifest.notice_sha256 === "sha256:37a0c5e35f4b7b3f588a2c0ed6a9f850d45f38f76be08d6f7b74b12d78a89cde"));
+  const text = f.rows[0].definition;
+  f.restBytes = utf8(JSON.stringify({ definitions: [{ ...f.rows[0], definition: "A changed list text." }] }));
+  f.restManifest.sha256 = contentHash(f.restBytes);
+  await (await command(f, "rest"))();
+  const changed = (await journal()).entries["4"].versions.at(-1)!;
+  assert.equal(changed.carrier.body.license.expression, "unknown");
+  assert.ok(!changed.carrier.body.sources.some((ref: { locator: string }) => ref.locator === "footer.publicDomainNotice"));
+  assert.equal((await run(false)).report.reverted, 1);
+  assert.equal((await journal()).entries["4"].selected, entry.selected);
+
+  const newSql = Buffer.from((await readFile(f.sourcePath, "utf8")).replace(text, "A changed SQL text."));
+  const sqlManifest = JSON.parse(await readFile(f.manifestPath, "utf8"));
+  f.sourcePath = join(f.root, "edited.sql");
+  await writeFile(f.sourcePath, newSql);
+  await writeFile(f.manifestPath, canonical({ ...sqlManifest, bytes: newSql.length, sha256: contentHash(newSql) }));
+  assert.equal((await run(false)).report.revised, 1);
+  assert.equal((await journal()).entries["4"].versions.at(-1)!.carrier.body.license.expression, "unknown");
+
+});
+
+test("enabling the notice on an unchanged dump keeps publications with unknown rights", async () => {
+  const f = await fixture();
+  const sql = await command(f, "sql");
+  const first = JSON.parse((await sql()).stdout);
+  const repeated = JSON.parse((await sql([], ["--lensisku-public-domain"])).stdout);
+  assert.equal(repeated.view, first.view);
+  assert.equal(repeated.report.reused, 4);
+  assert.equal(repeated.report.revised, 0);
+  const journal = (await readJournal(f.output))!;
+  for (const { versions } of Object.values(journal.entries)) {
+    assert.equal(versions.length, 1);
+    assert.equal(versions[0].carrier.body.license.expression, "unknown");
+    assert.equal(versions[0].carrier.body.license.url, undefined);
+  }
+});
+
+test("SQL refuses the notice option for a lookalike source before creating the output", async () => {
+  const f = await fixture();
+  const manifest = JSON.parse(await readFile(f.manifestPath, "utf8"));
+  await writeFile(f.manifestPath, canonical({ ...manifest, source: "https://lensisku.lojban.org.example" }));
+  await assert.rejects((await command(f, "sql"))([], ["--lensisku-public-domain"]), /source identity/);
+  await assert.rejects(stat(f.output), { code: "ENOENT" });
+});
+
+test("both proposed import views stop indirect influence from an actor shunned by the root", async (t) => {
+  for (const adapter of ["rest", "sql"] as const) {
+    await t.test(adapter, async () => {
+      const f = await fixture();
+      const root = new Uint8Array(32).fill(71), relay = new Uint8Array(32).fill(72), reviewer = new Uint8Array(32).fill(73);
+      const roots = [{ identity: identityFromSeed(root), q: { numerator: 1, denominator: 1 } }];
+      const result = adapter === "rest"
+        ? await (async () => {
+            const proposal = importCapture({ sourceBytes: f.restBytes, manifest: f.restManifest, seed, roots });
+            await publishProposal(f.output, f.restBytes, f.restManifest, proposal);
+            return { selection: proposal.selection.hash };
+          })()
+        : await importSqlSnapshot({ ...f, seed, roots });
+      const carriers: Carrier[] = (await readFile(join(f.output, "carriers.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+      const view = JSON.parse(await readFile(join(f.output, "selected-view.json"), "utf8"));
+      assert.equal(view.body.calculation, "simple-routes-shun-v1");
+      assert.equal(view.body.work, 200_000);
+      const target = carriers.find((carrier) => carrier.body.legacy?.record.id === 4 &&
+        carrier.envelope.header.action.kind === "definition.publish")!;
+      const scope = { kind: "*", word: "*", language: "*" };
+      const rule = (from: Uint8Array, to: Uint8Array, value: string, nonce: string, previous: string[] = []) =>
+        createEvent(from, previous, nonce.repeat(32), { kind: "trust.set", subject: identityFromSeed(to), scope, value }, null);
+      const heed = rule(root, relay, "heed", "1");
+      const next = rule(relay, reviewer, "heed", "2");
+      const shun = rule(root, reviewer, "shun", "3", [heed.envelope.id]);
+      const bless = createEvent(reviewer, [], "4".repeat(32), {
+        kind: "judgment.set", target: target.envelope.id, value: "bless",
+      }, null);
+      const input = {
+        events: [...carriers, heed, next, bless].map(({ envelope }) => canonical(envelope)),
+        bodies: Object.fromEntries(carriers.map(({ envelope, body }) => [envelope.id, canonical(body)])),
+        selected_view: view.envelope.id,
+        import_selections: { [result.selection]: JSON.parse(await readFile(join(f.output, "import-selection.json"), "utf8")) },
+      };
+      const word = target.envelope.header.action.word as string;
+      const total = (events: string[]) => rankWord({ ...input, events }, word).scores
+        .find((score: { target: string }) => score.target === target.envelope.id).net;
+      const zero = [{ numerator: "0", denominator: "1" }, { numerator: "0", denominator: "1" }];
+      assert.notDeepEqual(total(input.events), zero);
+      assert.deepEqual(total([...input.events, canonical(shun.envelope)]), zero);
+    });
+  }
 });
 
 test("both commands stop at a held import lock before planning or signing", async (t) => {

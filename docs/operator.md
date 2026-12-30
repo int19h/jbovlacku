@@ -4,6 +4,14 @@ Use this guide to run a public Node server for the dictionary.
 For local builds, tests, and development flags, use the [development guide](development.md).
 No setting in this guide requires a specific hosting provider.
 
+## Import Lensisku text
+
+Follow the [local import instructions](../packages/importer/README.md) with your pinned SQL dump and manifest.
+To cite Lensisku’s public-domain notice, add `--lensisku-public-domain` for the exact Lensisku source.
+The choice applies to new definitions and their notes, glosses, and etymology. Reused definitions keep their signed rights.
+Keep the archive and journal with the dump. The notice records the importer’s report and does not prove historical consent.
+Both commands propose `simple-routes-shun-v1` with `work` set to `200000`. The operator chooses whether to adopt that view.
+
 ## Public server configuration
 
 Set these environment variables when you run the server on the public internet behind a reverse proxy.

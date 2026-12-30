@@ -1,3 +1,4 @@
+import { LENSISKU_LICENSE, LENSISKU_NOTICE, LENSISKU_ORIGIN } from "../../core/src/lensisku-rights.ts";
 import {
   ambiguousReturn,
   checkDefinition,
@@ -42,7 +43,7 @@ import {
   wordId,
 } from "../../core/src/index.ts";
 import { canonical, type Carrier, type ImportOptions } from "./index.ts";
-import { parseProtocolJson, syncDirectory } from "./storage.ts";
+import { immutableFile, parseProtocolJson, syncDirectory } from "./storage.ts";
 import { encodeOriginal, parseSourceJson } from "./source-json.ts";
 import { hashFile, readCopyRows, type CopyRow } from "./sql-copy.ts";
 import {
@@ -57,8 +58,8 @@ import {
 } from "./import-estimate.ts";
 
 export const SQL_EXTRACTION = "lensisku-sql-fidelity-v3";
-export const SQL_SOURCE = "https://lensisku.lojban.org";
-export const SQL_ACCOUNT_ORIGIN = "https://lensisku.lojban.org";
+export const SQL_SOURCE = LENSISKU_ORIGIN;
+export const SQL_ACCOUNT_ORIGIN = LENSISKU_ORIGIN;
 export interface SqlManifest {
   source: string;
   url: string;
@@ -71,6 +72,11 @@ export interface SqlManifest {
   expected_rows: Record<string, number>;
   notes: string[];
 }
+type SqlRunManifest = SqlManifest & {
+  lensisku_public_domain: boolean;
+  notice_sha256: string;
+};
+const reusedRights = "Reused definitions keep their original rights. Changing the notice option does not create a revision.";
 interface Unresolved {
   record: number | null;
   locator: string;
@@ -83,6 +89,7 @@ export interface SqlReport {
   revised: number;
   reused: number;
   reverted: number;
+  rights_preserved: number;
   enriched: number;
   duplicates: number;
   conflicts: number[];
@@ -102,6 +109,7 @@ export interface SqlImportOptions {
   output: string;
   seed: Uint8Array;
   roots: ImportOptions["roots"];
+  lensiskuPublicDomain?: boolean;
   /** Reparse an existing ledger without signing any publication or view. */
   checkExisting?: boolean;
   /** Optional estimate budget in bytes. Absent means no budget refusal. */
@@ -360,6 +368,7 @@ function report(): SqlReport {
     revised: 0,
     reused: 0,
     reverted: 0,
+    rights_preserved: 0,
     enriched: 0,
     duplicates: 0,
     conflicts: [],
@@ -605,7 +614,7 @@ function language(row: Row): string {
 function extract(
   stage: DatabaseSync,
   row: Row,
-  manifest: SqlManifest,
+  manifest: SqlRunManifest,
   output: SqlReport,
 ): { body: Row; comparison: Comparison } {
   const id = integer(row.definitionid);
@@ -775,7 +784,9 @@ function extract(
     "Available version rows identify editors. They do not establish original authors or complete historical coverage.",
     "Explicit x-place forms use a context frame. SQL keyword indices remain source evidence without a fixed arity claim.",
     "Official word-level and experimental definition-level rafsi produce separate unreviewed imported claims.",
-    "The source contains no rights statement. Rights remain unknown.",
+    manifest.lensisku_public_domain
+      ? "The importer cites Lensisku's public-domain notice for the definition and its text fields. This does not establish historical consent."
+      : "The source contains no rights statement. Rights remain unknown.",
     "The exact source remains at the verified external archive path. Keep that file and the original manifest available.",
     "Derived source columns are excluded from published rows: embedding, metadata (including processed_text), cached_* except cached_username, canonical_word, and cached_decomposition. Their exact values remain in the source archive. The cached_username source field supplies display evidence only. Numeric author evidence comes from definitions.userid.",
     ...manifest.notes,
@@ -856,10 +867,11 @@ function extract(
             },
           ]
         : []),
+      ...(manifest.lensisku_public_domain ? [LENSISKU_NOTICE] : []),
     ],
     license: {
-      expression: "unknown",
-      url: null,
+      expression: manifest.lensisku_public_domain ? LENSISKU_LICENSE : "unknown",
+      url: manifest.lensisku_public_domain ? LENSISKU_NOTICE.url : null,
       attribution:
         username === null
           ? "Lensisku source author unknown"
@@ -957,7 +969,7 @@ function planDefinition(
   stage: DatabaseSync,
   journal: DatabaseSync,
   id: number,
-  manifest: SqlManifest,
+  manifest: SqlRunManifest,
   importer: string,
   result: SqlReport,
 ) {
@@ -1086,8 +1098,8 @@ function publishView(
     H: { numerator: 3, denominator: 1 },
     alpha: { numerator: 1, denominator: 2 },
     excluded: [],
-    calculation: "simple-routes-bounds-v1",
-    work: 1_000_000,
+    calculation: "simple-routes-shun-v1",
+    work: 200_000,
     import_sets: [{ source: manifest.source, importer, selection }],
     account_witnesses: [],
     account_authority: false,
@@ -1203,6 +1215,13 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
   const sourcePath = resolve(options.sourcePath);
   const manifestPath = resolve(options.manifestPath);
   const journalPath = join(output, "journal.sqlite");
+  const manifestBytes = await readFile(manifestPath);
+  const sourceManifest = parseSqlManifest(manifestBytes, sourcePath);
+  const manifest: SqlRunManifest = {
+    ...sourceManifest,
+    lensisku_public_domain: options.lensiskuPublicDomain ?? false,
+    notice_sha256: contentHash(utf8(LENSISKU_NOTICE.label)),
+  };
   openExistingLedger(output)?.close();
   if (options.checkExisting) {
     await requireCheckScratch(output);
@@ -1215,8 +1234,6 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
         "The proposal check requires an existing SQL journal. Copy the retained journal before the check.",
       );
   }
-  const manifestBytes = await readFile(manifestPath);
-  const manifest = parseSqlManifest(manifestBytes, sourcePath);
   if (
     manifest.extraction !== SQL_EXTRACTION ||
     manifest.recipe !== "lensisku-sql-copy-v1" ||
@@ -1376,6 +1393,11 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
           "The archived SQL manifest differs from the pinned bytes.",
         );
     }
+    const runManifestBytes = utf8(canonical(manifest));
+    await immutableFile(
+      join(archive, `${manifest.sha256.slice(7)}.${contentHash(runManifestBytes).slice(7)}.manifest.json`),
+      runManifestBytes,
+    );
     const archiveRecord = {
       format: "jbovlacku-external-source-reference-v1",
       source: manifest.source,
@@ -1423,14 +1445,13 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
           .prepare("SELECT * FROM batches WHERE run=?")
           .get(currentRun) as any)
       : undefined;
-    if (
-      committed &&
-      committed.snapshot === manifest.sha256 &&
-      committed.manifest !== canonical(manifest)
-    )
-      throw new Error(
-        "The committed SQL batch uses different manifest evidence. Reuse its original manifest.",
-      );
+    if (committed?.snapshot === manifest.sha256) {
+      const { lensisku_public_domain, notice_sha256, ...oldSource } = JSON.parse(committed.manifest);
+      if (canonical(oldSource) !== canonical(sourceManifest))
+        throw new Error(
+          "The committed SQL batch uses different manifest evidence. Reuse its original manifest.",
+        );
+    }
     if (
       committed &&
       committed.snapshot === manifest.sha256 &&
@@ -1458,6 +1479,9 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
             .prepare("SELECT COUNT(*) AS count FROM observations WHERE run=?")
             .get(committed.run)?.count ?? 0,
         );
+        repeated.rights_preserved = repeated.reused;
+        if (repeated.rights_preserved && !repeated.notices.includes(reusedRights))
+          repeated.notices.push(reusedRights);
         run = Number(
           journal
             .prepare(
@@ -1814,6 +1838,8 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
           issue.locator,
           issue.reason,
         );
+      result.rights_preserved = result.reused + result.reverted;
+      if (result.rights_preserved) result.notices.push(reusedRights);
       journal
         .prepare("UPDATE batches SET report=?,view=?,selection=? WHERE run=?")
         .run(canonical(result), view, selection.canonical, run);

@@ -843,8 +843,8 @@ export function importCapture(options: ImportOptions): ImportResult {
     H: { numerator: 3, denominator: 1 },
     alpha: { numerator: 1, denominator: 2 },
     excluded: [],
-    calculation: "simple-routes-bounds-v1",
-    work: 1_000_000,
+    calculation: "simple-routes-shun-v1",
+    work: 200_000,
     import_sets: [
       { source: manifest.source, importer, selection: selection.hash },
     ],

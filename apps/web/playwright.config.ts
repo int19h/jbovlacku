@@ -95,6 +95,7 @@ export default defineConfig({
       grep: [
         /a first-time contributor writes a short literal definition/,
         /the full editor preserves every structured field/,
+        /revision details show comparison and receipt/,
       ],
       use: { browserName: "firefox" },
     },
