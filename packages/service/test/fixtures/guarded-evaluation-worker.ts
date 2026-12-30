@@ -20,6 +20,10 @@ if (workerData.trapRank) {
       ]),
     ),
   ).exports.trap as () => never;
-  EvaluationSession.prototype.rank = trap;
+  EvaluationSession.prototype.ranking_inputs = trap;
 }
+if (workerData.largeBase)
+  EvaluationSession.prototype.ranking_base = () => " ".repeat(16 * 1024 * 1024) + "{}";
+if (workerData.largeWord)
+  EvaluationSession.prototype.ranking_inputs = () => " ".repeat(4 * 1024 * 1024) + "{}";
 await serveEvaluationWorker();

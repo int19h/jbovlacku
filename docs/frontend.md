@@ -2654,6 +2654,12 @@ In a search response, virtual references and candidate fields are required in th
 A virtual lookup requires its complete descriptor in the query. The server makes sure that it hashes to the requested ID.
 A malformed or mismatched descriptor returns HTTP 400. A deterministically invalid base or permutation returns HTTP 422 with `invalid_virtual`.
 An unavailable virtual returns a null score and calculation, with its unavailable status and at least one reason. A conflicted base gives the reason `conflicted`, and an unselected import gives `not_selected`. Its word is null only if the snapshot has no body for the base.
+The server allows one second for a site ranking, including any time in the queue.
+This limit also applies to converted words and the dictionary order for type assistance.
+When the queue is full, the server omits the ranking immediately.
+An unfinished calculation can still supply the answer on a later visit to the same evaluation.
+The server can deliver public inputs even when it omits the site ranking.
+
 If the host cannot run the whole ranking, it still returns HTTP 200 and the visible content.
 It adds `ranking_failure: "resource_unavailable"` and sets `calculation` to null.
 A word keeps its definitions, claims, statuses and source information. Its scores and layers are empty.

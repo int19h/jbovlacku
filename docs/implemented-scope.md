@@ -703,6 +703,12 @@ The float profile supports admission, row preparation, propagation, decisions, a
 Its [current limits](#f64-profile-limits) describe synchronous calls and owned tasks.
 The pages name the profile of each supported result and its route rule. An unknown profile leaves scores unavailable.
 Site calculation metadata uses the digest of canonical JSON null for its absent overlay. An explicit empty overlay keeps its own digest.
+The Node server prepares the public base once per evaluation and shares the word inputs with the personal view when requested.
+A separate worker runs the site ranking with no overlay. It accepts up to 16 MiB for the base and 4 MiB for the word.
+The reply limit is 4 MiB. Smaller delivery limits do not lower these limits.
+Readers wait up to one second for ranking. A calculation can continue for up to 60 seconds from admission.
+Each live evaluation keeps its last answer that finished after the readers left. Only a matching word, ordered conversion groups and reviewer option can use it.
+When the session ends, its ranking worker stops and the server discards the answer and credit.
 If the host omits a ranking, the word and direct virtual responses carry `ranking_failure`.
 The site view keeps event order after applying “My judgments first” and reads the word again on the next visit. The personal view keeps and uses complete public inputs.
 The server also gives version 2 public ranking inputs of a word and the version 2 ranking base of a snapshot and view.

@@ -487,3 +487,27 @@ test("memory grows past a small reservation and after a refused one", async () =
     assert.ok(pages() > reserved);
   }
 });
+
+test("oversized projections leave the evaluation and the base ID available", async () => {
+  for (const largeBase of [true, false]) {
+    const runtime = guardedRuntime({ largeBase, largeWord: !largeBase });
+    try {
+      const session = await (await runtime.create(options)).finish();
+      await assert.rejects(Promise.resolve(session.rankWord("test")));
+      if (largeBase) {
+        const text = " ".repeat(16 * 1024 * 1024) + "{}";
+        assert.deepEqual(await session.rankingBase(), {
+          id: "sha256:" + createHash("sha256").update(text).digest("hex"),
+          text: null,
+        });
+        assert.ok(await session.rankingInputs("test"));
+      } else {
+        await assert.rejects(Promise.resolve(session.rankingInputs("test")));
+        assert.ok(await session.rankingBase());
+      }
+      assert.ok(await session.checkpoint("still available"));
+    } finally {
+      await runtime.close();
+    }
+  }
+});
