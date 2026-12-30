@@ -19,7 +19,7 @@ import {
 import { fingerprintText, plural, shortIdentity } from "../lib/format.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
 import { redraw } from "../lib/redraw.ts";
-import { getActivity, getIdentity, loadRecord } from "../data/api.ts";
+import { getActivity, getIdentity, getPreferredView, loadRecord } from "../data/api.ts";
 import { cutoffNote } from "../components/cutoff.ts";
 import {
   identityProfile,
@@ -67,6 +67,7 @@ export async function personPage(
   page.hasUnsavedChanges = undefined;
   const context = newDraw(page);
   const { main } = context;
+  const choice = getPreferredView();
   const refresh = (focus = true) => {
     page.closeReadNotice?.();
     page.update = undefined;
@@ -110,8 +111,10 @@ export async function personPage(
       }));
     if (!context.live()) return;
     response = context.update
-      ? await getIdentity(identity, { snapshot: context.update.manifest.snapshot, signal: context.signal })
-      : await identityProfile(identity, { fresh: fresh || restored, signal: context.signal });
+      ? await getIdentity(identity, { snapshot: context.update.manifest.snapshot, view: choice, signal: context.signal })
+      : choice === getPreferredView()
+        ? await identityProfile(identity, { fresh: fresh || restored, signal: context.signal })
+        : await getIdentity(identity, { view: choice, signal: context.signal });
   } catch (error) {
     if (!context.live()) return;
     pending?.remove();
@@ -348,7 +351,7 @@ export async function personPage(
       main.append(editorLoadError(error));
     }
   }
-  const view = await loadSiteView(context.signal, context.update?.manifest).catch(() => null);
+  const view = await loadSiteView(context.signal, context.update?.manifest, response.view).catch(() => null);
   if (!context.live()) return;
   if (view?.body) {
     const root = view.body.roots.find((r) => r.identity === identity);
