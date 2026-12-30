@@ -517,3 +517,54 @@ test("Back and Forward keep an updated snapshot and offer one update if it expir
   await expect(action(page)).toHaveCount(0);
   await expect(page.getByText("Meaning after update.")).toBeVisible();
 });
+
+test("updating a word whose definitions are all excluded clears old height and announces fallback", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const spelling = freshWord();
+  const longText = Array.from(
+    { length: 60 },
+    (_, i) =>
+      `Sentence ${i + 1} of a long definition that fills more than one screen.`,
+  ).join(" ");
+  const { author, id, path } = await publishOne(page, spelling, longText);
+  await deliver(page, new Signatory().bless(id));
+  await page.goto(`${path}?lang=en`);
+  const card = definitionCard(page, id);
+  const details = card.locator("details.judgment-details");
+  await expect(details).toBeVisible();
+  await details.scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => scrollY)).toBeGreaterThan(200);
+  await deliver(page, author.sign({ kind: "identity.compromise", safe: [] }));
+  await page.route(
+    /\/api\/v1\/words\/.*[?&]reviewers=1(?:&|$)/,
+    (route) => refuse(route),
+    { times: 1 },
+  );
+  await details.locator("summary").click();
+  await expect(action(page)).toHaveCount(1, { timeout: 4000 });
+  await action(page).click();
+  await expect(action(page)).toHaveCount(0);
+  await expect(page.locator(".definition-list")).toHaveAttribute(
+    "data-headers",
+    "ready",
+  );
+  await expect
+    .poll(() => page.locator("main").evaluate((node) => node.style.flexBasis))
+    .toBe("");
+  await expect(page.getByText("Records that do not count")).toBeInViewport();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          document.activeElement !== null &&
+          document.activeElement !== document.body &&
+          document.querySelector("main")!.contains(document.activeElement),
+      ),
+    )
+    .toBe(true);
+  await expect(page.locator("#app > [role=status]")).toContainText(
+    "The entry you were reading is unavailable here.",
+  );
+});

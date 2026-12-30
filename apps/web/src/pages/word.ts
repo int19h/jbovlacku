@@ -879,7 +879,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const orderSlot = el("div", { class: "word-order-note" });
   const list = el("div", { class: "definition-list" });
   // Headers are still arriving. A card can move up when a higher one arrives.
-  list.dataset.headers = "pending";
+  list.dataset.headers = word.definitions.length ? "pending" : "ready";
   part.append(orderSlot, list);
   const uncountedParts = uncountedSections(word, conversion);
   if (!word.definitions.length) part.append(...uncountedParts);
