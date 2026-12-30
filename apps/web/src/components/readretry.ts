@@ -51,35 +51,47 @@ function retryReading(context: RenderContext): HTMLButtonElement {
 
 export function takePageUpdate(): PageUpdate | undefined {
   const update = history.state?.jvcPageUpdate;
-  if (update) rememberState({ jvcPageUpdate: null });
+  if (update?.rows !== undefined) {
+    const { dictionarySearch: search, dictionaryMeaning: meaning } = history.state;
+    update.manifest.view ??= search?.view;
+    update.depth = { lojban: search?.groups?.lojban.hits.length, definitions: search?.groups?.definitions.hits.length, meaning: meaning?.count };
+    rememberState({ jvcPageUpdate: { manifest: update.manifest }, dictionarySearch: null, dictionaryMeaning: null });
+  }
   return update;
 }
 
+export function watchPlace(signal: AbortSignal) {
+  const moved = new AbortController();
+  signal = AbortSignal.any([signal, moved.signal]);
+  for (const type of ["wheel", "touchmove", "pointerdown", "keydown", "input", "focusin"])
+    document.addEventListener(type, (e) => {
+      if (!(e.target instanceof Element && e.target.closest("dialog[open]"))) moved.abort();
+    }, { capture: true, signal });
+  return moved;
+}
 const entries = (main: HTMLElement) =>
-  [...main.querySelectorAll<HTMLElement>("[data-key]")].filter(
-    (row) => row.getClientRects().length,
-  );
+  [...main.querySelectorAll<HTMLElement>("[data-key]")].filter((row) => row.getClientRects().length);
 
-export async function restorePlace(context: RenderContext, announce: (text: string) => void) {
-  const { main, update, live, focus } = context;
-  if (!update) return;
+export async function restorePlace(context: RenderContext, update: PageUpdate, place: AbortSignal, announce: (text: string) => void) {
+  const { main, live, focus } = context;
   const { key, index, top } = update;
   const find = () => entries(main).find((row) => row.dataset.key === key && row.dataset.state !== "pending");
-  const deadline = performance.now() + 20_000;
-  while (key && live() && !find() && performance.now() < deadline &&
-      main.querySelector("[aria-busy=true], [data-headers=pending], [data-state=pending]"))
+  const keep = () => top !== undefined && live() && !place.aborted;
+  while (key && keep() && !find() &&
+      main.querySelector("[data-headers=pending], [data-state=pending]"))
     await new Promise((resolve) => setTimeout(resolve, 50));
   if (!live()) return;
+  main.style.flexBasis = "";
+  if (!keep() || top === undefined) return;
   const rows = entries(main);
   const same = key && find();
-  const row = same || (key && rows[Math.min(index, rows.length - 1)]);
+  const row = same || (key && rows[Math.min(index ?? 0, rows.length - 1)]);
   const details = same && update.reviewers && same.querySelector<HTMLDetailsElement>(".judgment-details");
   if (details) details.open = true;
   const target = row
     ? (details && details.querySelector<HTMLElement>("summary")) ||
       row.querySelector<HTMLElement>(".hw") || row
     : main.querySelector<HTMLElement>("h1");
-  main.style.flexBasis = "";
   if (target) {
     if (target === row || target.matches("h1")) target.tabIndex = -1;
     if (focus(target, { preventScroll: true }))
@@ -111,6 +123,7 @@ export function watchReads(context: RenderContext, signing: () => boolean, inclu
     context.updateOldPage = undefined;
   };
   context.closeReadNotice = () => {
+    if (context.update) rememberState({ jvcPageUpdate: null });
     closeNotice();
     opened = performance.now();
   };
@@ -217,7 +230,7 @@ export function watchReads(context: RenderContext, signing: () => boolean, inclu
   };
   const startupSignal = noticeSignal();
   serverReadEvents.addEventListener("starting", (event) => {
-    if (notice || used || probe) return;
+    if (notice || used) return;
     void poll(startAt((event as CustomEvent<RequestError>).detail), show(), startupSignal);
   }, { signal: startupSignal });
   if (!includeOld) return;
@@ -230,9 +243,11 @@ export function watchReads(context: RenderContext, signing: () => boolean, inclu
     const updatePage = context.updateOldPage = async () => {
       if (updating || signing() || document.querySelector("dialog[open]")) return;
       updating = true;
+      const moved = watchPlace(signal);
       try {
         const { snapshot, view, packages, packages_available, package_versions } =
           await getManifest({ signal });
+        const preservePlace = !moved.signal.aborted;
         if (signal.aborted || (await context.allowRedraw?.()) === false || signal.aborted) return;
         const rows = entries(main);
         const visible = (row: Element) => {
@@ -248,12 +263,13 @@ export function watchReads(context: RenderContext, signing: () => boolean, inclu
           rows: rows.length, key: row?.dataset.key,
           index: row ? rows.indexOf(row) : 0,
           reviewers: Boolean(row?.querySelector(".judgment-details[open]")),
-          top: row?.getBoundingClientRect().top ?? main.querySelector("h1")?.getBoundingClientRect().top ?? 0,
+          top: !preservePlace ? undefined : row?.getBoundingClientRect().top ?? main.querySelector("h1")?.getBoundingClientRect().top ?? 0,
         };
         redraw({ jvcPageUpdate: place });
       } catch (error) {
         if (!signal.aborted) line.textContent = `${OLD} ${describe(error)}`;
       } finally {
+        moved.abort();
         updating = false;
       }
     };

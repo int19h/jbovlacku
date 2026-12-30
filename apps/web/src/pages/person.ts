@@ -68,8 +68,8 @@ export async function personPage(
   const context = newDraw(page);
   const { main } = context;
   const refresh = (focus = true) => {
-    page.update = undefined;
     page.closeReadNotice?.();
+    page.update = undefined;
     void personPage(route, page, app, true, focus);
   };
   main.className = "";
@@ -463,7 +463,9 @@ export async function personPage(
   const more = el("p", { style: "margin-top:6px" });
   main.append(list, more);
   let after: string | null = null;
+  const depth = context.update?.rows ?? 0;
   const loadMore = async () => {
+    more.querySelector("button")?.setAttribute("disabled", "");
     try {
       const page = await getActivity(identity, after, {
         signal: context.signal,
@@ -486,7 +488,7 @@ export async function personPage(
       if (after)
         more.append(
           button("More activity", () => void loadMore(), {
-            class: "btn btn-quiet",
+            class: "btn btn-quiet", disabled: list.childElementCount < depth,
           }),
         );
       else if (list.childElementCount)
@@ -504,11 +506,12 @@ export async function personPage(
     }
   };
   await loadMore();
-  while (after && list.childElementCount < (context.update?.rows ?? 0)) {
+  while (after && list.childElementCount < depth) {
     const prior: string = after;
     await loadMore();
     if (!context.live() || after === prior) break;
   }
+  more.querySelector("button")?.removeAttribute("disabled");
 }
 /** The reader's own public and private choices about an identity, or null. */
 async function ownChoices(

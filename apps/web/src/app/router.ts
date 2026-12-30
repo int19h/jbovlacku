@@ -17,9 +17,10 @@ export type PageRenderer = (
 export interface PageUpdate {
   manifest: ReadingManifest;
   key?: string;
-  index: number;
-  rows: number;
-  top: number;
+  index?: number;
+  rows?: number;
+  top?: number;
+  depth?: Partial<Record<"lojban" | "definitions" | "meaning", number>>;
   reviewers: boolean;
 }
 export interface RenderContext {

@@ -161,10 +161,9 @@ export async function meaningSearchGroup(
   });
   context.signal.addEventListener("abort", unsubscribe, { once: true });
   context.signal.addEventListener("abort", unsubscribeOff, { once: true });
-  const before = context.update && savedMeaning(query, language)?.count;
   try {
     let saved =
-      !context.update && (context.restoringHistory || context.readRetryAttempt || context.again)
+      !context.update?.depth && (context.restoringHistory || context.readRetryAttempt || context.again)
         ? savedMeaning(query, language)
         : null;
     const consented = (provider: string, scope: string) =>
@@ -417,7 +416,7 @@ export async function meaningSearchGroup(
             }
           }
         };
-        const count = saved?.count ?? before ?? 20;
+        const count = saved?.count ?? context.update?.depth?.meaning ?? 20;
         saved = null;
         await reveal(count);
         if (!result.hits.length)
@@ -558,7 +557,11 @@ export async function meaningSearchGroup(
       body.replaceChildren(notice);
       if (focus) accept.focus();
     };
-    if (allowed() && !savingOff && consentVersion === 0) await run();
+    if (allowed() && !savingOff && consentVersion === 0) {
+      if (context.restoringHistory && history.state?.dictionaryMeaning === null)
+        body.append(button("Try meaning search again", () => void run(true)));
+      else await run();
+    }
     else consent();
   } catch {
     group.remove();

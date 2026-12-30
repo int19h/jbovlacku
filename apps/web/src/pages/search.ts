@@ -441,12 +441,10 @@ export async function searchPage(
   };
   const saved = history.state?.dictionarySearch as SearchState | undefined;
   let snapshot = cached?.snapshot ?? context.update?.manifest.snapshot ?? "";
-  let view = context.update
-    ? getPreferredView() ?? context.update.manifest.view ?? saved?.view ?? null
-    : null;
+  let view = getPreferredView() ?? context.update?.manifest.view ?? null;
   let allLojban = initialLocal?.allLojban ?? false;
   let segmentation = initialLocal?.segmentation;
-  let expanding = false;
+  let expanding = !!context.update?.depth;
   const pattern = isPatternQuery(query);
   const segmentationNote = p(
     "Word segmentation reached a limit. Some sequence matches or word cards can be missing. Ordinary text matching remains available.",
@@ -828,7 +826,7 @@ export async function searchPage(
   searching.remove();
   results.append(...orderedGroups().map((group) => group.node));
   const restorable =
-    !context.readRetryAttempt && !context.update &&
+    !context.readRetryAttempt && !context.update?.depth &&
     saved &&
     saved.complete === true &&
     saved.query === query &&
@@ -884,10 +882,10 @@ export async function searchPage(
       ? (["lojban"] as const)
       : (["lojban", "definitions"] as const)) {
       try {
-        await loadNext(key);
-        const depth = context.update ? saved?.groups?.[key]?.hits.length ?? 0 : 0;
+        const depth = Math.min(RESULT_LIMIT, Math.max(PAGE_SIZE, context.update?.depth?.[key] ?? 0));
+        await loadNext(key, !!cached, depth);
         while (context.live() && groups[key].next && groups[key].hits.length < depth)
-          await loadNext(key, false, Math.min(RESULT_LIMIT, depth));
+          await loadNext(key, false, depth);
       } catch (error) {
         if (context.live()) showError(key, error);
         groups[key].failed = true;
@@ -897,6 +895,7 @@ export async function searchPage(
     }
   }
   if (!context.live()) return;
+  expanding = false;
   results.setAttribute("aria-busy", "false");
   if (Object.values(groups).some((group) => group.loaded))
     remoteSource.hidden = true;
@@ -961,7 +960,7 @@ export async function searchPage(
         },
       },
     ).catch(() => {});
-    if (context.update) await meanings;
+    if (context.update?.key?.startsWith("meaning:")) await meanings;
   }
 }
 

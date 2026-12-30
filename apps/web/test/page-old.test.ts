@@ -296,3 +296,59 @@ test("an expired signing history capture can recover without marking the word pa
   ).toBeVisible();
   await expect(action(page)).toHaveCount(0);
 });
+
+test("restoring search and activity holds pagination and respects a scroll", async ({ page }) => {
+  await page.goto("/about");
+  const token = `z${randomBytes(5).toString("hex")}`;
+  const writer = new Signatory();
+  await deliver(page, ...[..."bcdfgklmn"].flatMap((c) =>
+    [..."aeiou"].map((v) => writer.define(`${c}${v}zgi`, `A ${token} meaning.`))));
+  for (const person of [false, true]) {
+    await page.goto(person ? `/identity/${encodeURIComponent(writer.id)}` : `/search?q=${token}&lang=en`);
+    const host = person ? page.locator("main") : page.getByRole("region", { name: "Definitions", exact: true });
+    const rows = person ? host.getByRole("list", { name: "Recent activity" }).locator("li") : host.locator("article");
+    const more = host.getByRole("button", { name: person ? "More activity" : "Show more", exact: true });
+    await expect(rows).toHaveCount(20);
+    await more.click();
+    await expect(rows).toHaveCount(40);
+    const next = person ? /\/activity\?.*[?&]after=/ : /\/api\/v1\/search\?.*[?&]after=/;
+    await page.route(next, (route) => refuse(route));
+    await more.click();
+    await expect(action(page)).toBeVisible();
+    await page.unroute(next);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let reads = 0;
+    await page.route(next, async (route) => {
+      reads++;
+      await gate;
+      await route.fallback();
+    });
+    if (!person) await rows.nth(24).locator(".hw").focus();
+    await action(page).click();
+    await expect.poll(() => reads).toBe(1);
+    await expect(rows).toHaveCount(20);
+    try {
+      await expect.soft(more).toBeDisabled({ timeout: 1000 });
+      if (!person) {
+        const scroll = () => page.evaluate(() => scrollY);
+        const before = await scroll();
+        await page.mouse.move(320, 200);
+        await page.mouse.wheel(0, before > 300 ? -250 : 250);
+        await expect.poll(scroll).not.toBe(before);
+        const chosen = await scroll();
+        release();
+        await expect(rows).toHaveCount(40);
+        await expect(more).toBeEnabled();
+        await expect.soft(rows.nth(24).locator(".hw")).not.toBeFocused();
+        expect.soft(Math.abs(await scroll() - chosen)).toBeLessThan(20);
+      }
+    } finally {
+      release();
+    }
+    await expect(rows).toHaveCount(40);
+    await expect(more).toBeEnabled();
+    expect(reads).toBe(1);
+    await page.unroute(next);
+  }
+});

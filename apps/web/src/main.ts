@@ -49,6 +49,7 @@ import {
   takeReadRetryAttempt,
   takePageUpdate,
   restorePlace,
+  watchPlace,
   watchReads,
 } from "./components/readretry.ts";
 
@@ -254,8 +255,9 @@ async function start() {
     // The reader's focus choices during this render. It starts before the old
     // content leaves the page, and it ends with this render or on abort.
     const readerFocus = watchReaderFocus(main, signal);
+    const place = update?.depth && watchPlace(signal);
     // The page keeps its height and its scroll position while it reads again.
-    main.style.flexBasis = again || update ? `${main.offsetHeight}px` : "";
+    main.style.flexBasis = again || place ? `${main.offsetHeight}px` : "";
     main.replaceChildren();
     main.className = "";
     const context: RenderContext = {
@@ -398,12 +400,13 @@ async function start() {
         appendReadRetry(main, error, context, app.announce);
       }
     } finally {
-      if (update && context.live()) await restorePlace(context, app.announce);
+      if (update && place && context.live()) await restorePlace(context, update, place.signal, app.announce);
+      place?.abort();
       readerFocus.stop();
       const inDialog = document.activeElement?.closest("dialog[open]");
       if (
         current === revision &&
-        options.focusHeading && !update &&
+        options.focusHeading && !place &&
         !readerFocus.keeps() &&
         !inDialog
       ) {

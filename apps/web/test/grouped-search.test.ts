@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { corePath, fixture } from "./helpers.ts";
+import { deliver, Signatory } from "./retire-rig.ts";
 
 test.afterEach(async ({ page }) => {
   // Remove handlers before page closure without waiting for held requests.
@@ -2815,4 +2816,76 @@ test("an allowed meaning search keeps its first rows on late expiry", async ({ p
   await update.click();
   await expect(meaning.locator("article")).toHaveCount(25);
   expect(state.calls).toHaveLength(2);
+});
+
+
+for (const interrupted of [false, true]) {
+  test(`an updated search leaves old meaning hits behind when ${interrupted ? "the reader leaves early" : "the new query fails"}`, async ({ page }) => {
+    const state = await meaningService(page, 2);
+    state.expireDefinitions = true;
+    state.failIndices = [1];
+    let queries = 0;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname.endsWith("/search/semantic")) queries++;
+    });
+    await page.goto("/search?q=book&lang=en");
+    const meaning = group(page, "Similar in meaning");
+    await meaning.getByRole("button", { name: "Allow meaning search" }).click();
+    await expect(meaning.locator(".count")).toContainText("1 unavailable");
+    await deliver(page, new Signatory().define("razgi", "A separate definition that advances the snapshot."));
+    state.fail = true;
+    state.failIndices = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let held = false;
+    if (interrupted)
+      await page.route("**/api/v1/search/semantic", async (route) => {
+        held = true;
+        await gate;
+        await route.fallback();
+      }, { times: 1 });
+    await page.getByRole("button", { name: "Update this page" }).click();
+    if (interrupted) await expect.poll(() => held).toBe(true);
+    else await expect(meaning).toContainText("Synthetic meaning failure.");
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
+    release();
+    await page.goBack();
+    await expect(meaning.getByRole("button", { name: "Try meaning search again" })).toBeVisible();
+    await expect(meaning.locator("article")).toHaveCount(0);
+    expect(queries).toBe(2);
+    if (!interrupted) expect(state.calls[1].snapshot).not.toBe(state.calls[0].snapshot);
+  });
+}
+
+test("updating a meaning read keeps the downloaded result depth", async ({ page }) => {
+  const state = await meaningService(page, 25);
+  await localPackage(page);
+  await page.goto("/search?q=se&lang=en");
+  const words = group(page, "Lojban words");
+  const meaning = group(page, "Similar in meaning");
+  await meaning.getByRole("button", { name: "Allow meaning search" }).click();
+  await expect(meaning.locator("article")).toHaveCount(20);
+  await words.getByRole("button", { name: "Show more", exact: true }).click();
+  await expect(words.locator("article")).toHaveCount(40);
+  state.expireDefinitions = true;
+  state.failIndices = [20];
+  await meaning.getByRole("button", { name: "Show more", exact: true }).click();
+  await expect(meaning.locator("article")).toHaveCount(24);
+  const word = words.locator(".hw").nth(24);
+  await word.focus();
+  state.failIndices = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/v1/search/semantic", async (route) => {
+    await gate;
+    await route.fallback();
+  }, { times: 1 });
+  try {
+    await page.getByRole("button", { name: "Update this page" }).click();
+    await expect(words.locator("article")).toHaveCount(40);
+    await expect(word).toBeFocused();
+  } finally {
+    release();
+  }
+  await expect(meaning.locator("article")).toHaveCount(25);
 });
