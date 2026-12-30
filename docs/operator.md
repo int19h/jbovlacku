@@ -12,6 +12,10 @@ The choice applies to new definitions and their notes, glosses, and etymology. R
 Keep the archive and journal with the dump. The notice records the importer’s report and does not prove historical consent.
 Both commands propose `simple-routes-shun-v1` with `work` set to `200000`. The operator chooses whether to adopt that view.
 
+Each live evaluation can keep credit for up to 16 trust graphs in 8 MiB.
+The server drops the least recently used graph first. It skips graphs that exceed the cache size.
+A checkpoint stores no credit. The first word after a restart can take longer.
+
 ## Public server configuration
 
 Set these environment variables when you run the server on the public internet behind a reverse proxy.

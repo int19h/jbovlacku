@@ -74,8 +74,16 @@ fn evaluation(calculation: &str, languages: &[&str]) -> Evaluation {
 }
 fn rank(evaluation: &Evaluation, limits: &Limits, failed_bytes: usize) -> (String, usize) {
     GRAPH_ATTEMPTS.set(0);
-    let result =
-        rank_word_with_limits(evaluation, &word(), Some(64), &[], limits, failed_bytes).unwrap();
+    let result = rank_word_with_limits(
+        evaluation,
+        &word(),
+        Some(64),
+        &[],
+        limits,
+        failed_bytes,
+        None,
+    )
+    .unwrap();
     (result.to_string(), GRAPH_ATTEMPTS.get())
 }
 fn all_languages() -> Vec<&'static str> {
@@ -142,5 +150,187 @@ fn a_failed_rafsi_graph_keeps_the_starting_order_of_definitions() {
         assert_eq!(result["unavailable_scores"], json!([rafsi()]));
         // The import has the later ID but comes first.
         assert_eq!(result["layers"], json!([[definition(2), definition(1)]]));
+    }
+}
+
+#[test]
+fn two_words_share_credit_but_keep_their_own_verdicts() {
+    for profile in PROFILES {
+        let source = evaluation(profile, &["en"]);
+        let base = source.ranking_base();
+        let ranker = PersonalRanker::new(&serde_json::to_vec(&base).unwrap()).unwrap();
+        let mut inputs = source.word_inputs(&word());
+        let mut results = Vec::new();
+        GRAPH_ATTEMPTS.set(0);
+        for n in 1..=2 {
+            let id = format!("jvw1:{n:064x}");
+            let bytes = serde_json::to_vec(&inputs).unwrap();
+            results.push(ranker.rank(&id, &bytes, None, Some(64)).unwrap());
+            inputs
+                .judgments
+                .get_mut(&definition(1))
+                .unwrap()
+                .insert("ann".into(), jvc_state::Judgment::Curse);
+        }
+        assert_ne!(results[0], results[1]);
+        assert_eq!(GRAPH_ATTEMPTS.get(), 1);
+    }
+}
+
+#[test]
+#[should_panic(expected = "incomplete context targets")]
+fn the_caller_must_supply_every_publication_of_the_word() {
+    let source = evaluation(PROFILES[0], &["en"]);
+    let context = jvc_state::Context {
+        kind: "definition".into(),
+        word: word(),
+        language: Some("en".into()),
+    };
+    jvc_state::evaluate_context_with_all_word_publications(&source, &context, [], &BTreeSet::new());
+}
+
+#[test]
+fn random_small_graphs_match_independent_word_calculations() {
+    let mut seed = 241u32;
+    let mut coin = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed >> 31 == 1
+    };
+    for profile in PROFILES {
+        let source = evaluation(profile, &["en", "fr"]);
+        for _ in 0..24 {
+            let mut base = source.ranking_base();
+            base.trust.retain(|_| coin());
+            let ranker = PersonalRanker::new(&serde_json::to_vec(&base).unwrap()).unwrap();
+            for n in 1..=4 {
+                let id = format!("jvw1:{n:064x}");
+                let mut inputs = source.word_inputs(&word());
+                for judgments in inputs.judgments.values_mut() {
+                    if coin() {
+                        judgments.insert("ann".into(), jvc_state::Judgment::Curse);
+                    }
+                    if coin() {
+                        judgments.insert("visitor".into(), jvc_state::Judgment::Bless);
+                    }
+                }
+                let evaluation = Evaluation::from_ranking_inputs(&base, &id, &inputs).unwrap();
+                let limit = Some(n % 3);
+                let expected = rank_word_state(&evaluation, &id, limit).unwrap();
+                let bytes = serde_json::to_vec(&inputs).unwrap();
+                let actual = ranker.rank(&id, &bytes, None, limit).unwrap();
+                assert_eq!(actual, expected.to_string());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_failed_search_is_shared_across_words() {
+    let limits = Limits {
+        max_prefixes: 1,
+        ..Limits::default()
+    };
+    for profile in PROFILES {
+        let source = evaluation(profile, &["en"]);
+        let base = source.ranking_base();
+        let inputs = source.word_inputs(&word());
+        let mut credit = credit::Credit::default();
+        GRAPH_ATTEMPTS.set(0);
+        for n in 1..=2 {
+            let id = format!("jvw1:{n:064x}");
+            let evaluation = Evaluation::from_ranking_inputs(&base, &id, &inputs).unwrap();
+            let result = rank_word_with_limits(
+                &evaluation,
+                &id,
+                None,
+                &[],
+                &limits,
+                usize::MAX,
+                Some(&mut credit),
+            )
+            .unwrap();
+            assert_eq!(result["calculation"], Value::Null);
+        }
+        assert_eq!(GRAPH_ATTEMPTS.get(), 1);
+    }
+}
+
+#[test]
+fn credit_evicts_by_recency_and_bytes_and_skips_oversized_keys() {
+    let mut cache = credit::Credit::default();
+    for n in 0..16 {
+        cache.insert(&n.to_string(), None);
+    }
+    assert!(cache.get("0").is_some());
+    cache.insert("16", None);
+    assert!(cache.get("1").is_none());
+    assert!(cache.get("0").is_some());
+    let big = "a".repeat(5 << 20);
+    cache.insert(&big, None);
+    let other = "b".repeat(4 << 20);
+    cache.insert(&other, None);
+    assert!(cache.get(&big).is_none());
+    let huge = "c".repeat(8 << 20);
+    cache.insert(&huge, None);
+    assert!(cache.get(&huge).is_none());
+    assert!(cache.get(&other).is_some());
+}
+
+#[test]
+fn a_change_of_work_or_private_choices_discards_even_equal_graphs() {
+    let source = evaluation(PROFILES[0], &["en"]);
+    let base = serde_json::to_vec(&source.ranking_base()).unwrap();
+    let inputs = serde_json::to_vec(&source.word_inputs(&word())).unwrap();
+    let ranker = PersonalRanker::new(&base).unwrap();
+    for (work, issuer) in [(1000, 1), (999, 1), (999, 2)] {
+        let overlay = json!({
+            "version": 2, "base_view": "view", "work": work, "public_shun_issuer": format!("ed25519:{issuer:064x}"),
+            "root_changes": [], "trust": [], "blocked": []
+        });
+        for attempts in [1, 0] {
+            GRAPH_ATTEMPTS.set(0);
+            let bytes = ranker
+                .rank(
+                    &word(),
+                    &inputs,
+                    Some(overlay.to_string().into_bytes()),
+                    None,
+                )
+                .unwrap();
+            assert_eq!(GRAPH_ATTEMPTS.get(), attempts);
+            let result: Value = serde_json::from_str(&bytes).unwrap();
+            assert_eq!(result["calculation"]["budget"], work);
+        }
+    }
+}
+
+#[test]
+fn refusal_and_outside_reviewer_change_only_the_affected_graph() {
+    for profile in PROFILES {
+        let source = evaluation(profile, &["en"]);
+        let base = source.ranking_base();
+        let ranker = PersonalRanker::new(&serde_json::to_vec(&base).unwrap()).unwrap();
+        for (language, visitor, expected) in [
+            ("en", false, 1),
+            ("de", false, usize::from(profile == PROFILES[0])),
+            ("de", true, 1),
+            ("en", false, 0),
+        ] {
+            let mut inputs = evaluation(profile, &[language]).word_inputs(&word());
+            if visitor {
+                inputs
+                    .judgments
+                    .get_mut(&definition(1))
+                    .unwrap()
+                    .insert("visitor".into(), jvc_state::Judgment::Bless);
+            }
+            let full = Evaluation::from_ranking_inputs(&base, &word(), &inputs).unwrap();
+            let reference = rank_word_state(&full, &word(), None).unwrap();
+            GRAPH_ATTEMPTS.set(0);
+            let bytes = serde_json::to_vec(&inputs).unwrap();
+            let result = ranker.rank(&word(), &bytes, None, None).unwrap();
+            assert_eq!(result, reference.to_string());
+            assert_eq!(GRAPH_ATTEMPTS.get(), expected, "{profile} {language}");
+        }
     }
 }

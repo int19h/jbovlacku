@@ -2331,6 +2331,10 @@ These summaries come from the server's own snapshot. They do not prove network-w
 ### Ranking inputs
 
 A client can rank the publications of one word on the device with a private overlay. It needs two public objects from its home server.
+The personal worker reuses credit across words only for the same snapshot, logical inventory, view, base, reader and private choices.
+It keeps up to 16 graphs and 8 MiB per ranker. A change of private choices clears the credit for that ranker.
+The browser keeps this credit in memory.
+
 The ranking base holds the inputs that do not depend on a word. The word inputs hold those of one word.
 Every field comes from signed public records or from the server's public interpretation of them.
 Neither request takes an overlay or any other private choice.
