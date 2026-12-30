@@ -1401,11 +1401,11 @@ test("a long signing-history read waits one second, speaks once, and moves nothi
   await page.goto("/trust");
   await secondPage;
   const notice = page.getByRole("region", { name: "Signing history" });
+  // Within the first second, the notice stays hidden.
+  await expect(notice).toBeHidden();
   const radio = page.getByRole("radio", { name: "Mine: site view + my choices" });
   await expect(radio).toBeVisible();
   const radioTopBefore = (await radio.boundingBox())!.y;
-  // Within the first second, the notice stays hidden.
-  await expect(notice).toBeHidden();
   await expect(notice).toBeVisible({ timeout: 3000 });
   await expect(notice).toContainText(
     "Loading your signing history. Saved 1 record.",
@@ -1440,9 +1440,11 @@ test("a signing-history read that stops within one second shows its cause and Re
   const { identity, head, pages } = await seedSelectedHistory(page, 98, 2);
   await watchHistoryLayoutAndSpeech(page);
   let fail = true;
-  await page.route("**/api/v1/identity-heads/**", (route) =>
-    route.fulfill({ json: { snapshot, identity, heads: [head], next: null } }),
-  );
+  let readStarted = 0;
+  await page.route("**/api/v1/identity-heads/**", (route) => {
+    if (!readStarted) readStarted = Date.now();
+    return route.fulfill({ json: { snapshot, identity, heads: [head], next: null } });
+  });
   await page.route("**/api/v1/identities/**/activity?**", async (route) => {
     const after = new URL(route.request().url()).searchParams.get("after");
     if (after && fail)
@@ -1462,11 +1464,11 @@ test("a signing-history read that stops within one second shows its cause and Re
       },
     });
   });
-  const started = Date.now();
   await page.goto("/trust");
   const notice = page.getByRole("region", { name: "Signing history" });
   await expect(notice).toBeVisible();
-  const elapsed = Date.now() - started;
+  const elapsed = Date.now() - readStarted;
+  expect(readStarted).toBeGreaterThan(0);
   expect(elapsed).toBeLessThan(950);
   await expect(notice).toContainText("History load stopped. Saved 1 record.");
   await expect(notice).toContainText("History server temporarily unavailable.");
