@@ -326,8 +326,6 @@ export interface Draft extends TypedFields {
   sources: DraftSource[];
   labels: string[];
   operands: DraftOperand[];
-  /** Core-valid parent definition text with no visible text, preserved when unedited. */
-  parentText?: RichText;
   parents: string[];
   /** Set when the draft revises an imported publication. */
   revisedImport: { event: string; source: string } | null;
@@ -2004,10 +2002,7 @@ export function draftToBody(input: Draft, sourceNumbers?: number[]): {
     value: text,
     local: true,
   });
-  const retainedParentText =
-    draft.parentText !== undefined &&
-    JSON.stringify(draft.text) === JSON.stringify(draft.parentText);
-  if (!retainedParentText && !richHasVisibleText(draft.text))
+  if (!richHasVisibleText(draft.text))
     problems.push({
       field: "text",
       message: "Write the definition.",
@@ -2501,9 +2496,6 @@ export function draftFromBody(
     kind: body.classification.kind,
     selmaho: [...body.classification.selmaho],
     text: structuredClone(body.text),
-    ...(richHasVisibleText(body.text)
-      ? {}
-      : { parentText: structuredClone(body.text) }),
     structured: true,
     frameMode: frame ? frame.arity.mode : "none",
     fixedZeroApproved: frame?.arity.mode === "fixed" && frame.arity.count === 0,

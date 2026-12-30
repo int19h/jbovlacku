@@ -139,27 +139,13 @@ export function identityLink(
   anchor.className = "identity-link";
   if (!explicit) {
     actsOn(anchor, ["identity", identity], !cached);
-    anchor.dataset.publicIdentity = identity;
-    if (!cached && options.resolve !== false) {
-      let version = profileVersions.get(identity);
-      if (!version) profileVersions.set(identity, (version = Symbol()));
+    if (!cached && options.resolve !== false)
       void identityProfile(identity)
         .then((response) => {
-          if (profileVersions.get(identity) !== version) return;
-          const next = profileName(response) ?? shortIdentity(identity);
-          const target = anchor.querySelector("bdi");
-          if (target) target.textContent = next;
-          if (typeof document !== "undefined")
-            for (const live of document.querySelectorAll<HTMLAnchorElement>(
-              "a.identity-link[data-public-identity]",
-            )) {
-              if (live.dataset.publicIdentity !== identity) continue;
-              const bdi = live.querySelector("bdi");
-              if (bdi) bdi.textContent = next;
-            }
+          const next = profileName(response);
+          if (next) label.textContent = next;
         })
         .catch(() => {});
-    }
   }
   return anchor;
 }

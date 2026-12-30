@@ -30,12 +30,10 @@ export function actsOn<T extends Element>(
   keepContent = false,
 ): T {
   keys.set(node, JSON.stringify(meaning));
-  stated.add(node);
-  if (keepContent) keptContent.add(node);
+  if (!keepContent) stated.add(node);
   return node;
 }
 const stated = new WeakSet<Node>();
-const keptContent = new WeakSet<Node>();
 /** Gives a key to `node` and to each element in it. */
 function name(node: Node, meaning = false) {
   if (!(node instanceof Element)) return;
@@ -177,10 +175,7 @@ function merge(parent: Element, nodes: Node[]) {
     const kept = key === undefined ? undefined : old.get(key);
     if (!kept) return node as ChildNode;
     old.delete(key!);
-    if (
-      !kept.matches(controls) ||
-      (kept.matches("a") && stated.has(kept) && !keptContent.has(node))
-    )
+    if (!kept.matches(controls) || (kept.matches("a") && stated.has(node)))
       merge(kept, [...node.childNodes]);
     return kept;
   });

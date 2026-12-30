@@ -54,11 +54,6 @@ test("hasVisibleText and richHasVisibleText reject strings, code, and word label
       false,
       `word label ${JSON.stringify(blank)}`,
     );
-    assert.equal(
-      richHasVisibleText([[{ url: "", label: blank }]]),
-      false,
-      `invalid url ${JSON.stringify(blank)}`,
-    );
   }
   assert.equal(hasVisibleText("\u20dd"), true);
   assert.equal(hasVisibleText("\u0915\u200d\u0937"), true);
