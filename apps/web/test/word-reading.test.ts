@@ -3023,6 +3023,53 @@ test("place conversions and converted cards isolate author glosses and text in b
   await expect(convRow.locator("bdi[lang='ar']")).toHaveText([rtlGloss, senseText]);
 });
 
+test("the repeated-place note reads as running text on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const record = await build(page, definitionRecord, (make) =>
+    make(77, 4, { language: "jbo", spelling: "simxu" }, "en", {
+      text: [[1, " and ", 2, " act together."]],
+      frame: {
+        role: "predicate",
+        arity: { mode: "variadic", minimum: 2 },
+        places: [{ index: 1 }, { index: 2 }],
+        tail: {
+          from: 3,
+          description: [["further members who take part in each round of the shared group activity"]],
+          type_hints: [],
+        },
+      },
+    }),
+  );
+  await openConversion(page, record, "se");
+  const note = page.locator(".place-strip > .meta");
+  const expected =
+    "places 3 and on: further members who take part in each round of the shared group activity";
+  await expect(note).toBeVisible();
+  expect(await note.textContent()).toBe(expected);
+  const { copied, lineOffset } = await note.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const copied = selection.toString();
+    selection.removeAllRanges();
+
+    const prefix = element.firstElementChild!.firstChild!;
+    const description = element.querySelector("bdi")!.firstChild!;
+    const colon = prefix.textContent!.indexOf(":");
+    range.setStart(prefix, colon);
+    range.setEnd(prefix, colon + 1);
+    const colonTop = range.getBoundingClientRect().top;
+    range.setStart(description, 0);
+    range.setEnd(description, "further".length);
+    return { copied, lineOffset: Math.abs(range.getBoundingClientRect().top - colonTop) };
+  });
+  expect.soft(copied).toBe(expected);
+  expect(lineOffset).toBeLessThan(1);
+});
+
 test("exact conversion aligns site omission notice and personal failure details and retry with definition page", async ({ page }) => {
   await page.goto("/definition/" + fixture().definitions.cukta1);
   await page.getByText("Place conversions", { exact: true }).click();
