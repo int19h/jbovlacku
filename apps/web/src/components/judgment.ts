@@ -23,7 +23,7 @@ import {
   unknownRegister,
   type RegisterState,
 } from "../data/history.ts";
-import type { OutboxItem } from "../data/store.ts";
+import { ownEvidence, type OutboxItem } from "../data/store.ts";
 import { announce, judgmentLabel } from "../data/delivery-summary.ts";
 import { RANKING_OMITTED } from "./localview.ts";
 import { getEnvelope, getWord } from "../data/api.ts";
@@ -419,8 +419,10 @@ export function scoreDetails(
   const paint = () => {
     paintSummary();
     if (!details.open) return;
+    const refocus = body.contains(document.activeElement);
     const score = current();
     body.replaceChildren();
+    if (refocus) summary.focus({ preventScroll: true });
     if (!options.noRank && options.status === "deprecated" && !options.conversionSpelling)
       body.append(
         p(
@@ -449,10 +451,7 @@ export function scoreDetails(
     }
     if (!score) {
       body.append(
-        p(
-          "Unavailable. The server could not compute this score. No numeric score is assumed.",
-          "small",
-        ),
+        p("Score unavailable. No numeric score is assumed.", "small"),
       );
       if (options.calculation === null)
         body.append(
@@ -532,14 +531,7 @@ export function scoreDetails(
           slot.replaceChildren();
           if (!detailed?.reviewers) {
             slot.append(
-              p(
-                score.direct_reviewers === 0
-                  ? "No judgments yet."
-                  : options.conversionSpelling
-                    ? "Reviewer details are unavailable for this spelling."
-                    : "This server does not supply reviewer details.",
-                "meta",
-              ),
+              p("Reviewer details are unavailable for this result.", "meta"),
             );
             return;
           }
@@ -755,6 +747,7 @@ async function conflictBranches(
       const envelope = local
         ? (JSON.parse(local.transport).envelope as Envelope)
         : ((await app.store.get<Envelope>("ownhistory", id)) ??
+          (await app.store.ownPages(ownEvidence, id))[0] ??
           (await getEnvelope(id)));
       const value = envelope.header.action.value;
       label =

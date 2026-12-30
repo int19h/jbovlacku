@@ -834,6 +834,7 @@ test("a record page takes a cutoff only from the answer that it shows", async ({
     });
   });
   await page.goto("/about");
+  await expect(page.locator("#main h1")).toBeVisible();
   await page.evaluate(async () => {
     const { setPreferredView } = await import(String("/src/data/api.ts"));
     setPreferredView("jve1:" + "1".repeat(64));

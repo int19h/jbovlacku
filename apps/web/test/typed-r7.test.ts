@@ -298,12 +298,14 @@ for (const mode of ["ordinary", "revision"] as const)
     await page.evaluate(async () => {
       const { LocalStore } = await import(String("/src/data/store.ts"));
       await new LocalStore().put("packages", "en", {
+        search_view: "jve1:" + "a".repeat(64),
         snapshot: "sha256:" + "a".repeat(64),
-        version: 2,
+        version: 3,
         entries: [
           ["bangu", "bau"],
           ["clani", "cla"],
         ].map(([spelling, rafsi], index) => ({
+          search_status: "active",
           event: "jve1:" + String(index).repeat(64),
           word: { language: "jbo", spelling },
           language: "en",

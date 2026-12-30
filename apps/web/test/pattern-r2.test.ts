@@ -4,9 +4,11 @@ import { resolve } from "node:path";
 import { installSearchWorkerGate } from "./pattern-worker-gate.ts";
 const corePath = `/@fs${resolve("packages/core/src/browser.ts")}`;
 const pkg = (spellings: string[], rafsi: string[][] = []) => ({
-  version: 2,
+  search_view: "jve1:" + "a".repeat(64),
+  version: 3,
   snapshot: "sha256:" + "a".repeat(64),
   entries: spellings.map((spelling, index) => ({
+    search_status: "active",
     event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
     word: { language: "jbo", spelling },
     language: "en",

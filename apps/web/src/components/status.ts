@@ -168,7 +168,8 @@ function decide(
   word: WordResponse,
 ): Decision {
   const { id, header } = envelope;
-  const chain = keyChain(history);
+  const native = header.issuer === history.identity;
+  const chain = native ? [history.identity] : keyChain(history);
   const heads = statusChoices(history, id);
   const values = new Set(heads.map((head) => head.value));
   const covered = status.frontier.every((event) => {
@@ -199,10 +200,9 @@ function decide(
   };
   if (!controllable(status)) return decision;
   const proved =
-    history.complete &&
     history.events.has(id) &&
-    chain.includes(header.issuer) &&
-    chain.at(-1) === status.controller;
+    (native ? (history.currentComplete ?? history.complete) :
+      history.complete && chain.includes(header.issuer) && chain.at(-1) === status.controller);
   if (actor !== undefined && actor !== status.controller) return decision;
   if (!proved || actor === undefined)
     return { ...decision, problem: "unconfirmed" };
@@ -433,7 +433,7 @@ export function definitionStatus(
   const readDecision = async (): Promise<Decision | null> => {
     const identity = app.session.identity;
     if (!identity) return null;
-    const history: OwnHistory = (await app.own.history()) ?? {
+    const history: OwnHistory = (await app.own.history(header.issuer !== identity)) ?? {
       identity,
       snapshot: null,
       frontier: [],
@@ -581,6 +581,7 @@ export function definitionStatus(
             action: { kind: "status.set", target: id, value },
             body: null,
             label: { subject: spelling },
+            currentAuthor: header.issuer,
             async checkHistory(history) {
               const now = await decideAt(history, identity).catch((error) => {
                 throw snapshotExpired(error) ? new Error(REFUSED) : error;

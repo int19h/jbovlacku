@@ -119,9 +119,17 @@ async function fixture(page: Page) {
   expect(unchanged.rafsi).toEqual(baseline.rafsi);
 }
 const pkgScript = () => ({
+  version: 3,
+  search_view: "jve1:" + "a".repeat(64),
   snapshot: "sha256:" + "a".repeat(64),
   entries: [
     {
+      issuer: "ed25519:" + "a".repeat(64),
+      notes: false,
+      rafsi: [],
+      attribution: null,
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + "b".repeat(64),
       word: { language: "jbo", spelling: "bangu" },
       language: "en",
@@ -294,15 +302,23 @@ test("browser and server agree on every headword and rafsi pattern and preserve 
   await expect(page.getByText(/words claim b\*/)).toHaveCount(0);
 });
 
-test("pattern show all keeps stable order and version 1 discloses missing rafsi data", async ({
+test("pattern show all keeps stable order", async ({
   page,
 }) => {
   await page.goto("/");
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "en", {
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "a".repeat(64),
       entries: Array.from({ length: 27 }, (_, index) => ({
+        issuer: "ed25519:" + "a".repeat(64),
+        notes: false,
+        rafsi: [],
+        attribution: null,
+        rafsi_complete: true,
+        search_status: "active",
         event: "jve1:" + index.toString(16).padStart(64, "0"),
         word: { language: "jbo", spelling: "ba" + "a".repeat(index) + "b" },
         language: "en",
@@ -325,7 +341,7 @@ test("pattern show all keeps stable order and version 1 discloses missing rafsi 
     page.getByText(
       "This package has no rafsi data. Pattern results cover headwords only.",
     ),
-  ).toBeVisible();
+  ).toHaveCount(0);
   const first = await page.locator("article.hit .hw").allTextContents();
   await page.getByRole("button", { name: "Show all", exact: true }).click();
   await expect(page.locator("article.hit")).toHaveCount(27);
@@ -334,19 +350,20 @@ test("pattern show all keeps stable order and version 1 discloses missing rafsi 
   expect(new Set(all).size).toBe(27);
 });
 
-test("rafsi lookup reports version 1 metadata as unavailable", async ({
+test("rafsi lookup reports missing packages", async ({
   page,
 }) => {
   await page.route("**/api/v1/manifest", async (route) => {
     const response = await route.fetch();
     const manifest = await response.json();
+    manifest.packages = [];
     manifest.package_versions = [];
     await route.fulfill({ response, json: manifest });
   });
   await page.goto("/rafsi/b*");
   await expect(
     page.getByText(
-      "Rafsi lookup needs a usable version 2 search package. Rafsi coverage is unknown.",
+      "Rafsi lookup needs a usable search package. Rafsi coverage is unknown.",
     ),
   ).toBeVisible();
   await expect(page.getByText(/No retained claim assigns/)).toHaveCount(0);
@@ -364,10 +381,12 @@ test("a padded rafsi pattern at the cap still finds its word", async ({
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "en", {
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "a".repeat(64),
-      version: 2,
+      version: 3,
       entries: [
         {
+          search_status: "active",
           event: "jve1:" + "1".repeat(64),
           word: { language: "jbo", spelling: "cukta" },
           language: "en",
@@ -563,6 +582,12 @@ test("legal long headwords exhaust the corpus budget without partial hits and th
     );
     const long = "a".repeat(254) + "b";
     const entries = Array.from({ length: 25_000 }, (_, index) => ({
+      issuer: "ed25519:" + "a".repeat(64),
+      notes: false,
+      rafsi: [],
+      attribution: null,
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + index.toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling: index === 0 ? "a" : long },
       language: "en",
@@ -571,7 +596,7 @@ test("legal long headwords exhaust the corpus budget without partial hits and th
       classification: { kind: "other", selmaho: [] },
       body: null,
     }));
-    const pkg = { snapshot: "sha256:" + "a".repeat(64), entries };
+    const pkg = { version: 3, search_view: "jve1:" + "a".repeat(64), snapshot: "sha256:" + "a".repeat(64), entries };
     let code = "",
       message = "";
     try {
@@ -602,6 +627,7 @@ async function cachedRafsiRows(page: Page, count: number, rafsiCount: number) {
       await core.initializeCore();
       const { LocalStore } = await import(String("/src/data/store.ts"));
       const entries = Array.from({ length: count }, (_, index) => ({
+        search_status: "active",
         event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
         word: { language: "jbo", spelling: "ba" + "a".repeat(index) + "b" },
         language: "en",
@@ -623,8 +649,9 @@ async function cachedRafsiRows(page: Page, count: number, rafsiCount: number) {
         ),
       }));
       await new LocalStore().put("packages", "en", {
+        search_view: "jve1:" + "a".repeat(64),
         snapshot: "sha256:" + "a".repeat(64),
-        version: 2,
+        version: 3,
         entries,
       });
     },
@@ -659,9 +686,11 @@ test("rafsi package rows group accent displays by word ID in the real worker", a
     await core.initializeCore();
     const { wordsWithRafsi } = await import(String("/src/pages/rafsi.ts"));
     const cached = {
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "a".repeat(64),
-      version: 2,
+      version: 3,
       entries: ["dján", "djan"].map((spelling, index) => ({
+        search_status: "active",
         event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
         word: { language: "jbo", spelling },
         language: "en",
@@ -682,7 +711,7 @@ test("rafsi package rows group accent displays by word ID in the real worker", a
         storageAvailable: true,
       },
       store: {
-        keys: async () => ["en"],
+        packageLanguages: async () => ["en"],
         get: async () => cached,
         packageRevisionOf: async () => undefined,
         put: async () => true,
@@ -937,8 +966,9 @@ for (const compact of [false, true])
       const store = new LocalStore();
       const view = "jve1:" + "a".repeat(64);
       await store.put("packages", "en", {
+        search_view: "jve1:" + "a".repeat(64),
         snapshot: "sha256:" + "b".repeat(64),
-        version: 2,
+        version: 3,
         ...(compact ? { search_view: view } : {}),
         entries: [
           {
@@ -954,7 +984,7 @@ for (const compact of [false, true])
             rafsi: [],
             rafsi_complete: true,
             attribution: null,
-            search_status: compact ? "active" : { view, status: "active" },
+            search_status: "active",
           },
         ],
       });

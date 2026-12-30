@@ -994,7 +994,7 @@ test("Undo of a conflict between two keys of one person clears each key", async 
             })
           ).envelope,
         );
-      await new LocalStore().recordBranch(backup.identity, events);
+      await (await import(String("/test/seed-own.ts"))).seedOwn(new LocalStore(), backup.identity, events);
     },
     {
       backup: backup as any,
@@ -1184,18 +1184,32 @@ test("a public trust rule shows on the Trust page while its upload is open", asy
 });
 
 test("a history that is not read completely never counts as the whole saved history", async ({
-  page,
+  page: origin, browser,
 }) => {
   const subject = trustSubject();
-  await createIdentity(page);
-  const signed = posts(page);
-  await publicTrust(page, subject);
-  // The manifest names the snapshot before the acceptance until the release.
+  await createIdentity(origin);
+  const signed = posts(origin);
+  await publicTrust(origin, subject);
+  // Only the browser that made the handover knows it before evaluation.
   const manifest = "**/api/v1/manifest";
-  const before = await (await page.request.get("/api/v1/manifest")).json();
+  const before = await (await origin.request.get("/api/v1/manifest")).json();
   const old = (route: Route) => route.fulfill({ json: before });
+  await origin.route(manifest, old);
+  await handover(origin, signed);
+  await openTrust(origin);
+  await expect(undo(trustRow(origin, subject))).toHaveCount(1);
+  const backup = await origin.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    return new LocalStore().get("keys", "selected");
+  });
+  const page = await browser.newPage();
+  await page.goto("/about");
+  await page.evaluate(async (backup) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().installIdentity(backup, "restore");
+  }, backup);
   await page.route(manifest, old);
-  await handover(page, signed);
+  await page.reload();
   const partial = page.getByText(
     "Your history was not read completely. Some of your public choices can be missing from this list.",
   );
@@ -1216,6 +1230,7 @@ test("a history that is not read completely never counts as the whole saved hist
   await expect(undo(trustRow(page, subject))).toHaveCount(1);
   await expect(partial).toHaveCount(0);
   await expect(page.locator("main")).not.toContainText("saved in this browser");
+  await page.close();
 });
 
 test("the number of trusted people adds no request to an identity page or to a later Trust page", async ({

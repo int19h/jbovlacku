@@ -15,6 +15,7 @@ import type { Envelope } from "../model/types.ts";
 import {
   exportLines,
   labelIndex,
+  ownEvidence,
   resolvedLabel,
   type OutboxItem,
 } from "../data/store.ts";
@@ -189,7 +190,8 @@ export async function outboxPage(
     unreadable = failed;
     // Discard needs the graph of the own history. It is as old as the list.
     if (kind === "all" || (kind === "unreadable" && own === undefined))
-      own = await app.store.list<Envelope>("ownhistory").catch(() => null);
+      own = await Promise.all([app.store.list<Envelope>("ownhistory"), app.store.ownPages(ownEvidence)])
+        .then((rows) => rows.flat(), () => null);
     render();
   });
   context.signal.addEventListener("abort", () => unsubscribe());

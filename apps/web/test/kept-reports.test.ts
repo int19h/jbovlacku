@@ -5,6 +5,7 @@ import {
   createSuccessor,
   establishOwnHistory,
   fingerprintText,
+  hold,
   fixture,
   PASSPHRASE,
   settledWord,
@@ -592,10 +593,12 @@ test("the publish page asks again when another tab hands the key over", async ({
       }),
     );
     await store.put("packages", "en", {
-      version: 2,
+      search_view: "jve1:" + "a".repeat(64),
+      version: 3,
       snapshot: "sha256:" + "a".repeat(64),
       entries: [
         {
+          search_status: "active",
           event: "jve1:" + "1".repeat(64),
           word: { language: "jbo", spelling: "cukta" },
           language: "en",
@@ -667,8 +670,9 @@ for (const control of ["Endorse", "Make public", "Undo"] as const)
     }
     const target = page.getByRole("button", { name: control }).first();
     await expect(target).toBeEnabled();
-    await handOver(page);
+    const successor = await handOver(page);
     const before = (await saved(page)).length;
+    const pending = control === "Undo" ? await hold(page, "**/api/v1/identity-heads/**") : null;
     await target.click();
     if (control === "Make public")
       await page
@@ -677,8 +681,18 @@ for (const control of ["Endorse", "Make public", "Undo"] as const)
         .click();
     await expect(status(page)).toContainText("in another tab");
     expect(await saved(page)).toHaveLength(before);
-    // The list belongs to the old key, so its rows go away.
-    if (control === "Undo") await expect(target).toHaveCount(0);
+    // The successor inherits the choice. Only a new press can clear it.
+    if (pending) {
+      await pending.seen;
+      expect(await target.count()).toBe(0);
+      pending.release();
+      await target.click();
+      await unlockNow(page);
+      await expect(target).toHaveCount(0);
+      const clear = (await saved(page)).find(({ envelope }: { envelope: import("../src/model/types.ts").Envelope }) =>
+        envelope.header.issuer === successor && envelope.header.action.value === "clear");
+      expect(clear).toBeDefined();
+    }
     expect(errors).toEqual([]);
   });
 

@@ -16,7 +16,6 @@ import {
   languageTag,
   lexicalKinds,
   type PackageEntry,
-  type PackageEntryV2,
 } from "../model/types.ts";
 
 export const INVALID_PACKAGE_MESSAGE =
@@ -216,7 +215,6 @@ const CLASSIFICATION_FIELDS = ["kind", "selmaho"];
 const GLOSS_FIELDS = ["language", "sense", "text"];
 const ATTRIBUTION_FIELDS = ["account", "author", "dates", "source"];
 const ACCOUNT_FIELDS = ["account", "origin"];
-const LEGACY_STATUS_FIELDS = ["status", "view"];
 
 export const PACKAGE_GLOSS_LIMIT = 8192;
 export const PACKAGE_RAFSI_LIMIT = 64;
@@ -251,27 +249,33 @@ export function requirePackageListShapes(pkg: unknown): void {
     if (!Array.isArray(glosses) || glosses.length > PACKAGE_GLOSS_LIMIT)
       throw new PackageValidationError();
     if (glosses.length < 4) {
-      if (!isDenseArray(glosses, structured)) throw new PackageValidationError();
+      if (!isDenseArray(glosses, structured))
+        throw new PackageValidationError();
     } else if (!checkedLists?.has(glosses)) {
-      if (!isDenseArray(glosses, structured)) throw new PackageValidationError();
+      if (!isDenseArray(glosses, structured))
+        throw new PackageValidationError();
       (checkedLists ??= new Set()).add(glosses);
     }
     if (!isRecord(classification)) throw new PackageValidationError();
     const selmaho = classification.selmaho;
     if (!Array.isArray(selmaho)) throw new PackageValidationError();
     if (selmaho.length < 4) {
-      if (!isDenseArray(selmaho, structured)) throw new PackageValidationError();
+      if (!isDenseArray(selmaho, structured))
+        throw new PackageValidationError();
     } else if (!checkedLists?.has(selmaho)) {
-      if (!isDenseArray(selmaho, structured)) throw new PackageValidationError();
+      if (!isDenseArray(selmaho, structured))
+        throw new PackageValidationError();
       (checkedLists ??= new Set()).add(selmaho);
     }
     if (Object.hasOwn(entry, "rafsi")) {
       if (!Array.isArray(rafsi) || rafsi.length > PACKAGE_RAFSI_LIMIT)
         throw new PackageValidationError();
       if (rafsi.length < 4) {
-        if (!isDenseArray(rafsi, structured)) throw new PackageValidationError();
+        if (!isDenseArray(rafsi, structured))
+          throw new PackageValidationError();
       } else if (!checkedLists?.has(rafsi)) {
-        if (!isDenseArray(rafsi, structured)) throw new PackageValidationError();
+        if (!isDenseArray(rafsi, structured))
+          throw new PackageValidationError();
         (checkedLists ??= new Set()).add(rafsi);
       }
     }
@@ -392,10 +396,6 @@ export function requireSavedRowLists(
   }
 }
 
-export function isV2(entry: PackageEntry): entry is PackageEntryV2 {
-  return "issuer" in entry;
-}
-
 /** Whether a string fits within 128 UTF-8 bytes and contains no lone surrogate. */
 export function fitsComponentSpelling(spelling: string): boolean {
   const len = spelling.length;
@@ -439,8 +439,7 @@ export function rafsiPair(word: string, rafsi: string): string | null {
 export function savedRafsiUnion() {
   const words = new Map<string, readonly string[] | Set<string>>();
   return (id: string, entry: PackageEntry) => {
-    if (!("issuer" in entry)) return;
-    const { rafsi } = entry as PackageEntryV2;
+    const { rafsi } = entry;
     if (!rafsi.length) return;
     const existing = words.get(id);
     if (existing === undefined) {
@@ -477,113 +476,59 @@ export function fitsSavedComponent(component: {
     Array.isArray(component.claims) &&
     component.claims.length <= PACKAGE_RAFSI_LIMIT &&
     isDenseList(component.claims) &&
-    component.claims.every((claim) => isRecord(claim) && validPackageRafsi(claim.rafsi))
+    component.claims.every(
+      (claim) => isRecord(claim) && validPackageRafsi(claim.rafsi),
+    )
   );
 }
 
-const PACKAGE_FIELDS = ["snapshot", "entries"];
-const VERSIONED_PACKAGE_FIELDS = [...PACKAGE_FIELDS, "version"];
+export const PACKAGE_VERSION = 3;
+const PACKAGE_FIELDS = ["snapshot", "entries", "version", "search_view"];
 
-/** Read a package header. An absent value gives null. */
+export function otherPackageFormat(value: unknown): boolean {
+  return isRecord(value) && value.version !== PACKAGE_VERSION &&
+    (Number.isInteger(value.version) ||
+      (value.version === undefined && Array.isArray(value.entries)));
+}
+
+/** Read a package header. Missing packages and other formats count as absent. */
 export function savedPackage(
   value: unknown,
   language?: string,
 ): CachedPackage | null {
-  if (value === undefined) return null;
+  if (value === undefined || otherPackageFormat(value)) return null;
   if (!isRecord(value)) throw new PackageValidationError();
-  const versioned = Object.hasOwn(value, "version");
-  const hasView = Object.hasOwn(value, "search_view");
-  const hasDowngrade = Object.hasOwn(value, "downgrade");
   if (
+    value.version !== PACKAGE_VERSION ||
     (language !== undefined && !languageTag(language)) ||
-    !fields(
-      value,
-      versioned ? VERSIONED_PACKAGE_FIELDS : PACKAGE_FIELDS,
-      Number(hasView) + Number(hasDowngrade),
-    ) ||
-    ((hasView || hasDowngrade) && !versioned) ||
+    !fields(value, PACKAGE_FIELDS) ||
+    !eventId(value.search_view) ||
     !hashId(value.snapshot) ||
-    !Array.isArray(value.entries) ||
-    !(
-      value.version === undefined ||
-      value.version === 1 ||
-      value.version === 2
-    ) ||
-    (hasView && (value.version !== 2 || !eventId(value.search_view))) ||
-    !(
-      value.downgrade === undefined ||
-      value.downgrade === null ||
-      typeof value.downgrade === "string"
-    )
+    !Array.isArray(value.entries)
   )
     throw new PackageValidationError();
   return value as unknown as CachedPackage;
 }
 
-const V1_FIELDS = [
-  "body",
-  "classification",
-  "event",
-  "glosses",
-  "language",
-  "plain_text",
-  "word",
-];
-const V2_FIELDS = [
+const ROW_FIELDS = [
   "attribution",
   "body",
   "classification",
   "event",
   "glosses",
   "issuer",
-  "language",
-  "notes",
-  "plain_text",
-  "rafsi",
-  "word",
-];
-const V2_FIELDS_COMPLETE = [
-  "attribution",
-  "body",
-  "classification",
-  "event",
-  "glosses",
-  "issuer",
-  "language",
-  "notes",
-  "plain_text",
-  "rafsi",
-  "rafsi_complete",
-  "word",
-];
-const V2_FIELDS_STATUS = [
-  "attribution",
-  "body",
-  "classification",
-  "event",
-  "glosses",
-  "issuer",
-  "language",
-  "notes",
-  "plain_text",
-  "rafsi",
-  "search_status",
-  "word",
-];
-const V2_FIELDS_BOTH = [
-  "attribution",
-  "body",
-  "classification",
-  "event",
-  "glosses",
-  "issuer",
-  "language",
   "notes",
   "plain_text",
   "rafsi",
   "rafsi_complete",
   "search_status",
+  "language",
   "word",
+];
+const CONVERTIBLE_FIELDS = [
+  ...ROW_FIELDS.slice(0, 3),
+  "conversions",
+  ...ROW_FIELDS.slice(3),
 ];
 const LEXICAL_KINDS = new Set<string>(lexicalKinds);
 const STATUSES = new Set<string>(["active", "retired", "ineligible"]);
@@ -626,7 +571,6 @@ function checkIssuerWithHints(
 /** Check one package row. The worker and direct readers use the same rule. */
 export function savedRow(
   entry: unknown,
-  version: 1 | 2 | undefined,
   language: string,
   packageView?: string,
   budget?: SearchRequestBudget,
@@ -657,53 +601,29 @@ export function savedRow(
     )
   )
     throw new PackageValidationError();
-  if (version === 2) {
-    const hasStatus = Object.hasOwn(entry, "search_status");
-    const hasComplete = Object.hasOwn(entry, "rafsi_complete");
-    const v2Names = hasStatus
-      ? hasComplete
-        ? V2_FIELDS_BOTH
-        : V2_FIELDS_STATUS
-      : hasComplete
-        ? V2_FIELDS_COMPLETE
-        : V2_FIELDS;
-    const status = entry.search_status;
-    const issuerOk = checkIssuerWithHints(entry.issuer, hints);
-    if (
-      !fieldsExact(entry, v2Names, cleanProto) ||
-      !issuerOk ||
-      typeof entry.notes !== "boolean" ||
-      !Array.isArray(entry.rafsi) ||
-      entry.attribution === undefined ||
-      !(
-        entry.rafsi_complete === undefined ||
-        typeof entry.rafsi_complete === "boolean"
-      ) ||
-      (packageView !== undefined
-        ? !hasStatus ||
-          (!hints?.viewValidated && !eventId(packageView)) ||
-          typeof status !== "string" ||
-          !STATUSES.has(status)
-        : hasStatus &&
-          (!fieldsExact(status, LEGACY_STATUS_FIELDS, cleanProto) ||
-            !eventId(status.view) ||
-            typeof status.status !== "string" ||
-            !STATUSES.has(status.status)))
-    )
-      throw new PackageValidationError();
-  } else if (
-    !fieldsExact(entry, V1_FIELDS, cleanProto) ||
-    packageView !== undefined
-  ) {
+  if (
+    !fieldsExact(
+      entry,
+      Object.hasOwn(entry, "conversions") ? CONVERTIBLE_FIELDS : ROW_FIELDS,
+      cleanProto,
+    ) ||
+    !checkIssuerWithHints(entry.issuer, hints) ||
+    typeof entry.notes !== "boolean" ||
+    !Array.isArray(entry.rafsi) ||
+    entry.attribution === undefined ||
+    typeof entry.rafsi_complete !== "boolean" ||
+    (!hints?.viewValidated && !eventId(packageView)) ||
+    typeof entry.search_status !== "string" ||
+    !STATUSES.has(entry.search_status)
+  )
     throw new PackageValidationError();
-  }
   return entry as unknown as PackageEntry;
 }
 
 const OBJECT_PROTO = Object.prototype;
 
 /**
- * Single-pass fast path for canonical version 2 rows deserialized by IndexedDB
+ * Single-pass fast path for package rows deserialized by IndexedDB
  * when `Object.prototype` and `Array.prototype` have no enumerable properties.
  * Non-empty structured objects that match an exact own key set cannot be built-in
  * exotic objects (IndexedDB does not serialize expando properties onto Date, Map,
@@ -711,18 +631,17 @@ const OBJECT_PROTO = Object.prototype;
  * is still checked explicitly. Returns `false` for any non-canonical or invalid
  * shape so the caller runs the full `savedRow` check.
  */
-function validateStructuredV2Row(
+function validateStructuredRow(
   entry: unknown,
   language: string,
   checked: SavedRowListCache,
   hints: RowReaderHints,
-): entry is PackageEntryV2 {
+): entry is PackageEntry {
   if (!isRecord(entry)) return false;
-  let kIdx = 0;
-  for (const key in entry) {
-    if (key !== V2_FIELDS_BOTH[kIdx++]) return false;
-  }
-  if (kIdx !== 13) return false;
+  const names = Object.hasOwn(entry, "conversions")
+    ? CONVERTIBLE_FIELDS
+    : ROW_FIELDS;
+  if (!fieldsExact(entry, names, true)) return false;
   if (
     !eventId(entry.event) ||
     entry.language !== language ||
@@ -739,11 +658,15 @@ function validateStructuredV2Row(
 
   const word = entry.word;
   if (!isRecord(word)) return false;
-  kIdx = 0;
+  let kIdx = 0;
   for (const key in word) {
     if (key !== WORD_FIELDS[kIdx++]) return false;
   }
-  if (kIdx !== 2 || word.language !== "jbo" || typeof word.spelling !== "string")
+  if (
+    kIdx !== 2 ||
+    word.language !== "jbo" ||
+    typeof word.spelling !== "string"
+  )
     return false;
 
   const classification = entry.classification;
@@ -856,15 +779,13 @@ export function savedRowReader(
   let previous = "";
   const checked = savedRowListCache();
   const languageValid = languageTag(language);
-  const viewValid =
-    pkg.search_view !== undefined && eventId(pkg.search_view);
+  const viewValid = pkg.search_view !== undefined && eventId(pkg.search_view);
   const cleanProto = hasCleanPrototypes();
   const structured = cleanProto && structuredPackages.has(pkg);
-  const fastStructuredV2 =
+  const fastStructured =
     structured &&
     !listsVerified &&
     budget === undefined &&
-    pkg.version === 2 &&
     languageValid &&
     viewValid;
   const hints: RowReaderHints = {
@@ -878,12 +799,10 @@ export function savedRowReader(
   };
   return (value: unknown) => {
     const row =
-      fastStructuredV2 &&
-      validateStructuredV2Row(value, language, checked, hints)
+      fastStructured && validateStructuredRow(value, language, checked, hints)
         ? value
         : savedRow(
             value,
-            pkg.version,
             language,
             pkg.search_view,
             budget,
@@ -994,15 +913,15 @@ export function savedWordIdBatcher<T>(onItem: (item: T, id: string) => void) {
 
 /** Check rafsi claim unions by canonical core word ID in small core batches. */
 export function savedRafsiClaims(
-  onEntry?: (entry: PackageEntryV2, id: string) => void,
+  onEntry?: (entry: PackageEntry, id: string) => void,
 ) {
   const countRafsi = savedRafsiUnion();
-  const batch = savedWordIdBatcher<PackageEntryV2>((entry, id) => {
+  const batch = savedWordIdBatcher<PackageEntry>((entry, id) => {
     countRafsi(id, entry);
     onEntry?.(entry, id);
   });
   return {
-    add(entry: PackageEntryV2) {
+    add(entry: PackageEntry) {
       if (!entry.rafsi.length) return;
       batch.add(entry.word.spelling, entry);
     },

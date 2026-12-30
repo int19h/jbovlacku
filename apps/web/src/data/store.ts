@@ -8,14 +8,13 @@ import {
   discardedPredecessorReads,
   DISCARDED_PREDECESSOR,
 } from "./outbox-graph.ts";
-import { markStructuredPackage } from "./saved-package.ts";
+import { markStructuredPackage, otherPackageFormat, PACKAGE_VERSION } from "./saved-package.ts";
 import type { Envelope, Transport } from "../model/types.ts";
 import type { Draft } from "../model/draft.ts";
 
 export const ownCheckVersion = 1;
 export type CheckedOwn = Envelope & { ownCheck?: { version: number; valid: boolean } };
 export interface OwnCapture {
-  peer: string;
   snapshot: string | null;
   after: string | null;
   headAfter?: string | null;
@@ -27,6 +26,8 @@ export interface OwnLoad {
   complete?: boolean;
   pending?: OwnCapture;
 }
+const pageRows = (scope: string) => IDBKeyRange.bound([scope], [scope, []]);
+export const ownEvidence = "own-evidence";
 export const ownLoadKey = (identity: string) => `own-load:${identity}`;
 export const OWN_WAIT = "Finish loading your signing history before signing. Retry the history read.";
 export class OwnHistoryChanged extends Error {}
@@ -36,7 +37,7 @@ export function ownLoadConflict(state: OwnLoad | undefined, revision?: string | 
     return "Your signing history changed in this browser. Nothing was saved or sent.";
   return null;
 }
-function advanceOwnLoad(keys: IDBObjectStore, identity: string, state: OwnLoad): OwnLoad {
+export function advanceOwnLoad(keys: IDBObjectStore, identity: string, state: OwnLoad): OwnLoad {
   const next = { ...state, revision: crypto.randomUUID() };
   keys.put(next, ownLoadKey(identity));
   return next;
@@ -340,6 +341,9 @@ export const databaseSteps: readonly DatabaseStep[] = [
   },
   // Tabs with the previous version cannot enforce unfinished history reads.
   () => {},
+  (_, tx) => {
+    tx.objectStore("packages").createIndex("version", "version");
+  },
 ];
 /** The data of this browser belongs to a newer version of the app. */
 export class NewerVersionError extends Error {}
@@ -570,6 +574,22 @@ export class LocalStore {
     for (const value of values) markStructuredPackage(value);
     return keys.map((key, index) => [key, values[index]]);
   }
+  /** List current languages without reading every package into memory. */
+  async packageLanguages(): Promise<string[]> {
+    const db = await this.database;
+    const store = db.transaction("packages").objectStore("packages");
+    const [keys, current] = await Promise.all([
+      idbRequest(store.getAllKeys()),
+      idbRequest(store.index("version").getAllKeys(PACKAGE_VERSION)),
+    ]);
+    // The index also skips damaged values such as null. Keep those visible
+    // for the usual warning. Read only packages missing from the index.
+    const languages: string[] = [];
+    for (const key of keys.map(String))
+      if (current.includes(key) || !otherPackageFormat(await this.get("packages", key)))
+        languages.push(key);
+    return languages;
+  }
   async keys(store: string): Promise<string[]> {
     const db = await this.database;
     return new Promise((resolve, reject) => {
@@ -713,7 +733,7 @@ export class LocalStore {
     const db = await this.database;
     return new Promise((resolve, reject) => {
       const tx = db.transaction(
-        ["outbox", "ownhistory", "heads", "keys"],
+        ["outbox", "ownhistory", "heads", "keys", "meta"],
         "readwrite",
       );
       const outbox = tx.objectStore("outbox");
@@ -721,8 +741,9 @@ export class LocalStore {
       const heads = tx.objectStore("heads");
       const items = outbox.getAll();
       const history = own.getAll();
+      const evidence = tx.objectStore("meta").getAll(pageRows(ownEvidence));
       let failure: Error | undefined;
-      let remaining = 2;
+      let remaining = 3;
       const proceed = () => {
         if (--remaining) return;
         try {
@@ -745,12 +766,9 @@ export class LocalStore {
             );
           if (!item.stopped)
             throw new Error("Stop retrying before you discard this record.");
-          const graph = ownGraph(
-            records,
-            history.result as Envelope[],
-            item.identity,
-          );
-          if (hasOwnDependent(graph, id))
+          const graph = ownGraph(records, history.result, item.identity);
+          if (hasOwnDependent(graph, id) || evidence.result.some(({ header }) =>
+            header.issuer === item.identity && header.previous.includes(id)))
             throw new Error(
               "Later records depend on this record. Resume it or save it as a file.",
             );
@@ -782,6 +800,7 @@ export class LocalStore {
       };
       items.onsuccess = proceed;
       history.onsuccess = proceed;
+      evidence.onsuccess = proceed;
       tx.oncomplete = () => resolve();
       tx.onabort = () =>
         reject(
@@ -1128,6 +1147,7 @@ export class LocalStore {
         }
         keys.put(backup, "selected");
         if (mode === "restore") keys.put(true, `tested:${backup.identity}`);
+        else advanceOwnLoad(keys, backup.identity, { complete: true });
       };
       tx.oncomplete = () => resolve();
       tx.onabort = () =>
@@ -1315,6 +1335,30 @@ export class LocalStore {
     if (conflict) throw new OwnHistoryChanged(conflict);
   }
 
+  async ownPages(scope: string, id?: string): Promise<CheckedOwn[]> {
+    const db = await this.database;
+    return idbRequest(db.transaction("meta").objectStore("meta").getAll(id ? [scope, id] : pageRows(scope)));
+  }
+
+  async saveOwnPages(scope: string, prior: OwnLoad, pending: OwnCapture, rows: CheckedOwn[]): Promise<OwnLoad> {
+    const db = await this.database;
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("meta", "readwrite");
+      const meta = tx.objectStore("meta");
+      const read = meta.get(scope);
+      const next = { pending, revision: crypto.randomUUID() };
+      let conflict = false;
+      read.onsuccess = () => {
+        conflict = read.result?.revision !== prior.revision;
+        if (conflict) return tx.abort();
+        meta.put(next, scope);
+        for (const row of rows) meta.put(row, [scope, row.id]);
+      };
+      tx.oncomplete = () => resolve(next);
+      tx.onabort = () => reject(conflict ? new OwnHistoryChanged() : tx.error);
+    });
+  }
+
   async saveOwnLoad(
     identity: string,
     state: OwnLoad,
@@ -1322,12 +1366,13 @@ export class LocalStore {
     records: CheckedOwn[],
     frontier: string[] | undefined,
     signal: AbortSignal,
+    pages?: { scope: string; revision?: string },
   ): Promise<OwnLoad> {
     const db = await this.database;
     signal.throwIfAborted();
     let restored = false;
     const next = await new Promise<OwnLoad>((resolve, reject) => {
-      const tx = db.transaction(["keys", "heads", "ownhistory", "prefs"], "readwrite");
+      const tx = db.transaction(["keys", "heads", "ownhistory", "prefs", "meta"], "readwrite");
       const keys = tx.objectStore("keys");
       const prefs = tx.objectStore("prefs");
       const own = tx.objectStore("ownhistory");
@@ -1336,18 +1381,24 @@ export class LocalStore {
       const read = keys.get(ownLoadKey(identity));
       let saved: OwnLoad;
       let failure: Error | undefined;
-      read.onsuccess = () => {
-        if (read.result?.revision !== state.revision) {
+      const meta = tx.objectStore("meta");
+      const staged = pages && meta.get(pages.scope);
+      const commit = () => {
+        if (read.result?.revision !== state.revision || staged?.result?.revision !== pages?.revision) {
           failure = new OwnHistoryChanged();
           return tx.abort();
         }
         try {
-          saved = advanceOwnLoad(keys, identity, { ...state, pending, complete: frontier ? true : state.complete });
+          saved = advanceOwnLoad(keys, identity, { ...state, pending, complete: frontier && !pages ? true : state.complete });
+          if (pages) {
+            meta.delete(pages.scope);
+            meta.delete(pageRows(pages.scope));
+          }
         } catch (error) {
           failure = error as Error;
           return tx.abort();
         }
-        if (frontier) {
+        if (frontier && !pages) {
           const heads = tx.objectStore("heads");
           if (frontier.length) heads.put(frontier, identity);
           else heads.delete(identity);
@@ -1359,7 +1410,8 @@ export class LocalStore {
         let left = records.length;
         for (const envelope of records) {
           try {
-            own.put(envelope, envelope.id);
+            if (pages) meta.put(envelope, [ownEvidence, envelope.id]);
+            else own.put(envelope, envelope.id);
           } catch (error) {
             failure = error as Error;
             return tx.abort();
@@ -1377,6 +1429,8 @@ export class LocalStore {
           };
         }
       };
+      read.onsuccess = () => { if (!staged) commit(); };
+      if (staged) staged.onsuccess = commit;
       tx.oncomplete = () => {
         signal.removeEventListener("abort", stop);
         resolve(saved);
@@ -1391,97 +1445,6 @@ export class LocalStore {
   }
 
   onOwnBranchSaved?: (identity: string) => void;
-
-  /** Saves verified server history and clears matching discard markers in one transaction. */
-  async restoreServerOwn(
-    identity: string,
-    envelopes: Envelope[],
-    onCommit?: (revision: string) => void,
-    expectedRevision?: string | null,
-  ): Promise<string[]> {
-    if (!envelopes.length) return [];
-    const checked = envelopes.map((envelope) => checkOwnRecord(identity, envelope));
-    const lifecycle = lifecycleMarkers(identity, checked);
-    const db = await this.database;
-    let restored = false;
-    let committedHeads: string[] = [];
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(
-        ["ownhistory", "outbox", "heads", "keys", "prefs"],
-        "readwrite",
-      );
-      const own = tx.objectStore("ownhistory");
-      const heads = tx.objectStore("heads");
-      const keys = tx.objectStore("keys");
-      const prefs = tx.objectStore("prefs");
-      saveLifecycleMarkers(keys, lifecycle);
-      const load = keys.get(ownLoadKey(identity));
-      const history = own.getAll();
-      const items = tx.objectStore("outbox").getAll();
-      const current = heads.get(identity);
-      const noticeKey = `rediscovered:${identity}`;
-      const notice = prefs.get(noticeKey);
-      const markers = envelopes.map((envelope) =>
-        keys.get(`discarded:${envelope.id}`),
-      );
-      const reads = [history, items, current, notice, load, ...markers];
-      let remaining = reads.length;
-      let failure: Error | undefined;
-      let revision: string;
-      for (const request of reads)
-        request.onsuccess = () => {
-          if (--remaining) return;
-          try {
-            const conflict = ownLoadConflict(load.result, expectedRevision);
-            if (expectedRevision !== undefined && conflict) throw new Error(conflict);
-            const graph = ownGraph(
-              items.result as OutboxItem[],
-              history.result as Envelope[],
-              identity,
-            );
-            const rediscovered = new Set<string>(notice.result ?? []);
-            for (const [index, envelope] of checked.entries()) {
-              own.put(envelope, envelope.id);
-              graph.set(envelope.id, envelope.header.previous);
-              if (markers[index].result) {
-                keys.delete(`discarded:${envelope.id}`);
-                rediscovered.add(envelope.id);
-                restored = true;
-              }
-            }
-            committedHeads = remainingHeads(graph, current.result ?? []);
-            heads.put(committedHeads, identity);
-            revision = advanceOwnLoad(keys, identity, load.result ?? {}).revision!;
-            if (restored) prefs.put([...rediscovered].sort(), noticeKey);
-          } catch (error) {
-            failure =
-              tx.error ??
-              (error instanceof Error
-                ? error
-                : new Error(
-                    "The local history could not be read. Nothing was restored.",
-                  ));
-            try {
-              tx.abort();
-            } catch {}
-          }
-        };
-      tx.oncomplete = () => {
-        onCommit?.(revision);
-        resolve();
-      };
-      tx.onabort = () =>
-        reject(
-          tx.error ??
-            failure ??
-            new Error("Local storage did not restore the public history."),
-        );
-      tx.onerror = () => {};
-    });
-    if (restored) this.onOwnRediscovery?.(identity);
-    this.onOwnBranchSaved?.(identity);
-    return committedHeads;
-  }
 
   /** Claims pending notices once across concurrent tabs. The visible notice stays until dismissed. */
   async takeOwnRediscoveries(identity: string): Promise<string[]> {
@@ -1506,74 +1469,7 @@ export class LocalStore {
     });
   }
 
-  /**
-   * Records own records learned from another peer: the verified envelopes and
-   * the heads they add, in one transaction that merges with the heads stored
-   * meanwhile. Heads that the new records follow are replaced.
-   */
-  async recordBranch(
-    identity: string,
-    envelopes: import("../model/types.ts").Envelope[],
-  ): Promise<void> {
-    if (!envelopes.length) return;
-    const checked = envelopes.map((envelope) => checkOwnRecord(identity, envelope));
-    const lifecycle = lifecycleMarkers(identity, checked);
-    const ids = new Set(envelopes.map((e) => e.id));
-    const predecessors = new Set(envelopes.flatMap((e) => e.header.previous));
-    const db = await this.database;
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(["ownhistory", "heads", "keys"], "readwrite");
-      saveLifecycleMarkers(tx.objectStore("keys"), lifecycle);
-      bumpOwnLoad(tx.objectStore("keys"), identity);
-      const own = tx.objectStore("ownhistory");
-      for (const envelope of checked) own.put(envelope, envelope.id);
-      const heads = tx.objectStore("heads");
-      const request = heads.get(identity);
-      request.onsuccess = () => {
-        const current: string[] = request.result ?? [];
-        heads.put(
-          [
-            ...new Set([
-              ...current.filter((id) => !predecessors.has(id)),
-              ...[...ids].filter((id) => !predecessors.has(id)),
-            ]),
-          ].sort(),
-          identity,
-        );
-      };
-      tx.oncomplete = () => resolve();
-      tx.onabort = () =>
-        reject(tx.error ?? new Error("Local storage did not save the branch."));
-      tx.onerror = () => {};
-    });
-  }
-  /**
-   * Keeps authenticated own envelopes that were fetched from a server, so the
-   * next history load reads them here instead of fetching them again. The
-   * heads are not changed: these records are ancestors of known heads.
-   */
-  async rememberOwn(
-    identity: string,
-    envelopes: import("../model/types.ts").Envelope[],
-  ): Promise<void> {
-    if (!envelopes.length) return;
-    const checked = envelopes.map((envelope) => checkOwnRecord(identity, envelope));
-    const lifecycle = lifecycleMarkers(identity, checked);
-    const db = await this.database;
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(["ownhistory", "keys"], "readwrite");
-      saveLifecycleMarkers(tx.objectStore("keys"), lifecycle);
-      bumpOwnLoad(tx.objectStore("keys"), identity);
-      const own = tx.objectStore("ownhistory");
-      for (const envelope of checked) own.put(envelope, envelope.id);
-      tx.oncomplete = () => resolve();
-      tx.onabort = () =>
-        reject(
-          tx.error ?? new Error("Local storage did not keep the own history."),
-        );
-      tx.onerror = () => {};
-    });
-  }
+
 }
 /** A plain description of a signed record for lists. */
 export function describeTransport(transport: Transport): OutboxLabel {
