@@ -48,6 +48,30 @@ async function guardLocalQuery(
   };
 }
 
+test("a downloaded package finds a word offline", async ({ page, context }) => {
+  await page.goto("/preferences");
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  await expect(page.locator("#app > [role=status]")).toHaveText(
+    "The English search package is saved in this browser.",
+  );
+
+  const search = page.getByLabel("Search words and meanings");
+  const results = page.getByRole("region", { name: "Search results" });
+  // Start the worker while the app files are still available.
+  await search.fill("dictionary");
+  await search.press("Enter");
+  await expect(
+    results.getByRole("link", { name: "vlacku", exact: true }),
+  ).toBeVisible();
+
+  await context.setOffline(true);
+  await search.fill("book");
+  await search.press("Enter");
+  await expect(
+    results.getByRole("link", { name: "cukta", exact: true }),
+  ).toBeVisible();
+});
+
 test("downloaded local search sends nothing and offline signing uses saved history", async ({
   page,
 }) => {

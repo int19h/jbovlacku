@@ -1337,7 +1337,7 @@ Neither test suite reads a real provider key or sends paid inference requests.
 Install the browser test binaries into a task-specific directory, then run the browser tests:
 
 ```sh
-PLAYWRIGHT_BROWSERS_PATH="$PWD/.cache/playwright" npx playwright install chromium firefox
+PLAYWRIGHT_BROWSERS_PATH="$PWD/.cache/playwright" npx playwright install chromium firefox webkit
 PLAYWRIGHT_BROWSERS_PATH="$PWD/.cache/playwright" JVC_TEST_ROOT="$PWD/.cache/browser-tests" npm run test:web
 ```
 
@@ -1347,7 +1347,10 @@ Use `npm run test:web -- --project chromium` for Chromium alone.
 Use `npm run test:web -- --project firefox-editor --project firefox-authoring --project firefox-wizard --project firefox-offline --project firefox-ux --project firefox-ux-word --project firefox-ux-polish --project firefox-ux-polish-settings --project firefox-ux-trust --project firefox-identity --project firefox-publish` for Firefox alone.
 The native composition case uses Chromium's debugging protocol. Firefox keeps the portable composition cases.
 
-GitHub Actions runs native validation, Chromium, Firefox, and the container tests in independent jobs in [the test workflow](../.github/workflows/test.yml).
+The WebKit smoke tests check reading, writing, ranking, and offline search with a warm cache in Playwright's WebKit on Linux.
+Real Safari, touch, and the on-screen keyboard need tests on an iPhone.
+
+GitHub Actions runs native validation, Chromium, Firefox, WebKit, and the container tests in independent jobs in [the test workflow](../.github/workflows/test.yml).
 A push to `main` starts one workflow run on `push` and tests the combined result after a merge.
 Opening, reopening, or pushing to a mergeable pull request starts one workflow run on `pull_request`.
 A branch without an open pull request and a pull request with a merge conflict get no automatic run.
@@ -1375,6 +1378,7 @@ That choice installs the binding tool and does not save the cache.
 
 The `chromium-browser` job runs every Chromium project in six jobs.
 The `firefox-editing-and-authoring` job runs every Firefox project in four jobs.
+The same matrix runs the `webkit` project in one WebKit job.
 A new project runs in the jobs of its browser.
 The workflow does not name the projects.
 `JVC_BROWSER_JOBS` lists the browsers that have jobs.

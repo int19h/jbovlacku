@@ -1,5 +1,5 @@
 import { statusFixture, statusFixtures } from "./status-fixture.ts";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type Route } from "@playwright/test";
 import { openInApp } from "./retire-rig.ts";
 import {
   acceptFirstSignature,
@@ -344,7 +344,7 @@ test("a tied layer gives a reason that holds for every kind of layer", async ({
   await page.goto("/word/brodatest");
   await expect(
     page.getByText(
-      "2 alternatives with unresolved order. The pairwise comparisons do not put the definitions in this group in one order. Every score in this group is zero. Presentation order follows event IDs.",
+      "2 alternatives with unresolved order. The pairwise comparisons do not put the definitions in this group in one order. Every score in this group is zero. The order within this group does not indicate a preference.",
     ),
   ).toBeVisible();
   // The layer may come from a comparison cycle, which this client cannot
@@ -414,7 +414,7 @@ test("the deprecated layer says that its definitions are not ranked against each
   await expect(page.locator("article.definition")).toHaveCount(3);
   await expect(
     page.getByText(
-      "2 alternatives with unresolved order. Retired definitions are not ranked against each other. Presentation order follows event IDs.",
+      "2 alternatives with unresolved order. Retired definitions are not ranked against each other. The order within this group does not indicate a preference.",
     ),
   ).toBeVisible();
 });
@@ -725,23 +725,41 @@ test("phone language tabs show the selected tab, with unclipped focus ring and u
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await manyLanguages(page);
-  await page.goto("/word/jbobautest?lang=all");
   const strip = page.locator(".tabs");
-  await expect(strip.locator(".tab")).toHaveCount(13);
   const current = strip.locator('.tab[aria-current="true"]');
-  await expect(current).toHaveText(/^All/);
-  // Wait for the strip to scroll the selected tab into view.
-  await expect
-    .poll(() =>
-      strip.evaluate((node) => {
-        const box = node.getBoundingClientRect();
-        const tab = node
-          .querySelector('[aria-current="true"]')!
-          .getBoundingClientRect();
-        return tab.left >= box.left - 0.5 && tab.right <= box.right + 0.5;
-      }),
-    )
-    .toBe(true);
+  const inStrip = () => current.evaluate((tab) => {
+    const visible = tab.parentElement!.getBoundingClientRect();
+    const box = tab.getBoundingClientRect();
+    return box.left >= visible.left - 0.5 && box.right <= visible.right + 0.5;
+  });
+  const starting = (route: Route) =>
+    route.fulfill({
+      status: 503,
+      headers: { "retry-after": "1" },
+      json: { code: "starting", message: "The server is starting." },
+    });
+  let ready = false;
+  await page.route("**/api/v1/manifest", (route) =>
+    ready ? route.fallback() : starting(route));
+  const check = expect.configure({ soft: true });
+  for (const [language, label] of [["zh", "Chinese"], ["all", "All"]]) {
+    ready = false;
+    await page.route("**/api/v1/identities/*", starting, { times: 1 });
+    await page.goto(`/word/jbobautest?lang=${language}`);
+    await expect(page.getByRole("region", { name: "Page status" }))
+      .toContainText("The server is starting.");
+    await expect(strip.locator(".tab")).toHaveCount(13);
+    await expect(current).toHaveText(new RegExp(`^${label}`));
+    await expect.poll(inStrip).toBe(true);
+    ready = true;
+    await expect(page.locator("#app > [role=status]"))
+      .toHaveText("The server is ready. This page reads again.");
+    await expect(strip.locator(".tab")).toHaveCount(13);
+    await expect(current).toHaveText(new RegExp(`^${label}`));
+    await check.poll(inStrip, { message: `${label} is visible after recovery` }).toBe(true);
+    await page.keyboard.press("Home");
+    await check.poll(inStrip, { message: `${label} is visible after the first input` }).toBe(true);
+  }
   const geometry = await strip.evaluate((node) => {
     const box = node.getBoundingClientRect();
     const tab = node
@@ -2153,7 +2171,7 @@ for (const key of ["no key", "a key"] as const)
     expect(await order(page)).not.toEqual(before);
     await expect(note).toContainText(
       key === "no key"
-        ? "You have no key in this browser, so no judgments of yours change this order. Definitions follow ranking layers, then event order."
+        ? "You have no key in this browser, so no judgments of yours change this order. Definitions follow ranking layers. Unranked definitions follow event order."
         : "Definitions with your judgments appear first within each ranking layer and within the unranked group.",
     );
   });
@@ -2195,7 +2213,7 @@ test("a selection in the judgments-first explanation survives the scores", async
   release();
   await scored(page);
   await expect(note).toContainText(
-    "Definitions follow ranking layers, then event order.",
+    "Definitions follow ranking layers. Unranked definitions follow event order.",
   );
   expect(await page.evaluate(() => getSelection()!.toString())).toBe("browser");
 });

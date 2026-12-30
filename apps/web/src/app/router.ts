@@ -23,6 +23,12 @@ export interface RenderContext {
   readRetryAttempt?: number;
   /** Back or Forward restores saved result context without repeating inference. */
   restoringHistory?: boolean;
+  /** This render reads the same page again after a start of the server. */
+  again?: boolean;
+  samePage?: boolean;
+  closeReadNotice?: () => void;
+  hasUnsavedChanges?: () => boolean;
+  allowRedraw?: () => boolean | Promise<boolean>;
   /** Focuses a connected page control and preserves it when this render finishes.
    * Returns false for an old render, a reader's focus choice, or an open dialog.
    */
@@ -53,7 +59,7 @@ export function currentRoute(): Route {
 }
 type Listener = (
   route: Route,
-  options: { focusHeading: boolean; restoringHistory?: boolean },
+  options: { focusHeading: boolean; restoringHistory?: boolean; again?: boolean },
 ) => void;
 const listeners = new Set<Listener>();
 /**
@@ -136,15 +142,15 @@ export function onNavigate(listener: Listener) {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
-function emit(focusHeading: boolean, restoringHistory = false) {
+function emit(focusHeading: boolean, restoringHistory = false, again = false) {
   track();
   const route = currentRoute();
   for (const listener of listeners)
-    listener(route, { focusHeading, restoringHistory });
+    listener(route, { focusHeading, restoringHistory, again });
 }
 export function navigate(
   href: string,
-  options: { replace?: boolean; state?: unknown } = {},
+  options: { replace?: boolean; state?: unknown; again?: boolean } = {},
 ) {
   const url = new URL(href, location.href);
   if (url.origin !== location.origin) {
@@ -167,7 +173,9 @@ export function navigate(
         "",
         url.pathname + url.search + url.hash,
       );
-    emit(true);
+    // A page that reads itself again takes the focus only from its heading.
+    const onHeading = document.activeElement?.matches("main h1") ?? false;
+    emit(!options.again || onHeading, false, options.again);
   };
   const verdict = allowed(url.href);
   if (verdict === true) commit();

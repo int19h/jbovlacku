@@ -9,6 +9,7 @@ html {
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
   overflow-wrap: anywhere;
+  scroll-padding-bottom: var(--page-status, 0px);
 }
 body {
   margin: 0;

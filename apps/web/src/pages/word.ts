@@ -209,6 +209,13 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     pressed
       ? new Promise<void>((resolve) => released.push(resolve))
       : Promise.resolve();
+  const rerender = async (dropRecords = false) => {
+    if ((await context.allowRedraw?.()) === false || !context.live()) return;
+    if (dropRecords) clearRecordCache();
+    const url = new URL(location.href);
+    url.searchParams.set("fresh", "1");
+    navigate(url.href, { replace: true });
+  };
   const personal = wantsRankingInputs(app);
   let word: WordResponse;
   try {
@@ -226,9 +233,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       main.append(
         button(
           "Refresh the word",
-          () => {
-            navigate(`${wordPath(spellingHint, requestedLanguage)}&fresh=1`);
-          },
+          () => void rerender(),
           { class: "btn" },
         ),
       );
@@ -238,12 +243,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     main.append(p(describe(error), "small"));
     if (appendReadRetry(main, error, context, app.announce)) return;
     main.append(
-      button("Retry reading", () => {
-        if (!context.live() || context.signal.aborted) return;
-        const url = new URL(location.href);
-        url.searchParams.set("fresh", "1");
-        navigate(url.pathname + url.search, { replace: true });
-      }),
+      button("Retry reading", () => void rerender()),
     );
     return;
   }
@@ -434,13 +434,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   });
   stripWatch.observe(tabs);
   onDisconnect(tabs, () => stripWatch.disconnect(), context.signal);
-  // A retry fetches the word again without the 15-second cache, so content
-  // and scores come from one fresh response.
-  const rerender = () => {
-    const url = new URL(location.href);
-    url.searchParams.set("fresh", "1");
-    navigate(url.pathname + url.search, { replace: true });
-  };
   // Scores under the selected view. In the personal view the page always
   // draws first without scores in the order of the word response. When the
   // local ranking settles, the page updates in place: every definition,
@@ -522,6 +515,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   let restoring = false;
   const remember = () => {
     const held = heldCard();
+    if (context.again && !input && !held) return;
     const card = held ?? (scrollY === 0 ? null : firstVisibleCard());
     place = card ? { card, top: card.getBoundingClientRect().top } : null;
   };
@@ -568,6 +562,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     if (blocks.get(definition)?.dataset.state !== "ready") waitPending();
     void loadDefinition(definition, word.snapshot).then(
       (record) => {
+        const retried = retrying.has(definition);
         if (!acceptTry(definition, generation)) return;
         records.set(definition, record);
         const at = revisions.findIndex(
@@ -575,7 +570,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         );
         if (at >= 0) revisions[at] = record;
         else revisions.push(record);
-        still(() => placeRecord(definition));
+        still(() => placeRecord(definition, retried));
       },
       (error) => {
         if (!acceptTry(definition, generation)) return;
@@ -768,7 +763,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     ? personalScoresNote(app, context, {
         insert: (note) => part.prepend(note),
         order: orderSentence,
-        onRetry: rerender,
+        onRetry: () => void rerender(),
       })
     : null;
   scoresNote?.scheduleNotReady();
@@ -867,7 +862,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         ? "Definitions with your judgments appear first within each ranking layer and within the unranked group. Scores and ranking layers stay the same."
         : "Definitions with your judgments appear first, followed by event order."
       : ranked
-        ? "Definitions follow ranking layers, then event order."
+        ? "Definitions follow ranking layers. Unranked definitions follow event order."
         : "Definitions appear in event order.";
     if (orderText.data !== sentence) orderText.data = sentence;
   };
@@ -983,7 +978,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     const why = deprecated
       ? "Retired definitions are not ranked against each other."
       : `The pairwise comparisons do not put the definitions in this group in one order.${allZero ? " Every score in this group is zero." : ""}`;
-    const sentence = `${plural(size, "alternative")} with unresolved order. ${why} ${myJudgmentsFirst ? "Your judgments appear first within this layer." : "Presentation order follows event IDs."}`;
+    const sentence = `${plural(size, "alternative")} with unresolved order. ${why} ${myJudgmentsFirst ? "Your judgments appear first within this layer." : "The order within this group does not indicate a preference."}`;
     let node = layerNotes.get(layer);
     if (!node) {
       node = p(sentence, "meta layer-note");
@@ -1125,13 +1120,12 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   };
   const beginRetry = (key: string, control: HTMLButtonElement) => {
     if (!context.live()) return false;
-    parkFocus(control);
-    control.disabled = true;
     if (snapshotGone(failureCause.get(key))) {
-      clearRecordCache();
-      rerender();
+      void rerender(true);
       return false;
     }
+    parkFocus(control);
+    control.disabled = true;
     retrying.add(key);
     releaseRecord(key, word.snapshot);
     return true;
@@ -1198,9 +1192,11 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const cardFor = (
     definition: string,
     record: LoadedRecord<DefinitionBody>,
+    retried: boolean,
   ) => {
     const block = definitionBlock(app, record, {
       ...blockOptions(definition),
+      scrollToSource: retried || !context.again,
       resolveAuthor: false,
     });
     block.dataset.key = definition;
@@ -1403,7 +1399,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       refreshRevisionLinks(block, record, revisions, word.snapshot, context.signal);
     }
   };
-  const placeRecord = (definition: string) => {
+  const placeRecord = (definition: string, retried: boolean) => {
     const record = records.get(definition);
     if (!record) return;
     const previous = blocks.get(definition);
@@ -1420,7 +1416,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       );
       return;
     }
-    install(definition, previous, cardFor(definition, record));
+    install(definition, previous, cardFor(definition, record, retried));
   };
   // Ready when every header has arrived or failed, and every text on this
   // page has a row. Until then a higher text can still appear above the rest.

@@ -1,6 +1,6 @@
 //! Non-certified decisions from complete estimates. No host execution lives here.
 use super::{input, Estimate, Graph, Parameters, PreparationError, Ranking, Sum};
-use crate::{Candidate, Eligibility, Limits, RankError, Rational, Verdict};
+use crate::{Candidate, Eligibility, Influence, Limits, RankError, Rational, Verdict};
 use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -97,6 +97,7 @@ pub struct DecisionContext<'a> {
     ranking: &'a Ranking,
     h: f64,
     alpha: f64,
+    influence: Influence,
 }
 impl<'a> DecisionContext<'a> {
     pub fn new(
@@ -167,11 +168,19 @@ impl<'a> DecisionContext<'a> {
         for &w in &ranking.weights {
             interval(w, true)?;
         }
+        let rows = graph.rows.iter().map(|row| row.iter().map(|edge| edge.to));
         Ok(Self {
             graph,
             ranking,
             h: parameters.h,
             alpha: parameters.alpha,
+            influence: Influence::new(
+                graph.q.iter().map(|&q| q > 0.0),
+                rows,
+                graph.refusals.clone(),
+                parameters.h > 0.0,
+                parameters.alpha > 0.0,
+            ),
         })
     }
     fn details(&self) -> GraphMargin {
@@ -406,6 +415,13 @@ impl Score<'_> {
         self.effective_direct_reviewers
     }
 }
+impl Score<'_> {
+    pub fn presentation_kind(&self, kind: StartingKind) -> Option<StartingKind> {
+        let influence = &self.context.influence;
+        (!self.deprecated && influence.no_influential_reviewers(&self.retained)).then_some(kind)
+    }
+}
+
 fn valid_score(s: &Score<'_>) -> Result<()> {
     interval(s.support, true)?;
     interval(s.opposition, true)?;
@@ -959,52 +975,15 @@ fn layers_from_edges(ids: Vec<String>, edges: Vec<Vec<usize>>) -> Result<Layers>
     })
 }
 pub use crate::StartingKind;
-#[derive(Clone, Debug)]
-pub struct Presentation {
-    pub id: String,
-    direct_reviewers: Option<usize>,
-    structural_known_zero: bool,
-    deprecated: bool,
-    pub kind: StartingKind,
-}
-impl Presentation {
-    pub fn from_score(id: String, score: Option<&Score<'_>>, kind: StartingKind) -> Self {
-        let direct_reviewers = score.map(|s| {
-            if id.starts_with("jvv1:") {
-                s.effective_direct_reviewers
-            } else {
-                s.direct_reviewers
-            }
-        });
-        Self {
-            id,
-            direct_reviewers,
-            structural_known_zero: score.is_some_and(|s| {
-                !s.deprecated && direct_reviewers == Some(0) && s.structural_known_zero()
-            }),
-            deprecated: score.is_some_and(|s| s.deprecated),
-            kind,
-        }
-    }
-}
-/// Reorder only known unjudged structural-zero slots inside each complete layer.
-pub fn order_unjudged(layers: &mut Layers, presentation: &[Presentation]) -> Result<()> {
+/// Reorder only slots with no influential judgments in each complete layer.
+pub fn order_unjudged(
+    layers: &mut Layers,
+    kind: impl Fn(&str) -> Option<StartingKind>,
+) -> Result<()> {
     if layers.incomplete {
         return Err(invalid("incomplete layers"));
     }
-    let candidates: Vec<_> = presentation
-        .iter()
-        .map(|item| crate::UnjudgedCandidate {
-            id: item.id.clone(),
-            unjudged_zero: !item.deprecated
-                && item.direct_reviewers == Some(0)
-                && item.structural_known_zero,
-            kind: item.kind,
-        })
-        .collect();
-    let mut next = layers.layers.clone();
-    crate::order_unjudged_layers(&mut next, &candidates).map_err(PreparationError::Graph)?;
-    layers.layers = next;
+    crate::order_unjudged_layers(&mut layers.layers, kind);
     Ok(())
 }
 #[derive(Clone, Debug, PartialEq)]
