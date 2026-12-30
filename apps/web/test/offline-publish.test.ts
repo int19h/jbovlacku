@@ -294,7 +294,7 @@ test("Try now while offline keeps a refused record refused", async ({
   await clearAfterReload(page, 1);
 });
 
-test("a key with no history in this browser does not sign while unreachable", async ({
+test("a key made here can sign its first record while unreachable", async ({
   page,
 }) => {
   await createIdentity(page);
@@ -306,11 +306,8 @@ test("a key with no history in this browser does not sign while unreachable", as
     .getByRole("button", { name: "Endorse" })
     .click();
   await acceptFirstSignature(page, "Sign endorsement");
-  await expect(page.getByRole("status")).toContainText(
-    "Publishing needs a connection the first time this key publishes in this browser.",
-  );
-  expect(await outboxItems(page)).toHaveLength(0);
-  await expect(page.getByRole("link", { name: /not delivered/ })).toBeHidden();
+  await expect.poll(async () => (await outboxItems(page)).length).toBe(1);
+  expect(JSON.parse((await outboxItems(page))[0].transport).envelope.header.previous).toEqual([]);
   await page.context().setOffline(false);
 });
 
@@ -366,29 +363,28 @@ test("Resume while offline resumes a stopped record and it delivers when the net
   await clearAfterReload(page, 1);
 });
 
-test("an empty offline parent list refuses to sign even with local records", async ({
-  page,
-}) => {
-  const identity = (await createIdentity(page)).identity as string;
-  await establishHistory(page);
-  // Remove only the remembered heads. The signed records stay in the
-  // outbox, so a source check passes, but no parent list can be computed.
-  await page.evaluate(async (id) => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    await new LocalStore().delete("heads", id);
-  }, identity);
-  const before = (await outboxItems(page)).length;
-  await page.context().setOffline(true);
-  await page
-    .locator("article.definition")
-    .first()
-    .getByRole("button", { name: "Endorse" })
-    .click();
-  await expect(page.getByRole("status")).toContainText(
-    "Publishing needs a connection the first time this key publishes in this browser.",
-  );
-  expect((await outboxItems(page)).length).toBe(before);
-  await page.context().setOffline(false);
+test("a restored key waits for a home read before signing offline", async ({ page, browser }) => {
+  const backup = await createIdentity(page);
+  const restored = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  try {
+    const fresh = await restored.newPage();
+    await fresh.goto("/identity");
+    await fresh.getByLabel("Backup file").setInputFiles({
+      name: "backup.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(backup)),
+    });
+    await fresh.getByLabel("Backup passphrase").fill(PASSPHRASE);
+    await fresh.getByRole("button", { name: "Open backup locally" }).click();
+    await expect(fresh.getByText("Unlocked", { exact: true })).toBeVisible();
+    await fresh.getByText("Offline signing", { exact: true }).click();
+    await fresh.getByLabel("Sign from history saved in this browser only").check();
+    await openWord(fresh, "cukta");
+    await fresh.locator("article.definition").first().getByRole("button", { name: "Endorse" }).click();
+    await acceptFirstSignature(fresh, "Sign endorsement");
+    await expect(fresh.getByRole("status")).toContainText("Finish loading your signing history before signing.");
+    expect(await outboxItems(fresh)).toHaveLength(0);
+  } finally {
+    await restored.close();
+  }
 });
 
 test("a 503 history read signs from the history saved in this browser", async ({
@@ -899,7 +895,7 @@ for (const initial of ["queued", "refused"] as const)
     await clearAfterReload(next, 1);
   });
 
-test("explicit local-only signing does not sign a first event for a key without history here", async ({
+test("explicit local-only signing saves the first record of a key made here", async ({
   page,
 }) => {
   await createIdentity(page);
@@ -912,10 +908,8 @@ test("explicit local-only signing does not sign a first event for a key without 
     .getByRole("button", { name: "Endorse" })
     .click();
   await acceptFirstSignature(page, "Sign endorsement");
-  await expect(page.getByRole("status")).toContainText(
-    "Publishing needs a connection the first time this key publishes in this browser.",
-  );
-  expect(await outboxItems(page)).toHaveLength(0);
+  await expect.poll(async () => (await outboxItems(page)).length).toBe(1);
+  expect(JSON.parse((await outboxItems(page))[0].transport).envelope.header.previous).toEqual([]);
 });
 
 test("a 503 history read with a large error body still signs from the history saved here", async ({

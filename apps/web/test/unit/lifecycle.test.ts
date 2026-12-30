@@ -179,7 +179,7 @@ test("own registers inherit only the accepted transfer ancestry across two hando
       meta.set(key, value),
     list: async (name: string) =>
       name === "ownhistory" ? [...local.values()] : [],
-    ownPages: async (scope: string) => [...pageRows.get(scope)?.values() ?? []],
+    ownPages: async (scope: string, id?: string) => [...pageRows.get(scope)?.values() ?? []].filter((row) => !id || row.id === id),
     saveOwnPages: async (scope: string, state: object, pending: unknown, events: any[]) => {
       const rows = pageRows.get(scope) ?? new Map();
       for (const event of events) rows.set(event.id, event);
@@ -188,10 +188,16 @@ test("own registers inherit only the accepted transfer ancestry across two hando
       meta.set(scope, next);
       return next;
     },
-    saveOwnLoad: async (issuer: string, state: object, pending: unknown, events: (typeof first)[], frontier?: string[]) => {
-      for (const event of events) local.set(event.id, event);
-      const next = { ...state, pending, revision: crypto.randomUUID() };
-      if (frontier) meta.set(`heads:${issuer}`, frontier);
+    saveOwnLoad: async (issuer: string, state: object, pending: unknown, events: (typeof first)[], frontier?: string[], _signal?: AbortSignal, pages?: { scope: string }) => {
+      const saved = pages ? pageRows.get("own-evidence") ?? new Map() : local;
+      for (const event of events) saved.set(event.id, event);
+      if (pages) {
+        pageRows.set("own-evidence", saved);
+        pageRows.delete(pages.scope);
+        meta.delete(pages.scope);
+      }
+      const next = { ...state, pending, ...(frontier && !pages && { complete: true }), revision: crypto.randomUUID() };
+      if (frontier && !pages) meta.set(`heads:${issuer}`, frontier);
       meta.set(`own-load:${issuer}`, next);
       return next;
     },

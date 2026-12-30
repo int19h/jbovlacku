@@ -23,6 +23,7 @@ import {
 } from "./outbox-graph.ts";
 import {
   describeTransport,
+  advanceOwnLoad,
   bumpOwnLoad,
   ownLoadConflict,
   ownLoadKey,
@@ -286,7 +287,7 @@ export async function queueHandover(
         outbox.put(transfer, transfer.id);
         outbox.put(accept, accept.id);
         bumpOwnLoad(keys, old.identity);
-        bumpOwnLoad(keys, successor.identity);
+        advanceOwnLoad(keys, successor.identity, { complete: true });
         heads.put([transfer.id], old.identity);
         heads.put([accept.id], successor.identity);
         keys.put(successor, "selected");
@@ -368,7 +369,6 @@ export async function queueRecoveryAcceptance(
       heads.get(successor.identity),
       keys.get(`handover-of:${successor.identity}`),
       keys.get(`transfer-known:${old.identity}`),
-      heads.get(old.identity),
       oldLoad,
       successorLoad,
     ];
@@ -398,7 +398,7 @@ export async function queueRecoveryAcceptance(
         }
         keys.put(accept.id, `recovery:${transfer.id}`);
         bumpOwnLoad(keys, old.identity);
-        bumpOwnLoad(keys, successor.identity);
+        advanceOwnLoad(keys, successor.identity, { complete: true });
         keys.put(record, `handover:${old.identity}`);
         keys.put(record, `handover-of:${successor.identity}`);
         keys.put(old, `retired:${old.identity}`);
@@ -407,16 +407,6 @@ export async function queueRecoveryAcceptance(
         tx.objectStore("outbox").put(transferItem, transferItem.id);
         tx.objectStore("outbox").put(accept, accept.id);
         tx.objectStore("ownhistory").put(transfer, transfer.id);
-        // Keep every remembered old branch and add the original transfer as a known reference.
-        heads.put(
-          [
-            ...new Set([
-              ...((reads[7].result as string[] | undefined) ?? []),
-              transfer.id,
-            ]),
-          ].sort(),
-          old.identity,
-        );
         heads.put([accept.id], successor.identity);
       };
     tx.oncomplete = () => resolve();

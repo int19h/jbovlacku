@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { createEvent, identityFromSeed, initializeCore } from "../../../packages/core/src/index.ts";
-import { corePath, createSuccessor, fixture, PASSPHRASE, settledWord, tickHandoverApprovals } from "./helpers.ts";
+import { corePath, createIdentity, createSuccessor, fixture, PASSPHRASE, settledWord, tickHandoverApprovals } from "./helpers.ts";
+import type { SignedGroup } from "../src/app/actions.ts";
 
 const snapshot = "sha256:" + "a".repeat(64);
 const newer = "sha256:" + "b".repeat(64);
@@ -233,7 +234,7 @@ for (const depth of [1, 2]) {
       expect(attempt.parents).toEqual([acceptance.id]);
       expect(attempt.failure).toContain("Finish loading history from your earlier key");
     } else {
-      await expect.soft(page.getByText(/Earlier choices may still be loading/)).toBeVisible({ timeout: 2500 });
+      await expect.soft(page.getByText(/Earlier choices are still loading/)).toBeVisible({ timeout: 2500 });
       await followLink(page, "/trust");
       await followLink(page, "/word/cukta?lang=en");
       for (const id of [middleTarget, currentTarget])
@@ -245,11 +246,19 @@ for (const depth of [1, 2]) {
       expect.soft(cuts).toHaveLength(2);
       await notice.getByRole("button", { name: "Stop" }).click();
       await expect.soft(notice).toContainText("Earlier key history load stopped.", { timeout: 2500 });
+      await expect.soft(page.getByText(/Earlier choices were not loaded/)).toBeVisible({ timeout: 2500 });
       await expect.soft(endorse(currentTarget)).toHaveAttribute("aria-pressed", "true", { timeout: 2500 });
     }
     release();
     if (depth === 1) await expect(notice).toContainText("The test server stopped answering.");
     await expect(notice.getByRole("button", { name: "Retry" })).toBeVisible();
+    if (depth === 2) {
+      await followLink(page, "/identity");
+      await page.getByText("Offline signing", { exact: true }).click();
+      await page.getByLabel("Sign from history saved in this browser only").check();
+      await followLink(page, "/word/cukta?lang=en");
+      await expect.soft(page.getByText(/Earlier choices were not loaded/)).toBeVisible({ timeout: 2500 });
+    }
     stop = false;
     await page.reload();
     const result = await page.evaluate(async ({ corePath, current, target, later }) => {
@@ -271,7 +280,7 @@ for (const depth of [1, 2]) {
       await settledWord(page);
       const ordered = await page.locator("article.definition").evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset.key));
       expect(ordered.indexOf(oldTarget)).toBeLessThan(ordered.indexOf(middleTarget));
-      await expect(page.getByText(/Earlier choices may still be loading/)).toHaveCount(0);
+      await expect(page.getByText(/Earlier choices (are still loading|were not loaded)/)).toHaveCount(0);
     }
     expect(cuts.slice(0, 3)).toEqual([null, [...byKey.get(old)!].sort(ordered)[127].id, cuts[1]]);
     expect(await countSaved(page, old)).toBe(131);
@@ -510,23 +519,52 @@ for (const gap of [false, true]) {
     }, { corePath, passphrase: PASSPHRASE });
     let requests = 0;
     let newest = false;
+    let mirrorNew = false;
     await page.route("**/api/v1/identity-heads/**", (route) => {
       requests++;
       const mirror = route.request().url().includes("/mirror/");
       if (!mirror && !gap) return route.fulfill(busy);
-      return route.fulfill({ json: { identity, snapshot, heads: mirror ? [] : [newest ? child.id : parent.id], next: null } });
+      return route.fulfill({ json: { identity, snapshot, heads: mirror ? (mirrorNew ? [child.id] : gap ? [] : [parent.id]) : [newest ? child.id : parent.id], next: null } });
     });
     await page.route("**/api/v1/{identities/**/activity,events/*}**", (route) => {
       requests++;
+      const url = route.request().url();
+      if (url.includes("/mirror/") && mirrorNew)
+        return route.fulfill({ json: url.includes("/events/") ? child : { identity, snapshot, history: "accepted", envelopes: [parent, child].sort(ordered), next: null } });
       return newest ? route.fulfill(busy) : route.fulfill({ json: { identity, snapshot, history: "accepted", envelopes: [parent], next: null } });
     });
     await page.goto("/identity/transfer");
     const known = page.getByRole("region", { name: "Known history", exact: true });
     await expect(known).toContainText(gap ? "One known head" : "The test server stopped answering");
     if (gap) {
+      mirrorNew = true;
+      await page.reload();
+      await expect(known).toContainText("Mirror: one head, scan complete.");
+      const heads = await page.evaluate(async (identity) => {
+        const { LocalStore } = await import(String("/src/data/store.ts"));
+        const { loadOwnHistory } = await import(String("/src/data/history.ts"));
+        return (await loadOwnHistory(new LocalStore(), identity, { offline: true })).frontier;
+      }, identity);
+      expect.soft(heads).toEqual([parent.id]);
       newest = true;
       await page.reload();
       await expect(known).toContainText("incomplete:");
+    } else {
+      const attempts = await page.evaluate(async ({ corePath, passphrase }) => {
+        await (await import(corePath)).initializeCore();
+        const { LocalStore } = await import(String("/src/data/store.ts"));
+        const { Signer } = await import(String("/src/app/actions.ts"));
+        const { DeliveryEngine } = await import(String("/src/data/delivery.ts"));
+        const { unlockKey } = await import(String("/src/data/keys.ts"));
+        const store = new LocalStore();
+        const backup = await store.get("keys", "selected");
+        const session = { backup, workingKey: await unlockKey(backup, passphrase), store,
+          storageAvailable: true, preferences: { peers: [] }, signingDisabled: async () => null, touch() {} };
+        return Promise.all([true, false].map((offline) => new Signer(session, new DeliveryEngine(store), () => offline)
+          .sign([{ action: { kind: "judgment.set", target: "jve1:" + "d".repeat(64), value: "bless" }, body: null }])
+          .then((group: SignedGroup) => { group.action.release(); return "signed"; }, (error: Error) => error.message)));
+      }, { corePath, passphrase: PASSPHRASE });
+      for (const attempt of attempts) expect.soft(attempt).toContain("Finish loading your signing history");
     }
     await followLink(page, "/identity");
     await page.getByText("Offline signing", { exact: true }).click();
@@ -536,6 +574,8 @@ for (const gap of [false, true]) {
     await expect.soft(known).toContainText("This browser has not finished loading", { timeout: 2500 });
     await followLink(page, `/identity/compromise?key=${encodeURIComponent(identity)}`);
     await expect.soft(page.locator("main")).toContainText("This browser has not finished loading", { timeout: 2500 });
+    await expect.soft(page.getByText("Other records of this key may be missing from this list.")).toBeVisible({ timeout: 2500 });
+    await expect.soft(page.getByRole("heading", { name: "Preview", exact: true })).toBeHidden({ timeout: 2500 });
     expect(requests).toBe(before);
   });
 }
@@ -753,13 +793,98 @@ test("reaching the transfer leaves no unfinished read of the earlier key", async
     const { loadOwnHistory } = await import(String("/src/data/history.ts"));
     const store = new LocalStore();
     const history = await loadOwnHistory(store, identity, { transfer });
+    const ordinary = await loadOwnHistory(store, identity, { offline: true });
     return {
       retained: history.events.has(transfer),
       pending: !!(await store.get("keys", ownLoadKey(identity)))?.pending,
       complete: !!(await store.get("keys", ownLoadKey(identity)))?.complete,
+      ordinary: { complete: ordinary.complete, heads: ordinary.storedHeads },
       staged: (await store.list("meta")).some((entry: any) => entry?.pending),
     };
   }, { corePath, identity, transfer: transfer.id });
   expect(pages).toBe(1);
-  expect(result).toEqual({ retained: true, pending: false, complete: false, staged: false });
+  expect(result).toEqual({ retained: true, pending: false, complete: false, staged: false,
+    ordinary: { complete: false, heads: [] } });
 });
+
+test("a new key and its offline handover are complete when they are saved", async ({ page }) => {
+  const { identity } = await createIdentity(page);
+  const result = await page.evaluate(async ({ identity, passphrase }) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { loadOwnHistory } = await import(String("/src/data/history.ts"));
+    const { createKey, unlockKey } = await import(String("/src/data/keys.ts"));
+    const { outboxItem, queueHandover, signWith } = await import(String("/src/data/lifecycle.ts"));
+    const store = new LocalStore();
+    const old = await store.get("keys", "selected");
+    const read = (key: string) => loadOwnHistory(store, key, { offline: true, committed: true });
+    const initial = await read(identity);
+    await store.installIdentity(old, "restore");
+    const restored = await read(identity);
+    const next = await createKey(passphrase);
+    const transfer = await signWith(await unlockKey(old, passphrase), identity, [], { kind: "identity.transfer", successor: next.backup.identity });
+    const accept = await signWith(next.key, next.backup.identity, [], { kind: "identity.accept", transfer: transfer.envelope.id });
+    await queueHandover(store, {
+      old, successor: next.backup, successorTested: true, expectedHeads: [], expectedRevision: restored.revision,
+      transfer: outboxItem(transfer, transfer.envelope.id, 0, {}), accept: outboxItem(accept, transfer.envelope.id, 1, {}),
+    });
+    const successor = await read(next.backup.identity);
+    return { initial: initial.complete, restored: restored.complete, successor: successor.complete, heads: successor.frontier, accept: accept.envelope.id };
+  }, { identity, passphrase: PASSPHRASE });
+  expect(result).toMatchObject({ initial: true, restored: true, successor: true, heads: [result.accept] });
+});
+
+for (const end of ["finished", "failed", "stopped"]) {
+  test(`an earlier read that ${end} clears its running notice without a subscriber`, async ({ page }) => {
+    const old = seed(181);
+    const current = seed(182);
+    const identity = identityFromSeed(current);
+    const transfer = createEvent(old, [], nonce(1), { kind: "identity.transfer", successor: identity }, null).envelope;
+    const accept = createEvent(current, [], nonce(2), { kind: "identity.accept", transfer: transfer.id }, null).envelope;
+    await freshKey(page);
+    await page.evaluate(async ({ corePath, identity, transfer, accept, snapshot, end }) => {
+      await (await import(corePath)).initializeCore();
+      const { OwnState } = await import(String("/src/app/context.ts"));
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const store = new LocalStore("notice-owner");
+      const { seedOwn } = await import(String("/test/seed-own.ts"));
+      await seedOwn(store, identity, [accept]);
+      let status: any;
+      const output = document.createElement("output");
+      document.body.append(output);
+      const own = new OwnState(store, { identity, storageAvailable: true, subscribe() {} }, () => false, (value: any) => {
+        status = value;
+        output.textContent = value ? value.cause ?? "running" : "finished";
+      });
+      let reached!: () => void;
+      const activity = new Promise<void>((resolve) => { reached = resolve; });
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      const retired = transfer.header.issuer;
+      const event = (url: URL) => decodeURIComponent(url.pathname.split("/").at(-1)!);
+      window.fetch = async (input, options) => {
+        const url = new URL(String(input), location.origin);
+        if (url.pathname.includes("/identity-heads/"))
+          return Response.json({ snapshot, identity: event(url), heads: [event(url) === identity ? accept.id : transfer.id], next: null });
+        if (url.pathname.endsWith("/manifest"))
+          return Response.json({ snapshot, view: accept.id, manifest: {}, packages: [] });
+        if (url.pathname.includes("/events/")) return Response.json(event(url) === accept.id ? accept : transfer);
+        if (!url.pathname.endsWith("/activity"))
+          return Response.json({ snapshot, view: accept.id, identity: retired, actor: retired, successor: identity, suspended: false,
+            profile: { state: "none", claims: [] }, counts: {} });
+        reached();
+        await Promise.race([held, new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(options.signal!.reason), { once: true }))]);
+        return end === "failed" ? Response.json({ code: "busy", message: "The server stopped answering." }, { status: 503 })
+          : Response.json({ snapshot, identity: retired, history: "accepted", envelopes: [transfer], next: null });
+      };
+      void own.registers();
+      await activity;
+      own.navigated();
+      own.invalidate();
+      if (end === "stopped") status.stop();
+      release();
+    }, { corePath, identity, transfer, accept, snapshot, end });
+    await expect(page.locator("output")).toHaveText({
+      finished: "finished", failed: "The server stopped answering.", stopped: "You stopped the history load.",
+    }[end]!, { timeout: 4000 });
+  });
+}

@@ -27,6 +27,7 @@ export interface OwnLoad {
   pending?: OwnCapture;
 }
 const pageRows = (scope: string) => IDBKeyRange.bound([scope], [scope, []]);
+export const ownEvidence = "own-evidence";
 export const ownLoadKey = (identity: string) => `own-load:${identity}`;
 export const OWN_WAIT = "Finish loading your signing history before signing. Retry the history read.";
 export class OwnHistoryChanged extends Error {}
@@ -36,7 +37,7 @@ export function ownLoadConflict(state: OwnLoad | undefined, revision?: string | 
     return "Your signing history changed in this browser. Nothing was saved or sent.";
   return null;
 }
-function advanceOwnLoad(keys: IDBObjectStore, identity: string, state: OwnLoad): OwnLoad {
+export function advanceOwnLoad(keys: IDBObjectStore, identity: string, state: OwnLoad): OwnLoad {
   const next = { ...state, revision: crypto.randomUUID() };
   keys.put(next, ownLoadKey(identity));
   return next;
@@ -713,7 +714,7 @@ export class LocalStore {
     const db = await this.database;
     return new Promise((resolve, reject) => {
       const tx = db.transaction(
-        ["outbox", "ownhistory", "heads", "keys"],
+        ["outbox", "ownhistory", "heads", "keys", "meta"],
         "readwrite",
       );
       const outbox = tx.objectStore("outbox");
@@ -721,8 +722,9 @@ export class LocalStore {
       const heads = tx.objectStore("heads");
       const items = outbox.getAll();
       const history = own.getAll();
+      const evidence = tx.objectStore("meta").getAll(pageRows(ownEvidence));
       let failure: Error | undefined;
-      let remaining = 2;
+      let remaining = 3;
       const proceed = () => {
         if (--remaining) return;
         try {
@@ -745,12 +747,9 @@ export class LocalStore {
             );
           if (!item.stopped)
             throw new Error("Stop retrying before you discard this record.");
-          const graph = ownGraph(
-            records,
-            history.result as Envelope[],
-            item.identity,
-          );
-          if (hasOwnDependent(graph, id))
+          const graph = ownGraph(records, history.result, item.identity);
+          if (hasOwnDependent(graph, id) || evidence.result.some(({ header }) =>
+            header.issuer === item.identity && header.previous.includes(id)))
             throw new Error(
               "Later records depend on this record. Resume it or save it as a file.",
             );
@@ -782,6 +781,7 @@ export class LocalStore {
       };
       items.onsuccess = proceed;
       history.onsuccess = proceed;
+      evidence.onsuccess = proceed;
       tx.oncomplete = () => resolve();
       tx.onabort = () =>
         reject(
@@ -1128,6 +1128,7 @@ export class LocalStore {
         }
         keys.put(backup, "selected");
         if (mode === "restore") keys.put(true, `tested:${backup.identity}`);
+        else advanceOwnLoad(keys, backup.identity, { complete: true });
       };
       tx.oncomplete = () => resolve();
       tx.onabort = () =>
@@ -1315,9 +1316,9 @@ export class LocalStore {
     if (conflict) throw new OwnHistoryChanged(conflict);
   }
 
-  async ownPages(scope: string): Promise<CheckedOwn[]> {
+  async ownPages(scope: string, id?: string): Promise<CheckedOwn[]> {
     const db = await this.database;
-    return idbRequest(db.transaction("meta").objectStore("meta").getAll(pageRows(scope)));
+    return idbRequest(db.transaction("meta").objectStore("meta").getAll(id ? [scope, id] : pageRows(scope)));
   }
 
   async saveOwnPages(scope: string, prior: OwnLoad, pending: OwnCapture, rows: CheckedOwn[]): Promise<OwnLoad> {
@@ -1378,7 +1379,7 @@ export class LocalStore {
           failure = error as Error;
           return tx.abort();
         }
-        if (frontier) {
+        if (frontier && !pages) {
           const heads = tx.objectStore("heads");
           if (frontier.length) heads.put(frontier, identity);
           else heads.delete(identity);
@@ -1390,7 +1391,8 @@ export class LocalStore {
         let left = records.length;
         for (const envelope of records) {
           try {
-            own.put(envelope, envelope.id);
+            if (pages) meta.put(envelope, [ownEvidence, envelope.id]);
+            else own.put(envelope, envelope.id);
           } catch (error) {
             failure = error as Error;
             return tx.abort();

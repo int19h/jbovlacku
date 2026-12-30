@@ -105,13 +105,6 @@ export class Signer {
         label: configured.label === "this server" ? url.host : configured.label,
       };
     }
-    const firstTime = this.offlineSigning()
-      ? "Publishing needs a connection the first time this key publishes in this browser. Clear “Sign from history saved in this browser only” and publish with a connection. Nothing was signed."
-      : "Publishing needs a connection the first time this key publishes in this browser. Nothing was signed.";
-    // Signing from the history saved in this browser needs an own event for
-    // the key there and a parent list that is not empty. Otherwise the
-    // record would be a new first event for a key that may already have
-    // history on a server. Both offline paths use this rule.
     const checked = items.filter((item) => item.checkHistory);
     const enough = checked.length ? (history: OwnHistory) => checked.every(({ action, currentAuthor }) =>
       currentAuthor === identity ||
@@ -125,9 +118,10 @@ export class Signer {
     };
     const localParents = async () => {
       const history = await load(true);
-      if (history.pending || !history.frontier.length || !history.storedHeads.length) {
+      if (!history.currentComplete) {
         this.own?.invalidate();
-        throw new Error(history.pending ? OWN_WAIT : firstTime);
+        throw new Error(history.pending || !this.offlineSigning() ? OWN_WAIT
+          : 'Finish loading your signing history before signing. Clear “Sign from history saved in this browser only” and connect.');
       }
       return history;
     };

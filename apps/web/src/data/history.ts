@@ -17,6 +17,7 @@ import {
 } from "./api.ts";
 import {
   checkOwnRecord,
+  ownEvidence,
   ownCheckVersion,
   ownLoadKey,
   OwnHistoryChanged,
@@ -60,7 +61,7 @@ export interface OwnHistory {
   revision?: string | null;
   pending?: boolean;
   serverHeads?: string[];
-  earlier?: { saved: number; cause: string };
+  earlier?: string;
   currentComplete?: boolean;
   /** Every authenticated own envelope by ID. */
   events: Map<string, Envelope>;
@@ -90,7 +91,7 @@ export type HistoryOptions = {
   signal?: AbortSignal;
   peer?: Peer;
   answered?: () => void;
-  progress?: (saved: number, earlier?: boolean) => void;
+  progress?: (saved: number) => void;
 };
 const REQUEST_MS = 20000;
 export const historyPeer = (peer = selfPeer) => new URL(peer.base, location.origin || "http://localhost").href;
@@ -151,8 +152,7 @@ async function readOwnHistory(
     store.list<CheckedOwn>("ownhistory"),
   ]), storageSignal(options.signal));
   if ((await readState())?.revision !== state.revision) throw new OwnHistoryChanged();
-  const remembered = heads ?? [];
-  let storedHeads = [...remembered].sort();
+  const remembered = [...heads ?? []].sort();
   if (!Array.isArray(remembered) || remembered.some((id) => !eventId(id)))
     throw new Error("Saved own-history head IDs are invalid.");
   const track = (id: string) => {
@@ -174,8 +174,8 @@ async function readOwnHistory(
   const committed = scope || options.committed
     ? ownAncestors({ events: new Map(branches.map((row) => [row.id, row])) }, remembered)
     : null;
-  for (const { id, header, signature, ownCheck } of branches) {
-    if (committed && !committed.has(id)) continue;
+  const evidence = scope || options.committed || options.transfer ? await store.ownPages(ownEvidence) : [];
+  for (const { id, header, signature, ownCheck } of [...branches.filter((row) => !committed || committed.has(row.id)), ...evidence]) {
     const envelope = { id, header, signature };
     if (options.registers || envelope.header.issuer === identity)
       local.set(envelope.id, envelope);
@@ -234,8 +234,7 @@ async function readOwnHistory(
   let { missing, frontier } = walk(observed());
   let snapshot: string | null = null;
   const serverHeads: string[] = [];
-  let complete = !state.pending && missing.length === 0 &&
-    (!!state.complete || (!options.committed && remembered.length > 0));
+  let complete = !!state.complete && !state.pending && !missing.length;
   if (!options.offline) {
     const fresh = !staged.pending;
     let capture: OwnCapture = staged.pending ?? {
@@ -351,11 +350,9 @@ async function readOwnHistory(
         }
         snapshot = capture.snapshot;
         if (scope) verified = walk([]).selected;
-        if (staged.pending || (home && (!state.complete || state.pending)) || unmarked.size || storedHeads.join(" ") !== frontier.join(" ")) {
-          await save(undefined, [...unmarked.values()], frontier);
-          storedHeads = frontier;
-        }
-        complete = true;
+        if (staged.pending || (home && (!state.complete || unmarked.size || remembered.join(" ") !== frontier.join(" "))))
+          await save(undefined, home ? [...unmarked.values()] : [], frontier);
+        complete = !!state.complete && !state.pending && !options.transfer;
         break;
       } catch (error) {
         if (!snapshotExpired(error)) {
@@ -381,7 +378,7 @@ async function readOwnHistory(
   const inherited = new Map<string, string>();
   let earlier: OwnHistory["earlier"];
   const result = () => ({
-    identity, snapshot, frontier, storedHeads, events: verified, inherited, invalidActions,
+    identity, snapshot, frontier, storedHeads: home && !options.offline ? frontier : remembered, events: verified, inherited, invalidActions,
     complete, currentComplete, pending, serverHeads, earlier, revision: state.revision ?? null,
   });
   if (options.registers && !pending) {
@@ -397,28 +394,26 @@ async function readOwnHistory(
     const waiting = "Finish loading history from your earlier key before changing a choice from it.";
     const prefix = () => options.prefix?.({ ...result(), complete: false, events: new Map(verified),
       inherited: new Map(inherited), invalidActions: new Set(invalidActions) });
-    let saved = 0;
     try {
       while (root && !invalidActions.has(root.id) && root.header.action.kind === "identity.accept" && !options.enough?.(result())) {
         const transferId = root.header.action.transfer;
         if (!eventId(transferId)) break;
         const confirmed = links.get(root.id) === transferId;
         if (!snapshot && !confirmed) throw new Error(waiting);
-        const record = local.get(transferId);
-        if (!record) prefix();
-        const checked = record
-          ? branches.find((row) => row.id === transferId && row.ownCheck?.version === ownCheckVersion)?.ownCheck?.valid
-            ?? checkOwnRecord(record.header.issuer, record).ownCheck?.valid
-          : undefined;
-        const transfer = record ? { envelope: record, actionValid: checked }
-          : snapshot ? await getCheckedEnvelope(transferId, snapshot, request) : null;
+        const record: CheckedOwn | undefined = local.get(transferId) ?? (await timed(store.ownPages(ownEvidence, transferId)))[0];
+        let previous = record && await loadOwnHistory(store, record.header.issuer, { offline: true, transfer: transferId, signal: options.signal });
+        let ancestors = previous ? ownAncestors(previous, [transferId], true) : new Map<string, Envelope>();
+        if (snapshot && !ancestors.size) prefix();
+        let transfer;
+        if (record) {
+          const { ownCheck, ...envelope } = record;
+          const checked = ownCheck ?? branches.find((row) => row.id === transferId)?.ownCheck;
+          transfer = { envelope, actionValid: (checked?.version === ownCheckVersion ? checked : checkOwnRecord(envelope.header.issuer, envelope).ownCheck)?.valid };
+        } else if (snapshot) transfer = await getCheckedEnvelope(transferId, snapshot, request);
         if (!transfer) throw new Error(waiting);
         const { issuer: retired, action } = transfer.envelope.header;
         if (!transfer.actionValid || action.kind !== "identity.transfer" ||
             action.successor !== root.header.issuer || issuers.has(retired)) break;
-        const savedHistory = await loadOwnHistory(store, retired, { offline: true, transfer: transferId, signal: options.signal });
-        let ancestors = ownAncestors(savedHistory, [transferId], true);
-        if (!ancestors.size && record) prefix();
         if (snapshot) {
           try {
             const pin = await (evaluated ??= getManifest(request));
@@ -440,33 +435,28 @@ async function readOwnHistory(
           }
         }
         issuers.add(retired);
-        let previous = savedHistory;
-        saved = savedHistory.events.size;
         if (!ancestors.size) {
           if (!snapshot) throw new Error(waiting);
-          const progress = (count: number) => { saved = count; options.progress?.(count, true); };
           const read = options.follow ? options.follow(retired, transferId)
-            : loadOwnHistory(store, retired, { peer: options.peer, signal: options.signal, transfer: transferId, progress });
-          progress(saved);
+            : loadOwnHistory(store, retired, { peer: options.peer, signal: options.signal, transfer: transferId });
           previous = options.signal ? await timed(read, options.signal) : await read;
           ancestors = ownAncestors(previous, [transferId], true);
           if (!ancestors.size) throw new Error(waiting);
         }
         for (const [id, event] of ancestors) {
           verified.set(id, event);
-          if (previous.invalidActions?.has(id)) invalidActions.add(id);
+          if (previous?.invalidActions?.has(id)) invalidActions.add(id);
         }
         inherited.set(root.id, transferId);
         root = rootOf(ancestors.values());
       }
     } catch (error) {
       complete = false;
-      earlier = { saved, cause: error instanceof Error ? error.message : String(error) };
+      earlier = error instanceof Error ? error.message : String(error);
     }
   }
-  const latest = earlier && options.signal?.aborted
-    ? await timed(store.get<OwnLoad>("keys", ownLoadKey(identity))) : await readState();
-  if (latest?.revision !== state.revision) throw new OwnHistoryChanged();
+  if (options.signal?.aborted) throw new OwnHistoryInterrupted(options.signal.reason);
+  if ((await readState())?.revision !== state.revision) throw new OwnHistoryChanged();
   return result();
 }
 /** Follows only the signed predecessors of the supplied tips. */
@@ -508,7 +498,7 @@ export function matchesRegister(
 export interface OwnRegisters {
   /** True when a complete online read confirms that an absent judgment is absent. */
   complete: boolean;
-  earlier?: boolean;
+  earlier?: "loading" | "stopped";
   judgments: Map<string, RegisterState<JudgmentValue>>;
 }
 /** The valid own records of one kind, grouped by register. */
@@ -579,7 +569,7 @@ export function deriveRegisters(
   }
   return {
     complete: history.complete && history.snapshot !== null,
-    ...(history.currentComplete && !history.complete && { earlier: true }),
+    ...(history.currentComplete && !history.complete && { earlier: history.earlier ? "stopped" : "loading" }),
     judgments,
   };
 }

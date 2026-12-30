@@ -171,12 +171,14 @@ export class OwnState {
     if (this.ancestor?.transfer === transfer) return this.ancestor.result;
     this.stopAncestor();
     const controller = new AbortController();
-    const result = loadOwnHistory(this.store, identity, { transfer, signal: controller.signal, progress: (saved) => {
+    const progress = (saved: number) => {
       if (this.ancestor?.result !== result) return;
       this.ancestor.saved = saved;
       this.showProgress({ saved, earlier: true, stop: () => controller.abort(new Error("You stopped the history load.")) }, this.cache ?? undefined);
-    } });
+    };
+    const result = loadOwnHistory(this.store, identity, { transfer, signal: controller.signal, progress });
     this.ancestor = { transfer, controller, result, saved: 0 };
+    progress(0);
     return result;
   }
   private showProgress(status: OwnProgress | null, owner?: OwnRead) {
@@ -193,19 +195,17 @@ export class OwnState {
     const result = loadOwnHistory(this.store, identity, {
       ...options,
       follow: current && options.registers && !options.offline ? (key, transfer) => this.follow(key, transfer) : undefined,
-      progress: (saved, earlier) => {
-        options.progress?.(saved, earlier);
+      progress: (saved) => {
+        options.progress?.(saved);
         if (!visible()) return;
-        const controller = earlier ? this.ancestor?.controller : owner?.controller;
-        this.showProgress({ saved: earlier ? this.ancestor?.saved ?? saved : saved, earlier,
-          stop: controller && (() => controller.abort(new Error("You stopped the history load."))) }, owner);
+        this.showProgress({ saved, stop: owner && (() => owner.controller.abort(new Error("You stopped the history load."))) }, owner);
       },
     }).then((history) => {
       if (visible() && history.earlier) {
-        this.showProgress({ ...history.earlier, saved: this.ancestor?.saved ?? history.earlier.saved, earlier: true }, owner);
+        this.showProgress({ cause: history.earlier, saved: this.ancestor?.saved, earlier: true }, owner);
       } else if (visible() && (!options.offline || (history.currentComplete && !reads.size))) {
         this.loaded++;
-        if (!this.loadStatus?.earlier || (options.registers && !options.enough))
+        if (!this.loadStatus?.earlier || (options.registers && (!options.enough || !this.cache)))
           this.showProgress(null, owner);
       } else if (visible() && history.pending && this.offline() && !reads.size)
         this.showProgress({ saved: history.events.size, cause: "Connect to finish loading your history." });
@@ -291,8 +291,7 @@ export class OwnState {
   /** Reads the history again, for a change of the saved records. */
   invalidate(change: OwnChange = {}, keep?: OwnRead) {
     if (this.cache !== keep) {
-      const identity = this.cache && this.loadStatus?.stop && historyBlocked(this.loadStatus)
-        ? this.session.identity : null;
+      const identity = this.cache && this.loadStatus?.stop ? this.session.identity : null;
       this.cache?.controller.abort();
       if (this.offline()) this.stopAncestor();
       this.cache = identity ? this.read(identity) : null;

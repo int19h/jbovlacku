@@ -157,6 +157,7 @@ function browser(reader: Author, saved: Envelope[] = []) {
   const outbox: Envelope[] = [...saved];
   const fetched = new Map<string, Envelope>();
   const meta = new Map<string, unknown>();
+  if (saved.length) meta.set(`own-load:${reader.identity}`, { complete: true });
   const pageRows = new Map<string, Map<string, any>>();
   let writes = 0;
   const own = () => [...outbox, ...fetched.values()];
@@ -175,7 +176,7 @@ function browser(reader: Author, saved: Envelope[] = []) {
             identity: envelope.header.issuer,
             transport: JSON.stringify({ envelope, body: null }),
           })),
-    ownPages: async (scope: string) => [...pageRows.get(scope)?.values() ?? []],
+    ownPages: async (scope: string, id?: string) => [...pageRows.get(scope)?.values() ?? []].filter((row) => !id || row.id === id),
     saveOwnPages: async (scope: string, state: object, pending: unknown, events: any[]) => {
       const rows = pageRows.get(scope) ?? new Map();
       for (const event of events) rows.set(event.id, event);
@@ -184,9 +185,15 @@ function browser(reader: Author, saved: Envelope[] = []) {
       meta.set(scope, next);
       return next;
     },
-    saveOwnLoad: async (issuer: string, state: OwnLoad, pending: OwnCapture | undefined, events: CheckedOwn[], heads?: string[]) => {
-      for (const event of events) fetched.set(event.id, event);
-      const next = { ...state, pending, complete: heads ? true : state.complete, revision: crypto.randomUUID() };
+    saveOwnLoad: async (issuer: string, state: OwnLoad, pending: OwnCapture | undefined, events: CheckedOwn[], heads?: string[], _signal?: AbortSignal, pages?: { scope: string }) => {
+      const saved = pages ? pageRows.get("own-evidence") ?? new Map() : fetched;
+      for (const event of events) saved.set(event.id, event);
+      if (pages) {
+        pageRows.set("own-evidence", saved);
+        pageRows.delete(pages.scope);
+        meta.delete(pages.scope);
+      }
+      const next = { ...state, pending, complete: heads && !pages ? true : state.complete, revision: crypto.randomUUID() };
       meta.set(`own-load:${issuer}`, next);
       return next;
     },
@@ -753,7 +760,7 @@ test("a read keeps the records of an earlier key that it fetched before it ended
       stop.abort(new DOMException("The deadline passed.", "TimeoutError"));
     return send(...args);
   }) as typeof fetch;
-  assert.equal((await read(stop.signal)).complete, false);
+  await assert.rejects(read(stop.signal), /The deadline passed/);
   globalThis.fetch = send;
   assert.equal(seen, 3);
   // The signed link was confirmed before loading the earlier records.

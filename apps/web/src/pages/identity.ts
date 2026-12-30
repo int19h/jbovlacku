@@ -651,7 +651,7 @@ export async function identityPage(
     disclosure("Offline signing", () => [
       offline,
       p(
-        "This option works without a connection after this key has published at least one record in this browser. Other devices can have newer branches. A restored key has no saved event history, so it needs a connection for its first record here.",
+        "A key made here can sign offline. A restored key needs a complete history read from its home server before it can sign. Other devices can have newer branches.",
         "meta",
       ),
     ]),

@@ -833,7 +833,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     : null;
   // Without a key there are no judgments of yours, which is not a failure.
   const judgmentsReason = own
-    ? own.earlier ? "This order uses the judgments available when this page opened. Earlier choices may still be loading." : ""
+    ? ""
     : app.session.identity ||
         !app.session.storageAvailable ||
         keySavedLater === null
@@ -847,6 +847,19 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const orderText = document.createTextNode("");
   if (judgmentsNote) {
     if (judgmentsReason) judgmentsNote.append(text(`${judgmentsReason} `));
+    if (own?.earlier) {
+      const earlier = document.createTextNode("");
+      const describeEarlier = (loading: boolean) => {
+        earlier.data = `This order uses the judgments available when this page opened. ${loading ? "Earlier choices are still loading." : "Earlier choices were not loaded."} `;
+      };
+      describeEarlier(own.earlier === "loading");
+      const stop = app.own.subscribe(async () => {
+        const latest = await app.own.registers();
+        if (context.live()) describeEarlier(latest?.earlier === "loading");
+      });
+      context.signal.addEventListener("abort", stop, { once: true });
+      judgmentsNote.append(earlier);
+    }
     judgmentsNote.append(orderText);
   }
   const describeOrder = (v: ViewScores) => {

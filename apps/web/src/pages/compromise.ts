@@ -295,7 +295,8 @@ export async function compromisePage(
       );
       return;
     }
-    if (!history.complete) listBox.append(p(MISSING_HISTORY, "notice"));
+    if (!history.complete) listBox.append(p(MISSING_HISTORY, "notice"),
+      p("Other records of this key may be missing from this list.", "small"));
     const index = await localTransports(identity);
     if (generation !== loadGeneration || !context.live() || !history) return;
     const words = new Map<string, string>();
@@ -536,6 +537,7 @@ export async function compromisePage(
   };
   const renderPreview = () => {
     if (!history?.complete || failure) return resetPreview();
+    previewBox.hidden = false;
     previewBody.replaceChildren();
     const preview = cutoffPreview(history, [...safe]);
     lastPreview = preview;
@@ -638,6 +640,7 @@ export async function compromisePage(
     };
   });
   const resetPreview = () => {
+    previewBox.hidden = true;
     lastPreview = null;
     retainedCount = 0;
     previewTitle.textContent = "Preview";
@@ -676,7 +679,6 @@ export async function compromisePage(
     }
     formClosed = false;
     historyTitle.hidden = false;
-    previewBox.hidden = false;
     actionBox.hidden = false;
     if (indexedFor !== identity) {
       transportIndex = null;
