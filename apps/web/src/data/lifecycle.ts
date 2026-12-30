@@ -137,7 +137,7 @@ export async function readLifecycleHistory(
       }
     } catch (error) {
       signal.throwIfAborted();
-      const cause = error instanceof Error ? error.message : String(error);
+      const cause = (error instanceof Error ? error.message : String(error)).replace(/\.$/, "");
       const unanswered = !answered && !(error instanceof OwnHistoryInterrupted) &&
         (error instanceof RequestError || error instanceof TransportError);
       result.outcome = unanswered ? "unreachable" : "partial";

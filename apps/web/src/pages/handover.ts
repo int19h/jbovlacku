@@ -513,7 +513,7 @@ export async function handoverPage(
       const stopped = [...knowledge, ...successor.knowledge].find((k) => k.outcome !== "complete");
       const cause = stopped ? `${stopped.peer.label}: ${stopped.status}` : successor.homeFailure;
       if (!peers.length || cause)
-        recoveryBlocked = `${cause ? cause + ". " : ""}Recovery needs a complete answer from every configured peer.`;
+        recoveryBlocked = `${cause ? cause + ". " : ""}Recovery needs a complete answer from every configured peer. An unanswered or incomplete peer blocks it.`;
       if (transferIds.size !== 1)
         recoveryBlocked =
           "Conflicting transfers block recovery. No acceptance can be signed here.";
