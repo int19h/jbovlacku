@@ -2662,8 +2662,10 @@ The sorted `unavailable_scores` list contains the visible candidates and every a
 A direct virtual lookup keeps its status and returns a null score.
 The marker does not apply to partial calculations, unavailable virtuals or historical snapshots whose sessions ended.
 
-Show “Ranking was not calculated.” Keep event order and leave scores unavailable.
-Discard the marked word from the short cache so the next visit reads it again.
+When there is something to rank, show “Ranking was not calculated.” once and leave scores unavailable.
+Keep event order within each group. With “My judgments first”, show definitions the reader judged before the rest.
+In either view, show a missing position on a card only when there are layers for the word.
+Discard a marked site answer from the short cache. A personal read with ranking inputs stays complete even when the site ranking is missing.
 A reviewer request can fail separately. Explain that omission in the disclosure.
 The personal view still uses its own inputs and private choices. Type assistance keeps lexical order and explains the omission.
 

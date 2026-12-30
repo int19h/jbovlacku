@@ -168,6 +168,7 @@ export async function searchPage(
 ) {
   const { main } = context;
   const personal = wantsRankingInputs(app);
+  const choice = getPreferredView();
   const query = route.params.get("q") ?? "";
   const language =
     route.params.get("lang") ??
@@ -277,7 +278,7 @@ export async function searchPage(
         query ? [query] : [],
         {
           signal: context.signal,
-          view: getPreferredView(),
+          view: choice,
           includeRetired,
           // The client refuses an over-long query with a typed error once
           // the package is usable, and the catch below shows it as a notice,
@@ -322,10 +323,9 @@ export async function searchPage(
       .catch(() => {});
   countLine.before(meaningPrivacy(app, language, context));
   if (cached && query) {
-    const chosen = getPreferredView();
     let missingEvidence = false;
     let differentView =
-      !!chosen && !!cached.search_view && cached.search_view !== chosen;
+      !!choice && !!cached.search_view && cached.search_view !== choice;
     // Compact packages name the view once. The older form names it per entry.
     if (!cached.search_view)
       for (const entry of cached.entries) {
@@ -334,7 +334,7 @@ export async function searchPage(
             ? entry.search_status.view
             : undefined;
         if (!view) missingEvidence = true;
-        else if (chosen && view !== chosen) differentView = true;
+        else if (choice && view !== choice) differentView = true;
       }
     if (missingEvidence || differentView)
       results.before(
@@ -441,7 +441,7 @@ export async function searchPage(
   };
   const saved = history.state?.dictionarySearch as SearchState | undefined;
   let snapshot = cached?.snapshot ?? context.update?.manifest.snapshot ?? "";
-  let view = getPreferredView() ?? context.update?.manifest.view ?? null;
+  let view = choice ?? context.update?.manifest.view ?? null;
   let allLojban = initialLocal?.allLojban ?? false;
   let segmentation = initialLocal?.segmentation;
   let expanding = !!context.update?.depth;
@@ -513,7 +513,7 @@ export async function searchPage(
       source: cached ? "local" : "remote",
       snapshot,
       view,
-      choice: getPreferredView(),
+      choice,
       segmentation,
       allLojban,
       complete: groups.lojban.loaded && (pattern || groups.definitions.loaded),
@@ -753,7 +753,7 @@ export async function searchPage(
           offset: group.hits.length,
           limit,
           signal: context.signal,
-          view: getPreferredView(),
+          view: choice,
           includeRetired,
         });
         if (!context.live()) return;
@@ -771,7 +771,12 @@ export async function searchPage(
         limit,
         snapshot ? { snapshot, view: view! } : null,
         group.next,
-        { signal: context.signal, retired: includeRetired, group: key },
+        {
+          signal: context.signal,
+          retired: includeRetired,
+          group: key,
+          view: choice,
+        },
       );
       if (!context.live()) return;
       if (page.hits.length > limit) {
@@ -833,7 +838,7 @@ export async function searchPage(
     saved.language === language &&
     saved.source === (cached ? "local" : "remote") &&
     "choice" in saved &&
-    (saved.choice ?? null) === getPreferredView() &&
+    (saved.choice ?? null) === choice &&
     saved.groups &&
     (["lojban", "definitions"] as const).every((key) => {
       const group = saved.groups[key];
@@ -866,7 +871,7 @@ export async function searchPage(
             group: key,
             limit: saved.groups[key].hits.length,
             signal: context.signal,
-            view: getPreferredView(),
+            view: choice,
             includeRetired,
           });
           if (!context.live()) return;
@@ -934,6 +939,7 @@ export async function searchPage(
       query,
       language,
       cached || !snapshot || !view ? null : { snapshot, view },
+      choice,
       app,
       context,
       (hit, source) =>

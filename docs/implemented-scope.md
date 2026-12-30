@@ -709,7 +709,7 @@ Readers wait up to one second for ranking. A calculation can continue for up to 
 Each live evaluation keeps its last answer that finished after the readers left. Only a matching word, ordered conversion groups and reviewer option can use it.
 When the session ends, its ranking worker stops and the server discards the answer and credit.
 If the host omits a ranking, the word and direct virtual responses carry `ranking_failure`.
-The browser keeps the starting order and reads the word again on the next visit. Personal ranking can still use the public inputs.
+The site view keeps event order after applying “My judgments first” and reads the word again on the next visit. The personal view keeps and uses complete public inputs.
 The server also gives version 2 public ranking inputs of a word and the version 2 ranking base of a snapshot and view.
 Version 2 omits empty arrays and false flags on the wire, and `GET /words/ID?spelling=FORM` includes conversion groups when the word has converted candidates.
 In the personal view, the browser requests `inputs=1` on score-bearing word reads from the home server and loads `/api/v1/ranking-base` on demand.

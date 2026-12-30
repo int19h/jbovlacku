@@ -82,7 +82,6 @@ import {
   viewScores,
   wantsRankingInputs,
   type ViewScores,
-  RANKING_OMITTED,
 } from "../components/localview.ts";
 import { describeProfile } from "../model/profiles.ts";
 import { appendReadRetry } from "../components/readretry.ts";
@@ -453,16 +452,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         layers: [],
         unavailable_scores: [],
       }
-    : {
-        personal: false,
-        reason: word.ranking_failure ? RANKING_OMITTED : null,
-        snapshot: word.snapshot,
-        view: word.view,
-        calculation: word.calculation,
-        scores: word.scores,
-        layers: word.layers,
-        unavailable_scores: word.unavailable_scores,
-      };
+    : await viewPromise;
   // The order on screen. Personal scores can change `view` before the reader
   // asks to see that order, and a late card joins the order that is on screen.
   let shown = view;
@@ -725,9 +715,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   for (const entry of claims)
     for (const claimId of entry.ids)
       if (claimId) void loadRecord(claimId, word.snapshot).catch(() => {});
-  const prioritizeOwn =
-    app.session.preferences.myJudgmentsFirst && (personal || !word.ranking_failure);
-  const own = prioritizeOwn
+  const own = app.session.preferences.myJudgmentsFirst
     ? await app.own.registers()
     : null;
   if (!context.live()) return;
@@ -736,7 +724,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   // Null means that the read failed.
   let keySavedLater: boolean | null = false;
   if (
-    prioritizeOwn &&
+    app.session.preferences.myJudgmentsFirst &&
     !own &&
     !app.session.identity &&
     app.session.storageAvailable
@@ -772,7 +760,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       })
     : null;
   scoresNote?.scheduleNotReady();
-  if (!view.personal && (view.reason || (ranks && view.calculation === null)))
+  if (ranks && !view.personal && view.calculation === null)
     part.append(
       p(
         view.reason ?? "Ranking is unavailable for this word. No score is assumed.",
@@ -826,7 +814,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     return {
       ordered: ordered.filter((item) => visible.has(item.id)),
       rankedLayers,
-      unknownProfile,
     };
   };
   const profileNote = (v: ViewScores) =>
@@ -841,7 +828,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   // screen, so it follows the view that the definitions are arranged by:
   // while the reader keeps the order from before the scores, it says event
   // order, and it names the ranking layers once they apply.
-  const judgmentsNote = word.definitions.length && prioritizeOwn
+  const judgmentsNote = word.definitions.length && app.session.preferences.myJudgmentsFirst
     ? p("", "meta")
     : null;
   // Without a key there are no judgments of yours, which is not a failure.
@@ -1020,7 +1007,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
    */
   const arrange = (v: ViewScores) => {
     describeOrder(v);
-    const { ordered, rankedLayers, unknownProfile } = orderOf(v);
+    const { ordered, rankedLayers } = orderOf(v);
     const sequence: HTMLElement[] = [];
     let lastLayer: number | null = -1;
     for (const { id: definition, layer } of ordered) {
@@ -1032,8 +1019,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       const block = blocks.get(definition);
       if (!block) continue;
       block.classList.toggle("secondary", layer !== null && layer > 0);
-      const needsRank =
-        layer === null && !(v.personal && v.reason) && !unknownProfile;
+      const needsRank = layer === null && rankedLayers.length > 0;
       const rankNote = block.querySelector(":scope > .no-rank");
       if (needsRank) {
         if (!rankNote)
@@ -1509,6 +1495,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       },
       {
         ...pairScore,
+        signal: context.signal,
         unavailable: entry.status !== "eligible" || pairScore.unavailable,
         personal: view.personal,
         get reason() {
