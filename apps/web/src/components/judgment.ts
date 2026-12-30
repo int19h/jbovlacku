@@ -58,6 +58,7 @@ export interface JudgmentOptions {
   reason?: string;
   /** Deprecated or other status, when known. */
   status?: string;
+  noRank?: string;
   calculation?: Calculation | null;
   view?: string;
   /** Large control for the word page. */
@@ -432,8 +433,8 @@ export function scoreDetails(
           "small retired-note",
         ),
       );
-    if (options.status === "excluded") {
-      body.append(p("This definition has no rank.", "small"));
+    if (options.noRank) {
+      body.append(p(options.noRank, "small"));
       return;
     }
     if (!options.personal && !score && options.reason) {

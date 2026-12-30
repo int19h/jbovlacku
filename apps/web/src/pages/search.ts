@@ -69,6 +69,7 @@ import type {
 } from "../model/types.ts";
 import {
   PERSONAL_NOT_READY_REASON,
+  offerRankingRetry,
   viewScores,
   wantsRankingInputs,
   type ViewScores,
@@ -1147,13 +1148,19 @@ function hitRow(
           reason: PERSONAL_NOT_READY_REASON,
         });
         controlSlot.replaceChildren(control);
-        void viewScores(app, hit.word_id, word, {
+        const rank = () => void viewScores(app, hit.word_id, word, {
           personal: true,
           signal: context.signal,
           pinned: true,
         }).then((view) => {
-          if (context.live() && control.isConnected) applyView(view, control);
+          if (!context.live() || !control.isConnected) return;
+          applyView(view, control);
+          offerRankingRetry(controlSlot, view, () => {
+            applyView({ ...view, reason: PERSONAL_NOT_READY_REASON }, control);
+            rank();
+          });
         });
+        rank();
       } else {
         const view = await viewScores(app, hit.word_id, word, {
           personal: false,

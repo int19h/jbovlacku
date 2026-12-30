@@ -51,8 +51,8 @@ export interface DefinitionBlockOptions {
   unavailable: boolean;
   personal?: boolean;
   reason?: string;
-  /** `excluded` for a definition that a cutoff leaves without a rank. */
   status?: string;
+  noRank?: string;
   calculation?: Calculation | null;
   secondary?: boolean;
   /** Known revisions of this definition, as loaded records. */
@@ -518,6 +518,7 @@ export function definitionBlock(
         return options.reason;
       },
       status: options.status,
+      noRank: options.noRank,
       calculation: options.calculation,
       view: options.word?.view,
       signal: options.context?.signal,

@@ -49,6 +49,7 @@ import type { PackageEntryV2, RafsiBody } from "../model/types.ts";
 import { identityLink } from "../components/attribution.ts";
 import {
   PERSONAL_NOT_READY_REASON,
+  offerRankingRetry,
   viewScores,
   wantsRankingInputs,
 } from "../components/localview.ts";
@@ -268,6 +269,7 @@ async function pairCard(
     });
     if (!context.live()) return card;
     const assignment = word.assignments.find((a) => a.id === pair);
+    const noRank = assignment ? undefined : "No claim in the selected view.";
     const eligible = Boolean(assignment && assignment.status === "eligible");
     const byline = el("div", { class: "byline" });
     byline.append(
@@ -293,6 +295,7 @@ async function pairCard(
           score: null,
           unavailable: true,
           personal: true,
+          noRank,
           get reason() {
             return live.reason;
           },
@@ -304,7 +307,7 @@ async function pairCard(
         byline,
         true,
       );
-      void viewScores(app, id, word, {
+      const rank = () => void viewScores(app, id, word, {
         personal: true,
         signal: context.signal,
       }).then(
@@ -312,6 +315,11 @@ async function pairCard(
           if (!context.live()) return;
           const score = view.scores.find((s) => s.target === pair) ?? null;
           live.reason = view.reason ?? undefined;
+          offerRankingRetry(card, view, () => {
+            live.reason = PERSONAL_NOT_READY_REASON;
+            slot.update({ score: null, unavailable: true, calculation: null });
+            rank();
+          });
           slot.update({
             score,
             unavailable:
@@ -323,6 +331,7 @@ async function pairCard(
           });
         },
       );
+      rank();
     } else {
       const view = await viewScores(app, id, word, { personal: false });
       if (!context.live()) return card;
@@ -340,6 +349,7 @@ async function pairCard(
             view.unavailable_scores.includes(pair) ||
             !score,
           personal: false,
+          noRank,
           reason,
           calculation: view.calculation,
           view: word.view,

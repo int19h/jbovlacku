@@ -1685,7 +1685,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         });
       }
       if (settled.reason !== null) {
-        scoresNote?.showUnavailable(settled.reason);
+        scoresNote?.showUnavailable(settled.reason, settled.retry);
         for (const reasonNode of part.querySelectorAll<HTMLElement>(
           "details.judgment-details [data-personal-reason]",
         ))

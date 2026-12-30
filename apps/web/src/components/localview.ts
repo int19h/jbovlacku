@@ -26,6 +26,7 @@ export interface ViewScores {
   personal: boolean;
   /** Why this view has no scores. */
   reason: string | null;
+  retry?: () => void;
   snapshot: string;
   view: string;
   calculation: Calculation | null;
@@ -78,6 +79,7 @@ export async function viewScores(
     return {
       personal: true,
       reason,
+      retry: error instanceof RankerError ? error.retry : undefined,
       snapshot: word.snapshot,
       view: word.view,
       calculation: null,
@@ -92,7 +94,7 @@ export interface PersonalScoresNote {
   /** Starts the 1-second timer for the not-ready note. */
   scheduleNotReady(): void;
   /** Cancels the timer and shows the unavailable note immediately. */
-  showUnavailable(reason: string): void;
+  showUnavailable(reason: string, retry?: () => void): void;
   /**
    * Cancels the timer when scores arrive. Removes the note, or keeps it with
    * completion text until focus leaves when focus is inside it.
@@ -161,19 +163,23 @@ export function personalScoresNote(
         if (!note.isConnected) options.insert(note);
       }, 1000);
     },
-    showUnavailable(reason) {
+    showUnavailable(reason, retry) {
       finished = true;
       clearTimer();
       if (!context.live()) return;
       const orderPart = options.order ? ` ${options.order}` : "";
-      noteText.data = `Personal scores are unavailable: ${reason}${orderPart} No numeric score is assumed.`;
+      noteText.data = retry
+        ? `${reason}${orderPart}`
+        : `Personal scores are unavailable: ${reason}${orderPart} No numeric score is assumed.`;
       const gap = ensureUseSite();
       if (!tryAgain) {
         tryGap = document.createTextNode(" ");
         tryAgain = button(
-          "Try again",
+          retry ? "Retry" : "Try again",
           () => {
-            if (note.isConnected && context.live()) options.onRetry();
+            if (!note.isConnected || !context.live()) return;
+            retry?.();
+            options.onRetry();
           },
           { class: "btn btn-quiet" },
         );
@@ -240,3 +246,16 @@ export function provenanceLine(
 }
 export const trustLink = () => link("Trust page", "/trust");
 export const noScoresNote = () => p("No numeric score is assumed.", "meta");
+
+/** Search rows and rafsi pairs keep their pinned inputs on retry. */
+export function offerRankingRetry(parent: HTMLElement, view: ViewScores, run: () => void) {
+  const { reason, retry } = view;
+  if (!retry || !reason) return;
+  const note = p(reason, "small");
+  note.append(" ", button("Retry", () => {
+    retry();
+    note.remove();
+    run();
+  }));
+  parent.append(note);
+}
