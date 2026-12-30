@@ -204,6 +204,7 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
   });
   const list = el("div");
   let generation = 0;
+  let busyAppend = false;
   let flight: AbortController | null = null;
   let moveFocus: (target: HTMLElement | null, holdHeight?: boolean) => void = () => {};
   /** Takes away the loading state of the request in flight. */
@@ -273,10 +274,11 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
   };
 
   async function load(after: string | null, mode: "replace" | "append") {
-    if (mode === "append" && flight) return;
+    if (mode === "append" && busyAppend) return;
     const token = ++generation;
     const append = mode === "append";
     if (!append) below.style.setProperty("--pagination-height", "");
+    busyAppend = append;
     flight?.abort();
     stopWaiting();
     const local = new AbortController();
@@ -285,12 +287,12 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
     const host = append ? below : above;
     const before = [...host.childNodes];
     const control = below.querySelector("button");
-    if (control) control.disabled = true;
     stopWaiting = () => {
       host.replaceChildren(...before);
-      if (control) control.disabled = false;
+      if (append && control) control.disabled = false;
     };
     if (append) {
+      if (control) control.disabled = true;
       const loading = el("p", { text: "Loading older submissions…" });
       const prior = below.querySelector("p");
       if (prior) prior.replaceWith(loading);
@@ -343,8 +345,7 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
       fail(after);
     } finally {
       if (token === generation) {
-        flight = null;
-        if (control) control.disabled = false;
+        busyAppend = false;
         stopWaiting = () => {};
       }
     }
