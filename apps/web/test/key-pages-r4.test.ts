@@ -197,6 +197,7 @@ test("two local votes name two definitions while offline", async ({ page }) => {
   const list = page.getByRole("list", { name: "Own records in causal order" });
   const votes = list.getByRole("listitem").filter({ hasText: "endorsement" });
   await expect(votes).toHaveCount(2);
+  await expect(page.getByText(/Kept \d+ · Excluded/)).toBeVisible();
   const alpha = votes.filter({ hasText: ALPHA.slice(0, 60) });
   const beta = votes.filter({ hasText: BETA.slice(0, 60) });
   await expect(alpha).toHaveCount(1);

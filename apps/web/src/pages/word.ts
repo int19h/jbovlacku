@@ -86,7 +86,7 @@ import {
 } from "../components/localview.ts";
 import { describeProfile } from "../model/profiles.ts";
 import { appendReadRetry } from "../components/readretry.ts";
-import { conversionFailure, conversionRows, derive, exactLink, groupPath, retiredConversion } from "./virtual-definition.ts";
+import { conversionFailure, conversionRows, derive, groupPath, retiredConversion } from "./virtual-definition.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
 
 export async function wordPage(route: Route, context: RenderContext, app: App) {
@@ -848,6 +848,20 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const orderText = document.createTextNode("");
   if (judgmentsNote) {
     if (judgmentsReason) judgmentsNote.append(text(`${judgmentsReason} `));
+    if (own?.earlier) {
+      const earlier = document.createTextNode("");
+      const describeEarlier = async () => {
+        const latest = await app.own.registers();
+        if (!context.live()) return;
+        const note = latest && !latest.earlier ? "" : app.own.loadStatus?.stop
+          ? "Earlier choices are still loading. " : "Earlier choices were not loaded. ";
+        earlier.data = `This order uses the judgments available when this page opened. ${note}`;
+      };
+      void describeEarlier();
+      const stop = app.own.subscribe(describeEarlier);
+      context.signal.addEventListener("abort", stop, { once: true });
+      judgmentsNote.append(earlier);
+    }
     judgmentsNote.append(orderText);
   }
   const describeOrder = (v: ViewScores) => {
@@ -1216,7 +1230,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     retried: boolean,
   ) => {
     const ref = virtuals.get(definition);
-    const converted = ref && derive(record, ref, word.view);
+    const converted = ref && derive(record, ref, word.view, word.snapshot);
     if (ref && !converted)
       return unavailableSlot(definition, "The base does not match this conversion.");
     const block = definitionBlock(app, record, {
@@ -1233,7 +1247,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       block.prepend(el("p", { class: "meta" },
         link(converted.content.word.spelling, groupPath(source, ref.descriptor.conversion)),
         text(" · Derived from "), link(source, routes.definition(ref.descriptor.base)),
-        text(" · "), link("Permanent link", exactLink(ref.descriptor))));
+        text(" · "), link("Permanent link", routes.virtualDefinition(ref.descriptor))));
     } else if (virtuals.size) block.prepend(p(`Written for ${record.body!.word.spelling}`, "meta"));
     if (!ref && prose && kind) prose.after(p(kindLabel(kind), "meta definition-kind"));
     // The ordered read may already know this name. Join it. Do not start one.

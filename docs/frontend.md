@@ -505,8 +505,11 @@ If the history for signing is incomplete, the app refuses the judgment. The app 
 
 For the current key, the app first reads heads from its home server and follows the signed parent links. If it needs more records, it reads accepted envelopes in pages and saves each verified page before it asks for the next.
 The app keeps unfinished history across reloads. If the server loses the snapshot, the app reads fresh heads and uses the saved position as a hint. A Retry after a missing record also starts with fresh heads.
-Saved unfinished history blocks signing in every tab, including offline. A read that fails while a reported head is still missing stops the signing attempt. A later attempt uses the saved history. Signing can resume after the app finds all parents of the known branches.
-If a history read takes more than one second, the app shows the saved count at the bottom edge without moving the page. A fast read shows nothing. If the read stops, the notice appears at once with the reason and a Retry button. A screen reader hears a long read once and hears the cause of a stop. The notice stacks with the page status notice and the rediscovered-record notice in one bottom region that leaves at least half the window free and covers no focused control. Each request has its own 20-second limit.
+Saved unfinished history from the current key’s home read blocks signing in every tab, including offline. A read that fails while a reported head is still missing stops the signing attempt. A later attempt uses the saved history. Signing can resume after the app finds all parents of the known branches.
+If a history read takes more than one second, the app shows Stop at the bottom edge without moving the page. The saved count appears when the read reports it. A fast read shows nothing. If the read stops, the notice appears at once with the reason and a Retry button. A screen reader hears a long read once and hears the cause of a stop. The notice stacks with the page status notice and the rediscovered-record notice in one bottom region that leaves at least half the window free and covers no focused control. Each request has its own 20-second limit.
+When this browser saves a handover or accepts a transfer during recovery, it can follow the signed link offline and while the server still shows an older snapshot. A suspension or a different successor stops the check.
+After a confirmed transfer, the browser saves the earlier key's signed records page by page. It follows the transfer and its predecessors for inherited choices. A stopped read keeps its saved pages. An inherited choice stays unknown until the browser can establish it. A choice made by a newer key is available as soon as its history is complete. A signature that needs an unknown choice waits. A definition signed by the current key can be retired while the earlier history loads.
+Moving to another page or saving a newer choice keeps the earlier read in progress. Stop keeps the choices already known. The word page counts saved earlier choices in its first order. The order stays in place while the page says whether the earlier choices are still loading or were not loaded.
 A status choice for an own definition uses the same history, the same signing path and the same rules for saved history.
 A judgment names its target through the waiting page, the unlock prompt and the first-signature notice. A definition shows its word, language and sentence, excerpted when long with the full text one press away; a rafsi pair shows its rafsi and word. The exact IDs stay under “Details”. The notice button reads “Sign endorsement”, “Sign opposition” or “Clear judgment”. A definition card with no readable text draws no Endorse or Oppose, even when own judgments conflict, but keeps Clear for a judgment of one's own, so taking back stays possible.
 A search row names the whole definition text once the row holds it. Where only a shortened preview is there, the choice says so and never calls it the full text. Reading the whole text adds no request for a person who only searches.
@@ -714,8 +717,9 @@ Automatic spelling recognition is separate from the core's deterministic frame t
 
 “Derived from” links to the base revision. Its author and any importer appear separately from the score.
 “Base definition” explains that the author did not sign the converted text.
-The exact page is read-only. A missing or withheld body, a conflict and a failed read each have a distinct explanation.
-The page keeps the link to the signed revision and shows no computed content or score in those cases.
+The exact page and the word card offer the same public judgment on this conversion of this revision.
+A missing or withheld body, a conflict and a failed read each have a distinct explanation.
+The page keeps the link to the signed revision and shows no computed content, score or judgment controls in those cases.
 A retired base stays readable and its judgments are inactive.
 
 The derived content itself acquires no signer, root allocation, automatic author judgment, or inherited support.
@@ -790,7 +794,9 @@ The editor never copies a pure permutation into a separate stored definition mer
 Accessible headings identify the virtual, converted spelling, and base in Latin text under every orthography.
 The place table exposes the full mapping, such as “Converted place 1, base place 3”, without hover.
 Inline markers announce converted place numbers and link to converted rows. Their numeric tokens establish their identity.
-Judgment controls expose the exact virtual target and ordinary pressed, conflicted, pending, and unavailable states.
+Judgment controls name the converted word and keep the ordinary pressed, conflicted, pending and unavailable states.
+The unlock and first signature prompts say the judgment is public. They name the converted word, base word and base author above the definition text.
+“Base definition” on the exact page shows the conversion and base record identifiers.
 A newer-base notice links to the newer target without moving keyboard focus or changing a pending judgment.
 Conversion selection uses the noninterrupting status region and preserves browser Back.
 All mappings, candidate states, source links, review details, and edit actions remain reachable at 360 CSS pixels and under zoom.
@@ -1955,7 +1961,10 @@ The UI states that distinction before key import on a new origin.
 ## 9. Planned handover and compromise
 
 Planned handover requires the old key and a fresh new key. The app generates and backs up the new key first.
-It then retrieves current old-key heads from configured peers and shows any known conflicts.
+It then loads the old key's accepted signed records from the configured peers and shows any known conflicts.
+Handover, acceptance recovery, and an online theft notice save each page before asking for the next. Each request has its own time limit. The pages show progress, Stop, and a reason with Retry if a check stops.
+Each server keeps its own saved position. An interrupted check of another server keeps its pages separate from the history used for ordinary signing. The online check asks every configured server. A peer that answered during this check and failed later leaves it incomplete, even if its snapshot expired. The page can ask for approval to proceed without a peer only when that peer gave no answer at all, and only for an ordinary handover.
+A key has complete saved history when the browser makes the key, signs its first acceptance, or completes a read from its home server. A read from another server or a read that stops at a transfer supplies evidence without advancing the heads used for ordinary signing. With “Sign from history saved in this browser only”, handover and theft reporting ask no server. The theft report page shows saved records while the history is unfinished and explains that others can be missing. The cutoff preview and signing wait for complete history.
 The preview states that transfer retires the old key and that conflicting transfers suspend automatic continuity.
 It also states that unseen concurrent old-key actions lose ordinary authority. The client searches local history and configured peers before signing lifecycle events.
 
@@ -2029,10 +2038,10 @@ It also retains known latest event references for each local signing identity.
 These references identify accepted history through predecessor links. They do not require a complete local copy of that history.
 Language search packages contain searchable dictionary data, not the complete event graph.
 The browser retrieves missing signing or handover evidence from configured peers and exposes unresolved dependencies before proceeding.
-When that history read fails at the network level, times out, or answers 502, 503 or 504, signing falls back to the history saved in this browser, provided this browser already holds at least one own event for the signing key and the parent list computed from it is not empty.
+When that history read fails at the network level, times out, or answers 502, 503 or 504, signing can fall back to the saved history if it is complete. If the failed read reported a head the browser still lacks, signing waits.
 A 502, 503 or 504 answer keeps its status when its body is larger than the browser accepts, so the fallback also applies then.
-The explicit setting “Sign from history saved in this browser only” follows the same rule: it needs an own event for the key in this browser and a parent list that is not empty. Its message also says to clear the setting and publish with a connection.
-A key with no own event in this browser does not sign in either case. The page says that publishing needs a connection the first time this key publishes in this browser, and nothing is signed.
+The explicit setting “Sign from history saved in this browser only” also requires complete saved history. If that history is incomplete, the message says to clear the setting and connect.
+A key made here can sign its first record offline. A key opened from a backup on a fresh browser waits for a complete home server read before it can sign. A same-key restore keeps the history already saved in this browser.
 A status choice signs from saved history only on a card that established control before the connection failed. A successor key also needs its saved handover proof.
 After the home server accepts a status record, the open card reads the page once more. A dialog that is open then stays, and the page does not refresh by itself. “Refresh status” reads the page and the own history again and never sends a record.
 The browser's online report is only a hint for explicit actions. Publish and “Try now” attempt delivery to eligible unfinished recipients even when the browser reports offline. Resume first saves any pending results for the record. If a save fails, Resume leaves the record stopped. On the Not delivered page, “Try now” of a record is not available while this tab works for that record. One manual action gives each unfinished group member at most one turn per recipient. A signature gives each recipient one first attempt, also for a handover, a recovery and a compromise notice. If that attempt fails, its saved outcome and its wait apply. An earlier failure can hold the recipients that still depend on it. Automatic retries wait until the browser reports a connection.
@@ -2649,7 +2658,7 @@ The marker does not apply to partial calculations, unavailable virtuals or histo
 When there is something to rank, show “Ranking was not calculated.” once and leave scores unavailable.
 Keep event order within each group. With “My judgments first”, show definitions the reader judged before the rest.
 In either view, show a missing position on a card only when there are layers for the word.
-A definition outside the selection or cutoff, a pair without a claim and an inactive pair have no rank. Score details explain why without starting or waiting for a personal calculation. An open disclosure updates the score and reason in place and keeps the judgment buttons.
+A definition absent from the word's definitions list, a pair without a claim and an inactive pair have no rank. Score details explain that without starting or waiting for a personal calculation. An open disclosure updates the score and reason in place and keeps the judgment buttons.
 Discard a marked site answer from the short cache. A personal read with ranking inputs stays complete even when the site ranking is missing.
 A reviewer request can fail separately. Explain that omission in the disclosure.
 The personal view still uses its own inputs and private choices. Type assistance keeps lexical order and explains the omission.

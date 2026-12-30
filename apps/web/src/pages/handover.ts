@@ -28,13 +28,12 @@ import {
   shortIdentity,
 } from "../lib/format.ts";
 import { redraw } from "../lib/redraw.ts";
-import { navigate, type RenderContext, type Route } from "../app/router.ts";
+import { navigate, routes, type RenderContext, type Route } from "../app/router.ts";
 import type { App } from "../app/context.ts";
 import { createKey, parseBackup, unlockKey } from "../data/keys.ts";
-import { loadOwnHistory, type OwnHistory } from "../data/history.ts";
+import { historyPeer, type OwnHistory } from "../data/history.ts";
 import {
-  askPeers,
-  fetchBranches,
+  readLifecycleHistory,
   LifecycleConflictError,
   outboxItem,
   queueHandover,
@@ -82,7 +81,8 @@ interface Gathered {
   existingTransfer: { id: string; successor: string; peer: string } | null;
   compromised: string | null;
   transfer: Envelope | null;
-  acceptances: { id: string; peer: string }[];
+  acceptances: { id: string; peer: string; href?: string; external: boolean }[];
+  retryRecovery?: boolean;
   recoveryBlocked: string | null;
   /** Why the ordinary handover is blocked, or null. */
   blocked: string | null;
@@ -91,7 +91,7 @@ interface Gathered {
 }
 /** A peer whose scan stopped early, answered against the API contract, or listed claims it could not prove. */
 function scanIncomplete(k: PeerKnowledge): boolean {
-  return k.outcome === "partial" || k.outcome === "malformed";
+  return k.outcome === "partial";
 }
 /** A peer that could not be reached at all. */
 function unanswered(k: PeerKnowledge): boolean {
@@ -252,6 +252,7 @@ export async function handoverPage(
     role: "region",
     "aria-label": "Known history",
   });
+  const checkHistory = lifecycleProgress(context.signal, step2);
   step2.append(historyBox);
   main.append(step2);
   // Step 3: approval and signatures.
@@ -437,33 +438,29 @@ export async function handoverPage(
     card.append(test);
     keyBox.append(card);
   };
-  /** Loads the old key's history, asks every peer, fetches reported branches, and computes the frontier. */
-  const gather = async (): Promise<Gathered> => {
-    const history = await app.own.load(old.identity, {
-      offline: app.offlineSigning.value,
-      signal: context.signal,
-    });
+  const checkFailure = (error: unknown) => {
+    const message = couldNotCheck(error);
+    if (error instanceof HistoryCheckStopped) {
+      gatherFailure = message;
+      renderHistory();
+      renderApprove();
+    } else app.announce(message);
+  };
+  const gather = () => checkHistory(async (signal, progress): Promise<Gathered> => {
+    const offline = app.offlineSigning.value;
+    const peers = offline ? [] : configuredPeers(app).peers;
+    const { history, knowledge, fetched, stopped, evidence } = await readLifecycleHistory(
+      app.store, old.identity, peers, !offline, signal, progress,
+    );
+    if (stopped?.outcome === "unreachable") throw new Error(stopped.status + ".");
     let existingTransfer: Gathered["existingTransfer"] = null;
     let compromised: string | null = null;
-    const { peers } = configuredPeers(app);
-    let knowledge = await askPeers(peers, old.identity, null, context.signal);
-    let blocked: string | null = null;
-    let fetched = 0;
+    let blocked = stopped
+      ? `${stopped.peer.label}: ${stopped.status}. The ordinary handover needs a complete scan of every configured peer.`
+      : null;
     if (!history.complete)
-      blocked =
+      blocked ??=
         'This browser has not finished loading this key\'s history. Clear "Sign from history saved in this browser only" on Your key, and try again with a connection. The ordinary handover needs the complete known history.';
-    for (const k of knowledge)
-      if (scanIncomplete(k) || k.unverified.length)
-        blocked ??= `${k.peer.label}: ${k.status}. The ordinary handover needs a complete scan of every configured peer.`;
-    if (!blocked) {
-      try {
-        fetched = (
-          await fetchBranches(app.store, history, knowledge, context.signal)
-        ).fetched;
-      } catch (error) {
-        blocked = describe(error);
-      }
-    }
     // Lifecycle state comes from the complete authenticated union, including fetched branches.
     for (const envelope of history.events.values()) {
       if (history.invalidActions?.has(envelope.id)) continue;
@@ -471,31 +468,18 @@ export async function handoverPage(
         existingTransfer = {
           id: envelope.id,
           successor: String(envelope.header.action.successor),
-          peer: "this browser",
+          peer: evidence(envelope.id).label,
         };
       if (envelope.header.action.kind === "identity.compromise")
-        compromised = "this browser";
+        compromised = evidence(envelope.id).label;
     }
-    for (const k of knowledge) {
-      for (const t of k.transfers)
-        existingTransfer ??= {
-          id: t.id,
-          successor: t.successor,
-          peer: k.peer.label,
-        };
-      if (k.compromises.length) compromised ??= k.peer.label;
-    }
-    const transferIds = new Set([
-      ...[...history.events.values()]
-        .filter((event) => !history.invalidActions?.has(event.id) &&
-          event.header.action.kind === "identity.transfer")
-        .map((event) => event.id),
-      ...knowledge.flatMap((k) => k.transfers.map((t) => t.id)),
-    ]);
+    const transferIds = [...history.events.values()]
+      .filter((event) => !history.invalidActions?.has(event.id) && event.header.action.kind === "identity.transfer");
     let transfer: Envelope | null = null;
     let recoveryBlocked: string | null = null;
     const acceptances: Gathered["acceptances"] = [];
     let successorRevision: string | null | undefined;
+    let retryRecovery = false;
     if (existingTransfer) {
       // A discovered transfer retires ordinary signing even if its acceptance is lost.
       const db = await app.store.database;
@@ -505,7 +489,7 @@ export async function handoverPage(
         const request = keys.get(`transfer-known:${old.identity}`);
         request.onsuccess = () =>
           keys.put(
-            transferIds.size !== 1 ||
+            transferIds.length !== 1 ||
               (request.result && request.result !== existingTransfer!.id)
               ? "conflicting-transfers"
               : existingTransfer!.id,
@@ -519,30 +503,21 @@ export async function handoverPage(
           );
         tx.onerror = () => {};
       });
-      knowledge = await askPeers(
-        peers,
-        old.identity,
-        existingTransfer.successor,
-        context.signal,
+      const successor = await readLifecycleHistory(
+        app.store, existingTransfer.successor, peers, !offline, signal, progress,
       );
-      for (const k of knowledge) {
-        for (const t of k.transfers) transferIds.add(t.id);
-        if (k.compromises.length) compromised ??= k.peer.label;
-        for (const a of k.acceptances)
-          if (a.transfer === existingTransfer.id)
-            acceptances.push({ id: a.id, peer: k.peer.label });
-      }
-      if (
-        !peers.length ||
-        knowledge.some(
-          (k) => k.outcome !== "complete" || !k.complete || k.unverified.length,
-        )
-      )
-        recoveryBlocked =
-          "Recovery needs a complete answer from every configured peer. An unanswered or incomplete peer blocks it.";
-      if (transferIds.size !== 1)
+      const successorHistory = successor.history;
+      const failed = stopped ?? successor.stopped ??
+        [...knowledge, ...successor.knowledge].find((peer) => unanswered(peer));
+      retryRecovery = !!failed;
+      const cause = failed && `${failed.peer.label}: ${failed.status}`;
+      if (!peers.length || cause)
+        recoveryBlocked = `${cause ? cause + ". " : ""}Recovery needs a complete answer from every configured peer. An unanswered or incomplete peer blocks it.`;
+      if (transferIds.length !== 1) {
+        retryRecovery = false;
         recoveryBlocked =
           "Conflicting transfers block recovery. No acceptance can be signed here.";
+      }
       if (blocked || compromised)
         recoveryBlocked ??=
           "The old key's history or compromise state blocks recovery.";
@@ -557,26 +532,21 @@ export async function handoverPage(
       )
         recoveryBlocked ??=
           "The transfer is absent from the complete authenticated history. Recovery is blocked.";
-      const successorHistory = await loadOwnHistory(
-        app.store,
-        existingTransfer.successor,
-        { signal: context.signal, probe: true },
-      );
       successorRevision = successorHistory.revision;
       for (const event of successorHistory.events.values())
         if (
           !successorHistory.invalidActions?.has(event.id) &&
           event.header.action.kind === "identity.accept" &&
           event.header.action.transfer === existingTransfer.id
-        )
-          acceptances.push({
-            id: event.id,
-            peer: "this browser and its server",
-          });
+        ) {
+          const { label, source } = successor.evidence(event.id);
+          const external = !!source && historyPeer(source) !== historyPeer();
+          const href = source && (external ? `${source.base}/events/${encodeURIComponent(event.id)}` : routes.definition(event.id));
+          acceptances.push({ id: event.id, peer: label, href, external });
+        }
       if (
         !successorHistory.complete ||
-        successorHistory.events.size ||
-        knowledge.some((k) => k.successorEvents.length)
+        successorHistory.events.size
       )
         recoveryBlocked ??=
           "The successor already has history or an acceptance. Reuse its signed records. Recovery cannot sign another first event.";
@@ -587,11 +557,11 @@ export async function handoverPage(
     const heads = [...history.frontier].sort();
     const digest = JSON.stringify({
       heads,
-      existingTransfer,
-      compromised,
+      transfer: existingTransfer?.id,
+      compromised: !!compromised,
       blocked,
       recoveryBlocked,
-      acceptances,
+      acceptances: acceptances.map(({ id }) => id),
       peers: knowledge.map((k) => [k.peer.id, k.outcome, k.status, k.heads]),
     });
     return {
@@ -608,14 +578,15 @@ export async function handoverPage(
       recoveryBlocked,
       digest,
       successorRevision,
+      retryRecovery,
     };
-  };
+  });
   const renderHistory = () => {
     historyBox.replaceChildren();
     if (gatherFailure) {
       historyBox.append(
         p(gatherFailure, "notice"),
-        button("Try again", () => void loadHistory(), { class: "btn" }),
+        button("Retry", () => void loadHistory(), { class: "btn" }),
       );
       return;
     }
@@ -639,10 +610,10 @@ export async function handoverPage(
       return;
     }
     const g = gathered;
-    if (g.history.complete) {
+    if (g.history.complete && !g.blocked) {
       historyBox.append(
         p(
-          `${g.heads.length === 1 ? "One known head" : `${g.heads.length} known heads`} over ${g.history.events.size} verified record${g.history.events.size === 1 ? "" : "s"}${g.fetched ? `, ${g.fetched} fetched from other peers` : ""}. The transfer follows every known head, so all of this work keeps its authority.`,
+          `${g.heads.length === 1 ? "One known head" : `${g.heads.length} known heads`} over ${g.history.events.size} verified record${g.history.events.size === 1 ? "" : "s"}${g.fetched ? `, ${g.fetched} new to this browser` : ""}. The transfer follows every known head, so all of this work keeps its authority.`,
           "small",
         ),
       );
@@ -674,7 +645,7 @@ export async function handoverPage(
           item.append(
             text(" It holds a compromise notice by this key.", "warn"),
           );
-      } else if (scanIncomplete(k) || k.unverified.length) {
+      } else if (scanIncomplete(k)) {
         item.append(text(`${k.peer.label}: ${k.status}.`, "warn"));
       } else {
         item.append(
@@ -687,6 +658,8 @@ export async function handoverPage(
     }
     historyBox.append(list);
     if (g.blocked) historyBox.append(p(g.blocked, "notice"));
+    if (!g.compromised && !g.acceptances.length && (g.existingTransfer ? g.retryRecovery : g.blocked))
+      historyBox.append(button("Retry", () => void loadHistory(), { class: "btn" }));
     if (g.compromised)
       historyBox.append(
         p(
@@ -721,9 +694,7 @@ export async function handoverPage(
           "p",
           { class: "small" },
           text(`${found.peer}: authenticated acceptance `),
-          link(found.id, `/definition/${encodeURIComponent(found.id)}`, {
-            class: "touch-link",
-          }),
+          found.href ? link(found.id, found.href, { class: "touch-link", ...(found.external && { target: "_blank", rel: "noopener" }) }) : text(found.id),
         ),
       );
     if (g.recoveryBlocked) {
@@ -849,7 +820,7 @@ export async function handoverPage(
         } catch (error) {
           if (!context.live() || isAbort(error)) return;
           if (!recoveryApproval.owns(attempt)) return;
-          app.announce(couldNotCheck(error));
+          checkFailure(error);
           return;
         }
         if (!context.live() || !recoveryApproval.owns(attempt)) return;
@@ -1110,7 +1081,7 @@ export async function handoverPage(
         } catch (error) {
           if (!context.live() || isAbort(error)) return;
           if (!handoverApproval.owns(attempt)) return;
-          app.announce(couldNotCheck(error));
+          checkFailure(error);
           return;
         }
         if (!context.live() || !handoverApproval.owns(attempt)) return;
@@ -1257,6 +1228,34 @@ export async function handoverPage(
   renderKey();
   await loadHistory();
 }
+export class HistoryCheckStopped extends Error {}
+
+/** Keeps the progress and Stop control with the check that owns them. */
+export function lifecycleProgress(page: AbortSignal, parent: HTMLElement) {
+  let active: AbortController | undefined;
+  const status = el("p", { role: "status" });
+  const stop = button("Stop", () => active?.abort(new HistoryCheckStopped("You stopped the history check.")), { class: "btn" });
+  const box = el("div", { class: "stack" }, status, stop);
+  box.hidden = true;
+  parent.append(box);
+  return async <T>(run: (signal: AbortSignal, progress: (peer: Peer, saved: number) => void) => Promise<T>) => {
+    active?.abort();
+    const check = active = new AbortController();
+    box.hidden = false;
+    status.textContent = "Checking the key's history…";
+    try {
+      return await run(AbortSignal.any([page, check.signal]), (peer, saved) => {
+        if (active === check) status.textContent = `Checking ${peer.label}. Saved ${saved} ${saved === 1 ? "record" : "records"}.`;
+      });
+    } finally {
+      if (active === check) {
+        active = undefined;
+        box.hidden = true;
+      }
+    }
+  };
+}
+
 /**
  * Saves lifecycle records and gives each one its first explicit delivery turn.
  * The turn exists before the records do, so no automatic turn comes first.

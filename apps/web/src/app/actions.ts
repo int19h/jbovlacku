@@ -34,6 +34,8 @@ import type { Transport } from "../model/types.ts";
 export interface GroupItem {
   action: Record<string, unknown> & { kind: string };
   body: unknown | null;
+  /** The author of a definition whose status this action changes. */
+  currentAuthor?: string;
   /** Checks the approved action against the history that supplies the parents. */
   checkHistory?: (history: OwnHistory) => void | Promise<void>;
   /**
@@ -103,22 +105,23 @@ export class Signer {
         label: configured.label === "this server" ? url.host : configured.label,
       };
     }
-    const firstTime = this.offlineSigning()
-      ? "Publishing needs a connection the first time this key publishes in this browser. Clear “Sign from history saved in this browser only” and publish with a connection. Nothing was signed."
-      : "Publishing needs a connection the first time this key publishes in this browser. Nothing was signed.";
-    // Signing from the history saved in this browser needs an own event for
-    // the key there and a parent list that is not empty. Otherwise the
-    // record would be a new first event for a key that may already have
-    // history on a server. Both offline paths use this rule.
-    const checked = items.some((item) => item.checkHistory);
-    const load = (offline: boolean) =>
-      this.own?.load?.(identity, { offline, registers: checked }) ??
-      loadOwnHistory(session.store, identity, { offline, registers: checked });
+    const checked = items.filter((item) => item.checkHistory);
+    const enough = checked.length ? (history: OwnHistory) => checked.every(({ action, currentAuthor }) =>
+      currentAuthor === identity ||
+      (action.kind === "judgment.set" && [...history.events.values()].some(({ id, header }) =>
+        !history.invalidActions?.has(id) && header.action.kind === action.kind && header.action.target === action.target,
+      )),
+    ) : undefined;
+    const load = (offline: boolean) => {
+      const options = { offline, registers: checked.length > 0, enough };
+      return this.own?.load?.(identity, options) ?? loadOwnHistory(session.store, identity, options);
+    };
     const localParents = async () => {
       const history = await load(true);
-      if (history.pending || !history.frontier.length || !history.storedHeads.length) {
+      if (!history.currentComplete) {
         this.own?.invalidate();
-        throw new Error(history.pending ? OWN_WAIT : firstTime);
+        throw new Error(history.pending || !this.offlineSigning() ? OWN_WAIT
+          : 'Finish loading your signing history before signing. Clear “Sign from history saved in this browser only” and connect.');
       }
       return history;
     };
@@ -149,7 +152,10 @@ export class Signer {
     };
     requireKey();
     try {
-      for (const item of items) await item.checkHistory?.(history);
+      // A status check compares the whole approved handover and reports a change.
+      if (history.earlier && checked.some((item) => !item.currentAuthor))
+        throw new Error("Finish loading history from your earlier key before changing this choice. Nothing was signed.");
+      for (const item of checked) await item.checkHistory!(history);
       if (!history.currentComplete) throw new Error(OWN_WAIT);
     } catch (error) {
       this.own?.invalidate();

@@ -23,10 +23,12 @@ import {
   unknownRegister,
   type RegisterState,
 } from "../data/history.ts";
-import type { OutboxItem } from "../data/store.ts";
+import { ownEvidence, type OutboxItem } from "../data/store.ts";
 import { announce, judgmentLabel } from "../data/delivery-summary.ts";
 import { RANKING_OMITTED } from "./localview.ts";
-import { getEnvelope, getWord } from "../data/api.ts";
+import { applicableConversions, convertDefinition, virtualDefinitionId } from "../../../../packages/core/src/browser.ts";
+import type { DefinitionBlockOptions, ConvertedContent } from "./definition.ts";
+import { getEnvelope, getWord, loadDefinition } from "../data/api.ts";
 import { identityLink } from "./attribution.ts";
 import { savedIdentityLink, savedNames } from "./saved-name.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
@@ -39,7 +41,8 @@ import {
 } from "./choice-description.ts";
 
 export interface JudgmentTarget {
-  /** Definition event ID or rafsi pair ID. */
+  converted?: DefinitionBlockOptions["converted"];
+  /** Definition, place conversion or rafsi pair ID. */
   id: string;
   /** Word ID for cache refresh. */
   word: string | null;
@@ -102,6 +105,25 @@ type JudgmentChoice =
   | { arrow: "bless" | "curse"; value: JudgmentValue }
   | { value: JudgmentValue; events: string[] };
 
+/** A verified base at the original snapshot can outlive the card and its page. */
+async function verifyConversion(
+  target: JudgmentTarget,
+  { descriptor, snapshot }: NonNullable<JudgmentTarget["converted"]>,
+) {
+  try {
+    const base = await loadDefinition(descriptor.base, snapshot);
+    if (base.body && base.envelope.header.action.kind === "definition.publish" &&
+        applicableConversions(base.body).includes(descriptor.conversion) &&
+        virtualDefinitionId(descriptor) === target.id) {
+      const content = convertDefinition<ConvertedContent>(base.body, descriptor.conversion);
+      if (content.word.spelling === target.spelling) return;
+    }
+  } catch {
+    // An unreadable base and a conversion the core rejects both stop signing.
+  }
+  throw new Error("We could not verify this conversion. Nothing was signed.");
+}
+
 /** Checks the choice against the history used for the signature. */
 async function signJudgment(
   app: App,
@@ -113,6 +135,8 @@ async function signJudgment(
   const identity = app.session.identity;
   const canUseChoice = () =>
     !busy.has(target.id) && (!identity || identity === app.session.identity);
+  const { converted } = target;
+  const virtual = converted?.descriptor;
   const desc = judgmentChoice(target.choice, choice.value);
   await app.session.requireUnlocked(desc, async () => {
     if (
@@ -126,10 +150,11 @@ async function signJudgment(
     try {
       const result = await app.signer.publish([
         {
-          action: { kind: "judgment.set", target: target.id, value },
+          action: { kind: "judgment.set", target: target.id, value, ...(virtual && { virtual }) },
           body: null,
-          label: target.spelling ? { subject: target.spelling } : undefined,
-          checkHistory(history) {
+          label: target.spelling ? { subject: virtual ? `${target.spelling} (place conversion)` : target.spelling } : undefined,
+          async checkHistory(history) {
+            if (converted) await verifyConversion(target, converted);
             if (!history.complete)
               throw new Error(
                 "Your judgment is unknown here. Nothing was signed.",
@@ -198,7 +223,8 @@ export function judgmentControl(
   const group = el("div", {
     class: "judgment",
     role: "group",
-    "aria-label": "Your judgment",
+    "aria-label": target.converted ? `Your judgment on ${target.spelling}` : "Your judgment",
+    "aria-description": target.choice.publicJudgment?.(),
   });
   const endorse = el(
     "button",
@@ -244,10 +270,6 @@ export function judgmentControl(
   };
   paint(options);
   controls.set(wrapper, paint);
-  if (options.conversionSpelling) {
-    wrapper.append(el("span", { class: "judgment" }, score));
-    return wrapper;
-  }
   // True from the commit of a judgment for this target until a history read
   // that holds the record is on screen. A press before that would act on the
   // judgment that the record replaced.
@@ -419,8 +441,10 @@ export function scoreDetails(
   const paint = () => {
     paintSummary();
     if (!details.open) return;
+    const refocus = body.contains(document.activeElement);
     const score = current();
     body.replaceChildren();
+    if (refocus) summary.focus({ preventScroll: true });
     if (!options.noRank && options.status === "deprecated" && !options.conversionSpelling)
       body.append(
         p(
@@ -449,10 +473,7 @@ export function scoreDetails(
     }
     if (!score) {
       body.append(
-        p(
-          "Unavailable. The server could not compute this score. No numeric score is assumed.",
-          "small",
-        ),
+        p("Score unavailable. No numeric score is assumed.", "small"),
       );
       if (options.calculation === null)
         body.append(
@@ -532,14 +553,7 @@ export function scoreDetails(
           slot.replaceChildren();
           if (!detailed?.reviewers) {
             slot.append(
-              p(
-                score.direct_reviewers === 0
-                  ? "No judgments yet."
-                  : options.conversionSpelling
-                    ? "Reviewer details are unavailable for this spelling."
-                    : "This server does not supply reviewer details.",
-                "meta",
-              ),
+              p("Reviewer details are unavailable for this result.", "meta"),
             );
             return;
           }
@@ -737,7 +751,7 @@ export function scoreDetails(
   };
   detailsPainters.set(details, paint);
   details.addEventListener("toggle", paint);
-  if (!options.conversionSpelling) details.addEventListener("toggle", () => renderOwnActions(app, target, options, ownActions), { once: true });
+  details.addEventListener("toggle", () => renderOwnActions(app, target, options, ownActions), { once: true });
   return details;
 }
 
@@ -755,6 +769,7 @@ async function conflictBranches(
       const envelope = local
         ? (JSON.parse(local.transport).envelope as Envelope)
         : ((await app.store.get<Envelope>("ownhistory", id)) ??
+          (await app.store.ownPages(ownEvidence, id))[0] ??
           (await getEnvelope(id)));
       const value = envelope.header.action.value;
       label =

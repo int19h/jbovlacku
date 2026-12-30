@@ -418,7 +418,7 @@ test("ordinary, historical, and remote identity and manifest requests remain imm
   }
 });
 
-test("a signed change of a key empties the caches when the server accepts it and again when its view shows it", async (t) => {
+test("a key change or a conversion judgment empties the caches when the server accepts it and again when its view shows it", async (t) => {
   // The caches drop an answer after 15 or 60 seconds. Do not wait for that.
   const timer = globalThis.setTimeout;
   t.mock.method(globalThis, "setTimeout", ((run: () => void, delay = 0) => {
@@ -470,11 +470,12 @@ test("a signed change of a key empties the caches when the server accepts it and
     "identity.transfer",
     "identity.accept",
     "identity.compromise",
+    "judgment.set",
   ]) {
     shown = false;
     const accepted = receipt();
     rememberAcceptedReceipt(accepted, selfPeer);
-    keyRecordAccepted(kind, accepted, selfPeer);
+    keyRecordAccepted(kind, accepted, selfPeer, kind === "judgment.set");
     // The view is still the old one, and these answers come from it.
     // They can change at any moment, so each visit asks again.
     assert.deepEqual(await visits(), [...once, ...once]);
