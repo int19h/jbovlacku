@@ -621,14 +621,16 @@ test("a kept person link shows changed and removed names after held replies", as
   await person.focus();
   const original = (await person.elementHandle())!;
   for (const [before, name] of [["First name", "Changed name"], ["Changed name", ""]]) {
-    const requested = Promise.withResolvers<void>();
-    const answer = Promise.withResolvers<void>();
+    let sawRequest = () => {};
+    const requested = new Promise<void>((resolve) => { sawRequest = resolve; });
+    let release = () => {};
+    const answer = new Promise<void>((resolve) => { release = resolve; });
     const pattern = "**/api/v1/identities/*";
     const hold: Parameters<Page["route"]>[1] = async (route) => {
       if (!route.request().url().includes(encodeURIComponent(identity)))
         return route.fallback();
-      requested.resolve();
-      await answer.promise;
+      sawRequest();
+      await answer;
       return route.fallback();
     };
     await mockProfileNames(page, new Map([[identity, name]]));
@@ -640,24 +642,21 @@ test("a kept person link shows changed and removed names after held replies", as
         forgetProfile(identity);
         redraw(document.querySelector("#people")!, [identityLink(identity)]);
       }, identity);
-      await requested.promise;
+      await requested;
       expect.soft(await person.textContent()).toBe(before);
       const response = page.waitForResponse((response) =>
         response.url().includes(encodeURIComponent(identity)),
       );
-      answer.resolve();
+      release();
       await response;
-      await page.evaluate(async (identity) => {
-        const { identityProfile } = await import(String("/src/components/attribution.ts"));
-        await identityProfile(identity);
-      }, identity);
-      expect.soft(await person.textContent()).toBe(
+      await expect.soft(person).toHaveText(
         name || `${identity.slice(8, 12)}…${identity.slice(-4)}`,
+        { timeout: 2000 },
       );
       expect(await person.evaluate((node, old) => node === old, original)).toBe(true);
       await expect(person).toBeFocused();
     } finally {
-      answer.resolve();
+      release();
       await page.unroute(pattern, hold);
     }
   }
@@ -717,7 +716,16 @@ test("a kept private link on Trust gains and loses the spoken reader badge", asy
 
 test("the manual form step requires a visible headword", async ({ page }) => {
   await page.goto("/new/meaning");
-  await navigateInApp(page, "/new/form");
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { newDraft } = await import(String("/src/model/draft.ts"));
+    await new LocalStore().put(
+      "drafts",
+      "current",
+      newDraft({ kind: "other", text: "A visible meaning." }),
+    );
+  });
+  await page.goto("/new/form");
   const spelling = page.getByLabel("Spelling", { exact: true });
   const use = page.getByRole("button", { name: /^Use / });
   await spelling.fill("\u3164");
