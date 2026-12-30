@@ -45,6 +45,7 @@ export interface PackageSearchResult {
   allLojban: boolean;
 }
 export interface PackageSearchOptions {
+  conversions?: boolean;
   offset?: number;
   limit?: number;
   /**
@@ -73,6 +74,7 @@ export interface PackageSearchOptions {
 }
 /** References belong to the exact immutable package captured by the request. */
 export interface PackageHitReferences {
+  conversion?: NonNullable<LocalHit["derived"]>["conversion"];
   word_id: string;
   match: LocalHit["match"];
   entries: number[];
@@ -922,6 +924,19 @@ export function resolvePackageHits(
     rows.map((hit) => {
       budget.reserve(1, "search");
       const selected = pkg.entries[hit.preview];
+      if (hit.conversion)
+        return {
+          word_id: hit.word_id,
+          match: hit.match,
+          definitions: [],
+          entries: [],
+          word: { ...selected.word, spelling: hit.conversion + " " + selected.word.spelling },
+          derived: {
+            base_word: selected.word,
+            conversion: hit.conversion,
+            status: hit.status === "retired" ? ("retired" as const) : ("active" as const),
+          },
+        };
       let fittingEntry: PackageEntry | null = null;
       const entries = hit.entries.map((index) => {
         budget.reserve(1, "search");

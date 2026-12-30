@@ -1686,6 +1686,7 @@ export async function remoteSearch(
   });
   // Retired results are excluded unless the reader asks for them.
   if (options.retired) params.set("retired", "1");
+  if (draftBody) params.set("stored", "1");
   if (options.literal) params.set("literal", "1");
   if (options.group) params.set("group", options.group);
   // Read the pin once: the context values, or the preferred view.

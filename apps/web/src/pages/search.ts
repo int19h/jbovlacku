@@ -1,4 +1,5 @@
 import { definitionExclusion } from "../components/cutoff.ts";
+import { groupPath } from "./virtual-definition.ts";
 import { meaningPrivacy } from "../components/meaning-privacy.ts";
 import { meaningSearchGroup } from "../components/meaning-search.ts";
 import {
@@ -288,6 +289,7 @@ export async function searchPage(
         {
           signal: context.signal,
           view: choice,
+          conversions: true,
           includeRetired,
           // The client refuses an over-long query with a typed error once
           // the package is usable, and the catch below shows it as a notice,
@@ -744,6 +746,7 @@ export async function searchPage(
           limit,
           signal: context.signal,
           view: choice,
+          conversions: true,
           includeRetired,
         });
         if (!context.live()) return;
@@ -862,6 +865,7 @@ export async function searchPage(
             limit: saved.groups[key].hits.length,
             signal: context.signal,
             view: choice,
+            conversions: true,
             includeRetired,
           });
           if (!context.live()) return;
@@ -987,6 +991,25 @@ function hitRow(
     line1.append(
       el("span", { class: "zbalermorna", "aria-hidden": "true", text: zb }),
     );
+  if (hit.derived) {
+    const { base_word, conversion, status } = hit.derived;
+    headword.href =
+      groupPath(base_word.spelling, conversion) + "?lang=" + encodeURIComponent(language);
+    row.append(
+      line1,
+      el(
+        "p",
+        { class: "meta" },
+        text(
+          status === "retired"
+            ? "Made from a retired definition of "
+            : "Made from a definition of ",
+        ),
+        link(base_word.spelling, routes.word(base_word.spelling, language)),
+      ),
+    );
+    return row;
+  }
   const kind = hit.preview?.word_kind;
   const rafsiSpan = el("span", { class: "rafsi", lang: "jbo" });
   rafsiSpan.hidden = true;

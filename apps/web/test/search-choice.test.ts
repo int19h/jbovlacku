@@ -626,3 +626,31 @@ test("person page keeps one view for its trust-view role and activity", async ({
     await second.close();
   }
 });
+
+test("a converted hit opens its group on the server and in a saved search", async ({
+  page,
+}) => {
+  for (const local of [false, true]) {
+    if (local) {
+      await page.goto("/preferences");
+      await page.getByRole("button", { name: "Download", exact: true }).click();
+      await expect(page.locator("#app > [role=status]")).toHaveText(
+        "The English search package is saved in this browser.",
+      );
+    }
+    const requests: string[] = [];
+    if (local)
+      page.on("request", (r) => {
+        if (/\/api\/v1\/(search|words|events|bodies)/.test(r.url())) requests.push(r.url());
+      });
+    await page.goto("/search?q=se%20cukta&lang=en");
+    const row = page
+      .locator("article.hit")
+      .filter({ hasText: "Made from a definition of cukta" });
+    const head = row.getByRole("link", { name: "se cukta", exact: true });
+    await expect(head).toHaveAttribute("href", "/conversion/cukta/se?lang=en");
+    expect(requests).toEqual([]);
+    await head.click();
+    await expect(page.locator("article.definition").first()).toBeVisible();
+  }
+});

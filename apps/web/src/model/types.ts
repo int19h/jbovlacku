@@ -386,6 +386,7 @@ export interface WordResponse {
   ranking_inputs?: unknown;
 }
 export interface SearchHit {
+  derived?: import("../../../../packages/search/src/index.ts").Derived;
   word: WordObject;
   word_id: string;
   match: MatchKind;
