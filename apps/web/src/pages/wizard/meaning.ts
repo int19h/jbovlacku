@@ -46,7 +46,7 @@ import {
   PackageValidationError,
   savedPackage,
 } from "../../data/saved-package.ts";
-import { exactLink, places, recognized } from "../virtual-definition.ts";
+import { places, recognized } from "../virtual-definition.ts";
 import { getPreferredView, getWord, loadRecord, remoteDraftSearch } from "../../data/api.ts";
 import { placeholderCount, type Draft } from "../../model/draft.ts";
 import { countNodes, placeMarker } from "../../model/richtext.ts";
@@ -254,7 +254,7 @@ export async function meaningPage(
   const conversionOffer = (base: string, spelling: string, conversion: keyof typeof places) => {
     const name = conversion + " " + spelling;
     return el("div", { class: "actions" },
-      link("Use " + name, exactLink({ base, conversion, rule: "place-conversion-v1" }),
+      link("Use " + name, routes.virtualDefinition({ base, conversion, rule: "place-conversion-v1" }),
         { class: "btn" }),
       link("Edit base places",
         `/new/editor?revise=${encodeURIComponent(base)}&focus_place=${places[conversion]}`,
