@@ -73,7 +73,7 @@ Until the server is ready, readers get the browser application, and the API answ
 
 A ready server accepts requests. If it cannot use a saved evaluation, it computes one first. This can take a minute on a large dictionary.
 Until that evaluation is there, word pages, search and other reads that need it still get HTTP 503 with code `starting`. Writes work during this time.
-A page that got this answer does not read again by itself. Wait for the evaluation to finish and reload the page. The answer tells you nothing about whether a word has definitions.
+An open page that got this answer says that the server is starting, and reads itself again when the evaluation is there. The answer tells you nothing about whether a word has definitions.
 
 After a write, the server evaluates the new state beside the requests. A record counts in the public view at the latest after the running evaluation and one more.
 Writes that come without a pause do not stop this. They cost one evaluation after the other, and the server saves an evaluation at most once a minute.

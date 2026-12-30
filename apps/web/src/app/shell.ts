@@ -194,11 +194,7 @@ export function syncSearchField(shell: Shell, route: Route) {
     route.path === "/search" || route.path === "/"
       ? (route.params.get("q") ?? "")
       : "";
-  if (
-    shell.searchInput.value !== query &&
-    document.activeElement !== shell.searchInput
-  )
-    shell.searchInput.value = query;
+  if (shell.searchInput.value !== query) shell.searchInput.value = query;
   shell.searchInput.nextElementSibling!.toggleAttribute(
     "hidden",
     !shell.searchInput.value,

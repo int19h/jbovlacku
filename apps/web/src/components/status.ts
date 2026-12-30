@@ -274,7 +274,7 @@ export function definitionStatus(
     returning = null;
     article.tabIndex = -1;
     // The page appends the card in the task that builds it.
-    queueMicrotask(() => context.focus(article));
+    if (!context.again) queueMicrotask(() => context.focus(article));
   }
   if (!word || !status || !record.body) {
     own.dataset.ownRead = "";

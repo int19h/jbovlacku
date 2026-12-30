@@ -58,6 +58,7 @@ export interface DefinitionBlockOptions {
   /** Known revisions of this definition, as loaded records. */
   revisions?: LoadedRecord<DefinitionBody>[];
   word?: WordResponse | null;
+  scrollToSource?: boolean;
   /** The page of a full card. The card then shows its status and actions. */
   context?: RenderContext;
   onChange?: () => void;
@@ -666,9 +667,10 @@ export function definitionBlock(
       location.hash === `#${encodeURIComponent(`source-${id}`)}`
     ) {
       source.open = true;
-      requestAnimationFrame(() => {
-        if (source.isConnected) source.scrollIntoView();
-      });
+      if (options.scrollToSource ?? !options.context?.again)
+        requestAnimationFrame(() => {
+          if (source.isConnected) source.scrollIntoView();
+        });
     }
     const tools = el("div", { class: "tools" });
     tools.append(
