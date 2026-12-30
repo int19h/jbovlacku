@@ -194,10 +194,8 @@ function merge(parent: Element, nodes: Node[]) {
       const pending = pendingLabels.get(node);
       if (pending && kept.className === node.className && kept.firstElementChild)
         pending.textContent = kept.firstElementChild.textContent;
-      for (const name of kept.getAttributeNames())
-        if (!node.hasAttribute(name)) kept.removeAttribute(name);
-      for (const { name, value } of node.attributes)
-        if (kept.getAttribute(name) !== value) kept.setAttribute(name, value);
+      if (kept.className !== node.className) kept.className = node.className;
+      if (kept.ariaLabel !== node.ariaLabel) kept.ariaLabel = node.ariaLabel;
     }
     if (!kept.matches(controls) || (kept.matches("a") && stated.has(node)))
       merge(kept, [...node.childNodes]);

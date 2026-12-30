@@ -339,7 +339,8 @@ export async function recentPage(route: Route, context: RenderContext, _app: App
         () => {
           if (!append) shown.clear();
           for (const row of parsed.items) shown.add(row.event);
-          finish(parsed.next, parsed.items.length, nodes[0] ?? null, none, append);
+          const first = append ? nodes[0] : list.querySelector<HTMLElement>(":scope > article");
+          finish(parsed.next, parsed.items.length, first ?? null, none, append);
         },
         () => token === generation && context.live(),
       );
