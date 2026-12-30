@@ -10,7 +10,7 @@ const wasm = await import(pathToFileURL(resolve(generated, "jvc_runtime.js")));
 wasm.initSync({ module: await readFile(resolve(generated, "jvc_runtime_bg.wasm")) });
 const utf8 = (v) => new TextEncoder().encode(JSON.stringify(v));
 const files = (await readdir(directory)).filter((f) => f.endsWith(".json")).sort();
-assert.equal(files.length, 10, "Generate every native word-result case.");
+assert.equal(files.length, 12, "Generate every native word-result case.");
 let comparisons = 0;
 for (const file of files) {
   const row = JSON.parse(await readFile(resolve(directory, file), "utf8"));
@@ -32,6 +32,7 @@ for (const file of files) {
           owner_session: descriptor.owner_session,
           descriptor_binding: descriptor.binding,
           word: row.word,
+          groups: row.groups,
         })));
         const start = JSON.parse(session.start_word_results(utf8({
           owner_session: descriptor.owner_session,

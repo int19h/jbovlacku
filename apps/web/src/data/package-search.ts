@@ -78,6 +78,8 @@ export interface PackageHitReferences {
   entries: number[];
   definitions: number[];
   preview: number;
+  definition_count?: number;
+  status?: string;
   rafsi?: string[];
 }
 class MissingPackageError extends Error {}
@@ -940,6 +942,7 @@ export function resolvePackageHits(
         entries,
         fittingEntry,
         definitions,
+        definition_count: hit.definition_count,
         preview: {
           event: selected.event,
           word_kind: selected.classification.kind,
@@ -947,7 +950,7 @@ export function resolvePackageHits(
           plain_text: Array.from(selected.plain_text.slice(0, 480))
             .slice(0, 240)
             .join(""),
-          status: "unavailable",
+          status: hit.status ?? "unavailable",
         },
         ...(hit.rafsi ? { matchingRafsi: hit.rafsi } : {}),
       };

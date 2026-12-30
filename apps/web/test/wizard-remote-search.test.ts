@@ -1212,7 +1212,7 @@ test("S1 [F]: search.ts package notes and identity.ts backup note render links t
   await page.goto("/search?q=se&lang=en");
   const orderingNote = page.locator("main p.notice", {
     hasText:
-      "Known-word ordering is unavailable for this package. Download a new package in Settings. Definitions comes first.",
+      "This package cannot tell you which definitions are retired in this view. Download a new package in Settings. Definitions comes first.",
   });
   await expect(orderingNote).toBeVisible();
   await expect(

@@ -518,8 +518,15 @@ A receipt date reads “Seen …” and identifies the receiving server in its d
 It never implies the original creation date. Unknown dates remain omitted.
 Identity activity can use receipt chronology for navigation, never causal conflict resolution.
 The activity says “Reported” only for a report. For a withdrawal it says “Withdrew the report about”. The number beside the profile counts report records, so it includes withdrawals.
-A text link labeled “notes” opens existing notes. An “also:” link exposes another matching definition of the same word.
-Language filters never erase the existence of alternatives.
+A text link labeled “notes” opens existing notes.
+A lexical row shows the definition with the strongest match for its word in that group.
+At equal match rank, an active definition comes before every other one. Event IDs break ties after that.
+If the word has several definitions, a separate line links the count to its word page from the first draw.
+Online, each result carries the count from its search snapshot. It is the same as All on the word page, including other languages, retired definitions, and definitions that did not match.
+A failed word read leaves the count in place. The local count names the definitions in the download.
+An online row with a count link uses the ranking layers from its existing word read. In the personal view it uses the personal ranking layers instead.
+If another definition is alone in the first layer, “See first” links to it on the count line. A tie or unavailable order gives no link.
+The headword and its details wrap across the full row. A late “See first” link leaves the preview, focus, and row positions in place.
 One search box shows three groups with visible headings: Lojban words, Definitions, and Similar in meaning.
 There is no search-class or meaning-mode switch.
 Lojban words includes headword, segmented, pattern, and rafsi matches. Definitions includes gloss and text matches.
@@ -542,11 +549,12 @@ Server ordering applies its language, effective-receipt, eligibility, and retire
 For virtual rows, receipt and eligibility checks resolve their authenticated base. They never require a synthetic virtual receipt.
 Local ordering uses view-bound evidence in version 3 packages from the same snapshot. It follows the same eligibility and retired-results rules.
 
-Older packages without that evidence cannot establish known words. A visible notice asks for a new package, and Definitions comes first.
-Evidence for a different selected view also cannot establish known words. The notice names its server-view limit and says that Definitions comes first.
-It offers remote search for the chosen view without asking for another download. No local query reaches a server to resolve missing evidence.
-Local hits still include every retained publication. Ordering evidence does not provide complete current publication statuses.
-The note about that status limit appears only when retired results are on.
+A package without status for the chosen view cannot establish known words in that view. The page puts Definitions first when it cannot establish the query words.
+One notice explains the missing status. For an older package, it links to Settings to download a new package.
+For a package that covers another view, it links to Settings to use server search. Local search keeps the query in the browser.
+For the selected view, known retired definitions only match when “Include retired results” is on.
+A stronger retired match can supply the preview when the filter includes it. Both online and downloaded rows label a retired preview “Retired result”.
+If the package has no status for the selected view, local search keeps those matches. The same notice says that it cannot tell which definitions are retired.
 Pattern queries show only Lojban words.
 
 Similar in meaning uses `POST /search/semantic` after one inline consent in the search page, without a modal.
@@ -723,20 +731,20 @@ A word-scoped block on the base alone does not silently become a block on the co
 Matching shuns and blocks remove actor influence and routes. They do not erase the virtual merely because that actor authored the base.
 Base eligibility, lifecycle authority, status, and content-retention rules still determine whether its content can appear.
 
-For unjudged exact-zero candidates, apply the format's deterministic starting order within each editorial layer.
-Native definitions and virtuals with reviewed base frames precede unjudged imports. Imports precede virtuals with unreviewed frames.
-Within each category, full target ID decides presentation order. Other candidates keep the positions that ordinary layer ordering gives them.
+Apply the format's starting order within each active layer to candidates known to have no judgment from a person with influence.
+Order stored imports first, then stored native definitions and reviewed-frame virtuals, then unreviewed-frame virtuals.
+Within each group, full target ID decides presentation order.
+Candidates with influential judgments or unresolved score or reviewer evidence keep their positions.
 A native published predicate frame is its author's review claim. An imported frame requires `legacy.conversion.review: "reviewed"` for this preference.
 Those claims establish no expertise guarantee. This order adds no numerical score or reviewer.
 Without a computable virtual, an ordinary imported definition stays in the candidate list and keeps its category.
-Unknown scores or reviewer evidence never count as unjudged zero.
 
 A new base revision creates a new virtual target. Judgments stay with the old base revision and never move automatically.
 When a known revision exists, the old block says “A newer base revision is available” and links to it separately.
 The page retains the exact old content, score, and target. An unavailable child does not replace that content or establish a new preferred revision.
 Deprecating or retracting the base deactivates its virtual's judgments. Restoring eligibility reactivates those same judgments.
 The format's [base-state table](format.md#identity-eligibility-and-authorship) defines score status, layers, virtual eligibility, and package status for every base state.
-An `inactive` virtual has a known deprecated base and readable converted content. It sorts after active candidates and never enters the zero-reviewer sublist.
+An `inactive` virtual has a known deprecated base and readable converted content. It sorts after active candidates and stays out of the starting order.
 Deactivated judgments supply no score or effective direct-reviewer count. They remain inspectable as history and resolve normally after restoration.
 Withheld or missing base bytes make the virtual unavailable. A cached converted copy never bypasses a content refusal.
 Virtuals have no separate Retire or Restore control. Those actions apply to the controlled base publication.
@@ -2256,9 +2264,14 @@ HTTP 403 reports local admission refusal. HTTP 503 reports temporary service fai
 While the server is still loading its dictionary at startup, every `/api/` route except `GET /api/health/live` returns HTTP 503 with code `starting` and `Retry-After: 5`.
 After that, a read that needs an evaluation gets the same answer until the first evaluation is complete. Other reads and writes do not wait for it.
 The parents of a new record come from the accepted records of the key. The browser reads them without an evaluation.
+No read in the browser waits for the start. When a read from the home server returns code `starting`, the open reading page can show one notice at the bottom edge. It says “The server is starting. Some parts may be missing.” The notice offers “Retry reading” and “Close notice”. The answer can come from an earlier page or a background read. The notice only appears before the reader presses a control or types in the page.
+These pages are the pages of a word, a search, recent changes, a record, a rafsi, a rafsi pair, a person and trust. A screen reader hears the notice once. If the notice would cover the focused control, the page scrolls to keep the control visible and leaves focus there.
+One poll asks for `GET /manifest`. It waits as long as `Retry-After` says, and at least one second. When the manifest arrives, the page says “The server is ready. This page reads again.” and reads itself again, with the same address, history state and scroll position. The focus stays in the header or on the heading. A page that read itself again does not do it a second time.
+The page does not read by itself if the reader typed, chose or pressed something in it, if the focus is on a control in it or in the notice, if the reader selected text, if a dialog is open, or if a meaning search shows. When the poll ends and the page stays open, the notice says “The server reported that it was starting. Some parts may be missing.” If the poll ends with another failure, the notice adds the reason. A render of the same address keeps the search text in the header. It ignores the `fresh` parameter when it compares addresses.
+The poll and notice end when the reader closes the notice, leaves the page, or redraws the whole page or its whole list. A dismissed notice stays closed for that opening. Previews and button actions handle their own failures after the reader uses the page. Signing and delivery keep their own messages. About, Outbox, Preferences, the key pages, and the editors have no page notice for startup failures.
 After an HTTP 503 read failure, a word or search page keeps the reason visible and offers “Retry reading”.
 On the word page, a failed word read says “Could not load this word.” The page does not treat that failure as an empty word.
-The retry preserves the route, language, and selected view. It replaces the current history entry and performs no signed write.
+The retry preserves the route, language, and selected view. It replaces the current history entry. The retry asks before it replaces edited form values, including the scope and visibility of an open trust or ignore panel. A signature or delivery already in progress can finish.
 If a retry fails, the page shows its retry number and keeps the current error reason visible.
 It announces the retry number and reason through the shell status region, even when the new failure differs from HTTP 503.
 
@@ -2523,7 +2536,7 @@ SearchResponse = {
   snapshot: ID, view: event-ID, query: string, language: string,
   segmentation?: "complete" | "limited", all_lojban?: boolean,
   hits: [{word: WordObject, word_id: word-ID, match: match-kind,
-          definitions: [candidate-ID], preview?: SearchPreview}],
+          definitions: [candidate-ID], definition_count: integer, preview?: SearchPreview}],
   virtuals: [VirtualReference],
   virtual_statuses: [VirtualStatus], next: cursor | null
 }
@@ -2715,6 +2728,7 @@ New servers return `segmentation` on every page. Older servers can omit it.
 `complete` means that segmentation completed within its limits. It does not assert that every query run has a Lojban reading.
 `limited` states that a query or headword indexing limit prevents complete sequence coverage.
 Search cursors bind the matching version as well as their query, language, retired flag, view, and snapshot.
+Each lexical and meaning hit carries `definition_count`, the number of definitions under All for that word in the response snapshot and view.
 Search responses identify candidates but carry no unqualified quality score. The word response supplies ranking when requested.
 A calculation failure leaves calculation null and lists every affected target in unavailable_scores. It does not replace unknown scores with zero.
 A no-judgment candidate has an exact zero score when complete graph inputs support that conclusion.
@@ -2902,7 +2916,7 @@ The implementer must demonstrate these end-to-end cases before public release:
 36. Refuse `ve` and `xe` beyond a fixed frame, preserve a variadic tail, and retain sparse context and unspecified-frame limits.
     Refuse `se` with `minimum: 1` and explicit places 1 and 2. Permit it with `minimum: 2` without changing the minimum or which places are required.
 37. Find `te vecnu` through `buyer`, `te vecnu`, and `tervecnu` with local and remote conversion coverage. Expose absent package coverage without a query upload.
-38. Rank native, imported, and virtual definitions together without a collapsed import group. Give a reviewed-frame virtual the specified unjudged starting order without numerical author weight.
+38. Rank native, imported, and virtual definitions together without a collapsed import group. Give a reviewed-frame virtual the specified starting order without numerical author weight.
 39. Route typed forms and `existing.conversion` through the same virtual target. Judge that target independently and edit the base in its original order.
 40. Read mappings, compare ordinary and virtual candidates, judge a virtual, and edit base places with keyboard and screen-reader controls at narrow widths.
 41. Keep virtual judgments on their exact old base after a revision. Show a newer-base notice without changing the old target or copying its judgments.
@@ -3096,7 +3110,7 @@ Language is a definition-language tag. Snapshot and profile are hashes. View is 
 The selected profile can impose a tighter input limit, including its literal prefix. The server rejects that limit before paid dispatch.
 
 The response contains snapshot, view, profile, query_hash, hits, and coverage.
-Each hit contains `target`, nullable `event`, nullable `virtual`, nullable `base_body`, `word`, `distance`, and `position`.
+Each hit contains `target`, nullable `event`, nullable `virtual`, nullable `base_body`, `word`, `distance`, `position`, and `definition_count`.
 A publication uses its event as target. A virtual uses its own ID, descriptor, and authenticated base body hash, with null event.
 Word is the candidate's canonical word ID. Distance is a finite JSON number under this external API.
 

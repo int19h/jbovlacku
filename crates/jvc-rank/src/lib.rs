@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub mod approximate;
+mod influence;
+pub use influence::Influence;
 
 pub type Rational = num_rational::BigRational;
 pub const ALGORITHM: &str = "simple-routes-bounds-v1";
@@ -820,40 +822,27 @@ pub fn nondominated_layers(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StartingKind {
-    NativeReviewed,
     Imported,
+    NativeReviewed,
     VirtualUnreviewed,
 }
 
-#[derive(Clone, Debug)]
-pub struct UnjudgedCandidate {
-    pub id: String,
-    pub unjudged_zero: bool,
-    pub kind: StartingKind,
-}
-
-/// Reorder only active, known unjudged zero-score slots inside each layer.
+/// Reorder only slots that have a starting kind.
 pub fn order_unjudged_layers(
     layers: &mut [Vec<String>],
-    candidates: &[UnjudgedCandidate],
-) -> Result<(), RankError> {
-    let mut data = BTreeMap::new();
-    for item in candidates {
-        if data.insert(&item.id, item).is_some() {
-            return Err(RankError::InvalidGraph("duplicate presentation ID".into()));
-        }
-    }
+    kind: impl Fn(&str) -> Option<StartingKind>,
+) {
     for layer in layers {
-        let slots: Vec<_> = layer
-            .iter()
-            .enumerate()
-            .filter_map(|(i, id)| data.get(id).filter(|p| p.unjudged_zero).map(|_| i))
-            .collect();
-        let mut ids: Vec<_> = slots.iter().map(|&i| layer[i].clone()).collect();
-        ids.sort_unstable_by(|a, b| (data[a].kind, a).cmp(&(data[b].kind, b)));
-        for (i, id) in slots.into_iter().zip(ids) {
-            layer[i] = id;
+        let (slots, mut keys): (Vec<_>, Vec<_>) = layer
+            .iter_mut()
+            .filter_map(|id| {
+                let key = (kind(id)?, id.clone());
+                Some((id, key))
+            })
+            .unzip();
+        keys.sort_unstable();
+        for (slot, (_, id)) in slots.into_iter().zip(keys) {
+            *slot = id;
         }
     }
-    Ok(())
 }

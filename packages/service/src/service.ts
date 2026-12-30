@@ -84,7 +84,7 @@ import {
   type PackageSplitLimits,
 } from "./packages.ts";
 import { claimCounts, collectWord, lojbanWordId, virtualTarget } from "./conversions.ts";
-import { publicationsByWord } from "./word-publications.ts";
+import { publicationsByWord, wordDefinitionCounter } from "./word-publications.ts";
 import { identityFields, KeptIdentities } from "./kept-identities.ts";
 import { KeptSearches } from "./kept-searches.ts";
 import {
@@ -3491,19 +3491,25 @@ export class DictionaryService {
           "semantic_unavailable",
           "Meaning search is unavailable on this server.",
         );
-      return json(
-        await this.semantic.search(
-          context,
-          {
-            query: fields.query,
-            language,
-            profile: fields.profile,
-            limit: Number(fields.limit),
-          },
-          network,
-          request.signal,
-        ),
+      const countDefinitions = wordDefinitionCounter(context.evaluation);
+      const result = await this.semantic.search(
+        context,
+        {
+          query: fields.query,
+          language,
+          profile: fields.profile,
+          limit: Number(fields.limit),
+        },
+        network,
+        request.signal,
       );
+      return json({
+        ...result,
+        hits: result.hits.map((hit) => ({
+          ...hit,
+          definition_count: countDefinitions(hit.word),
+        })),
+      });
     }
     if (request.method === "POST" && path === "/events")
       return this.httpEvent(request, network);
@@ -3926,8 +3932,12 @@ export class DictionaryService {
         if (rafsiByWord)
           for (const hit of ordered)
             hit.preview.rafsi = rafsiByWord.get(hit.word_id) ?? [];
+        const countDefinitions = wordDefinitionCounter(evaluation);
         result = {
-          hits: ordered,
+          hits: ordered.map((hit) => ({
+            ...hit,
+            definition_count: countDefinitions(hit.word_id),
+          })),
           segmentation: ordered.segmentation,
           allLojban: ordered.allLojban,
           total: ordered.length,

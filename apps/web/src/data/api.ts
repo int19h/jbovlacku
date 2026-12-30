@@ -228,6 +228,8 @@ export async function objectBytes(
 ): Promise<Uint8Array> {
   return (await objectBytesWithDeadline(path, limit, options)).bytes;
 }
+export const serverReadEvents = new EventTarget();
+
 /** Reads a response and its absolute Retry-After deadline, if it has one. */
 async function objectBytesWithDeadline(
   path: string,
@@ -298,13 +300,17 @@ async function objectBytesWithDeadline(
       if (typeof parsed.message === "string") message = parsed.message;
       if (typeof parsed.code === "string") code = parsed.code;
     } catch {}
-    throw new RequestError(
+    const error = new RequestError(
       response.status,
       message,
       code,
       retryAt === null ? null : Math.max(0, retryAt - received),
       retryAt,
     );
+    if (code === "starting" && localPeer(peer) &&
+        (!options.method || options.method === "GET"))
+      serverReadEvents.dispatchEvent(new CustomEvent("starting", { detail: error }));
+    throw error;
   }
   return { bytes, retryAt };
 }
@@ -1058,9 +1064,16 @@ export function getWord(
       return word;
     });
     wordCache.set(key, pending);
-    pending.catch(() => wordCache.delete(key));
+    // The next page does not join a read that ends with the page that began it.
+    const forget = () => {
+      if (wordCache.get(key) === pending) wordCache.delete(key);
+    };
+    request.signal?.addEventListener("abort", forget);
+    pending
+      .finally(() => request.signal?.removeEventListener("abort", forget))
+      .catch(forget);
     // Word responses change with new admissions. Keep them briefly.
-    setTimeout(() => wordCache.delete(key), 15000);
+    setTimeout(forget, 15000);
   }
   // Each caller gets its own copy, so no caller can change the cached
   // answer that a later reader of the same pin receives.
@@ -1508,6 +1521,9 @@ export function validateHits(hits: unknown, pageLimit: number): SearchHit[] {
         matchKinds.includes(hit.match as never) &&
         Array.isArray(hit.definitions) &&
         hit.definitions.every(eventId) &&
+        (hit.definition_count === undefined ||
+          (Number.isSafeInteger(hit.definition_count) &&
+            Number(hit.definition_count) >= 0)) &&
         (hit.preview === undefined ||
           (isObject(hit.preview) &&
             typeof hit.preview.event === "string" &&

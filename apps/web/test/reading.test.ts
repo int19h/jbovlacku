@@ -43,7 +43,7 @@ test("search rows show headword, rafsi, type, highlighted text, attribution, and
   await expect(row.getByRole("img", { name: "place 1" })).toBeVisible();
   await expect(row.getByRole("link", { name: "notes" })).toBeVisible();
   await expect(
-    row.getByRole("link", { name: /also: 1 other matching definition/ }),
+    row.getByRole("link", { name: /^\d+ definitions$/ }),
   ).toBeVisible();
   const score = row.getByRole("img", {
     name: /^Score 6: 6 for, 0 against, \d+ reviewers?/,
@@ -463,7 +463,7 @@ test("word pages show tied layers, deprecated and unavailable definitions, and n
   // The tied layer keeps the server's order and says that the order is unresolved.
   await expect(
     page.getByText(
-      "2 alternatives with unresolved order. The pairwise comparisons do not put the definitions in this group in one order. Every score in this group is zero. Presentation order follows event IDs.",
+      "2 alternatives with unresolved order. The pairwise comparisons do not put the definitions in this group in one order. Every score in this group is zero. The order within this group does not indicate a preference.",
     ),
   ).toBeVisible();
   expect(

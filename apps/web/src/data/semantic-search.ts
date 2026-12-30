@@ -17,7 +17,13 @@ export interface SemanticContext {
 export interface SemanticResult extends SemanticContext {
   profile: string;
   query_hash: string;
-  hits: { event: string; word: string; distance: number; position: number }[];
+  hits: {
+    event: string;
+    word: string;
+    distance: number;
+    position: number;
+    definition_count?: number;
+  }[];
   coverage: {
     indexed: number;
     eligible: number;
@@ -92,6 +98,7 @@ export async function semanticSearch(
         !wordIdValid(hit.word) ||
         !Number.isFinite(hit.distance) ||
         hit.position !== index + 1 ||
+        (hit.definition_count !== undefined && !count(hit.definition_count)) ||
         result.hits
           .slice(0, index)
           .some((prior: { event: string }) => prior.event === hit.event),

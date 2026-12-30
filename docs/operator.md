@@ -73,7 +73,7 @@ Until the server is ready, readers get the browser application, and the API answ
 
 A ready server accepts requests. If it cannot use a saved evaluation, it computes one first. This can take a minute on a large dictionary.
 Until that evaluation is there, word pages, search and other reads that need it still get HTTP 503 with code `starting`. Writes work during this time.
-A page that got this answer does not read again by itself. Wait for the evaluation to finish and reload the page. The answer tells you nothing about whether a word has definitions.
+An open page that got this answer says that the server is starting, and reads itself again when the evaluation is there. The answer tells you nothing about whether a word has definitions.
 
 After a write, the server evaluates the new state beside the requests. A record counts in the public view at the latest after the running evaluation and one more.
 Writes that come without a pause do not stop this. They cost one evaluation after the other, and the server saves an evaluation at most once a minute.
@@ -143,6 +143,9 @@ JVC_DATA_DIR="$new_directory" node apps/server/dist/main.js
 
 Square brackets mark an optional part. Type the command without the brackets.
 The first command works beside a running server. It saves every record that the server accepted before the command read the database, and no later one.
+Set a backup interval for each deployment based on how much work you can accept losing.
+If the disk fails, the server loses records accepted since the last backup, even if their authors have receipts.
+Keep backups on a different machine from the data directory.
 Run it with the same `JVC_VIEW` and `JVC_STATE_TRAVERSAL_LIMIT` as the server. Do not change the policy or the view while it runs.
 The archive is private, and it is not encrypted. It holds the reasons for refused keys and texts, and the spending records. It holds no provider keys and no author keys.
 Each command prints one line. Keep the line of the backup in another place than the archive, because its `digest` is the SHA-256 of the file. The line of a check has the same `digest` if the file is the same.
@@ -150,6 +153,7 @@ A check needs no server and no data directory. It verifies every signature, but 
 A command that fails exits with status 1 and names the problem. A failed backup leaves no archive. If a stop leaves `ARCHIVE.partial`, delete it and run the backup again.
 
 Check the archive before each restore. Then restore to a path that does not exist yet, on a disk with room for the archive and a complete second dictionary.
+Before the first public use and after each upgrade, practice a restore into a new directory and compare `snapshot` and `view` with the printed restore line as in step 5 below.
 The restore works in `NEW_DIRECTORY.restore-incomplete` and gives the directory its final name as the last step. No server starts on a directory with the first name.
 After a failure or a stop, the command does not continue or delete that directory. Delete it yourself and run the restore again.
 Without `--policy`, the archived policy applies, also its `writes` state. With `--policy`, the file that you name replaces the archived policy completely, and the archived policy stays in `local-policy.archived.json`. The printed line counts the refused keys and texts that only the archive has.
@@ -167,6 +171,8 @@ A restore does not bring back these things. Set them again on the new host:
 Give the new server another `JVC_SERVER_ID`, because old page positions of readers belong to the old name.
 Keep AI help off until you compare the restored spending records with the provider's bill. Charges after the backup are not in the archive.
 The first start builds the search packages and the evaluation again. The meaning search index costs paid provider work, so rebuild it only with its [spending limits](#meaning-index-limits).
+The archive omits import files, and a new journal can publish a second copy of a definition.
+Keep the source archive, `journal.sqlite`, and the importer's key separately from the backup, along with each external dump at its recorded path for a SQL import (see the [importer README](../packages/importer/README.md)).
 
 To move the dictionary to another host without a lost write:
 

@@ -250,7 +250,7 @@ test("the saved weights cover every current file once", () => {
 test("the workflow does not name browser projects", () => {
   const text = readFileSync(new URL("../../.github/workflows/test.yml", import.meta.url), "utf8");
   assert.doesNotMatch(text, /--project/);
-  assert.match(text, /JVC_BROWSER_JOBS: chromium firefox/);
+  assert.match(text, /JVC_BROWSER_JOBS: chromium firefox webkit\n/);
 });
 
 test("a failed Playwright list prints its message", () => {
@@ -284,3 +284,39 @@ test("a failed Playwright list prints its message", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+for (const [mistake, titles, count] of [
+  ["a renamed case", ["search works offline"], 0],
+  ["a second matching case", ["finds a word offline", "finds a word offline after refresh"], 2],
+]) {
+  test(`a title filter rejects ${mistake}`, () => {
+    const repo = new URL("../..", import.meta.url);
+    const dir = mkdtempSync(join(repo.pathname, "scripts/ci/.plan-test-"));
+    try {
+      writeFileSync(join(dir, "playwright.config.mjs"), [
+        "export default {",
+        "  testDir: './t',",
+        "  projects: [{ name: 'webkit', use: { browserName: 'webkit' },",
+        "    grep: [/opens a word/, /finds a word offline/] }],",
+        "};",
+      ].join("\n"));
+      mkdirSync(join(dir, "t"));
+      writeFileSync(join(dir, "t/smoke.test.ts"), [
+        "import { test } from '@playwright/test';",
+        ...["opens a word", ...titles].map((title) => `test(${JSON.stringify(title)}, () => {});`),
+      ].join("\n"));
+      const result = spawnSync(process.execPath, [
+        script.pathname, "run", "--browser", "webkit", "--jobs", "1", "--index", "0",
+        "--config", join(dir, "playwright.config.mjs"),
+      ], {
+        encoding: "utf8",
+        cwd: repo.pathname,
+        env: { ...process.env, JVC_BROWSER_JOBS: "webkit", RUNNER_TEMP: dir },
+      });
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, new RegExp(`webkit pattern /finds a word offline/ matched ${count} cases`));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}

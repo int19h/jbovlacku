@@ -100,6 +100,7 @@ struct Fixture {
     bodies: BTreeMap<String, Vec<u8>>,
     import_selections: BTreeMap<String, Vec<String>>,
     selected_view: String,
+    overlay: Option<Value>,
 }
 
 impl Fixture {
@@ -110,6 +111,7 @@ impl Fixture {
             bodies: BTreeMap::new(),
             import_selections: BTreeMap::new(),
             selected_view: String::new(),
+            overlay: None,
         }
     }
 
@@ -201,7 +203,18 @@ impl Fixture {
         hash
     }
 
-    fn set_view(&mut self, calculation: &str, roots: &[(u8, i64, i64)], mut import_sets: Value) {
+    fn set_view(&mut self, calculation: &str, roots: &[(u8, i64, i64)], import_sets: Value) {
+        self.set_view_with_work(calculation, roots, import_sets, 10_000, (1, 2));
+    }
+
+    fn set_view_with_work(
+        &mut self,
+        calculation: &str,
+        roots: &[(u8, i64, i64)],
+        mut import_sets: Value,
+        work: u64,
+        alpha: (i64, i64),
+    ) {
         let mut roots_json: Vec<Value> = roots
             .iter()
             .map(|(seed, n, d)| {
@@ -232,10 +245,10 @@ impl Fixture {
             "roots": roots_json,
             "rafsi_threshold": {"numerator": 1, "denominator": 1},
             "H": {"numerator": 3, "denominator": 1},
-            "alpha": {"numerator": 1, "denominator": 2},
+            "alpha": {"numerator": alpha.0, "denominator": alpha.1},
             "excluded": [],
             "calculation": calculation,
-            "work": 10_000,
+            "work": work,
             "import_sets": import_sets,
             "account_witnesses": [],
             "account_authority": false,
@@ -314,7 +327,7 @@ impl Fixture {
                 .collect(),
             bodies: self.bodies.clone(),
             selected_view: self.selected_view.clone(),
-            overlay: None,
+            overlay: self.overlay.clone(),
             import_selections: self.import_selections.clone(),
             limits: Limits::default(),
         }
@@ -330,6 +343,7 @@ impl Fixture {
             "events": self.events,
             "bodies": bodies,
             "selected_view": self.selected_view,
+            "overlay": self.overlay,
             "import_selections": self.import_selections,
         }))
         .unwrap()
@@ -943,14 +957,39 @@ fn r4_deprecated_base_zeros_virtual_and_restores_three_judgments_in_both_paths()
     }
 }
 
+fn export_starting_order(
+    fixture: &Fixture,
+    word: &str,
+    group: &ConversionGroup,
+    result: &UnifiedRankResult,
+) {
+    let Ok(directory) = std::env::var("JVC_WORD_RESULT_PARITY_DIR") else {
+        return;
+    };
+    let view = if fixture.overlay.is_some() {
+        "personal"
+    } else {
+        "site"
+    };
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = std::path::Path::new(&directory).join(format!("starting-order-{view}.json"));
+    let row = json!({
+        "input": String::from_utf8(fixture.wire_bytes()).unwrap(),
+        "word": word,
+        "groups": [group],
+        "policy": WordResultPolicy::default(),
+        "expected": result.raw,
+    });
+    std::fs::write(path, serde_json::to_vec(&row).unwrap()).unwrap();
+}
+
 #[test]
 fn r5_zero_order_categories_and_zero_weight_judge_in_both_paths() {
     let base_word = jbo_word("vecnu");
     let canonical_word = jbo_word("te vecnu");
 
-    // Pick deterministic nonces so raw alphabetical ID order starts with
-    // unreviewed virtual and imported definition BEFORE native/reviewed IDs,
-    // proving that order_unjudged actively reorders them.
+    // Choose IDs that put the native definition before the import and the
+    // unreviewed virtual before the reviewed virtuals.
     let find_target_with_prefix =
         |seed: u8, action_fn: &dyn Fn() -> (Value, Value), is_virtual: bool, prefix: &str| {
             for n in 1..10_000usize {
@@ -986,7 +1025,7 @@ fn r5_zero_order_categories_and_zero_weight_judge_in_both_paths() {
             )
         },
         false,
-        "jve1:2",
+        "jve1:9",
     );
     let nonce_v_rev = find_target_with_prefix(
         33,
@@ -1008,7 +1047,7 @@ fn r5_zero_order_categories_and_zero_weight_judge_in_both_paths() {
             )
         },
         false,
-        "jve1:9",
+        "jve1:2",
     );
     let nonce_v_nat = find_target_with_prefix(
         35,
@@ -1033,7 +1072,7 @@ fn r5_zero_order_categories_and_zero_weight_judge_in_both_paths() {
         "jvv1:3",
     );
 
-    for profile in PROFILES {
+    for profile in ["simple-routes-bounds-v1", EXACT_PROFILE, FLOAT_PROFILE] {
         let mut f = Fixture::new();
         let b_unrev = f.add_with_nonce(
             31,
@@ -1080,12 +1119,11 @@ fn r5_zero_order_categories_and_zero_weight_judge_in_both_paths() {
         let v_reviewed = vid(&b_rev, "te");
         let v_native = vid(&b_nat, "te");
 
-        // Verify raw alphabetical order of all 5 IDs:
-        // d_import ("jve1:2...") < d_native ("jve1:9...") < v_unreviewed ("jvv1:1...") < v_reviewed ("jvv1:5...") < v_native ("jvv1:c...")
-        assert!(d_import < d_native);
-        assert!(d_native < v_unreviewed);
+        assert!(d_native < d_import);
+        assert!(d_import < v_unreviewed);
         assert!(v_unreviewed < v_reviewed);
         assert!(v_reviewed < v_native);
+        f.judge_stored(34, vec![d_native.clone()], &d_native, "bless");
 
         let sel31 = f.selection(vec![b_unrev.clone()]);
         let sel32 = f.selection(vec![d_import.clone()]);
@@ -1105,6 +1143,28 @@ fn r5_zero_order_categories_and_zero_weight_judge_in_both_paths() {
             conversion: "te".into(),
             context_word: canonical_word.clone(),
         };
+        let clean_view = f.selected_view.clone();
+        let scope = json!({"kind": "definition", "word": canonical_word, "language": "en"});
+        f.trust(5, 34, scope.clone(), "heed");
+        f.trust(5, 78, scope, "heed");
+        f.set_view_with_work(
+            profile,
+            &[(5, 1, 1)],
+            json!([{"source": "fixture", "importer": key(32), "selection": sel32}]),
+            1,
+            (1, 2),
+        );
+        let unresolved = rank_in_profile(&f, profile, &canonical_word, &[], None).unwrap();
+        assert!(!unresolved.net_positive(&d_native, profile), "{profile}");
+        assert!(!unresolved.is_zero_score(&d_native, profile), "{profile}");
+        assert!(unresolved.is_zero_score(&d_import, profile), "{profile}");
+        assert_eq!(
+            unresolved.layers,
+            vec![vec![d_native.clone(), d_import.clone()]],
+            "{profile}"
+        );
+        f.selected_view = clean_view;
+
         let five = rank_in_profile(
             &f,
             profile,
@@ -1113,16 +1173,29 @@ fn r5_zero_order_categories_and_zero_weight_judge_in_both_paths() {
             None,
         )
         .unwrap();
-        // Hand-written expected order:
-        // Category 1 by ID (d_native < v_reviewed < v_native), then Category 2 (d_import), then Category 3 (v_unreviewed).
         let expected_five = vec![vec![
+            d_import.clone(),
             d_native.clone(),
             v_reviewed.clone(),
             v_native.clone(),
-            d_import.clone(),
             v_unreviewed.clone(),
         ]];
+        assert!(five.is_zero_score(&d_native, profile), "{profile}");
+        assert_eq!(five.score(&d_native).unwrap()["direct_reviewers"], 1);
         assert_eq!(five.layers, expected_five, "{profile}");
+
+        f.judge_stored(78, vec![], &d_import, "curse");
+        let opposed = rank_in_profile(
+            &f,
+            profile,
+            &canonical_word,
+            std::slice::from_ref(&group),
+            None,
+        )
+        .unwrap();
+        assert!(opposed.is_zero_score(&d_import, profile), "{profile}");
+        assert_eq!(opposed.score(&d_import).unwrap()["direct_reviewers"], 1);
+        assert_eq!(opposed.layers, expected_five, "{profile}");
 
         // Now add a 6th candidate with one judge of zero weight (seed 77 has no root and no incoming trust).
         let b_zero_judge = f.add_with_nonce(
@@ -1134,23 +1207,17 @@ fn r5_zero_order_categories_and_zero_weight_judge_in_both_paths() {
             true,
         );
         let v_zero_judge = vid(&b_zero_judge, "te");
-        // Raw ID position check:
-        // d_import ("jve1:2") < d_native ("jve1:9") < v_unreviewed ("jvv1:1") < v_zero_judge ("jvv1:3") < v_reviewed ("jvv1:5") < v_native ("jvv1:c")
-        // So v_zero_judge sits at raw slot index 3 (0-indexed)!
         assert!(v_unreviewed < v_zero_judge && v_zero_judge < v_reviewed);
 
         f.judge_virtual(77, vec![], &b_zero_judge, "te", "bless");
         let sel36 = f.selection(vec![b_zero_judge]);
-        f.set_view(
-            profile,
-            &[(1, 1, 1)],
-            json!([
-                {"source": "fixture", "importer": key(31), "selection": sel31},
-                {"source": "fixture", "importer": key(32), "selection": sel32},
-                {"source": "fixture", "importer": key(33), "selection": sel33},
-                {"source": "fixture", "importer": key(36), "selection": sel36},
-            ]),
-        );
+        let selections = json!([
+            {"source": "fixture", "importer": key(31), "selection": sel31},
+            {"source": "fixture", "importer": key(32), "selection": sel32},
+            {"source": "fixture", "importer": key(33), "selection": sel33},
+            {"source": "fixture", "importer": key(36), "selection": sel36},
+        ]);
+        f.set_view(profile, &[(1, 1, 1)], selections.clone());
 
         let six = rank_in_profile(
             &f,
@@ -1166,17 +1233,218 @@ fn r5_zero_order_categories_and_zero_weight_judge_in_both_paths() {
             1,
             "{profile}"
         );
-        // Hand-written expected order: v_zero_judge stays at slot index 3, while the 5 unjudged
-        // candidates fill slots [0, 1, 2, 4, 5] in category-then-ID order.
-        let expected_six = vec![vec![
-            d_native,
-            v_reviewed,
-            v_native,
-            v_zero_judge,
-            d_import,
-            v_unreviewed,
-        ]];
-        assert_eq!(six.layers, expected_six, "{profile}");
+        let tail = [v_reviewed, v_native, v_unreviewed, v_zero_judge];
+        let mut tied = vec![d_import.clone(), d_native.clone()];
+        tied.extend(tail.clone());
+        assert_eq!(six.layers, vec![tied.clone()], "{profile}");
+
+        if profile == FLOAT_PROFILE {
+            export_starting_order(&f, &canonical_word, &group, &six);
+        }
+        f.overlay = Some(json!({
+            "version": 2, "base_view": f.selected_view, "root_changes": [],
+            "trust": [], "blocked": [], "work": null, "public_shun_issuer": null,
+        }));
+        let personal = rank_in_profile(
+            &f,
+            profile,
+            &canonical_word,
+            std::slice::from_ref(&group),
+            None,
+        )
+        .unwrap();
+        assert_eq!(personal.layers, six.layers, "{profile}");
+        assert_eq!(personal.raw["scores"], six.raw["scores"], "{profile}");
+        if profile == FLOAT_PROFILE {
+            export_starting_order(&f, &canonical_word, &group, &personal);
+        }
+        f.overlay = None;
+
+        f.judge_stored(1, vec![], &d_native, "bless");
+        let ranked = rank_in_profile(
+            &f,
+            profile,
+            &canonical_word,
+            std::slice::from_ref(&group),
+            None,
+        )
+        .unwrap();
+        assert!(ranked.net_positive(&d_native, profile), "{profile}");
+        let mut others = vec![d_import.clone()];
+        others.extend(tail);
+        assert_eq!(
+            ranked.layers,
+            vec![vec![d_native.clone()], others],
+            "{profile}"
+        );
+
+        f.judge_stored(2, vec![], &d_native, "curse");
+        f.set_view(profile, &[(1, 1, 1), (2, 1, 1)], selections);
+        let ranked = rank_in_profile(
+            &f,
+            profile,
+            &canonical_word,
+            std::slice::from_ref(&group),
+            None,
+        )
+        .unwrap();
+        let score = ranked.score(&d_native).unwrap();
+        assert_eq!(score["support"], score["opposition"], "{profile}");
+        assert!(!ranked.is_zero_score(&d_native, profile), "{profile}");
+        assert_eq!(score["direct_reviewers"], 3);
+        tied.swap(0, 1);
+        assert_eq!(ranked.layers, vec![tied], "{profile}");
+    }
+}
+
+fn starting_pair() -> (Fixture, String, String, String, Value) {
+    let word = jbo_word("te vecnu");
+    let mut f = Fixture::new();
+    let imported = f.add_with_nonce(
+        32,
+        "0000000000000000000000000000000d",
+        vec![],
+        json!({"kind": "definition.publish", "word": word, "language": "en", "parents": [], "origin": "import"}),
+        Some(imported_body("te vecnu", 3, "unreviewed", 11)),
+        true,
+    );
+    let native = f.add_with_nonce(
+        34,
+        "0000000000000000000000000000000b",
+        vec![],
+        json!({"kind": "definition.publish", "word": word, "language": "en", "parents": [], "origin": "native"}),
+        Some(native_body("te vecnu", 3)),
+        true,
+    );
+    assert!(native < imported);
+    let selection = f.selection(vec![imported.clone()]);
+    let selections = json!([{"source": "fixture", "importer": key(32), "selection": selection}]);
+    (f, word, imported, native, selections)
+}
+
+#[test]
+fn strangers_do_not_change_starting_order_with_a_relaxed_tail() {
+    for profile in ["simple-routes-bounds-v1", EXACT_PROFILE, FLOAT_PROFILE] {
+        let (mut f, word, imported, native, selections) = starting_pair();
+        let circle: Vec<_> = std::iter::once(1).chain(101..140).collect();
+        let scope = json!({"kind": "*", "word": "*", "language": "*"});
+        for (i, &actor) in circle.iter().enumerate() {
+            for step in 1..=8 {
+                f.trust(
+                    actor,
+                    circle[(i + step) % circle.len()],
+                    scope.clone(),
+                    "heed",
+                );
+            }
+        }
+        f.trust(34, 1, scope.clone(), "heed");
+        f.set_view_with_work(profile, &[(1, 1, 1)], selections, 200_000, (1, 2));
+        for (actor, target, sign) in [(34, &native, "bless"), (78, &imported, "curse")] {
+            let before = f.events.len();
+            let previous = if actor == 34 {
+                vec![native.clone()]
+            } else {
+                vec![]
+            };
+            f.judge_stored(actor, previous, target, sign);
+            for personal in [false, true] {
+                f.overlay = personal.then(|| {
+                    json!({
+                        "version": 2, "base_view": f.selected_view, "root_changes": [],
+                        "trust": [], "blocked": [], "work": null, "public_shun_issuer": null,
+                    })
+                });
+                let ranked = rank_in_profile(&f, profile, &word, &[], None).unwrap();
+                assert_eq!(ranked.score(target).unwrap()["direct_reviewers"], 1);
+                assert!(!ranked.is_zero_score(target, profile));
+                assert_eq!(
+                    ranked.layers,
+                    vec![vec![imported.clone(), native.clone()]],
+                    "{profile}, {sign}, personal={personal}"
+                );
+            }
+            f.events.truncate(before);
+        }
+
+        f.trust(101, 34, scope.clone(), "heed");
+        f.trust(1, 34, scope, "shun");
+        f.judge_stored(34, vec![native.clone()], &native, "bless");
+        for overlay in [None, f.overlay.clone()] {
+            f.overlay = overlay;
+            let ranked = rank_in_profile(&f, profile, &word, &[], None).unwrap();
+            let expected = if profile == "simple-routes-bounds-v1" {
+                assert!(ranked.net_positive(&native, profile));
+                vec![vec![native.clone()], vec![imported.clone()]]
+            } else {
+                assert!(!ranked.net_positive(&native, profile));
+                vec![vec![imported.clone(), native.clone()]]
+            };
+            assert_eq!(ranked.layers, expected, "{profile}, root shuns the author");
+        }
+    }
+}
+
+#[test]
+fn starting_order_uses_refusals_and_ignores_flushed_tails() {
+    for profile in ["simple-routes-bounds-v1", EXACT_PROFILE, FLOAT_PROFILE] {
+        for scenario in ["permitted", "refused", "flush"] {
+            let (mut f, word, imported, native, selections) = starting_pair();
+            let scope = json!({"kind": "*", "word": "*", "language": "*"});
+            f.trust(1, 101, scope.clone(), "heed");
+            f.trust(1, 102, scope.clone(), "heed");
+            if scenario != "flush" {
+                f.trust(101, 34, scope.clone(), "heed");
+            }
+            if scenario == "refused" {
+                f.trust(1, 34, scope, "shun");
+            }
+            f.judge_stored(34, vec![native.clone()], &native, "bless");
+            let denominator = if scenario == "flush" { 100_000 } else { 2 };
+            f.set_view_with_work(profile, &[(1, 1, 1)], selections, 1, (1, denominator));
+            let ranked = rank_in_profile(&f, profile, &word, &[], None).unwrap();
+            assert_eq!(ranked.score(&native).unwrap()["direct_reviewers"], 1);
+            let moves = match scenario {
+                "flush" => {
+                    assert_eq!(
+                        ranked.is_zero_score(&native, profile),
+                        profile == FLOAT_PROFILE
+                    );
+                    true
+                }
+                "refused" => profile != "simple-routes-bounds-v1",
+                _ => false,
+            };
+            let expected = if moves {
+                vec![imported, native]
+            } else {
+                vec![native, imported]
+            };
+            assert_eq!(ranked.layers, vec![expected], "{profile}, {scenario}");
+        }
+    }
+}
+
+#[test]
+fn a_shun_between_intermediate_actors_keeps_the_slot() {
+    for profile in ["simple-routes-bounds-v1", EXACT_PROFILE, FLOAT_PROFILE] {
+        let (mut f, word, imported, native, selections) = starting_pair();
+        let scope = json!({"kind": "*", "word": "*", "language": "*"});
+        for (from, to) in [(1, 101), (101, 102), (102, 103), (103, 34), (104, 105)] {
+            f.trust(from, to, scope.clone(), "heed");
+        }
+        f.trust(101, 103, scope, "shun");
+        f.judge_stored(34, vec![native.clone()], &native, "bless");
+        f.set_view(profile, &[(1, 1, 1)], selections);
+        let ranked = rank_in_profile(&f, profile, &word, &[], None).unwrap();
+        let expected = if profile == "simple-routes-bounds-v1" {
+            assert!(ranked.net_positive(&native, profile));
+            vec![vec![native], vec![imported]]
+        } else {
+            assert!(ranked.is_zero_score(&native, profile));
+            vec![vec![native, imported]]
+        };
+        assert_eq!(ranked.layers, expected, "{profile}");
     }
 }
 

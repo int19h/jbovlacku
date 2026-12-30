@@ -175,13 +175,14 @@ After an explicit off choice, the line reads “Meaning search off · Turn on”
 Discovery updates preserve focus on the off control. A failed save and its later discovery keep that focus unless the reader moves elsewhere.
 The controls keep the accessible names “Turn off meaning search” and “Turn on meaning search”.
 
-Each row has three content lines, separated from the next row by a thin rule and 16px vertical padding.
+A thin rule and 16px vertical padding separate the rows.
 The first line shows the linked headword, italic rafsi, type, and selma'o for cmavo.
 The second line shows definition text, place markers, and highlighted query matches.
-The third line shows author attribution, month and year, optional “notes,” and matching alternatives. The judgment control stays at its right end.
+The third line shows author attribution, month and year, and optional “notes.” The judgment control stays at the right end.
+Rows with several definitions show the count on its own line below the attribution. Online, “See first” can share that line.
 Meaning results keep “Matched definition” inside the attribution, before the judgment control.
 Search cards have no reviewer disclosure or visible reviewer count. Score availability remains accessible on the judgment value.
-“notes” opens that definition's notes. “also:” links to another matching definition and its author.
+“notes” opens that definition's notes. The definition count links to the word page.
 Native authors link to their signing identity. Imported authors link to source-account evidence when available, without impersonating a signing identity.
 The importer signer remains inspectable separately. A shared display name never merges the two.
 
@@ -209,7 +210,7 @@ The existing Search source and snapshot disclosure contains “Local search pack
 The upload notice stays outside that disclosure. The reader sees it before the first remote request.
 Segmentation limits stay outside the disclosure.
 Only a successful remote response receives the label “Searched on…”. A failed or offline attempt uses “Search server: …”.
-The note about retained local publications and unavailable current statuses appears only when retired results are on.
+Local search reports when the package lacks status for the chosen view.
 Individual cards follow in query order for words outside exact or contiguous compound spans, with repeated identities grouped.
 Subsequence matches keep those cards. A one-word query shows its exact word and prefix family before compounds that contain it.
 Case and acute headword stress marks do not change the order.

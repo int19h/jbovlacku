@@ -86,7 +86,12 @@ async function fixture(page: Page) {
         });
         if (!response.ok) throw new Error(await response.text());
       }
-      return { id, definitions: before.definitions, rafsi: before.rafsi };
+      return {
+        id,
+        definitions: before.definitions,
+        rafsi: before.rafsi,
+        claimed: core.wordId(word("patternz")),
+      };
     },
     { corePath, language },
   );
@@ -96,6 +101,15 @@ async function fixture(page: Page) {
         `/api/v1/search?${new URLSearchParams({ q: "/^ba/", language })}`,
       );
       return response.ok() && (await response.json()).hits.length;
+    })
+    .toBe(5);
+  // The claims come last. A snapshot can hold the definitions without them.
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(
+        `/api/v1/words/${encodeURIComponent(baseline.claimed)}`,
+      );
+      return response.ok() && (await response.json()).rafsi.length;
     })
     .toBe(5);
   const unchanged = await (

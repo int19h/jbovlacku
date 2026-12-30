@@ -1,10 +1,10 @@
-import { chromium, firefox } from "playwright";
+import { chromium, firefox, webkit } from "playwright";
 
-const browsers = { chromium, firefox };
+const browsers = { chromium, firefox, webkit };
 const name = process.argv[2];
 const browserType = browsers[name];
 if (!browserType) {
-  console.error(`Unknown browser: ${name}. Use chromium or firefox.`);
+  console.error(`Unknown browser: ${name}. Use chromium, firefox, or webkit.`);
   process.exit(2);
 }
 const browser = await browserType.launch();

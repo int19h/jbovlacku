@@ -18,6 +18,7 @@ export function casesFrom(report) {
       for (const test of spec.tests ?? []) cases.push({
         project: test.projectName, file: spec.file, line: spec.line, column: spec.column,
         title: next.concat(spec.title).join(" › "), skip: test.expectedStatus === "skipped",
+        grepTitle: [test.projectName, ...next, spec.title].join(" "),
         duration: test.results?.at(-1)?.duration ?? 0,
       });
     }
@@ -31,6 +32,24 @@ export function assertUnique(cases) {
   for (const item of cases) {
     if (seen.has(place(item))) throw new Error(`Duplicate test ${item.file}:${item.line}:${item.column} ${item.title}`);
     seen.add(place(item));
+  }
+}
+
+// Each pattern in a project's grep list selects one runnable case by title.
+function assertTitleFilters(projects, cases) {
+  for (const { name, grep } of projects) {
+    if (!Array.isArray(grep)) continue;
+    const selected = cases.filter((item) => item.project === name);
+    const used = new Set();
+    for (const pattern of grep) {
+      const matches = selected.filter((item) => pattern.test(item.grepTitle));
+      const [item] = matches;
+      if (matches.length !== 1 || item.skip)
+        throw new Error(`${name} pattern ${pattern} matched ${matches.length} cases. Expected one runnable case.`);
+      if (used.has(item))
+        throw new Error(`${name} pattern ${pattern} matches a case already selected: ${item.title}`);
+      used.add(item);
+    }
   }
 }
 export function assertCovered(cases, groups) {
@@ -189,7 +208,7 @@ async function loadProjects(configFile) {
   return config.projects.map((entry) => {
     const browser = entry.project.use?.browserName;
     if (!browser) throw new Error(`Project ${entry.project.name} has no browser.`);
-    return { name: entry.project.name, browser };
+    return { name: entry.project.name, browser, grep: entry.project.grep };
   });
 }
 function servedBrowsers() {
@@ -216,7 +235,9 @@ async function runJob() {
   const out = join(process.env.RUNNER_TEMP ?? tmpdir(), `browser-plan-${browser}-${index}`);
   mkdirSync(out, { recursive: true });
   const found = listedReport(config, [], join(out, "list.json"));
-  const cases = casesForBrowser(projects, casesFrom(found), browser, servedBrowsers());
+  const discovered = casesFrom(found);
+  const cases = casesForBrowser(projects, discovered, browser, servedBrowsers());
+  assertTitleFilters(projects, discovered);
   const plan = writeJobPlan(cases, weights, browser, jobs, index);
   if (plan.skips.length) process.stdout.write(`Conditional skips:\n${plan.skips.join("\n")}\n`);
   if (!plan.regex) {
