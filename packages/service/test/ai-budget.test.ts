@@ -34,6 +34,7 @@ import {
   AssistanceError,
   EMBEDDING_MODEL,
   providerConfig,
+  reportedCost,
   type ProviderConfig,
 } from "../src/inference.ts";
 import { DictionaryService } from "../src/service.ts";
@@ -1782,8 +1783,7 @@ test("9.3 and 9.4 logs and operator CLI: startup logs ai_limit_small and omitted
     'globalThis.fetch = async () => { throw new Error("Provider must not be called at the 30-day limit."); };\n',
   );
 
-  try {
-    const { stdout } = await promisify(execFile)(
+  const runCli = () => promisify(execFile)(
       process.execPath,
       [
         "--import",
@@ -1814,6 +1814,8 @@ test("9.3 and 9.4 logs and operator CLI: startup logs ai_limit_small and omitted
         timeout: 30000,
       },
     );
+  try {
+    const { stdout } = await runCli();
     const lines = stdout
       .trim()
       .split("\n")
@@ -1826,6 +1828,31 @@ test("9.3 and 9.4 logs and operator CLI: startup logs ai_limit_small and omitted
       runLine.message,
       /30-day AI spending limit.*JVC_AI_MONTHLY_BUDGET_USD/,
     );
+    const ledgerPath = join(directory, "assistance-spending.sqlite");
+    const reopened = new SqliteAssistanceBudgetStore(ledgerPath);
+    await reopened.save({ version: 3, networkHashKey: "ab".repeat(32), entries: [], days: [] });
+    reopened.close();
+    await writeFile(preloadFile, `
+      globalThis.fetch = (_url, { signal }) => new Promise((_resolve, reject) => {
+        process.once("SIGTERM", () => {
+          console.log(JSON.stringify({ event: "provider_stop", aborted: signal.aborted }));
+          reject(signal.reason ?? new Error("The stop did not abort the request."));
+        });
+        process.kill(process.pid, "SIGTERM");
+      });
+    `);
+    const stopped = (await runCli()).stdout.trim().split("\n").map((line) => JSON.parse(line));
+    assert.deepEqual(stopped.find((line) => line.event === "provider_stop"), {
+      event: "provider_stop", aborted: true,
+    });
+    const settled = new SqliteAssistanceBudgetStore(ledgerPath);
+    try {
+      const [charge] = (await settled.load())!.entries;
+      assert.equal(charge.active, false);
+      assert.ok(charge.settledUsd > 0);
+    } finally {
+      settled.close();
+    }
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -2503,7 +2530,7 @@ for (const { name, spentUsd, pair, starts } of [
   },
 ] as const)
   test(`9.2: the second task of one network leaves room for help with places of another network: ${name}`, async (t) => {
-    const clock = Date.UTC(2026, 11, 22, 9, 0, 0);
+    const clock = Date.UTC(2026, 11, 22, 23, 59, 0);
     t.mock.method(Date, "now", () => clock);
     const gate = deferred();
     const provider: ProviderConfig = {
@@ -2570,7 +2597,7 @@ for (const { name, spentUsd, pair, starts } of [
         assert.deepEqual(await second.json(), {
           code: "billing_network_busy",
           message:
-            "Another AI task from your network still runs. Try again after 09:02 UTC.",
+            "Another AI task from your network still runs. Try again on Dec 23 at 00:01 UTC, or sooner.",
           event: null,
           field: null,
         });
@@ -2727,4 +2754,11 @@ test("an ordered stop settles a sent turn before storage closes", async () => {
   } finally {
     ledger.close();
   }
+});
+
+test("itemized costs without an upstream key flag count only once", () => {
+  assert.equal(reportedCost({
+    cost: 0.012,
+    cost_details: { upstream_inference_cost: 0.01 },
+  }), 0.012);
 });

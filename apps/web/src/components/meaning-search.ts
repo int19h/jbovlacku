@@ -434,13 +434,14 @@ export async function meaningSearchGroup(
           error.status === 429 &&
           error.retryAt !== null
         ) {
-          const time = retryTime(error.retryAt);
+          const busy = busyCodes.has(error.code ?? "");
+          const time = retryTime(error.retryAt, !busy);
           // A place is often free much earlier than the time of these codes.
-          const line = busyCodes.has(error.code ?? "")
-            ? `Meaning search is busy. Try again at ${time}, or sooner.`
+          const line = busy
+            ? `Meaning search is busy. Try again ${time}, or sooner.`
             : error.code === "billing_network_limit"
-              ? `Meaning search is used up for your network until ${time}.`
-              : `Meaning search is not available until ${time}.`;
+              ? `Meaning search is used up for your network ${time}.`
+              : `Meaning search is not available ${time}.`;
           setStatus("", line);
           recovery.append(p(line, "notice"));
         } else setStatus(`Meaning search failed. ${describe(error)}`);

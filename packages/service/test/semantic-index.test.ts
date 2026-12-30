@@ -1136,7 +1136,7 @@ test("a lost sent response retains the shared charge and a distinct explicit ret
     }
   }));
 
-test("CLI teardown keeps stores and the directory lock until an abort-ignoring transport ends", async (t) => {
+test("CLI teardown settles a sent charge without waiting for its held transport", async () => {
   await mkdir(base, { recursive: true });
   const directory = await mkdtemp(join(base, "drain-"));
   const vectors = new SqliteVectorStore(join(directory, "vectors.sqlite"));
@@ -1149,17 +1149,16 @@ test("CLI teardown keeps stores and the directory lock until an abort-ignoring t
     resolveTransport = resolve;
   });
   let sends = 0;
+  let providerSignal: AbortSignal | undefined;
   let closed = false;
   let closing: Promise<void> | undefined;
   const config = providerConfig(
     { JVC_AI_ENABLED: "enabled" },
     async () => "disposable-test-key",
   )!;
-  const timeoutClock = startTimeoutOnFetch(t, 40);
-  config.timeoutMs = 40;
-  config.fetch = async () => {
+  config.fetch = async (_url, init) => {
+    providerSignal = init?.signal ?? undefined;
     sends++;
-    timeoutClock.begin();
     await transport;
     return Response.json({
       model: "qwen/qwen3-embedding-8b",
@@ -1173,48 +1172,36 @@ test("CLI teardown keeps stores and the directory lock until an abort-ignoring t
     async () => [],
   );
   try {
-    const job = await prepared(vectors, documents(1));
-    const result = await new SemanticIndexer(vectors, assistance).run(job.id, {
-      concurrency: 1,
-    });
-    assert.equal(result.coverage.failed, 1);
-    assert.equal(sends, 1);
-    assert.equal(
-      (await assistance.embeddingOperations())[0].transportPending,
-      true,
-    );
+    const result = assistance.embed([new TextEncoder().encode("test")], {
+      kind: "index", route: "nebius",
+    }).catch(() => {});
+    while (!sends) await new Promise<void>((resolve) => setImmediate(resolve));
     closing = closeSemanticIndexHost(assistance, budget, vectors, async () => {
       closed = true;
       await release();
     });
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    assert.equal(closed, false);
-    await assert.rejects(
-      lockDataDirectory(directory, "another-host"),
-      /data directory is in use by semantic-index-test/,
-    );
-    assert.equal((await vectors.coverage(job.id)).indexed, 0);
-    const snapshot = (await budget.load())!;
-    assert.equal(snapshot.version, 3);
-    if (snapshot.version !== 3)
-      throw new Error("The budget schema differs from version 3.");
-    const charge = snapshot.entries[0];
-    assert.equal(charge.costKnown, false);
-    assert(charge.reservedUsd > 0);
-    resolveTransport();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(providerSignal?.aborted, true);
     await closing;
+    await result;
     assert.equal(closed, true);
     assert.equal(sends, 1);
     const budgetRead = new SqliteAssistanceBudgetStore(
       join(directory, "budget.sqlite"),
     );
     try {
+      const [charge] = (await budgetRead.load())!.entries;
+      assert.equal(charge.active, false);
+      assert.equal(charge.costKnown, false);
+      assert.ok(charge.settledUsd > 0);
+      resolveTransport();
+      await assistance.drainEmbeddingTransports();
       assert.deepEqual((await budgetRead.load())!.entries[0], charge);
     } finally {
       budgetRead.close();
     }
     await assert.rejects(
-      vectors.coverage(job.id),
+      vectors.listGenerations(),
       /database is not open|statement has been finalized/,
     );
     const releaseNext = await lockDataDirectory(directory, "next-host");

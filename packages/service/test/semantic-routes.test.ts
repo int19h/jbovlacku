@@ -713,15 +713,9 @@ test("SiliconFlow requests for an existing Nebius profile advertise compatible p
           );
           assert.equal((await profiles()).indexed, 2);
         } else {
+          const stopped = once(child, "exit", { signal: AbortSignal.timeout(3000) });
           child.kill("SIGTERM");
-          await new Promise((resolve) => setTimeout(resolve, 100));
-          assert.equal(
-            child.exitCode,
-            null,
-            "Shutdown must retain the host while its provider transport waits",
-          );
-          child.send({ release: true });
-          const [code] = await exited;
+          const [code] = await stopped;
           assert.equal(code, 0, logs);
         }
       }

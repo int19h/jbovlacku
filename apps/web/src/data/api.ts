@@ -677,10 +677,20 @@ export function transientReceiptFailure(error: unknown) {
         (error.status >= 500 && error.status < 600)))
   );
 }
-/** End this wait when the server asks for a later retry. */
-export function stopMaterializationRetry(error: unknown) {
-  if ((retryAtOf(error) ?? 0) > Date.now())
-    throw new MaterializationPendingError();
+export function retryWait(at: number, deadline: number, signal: AbortSignal) {
+  if (at >= deadline) throw new MaterializationPendingError();
+  return new Promise<void>((resolve, reject) => {
+    const aborted = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", aborted);
+      resolve();
+    }, Math.max(200, at - Date.now()));
+    signal.addEventListener("abort", aborted, { once: true });
+    if (signal.aborted) aborted();
+  });
 }
 /** Wait for local accepted records, without changing their delivery state. */
 export async function waitForMaterialization(
@@ -690,6 +700,8 @@ export async function waitForMaterialization(
     unconfirmable?: (accepted: Receipt) => Promise<void>;
     receipts?: ReadonlySet<Receipt>;
     signal?: AbortSignal;
+    deadline?: number;
+    timeoutMs?: number;
   } = {},
 ) {
   const selected = () =>
@@ -702,9 +714,10 @@ export async function waitForMaterialization(
     );
   if (!localPeer(options.peer) || !selected().length) return;
   const controller = new AbortController();
+  const timeout = wait.timeoutMs ?? 15000, deadline = wait.deadline ?? Date.now() + timeout;
   const signal = AbortSignal.any([
     controller.signal,
-    wait.signal ?? AbortSignal.timeout(15000),
+    wait.signal ?? AbortSignal.timeout(timeout),
     ...(options.signal ? [options.signal] : []),
   ]);
   try {
@@ -712,12 +725,12 @@ export async function waitForMaterialization(
       signal.throwIfAborted();
       // At most four receipt reads share this round's deadline.
       const batch = selected();
-      let next = 0;
+      let next = 0, retryAt = 0;
       await Promise.all(
         Array.from({ length: Math.min(4, batch.length) }, async () => {
           for (;;) {
             signal.throwIfAborted();
-            const entry = batch[next++];
+            const entry = retryAt > Date.now() ? undefined : batch[next++];
             if (!entry) return;
             const [id, accepted] = entry;
             let receipt: Receipt;
@@ -729,7 +742,7 @@ export async function waitForMaterialization(
               });
             } catch (error) {
               signal.throwIfAborted();
-              stopMaterializationRetry(error);
+              retryAt = Math.max(retryAt, retryAtOf(error) ?? 0);
               if (transientReceiptFailure(error)) continue;
               if (wait.unconfirmable) {
                 await wait.unconfirmable(accepted);
@@ -758,19 +771,7 @@ export async function waitForMaterialization(
         }),
       );
       if (!selected().length) return;
-      await new Promise<void>((resolve, reject) => {
-        const aborted = () => {
-          clearTimeout(timer);
-          signal.removeEventListener("abort", aborted);
-          reject(signal.reason);
-        };
-        const timer = setTimeout(() => {
-          signal.removeEventListener("abort", aborted);
-          resolve();
-        }, 200);
-        signal.addEventListener("abort", aborted, { once: true });
-        if (signal.aborted) aborted();
-      });
+      await retryWait(retryAt, deadline, signal);
     }
   } catch (error) {
     if (options.signal?.aborted) throw error;
@@ -1495,7 +1496,7 @@ export function keyRecordAccepted(kind: string, receipt: Receipt, peer: Peer) {
   changesPending++;
   void waitForMaterialization(
     {},
-    { receipts: new Set([receipt]), signal: AbortSignal.timeout(60000) },
+    { receipts: new Set([receipt]), timeoutMs: 60000 },
   )
     .catch(() => {})
     .finally(() => {

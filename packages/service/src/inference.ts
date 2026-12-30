@@ -48,7 +48,7 @@ export function reportedCost(usage: JsonObject | null): number | null {
   const upstream = usage?.cost_details?.upstream_inference_cost;
   if (typeof fee !== "number" || !Number.isFinite(fee) || fee < 0) return null;
   const total =
-    usage?.is_byok !== false && typeof upstream === "number" && upstream >= 0
+    usage?.is_byok === true && Number.isFinite(upstream) && upstream >= 0
       ? fee + upstream
       : fee;
   return Number.isFinite(total) ? total : fee;

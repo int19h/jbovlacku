@@ -26,24 +26,11 @@ export async function serveEvaluationWorker(beforeFinish?: () => void) {
   const encoder = new TextEncoder();
   let memory: WebAssembly.Memory;
   let reservedBytes = 0;
-  const send = (message: unknown, transfer?: ArrayBuffer[]) => {
-    const bytes = memory.buffer.byteLength;
-    if (reservedBytes && bytes > reservedBytes) {
-      console.warn(JSON.stringify({
-        event: "evaluation_memory_grew",
-        worker: threadId,
-        reserved_bytes: reservedBytes,
-        bytes,
-      }));
-      reservedBytes = 0;
-    }
-    port.postMessage(message, transfer);
-  };
   const sendState = (id: number, allowDelta = false) => {
     const delta = allowDelta ? session!.state_delta() : "null";
     const kind = delta === "null" ? "state" : "delta";
     const bytes = encoder.encode(kind === "state" ? session!.state() : delta);
-    send(
+    port.postMessage(
       {
         id,
         value: {
@@ -144,7 +131,7 @@ export async function serveEvaluationWorker(beforeFinish?: () => void) {
           if (!base && Buffer.byteLength(text) > 4 * 1024 * 1024)
             throw new Error("The ranking inputs exceed the transfer limit.");
           const bytes = encoder.encode(text);
-          send({ id, value: bytes }, [bytes.buffer]);
+          port.postMessage({ id, value: bytes }, [bytes.buffer]);
           return;
         }
         case "resultCheckpoint":
@@ -153,19 +140,30 @@ export async function serveEvaluationWorker(beforeFinish?: () => void) {
             operation === "resultCheckpoint"
               ? session!.result_checkpoint(value)
               : session!.checkpoint(value);
-          send({ id, value: bytes }, [bytes.buffer as ArrayBuffer]);
+          port.postMessage({ id, value: bytes }, [bytes.buffer as ArrayBuffer]);
           return;
         }
         default:
           throw new Error("Unknown evaluation operation.");
       }
-      send({ id, value: result });
+      port.postMessage({ id, value: result });
     } catch (error) {
       const terminal = error instanceof WebAssembly.RuntimeError;
       faulted = terminal;
-      send({ id, error: String(error), terminal });
+      port.postMessage({ id, error: String(error), terminal });
       // A trap can leave Rust borrows and allocations unfinished. Never reuse it.
       if (terminal) port.close();
+    } finally {
+      const bytes = memory.buffer.byteLength;
+      if (reservedBytes && bytes > reservedBytes) {
+        console.warn(JSON.stringify({
+          event: "evaluation_memory_grew",
+          worker: threadId,
+          reserved_bytes: reservedBytes,
+          bytes,
+        }));
+        reservedBytes = 0;
+      }
     }
   });
 }

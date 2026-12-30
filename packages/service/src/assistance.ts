@@ -1075,33 +1075,21 @@ export function maximumAssistanceCost(config: ProviderConfig): number {
   }
   return largest;
 }
-const utcMonths = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-];
-function utcDateText(atMs: number): string {
-  const date = new Date(atMs);
-  return `${utcMonths[date.getUTCMonth()]} ${date.getUTCDate()}, ${date.getUTCFullYear()} UTC`;
+function utcDay(atMs: number, year?: "numeric"): string {
+  return new Date(atMs).toLocaleDateString("en-US", {
+    timeZone: "UTC", month: "short", day: "numeric", year,
+  });
 }
-function utcTimeText(atMs: number, nowMs: number): string {
-  if (atMs - nowMs >= 2 * 86400000) return utcDateText(atMs);
+function utcTimeText(atMs: number, nowMs: number, until = false): string {
+  if (atMs - nowMs >= 2 * 86400000)
+    return `${until ? "until" : "on"} ${utcDay(atMs, "numeric")} UTC`;
   const date = new Date(atMs);
   const hh = String(date.getUTCHours()).padStart(2, "0");
   const mm = String(date.getUTCMinutes()).padStart(2, "0");
   const sameDay = Math.floor(atMs / 86400000) === Math.floor(nowMs / 86400000);
   return sameDay
-    ? `${hh}:${mm} UTC`
-    : `${utcMonths[date.getUTCMonth()]} ${date.getUTCDate()} at ${hh}:${mm} UTC`;
+    ? `${until ? "until" : "at"} ${hh}:${mm} UTC`
+    : `${until ? "until" : "on"} ${utcDay(atMs)} at ${hh}:${mm} UTC`;
 }
 function isoSeconds(atMs: number): string {
   return new Date(atMs).toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -1582,7 +1570,7 @@ export class AssistanceService {
   /** AI tasks only. Embedding requests have places of their own in embeddingSlots. */
   private running = 0;
   private stopping = new AbortController();
-  private taskWork = new Set<Promise<void>>();
+  private taskWork = new Set<Promise<unknown>>();
   private embeddingWork = new Map<string, EmbeddingOperation>();
   private embeddingSlots = new Map<string, number>();
   private embeddingLifetimes = new Set<Promise<void>>();
@@ -1754,7 +1742,7 @@ export class AssistanceService {
           const busy = new AssistanceError(
             429,
             "billing_network_busy",
-            `Another AI task from your network still runs. Try again after ${utcTimeText(busyUntil, now)}.`,
+            `Another AI task from your network still runs. Try again ${utcTimeText(busyUntil, now)}, or sooner.`,
           );
           busy.retryAfterMs = seconds * 1000;
           throw busy;
@@ -1871,9 +1859,11 @@ export class AssistanceService {
         ),
       )
       .finally(() => {
+        this.taskWork.delete(work);
         clearTimeout(timer);
         if (!operationId || !this.embeddingSlots.has(operationId)) drained();
       });
+    this.taskWork.add(work);
     try {
       return await abortable(
         work,
@@ -1915,11 +1905,10 @@ export class AssistanceService {
       new AssistanceError(503, "stopping", "The server is stopping."),
     );
     await this.budgetTail;
-    await Promise.all(this.taskWork);
-    await this.drainEmbeddingTransports();
+    await Promise.allSettled(this.taskWork);
   }
 
-  /** Stop new host calls first. Keep storage and its lock until admitted transport and settlement end. */
+  /** Wait for transport completion in addition to settlement. */
   async drainEmbeddingTransports(): Promise<void> {
     while (this.embeddingLifetimes.size)
       await Promise.all([...this.embeddingLifetimes]);
@@ -2549,26 +2538,26 @@ export class AssistanceService {
         errorShape(
           "billing_monthly_limit",
           operator
-            ? `This server reached its 30-day AI spending limit of ${monthlyBudget} USD (JVC_AI_MONTHLY_BUDGET_USD) until ${utcDateText(finalReleaseAt)}.`
-            : `AI help is used up for this month on this server until ${utcDateText(finalReleaseAt)}.`,
+            ? `This server reached its 30-day AI spending limit of ${monthlyBudget} USD (JVC_AI_MONTHLY_BUDGET_USD) until ${utcDay(finalReleaseAt, "numeric")} UTC.`
+            : `AI help is used up for this month on this server until ${utcDay(finalReleaseAt, "numeric")} UTC.`,
         ),
         429,
         { "retry-after": String(seconds) },
       );
-    const time = utcTimeText(finalReleaseAt, now);
+    const time = utcTimeText(finalReleaseAt, now, true);
     const [code, message] = failures.every((item) => item.kind === "network")
       ? [
           "billing_network_limit",
-          `AI help is used up for your network until ${time}.`,
+          `AI help is used up for your network ${time}.`,
         ]
       : failures.some((item) => item.hasActive)
         ? [
             "billing_pending",
-            `AI help is busy for now on this server. Try again at ${time}, or sooner.`,
+            `AI help is busy for now on this server. Try again ${utcTimeText(finalReleaseAt, now)}, or sooner.`,
           ]
         : [
             "billing_limit",
-            `AI help is used up for now on this server until ${time}.`,
+            `AI help is used up for now on this server ${time}.`,
           ];
     return json(errorShape(code, message), 429, {
       "retry-after": String(seconds),
@@ -2854,7 +2843,7 @@ export class AssistanceService {
     if (until === -Infinity) return null;
     if (used.length)
       return this.retry(
-        `AI help is used up for your network until ${utcTimeText(until, now)}.`,
+        `AI help is used up for your network ${utcTimeText(until, now, true)}.`,
         [until],
         "billing_network_limit",
       );
@@ -2868,7 +2857,7 @@ export class AssistanceService {
         [until],
       );
     return this.retry(
-      `AI help is busy for now on this server. Try again at ${utcTimeText(until, now)}, or sooner.`,
+      `AI help is busy for now on this server. Try again ${utcTimeText(until, now)}, or sooner.`,
       [until],
       "billing_pending",
     );
@@ -3078,7 +3067,7 @@ export class AssistanceService {
           const now = this.now();
           const networkBusy = (until: number) =>
             this.retry(
-              `Another AI task from your network still runs. Try again after ${utcTimeText(until, now)}.`,
+              `Another AI task from your network still runs. Try again ${utcTimeText(until, now)}, or sooner.`,
               [until],
               "billing_network_busy",
             );

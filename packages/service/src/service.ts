@@ -536,9 +536,8 @@ export class DictionaryService {
   async semanticBindings(snapshot: string, view: string) {
     return expectedAssociations(await this.semanticContext(snapshot, view));
   }
-  async drainSemanticQueries() {
-    await this.semantic?.drain();
-    await this.assistance.drainEmbeddingTransports();
+  drainSemanticQueries() {
+    return this.semantic?.drain();
   }
   /** Host-only indexing reads a completed snapshot. It adds no HTTP capability. */
   async semanticSource(

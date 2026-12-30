@@ -470,10 +470,10 @@ test("9.3: editor shows clear text and stays usable by hand for every AI budget 
     {
       code: "billing_network_busy",
       message:
-        "Another AI task from your network still runs. Try again after 14:02 UTC.",
+        "Another AI task from your network still runs. Try again at 14:02 UTC, or sooner.",
       retryAfter: "45",
       expected:
-        /Another AI task from your network still runs\. Try again after .+\. You can fill the fields in by hand\./,
+        /Another AI task from your network still runs\. Try again at .+, or sooner\. You can fill the fields in by hand\./,
     },
     {
       code: "billing_limit",
