@@ -2051,9 +2051,9 @@ It also retains known latest event references for each local signing identity.
 These references identify accepted history through predecessor links. They do not require a complete local copy of that history.
 Language search packages contain searchable dictionary data, not the complete event graph.
 The browser retrieves missing signing or handover evidence from configured peers and exposes unresolved dependencies before proceeding.
-When that history read fails at the network level, times out, or answers 502, 503 or 504, signing falls back to the history saved in this browser, provided this browser already holds at least one own event for the signing key and the parent list computed from it is not empty.
+When that history read fails at the network level, times out, or answers 502, 503 or 504, signing can fall back to the saved history if it is complete. If the failed read reported a head the browser still lacks, signing waits.
 A 502, 503 or 504 answer keeps its status when its body is larger than the browser accepts, so the fallback also applies then.
-The explicit setting “Sign from history saved in this browser only” follows the same rule: it needs an own event for the key in this browser and a parent list that is not empty. Its message also says to clear the setting and publish with a connection.
+The explicit setting “Sign from history saved in this browser only” also requires complete saved history. If that history is incomplete, the message says to clear the setting and connect.
 A key made here can sign its first record offline. A key opened from a backup on a fresh browser waits for a complete home server read before it can sign. A same-key restore keeps the history already saved in this browser.
 A status choice signs from saved history only on a card that established control before the connection failed. A successor key also needs its saved handover proof.
 After the home server accepts a status record, the open card reads the page once more. A dialog that is open then stays, and the page does not refresh by itself. “Refresh status” reads the page and the own history again and never sends a record.
