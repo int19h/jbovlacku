@@ -234,10 +234,9 @@ for (const field of ["word_ipa", "stem", "ipa", "input", "notes"] as const) {
 test("fingerprints ignore ownership and review metadata while retaining values and row order", () => {
   const draft = example();
   const row = draft.gismu!.rows[0];
-  delete row.aiNoteGroup;
-  const target = captureSourceTarget(draft, row.id!);
+  const target = captureSourceTarget(draft, row.id);
   const fingerprint = draftFingerprint(draft);
-  row.aiNoteGroup = [];
+  row.aiNoteGroup = [{ index: 0, paragraph: row.notes![0] }];
   row.sourceReview = [{ field: "stem", word: "earlier", value: "book" }];
   (row as any).wordIpaNullOriginal = true;
   (draft as any).retainedWordIpaNullSources = [0];
@@ -283,7 +282,7 @@ for (const aiIndex of [0, 1]) {
       ["Other authored note edited"],
     ]);
     assert.deepEqual(
-      row.aiNoteGroup?.map((entry) => entry.index),
+      row.aiNoteGroup.map((entry) => entry.index),
       [aiIndex],
     );
     applySource(draft, row.id!, suggestion({ notes: [["Note: replacement"]] }));

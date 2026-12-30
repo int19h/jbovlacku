@@ -343,7 +343,7 @@ function failureMessage(
   const guidance = serviceCode ? "You can" : "Try again or";
   return `${message}${/[.!?]$/.test(message) ? "" : "."} ${guidance} fill the ${target} in by hand.`;
 }
-export function inferenceLog(record: AssistanceRecord, draft?: Draft) {
+export function inferenceLog(record: AssistanceRecord, draft: Draft) {
   const log = assistanceLog(record, draft);
   const dialog = el("dialog", {
     class: "sheet ai-log",
@@ -595,14 +595,13 @@ export function assistanceAction(
       "Add",
       async () => {
         if (!canApply() || !record?.result) return;
-        const before = snapshot(draft);
+        const before = { places: structuredClone(draft.places) };
         try {
           applyMapping(draft, index, derivation);
         } catch (error) {
           app.announce(describe(error));
           return;
         }
-        const after = snapshot(draft);
         storeAssistanceRecord(draft, {
           ...record,
           id: crypto.randomUUID(),
@@ -612,9 +611,7 @@ export function assistanceAction(
           result: null,
           log_json: undefined,
           log_id: record.log_id ?? record.id,
-          patches: undoPatches(before, after),
-          before,
-          after,
+          patches: undoPatches(before, { places: draft.places }),
         });
         save();
         await refreshPage();
@@ -760,9 +757,7 @@ export function assistanceAction(
         }
         section.append(el("div", { class: "table-scroll" }, table));
         const beforeNotes = sourceNotes(row);
-        const groupIndexes = new Set(
-          row.aiNoteGroup?.map((entry) => entry.index) ?? [],
-        );
+        const groupIndexes = new Set(row.aiNoteGroup.map((entry) => entry.index));
         section.append(
           el("h4", { class: "small", text: "New AI notes" }),
           source.notes.length
@@ -779,7 +774,7 @@ export function assistanceAction(
             { placeHref: null },
           ),
         );
-        if (row.aiNoteGroup?.length)
+        if (row.aiNoteGroup.length)
           section.append(
             el("h4", { class: "small", text: "Earlier AI notes replaced" }),
             renderRichText(
@@ -1167,19 +1162,12 @@ export function assistanceAction(
           return;
         }
         const after = snapshot(candidate);
-        const keys = Object.keys(after).filter(
-          (k) =>
-            json((before as Record<string, unknown>)[k]) !==
-            json((after as Record<string, unknown>)[k]),
-        );
         r.patches = undoPatches(before, after);
-        r.before = Object.fromEntries(
-          keys.map((k) => [k, (before as Record<string, unknown>)[k]]),
-        );
-        r.after = Object.fromEntries(
-          keys.map((k) => [k, (after as Record<string, unknown>)[k]]),
-        );
-        Object.assign(draft, r.after);
+        if (json(before.gismu) !== json(after.gismu))
+          Object.assign(r, { before: { gismu: before.gismu }, after: { gismu: after.gismu } });
+        if (json(before.lujvo) !== json(after.lujvo))
+          r.before = { ...r.before, lujvo: before.lujvo };
+        Object.assign(draft, after);
         r.state = "accepted";
         save();
         await refreshPage();
@@ -1357,7 +1345,7 @@ export function assistanceAction(
       render();
       requested = options.current?.() ?? currentDraft(draft);
       const sourceRow = options.sourceRow?.();
-      if (sourceRow) sourceTarget = captureSourceTarget(draft, sourceRow.id!);
+      if (sourceRow) sourceTarget = captureSourceTarget(draft, sourceRow.id);
       fingerprint = draftFingerprint(draft);
       run.csrf = (await request(run, "/session")).value.csrf;
       if (!isCurrent()) return false;

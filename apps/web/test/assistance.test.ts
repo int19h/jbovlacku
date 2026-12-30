@@ -1373,6 +1373,14 @@ test("place panels add a missing component mapping with persistent undo and show
   await expect(page.locator(".ai-hint-line")).toContainText(
     "The definition names a quantity.",
   );
+  await page
+    .locator(".ai-hint-line")
+    .getByRole("button", { name: "How the assistant decided", exact: true })
+    .click();
+  await expect(
+    page.getByRole("dialog", { name: "How the assistant decided" }),
+  ).toContainText("mock-model");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
   await typeRichText(
     page.getByLabel("Explanation of derivation 1 for place 1", { exact: true }),
     "merged: This place covers both sources.",
@@ -2844,6 +2852,7 @@ test("an accepted partial mapping keeps Undo and one log after the panel is dism
     },
     "/new/places",
   );
+  const before = await stored(page);
   await page
     .getByRole("button", { name: "Suggest places and glosses", exact: true })
     .click();
@@ -2861,6 +2870,8 @@ test("an accepted partial mapping keeps Undo and one log after the panel is dism
   expect(mapping.result).toBeNull();
   expect(mapping.log).toBeUndefined();
   expect(mapping.log_json).toBeUndefined();
+  expect(mapping.before).toBeUndefined();
+  expect(mapping.after).toBeUndefined();
   expect(mapping.log_id).toBe(
     data.ai.records.find((r: any) => r.key === "places-glosses").id,
   );
@@ -2873,6 +2884,13 @@ test("an accepted partial mapping keeps Undo and one log after the panel is dism
   await expect(
     page.getByLabel("Source word of derivation 1 for place 1", { exact: true }),
   ).toHaveCount(0);
+  await page.reload();
+  await expect(
+    page.getByLabel("Source word of derivation 1 for place 1", { exact: true }),
+  ).toHaveCount(0);
+  const after = await stored(page);
+  for (const field of ["places", "kind", "spelling", "frameMode", "glosses"])
+    expect(after[field]).toEqual(before[field]);
 });
 
 test("completed deep logs survive acceptance, reload, and both log exports", async ({
@@ -2906,6 +2924,8 @@ test("completed deep logs survive acceptance, reload, and both log exports", asy
       jsonType: typeof record.log_json,
       nestedLog: record.result?.log,
       nestedJson: record.result?.log_json,
+      before: record.before,
+      after: record.after,
     }));
   });
   expect(persisted).toEqual([
@@ -2914,6 +2934,8 @@ test("completed deep logs survive acceptance, reload, and both log exports", asy
       jsonType: "string",
       nestedLog: undefined,
       nestedJson: undefined,
+      before: undefined,
+      after: undefined,
     },
   ]);
   await page
