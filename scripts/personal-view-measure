@@ -211,23 +211,15 @@ async function discoverWords(origin, snapshot) {
       );
     }
     for (const entry of entries) {
-      if (entry.word?.language !== "jbo") continue;
-      const status =
-        typeof entry.search_status === "string"
-          ? entry.search_status
-          : entry.search_status?.status;
-      if (status === "retired") continue;
-      const wId =
-        typeof entry.word_id === "string"
-          ? entry.word_id
-          : wordId({ language: "jbo", spelling: entry.word.spelling });
+      if (entry.search_status === "retired") continue;
+      const wId = wordId({ language: "jbo", spelling: entry.spelling });
       const existing = byWord.get(wId);
       if (existing) {
         existing.defCount++;
       } else {
         byWord.set(wId, {
           wordId: wId,
-          spelling: entry.word.spelling,
+          spelling: entry.spelling,
           defCount: 1,
         });
       }

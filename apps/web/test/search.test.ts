@@ -127,9 +127,14 @@ test("hash-correct packages reject malformed descriptors and every entry field b
     const { downloadPackage } = await import(String("/src/data/search.ts"));
     const snapshot = "sha256:" + "a".repeat(64);
     const entry = {
+      issuer: "ed25519:" + "a".repeat(64),
+      notes: false,
+      rafsi: [],
+      attribution: null,
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + "b".repeat(64),
-      word: { language: "jbo", spelling: "broda" },
-      language: "en",
+      spelling:"broda",
       glosses: [{ language: "en", text: "test", sense: null }],
       plain_text: "Literal <script> text",
       classification: { kind: "other", selmaho: [] },
@@ -152,8 +157,7 @@ test("hash-correct packages reject malformed descriptors and every entry field b
         { name: "manifest over 1 MiB", manifestBytes: 1048577 },
         ...[
           "event",
-          "word",
-          "language",
+          "spelling",
           "glosses",
           "plain_text",
           "classification",
@@ -191,7 +195,10 @@ test("hash-correct packages reject malformed descriptors and every entry field b
           }),
         );
         const pkgBytes = core.utf8(
-          JSON.stringify({ version: 1, language: "en", snapshot, parts }),
+          JSON.stringify({ version: 3, morphology:{
+  id: "https://github.com/int19h/jbovlacku/blob/main/docs/morphology.md#extended-lujvo",
+  version: "4",
+}, search_view:"jve1:"+"a".repeat(64), language: "en", snapshot, parts }),
         );
         const manifest = {
           snapshot,
@@ -267,9 +274,14 @@ test("a valid package above the old per-language totals downloads and searches",
     for (let index = 0; index < 200; index++) {
       const partBytes = bytes([
         {
+          issuer: "ed25519:" + "a".repeat(64),
+          notes: false,
+          rafsi: [],
+          attribution: null,
+          rafsi_complete: true,
+          search_status: "active",
           event: event(index + 1),
-          word: { language: "jbo", spelling: "broda" },
-          language: "en",
+          spelling:"broda",
           glosses: [{ language: "en", text: "book", sense: null }],
           plain_text: "x1 is a book",
           classification: { kind: "gismu", selmaho: [] },
@@ -284,7 +296,10 @@ test("a valid package above the old per-language totals downloads and searches",
       partByHash.set(core.contentHash(partBytes), partBytes);
     }
     const pkgBytes = core.utf8(
-      JSON.stringify({ version: 1, language: "en", snapshot, parts }),
+      JSON.stringify({ version: 3, morphology:{
+  id: "https://github.com/int19h/jbovlacku/blob/main/docs/morphology.md#extended-lujvo",
+  version: "4",
+}, search_view:"jve1:"+"a".repeat(64), language: "en", snapshot, parts }),
     );
     const manifest = {
       snapshot,
@@ -353,9 +368,14 @@ test("a valid package above 200,000 entries and 128 MiB downloads", async ({
       for (let index = 0; index < 2000; index++) {
         serial++;
         data.push({
+          issuer: "ed25519:" + "a".repeat(64),
+          notes: false,
+          rafsi: [],
+          attribution: null,
+          rafsi_complete: true,
+          search_status: "active",
           event: "jve1:" + serial.toString(16).padStart(64, "0"),
-          word: { language: "jbo", spelling: "broda" },
-          language: "en",
+          spelling:"broda",
           glosses: [{ language: "en", text: "book", sense: null }],
           plain_text: `x1 is a book ${padding}`,
           classification: { kind: "gismu", selmaho: [] },
@@ -372,7 +392,10 @@ test("a valid package above 200,000 entries and 128 MiB downloads", async ({
       partByHash.set(core.contentHash(partBytes), partBytes);
     }
     const pkgBytes = core.utf8(
-      JSON.stringify({ version: 1, language: "en", snapshot, parts: partBlobs }),
+      JSON.stringify({ version: 3, morphology:{
+  id: "https://github.com/int19h/jbovlacku/blob/main/docs/morphology.md#extended-lujvo",
+  version: "4",
+}, search_view:"jve1:"+"a".repeat(64), language: "en", snapshot, parts: partBlobs }),
     );
     const manifest = {
       snapshot,
@@ -425,9 +448,14 @@ test("storage-full and configured-quota failures name their own cause", async ({
     const { downloadPackage } = await import(String("/src/data/search.ts"));
     const snapshot = "sha256:" + "a".repeat(64);
     const entry = {
+      issuer: "ed25519:" + "a".repeat(64),
+      notes: false,
+      rafsi: [],
+      attribution: null,
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + "b".repeat(64),
-      word: { language: "jbo", spelling: "broda" },
-      language: "en",
+      spelling:"broda",
       glosses: [{ language: "en", text: "book", sense: null }],
       plain_text: "x1 is a book",
       classification: { kind: "gismu", selmaho: [] },
@@ -441,7 +469,10 @@ test("storage-full and configured-quota failures name their own cause", async ({
       core.canonicalize(
         core.utf8(
           JSON.stringify({
-            version: 1,
+            version: 3, morphology:{
+  id: "https://github.com/int19h/jbovlacku/blob/main/docs/morphology.md#extended-lujvo",
+  version: "4",
+}, search_view:"jve1:"+"a".repeat(64),
             language: "en",
             snapshot,
             parts: [
@@ -539,16 +570,15 @@ test("a full store reports does-not-fit when saving a downloaded package", async
     async ({ corePath, snapshot, helpers }) => {
       const core = await import(corePath);
       await core.initializeCore();
-      const build = new Function("core", helpers + "return { build, v1 };")(
+      const build = new Function("core", helpers + "return { build, current };")(
         core,
       );
-      return { v1: build.build(1, snapshot, [build.v1("cukta", "1")]) };
+      return { current: build.build(3, snapshot, [build.current("cukta", "1", [], true)]) };
     },
     { corePath, snapshot, helpers: packageFixture },
   );
   await servePackages(page, snapshot, {
-    v1: fixture.v1 as Built,
-    v2: null,
+    current:fixture.current,
   });
   await page.goto("/preferences");
   await page.evaluate(async () => {
@@ -583,6 +613,12 @@ test("a worker preparation over budget reports its limit through local search", 
       String("/src/data/package-search.ts")
     );
     const entries = Array.from({ length: 10 }, (_, index) => ({
+      issuer: "ed25519:" + "a".repeat(64),
+      notes: false,
+      rafsi: [],
+      attribution: null,
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling: "broda" },
       language: "en",
@@ -593,7 +629,7 @@ test("a worker preparation over budget reports its limit through local search", 
     }));
     try {
       await searchPackage(
-        { snapshot: "sha256:" + "a".repeat(64), entries },
+        { version: 3, search_view: "jve1:" + "a".repeat(64), snapshot: "sha256:" + "a".repeat(64), entries },
         "en",
         ["book"],
         { workLimit: 1 },
@@ -619,6 +655,12 @@ test("the worker continues the transferred budget state", async ({
       String("/src/data/package-search.ts")
     );
     const entries = Array.from({ length: 10000 }, (_, index) => ({
+      issuer: "ed25519:" + "a".repeat(64),
+      notes: false,
+      rafsi: [],
+      attribution: null,
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling: "broda" },
       language: "en",
@@ -629,7 +671,7 @@ test("the worker continues the transferred budget state", async ({
     }));
     try {
       await searchPackage(
-        { snapshot: "sha256:" + "a".repeat(64), entries },
+        { version: 3, search_view: "jve1:" + "a".repeat(64), snapshot: "sha256:" + "a".repeat(64), entries },
         "en",
         ["book"],
         { workLimit: 200000 },
@@ -660,6 +702,12 @@ test("the worker charges the response transfer it posts", async ({
     // One word shared by every entry keeps the whole response in a single
     // hit: the transfer of its 20 references is what exceeds the budget.
     const entries = Array.from({ length: 20 }, (_, index) => ({
+      issuer: "ed25519:" + "a".repeat(64),
+      notes: false,
+      rafsi: [],
+      attribution: null,
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling: "broda" },
       language: "en",
@@ -670,7 +718,7 @@ test("the worker charges the response transfer it posts", async ({
     }));
     try {
       await searchPackage(
-        { snapshot: "sha256:" + "a".repeat(64), entries },
+        { version: 3, search_view: "jve1:" + "a".repeat(64), snapshot: "sha256:" + "a".repeat(64), entries },
         "en",
         ["/.*/"],
         { workLimit: 450 },
@@ -700,6 +748,7 @@ test("the worker charges every matching rafsi in the response transfer", async (
     // The reply carries 64 matching rafsi for one word and 16 for another.
     // The pattern matches all 80 without parser work.
     const entries = Array.from({ length: 20 }, (_, index) => ({
+      search_status: "active",
       event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling: index < 16 ? "broda" : "brode" },
       language: "en",
@@ -715,7 +764,7 @@ test("the worker charges every matching rafsi in the response transfer", async (
     }));
     try {
       await searchPackage(
-        { snapshot: "sha256:" + "a".repeat(64), version: 2, entries },
+        { search_view: "jve1:" + "a".repeat(64), snapshot: "sha256:" + "a".repeat(64), version: 3, entries },
         "en",
         ["/raf/"],
         { rafsiOnly: true, workLimit: 1100 },
@@ -747,6 +796,12 @@ test("a worker validation budget refusal keeps its resource type", async ({
     // validate: at 60 the worker still validates, but its budget refusal
     // reports a resource failure instead of an invalid package.
     const entries = Array.from({ length: 10 }, (_, index) => ({
+      issuer: "ed25519:" + "a".repeat(64),
+      notes: false,
+      rafsi: [],
+      attribution: null,
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling: "broda" },
       language: "en",
@@ -757,7 +812,7 @@ test("a worker validation budget refusal keeps its resource type", async ({
     }));
     try {
       await searchPackage(
-        { snapshot: "sha256:" + "a".repeat(64), entries },
+        { version: 3, search_view: "jve1:" + "a".repeat(64), snapshot: "sha256:" + "a".repeat(64), entries },
         "en",
         ["book"],
         { workLimit: 60 },
@@ -837,6 +892,12 @@ test("a reply held past the deadline refuses through local search", async ({
       String("/src/data/package-search.ts")
     );
     const entries = Array.from({ length: 10 }, (_, index) => ({
+      issuer: "ed25519:" + "a".repeat(64),
+      notes: false,
+      rafsi: [],
+      attribution: null,
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling: "broda" },
       language: "en",
@@ -849,7 +910,7 @@ test("a reply held past the deadline refuses through local search", async ({
     for (const query of ["zzz-no-such-word", "book"]) {
       try {
         const found = await searchPackage(
-          { snapshot: "sha256:" + "a".repeat(64), entries },
+          { version: 3, search_view: "jve1:" + "a".repeat(64), snapshot: "sha256:" + "a".repeat(64), entries },
           "en",
           [query],
           { deadlineMs: 250 },
@@ -884,6 +945,12 @@ test("a physical package-transfer failure reports does-not-fit", async ({
       String("/src/data/search.ts")
     );
     const entries = Array.from({ length: 10 }, (_, index) => ({
+      issuer: "ed25519:" + "a".repeat(64),
+      notes: false,
+      rafsi: [],
+      attribution: null,
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling: "broda" },
       language: "en",
@@ -892,7 +959,7 @@ test("a physical package-transfer failure reports does-not-fit", async ({
       classification: { kind: "gismu", selmaho: [] },
       body: null,
     }));
-    const pkg = { snapshot: "sha256:" + "a".repeat(64), entries };
+    const pkg = { version: 3, search_view: "jve1:" + "a".repeat(64), snapshot: "sha256:" + "a".repeat(64), entries };
     const results: string[] = [];
     const Original = window.Worker;
     // A constructor parameter property would shadow the failure with its
@@ -944,6 +1011,8 @@ test("an invalid cached package is reported and server search stays usable", asy
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "en", {
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "a".repeat(64),
       entries: [{ word: null }],
     });
@@ -991,7 +1060,10 @@ test("object and package waits expire and oversized streams are cancelled", asyn
       core.canonicalize(
         core.utf8(
           JSON.stringify({
-            version: 1,
+            version: 3, morphology:{
+  id: "https://github.com/int19h/jbovlacku/blob/main/docs/morphology.md#extended-lujvo",
+  version: "4",
+}, search_view:"jve1:"+"a".repeat(64),
             language: "en",
             snapshot,
             parts: [
@@ -1112,6 +1184,12 @@ test("local search ranks match classes, keeps the strongest match, and sends not
         glosses: string[],
         text: string,
       ) => ({
+        issuer: "ed25519:" + "a".repeat(64),
+        notes: false,
+        rafsi: [],
+        attribution: null,
+        rafsi_complete: true,
+        search_status: "active",
         event: "jve1:" + event.toString(16).padStart(64, "0"),
         word: { language: "jbo", spelling },
         language: "en",
@@ -1124,6 +1202,8 @@ test("local search ranks match classes, keeps the strongest match, and sends not
         body: null,
       });
       await new LocalStore().put("packages", "en", {
+        version: 3,
+        search_view: "jve1:" + "a".repeat(64),
         snapshot: "sha256:" + "e".repeat(64),
         entries: [
           entry(1, "broda", [], "i travel"),
@@ -1152,7 +1232,7 @@ test("local search ranks match classes, keeps the strongest match, and sends not
     ).toBeVisible();
     await expect(
       page.getByText(/This package cannot tell you which definitions are retired in this view/),
-    ).toBeVisible();
+    ).toHaveCount(0);
     privacy.assertPrivate();
   } finally {
     await context.close();
@@ -1281,6 +1361,12 @@ test("local search pages through many results in stable order, keeps equal-class
     await core.initializeCore();
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const entries = Array.from({ length: 121 }, (_, index) => ({
+      issuer: "ed25519:" + "a".repeat(64),
+      notes: false,
+      rafsi: [],
+      attribution: null,
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling: `broda${index}` },
       language: "en",
@@ -1302,6 +1388,8 @@ test("local search pages through many results in stable order, keeps equal-class
         classification: { kind: "lujvo", selmaho: [] },
       });
     await new LocalStore().put("packages", "en", {
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "d".repeat(64),
       entries,
     });
@@ -1342,7 +1430,7 @@ test("local search pages through many results in stable order, keeps equal-class
     expected,
   );
   await expect(page.getByRole("button", { name: "Show all" })).toHaveCount(0);
-  await expect(page.getByText(/This package cannot tell you which definitions are retired in this view/)).toBeVisible();
+  await expect(page.getByText(/This package cannot tell you which definitions are retired in this view/)).toHaveCount(0);
   privacy.assertPrivate();
   expect(await results.locator("img").count()).toBe(0);
   expect(await page.evaluate(() => Boolean((window as any).bad))).toBe(false);
@@ -1358,6 +1446,8 @@ test("a failed package download through Settings keeps the cache and leaves serv
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const snapshot = "sha256:" + "a".repeat(64);
     await new LocalStore().put("packages", "en", {
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot,
       entries: [{ word: null }],
     });
@@ -1367,7 +1457,10 @@ test("a failed package download through Settings keeps the cache and leaves serv
       core.canonicalize(
         core.utf8(
           JSON.stringify({
-            version: 1,
+            version: 3, morphology:{
+  id: "https://github.com/int19h/jbovlacku/blob/main/docs/morphology.md#extended-lujvo",
+  version: "4",
+}, search_view:"jve1:"+"a".repeat(64),
             language: "en",
             snapshot,
             parts: [
@@ -1550,15 +1643,18 @@ test("the retired-results filter asks the server for retired publications and sh
 /** Builds canonical package bytes in the page, where the core is loaded. */
 const packageFixture = `
   const build = (version, snapshot, entries) => {
-    const part = core.utf8(core.canonicalize(core.utf8(JSON.stringify(entries))));
+    const part = core.utf8(core.canonicalize(core.utf8(JSON.stringify(entries.map(({word,language,...row})=>({...row,spelling:word.spelling}))))));
     const pkg = core.utf8(core.canonicalize(core.utf8(JSON.stringify({
-      version, language: "en", snapshot,
+      version, morphology:{
+  id: "https://github.com/int19h/jbovlacku/blob/main/docs/morphology.md#extended-lujvo",
+  version: "4",
+},search_view:"jve1:"+"a".repeat(64), language: "en", snapshot,
       parts: [{ hash: core.contentHash(part), bytes: part.length, count: entries.length }],
     }))));
     const decode = (bytes) => new TextDecoder().decode(bytes);
     return { pkg: decode(pkg), hash: core.contentHash(pkg), bytes: pkg.length, part: decode(part), partHash: core.contentHash(part) };
   };
-  const v1 = (spelling, event) => ({
+  const baseRow = (spelling, event) => ({
     event: "jve1:" + event.repeat(64),
     word: { language: "jbo", spelling },
     language: "en",
@@ -1567,12 +1663,12 @@ const packageFixture = `
     classification: { kind: "gismu", selmaho: [] },
     body: null,
   });
-  const v2 = (spelling, event, rafsi, complete) => ({
-    ...v1(spelling, event),
+  const current = (spelling, event, rafsi, complete) => ({
+    ...baseRow(spelling, event),
     issuer: "ed25519:" + "2".repeat(64),
     notes: false,
     rafsi,
-    rafsi_complete: complete,
+    rafsi_complete: complete, search_status:"active",
     attribution: null,
   });
 `;
@@ -1588,8 +1684,7 @@ async function servePackages(
   page: import("@playwright/test").Page,
   snapshot: string,
   state: {
-    v1: Built | null;
-    v2: Built | null;
+    current: Built | null;
     mode?: "abort" | "server" | "hang";
   },
 ) {
@@ -1599,16 +1694,16 @@ async function servePackages(
       json: {
         ...real,
         snapshot,
-        packages: state.v1
-          ? [{ language: "en", hash: state.v1.hash, bytes: state.v1.bytes }]
+        packages: state.current
+          ? [{ language: "en", hash: state.current.hash, bytes: state.current.bytes }]
           : [],
-        package_versions: state.v2
+        package_versions: state.current
           ? [
               {
                 language: "en",
-                version: 2,
-                hash: state.v2.hash,
-                bytes: state.v2.bytes,
+                version: 3,
+                hash: state.current.hash,
+                bytes: state.current.bytes,
               },
             ]
           : [],
@@ -1631,9 +1726,7 @@ async function servePackages(
       await new Promise((resolve) => setTimeout(resolve, 4000));
       return route.abort("connectionreset");
     }
-    const wantsV2 =
-      new URL(route.request().url()).searchParams.get("version") === "2";
-    const built = wantsV2 ? state.v2 : state.v1;
+    const built = state.current;
     if (!built)
       return route.fulfill({
         status: 404,
@@ -1650,7 +1743,7 @@ async function servePackages(
     const hash = decodeURIComponent(
       route.request().url().split("/package-parts/")[1],
     );
-    const built = [state.v1, state.v2].find((b) => b && b.partHash === hash);
+    const built = state.current?.partHash === hash ? state.current : null;
     if (!built)
       return route.fulfill({
         status: 404,
@@ -1699,7 +1792,7 @@ const writeClaimDraft = (
     );
   }, rafsi);
 
-test("the client asks for an advertised version 2 package, binds it to the manifest snapshot, and rejects wrong-version or wrong-snapshot bytes without touching the cache", async ({
+test("the client asks for an advertised version 3 package, binds it to the manifest snapshot, and rejects wrong-version or wrong-snapshot bytes without touching the cache", async ({
   page,
 }) => {
   await page.goto("/");
@@ -1708,28 +1801,24 @@ test("the client asks for an advertised version 2 package, binds it to the manif
     async ({ corePath, snapshot, helpers }) => {
       const core = await import(corePath);
       await core.initializeCore();
-      const build = new Function("core", helpers + "return { build, v1, v2 };")(
+      const build = new Function("core", helpers + "return { build, current };")(
         core,
       );
-      const entries = [build.v2("cukta", "1", ["cku"], true)];
-      const v1 = build.build(1, snapshot, [build.v1("cukta", "1")]);
+      const entries = [build.current("cukta", "1", ["cku"], true)];
       return {
         entries,
-        v1,
-        // The same version 1 bytes under a descriptor hash that does not match them.
-        brokenV1: { ...v1, hash: "sha256:" + "d".repeat(64) },
-        good: build.build(2, snapshot, entries),
-        // Hash-correct bytes that say version 1 while the descriptor says 2.
-        // Their entries are valid version 2 entries, so only the version
+        good: build.build(3, snapshot, entries),
+        // Hash-correct bytes that say version 1 while the descriptor says 3.
+        // Their entries are valid version 3 entries, so only the version
         // rule can reject them.
         wrongVersion: build.build(1, snapshot, entries),
         // Hash-correct bytes bound to another snapshot.
-        wrongSnapshot: build.build(2, "sha256:" + "b".repeat(64), entries),
+        wrongSnapshot: build.build(3, "sha256:" + "b".repeat(64), entries),
       };
     },
     { corePath, snapshot, helpers: packageFixture },
   );
-  const state = { v1: fixture.v1 as Built | null, v2: fixture.good as Built };
+  const state = { current: fixture.good as Built };
   await servePackages(page, snapshot, state);
   const urls = packageRequests(page);
   await page.goto("/preferences");
@@ -1739,16 +1828,14 @@ test("the client asks for an advertised version 2 package, binds it to the manif
   );
   expect(urls).toHaveLength(1);
   const query = new URL(urls[0]).searchParams;
-  expect(query.get("version")).toBe("2");
+  expect(query.get("version")).toBeNull();
   expect(query.get("snapshot")).toBe(snapshot);
   const cached = await cachedPackage(page);
-  expect(cached.version).toBe(2);
+  expect(cached.version).toBe(3);
   expect(cached.snapshot).toBe(snapshot);
-  expect(cached.downgrade).toBeNull();
   expect(cached.entries).toEqual(fixture.entries);
   // The same download as a direct call, so the test awaits its real end
-  // and reads its rejection. The version 1 package is unusable in these
-  // legs, so nothing can replace the cache.
+  // and reads its rejection.
   const attempt = () =>
     page.evaluate(async () => {
       const { downloadPackage } = await import(String("/src/data/search.ts"));
@@ -1759,89 +1846,38 @@ test("the client asks for an advertised version 2 package, binds it to the manif
         return (error as Error).message;
       }
     });
-  // Wrong version inside hash-correct bytes with valid version 2 entries.
-  state.v2 = fixture.wrongVersion;
-  state.v1 = fixture.brokenV1;
-  expect(await attempt()).toContain("hash did not match");
-  expect(urls).toHaveLength(3);
+  // Wrong version inside hash-correct bytes with valid version 3 entries.
+  state.current = fixture.wrongVersion;
+  expect(await attempt()).toContain("invalid");
+
+  expect(urls).toHaveLength(2);
   // The Settings control runs the same download. A fresh page has an empty
   // status, so the announced failure marks this attempt's end.
   await page.goto("/preferences");
   await page.getByRole("button", { name: "Refresh English" }).click();
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "hash did not match",
+    "invalid",
   );
   expect(await cachedPackage(page)).toEqual(cached);
   // Another snapshot inside hash-correct bytes.
-  state.v2 = fixture.wrongSnapshot;
-  expect(await attempt()).toContain("hash did not match");
-  expect(urls).toHaveLength(7);
+  state.current = fixture.wrongSnapshot;
+  expect(await attempt()).toContain("invalid");
+  expect(urls).toHaveLength(4);
   await page.goto("/preferences");
   await page.getByRole("button", { name: "Refresh English" }).click();
   await expect(page.locator("#app > [role=status]")).toContainText(
-    "hash did not match",
+    "invalid",
   );
   expect(await cachedPackage(page)).toEqual(cached);
-  // Each attempt asked for version 2 first and never activated its bytes.
+  // Each attempt asked for version 3 first and never activated its bytes.
   const versions = urls.map((url) => new URL(url).searchParams.get("version"));
-  expect(versions).toEqual(["2", "2", null, "2", null, "2", null, "2", null]);
+  expect(versions).toEqual(Array(5).fill(null));
   const final = await cachedPackage(page);
-  expect(final.version).toBe(2);
+  expect(final.version).toBe(3);
   expect(final.snapshot).toBe(snapshot);
 });
 
-test("an invalid version 2 package falls back to version 1 with a recorded reason, and the publish page then reports unknown coverage", async ({
-  page,
-}) => {
-  await createIdentity(page);
-  const snapshot = "sha256:" + "a".repeat(64);
-  const fixture = await page.evaluate(
-    async ({ corePath, snapshot, helpers }) => {
-      const core = await import(corePath);
-      await core.initializeCore();
-      const build = new Function("core", helpers + "return { build, v1, v2 };")(
-        core,
-      );
-      return {
-        v1: build.build(1, snapshot, [build.v1("cukta", "1")]),
-        wrongVersion: build.build(1, snapshot, [build.v1("cukta", "1")]),
-      };
-    },
-    { corePath, snapshot, helpers: packageFixture },
-  );
-  await servePackages(page, snapshot, {
-    v1: fixture.v1,
-    v2: fixture.wrongVersion,
-  });
-  const urls = packageRequests(page);
-  await page.goto("/preferences");
-  await page.getByRole("button", { name: "Download", exact: true }).click();
-  const status = page.locator("#app > [role=status]");
-  await expect(status).toContainText(
-    /This download saved version 1 because version 2 failed:.*invalid/,
-  );
-  await expect(page.locator("main")).toContainText(
-    "Version 1 was saved instead of version 2: The search package is invalid",
-  );
-  const cached = await cachedPackage(page);
-  expect(cached.version).toBe(1);
-  expect(typeof cached.downgrade).toBe("string");
-  expect(cached.downgrade).toContain("invalid");
-  expect(urls.map((url) => new URL(url).searchParams.get("version"))).toEqual([
-    "2",
-    null,
-  ]);
-  // A version 1 package carries no claims, so the publish page says the coverage is unknown.
-  await writeClaimDraft(page, "rod");
-  await page.goto("/new/publish");
-  const conflicts = page.getByRole("region", { name: "Known conflicts" });
-  await expect(conflicts).toContainText("Rafsi claims: rod.");
-  await expect(conflicts).toContainText(
-    "The local package carries no rafsi claims, so rafsi conflict coverage is unknown.",
-  );
-});
-
-test("a version 2 transport failure, server error, or cancel makes no version 1 request and keeps the cache", async ({
+test("a transport failure, server error, or cancel keeps the saved package", async ({
   page,
 }) => {
   await page.goto("/");
@@ -1850,28 +1886,26 @@ test("a version 2 transport failure, server error, or cancel makes no version 1 
     async ({ corePath, snapshot, helpers }) => {
       const core = await import(corePath);
       await core.initializeCore();
-      const build = new Function("core", helpers + "return { build, v1, v2 };")(
+      const build = new Function("core", helpers + "return { build, current };")(
         core,
       );
       const { LocalStore } = await import(String("/src/data/store.ts"));
-      const entries = [build.v2("cukta", "1", ["cku"], true)];
+      const entries = [build.current("cukta", "1", ["cku"], true)];
       await new LocalStore().put("packages", "en", {
+        search_view: "jve1:" + "a".repeat(64),
         snapshot: "sha256:" + "c".repeat(64),
-        version: 2,
+        version: 3,
         entries,
-        downgrade: null,
       });
       return {
-        v1: build.build(1, snapshot, [build.v1("cukta", "1")]),
-        v2: build.build(2, snapshot, entries),
+        current: build.build(3, snapshot, entries),
       };
     },
     { corePath, snapshot, helpers: packageFixture },
   );
   const before = await cachedPackage(page);
   const state = {
-    v1: fixture.v1 as Built,
-    v2: fixture.v2 as Built,
+    current: fixture.current as Built,
     mode: "abort" as "abort" | "server" | "hang" | undefined,
   };
   await servePackages(page, snapshot, state);
@@ -1883,15 +1917,15 @@ test("a version 2 transport failure, server error, or cancel makes no version 1 
     "The English package was not refreshed. This refresh changed nothing in this browser: No connection to the server.",
   );
   expect(urls).toHaveLength(1);
-  expect(new URL(urls[0]).searchParams.get("version")).toBe("2");
+  expect(new URL(urls[0]).searchParams.get("version")).toBeNull();
   expect(await cachedPackage(page)).toEqual(before);
   state.mode = "server";
   await page.getByRole("button", { name: "Refresh English" }).click();
   await expect(status).toContainText("Injected server error");
   expect(urls).toHaveLength(2);
-  expect(new URL(urls[1]).searchParams.get("version")).toBe("2");
+  expect(new URL(urls[1]).searchParams.get("version")).toBeNull();
   expect(await cachedPackage(page)).toEqual(before);
-  // A cancel while the version 2 bytes are in flight.
+  // A cancel while the version 3 bytes are in flight.
   state.mode = "hang";
   const outcome = await page.evaluate(async () => {
     const { downloadPackage } = await import(String("/src/data/search.ts"));
@@ -1908,7 +1942,7 @@ test("a version 2 transport failure, server error, or cancel makes no version 1 
   expect(outcome).toBe("AbortError");
   await page.waitForTimeout(600);
   expect(urls).toHaveLength(3);
-  expect(new URL(urls[2]).searchParams.get("version")).toBe("2");
+  expect(new URL(urls[2]).searchParams.get("version")).toBeNull();
   expect(await cachedPackage(page)).toEqual(before);
   // After the failures the full package still downloads.
   state.mode = undefined;
@@ -1917,7 +1951,7 @@ test("a version 2 transport failure, server error, or cancel makes no version 1 
   expect((await cachedPackage(page)).snapshot).toBe(snapshot);
 });
 
-test("a version 2 entry with a cut rafsi list makes the publish page name the incomplete coverage and the word", async ({
+test("a version 3 entry with a cut rafsi list makes the publish page name the incomplete coverage and the word", async ({
   page,
 }) => {
   await createIdentity(page);
@@ -1926,20 +1960,19 @@ test("a version 2 entry with a cut rafsi list makes the publish page name the in
     async ({ corePath, snapshot, helpers }) => {
       const core = await import(corePath);
       await core.initializeCore();
-      const build = new Function("core", helpers + "return { build, v1, v2 };")(
+      const build = new Function("core", helpers + "return { build, current };")(
         core,
       );
       return {
-        v1: build.build(1, snapshot, [build.v1("cukta", "1")]),
-        v2: build.build(2, snapshot, [
-          build.v2("cukta", "1", ["cku"], false),
-          build.v2("vlacku", "3", ["vla"], true),
+        current: build.build(3, snapshot, [
+          build.current("cukta", "1", ["cku"], false),
+          build.current("vlacku", "3", ["vla"], true),
         ]),
       };
     },
     { corePath, snapshot, helpers: packageFixture },
   );
-  await servePackages(page, snapshot, { v1: fixture.v1, v2: fixture.v2 });
+  await servePackages(page, snapshot, { current: fixture.current });
   await page.goto("/preferences");
   await page.getByRole("button", { name: "Download", exact: true }).click();
   await expect(page.locator("#app > [role=status]")).toHaveText(
@@ -2059,10 +2092,17 @@ test("an over-cap query is refused with a message before any search", async ({
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "en", {
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "a".repeat(64),
-      version: 1,
+      version: 3,
       entries: [
         {
+          issuer: "ed25519:" + "a".repeat(64),
+          notes: false,
+          rafsi: [],
+          attribution: null,
+          rafsi_complete: true,
+          search_status: "active",
           event: "jve1:" + "1".repeat(64),
           word: { language: "jbo", spelling: "broda" },
           language: "en",
@@ -2085,7 +2125,7 @@ for (const [label, saved] of [
   ["a stored null", null],
   [
     "an invalid package",
-    { version: 2, snapshot: "sha256:" + "a".repeat(64), entries: [null] },
+    { search_view: "jve1:" + "a".repeat(64), version: 3, snapshot: "sha256:" + "a".repeat(64), entries: [null] },
   ],
 ] as const)
   test(`${label} keeps the server fallback past the local product cap`, async ({
@@ -2247,10 +2287,12 @@ async function saveLinkedPackage(page: Page, spelling: string, digit: string) {
         searchMode: "local",
       });
       await store.put("packages", "en", {
-        version: 2,
+        search_view: "jve1:" + "a".repeat(64),
+        version: 3,
         snapshot: "sha256:" + "a".repeat(64),
         entries: [
           {
+            search_status: "active",
             event: "jve1:" + digit.repeat(64),
             word: { language: "jbo", spelling },
             language: "en",

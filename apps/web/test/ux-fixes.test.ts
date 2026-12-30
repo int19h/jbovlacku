@@ -55,8 +55,9 @@ async function storeFrench(page: Page): Promise<void> {
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "fr", {
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "a".repeat(64),
-      version: 2,
+      version: 3,
       entries: [],
     });
   });
@@ -298,8 +299,9 @@ test("a running refresh stays disabled across a render of the list", async ({
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "fr", {
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "a".repeat(64),
-      version: 2,
+      version: 3,
       entries: [],
     });
   });
@@ -769,8 +771,9 @@ async function setupGatedStore(
     const store = new LocalStore();
     for (const language of languages)
       await store.put("packages", language, {
+        search_view: "jve1:" + "a".repeat(64),
         snapshot: "sha256:" + "a".repeat(64),
-        version: 2,
+        version: 3,
         entries: [],
       });
   }, saved);
@@ -1075,8 +1078,9 @@ test("the row check of a render runs after its list is shown", async ({
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "en", {
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "b".repeat(64),
-      version: 2,
+      version: 3,
       entries: [{}],
     });
   });

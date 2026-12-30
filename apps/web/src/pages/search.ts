@@ -51,7 +51,6 @@ import {
 import type { App } from "../app/context.ts";
 import {
   downloadPackage,
-  isV2,
   type CachedPackage,
   type LocalHit,
 } from "../data/search.ts";
@@ -212,7 +211,7 @@ export async function searchPage(
   // Language options come from the manifest and the cached packages.
   const languages = new Set<string>([language, "en"]);
   const packageKeys = app.session.storageAvailable
-    ? await app.store.keys("packages").catch(() => [])
+    ? await app.store.packageLanguages().catch(() => [])
     : [];
   for (const key of packageKeys) languages.add(key);
   const fillLanguages = () => {
@@ -310,9 +309,7 @@ export async function searchPage(
   if (query && isPatternQuery(query))
     results.before(
       p(
-        cached && cached.version !== 2
-          ? "This package has no rafsi data. Pattern results cover headwords only."
-          : "Pattern results match headwords first, then retained rafsi claims. Each word lists at most 64 rafsi.",
+        "Pattern results match headwords first, then retained rafsi claims. Each word lists at most 64 rafsi.",
         "meta",
       ),
     );
@@ -326,20 +323,7 @@ export async function searchPage(
       .catch(() => {});
   countLine.before(meaningPrivacy(app, language, context));
   if (cached && query) {
-    let missingEvidence = false;
-    let differentView =
-      !!choice && !!cached.search_view && cached.search_view !== choice;
-    // Compact packages name the view once. The older form names it per entry.
-    if (!cached.search_view)
-      for (const entry of cached.entries) {
-        const view =
-          typeof entry.search_status === "object"
-            ? entry.search_status.view
-            : undefined;
-        if (!view) missingEvidence = true;
-        else if (choice && view !== choice) differentView = true;
-      }
-    if (missingEvidence || differentView)
+    if (choice && cached.search_view !== choice)
       results.before(
         el(
           "p",
@@ -347,11 +331,7 @@ export async function searchPage(
           text(
             "This package cannot tell you which definitions are retired in this view. ",
           ),
-          text(
-            differentView
-              ? "Use server search for this view in "
-              : "Download a new package in ",
-          ),
+          text("Use server search for this view in "),
           link("Settings", routes.preferences),
           text(
             !isPatternQuery(query) && !initialLocal?.allLojban
@@ -1238,13 +1218,11 @@ function hitRow(
     // Local grouping keeps the preview entry first, so the row reads it in
     // O(1) instead of scanning every entry of the hit.
     const entry = previewEntryForHit(hit as LocalHit, previewId);
-    // A local entry holds the whole text (v1 and v2), so the choice names it in full.
+    // A local entry holds the whole text, so the choice names it in full.
     if (entry) {
       choice.sentence = entry.plain_text;
       choice.shortened = false;
       choice.unavailable = false;
-    }
-    if (entry && isV2(entry)) {
       if (entry.attribution) {
         const author = entry.attribution.author;
         meta.append(

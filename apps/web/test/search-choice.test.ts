@@ -227,14 +227,12 @@ test("local download search keeps one order on Show more and reruns on Back afte
           rafsi: [],
           rafsi_complete: true,
           attribution: null,
-          search_status: {
-            view,
-            status: index === 0 ? "retired" : "active",
-          },
+          search_status: index === 0 ? "retired" : "active",
         }));
         await store.put("packages", "en", {
+          search_view: view,
           snapshot: "sha256:" + "a".repeat(64),
-          version: 2,
+          version: 3,
           entries,
         });
       },
@@ -417,15 +415,16 @@ test("rafsi, rafsi-pair, and definition pages keep their starting view choice ac
         rafsi: [idx < 20 ? `c${c}${v}` : "cku"],
         rafsi_complete: true,
         attribution: null,
-        search_status: { view: f.view, status: "active" },
+        search_status: "active",
       };
     });
     await page.evaluate(
       async ({ snapshot, entries }) => {
         const { LocalStore } = await import(String("/src/data/store.ts"));
         await new LocalStore().put("packages", "en", {
+          search_view: "jve1:" + "a".repeat(64),
           snapshot,
-          version: 2,
+          version: 3,
           entries,
         });
       },
