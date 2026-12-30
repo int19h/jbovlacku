@@ -4129,6 +4129,12 @@ export class DictionaryService {
               },
         word,
         definitions,
+        languages: Object.fromEntries(
+          [...definitions, ...virtuals.map(v => v.reference.descriptor.base)].map(id => [
+            id,
+            snapshot.events.get(id)!.header.action.language,
+          ]),
+        ),
         rafsi,
         outside_retained_history: excluded,
         cutoff_pending: waiting,

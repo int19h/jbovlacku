@@ -492,6 +492,7 @@ test("personal roots use accepted continuity from the ranking base, including ze
           calculation: null,
           word: { language: "jbo", spelling: "cukta" },
           definitions: [definition.envelope.id],
+          languages: { [definition.envelope.id]: "en" },
           rafsi: [],
           assignments: [],
           scores: [],

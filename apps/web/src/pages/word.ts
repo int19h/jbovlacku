@@ -342,8 +342,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     personal,
     signal: context.signal,
   });
-  // One place for each definition. Headers start now. A body starts when its
-  // signed language matches the page, or when the page asks for every language.
   const records = new Map<string, LoadedRecord<DefinitionBody>>();
   const failures = new Map<string, string>();
   const failureCause = new Map<string, unknown>();
@@ -351,17 +349,18 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   // A retry that is still waiting. A late copy of the first failure must
   // not turn its button back on.
   const retrying = new Set<string>();
-  const headerLanguage = new Map<string, string>();
   // The signer of each header that has arrived. Author reads use this order.
   const issuers = new Map<string, string>();
   const authorStarted = new Set<string>();
   const revisions: LoadedRecord<DefinitionBody>[] = [];
-  let active = requestedLanguage;
-  const visible = new Set(targets);
-  const countsSettled = () =>
-    targets.every((definition) => headerLanguage.has(definition));
-  const languageMatches = (language: string) =>
-    active === "all" || language === active;
+  const counts = new Map<string, number>();
+  const languageOf = (id: string) => word.languages[eventOf(id)];
+  for (const id of targets) {
+    const language = languageOf(id);
+    counts.set(language, (counts.get(language) ?? 0) + 1);
+  }
+  const active = counts.has(requestedLanguage) ? requestedLanguage : "all";
+  const visible = new Set(targets.filter(id => active === "all" || languageOf(id) === active));
   composition.hidden = true;
   const claims: {
     assignment: string;
@@ -411,7 +410,15 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     class: "tabs",
     "aria-label": "Definition language",
   });
-  const languageTabs = new Map<string, HTMLElement>();
+  for (const language of [...counts.keys()].sort()) {
+    if (language !== requestedLanguage && !listedLanguage(language)) continue;
+    const tab = link(null, wordPath(language), {
+      class: "tab",
+      "aria-current": active === language ? "true" : undefined,
+    });
+    tab.append(text(languageName(language)), text(String(counts.get(language)), "meta"));
+    tabs.append(tab);
+  }
   const allTab = link(null, wordPath("all"), {
     class: "tab",
     "aria-current": active === "all" ? "true" : undefined,
@@ -436,6 +443,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   };
   showCurrentTab();
   requestAnimationFrame(showCurrentTab);
+  void document.fonts.ready.then(showCurrentTab);
   // A resize or a rotation can turn the wrapped tabs into the one-row strip,
   // or make the strip narrower. Each time its width changes, a selected tab
   // outside the strip is brought into it again.
@@ -587,25 +595,20 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       },
     );
   };
-  // One read for the first try and every retry. A known header reads the
-  // body only when its language is on the page.
   const readDefinition = (definition: string) => {
     if (!context.live()) return;
     failures.delete(definition);
     const generation = (attempts.get(definition) ?? 0) + 1;
     attempts.set(definition, generation);
-    const known = headerLanguage.get(definition);
-    if (known !== undefined) {
-      if (languageMatches(known)) readBody(definition, generation);
-      still(() => noteHeader());
-      return;
-    }
     void loadEnvelope(eventOf(definition), word.snapshot).then(
       (envelope) => {
         if (!acceptTry(definition, generation)) return;
-        const raw = envelope.header.action.language;
-        const language = typeof raw === "string" && raw ? raw : "und";
-        headerLanguage.set(definition, language);
+        if (languageOf(definition) !== envelope.header.action.language) {
+          const reason = "The signed definition and the word page disagree about its language.";
+          failures.set(definition, reason);
+          still(() => placeFailure(definition, reason));
+          return;
+        }
         if (!virtuals.has(definition) && !revisions.some((item) => item.envelope.id === definition))
           revisions.push({
             envelope,
@@ -617,8 +620,8 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         // The word order, not arrival order. A private ranking must not
         // change which author is asked, or when.
         scheduleAuthors();
-        if (languageMatches(language)) readBody(definition, generation);
-        still(() => noteHeader());
+        readBody(definition, generation);
+        still(syncRevisionLinks);
       },
       (error) => {
         if (!acceptTry(definition, generation)) return;
@@ -650,31 +653,14 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       },
     );
   };
-  const syncVisible = () => {
-    visible.clear();
-    for (const definition of targets) {
-      const language = headerLanguage.get(definition);
-      if (language === undefined || languageMatches(language))
-        visible.add(definition);
-    }
-  };
-  const considerFallback = () => {
-    if (active === "all" || !countsSettled()) return;
-    if ([...headerLanguage.values()].some((language) => language === active))
-      return;
-    active = "all";
-    for (const definition of targets) readDefinition(definition);
-    startAuthors();
-  };
   // Reads author profiles for texts on this page. A missing header does not
   // hold the others. Another language waits until the reader asks for it.
   // Requests go out in word order once every header has arrived, or 150 ms
   // after the first one so a held header cannot block the rest.
   let authorTimer = 0;
   const headersReady = () =>
-    targets.every(
-      (definition) =>
-        headerLanguage.has(definition) || failures.has(definition),
+    [...visible].every(
+      (definition) => issuers.has(definition) || failures.has(definition),
     );
   const scheduleAuthors = () => {
     if (headersReady()) {
@@ -714,8 +700,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     for (const definition of targets) {
       const issuer = issuers.get(definition);
       if (!issuer) continue;
-      const language = headerLanguage.get(definition);
-      if (language !== undefined && !languageMatches(language)) continue;
       if (authorStarted.has(issuer)) continue;
       authorStarted.add(issuer);
       applyAuthorName(issuer);
@@ -723,7 +707,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   };
   // Headers and claim records start during the register read. Bodies of
   // definitions start later, and only for a language that is on the page.
-  for (const definition of targets)
+  for (const definition of visible)
     void loadEnvelope(eventOf(definition), word.snapshot).catch(() => {});
   for (const entry of claims)
     for (const claimId of entry.ids)
@@ -764,7 +748,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   const startOrder = "a fixed order unrelated to quality";
   const orderSentence = myJudgmentsFirst
     ? `Your judgments appear first, then the rest in ${startOrder}.`
-    : `Definitions appear in ${startOrder}.`;
+    : `Shown in ${startOrder}.`;
   // A cutoff can leave a word with nothing to rank or to order.
   const ranks = targets.length + word.assignments.length > 0;
   const scoresNote = personal && ranks
@@ -873,7 +857,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
         : `Definitions with your judgments appear first, then the rest in ${startOrder}.`
       : ranked
         ? `Definitions follow ranking layers. Unranked definitions appear in ${startOrder}.`
-        : `Definitions appear in ${startOrder}.`;
+        : `Shown in ${startOrder}.`;
     if (orderText.data !== sentence) orderText.data = sentence;
   };
   if (judgmentsNote) part.append(judgmentsNote);
@@ -1204,7 +1188,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   // With no row at all, one message says that the page is still reading.
   const revealPending = () => {
     for (const definition of targets) {
-      if (!visible.has(definition) || !headerLanguage.has(definition)) continue;
+      if (!visible.has(definition) || !issuers.has(definition)) continue;
       if (records.has(definition) || failures.has(definition)) continue;
       const block = blocks.get(definition);
       if (block && block.dataset.state !== "failed") continue;
@@ -1387,36 +1371,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       at++;
     }
   };
-  const ensureLanguageTab = (language: string) => {
-    if (!language || languageTabs.has(language)) return;
-    if (language !== requestedLanguage && !listedLanguage(language)) return;
-    const tab = link(null, wordPath(language), { class: "tab" });
-    const count = text("0", "meta");
-    count.hidden = true;
-    tab.append(text(languageName(language)), count);
-    languageTabs.set(language, tab);
-    const ordered = [...languageTabs.keys()].sort();
-    const next = ordered[ordered.indexOf(language) + 1];
-    tabs.insertBefore(tab, next ? languageTabs.get(next)! : allTab);
-  };
-  const syncTabCounts = () => {
-    const settled = countsSettled();
-    for (const [language, tab] of languageTabs) {
-      const count = tab.querySelector<HTMLElement>(":scope > .meta");
-      if (!count) continue;
-      let total = 0;
-      for (const value of headerLanguage.values())
-        if (value === language) total += 1;
-      count.textContent = String(total);
-      count.hidden = !settled;
-    }
-  };
-  const markCurrent = () => {
-    for (const tab of tabs.querySelectorAll("[aria-current]"))
-      tab.removeAttribute("aria-current");
-    const current = active === "all" ? allTab : languageTabs.get(active);
-    current?.setAttribute("aria-current", "true");
-  };
   const install = (
     definition: string,
     previous: HTMLElement | undefined,
@@ -1463,10 +1417,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   // Ready when every header has arrived or failed, and every text on this
   // page has a row. Until then a higher text can still appear above the rest.
   const markHeaders = () => {
-    const known = targets.every(
-      (definition) =>
-        headerLanguage.has(definition) || failures.has(definition),
-    );
+    const known = headersReady();
     const placed = [...visible].every((definition) => blocks.has(definition));
     list.dataset.headers = known && placed ? "ready" : "pending";
     if (known && placed && location.hash === "#place-conversions" && conversions.isConnected) {
@@ -1491,22 +1442,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       return;
     }
     install(definition, previous, unavailableSlot(definition, reason));
-    markHeaders();
-  };
-  const noteHeader = () => {
-    considerFallback();
-    syncVisible();
-    for (const language of new Set(headerLanguage.values()))
-      ensureLanguageTab(language);
-    syncTabCounts();
-    markCurrent();
-    addDefinition.setAttribute(
-      "href",
-      `${routes.add}?word=${encodeURIComponent(spelling)}&lang=${encodeURIComponent(addLanguage())}`,
-    );
-    showCurrentTab();
-    syncRevisionLinks();
-    arrange(shown);
     markHeaders();
   };
   const claimName = (entry: (typeof claims)[number]) =>
@@ -1625,10 +1560,6 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     if (!pending && !claimName(entry))
       entry.line.textContent = "unidentified claim";
   };
-  considerFallback();
-  syncVisible();
-  // A row waits until its language is known and matches this page, so a
-  // fast page never shows a row that then leaves.
   waitPending();
   context.signal.addEventListener(
     "abort",
@@ -1789,7 +1720,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       orderSlot.replaceChildren(offer);
       });
     });
-  for (const definition of targets) readDefinition(definition);
+  for (const definition of visible) readDefinition(definition);
   for (const entry of claims)
     entry.ids.forEach((_claimId, index) => readClaim(entry, index));
 }

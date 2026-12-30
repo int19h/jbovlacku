@@ -116,7 +116,7 @@ async function serveWord(
         ).href,
       })
     ).json();
-    await route.fulfill({ json: { ...real, ...patch } });
+    await route.fulfill({ json: { ...real, languages: { ...real.languages, ...Object.fromEntries(records.map(r => [r.envelope.id, r.envelope.header.action.language])) }, ...patch } });
   });
   await page.route("**/api/v1/events/**", (route) => {
     const url = decodeURIComponent(route.request().url());
@@ -263,7 +263,7 @@ test("the example reads the chosen language and claims, then the rest on All", a
     console.log(
       `word-reading counts language ${JSON.stringify({ ...counts })}`,
     );
-    expect(counts).toEqual({ word: 1, event: 29, body: 4 });
+    expect(counts).toEqual({ word: 1, event: 4, body: 4 });
     await expect(page.getByText("English one", { exact: true })).toBeVisible();
     await expect(page.getByText("English two", { exact: true })).toBeVisible();
     await expect(page.getByText("French 0", { exact: true })).toHaveCount(0);
@@ -1046,10 +1046,10 @@ test("a retried header matches the first read for the chosen language and for an
   await serveWord(page, records, wordPatch("brodatest", ids));
   await failHeaders(page, ids, held);
   await page.goto("/word/brodatest?lang=en");
-  await expect(page.getByText("Could not load this definition.")).toHaveCount(3);
+  await expect(page.getByText("Could not load this definition.")).toHaveCount(2);
   held.on = false;
   const retries = page.getByRole("button", { name: "Retry reading" });
-  for (let n = 0; n < ids.length; n++) {
+  for (let n = 0; n < 2; n++) {
     const before = await retries.count();
     await retries.first().click();
     await expect(retries).toHaveCount(before - 1);
@@ -1149,6 +1149,7 @@ test("a late header of another language does not hold an author name", async ({
     [english.envelope.header.issuer, "Ada Ready"],
   ]);
   await nameAuthors(page, names);
+  let frenchReads = 0;
   let releaseFrench = () => {};
   const gate = new Promise<void>((resolve) => {
     releaseFrench = resolve;
@@ -1160,7 +1161,7 @@ test("a late header of another language does not hold an author name", async ({
   );
   await page.route("**/api/v1/events/**", async (route) => {
     const url = decodeURIComponent(route.request().url());
-    if (url.includes(french.envelope.id)) await gate;
+    if (url.includes(french.envelope.id)) { frenchReads++; await gate; }
     return route.fallback();
   });
   try {
@@ -1169,6 +1170,8 @@ test("a late header of another language does not hold an author name", async ({
     await expect(page.locator("article.definition .identity-link bdi")).toHaveText(
       "Ada Ready",
     );
+    expect(frenchReads).toBe(0);
+    await expect(page.locator("nav.tabs a", { hasText: "French" }).locator(".meta")).toHaveText("1");
     await expect(page.getByText("French later", { exact: true })).toHaveCount(0);
   } finally {
     releaseFrench();
@@ -2965,6 +2968,7 @@ test("conversion group uses combined layers, language counts and separate stored
     order = [virtual[0], ids[0], ...virtual.slice(1)];
     await route.fulfill({ json: {
       ...w, ...wordPatch("selcku", [...ids].sort()),
+      languages: { ...w.languages, [ids[0]]: "en", [ids[1]]: "fr" },
       layers: [[order[0]], order.slice(1), [ids[1]]],
       scores: [...w.scores, ...ids.map(zeroScore)],
     } });
@@ -3075,4 +3079,16 @@ test("context belongs in details after numbered places and in an empty strip", a
     await card.getByText("Places in detail").click();
     await expect(card).toContainText("Frame: predicate, depends on context.");
   }
+});
+
+test("a language that contradicts a signed header gives a reason instead of a card", async ({ page }) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, make => [
+    make(87, 1, { language: "jbo", spelling: "brodatest" }, "fr", { text: [["French only"]] }),
+  ]);
+  const id = records[0].envelope.id;
+  await serveWord(page, records, wordPatch("brodatest", [id], { languages: { [id]: "en" } }));
+  await page.goto("/word/brodatest?lang=en");
+  await expect(page.getByText(/disagree about its language/)).toBeVisible();
+  await expect(page.getByText("French only")).toHaveCount(0);
 });

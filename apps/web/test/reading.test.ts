@@ -397,7 +397,7 @@ async function serveWord(
         ).href,
       })
     ).json();
-    await route.fulfill({ json: { ...real, ...patch } });
+    await route.fulfill({ json: { ...real, languages: Object.fromEntries(records.map(r => [r.envelope.id, r.envelope.header.action.language])), ...patch } });
   });
   await page.route("**/api/v1/events/**", (route) => {
     const record = records.find((r) =>

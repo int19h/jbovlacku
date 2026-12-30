@@ -476,7 +476,7 @@ The order on the page is the order of the whole word, limited to the chosen lang
 A failed definition stays in its place. That place says “Could not load this definition.” It also shows a short record id, the reason, and “Retry reading”. A failed claim stays in its pair and says “Could not load this claim.” with the same parts. Retry uses the same path as the first read. A definition retry reads the header first. When the signed language matches the page, that retry reads the body. If the body is missing from the snapshot, retry reads the whole word again. If the snapshot has expired, the retry uses the page update below.
 If the word answer fails, the page says “Could not load this word.” and the reason, and it offers “Retry reading”. It does not offer to add a definition. A successful word with no definitions still offers that link. A word that the server is still preparing keeps its own “Refresh the word” action.
 A loaded card shows its kind. The page does not show a word-wide kind line, or a line about composition, until every definition body on the word is valid. “See also” uses only the texts on the page. Its heading stays “See also”.
-The All count is the number of definitions on the word. A language count stays hidden until every definition header has arrived. The count includes a definition whose body failed. If every header arrives and none use the chosen language, the page changes to All and reads the remaining texts.
+The word answer lists the language of each definition and conversion base by signed event ID. Tabs count these immediately, including failed reads. If none match the requested language, the page opens All. A disagreement with the signed header shows a reason in place of the card.
 After the page knows the rafsi and the word spelling, it offers a vote on that pair. A pair that the page cannot name has no vote.
 A text that arrives later does not rebuild a card that is already shown. The reader keeps focus, a selection and an open disclosure. A press in the scored part of the page holds the next layout change until the press ends. After the header of a revision arrives, an open History gains a link to that revision.
 
@@ -614,7 +614,7 @@ A word page shows one language at a time. The reader changes language with the t
 Ranking selects a presentation layer, not one universal meaning. The UI does not call a lower-ranked sense false because another sense exists.
 The full definition block shows notes, etymology, glosses, places, examples, sources, parent revisions, and history.
 Reading language lists show names instead of raw tags, including Lojban, Klingon, Tok Pisin, and Guaspi. The lists omit the test tag unless it is the active language.
-Language tabs show a count after every definition header has arrived. Until then each count stays hidden. Each block includes a permanent revision link, reviewer disclosure, place strip, and “Revise” action.
+Language tabs show counts from the word answer. Each block includes a permanent revision link, reviewer disclosure, place strip, and “Revise” action.
 A proposed revision includes a notice and “Compare.” A place strip without descriptions offers “Add descriptions.”
 After the definitions, offer “Add a definition,” “Add a translation,” and related word links.
 A closed Source and scores disclosure follows the word content. It contains snapshot and view IDs.

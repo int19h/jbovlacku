@@ -43,7 +43,7 @@ async function serveWord(
         ).href,
       })
     ).json();
-    await route.fulfill({ json: { ...real, ...patch } });
+    await route.fulfill({ json: { ...real, languages: Object.fromEntries(records.map(r => [r.envelope.id, r.envelope.header.action.language])), ...patch } });
   });
   await page.route("**/api/v1/events/**", (route) => {
     const record = records.find((r) =>
@@ -1168,6 +1168,7 @@ test("a lujvo with a definition that did not load makes no claim about its compo
   await serveWord(page, built, {
     word: { language: "jbo", spelling: "jbobautest" },
     definitions: [...ids, missing],
+    languages: Object.fromEntries([...ids, missing].map(id => [id, "en"])),
     rafsi: [],
     assignments: [],
     layers: [[...ids, missing]],
@@ -2167,7 +2168,7 @@ for (const key of ["no key", "a key"] as const)
     await expect(note).not.toContainText("ranking layer");
     await expect(note).toContainText(
       key === "no key"
-        ? "You have no key in this browser, so no judgments of yours change this order. Definitions appear in a fixed order unrelated to quality."
+        ? "You have no key in this browser, so no judgments of yours change this order. Shown in a fixed order unrelated to quality."
         : "Definitions with your judgments appear first, then the rest in a fixed order unrelated to quality.",
     );
     await page.getByRole("button", { name: "Show in score order" }).click();
@@ -2197,7 +2198,7 @@ test("a selection in the judgments-first explanation survives the scores", async
   const note = page
     .locator("main p.meta")
     .filter({ hasText: "You have no key in this browser" });
-  await expect(note).toContainText("Definitions appear in a fixed order unrelated to quality.");
+  await expect(note).toContainText("Shown in a fixed order unrelated to quality.");
   // Select the word "browser" in the explanation, as a double-click would.
   await note.evaluate((paragraph) => {
     const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);

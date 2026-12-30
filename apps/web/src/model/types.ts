@@ -358,6 +358,7 @@ export interface ConversionStatus {
   reasons: string[];
 }
 export interface WordResponse {
+  languages: Record<string, string>;
   withSpelling?: boolean;
   virtuals?: (ConversionReference & { base_word: WordObject | null })[];
   virtual_statuses?: (ConversionStatus & { id: string })[];
