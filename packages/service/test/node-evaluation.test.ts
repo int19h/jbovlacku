@@ -16,11 +16,8 @@ import {
   evaluateSession,
   identityFromSeed,
 } from "../../core/src/index.ts";
-import {
-  canonical,
-  importCapture,
-  type CaptureManifest,
-} from "../../importer/src/index.ts";
+import { canonical } from "../../importer/src/index.ts";
+import { importFixture } from "../../importer/test/fixtures/detail-capture.ts";
 
 const wasm = await readFile(
   new URL("../../core/generated/jvc_runtime_bg.wasm", import.meta.url),
@@ -183,19 +180,10 @@ test("Node judgment forks share unchanged state and match full evaluation after 
   const sourceBytes = await readFile(
     new URL("../../importer/fixtures/lensisku-sample.json", import.meta.url),
   );
-  const manifest = JSON.parse(
-    await readFile(
-      new URL(
-        "../../importer/fixtures/lensisku-sample.manifest.json",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-  ) as CaptureManifest;
   const reviewer = new Uint8Array(32).fill(73);
-  const imported = importCapture({
+  const imported = await importFixture({
     sourceBytes,
-    manifest,
+
     seed: new Uint8Array(32).fill(72),
     roots: [
       {

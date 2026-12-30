@@ -51,7 +51,6 @@ export function rafsiClaimKey(body: Record<string, any>): string {
     body.legacy.source,
     body.legacy.record.kind,
     body.legacy.record.id,
-    body.legacy.locator,
     wordId(body.word),
     body.rafsi,
   ]);
@@ -77,11 +76,12 @@ export function importedRafsiClaims(
     const value = lexical[field];
     if (!("known" in value) || !Array.isArray(value.known)) continue;
     for (const rafsi of value.known as string[]) {
-      const wordLevel = sql && authority === "official";
+      const wordLevel = authority === "official";
+      const sourceWord = sql ? original.valsi.valsiid : originalField(original, "valsiid").value;
       const record = wordLevel
-        ? { kind: "word", id: Number(original.valsi.valsiid.$source_number) }
+        ? { kind: "word", id: Number(sourceWord.$source_number) }
         : legacy.record;
-      const locator = wordLevel
+      const locator = sql && wordLevel
         ? `valsi/valsiid=${record.id}/rafsi`
         : `${legacy.locator}/${sql ? "rafsi" : field}`;
       const source = {
@@ -110,7 +110,7 @@ export function importedRafsiClaims(
           extraction: legacy.extraction,
           record,
           locator,
-          original: wordLevel
+          original: sql && wordLevel
             ? { valsi: original.valsi }
             : sql
               ? {
@@ -122,6 +122,7 @@ export function importedRafsiClaims(
                   },
                 }
               : {
+                  valsiid: sourceWord,
                   valsiword: originalField(original, "valsiword").value,
                   [field]: originalField(original, field).value,
                 },

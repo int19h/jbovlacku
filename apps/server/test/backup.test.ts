@@ -26,14 +26,10 @@ import {
   wordId,
   type Header,
 } from "../../../packages/core/src/index.ts";
-import {
-  importCapture,
-  type CaptureManifest,
-} from "../../../packages/importer/src/index.ts";
+import { importFixture } from "../../../packages/importer/test/fixtures/detail-capture.ts";
 import { loadImportProposal } from "../../../packages/importer/src/load.ts";
 import { readLoadedView } from "../../../packages/importer/src/load-config.ts";
 import { lockDataDirectory } from "../../../packages/importer/src/load-lock.ts";
-import { publishProposal } from "../../../packages/importer/src/storage.ts";
 import {
   AssistanceService,
   type AssistanceBudgetSnapshot,
@@ -103,16 +99,14 @@ async function scratch(context: TestContext) {
 async function writeProposal(proposal: string, nonce?: string) {
   const fixtures = join(root, "packages/importer/fixtures");
   const source = await readFile(join(fixtures, "lensisku-sample.json"));
-  const manifest: CaptureManifest = JSON.parse(
-    await readFile(join(fixtures, "lensisku-sample.manifest.json"), "utf8"),
-  );
-  const imported = importCapture({
+  await importFixture({
+    output: proposal,
     sourceBytes: source,
-    manifest,
+
     seed: new Uint8Array(32).fill(nonce ? 43 : 42),
     roots: [],
   });
-  await publishProposal(proposal, source, manifest, imported);
+
 }
 
 /** An imported dictionary with public writes, a policy and a ledger. */
@@ -554,7 +548,7 @@ test("every damaged part fails its own check, the same for check and restore", a
   const flipped = Buffer.from(bytes);
   flipped[flipped.length >> 1] ^= 255;
   for (const [name, check, damage] of [
-    ["cut file", "complete file", bytes.subarray(0, 5000)],
+    ["cut file", "complete file", bytes.subarray(0, bytes.length >>> 1)],
     ["cut content", "complete file", gzipSync(raw.subarray(0, raw.length - 9))],
     ["empty file", "complete file", Buffer.alloc(0)],
     ["not an archive", "complete file", Buffer.from("not an archive")],
@@ -899,7 +893,7 @@ test("a write that the disk refuses fails the command and changes nothing else",
   context.after(() => spending.close());
   const archive = join(work, "a");
   // A file size limit makes the kernel refuse a write in the middle.
-  const small = command([archive], { JVC_DATA_DIR: directory }, "ulimit -f 4;");
+  const small = command([archive], { JVC_DATA_DIR: directory }, "ulimit -f 1;");
   assert.equal(small.status, 1, small.stderr);
   assert.match(small.stderr, /EFBIG/);
   assert.deepEqual(readdirSync(work).filter((name) => name.startsWith("a")), []);

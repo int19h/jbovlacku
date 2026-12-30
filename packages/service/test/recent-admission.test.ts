@@ -15,12 +15,8 @@ import {
   wordId,
   type Header,
 } from "../../core/src/index.ts";
-import {
-  canonical,
-  importCapture,
-  type CaptureManifest,
-} from "../../importer/src/index.ts";
-import { publishProposal } from "../../importer/src/storage.ts";
+import { canonical } from "../../importer/src/index.ts";
+import { importFixture, writeFixtureCarriers } from "../../importer/test/fixtures/detail-capture.ts";
 import { loadImportProposal } from "../../importer/src/load.ts";
 import { DictionaryService } from "../src/service.ts";
 import {
@@ -139,18 +135,11 @@ test("B1 only a first public admission records a native definition, revision, or
   const source = await readFile(
     new URL("../../importer/fixtures/lensisku-sample.json", import.meta.url),
   );
-  const manifest = JSON.parse(
-    await readFile(
-      new URL(
-        "../../importer/fixtures/lensisku-sample.manifest.json",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-  ) as CaptureManifest;
-  const imported = importCapture({
+  const proposal = join(dir, "proposal");
+  const imported = await importFixture({
+    output: proposal,
     sourceBytes: source,
-    manifest,
+
     seed: new Uint8Array(32).fill(42),
     roots: [],
   });
@@ -181,8 +170,7 @@ test("B1 only a first public admission records a native definition, revision, or
     envelope: bulk.envelope,
     body: bulk.body as Record<string, any>,
   });
-  const proposal = join(dir, "proposal");
-  await publishProposal(proposal, source, manifest, imported);
+  await writeFixtureCarriers(proposal, imported.carriers);
 
   const importedPost = await post(imports[0], 1_000);
   assert.equal(importedPost.status, 201);
