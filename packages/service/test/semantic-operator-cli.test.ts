@@ -803,6 +803,164 @@ test("bulk retry walks all pages and keeps the store ownership checks", async ()
     assert.equal(await vectors.claim(other.id), null);
   }));
 
+test("bulk retry skips batches whose records were all removed and resume finishes the rest", async () =>
+  fixture(async ({ directory, vectors, profile, view }) => {
+    const job = await vectors.create(
+      { snapshot: hash(9996), view, profile: profileId(profile), eligible: 4 },
+      profile,
+    );
+    const documents = Array.from({ length: 4 }, (_, i) => {
+      const input = utf8(`Removed batch input ${i}`);
+      return {
+        event: hash(i + 55000, "jve1:"),
+        envelope: hash(i + 65000),
+        body: hash(i + 75000),
+        word: hash(i + 85000, "jvw1:"),
+        language: "en",
+        extraction_version: semanticProjectionVersion(),
+        input,
+        input_hash: inputHash(input),
+        error: null,
+      };
+    });
+    await vectors.stage(job.id, null, {
+      documents,
+      next: documents.at(-1)!.event,
+      done: true,
+    });
+    await vectors.start(job.id);
+    const failedEmpty = (await vectors.claim(job.id, undefined, {
+      batchSize: 1,
+      batchBytes: 4096,
+    }))!;
+    await vectors.fail(failedEmpty.id, "fixture_failure");
+    const ambiguousEmpty = (await vectors.claim(job.id, undefined, {
+      batchSize: 1,
+      batchBytes: 4096,
+    }))!;
+    await vectors.sent(ambiguousEmpty.id, "embedding:index:removed-ambiguous");
+    await vectors.fail(ambiguousEmpty.id, "fixture_failure");
+    const kept = (await vectors.claim(job.id, undefined, {
+      batchSize: 1,
+      batchBytes: 4096,
+    }))!;
+    await vectors.fail(kept.id, "fixture_failure");
+    // Leave one sent batch interrupted so recover turns it into an empty ambiguous batch too.
+    const interruptedEmpty = (await vectors.claim(job.id, undefined, {
+      batchSize: 1,
+      batchBytes: 4096,
+    }))!;
+    await vectors.sent(interruptedEmpty.id, "embedding:index:removed-sent");
+
+    const removedEvents = [
+      ...failedEmpty.inputs,
+      ...ambiguousEmpty.inputs,
+      ...interruptedEmpty.inputs,
+    ].map(
+      (input) => documents.find((doc) => doc.input_hash === input)!.event,
+    );
+    vectors.removeRecords(removedEvents);
+    await cli(directory, ["--command", "recover", "--job", job.id]);
+
+    const retried = await cli(directory, [
+      "--command",
+      "retry",
+      "--job",
+      job.id,
+      "--all",
+    ]);
+    assert.deepEqual(
+      retried.find((row) => row.event === "retry"),
+      {
+        event: "retry",
+        job: job.id,
+        selected: 1,
+        skipped: 3,
+      },
+    );
+    await assert.rejects(
+      cli(directory, [
+        "--command",
+        "retry",
+        "--job",
+        job.id,
+        "--batch",
+        failedEmpty.id,
+      ]),
+      (failure: any) =>
+        failure.stdout.includes("This batch has no remaining inputs to retry."),
+    );
+
+    const key = join(directory, "resume-key.txt");
+    const evidence = join(directory, "resume-calls.jsonl");
+    const preload = join(directory, "resume-provider.mjs");
+    await writeFile(key, "disposable-resume-key", { mode: 0o600 });
+    await writeFile(
+      preload,
+      `import { appendFileSync } from 'node:fs';
+globalThis.fetch=async(url,init)=>{if(String(url)!=='https://openrouter.ai/api/v1/embeddings')throw new Error('Unexpected network request');
+const body=JSON.parse(init.body); appendFileSync(process.env.RESUME_EVIDENCE,JSON.stringify(body.input)+'\\n');
+return Response.json({model:'qwen/qwen3-embedding-8b',data:body.input.map((_,index)=>({index,embedding:Array.from({length:4096},(_,i)=>i?0:1)})),usage:{prompt_tokens:1,total_tokens:1,cost:0.000001}});};`,
+    );
+    const env = {
+      JVC_AI_ENABLED: "enabled",
+      JVC_AI_KEY_FILE: key,
+      RESUME_EVIDENCE: evidence,
+    };
+    const resumed = await cli(
+      directory,
+      ["--command", "run", "--job", job.id],
+      env,
+      preload,
+    );
+    const run = resumed.find((row) => row.event === "run");
+    assert.equal(run.generation.state, "completed");
+    assert.deepEqual(run.coverage, {
+      eligible: 1,
+      indexed: 1,
+      failed: 0,
+      pending: 0,
+    });
+    const calls = (await readFile(evidence, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    // One probe call for the stored profile references, plus one batch for the kept input.
+    assert.equal(calls.at(-1).length, 1);
+
+    // Resuming when the only saved retry batch lost all its records finishes with no provider call.
+    const solo = await vectors.create(
+      { snapshot: hash(9997), view, profile: profileId(profile), eligible: 1 },
+      profile,
+    );
+    await vectors.stage(solo.id, null, {
+      documents: [documents[0]],
+      next: documents[0].event,
+      done: true,
+    });
+    await vectors.start(solo.id);
+    const soloBatch = (await vectors.claim(solo.id))!;
+    await vectors.fail(soloBatch.id, "fixture_failure");
+    await vectors.pause(solo.id);
+    await vectors.retry(soloBatch.id);
+    vectors.removeRecords([documents[0].event]);
+    const callsBefore = calls.length;
+    const soloRun = await cli(
+      directory,
+      ["--command", "run", "--job", solo.id],
+      env,
+      preload,
+    );
+    assert.equal(
+      soloRun.find((row) => row.event === "run").generation.state,
+      "completed",
+    );
+    assert.equal(
+      (await readFile(evidence, "utf8")).trim().split("\n").length,
+      callsBefore,
+    );
+  }));
+
 test("bulk retry rejects missing, conflicting, and misplaced selectors", async () =>
   fixture(async ({ directory, vectors, profile, view }) => {
     const job = await vectors.create(

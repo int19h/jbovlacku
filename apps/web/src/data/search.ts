@@ -14,6 +14,7 @@ import {
   selectRafsiMatches,
   withSegmentation,
   matchRank,
+  prefersPreview,
   isPatternQuery,
   comparePatternSpelling,
   searchMetrics,
@@ -591,15 +592,7 @@ export function localSearch(
       old.definitions.push(entry.event);
       old.entries.push(entry);
       if (rafsi) takeRafsi(id, rafsi);
-      const statusOrder =
-        Number(old.preview!.status === "active") -
-        Number(preview.status === "active");
-      if (
-        matchRank(match) < matchRank(old.match) ||
-        (match === old.match &&
-          (statusOrder < 0 ||
-            (statusOrder === 0 && entry.event < old.preview!.event)))
-      ) {
+      if (prefersPreview(match, preview, old.match, old.preview!)) {
         old.match = match;
         old.position = position;
         old.preview = preview;

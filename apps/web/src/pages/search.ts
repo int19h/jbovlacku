@@ -37,6 +37,7 @@ import {
   languageName,
   placeGlyph,
   plural,
+  shownValue,
 } from "../lib/format.ts";
 import {
   navigate,
@@ -1020,13 +1021,7 @@ function hitRow(
   row.append(textNode);
   const line3 = el("div", { class: "line3" });
   const meta = el("span", { class: "meta attribution-line" });
-  const attributionSlot = el(
-    "div",
-    { class: "hit-attribution" },
-    meta,
-    // Keep the same flex breaks when meaning search adds its permanent link.
-    el("span"),
-  );
+  const attributionSlot = el("div", { class: "hit-attribution" }, meta);
   const controlSlot = el("div", { class: "hit-judgment" });
   line3.append(attributionSlot, controlSlot);
   row.append(line3);
@@ -1043,16 +1038,6 @@ function hitRow(
         )
       : null;
   if (wordLinks) row.append(wordLinks);
-  const showLeader = (view: ViewScores) => {
-    if (!wordLinks || !view.calculation) return;
-    const first = view.layers[0];
-    if (first?.length === 1 && first[0] !== previewId)
-      wordLinks.append(
-        link("See first", routes.definition(first[0]), {
-          "aria-label": "See the first definition in this view",
-        }),
-      );
-  };
   // The server preview already carries the bounded row fields, so the row
   // shows them at once. The signed record read below then upgrades the
   // attribution line to its full form, with the author link and the profile
@@ -1066,7 +1051,7 @@ function hitRow(
       rafsiSpan.hidden = false;
     }
     if (preview.selmaho?.length) {
-      selmaho.textContent = preview.selmaho.join(", ");
+      selmaho.textContent = preview.selmaho.map(shownValue).join(", ");
       selmaho.hidden = false;
     }
     if (preview.issuer) {
@@ -1123,6 +1108,28 @@ function hitRow(
         });
       } catch {}
       if (!context.live()) return;
+      const applyView = (view: ViewScores, control?: HTMLElement) => {
+        const first = view.calculation ? view.layers[0] : null;
+        if (wordLinks && first?.length === 1 && first[0] !== previewId)
+          wordLinks.append(
+            link("See first", routes.definition(first[0]), {
+              "aria-label": "See the first definition in this view",
+            }),
+          );
+        const score = view.scores.find((s) => s.target === previewId) ?? null;
+        const options = {
+          score,
+          unavailable:
+            view.calculation === null ||
+            view.unavailable_scores.includes(previewId) ||
+            !score,
+          personal,
+          ...(personal ? { reason: view.reason ?? undefined } : {}),
+          calculation: view.calculation,
+        };
+        if (control) updateJudgmentControl(control, options);
+        else controlSlot.replaceChildren(judgmentControl(app, target, options));
+      };
       if (!word) {
         controlSlot.replaceChildren(
           judgmentControl(app, target, { score: null, unavailable: true }),
@@ -1140,41 +1147,14 @@ function hitRow(
           signal: context.signal,
           pinned: true,
         }).then((view) => {
-          if (!context.live() || !control.isConnected) return;
-          showLeader(view);
-          const score =
-            view.scores.find((s) => s.target === previewId) ?? null;
-          const unavailable =
-            view.calculation === null ||
-            view.unavailable_scores.includes(previewId) ||
-            !score;
-          updateJudgmentControl(control, {
-            score,
-            unavailable,
-            personal: true,
-            reason: view.reason ?? undefined,
-            calculation: view.calculation,
-          });
+          if (context.live() && control.isConnected) applyView(view, control);
         });
       } else {
         const view = await viewScores(app, hit.word_id, word, {
           personal: false,
         });
         if (!context.live()) return;
-        showLeader(view);
-        const score = view.scores.find((s) => s.target === previewId) ?? null;
-        const unavailable =
-          view.calculation === null ||
-          view.unavailable_scores.includes(previewId) ||
-          !score;
-        controlSlot.replaceChildren(
-          judgmentControl(app, target, {
-            score,
-            unavailable,
-            personal: false,
-            calculation: view.calculation,
-          }),
-        );
+        applyView(view);
       }
       if (word?.assignments.length && preview?.rafsi === undefined) {
         void loadRafsiSpellings(word, remote.snapshot, context).then(
@@ -1225,7 +1205,8 @@ function hitRow(
           preview?.selmaho === undefined &&
           record.body?.classification.selmaho.length
         ) {
-          selmaho.textContent = record.body.classification.selmaho.join(", ");
+          selmaho.textContent =
+            record.body.classification.selmaho.map(shownValue).join(", ");
           selmaho.hidden = false;
         }
       } catch {
@@ -1277,6 +1258,7 @@ function hitRow(
     } else meta.append(text("Author unavailable in this package"));
     if (entry?.classification.selmaho.length) {
       selmaho.textContent = entry.classification.selmaho
+        .map(shownValue)
         .join(", ");
       selmaho.hidden = false;
     }

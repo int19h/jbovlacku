@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { fixture } from "./helpers.ts";
+import { corePath, fixture } from "./helpers.ts";
 import type { WordResponse } from "../src/model/types.ts";
 
 const event = (n: number) => "jve1:" + n.toString(16).padStart(64, "0");
@@ -118,6 +118,154 @@ test("download counts fit at 320 px with doubled text", async ({ page }) => {
   await group.screenshot({
     path: test.info().outputPath("download-counts-320.png"),
   });
+});
+
+test("search rows mark empty and whitespace selmaho across preview, backfill, and local packages", async ({
+  page,
+}) => {
+  // 1. Local downloaded package path.
+  await page.goto("/");
+  await page.evaluate(
+    async ({ selectedView }) => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const store = new LocalStore();
+      await store.setPreferences({
+        searchMode: "local",
+        view: selectedView,
+        useAiAssistance: false,
+      });
+      await store.put("packages", "en", {
+        snapshot: "sha256:" + "a".repeat(64),
+        version: 2,
+        search_view: selectedView,
+        entries: [
+          {
+            event: "jve1:" + "1".padStart(64, "0"),
+            word: { language: "jbo", spelling: "broda" },
+            language: "en",
+            glosses: [{ language: "en", text: "needle", sense: null }],
+            plain_text: "A local cmavo match",
+            classification: { kind: "cmavo", selmaho: ["", "   ", "UI"] },
+            body: null,
+            issuer: "ed25519:" + "b".repeat(64),
+            notes: false,
+            rafsi: [],
+            attribution: null,
+            search_status: "active",
+          },
+        ],
+      });
+    },
+    { selectedView },
+  );
+  await page.route("**/api/v1/**", (route) => route.abort());
+  await page.goto("/search?q=needle&lang=en");
+  await expect(rowFor(page, "broda").locator('.line1 .meta[lang="jbo"]')).toHaveText(
+    "(empty), (spaces), UI",
+  );
+  await page.unroute("**/api/v1/**");
+
+  // 2. Remote server preview path and signed-record backfill path.
+  const spelling = "zoi";
+  const seeded = await page.evaluate(
+    async ({ corePath, spelling }) => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      await new LocalStore().setPreferences({
+        searchMode: "remote",
+        view: null,
+        useAiAssistance: false,
+      });
+      const core = await import(corePath);
+      await core.initializeCore();
+      const { getReceipt, postEvent } = await import(String("/src/data/api.ts"));
+      const body = {
+        word: { language: "jbo", spelling },
+        language: "en",
+        text: [["blank selmaho backfill test"]],
+        frame: null,
+        operands: [],
+        glosses: [{ language: "en", text: "blankbackfill", sense: null }],
+        notes: [],
+        etymology: { text: [], formation: null, compound: null },
+        examples: [],
+        classification: { kind: "cmavo", selmaho: ["", "   ", "UI"] },
+        labels: [],
+        sources: [],
+        license: {
+          expression: "CC0-1.0",
+          url: "https://creativecommons.org/publicdomain/zero/1.0/",
+          attribution: "",
+        },
+        legacy: null,
+      };
+      const ev = core.createEvent(
+        crypto.getRandomValues(new Uint8Array(32)),
+        [],
+        "a".repeat(32),
+        {
+          kind: "definition.publish",
+          word: core.wordId(body.word),
+          language: "en",
+          parents: [],
+          origin: "native",
+        },
+        body,
+      );
+      let receipt = await postEvent(
+        JSON.stringify({ envelope: ev.envelope, body: ev.body }),
+      );
+      for (let i = 0; i < 60 && receipt.snapshot === null; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        receipt = await getReceipt(ev.envelope.id);
+      }
+      return { id: ev.envelope.id, wordId: core.wordId(body.word) };
+    },
+    { corePath, spelling },
+  );
+  await page.reload();
+  const f = fixture();
+  let mode: "preview" | "backfill" = "preview";
+  await page.route("**/api/v1/search?**", async (route) => {
+    const url = new URL(route.request().url());
+    const response = await route.fetch();
+    const json = await response.json();
+    if (url.searchParams.get("group") !== "definitions")
+      return route.fulfill({ response, json: { ...json, hits: [], next: null } });
+    if (mode === "preview") {
+      const hit = json.hits.find(
+        (item: { word_id: string }) => item.word_id === f.words.cukta,
+      );
+      if (hit)
+        hit.preview = {
+          ...hit.preview,
+          word_kind: "cmavo",
+          selmaho: ["", "   ", "BAI"],
+        };
+      return route.fulfill({
+        response,
+        json: { ...json, hits: hit ? [hit] : [], next: null },
+      });
+    }
+    const hit = json.hits.find(
+      (item: { word_id: string }) => item.word_id === seeded.wordId,
+    );
+    if (hit?.preview) delete hit.preview.selmaho;
+    return route.fulfill({
+      response,
+      json: { ...json, hits: hit ? [hit] : [], next: null },
+    });
+  });
+
+  await page.goto("/search?q=book&lang=en");
+  await expect(rowFor(page, "cukta").locator('.line1 .meta[lang="jbo"]')).toHaveText(
+    "(empty), (spaces), BAI",
+  );
+
+  mode = "backfill";
+  await page.goto("/search?q=blankbackfill&lang=en");
+  await expect(
+    rowFor(page, spelling).locator('.line1 .meta[lang="jbo"]'),
+  ).toHaveText("(empty), (spaces), UI");
 });
 
 for (const width of [390, 1280]) {

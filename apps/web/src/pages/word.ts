@@ -23,6 +23,7 @@ import {
   rationalSign,
   shortEvent,
   shortIdentity,
+  shownValue,
 } from "../lib/format.ts";
 import { nullOnSpellingRefusal } from "../lib/core-error.ts";
 import {
@@ -1251,7 +1252,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
       composition.append(
         ...words,
         text(
-          ` · ${compound.components.map((component) => component.rafsi).join(" + ")}`,
+          ` · ${compound.components.map((component) => shownValue(component.rafsi)).join(" + ")}`,
         ),
       );
       return;

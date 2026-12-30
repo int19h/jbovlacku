@@ -1024,11 +1024,11 @@ export function validateWord(value: unknown, id: string): WordResponse {
  */
 let preferredView: string | null = null;
 export function setPreferredView(view: string | null) {
-  // Saving another setting applies the same view again. Cached word
-  // responses stay valid then, so only a new view clears them.
+  // Saving another setting applies the same view again. Kept answers
+  // stay valid then, so only a new view clears them.
   if (view === preferredView) return;
   preferredView = view;
-  wordCache.clear();
+  forgetHere();
 }
 export function getPreferredView(): string | null {
   return preferredView;
@@ -1442,7 +1442,7 @@ const KEY_CHANGES = new Set([
  * browser and again when the server shows it in its view.
  */
 const forgetters = new Set<() => void>([() => wordCache.clear()]);
-/** Adds a cache of answers that a signed change of a key empties. */
+/** Adds a cache of answers that a key change or view change empties. */
 export const onKeyChange = (forget: () => void) => void forgetters.add(forget);
 const forgetHere = () => forgetters.forEach((forget) => forget());
 let tabs: BroadcastChannel | undefined;

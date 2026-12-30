@@ -2,6 +2,7 @@ import type { Evaluation } from "../../core/src/index.ts";
 import {
   selectMatches,
   matchRank,
+  prefersPreview,
   withSegmentation,
   isPatternQuery,
   comparePatternSpelling,
@@ -214,15 +215,7 @@ export function lexicalSearch(
     const old = hits.get(wordId);
     if (old) {
       old.definitions.push(entry.event);
-      const statusOrder =
-        Number(old.preview.status === "active") -
-        Number(preview.status === "active");
-      if (
-        matchRank(match) < matchRank(old.match) ||
-        (match === old.match &&
-          (statusOrder < 0 ||
-            (statusOrder === 0 && entry.event < old.preview.event)))
-      ) {
+      if (prefersPreview(match, preview, old.match, old.preview)) {
         old.match = match;
         old.position = position;
         old.preview = preview;
