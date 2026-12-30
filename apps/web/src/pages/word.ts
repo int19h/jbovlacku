@@ -1230,7 +1230,7 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     retried: boolean,
   ) => {
     const ref = virtuals.get(definition);
-    const converted = ref && derive(record, ref, word.view);
+    const converted = ref && derive(record, ref, word.view, word.snapshot);
     if (ref && !converted)
       return unavailableSlot(definition, "The base does not match this conversion.");
     const block = definitionBlock(app, record, {

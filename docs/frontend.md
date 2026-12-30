@@ -717,8 +717,9 @@ Automatic spelling recognition is separate from the core's deterministic frame t
 
 “Derived from” links to the base revision. Its author and any importer appear separately from the score.
 “Base definition” explains that the author did not sign the converted text.
-The exact page is read-only. A missing or withheld body, a conflict and a failed read each have a distinct explanation.
-The page keeps the link to the signed revision and shows no computed content or score in those cases.
+The exact page and the word card offer the same public judgment on this conversion of this revision.
+A missing or withheld body, a conflict and a failed read each have a distinct explanation.
+The page keeps the link to the signed revision and shows no computed content, score or judgment controls in those cases.
 A retired base stays readable and its judgments are inactive.
 
 The derived content itself acquires no signer, root allocation, automatic author judgment, or inherited support.

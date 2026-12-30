@@ -68,13 +68,14 @@ export function conversionFailure(source: LoadedRecord<DefinitionBody>, status: 
   return null;
 }
 
-export function derive(source: LoadedRecord<DefinitionBody>, ref: ConversionReference, view: string) {
+export function derive(source: LoadedRecord<DefinitionBody>, ref: ConversionReference, view: string, snapshot: string) {
   const { id, descriptor } = ref;
-  if (source.envelope.header.action.kind !== "definition.publish" ||
+  if (!source.body || source.envelope.id !== descriptor.base ||
+      source.envelope.header.action.kind !== "definition.publish" ||
       source.envelope.header.content?.hash !== ref.base_body ||
       virtualDefinitionId(descriptor) !== id) return null;
-  const content = convertDefinition<ConvertedContent>(source.body!, descriptor.conversion);
-  return { id, content, word: wordId(content.word), view, place: places[descriptor.conversion] };
+  const content = convertDefinition<ConvertedContent>(source.body, descriptor.conversion);
+  return { id, content, descriptor: { ...descriptor }, snapshot, word: wordId(content.word), view, place: places[descriptor.conversion] };
 }
 
 export async function virtualDefinitionPage(route: Route, context: RenderContext, app: App) {
@@ -112,7 +113,7 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
     if (reasonUnavailable) return unavailable(reasonUnavailable);
     if (!source.body)
       throw source.bodyCause ?? new Error(source.bodyError ?? "The base definition could not be read.");
-    const converted = derive(source, exact, view);
+    const converted = derive(source, exact, view, snapshot);
     if (!converted) return unavailable("This link does not identify a valid place conversion.");
     const { content } = converted;
     key = converted.word;

@@ -1,3 +1,4 @@
+import { judgmentSubject } from "../app/word-link.ts";
 import { richHasContent, richHasVisibleText } from "../model/rich-values.ts";
 import { editorLoadError } from "../components/editor-load-error.ts";
 import { cc0Notice } from "../components/cc0-notice.ts";
@@ -617,19 +618,15 @@ function activityRow(
   else if (kind === "judgment.set") {
     const value = String(action.value);
     const target = String(action.target);
-    const targetLink = link(
-      target,
-      target.startsWith("jve1:")
-        ? routes.definition(target)
-        : `/rafsi-pair/${encodeURIComponent(target)}`,
-      { class: "fingerprint" },
-    );
-    if (target.startsWith("jve1:"))
-      void loadRecord(target)
+    const { subject, href, descriptor } = judgmentSubject(action);
+    const targetLink = href ? link(subject, href, { class: "fingerprint" }) : text(subject);
+    if (descriptor || target.startsWith("jve1:"))
+      void loadRecord(descriptor?.base ?? target)
         .then((record) => {
           const spelling = (record.body as { word?: { spelling?: string } } | null)?.word?.spelling;
           // The row may have left the page while the record loaded.
-          if (spelling && targetLink.isConnected) targetLink.textContent = spelling;
+          if (spelling && targetLink.isConnected) targetLink.textContent = descriptor
+            ? `${descriptor.conversion} ${spelling} (place conversion)` : spelling;
         })
         .catch(() => {});
     node.append(

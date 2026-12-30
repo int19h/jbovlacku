@@ -15,6 +15,7 @@ export interface ChoiceTarget {
   name: string;
   /** The definition sentence as plain text. Null for a pair. */
   sentence: string | null;
+  publicJudgment?: string;
   /** True when a definition's text could not be read. */
   unavailable?: boolean;
   /** True when only a shortened preview is available, not the whole text. */
@@ -67,6 +68,7 @@ function excerpt(sentence: string): { text: string; full: string | null } {
 /** The sentence and the exact IDs of a target. The name stays with the label. */
 export function choiceDetail(target: ChoiceTarget): HTMLElement {
   const box = el("div", { class: "stack small choice-detail" });
+  if (target.publicJudgment) box.append(p(target.publicJudgment));
   if (target.unavailable) {
     box.append(p("Definition text unavailable"));
     for (const [, value] of target.details)
@@ -132,7 +134,9 @@ export function judgmentChoice(
         ? "Sign opposition"
         : "Clear judgment";
   return {
-    label: `${verb} ${target.name}`,
+    label: target.publicJudgment
+      ? `${value === "bless" ? "Endorse" : value === "curse" ? "Oppose" : "Clear my judgment on"} ${target.name}`
+      : `${verb} ${target.name}`,
     detail: () => choiceDetail(target),
     confirm,
   };

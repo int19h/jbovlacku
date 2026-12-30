@@ -2778,7 +2778,7 @@ for (const personal of [false,true]) {
     await expect(page.locator("h1")).toHaveText("se cukta");
     expect(new URL(page.url()).searchParams.get("base")).toBe(id);
     await expect(page.locator("article .score:not(.unavailable)")).toBeVisible();
-    await expect(page.locator("article button")).toHaveCount(0);
+    await expect(page.getByRole("group", { name: "Your judgment on se cukta" })).toHaveCount(1);
     const target = decodeURIComponent(new URL(page.url()).pathname.split("/").at(-1)!);
     await expect(page.locator("article.definition")).toHaveAttribute("data-key", target);
     await page.locator(".judgment-details summary").click();
@@ -2875,7 +2875,7 @@ test("exact conversion distinguishes failed, withheld and missing bodies, confli
       await page.locator(".judgment-details summary").click();
       await expect(page.locator(".judgment-details")).toContainText("The base definition is retired.");
     }
-    await expect(page.locator("article button")).toHaveCount(0);
+    await expect(page.getByRole("group", { name: "Your judgment on se cukta" })).toHaveCount(retired ? 1 : 0);
     await page.unroute("**/api/v1/virtual-definitions/**");
   }
 });
@@ -2932,7 +2932,7 @@ for (const personal of [false, true]) {
       await settledWord(page);
       await expect(cards).toHaveCount(3);
       await expect(cards.locator(".score:not(.unavailable)")).toHaveCount(3);
-      await expect(cards.locator("button")).toHaveCount(0);
+      await expect(cards.getByRole("group", { name: "Your judgment on se cukta" })).toHaveCount(3);
       await expect(page.locator("main")).not.toContainText("lists no definition");
       await expect(cards.first()).toContainText("Derived from cukta");
       await expect(cards.first().getByRole("link", { name: "se cukta" })).toHaveAttribute("href", "/conversion/cukta/se");

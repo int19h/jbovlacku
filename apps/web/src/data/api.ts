@@ -1511,7 +1511,8 @@ const KEY_CHANGES = new Set([
 ]);
 /**
  * A transfer, an acceptance or a compromise notice changes what the server
- * says about many words and keys. So every open tab drops all answers that it
+ * says about many words and keys. A conversion vote can affect several spellings.
+ * So every open tab drops all answers that it
  * keeps for a short time, when the home server accepts such a record of this
  * browser and again when the server shows it in its view.
  */
@@ -1531,8 +1532,8 @@ let changesPending = 0;
 /** While it is true, a saved answer can be older than the server's view. */
 export const keyChangePending = () => changesPending > 0;
 /** Call after `rememberAcceptedReceipt` for each accepted record. */
-export function keyRecordAccepted(kind: string, receipt: Receipt, peer: Peer) {
-  if (!KEY_CHANGES.has(kind) || !localPeer(peer)) return;
+export function keyRecordAccepted(kind: string, receipt: Receipt, peer: Peer, virtual = false) {
+  if ((!virtual && !KEY_CHANGES.has(kind)) || !localPeer(peer)) return;
   const forget = () => {
     forgetHere();
     tabs?.postMessage(null);

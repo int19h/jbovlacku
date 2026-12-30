@@ -52,6 +52,8 @@ export type ConvertedContent = Pick<DefinitionBody,
 
 export interface DefinitionBlockOptions {
   converted?: {
+    descriptor: import("../../../../packages/core/src/browser.ts").VirtualDescriptor;
+    snapshot: string;
     content: ConvertedContent;
     id: string;
     word: string;
@@ -534,11 +536,18 @@ export function definitionBlock(
   // sentence to judge. Clear stays for a judgment of one's own, so taking back
   // stays possible even when the body cannot be read.
   if (!options.preview) {
+    const choice = definitionTarget(body, id);
+    if (converted) {
+      choice.name = converted.content.word.spelling;
+      choice.publicJudgment = `This public judgment is about the place conversion of ${converted.descriptor.base}. Its target is ${id}.`;
+      choice.details = [];
+    }
     const target = {
       id,
       word: converted?.word ?? envelope.header.action.word as string,
       spelling: body?.word.spelling,
-      choice: definitionTarget(body, id),
+      converted,
+      choice,
     };
     const judgmentOptions = {
       score: options.score,

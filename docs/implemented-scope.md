@@ -42,11 +42,13 @@ Explicit alias replacement preserves the note, abstractor, and relation arity. A
 The shared core computes virtual place-conversion identifiers and converted definition content.
 The evaluator admits and counts judgments on virtual definitions, and word ranking accepts conversion groups.
 `GET /words/ID?spelling=FORM` serves converted virtual candidates with combined ranking, and `GET /virtual-definitions/ID` resolves exact virtual descriptors.
-The signed definition page links to exact, read-only conversions under “Place conversions”.
+The signed definition page links to exact conversions under “Place conversions”.
 The browser verifies the signed base, computes the text and place mapping locally and shows the exact site or personal score when available.
 Word pages with a spelling show stored and converted definitions in one site or personal ranking.
 “Place conversions” on the word page uses the visible definitions. Each converted card links to its signed base and its permanent page.
-Personal rankings with spelling use separate jobs and results from plain reads. Conversion cards have no judgment controls.
+Personal rankings with spelling use separate jobs and results from plain reads.
+Readers can endorse, oppose or clear a conversion from either page. Before signing, the browser checks the conversion again against the same signed revision.
+All spellings share the judgment. Recent activity and the outbox link to the exact conversion. Retiring the base suspends the judgment, which the reader can still clear.
 
 ## Server and storage
 
