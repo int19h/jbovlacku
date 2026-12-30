@@ -5,6 +5,7 @@ import {
   createSuccessor,
   establishOwnHistory,
   fingerprintText,
+  hold,
   fixture,
   PASSPHRASE,
   settledWord,
@@ -671,6 +672,7 @@ for (const control of ["Endorse", "Make public", "Undo"] as const)
     await expect(target).toBeEnabled();
     const successor = await handOver(page);
     const before = (await saved(page)).length;
+    const pending = control === "Undo" ? await hold(page, "**/api/v1/identity-heads/**") : null;
     await target.click();
     if (control === "Make public")
       await page
@@ -680,7 +682,10 @@ for (const control of ["Endorse", "Make public", "Undo"] as const)
     await expect(status(page)).toContainText("in another tab");
     expect(await saved(page)).toHaveLength(before);
     // The successor inherits the choice. Only a new press can clear it.
-    if (control === "Undo") {
+    if (pending) {
+      await pending.seen;
+      expect(await target.count()).toBe(0);
+      pending.release();
       await target.click();
       await unlockNow(page);
       await expect(target).toHaveCount(0);
