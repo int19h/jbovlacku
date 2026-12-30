@@ -447,7 +447,8 @@ export function definitionStatus(
       !keyChain(history).includes(header.issuer) &&
       (history.complete ||
         ![...history.events.values()].some(
-          ({ header }) =>
+          ({ id, header }) =>
+            !history.invalidActions?.has(id) &&
             header.issuer === identity &&
             header.action.kind === "identity.accept",
         ))

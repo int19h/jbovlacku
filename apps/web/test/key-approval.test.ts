@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
   PASSPHRASE,
+  corePath,
   createIdentity,
   createSuccessor,
   hold,
@@ -210,15 +211,24 @@ test("a failed history read, another tab, and cancel leave the handover unsigned
   const heads = await hold(page, "**/api/v1/identity-heads/**");
   await page.getByRole("button", { name: "Sign the handover" }).click();
   await heads.seen;
-  await page.evaluate(async (identity) => {
+  const other = await page.context().newPage();
+  await other.route("**/approval-history-fixture", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Saved branch</title>" }),
+  );
+  await other.goto("/approval-history-fixture");
+  await other.evaluate(async ({ corePath, old, passphrase }) => {
+    const core = await import(corePath);
+    await core.initializeCore();
     const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { unlockKey } = await import(String("/src/data/keys.ts"));
+    const { signWith } = await import(String("/src/data/lifecycle.ts"));
     const store = new LocalStore();
-    const current = (await store.get("heads", identity)) ?? [];
-    await store.put("heads", identity, [
-      ...current,
-      "jve1:" + "cd".repeat(32),
-    ]);
-  }, old.identity);
+    const previous = (await store.get("heads", old.identity)) ?? [];
+    const key = await unlockKey(old, passphrase);
+    const signed = await signWith(key, old.identity, previous, { kind: "identity.merge" });
+    await store.restoreServerOwn(old.identity, [signed.envelope]);
+  }, { corePath, old, passphrase: PASSPHRASE });
+  await other.close();
   heads.release();
   await expect(status(page)).toContainText(
     "The history changed. Review it and approve again.",

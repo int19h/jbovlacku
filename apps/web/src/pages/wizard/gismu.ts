@@ -312,7 +312,7 @@ export async function gismuPage(
   const notesEditing = new Set<string>();
   const detailRows = new Map<
     string,
-    { row: HTMLElement; notes: boolean; control: HTMLElement }
+    { row: HTMLElement; notes: boolean; control: HTMLElement; notesButton: HTMLElement; input: HTMLElement }
   >();
   const visibility = assistanceVisibility(app, context);
   const syncSourceVisibility = () => {
@@ -336,7 +336,7 @@ export async function gismuPage(
       control = undefined;
     }
     if (!control) {
-      const id = row.id!;
+      const id = row.id;
       control = assistanceAction(app, draft, saver, context, {
         key,
         label,
@@ -745,6 +745,7 @@ export async function gismuPage(
               delete row.inputOriginal;
               saveSources();
               renderRows();
+              detailRows.get(sourceKey)?.input.focus();
             },
             {
               class: "btn btn-quiet small",
@@ -754,6 +755,18 @@ export async function gismuPage(
           ),
         );
       }
+      const notesButton = button(
+        "Notes",
+        () => {
+          notesEditing.add(sourceKey);
+          renderRows();
+          detailRows.get(sourceKey)?.row.querySelector<HTMLElement>('[role="textbox"]')?.focus();
+        },
+        {
+          class: "btn btn-quiet",
+          "aria-label": `Edit source notes for ${row.name || row.language}`,
+        },
+      );
       const tools = el("div", { class: "actions" });
       tools.append(
         button(
@@ -771,21 +784,7 @@ export async function gismuPage(
               "Another source word of the same language. It shares the weight and contributes its largest recognition.",
           },
         ),
-        button(
-          "Notes",
-          () => {
-            notesEditing.add(sourceKey);
-            renderRows();
-            detailRows
-              .get(sourceKey)
-              ?.row.querySelector<HTMLElement>('[role="textbox"]')
-              ?.focus();
-          },
-          {
-            class: "btn btn-quiet",
-            "aria-label": `Edit source notes for ${row.name || row.language}`,
-          },
-        ),
+        notesButton,
         button(
           icon("close", "", 16),
           () => {
@@ -793,6 +792,8 @@ export async function gismuPage(
             saveSources();
             renderRows();
             schedule();
+            (rowsBox.querySelectorAll<HTMLElement>("[data-source-remove]")[Math.min(index, state.rows.length - 1)] ??
+              rowButtons.querySelector("button") ?? presetField.input).focus();
           },
           {
             class: "btn btn-quiet btn-icon",
@@ -860,6 +861,7 @@ export async function gismuPage(
               notesEditing.delete(sourceKey);
               saveSources();
               renderRows();
+              detailRows.get(sourceKey)?.notesButton.focus();
             },
             {
               class: "btn btn-quiet",
@@ -925,6 +927,8 @@ export async function gismuPage(
                   saveSources();
                   renderRows();
                   schedule();
+                  const next = detailRows.get(sourceKey);
+                  (next?.row.querySelectorAll(".source-review-item")[Math.min(markIndex, row.sourceReview!.length - 1)]?.querySelector<HTMLElement>("button") ?? next?.notesButton)?.focus();
                 },
                 {
                   class: "btn btn-quiet",
@@ -938,11 +942,7 @@ export async function gismuPage(
       }
       details.append(control);
       const detailRow = el("tr", { class: "source-row-details" }, details);
-      detailRows.set(sourceKey, {
-        row: detailRow,
-        notes: showNotes || review.length > 0,
-        control,
-      });
+      detailRows.set(sourceKey, { row: detailRow, notes: showNotes || review.length > 0, control, notesButton, input });
       tbody.append(detailRow);
     });
     table.append(tbody);
@@ -1091,7 +1091,7 @@ export async function gismuPage(
           "td",
           { class: "right" },
           candidate.form === state.selected
-            ? text("chosen", "meta")
+            ? el("span", { class: "meta", text: "chosen", tabindex: "-1" })
             : button(
                 "Choose",
                 () => {
@@ -1103,6 +1103,7 @@ export async function gismuPage(
                   saver.touch();
                   renderCandidates();
                   renderSelected();
+                  candidatesBox.querySelector<HTMLElement>('[tabindex="-1"]')?.focus();
                 },
                 {
                   class: "btn btn-quiet",

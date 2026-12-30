@@ -445,12 +445,15 @@ async function main() {
               await vectors.retry(value.id);
               selected++;
             } catch (failure) {
-              // Keep the store's ownership check as the authority for replay safety.
+              // Keep the store's ownership and empty-batch checks as the authority for replay safety.
               if (
                 failure instanceof Error &&
                 "code" in failure &&
                 failure.code === "semantic_retry" &&
-                failure.message === "A later attempt already owns these inputs."
+                (failure.message ===
+                  "A later attempt already owns these inputs." ||
+                  failure.message ===
+                    "This batch has no remaining inputs to retry.")
               )
                 skipped++;
               else throw failure;

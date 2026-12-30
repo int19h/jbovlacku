@@ -1,0 +1,1255 @@
+import { expect, test, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import {
+  createEvent,
+  identityFromSeed,
+  initializeCore,
+  signHeader,
+} from "../../../packages/core/src/index.ts";
+import { corePath } from "./helpers.ts";
+
+const snapshot = "sha256:" + "a".repeat(64);
+const harness = "**/history-load-fixture";
+test("an interrupted home history keeps a verified page and resumes at its cursor", async ({
+  page,
+}) => {
+  await initializeCore(
+    await readFile("packages/core/generated/jvc_runtime_bg.wasm"),
+  );
+  const seed = new Uint8Array(32).fill(71);
+  const identity = identityFromSeed(seed);
+  let previous: string[] = [];
+  const events = Array.from({ length: 129 }, (_, n) => {
+    const envelope = createEvent(
+      seed,
+      previous,
+      n.toString(16).padStart(32, "0"),
+      {
+        kind: "judgment.set",
+        target: "jve1:" + (n + 1).toString(16).padStart(64, "0"),
+        value: "bless",
+      },
+      null,
+    ).envelope;
+    previous = [envelope.id];
+    return envelope;
+  });
+  const sorted = [...events].sort((a, b) => (a.id < b.id ? -1 : 1));
+  const cuts: (string | null)[] = [];
+  let individual = 0;
+  await page.route(harness, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<title>Load history</title>",
+    }),
+  );
+  await page.route(
+    "**/api/v1/{identity-heads,events,identities}/**",
+    async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.includes("/identity-heads/"))
+        return route.fulfill({
+          json: { identity, snapshot, heads: previous, next: null },
+        });
+      if (url.pathname.includes("/events/")) {
+        individual++;
+        const id = decodeURIComponent(url.pathname.split("/").at(-1)!);
+        return route.fulfill({ json: events.find((event) => event.id === id) });
+      }
+      const after = url.searchParams.get("after");
+      cuts.push(after);
+      if (cuts.length === 2) return route.abort();
+      const remaining = sorted.filter((event) => !after || event.id > after);
+      const envelopes = remaining.slice(0, 128);
+      return route.fulfill({
+        json: {
+          identity,
+          snapshot,
+          history: "accepted",
+          envelopes,
+          next:
+            remaining.length > envelopes.length ? envelopes.at(-1)!.id : null,
+        },
+      });
+    },
+  );
+  const read = () =>
+    page.evaluate(
+      async ({ corePath, identity }) => {
+        const core = await import(corePath);
+        await core.initializeCore();
+        const { LocalStore } = await import(String("/src/data/store.ts"));
+        const { loadOwnHistory } = await import(String("/src/data/history.ts"));
+        const store = new LocalStore();
+        const history = await loadOwnHistory(store, identity).catch(() => null);
+        return {
+          saved: (await store.list("ownhistory")).length,
+          frontier: history?.frontier ?? null,
+        };
+      },
+      { corePath, identity },
+    );
+  await page.goto("/history-load-fixture");
+  expect(await read()).toEqual({ saved: 128, frontier: null });
+  await page.reload();
+  expect(await read()).toEqual({ saved: 129, frontier: previous });
+  expect(individual).toBe(0);
+  expect(cuts).toEqual([null, sorted[127].id, sorted[127].id]);
+});
+
+const secondSnapshot = "sha256:" + "b".repeat(64);
+const target = (n: number) => "jve1:" + n.toString(16).padStart(64, "0");
+const nonce = (n: number) => n.toString(16).padStart(32, "0");
+const ordered = (a: { id: string }, b: { id: string }) =>
+  a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+
+test("reload keeps half of a slow load, then finds an expired snapshot's new branch below the cursor", async ({
+  page,
+}) => {
+  await initializeCore(
+    await readFile("packages/core/generated/jvc_runtime_bg.wasm"),
+  );
+  const seed = new Uint8Array(32).fill(83);
+  const identity = identityFromSeed(seed);
+  const events: any[] = [];
+  for (let i = 0; i < 3000; i++)
+    events.push(
+      createEvent(
+        seed,
+        i ? [events[i - 1].id] : [],
+        nonce(i),
+        {
+          kind: "judgment.set",
+          target: target(i + 1),
+          value: "bless",
+        },
+        null,
+      ).envelope,
+    );
+  const ascending = [...events].sort(ordered);
+  const halfway = ascending[12 * 128 - 1].id;
+  let branch: any;
+  for (let n = 3000; !branch || branch.id >= halfway; n++)
+    branch = createEvent(
+      seed,
+      [events[0].id],
+      nonce(n),
+      {
+        kind: "judgment.set",
+        target: target(n + 1),
+        value: "curse",
+      },
+      null,
+    ).envelope;
+  const heads = [events.at(-1).id, branch.id].sort();
+  let expired = false;
+  let served = 0;
+  let simulated = 0;
+  const singles: string[] = [];
+  const cursors: (string | null)[] = [];
+  await page.addInitScript(() => {
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + Number(sessionStorage.getItem("history-ms"));
+  });
+  await openHarness(page);
+  await page.route(
+    "**/api/v1/{identity-heads,events,identities}/**",
+    async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.includes("/identity-heads/"))
+        return route.fulfill({
+          json: {
+            identity,
+            snapshot: expired ? secondSnapshot : snapshot,
+            heads: expired ? heads : [events.at(-1).id],
+            next: null,
+          },
+        });
+      if (url.pathname.includes("/events/")) {
+        const id = decodeURIComponent(url.pathname.split("/").at(-1)!);
+        singles.push(id);
+        return route.fulfill({
+          json: id === branch.id ? branch : events.find((e) => e.id === id),
+        });
+      }
+      const after = url.searchParams.get("after");
+      cursors.push(after);
+      if (served === 12 && !expired) {
+        expired = true;
+        return route.abort();
+      }
+      if (expired && url.searchParams.get("snapshot") === snapshot)
+        return route.fulfill({
+          status: 410,
+          json: { code: "snapshot_expired" },
+        });
+      const remaining = (
+        expired ? [...ascending, branch].sort(ordered) : ascending
+      ).filter((event) => !after || event.id > after);
+      const envelopes = remaining.slice(0, 128);
+      if (envelopes.length) {
+        served++;
+        simulated += 7500;
+        await page.evaluate(
+          (ms) => sessionStorage.setItem("history-ms", String(ms)),
+          simulated,
+        );
+      }
+      return route.fulfill({
+        json: {
+          identity,
+          snapshot: expired ? secondSnapshot : snapshot,
+          history: "accepted",
+          envelopes,
+          next:
+            remaining.length > envelopes.length ? envelopes.at(-1)!.id : null,
+        },
+      });
+    },
+  );
+  expect(await browserRead(page, identity)).toMatchObject({
+    saved: 1536,
+    frontier: null,
+  });
+  await page.reload();
+  expect(await browserRead(page, identity)).toMatchObject({
+    saved: 3001,
+    frontier: heads,
+  });
+  expect(simulated).toBe(180000);
+  expect(cursors.slice(12, 15)).toEqual([halfway, halfway, halfway]);
+  expect(singles).toEqual([branch.id]);
+  const sign = await browserSign(page, identity, 83, false);
+  expect(sign.parents).toEqual(heads);
+});
+
+test("both offline signing paths in another tab stop before an unseen transfer", async ({
+  page,
+  context,
+}) => {
+  await initializeCore(
+    await readFile("packages/core/generated/jvc_runtime_bg.wasm"),
+  );
+  const seed = new Uint8Array(32).fill(111);
+  const identity = identityFromSeed(seed);
+  const events: any[] = [];
+  for (let i = 0; i < 128; i++)
+    events.push(
+      createEvent(
+        seed,
+        i ? [events[i - 1].id] : [],
+        nonce(i),
+        {
+          kind: "judgment.set",
+          target: target(i + 1),
+          value: "bless",
+        },
+        null,
+      ).envelope,
+    );
+  const transfer = createEvent(
+    seed,
+    [events.at(-1).id],
+    nonce(255),
+    {
+      kind: "identity.transfer",
+      successor: identityFromSeed(new Uint8Array(32).fill(112)),
+    },
+    null,
+  ).envelope;
+  const sorted = [...events, transfer].sort(ordered);
+  expect(sorted.at(-1).id).toBe(transfer.id);
+  await openHarness(page);
+  await page.route(
+    "**/api/v1/{identity-heads,events,identities}/**",
+    (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.includes("/identity-heads/"))
+        return route.fulfill({
+          json: { identity, snapshot, heads: [transfer.id], next: null },
+        });
+      if (url.pathname.includes("/events/") || url.searchParams.has("after"))
+        return route.abort();
+      return route.fulfill({
+        json: {
+          identity,
+          snapshot,
+          history: "accepted",
+          envelopes: sorted.slice(0, 128),
+          next: sorted[127].id,
+        },
+      });
+    },
+  );
+  expect(await browserRead(page, identity)).toMatchObject({
+    saved: 128,
+    frontier: null,
+  });
+  const other = await context.newPage();
+  await openHarness(other);
+  await other.route("**/api/v1/**", (route) => route.abort());
+  for (const offline of [true, false]) {
+    const outcome = await browserSign(other, identity, 111, offline);
+    expect(outcome).toMatchObject({ signatures: 0, queued: 0 });
+    expect(outcome.error).toContain("Finish loading your signing history");
+  }
+});
+
+test("absent, missing, unverified, and unsaved history stay distinct", async ({
+  page,
+}) => {
+  await initializeCore(
+    await readFile("packages/core/generated/jvc_runtime_bg.wasm"),
+  );
+  await openHarness(page);
+  const modes = [
+    "absent",
+    "missing parent",
+    "bad signature",
+    "foreign record",
+    "invalid action",
+    "quota",
+    "rediscovery",
+  ] as const;
+  for (const [n, mode] of modes.entries()) {
+    const fill = 122 + n;
+    const seed = new Uint8Array(32).fill(fill);
+    const identity = identityFromSeed(seed);
+    const original = createEvent(
+      mode === "foreign record" ? new Uint8Array(32).fill(140) : seed,
+      mode === "missing parent" ? [target(9000)] : [],
+      nonce(1),
+      {
+        kind: "judgment.set",
+        target: target(1),
+        value: "bless",
+      },
+      null,
+    );
+    // An envelope can use all 32 JSON levels before it is wrapped in a page.
+    let invalidSuccessor: unknown = false;
+    for (let depth = 0; depth < 29; depth++) invalidSuccessor = [invalidSuccessor];
+    const envelope =
+      mode === "bad signature"
+        ? {
+            ...original.envelope,
+            signature: "A" + original.envelope.signature.slice(1),
+          }
+        : mode === "invalid action"
+          ? signHeader(seed, {
+              ...original.envelope.header,
+              action: { kind: "identity.transfer", successor: invalidSuccessor },
+            })
+          : original.envelope;
+    await page.route(
+      "**/api/v1/{identity-heads,events,identities}/**",
+      (route) => {
+        const url = new URL(route.request().url());
+        if (url.pathname.includes("/identity-heads/"))
+          return route.fulfill({
+            json: {
+              identity,
+              snapshot,
+              heads: mode === "absent" ? [] : [envelope.id],
+              next: null,
+            },
+          });
+        if (url.pathname.includes("/events/"))
+          return route.fulfill({
+            status: 404,
+            json: { code: "missing", message: "The parent record is missing." },
+          });
+        return route.fulfill({
+          json: {
+            identity,
+            snapshot,
+            history: "accepted",
+            envelopes: [envelope],
+            next: null,
+          },
+        });
+      },
+    );
+    if (mode === "rediscovery")
+      await page.evaluate(
+        async ({ identity, original }) => {
+          const { LocalStore } = await import(String("/src/data/store.ts"));
+          const store = new LocalStore();
+          await store.queueGroup([
+            {
+              id: original.envelope.id,
+              identity,
+              transport: JSON.stringify(original),
+              stopped: true,
+              peers: {},
+              group: "discard",
+              order: 0,
+              signedAt: Date.now(),
+            },
+          ]);
+          await store.discardOutbox(original.envelope.id);
+        },
+        { identity, original },
+      );
+    const outcome = await browserRead(page, identity, mode === "quota");
+    if (mode === "absent")
+      expect(outcome).toMatchObject({ saved: 0, frontier: [], pending: false });
+    if (mode === "missing parent") {
+      expect(outcome).toMatchObject({
+        saved: 1,
+        frontier: null,
+        pending: true,
+      });
+      expect(outcome.error).toContain("parent record is missing");
+    }
+    if (mode === "bad signature" || mode === "foreign record" || mode === "quota")
+      expect(outcome).toMatchObject({
+        saved: 0,
+        frontier: null,
+        pending: true,
+      });
+    if (mode === "foreign record")
+      expect(outcome.error).toContain("The server sent an invalid page");
+    if (mode === "invalid action")
+      expect(outcome).toMatchObject({
+        saved: 1,
+        frontier: [envelope.id],
+        invalid: [envelope.id],
+      });
+    if (mode === "rediscovery")
+      expect(outcome).toMatchObject({
+        saved: 1,
+        frontier: [envelope.id],
+        pending: false,
+        rediscovered: [envelope.id],
+      });
+    await page.unroute("**/api/v1/{identity-heads,events,identities}/**");
+  }
+});
+
+async function openHarness(page: Page) {
+  await page.route(harness, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<title>Load history</title>",
+    }),
+  );
+  await page.goto("/history-load-fixture");
+}
+async function browserRead(
+  page: Page,
+  identity: string,
+  quota: boolean | "complete" = false,
+) {
+  return page.evaluate(
+    async ({ corePath, identity, quota }) => {
+      const core = await import(corePath);
+      await core.initializeCore();
+      const { LocalStore, ownLoadKey } = await import(
+        String("/src/data/store.ts")
+      );
+      const { loadOwnHistory } = await import(String("/src/data/history.ts"));
+      const store = new LocalStore();
+      const put = IDBObjectStore.prototype.put;
+      if (quota)
+        IDBObjectStore.prototype.put = function (value, key) {
+          if (
+            quota === "complete"
+              ? this.name === "keys" &&
+                key === ownLoadKey(identity) &&
+                value.complete &&
+                !value.pending
+              : this.name === "ownhistory"
+          )
+            throw new DOMException("Full disk", "QuotaExceededError");
+          return put.call(this, value, key);
+        };
+      let frontier = null;
+      let error;
+      let invalid: string[] = [];
+      try {
+        const result = await loadOwnHistory(store, identity);
+        frontier = result.frontier;
+        invalid = [...(result.invalidActions ?? [])];
+      } catch (failure) {
+        error = String(failure);
+      } finally {
+        IDBObjectStore.prototype.put = put;
+      }
+      const saved = (await store.list("ownhistory")).filter(
+        (event: { header: { issuer: string } }) =>
+          event.header.issuer === identity,
+      ).length;
+      return {
+        frontier,
+        error,
+        saved,
+        invalid,
+        pending: !!(
+          await store.get(
+            "keys",
+            ownLoadKey?.(identity) ?? `own-load:${identity}`,
+          )
+        )?.pending,
+        rediscovered: await store.takeOwnRediscoveries(identity),
+      };
+    },
+    { corePath, identity, quota },
+  );
+}
+async function browserSign(
+  page: Page,
+  identity: string,
+  fill: number,
+  offline: boolean,
+  hold = false,
+) {
+  return page.evaluate(
+    async ({ corePath, identity, fill, offline, hold }) => {
+      const core = await import(corePath);
+      await core.initializeCore();
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const { Signer } = await import(String("/src/app/actions.ts"));
+      const { DeliveryEngine } = await import(String("/src/data/delivery.ts"));
+      const pkcs8 = Uint8Array.from([
+        48,
+        46,
+        2,
+        1,
+        0,
+        48,
+        5,
+        6,
+        3,
+        43,
+        101,
+        112,
+        4,
+        34,
+        4,
+        32,
+        ...new Uint8Array(32).fill(fill),
+      ]);
+      const workingKey = await crypto.subtle.importKey(
+        "pkcs8",
+        pkcs8,
+        "Ed25519",
+        false,
+        ["sign"],
+      );
+      const store = new LocalStore();
+      const session = {
+        backup: { identity },
+        workingKey,
+        storageAvailable: true,
+        preferences: { peers: [] },
+        signingDisabled: async () => null,
+        touch() {},
+        store,
+      };
+      const signer = new Signer(
+        session,
+        new DeliveryEngine(store),
+        () => offline,
+      );
+      const sign = crypto.subtle.sign.bind(crypto.subtle);
+      let signatures = 0;
+      crypto.subtle.sign = (...args) => {
+        signatures++;
+        return sign(...args);
+      };
+      let parents: string[] | undefined;
+      let error;
+      try {
+        const group = await signer.sign([
+          {
+            action: {
+              kind: "judgment.set",
+              target: "jve1:" + "2".repeat(64),
+              value: "bless",
+            },
+            body: null,
+            checkHistory: hold
+              ? () =>
+                  new Promise<void>((resolve) => {
+                    (window as any).releaseChoice = resolve;
+                  })
+              : undefined,
+          },
+        ]);
+        parents = JSON.parse(group.items[0].transport).envelope.header.previous;
+        group.action.release();
+      } catch (failure) {
+        error = String(failure);
+      } finally {
+        crypto.subtle.sign = sign;
+      }
+      return {
+        parents,
+        error,
+        signatures,
+        queued: (await store.list("outbox")).length,
+      };
+    },
+    { corePath, identity, fill, offline, hold },
+  );
+}
+
+for (const leave of [false, true]) {
+  test(leave ? "leaving handover stops its history notice" : "the history notice shows progress and a retry after a stopped page", async ({
+    page,
+    browserName,
+  }) => {
+    await initializeCore(
+      await readFile("packages/core/generated/jvc_runtime_bg.wasm"),
+    );
+    const seed = new Uint8Array(32).fill(91);
+    const identity = identityFromSeed(seed);
+    const parent = createEvent(
+      seed,
+      [],
+      nonce(1),
+      { kind: "judgment.set", value: "bless", target: target(1) },
+      null,
+    ).envelope;
+    const child = createEvent(
+      seed,
+      [parent.id],
+      nonce(2),
+      { kind: "judgment.set", value: "bless", target: target(2) },
+      null,
+    ).envelope;
+    const [first, last] = [parent, child].sort(ordered);
+    await openHarness(page);
+    await page.evaluate(async (identity) => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      await new LocalStore().put("keys", "selected", {
+        format: "jbovlacku-key-backup",
+        version: 1,
+        identity,
+        jwe: "fixture",
+      });
+    }, identity);
+    let fail = true;
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/v1/identity-heads/**", (route) =>
+      route.fulfill({
+        json: { snapshot, identity, heads: [child.id], next: null },
+      }),
+    );
+    await page.route("**/api/v1/identities/**/activity?**", async (route) => {
+      const after = new URL(route.request().url()).searchParams.get("after");
+      if (after && fail) {
+        await hold;
+        return route.abort();
+      }
+      return route.fulfill({
+        json: {
+          identity,
+          snapshot,
+          history: "accepted",
+          envelopes: after ? [last] : [first],
+          next: after ? null : first.id,
+        },
+      });
+    });
+    const secondPage = page.waitForRequest((request) =>
+      request.url().includes("/activity?") && new URL(request.url()).searchParams.has("after"),
+    );
+    await page.goto(leave ? "/identity/transfer" : "/trust");
+    await secondPage;
+    const notice = page.getByRole("region", { name: "Signing history" });
+    const capture = async (state: string) => {
+      if (leave || !process.env.JVC_HISTORY_SCREENSHOTS || browserName !== "chromium")
+        return;
+      for (const width of [390, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.screenshot({
+          path: `${process.env.JVC_HISTORY_SCREENSHOTS}/history-${state}-${width}.png`,
+        });
+      }
+    };
+    await expect(notice).toContainText(
+      "Loading your signing history. Saved 1 record.",
+    );
+    await capture("running");
+    if (leave) {
+      await page.getByRole("link", { name: "About", exact: true }).click();
+      await expect(notice).toContainText("You left before the read finished.");
+    }
+    release();
+    await expect(notice).toContainText("History load stopped. Saved 1 record.");
+    await expect(notice).toContainText(
+      "Signing waits until your history is ready.",
+    );
+    if (!leave)
+      await expect(page.getByText("Your public choices are unknown", { exact: false }).first()).toBeVisible();
+    await capture("stopped");
+    fail = false;
+    await notice.getByRole("button", { name: "Retry" }).click();
+    await expect(notice).toBeHidden();
+    if (!leave)
+      await expect(page.getByText("Nobody yet.", { exact: false }).first()).toBeVisible();
+  });
+}
+
+test("one timed out page halves its request limit and a stalled single record stops", async ({
+  page,
+}) => {
+  await initializeCore(
+    await readFile("packages/core/generated/jvc_runtime_bg.wasm"),
+  );
+  const seed = new Uint8Array(32).fill(95);
+  const identity = identityFromSeed(seed);
+  const envelope = createEvent(
+    seed,
+    [],
+    nonce(1),
+    { kind: "judgment.set", target: target(1), value: "bless" },
+    null,
+  ).envelope;
+  await openHarness(page);
+  await page.route("**/api/v1/identity-heads/**", (route) =>
+    route.fulfill({
+      json: { identity, snapshot, heads: [envelope.id], next: null },
+    }),
+  );
+  await page.evaluate(() => {
+    const actualFetch = window.fetch;
+    (window as any).usedLimits = [];
+    window.fetch = (input, options) => {
+      const url = new URL(String(input), location.origin);
+      if (url.searchParams.get("envelopes") !== "1")
+        return actualFetch(input, options);
+      (window as any).usedLimits.push(Number(url.searchParams.get("limit")));
+      return Promise.reject(
+        new DOMException("Simulated 20-second timeout", "TimeoutError"),
+      );
+    };
+  });
+  const outcome = await browserRead(page, identity);
+  expect(outcome).toMatchObject({ saved: 0, frontier: null, pending: true });
+  expect(outcome.error).toContain("did not answer in time");
+  expect(await page.evaluate(() => (window as any).usedLimits)).toEqual([
+    128, 64, 32, 16, 8, 4, 2, 1,
+  ]);
+});
+
+test("a previously prepared choice cannot sign after another tab starts an unfinished load", async ({
+  page,
+  context,
+}) => {
+  await initializeCore(
+    await readFile("packages/core/generated/jvc_runtime_bg.wasm"),
+  );
+  const seed = new Uint8Array(32).fill(86);
+  const identity = identityFromSeed(seed);
+  const parent = createEvent(
+    seed,
+    [],
+    nonce(1),
+    { kind: "judgment.set", target: target(1), value: "bless" },
+    null,
+  ).envelope;
+  const later = createEvent(
+    seed,
+    [parent.id],
+    nonce(2),
+    { kind: "judgment.set", target: target(2), value: "bless" },
+    null,
+  ).envelope;
+  await openHarness(page);
+  await page.route("**/api/v1/identity-heads/**", (route) =>
+    route.fulfill({
+      json: { identity, snapshot, heads: [parent.id], next: null },
+    }),
+  );
+  await page.route("**/api/v1/identities/**/activity?**", (route) =>
+    route.fulfill({
+      json: {
+        identity,
+        snapshot,
+        history: "accepted",
+        envelopes: [parent],
+        next: null,
+      },
+    }),
+  );
+  expect(await browserRead(page, identity)).toMatchObject({
+    frontier: [parent.id],
+    pending: false,
+  });
+  const prepared = browserSign(page, identity, 86, true, true);
+  await page.waitForFunction(
+    () => typeof (window as any).releaseChoice === "function",
+  );
+  const other = await context.newPage();
+  await openHarness(other);
+  await other.route("**/api/v1/identity-heads/**", (route) =>
+    route.fulfill({
+      json: {
+        identity,
+        snapshot: secondSnapshot,
+        heads: [later.id],
+        next: null,
+      },
+    }),
+  );
+  await other.route("**/api/v1/events/**", (route) => route.abort());
+  const stopped = await browserRead(other, identity);
+  expect(stopped).toMatchObject({ saved: 1, frontier: null, pending: true });
+  await page.evaluate(() => (window as any).releaseChoice());
+  expect(await prepared).toMatchObject({
+    signatures: 0,
+    queued: 0,
+    error: expect.stringContaining("Finish loading"),
+  });
+});
+
+test("a resumed load checks fresh heads even when its saved pages close the previous graph", async ({
+  page,
+}) => {
+  await initializeCore(
+    await readFile("packages/core/generated/jvc_runtime_bg.wasm"),
+  );
+  const seed = new Uint8Array(32).fill(75);
+  const identity = identityFromSeed(seed);
+  const parent = createEvent(
+    seed,
+    [],
+    nonce(1),
+    {
+      kind: "judgment.set",
+      target: target(1),
+      value: "bless",
+    },
+    null,
+  ).envelope;
+  let branch = parent;
+  for (let n = 2; branch.id >= parent.id; n++)
+    branch = createEvent(
+      seed,
+      [],
+      nonce(n),
+      {
+        kind: "judgment.set",
+        target: target(n),
+        value: "curse",
+      },
+      null,
+    ).envelope;
+  let restarted = false;
+  let heads = 0;
+  await openHarness(page);
+  await page.route(
+    "**/api/v1/{identity-heads,events,identities}/**",
+    (route) => {
+      const url = new URL(route.request().url());
+      const pin = restarted ? secondSnapshot : snapshot;
+      if (url.pathname.includes("/identity-heads/")) {
+        heads++;
+        return route.fulfill({
+          json: {
+            identity,
+            snapshot: pin,
+            heads: restarted ? [branch.id, parent.id] : [parent.id],
+            next: null,
+          },
+        });
+      }
+      if (url.pathname.includes("/events/"))
+        return route.fulfill({ json: branch });
+      return route.fulfill({
+        json: {
+          identity,
+          snapshot: pin,
+          history: "accepted",
+          envelopes: restarted ? [] : [parent],
+          next: null,
+        },
+      });
+    },
+  );
+  expect(await browserRead(page, identity, "complete")).toMatchObject({
+    saved: 1,
+    pending: true,
+  });
+  restarted = true;
+  await page.reload();
+  expect(await browserRead(page, identity)).toMatchObject({
+    saved: 2,
+    frontier: [branch.id, parent.id],
+    pending: false,
+  });
+  expect(heads).toBe(2);
+});
+
+for (const scenario of ["conflict", "quota", "missing found", "missing still", "cached success", "cached failure", "leave", "overlap",
+  "complete elsewhere", "cancel after commit", "first read", "first read with subscriber", "saved page record",
+  "discard before heads arrive", "completion before heads arrive", "503 after known heads", "saved gap keeps notice"]) {
+  test(`history interruption and refresh: ${scenario}`, async ({ page }) => {
+    await openHarness(page);
+    const result = await page.evaluate(async ({ corePath, scenario }) => {
+      const core = await import(corePath);
+      await core.initializeCore();
+      const { LocalStore, ownLoadKey } = await import(String("/src/data/store.ts"));
+      const { OwnState } = await import(String("/src/app/context.ts"));
+      const { Signer } = await import(String("/src/app/actions.ts"));
+      const seed = new Uint8Array(32).fill(71);
+      const identity = core.identityFromSeed(seed);
+      const action = (n: string) => ({ kind: "judgment.set", target: "jve1:" + n.repeat(64), value: "bless" });
+      const a = core.createEvent(seed, [], "1".repeat(32), action("1"), null).envelope;
+      const b = core.createEvent(seed, [a.id], "2".repeat(32), action("2"), null).envelope;
+      const workingKey = await crypto.subtle.importKey("pkcs8", Uint8Array.from([
+        48, 46, 2, 1, 0, 48, 5, 6, 3, 43, 101, 112, 4, 34, 4, 32, ...seed,
+      ]), "Ed25519", false, ["sign"]);
+      const store = new LocalStore(scenario);
+      const session = (store: any) => ({
+        store, identity, storageAvailable: true, backup: { identity }, workingKey,
+        subscribe() {}, preferences: { peers: [] }, signingDisabled: async () => null, touch() {},
+      });
+      let notice: any;
+      let offlineView = false;
+      const own = new OwnState(store, session(store), () => offlineView, (status: unknown) => { notice = status; });
+      let fallback = false;
+      const ownStore = store;
+      const sign = (store: any, offline: boolean) =>
+        new Signer(session(store), {
+          holdAutomatic() { return { saved() {}, release() {} }; },
+        }, () => offline, store !== ownStore ? undefined : {
+          invalidate: () => own.invalidate(),
+          load: (identity: string, options: { offline?: boolean; registers?: boolean }) => {
+            fallback ||= !offline && !!options.offline;
+            return own.load(identity, options);
+          },
+        })
+          .sign([{ action: action("3"), body: null }], [])
+          .then(() => true, () => false);
+      const pin = (n: string) => "sha256:" + n.repeat(64);
+      let latest = pin("1");
+      const versions = new Map([[latest, [a]]]);
+      const set = (n: string, rows: any[]) => { latest = pin(n); versions.set(latest, rows); };
+      const fault = () => Response.json({ code: "busy", message: "Temporarily unavailable." }, { status: 503 });
+      let down = false;
+      let hold: ((signal: AbortSignal) => Promise<Response>) | undefined;
+      let heads: string[] = [];
+      let beforeHeads: (() => Promise<void>) | undefined;
+      let requests = 0;
+      window.fetch = async (input, options) => {
+        requests++;
+        const url = new URL(String(input), location.origin);
+        const snapshot = url.searchParams.get("snapshot") ?? latest;
+        const rows = versions.get(snapshot)!;
+        if (down) return fault();
+        if (url.pathname.includes("/identity-heads/")) {
+          heads.push(snapshot);
+          if (scenario.startsWith("first read") && heads.length > 1) return fault();
+          await beforeHeads?.();
+          const head = rows.at(-1).id;
+          return Response.json({ identity, snapshot, next: scenario === "503 after known heads" && down ? head : null, heads: [head] });
+        }
+        if (hold) return hold(options!.signal!);
+        if (url.pathname.includes("/events/")) {
+          const record = rows.find((row) => url.pathname.endsWith(encodeURIComponent(row.id)));
+          return record ? Response.json(record) : Response.json({ code: "missing", message: "Parent is missing." }, { status: 404 });
+        }
+        const after = url.searchParams.get("after") ?? "";
+        return Response.json({
+          identity, snapshot, history: "accepted", next: null,
+          envelopes: rows.filter((row) => row.id > after).sort((a, b) => a.id < b.id ? -1 : 1),
+        });
+      };
+      const read = (signal?: AbortSignal) => own.load(identity, { signal }).then(() => true, () => false);
+      if (scenario.startsWith("missing")) {
+        set("2", [b]);
+        const before = await read();
+        heads = [];
+        set("3", scenario.endsWith("found") ? [a, b] : [b]);
+        return { before, after: await read(), heads, notice };
+      }
+      if (scenario.startsWith("first read")) {
+        if (scenario.endsWith("with subscriber"))
+          own.subscribe(() => { void own.registers(); });
+        const registers = await own.registers();
+        return { requests, absent: !!registers?.complete && !registers.judgments.has(action("2").target) };
+      }
+      await own.registers();
+      set("2", [a, b]);
+      if (scenario.endsWith("before heads arrive") || scenario === "503 after known heads") {
+        const other = new LocalStore(scenario);
+        if (scenario === "503 after known heads") latest = pin("1");
+        if (scenario.startsWith("discard")) {
+          await store.queueGroup([{
+            id: b.id, identity, transport: JSON.stringify({ envelope: b, body: null }),
+            group: b.id, order: 0, peers: {}, recipients: {}, stopped: true,
+          }]);
+        }
+        beforeHeads = async () => {
+          beforeHeads = undefined;
+          if (scenario.startsWith("discard")) await other.discardOutbox(b.id);
+          if (scenario.startsWith("completion")) {
+            const { loadOwnHistory } = await import(String("/src/data/history.ts"));
+            await loadOwnHistory(other, identity);
+          }
+          down = true;
+        };
+        const signed = await sign(store, false);
+        const pending = !!(await store.get("keys", ownLoadKey(identity)))?.pending;
+        const [item] = await store.list("outbox");
+        return { signed, fallback, pending, parents: item && JSON.parse(item.transport).envelope.header.previous,
+          expected: [scenario.startsWith("completion") ? b.id : a.id] };
+      }
+      if (scenario === "saved page record") {
+        const c = core.createEvent(seed, [b.id], "3".repeat(32), action("3"), null).envelope;
+        set("3", [a, b, c]);
+        const save = store.saveOwnLoad.bind(store);
+        let rewrites = 0;
+        store.saveOwnLoad = async (...args: any[]) => {
+          rewrites += args[3].filter((record: any) => record.id === a.id).length;
+          return save(...args);
+        };
+        return { success: await read(), rewrites };
+      }
+      if (scenario === "complete elsewhere" || scenario === "cancel after commit" || scenario === "saved gap keeps notice") {
+        const controller = new AbortController();
+        if (scenario === "cancel after commit") {
+          const save = store.saveOwnLoad.bind(store);
+          store.saveOwnLoad = async (...args: any[]) => {
+            const committed = await save(...args);
+            if (args[4]?.includes(b.id)) controller.abort();
+            return committed;
+          };
+        } else hold = async () => fault();
+        const completed = await read(controller.signal);
+        if (scenario === "complete elsewhere") {
+          hold = undefined;
+          const { loadOwnHistory } = await import(String("/src/data/history.ts"));
+          await loadOwnHistory(new LocalStore(scenario), identity);
+        }
+        down = true;
+        const saved = await store.get("heads", identity);
+        const stopped = notice;
+        offlineView = true;
+        const signed = await sign(store, true);
+        const registers = await own.registers();
+        return { completed, saved, expected: [b.id], signed, stopped, notice,
+          visibleChoice: registers?.judgments.get(action("2").target)?.value ?? null };
+      }
+      if (scenario === "conflict" || scenario === "quota") {
+        const save = store.saveOwnLoad.bind(store);
+        const put = IDBObjectStore.prototype.put;
+        let competing = true;
+        store.saveOwnLoad = async (...args: any[]) => {
+          if (!down && args[2]?.observed.includes(b.id)) {
+            if (scenario === "conflict") competing = await sign(new LocalStore(scenario), true);
+            else IDBObjectStore.prototype.put = function (value, key) {
+              if (key === ownLoadKey(identity) && value.pending)
+                throw new DOMException("Full disk", "QuotaExceededError");
+              return put.call(this, value, key);
+            };
+            down = true;
+          }
+          return save(...args);
+        };
+        const signed = await sign(store, false);
+        IDBObjectStore.prototype.put = put;
+        store.saveOwnLoad = save;
+        if (scenario !== "quota") return { competing, signed, fallback };
+        const later = await sign(store, true);
+        const [item] = await store.list("outbox");
+        down = false;
+        const history = await own.load(identity, { signal: new AbortController().signal });
+        return { signed, fallback, later, joined: history.frontier,
+          expected: [b.id, item?.id].sort() };
+      }
+      if (scenario.startsWith("cached")) {
+        let updates = 0;
+        own.subscribe(() => { updates++; });
+        if (scenario.endsWith("failure")) hold = async () => fault();
+        const success = await read();
+        const registers = await own.registers();
+        return { success, complete: registers?.complete ?? false, judgment: registers?.judgments.has(action("2").target) ?? false, updates };
+      }
+      const first = new AbortController();
+      const second = new AbortController();
+      let calls = 0;
+      let enter!: () => void;
+      let entered = new Promise<void>((resolve) => { enter = resolve; });
+      hold = (signal) => {
+        calls++;
+        enter();
+        return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+      };
+      const readFirst = read(first.signal);
+      await entered;
+      let readSecond: Promise<boolean> | undefined;
+      if (scenario === "overlap") {
+        entered = new Promise<void>((resolve) => { enter = resolve; });
+        readSecond = read(second.signal);
+        await entered;
+      }
+      first.abort();
+      await readFirst;
+      const whileSecond = notice;
+      second.abort();
+      await readSecond;
+      return { calls, whileSecond, notice };
+    }, { corePath, scenario });
+    if (scenario === "conflict")
+      expect(result).toMatchObject({ competing: true, signed: false, fallback: false });
+    else if (scenario === "quota")
+      expect(result).toMatchObject({ signed: false, fallback: false, later: true, joined: result.expected });
+    else if (scenario.startsWith("first read"))
+      expect(result).toMatchObject({ requests: 2, absent: true });
+    else if (scenario === "discard before heads arrive")
+      expect(result).toMatchObject({ signed: false, fallback: false });
+    else if (scenario === "completion before heads arrive" || scenario === "503 after known heads")
+      expect(result).toMatchObject({ signed: true, fallback: true, pending: false, parents: result.expected });
+    else if (scenario === "complete elsewhere" || scenario === "cancel after commit")
+      expect(result).toMatchObject({ completed: false, saved: result.expected, signed: true,
+        stopped: { cause: expect.any(String) }, notice: null, visibleChoice: "bless" });
+    else if (scenario === "saved gap keeps notice")
+      expect(result).toMatchObject({ completed: false, signed: false,
+        notice: { saved: 1, cause: expect.any(String) }, visibleChoice: null });
+    else if (scenario === "saved page record")
+      expect(result).toMatchObject({ success: true, rewrites: 0 });
+    else if (scenario.startsWith("missing"))
+      expect(result).toMatchObject({ before: false, after: scenario.endsWith("found"), heads: ["sha256:" + "3".repeat(64)] });
+    else if (scenario.startsWith("cached")) {
+      const success = scenario.endsWith("success");
+      expect(result).toMatchObject({ success, complete: success, judgment: success });
+      expect(result.updates).toBeGreaterThan(0);
+    } else {
+      if (scenario === "overlap") {
+        expect(result).toMatchObject({ calls: 2, whileSecond: { saved: 1 } });
+        expect(result.whileSecond?.cause).toBeUndefined();
+      }
+      expect(result).toMatchObject({ notice: { saved: 1, cause: expect.any(String) } });
+    }
+  });
+}
+
+test("an interrupted chain waits for history in both offline signing paths", async ({ page }) => {
+  await initializeCore(
+    await readFile("packages/core/generated/jvc_runtime_bg.wasm"),
+  );
+  const fill = 71;
+  const seed = new Uint8Array(32).fill(fill);
+  const identity = identityFromSeed(seed);
+  let parents: string[] = [];
+  const chain = Array.from({ length: 389 }, (_, index) => {
+    const n = index + 1;
+    const { envelope } = createEvent(seed, parents, nonce(n), {
+      kind: "judgment.set", target: target(n), value: "bless",
+    }, null);
+    parents = [envelope.id];
+    return envelope;
+  });
+  const first = chain[0];
+  const tip = chain.at(-1)!;
+  let growing = false;
+  let fail = true;
+  const requests: string[] = [];
+  await openHarness(page);
+  await page.route("**/api/v1/{identity-heads,events,identities}/**", (route) => {
+    const url = new URL(route.request().url());
+    const pin = growing ? secondSnapshot : snapshot;
+    if (url.pathname.includes("/identity-heads/")) {
+      requests.push("heads");
+      return route.fulfill({
+        json: { snapshot: pin, identity, heads: [growing ? tip.id : first.id], next: null },
+      });
+    }
+    if (url.pathname.includes("/events/")) {
+      const id = decodeURIComponent(url.pathname.split("/").at(-1)!);
+      requests.push("record");
+      return route.fulfill({ json: chain.find((record) => record.id === id) });
+    }
+    const after = url.searchParams.get("after") ?? "";
+    if (after && fail) {
+      requests.push("503");
+      return route.fulfill({ status: 503, json: { code: "busy", message: "Temporarily unavailable." } });
+    }
+    requests.push("page");
+    const rows = (growing ? chain : [first]).filter((row) => row.id > after).sort(ordered);
+    const envelopes = rows.slice(0, 128);
+    return route.fulfill({
+      json: {
+        identity, snapshot: pin, history: "accepted", envelopes,
+        next: rows.length > 128 ? envelopes.at(-1)!.id : null,
+      },
+    });
+  });
+  expect(await browserRead(page, identity)).toMatchObject({ saved: 1, pending: false });
+  growing = true;
+  requests.length = 0;
+  const automatic = await browserSign(page, identity, fill, false);
+  expect(requests).toEqual(["heads", "record", "page", "503"]);
+  const explicit = await browserSign(page, identity, fill, true);
+  for (const outcome of [automatic, explicit])
+    expect.soft(outcome).toMatchObject({
+      error: expect.stringContaining("Finish loading your signing history"),
+      signatures: 0, queued: 0,
+    });
+  const partial = await page.evaluate(async (identity) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { loadOwnHistory } = await import(String("/src/data/history.ts"));
+    const store = new LocalStore();
+    const history = await loadOwnHistory(store, identity, { offline: true });
+    await store.put("keys", "selected", {
+      format: "jbovlacku-key-backup", version: 1, identity, jwe: "fixture",
+    });
+    return { complete: history.complete, pending: history.pending, ends: history.frontier.length };
+  }, identity);
+  expect(partial).toMatchObject({ complete: false, pending: true });
+  expect(partial.ends).toBeGreaterThan(64);
+  await page.goto("/identity");
+  await page.getByText("Offline signing", { exact: true }).click();
+  await page.getByLabel("Sign from history saved in this browser only").check();
+  await page.getByRole("link", { name: "Start", exact: true }).click();
+  const knownHistory = page.getByRole("region", { name: "Known history", exact: true });
+  const handoverNotice = knownHistory.locator(".notice");
+  await expect(handoverNotice).toHaveText(
+    'This browser has not finished loading this key\'s history. Clear "Sign from history saved in this browser only" on Your key, and try again with a connection. The ordinary handover needs the complete known history.',
+  );
+  await expect(handoverNotice).not.toContainText(/missing|server/i);
+  await expect(knownHistory).not.toContainText(/known heads|separate device branches/);
+  await page.locator('header a[href="/identity"]').click();
+  await page.getByRole("link", { name: /^Report / }).click();
+  const compromiseNotice = page.locator("main .notice");
+  await expect(compromiseNotice).toHaveText(
+    'Could not check the history. This browser has not finished loading this key\'s history. Clear "Sign from history saved in this browser only" on Your key and connect. Try again.',
+  );
+  await expect(compromiseNotice).not.toContainText(/missing|server/i);
+  await expect(page.getByRole("button", { name: "Sign the notice" })).toHaveCount(0);
+  fail = false;
+  expect(await browserRead(page, identity)).toMatchObject({
+    saved: chain.length, frontier: [tip.id], pending: false,
+  });
+});
+
+test("a complete history with 65 branches still gives the branch limit", async ({ page }) => {
+  await initializeCore(
+    await readFile("packages/core/generated/jvc_runtime_bg.wasm"),
+  );
+  const fill = 91;
+  const seed = new Uint8Array(32).fill(fill);
+  const identity = identityFromSeed(seed);
+  const records = Array.from({ length: 65 }, (_, n) => createEvent(
+    seed, [], nonce(n), { kind: "judgment.set", target: target(n + 1), value: "bless" }, null,
+  ).envelope);
+  await openHarness(page);
+  await page.evaluate(async ({ corePath, identity, records }) => {
+    const core = await import(corePath);
+    await core.initializeCore();
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().recordBranch(identity, records);
+  }, { corePath, identity, records });
+  expect(await browserSign(page, identity, fill, true)).toMatchObject({
+    error: expect.stringContaining("Own history has more than 64 branches, which is the format limit for one record."),
+    signatures: 0, queued: 0,
+  });
+});

@@ -72,8 +72,8 @@ function accept(draft: Draft, source: unknown): AssistanceRecord {
   };
   return {
     key: "source-row",
-    before,
-    after,
+    before: { gismu: before.gismu },
+    after: { gismu: after.gismu },
     patches: undoPatches(before, after),
   } as AssistanceRecord;
 }
@@ -136,8 +136,8 @@ test("removing evidence preserves row reviews and type Undo restores them", asyn
     };
     restorePatches(draft, {
       key: "type",
-      before: beforeType,
-      after: afterType,
+      before: { gismu: beforeType.gismu },
+      after: { gismu: afterType.gismu },
       patches: undoPatches(beforeType, afterType),
     } as AssistanceRecord);
     assert.deepEqual(row.sourceReview, marks);

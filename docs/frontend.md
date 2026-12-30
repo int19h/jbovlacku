@@ -497,6 +497,11 @@ If the action changed, the press does nothing. A press never acts on another rec
 The arrows show the signed choice in every state of its delivery. A line beside them describes the delivery of the current heads of that judgment. The line goes after every recipient accepted them. “Not delivered yet” means that a record needs only a send. If delivery is stopped, refused, not possible or not confirmed, the line says so and names the Not delivered page. The line comes from the delivery summary and follows each later outcome on the open page.
 A delivery outcome changes only this line. Only a history read changes the judgment that a page shows. A saved clear removes the obsolete Clear action.
 If the history for signing is incomplete, the app refuses the judgment. The app can sign from the history saved in this browser. An arrow for a target with no judgment in that history then signs the value of the arrow. The page shows that judgment as unknown before the press.
+
+For the current key, the app first reads heads from its home server and follows the signed parent links. If it needs more records, it reads accepted envelopes in pages and saves each verified page before it asks for the next.
+The app keeps unfinished history across reloads. If the server loses the snapshot, the app reads fresh heads and uses the saved position as a hint. A Retry after a missing record also starts with fresh heads.
+Saved unfinished history blocks signing in every tab, including offline. A read that fails while a reported head is still missing stops the signing attempt. A later attempt uses the saved history. Signing can resume after the app finds all parents of the known branches.
+The app shows the saved count while it loads history. If the read stops, it shows the reason and a Retry button. Each request has its own 20-second limit.
 A status choice for an own definition uses the same history, the same signing path and the same rules for saved history.
 A judgment names its target through the waiting page, the unlock prompt and the first-signature notice. A definition shows its word, language and sentence, excerpted when long with the full text one press away; a rafsi pair shows its rafsi and word. The exact IDs stay under “Details”. The notice button reads “Sign endorsement”, “Sign opposition” or “Clear judgment”. A definition card with no readable text draws no Endorse or Oppose, even when own judgments conflict, but keeps Clear for a judgment of one's own, so taking back stays possible.
 A search row names the whole definition text once the row holds it. Where only a shortened preview is there, the choice says so and never calls it the full text. Reading the whole text adds no request for a person who only searches.
@@ -819,7 +824,10 @@ Recent submissions
 This list shows new definitions, revisions and rafsi claims in all languages. The newest arrivals appear first.
 Seen shows when this server first accepted the record. The list does not use a date from the author. Bulk loads do not appear here.
 New submissions can take time to appear.
+A word is new if this server had no definition of it before.
 Include retired results
+New words
+Not yet reviewed by others
 Refresh
 New definition
 Revision
@@ -853,14 +861,24 @@ Focus moves to the first new row.
 On the last page, focus moves to the first new row of that page.
 A failed older page keeps the rows and the place.
 A new request replaces the request in flight. The loading message of the replaced request goes away, and its button works again.
-If the list is empty without `retired=1`, the page also asks for the list with it. It says `There are no submissions yet.` only when that list is empty too.
+If the list is empty with all filters off, the page also asks for the list with `retired=1`.
+It says `There are no submissions yet.` only when that list is empty too.
 
 `GET /api/v1/recent` returns the newest qualifying rows for the completed snapshot and the site view.
-The filter in the page address is `retired=1`.
-The request sends `retired` only when that filter is on.
+The page address stores the filters as `retired=1`, `new=1`, and `unreviewed=1`.
+Each filter starts off. Readers can combine them.
+The request sends only the filters that are on.
 It sends `after` only for an older page.
 Any other address parameter stays on the page and is not sent.
-`retired` with a value other than `1` leaves the filter off.
+A filter with a value other than `1` stays off.
+
+`New words` shows an original definition when its record arrived first for the word ID.
+Earlier definition records count in every language, even if they came from an import or are now retired.
+`Not yet reviewed by others` shows definitions and revisions.
+It leaves out a record when the site view has a valid endorsement or opposition from someone other than its author.
+The site view joins keys that belong to the same person. A judgment counts even when it adds no weight to the score.
+A cleared judgment leaves no review. A revision uses judgments on that revision. Unknown evidence leaves the record in the list.
+
 `after` is the list number. A bad value returns HTTP 400 with code `bad_cursor`.
 The response fields are `items` and `next`.
 Each item has `event`, `kind`, `spelling`, `language`, `rafsi`, `issuer`, `status`, `admitted_at`, and `server`.

@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { fixture, fingerprintText, createIdentity } from "./helpers.ts";
+import { openRichHost } from "./rich-helpers.ts";
 import type { RichText } from "../src/model/types.ts";
 
 async function mount(
@@ -7,7 +8,7 @@ async function mount(
   value: RichText,
   options: { literal?: boolean; operands?: boolean } = {},
 ) {
-  await page.goto("/");
+  await openRichHost(page);
   await page.evaluate(
     async ({ value, options }) => {
       const { richField } = await import(

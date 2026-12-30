@@ -441,6 +441,14 @@ test("a revision keeps odd values in every field through the pages of the editor
   expect(parent.admission).toBe("accepted");
   await page.goto(`/new/editor?revise=${encodeURIComponent(parent.id)}`);
   await expect(page.locator("main")).toContainText("the license, from");
+  await page
+    .locator("details")
+    .filter({ has: page.locator(":scope > summary", { hasText: "Etymology" }) })
+    .locator(":scope > summary")
+    .click();
+  await expect(page.locator("main")).toContainText(
+    "Compound evidence: lojbo (spaces) + valsi (spaces) · score 0. Read-only.",
+  );
   await typeRichText(
     page.getByRole("textbox", { name: "Definition text", exact: true }),
     "a word",
@@ -486,6 +494,10 @@ test("a revision keeps odd values in every field through the pages of the editor
       attribution: "",
     },
   });
+  await page.goto("/word/jbovla?lang=en");
+  await expect(page.locator("main .composition-line")).toContainText(
+    "(spaces) + (spaces)",
+  );
 });
 
 test("the preview of a revision shows every text that the record will hold", async ({

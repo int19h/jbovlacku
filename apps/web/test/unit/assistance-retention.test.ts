@@ -133,6 +133,7 @@ test("save metadata does not serialize private log exchanges", () => {
 test("source Undo follows its row ID after an earlier row is removed", () => {
   const row = (id: string, language: string) => ({
     id,
+    aiNoteGroup: [],
     language,
     name: language,
     word: "before",

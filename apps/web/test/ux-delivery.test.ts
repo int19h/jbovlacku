@@ -368,7 +368,7 @@ test("authenticated rediscovery restores signing and shows its notice once acros
   });
   await expect(notice).toHaveCount(1);
   await expect(notice).toContainText("reached a server after all");
-  await expect(notice).toContainText("You can keep signing.");
+  await expect(notice).toContainText("It is part of your public history.");
   const after = await page.evaluate(async ({ id, identity }) => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const store = new LocalStore();
@@ -469,14 +469,14 @@ test("only verified server evidence clears a discard marker and notice claims ar
       );
     const { loadOwnHistory } = await import(String("/src/data/history.ts"));
     const oldFetch = window.fetch;
-    // Remove the local cache so the requested head must come from this synthetic server.
-    await store.delete("ownhistory", envelope.id);
+    const incomplete = new LocalStore("rediscovery-mismatched-record");
+    await incomplete.put("keys", marker, true);
     const snapshot = "sha256:" + "a".repeat(64);
     let mismatchedBlocked = false;
     try {
       window.fetch = async (input, options) => {
         const path = String(input);
-        if (!path.includes("/rediscovery-test/"))
+        if (!path.includes("/api/v1/"))
           return oldFetch(input, options);
         if (path.endsWith("/manifest"))
           return new Response(JSON.stringify({ snapshot, packages: [] }));
@@ -491,8 +491,8 @@ test("only verified server evidence clears a discard marker and notice claims ar
           );
         return new Response(JSON.stringify(stale.envelope));
       };
-      mismatchedBlocked = await loadOwnHistory(store, identity, {
-        peer: { id: "test", base: "/rediscovery-test", label: "test" },
+      mismatchedBlocked = await loadOwnHistory(incomplete, identity, {
+        probe: true,
       }).then(
         () => false,
         () => true,
@@ -500,8 +500,8 @@ test("only verified server evidence clears a discard marker and notice claims ar
     } finally {
       window.fetch = oldFetch;
     }
-    const negativeMarker = await store.get("keys", marker);
-    const negativeNotice = await store.takeOwnRediscoveries(identity);
+    const negativeMarker = await incomplete.get("keys", marker);
+    const negativeNotice = await incomplete.takeOwnRediscoveries(identity);
     // A separately authenticated server fetch can now restore the same public record.
     const unknownHead = "jve1:" + "e".repeat(64);
     await store.put("heads", identity, [unknownHead]);
@@ -617,7 +617,6 @@ test("history refresh keeps its exact stored-head guard and rejects an unseen co
     const core = await import(corePath);
     await core.initializeCore();
     const { LocalStore } = await import(String("/src/data/store.ts"));
-    const { loadOwnHistory } = await import(String("/src/data/history.ts"));
     const { fetchBranches } = await import(String("/src/data/lifecycle.ts"));
     const { freshPeer } = await import(String("/src/data/delivery.ts"));
     const seed = new Uint8Array(32).fill(94);
@@ -670,76 +669,59 @@ test("history refresh keeps its exact stored-head guard and rejects an unseen co
           );
         return new Response(JSON.stringify(remote.envelope));
       };
-      for (const branch of [false, true]) {
-        const store = new LocalStore(`guard-concurrent-${branch}`);
-        const restore = store.restoreServerOwn.bind(store);
-        store.restoreServerOwn = async (identity: string, envelopes: any[]) => {
-          await store.queueGroup([item]);
-          return restore(identity, envelopes);
-        };
-        const history = {
-          identity,
-          snapshot: null,
-          events: new Map(),
-          frontier: [],
-          storedHeads: [],
-          complete: true,
-        };
-        const work = branch
-          ? fetchBranches(store, history, [
-              {
-                peer,
-                snapshot,
-                outcome: "complete",
-                heads: [remote.envelope.id],
-              },
-            ])
-          : loadOwnHistory(store, identity, { peer });
-        failures.push(
-          await work.then(
-            () => false,
-            (error: Error) => error.message.includes("changed during refresh"),
-          ),
-        );
-        heads.push(await store.get("heads", identity));
-      }
-      const failedCache = new LocalStore("guard-cache-failure");
-      failedCache.restoreServerOwn = async () => {
-        throw new Error("Storage failed");
+      const store = new LocalStore("guard-concurrent");
+      const restore = store.restoreServerOwn.bind(store);
+      store.restoreServerOwn = async (identity: string, envelopes: any[]) => {
+        await store.queueGroup([item]);
+        return restore(identity, envelopes);
       };
-      const uncached = await loadOwnHistory(failedCache, identity, { peer });
+      const history = {
+        identity,
+        snapshot: null,
+        events: new Map(),
+        frontier: [],
+        storedHeads: [],
+        complete: true,
+      };
+      const work = fetchBranches(store, history, [
+            {
+              peer,
+              snapshot,
+              outcome: "complete",
+              heads: [remote.envelope.id],
+            },
+          ]);
+      failures.push(
+        await work.then(
+          () => false,
+          (error: Error) => error.message.includes("changed during refresh"),
+        ),
+      );
+      heads.push(await store.get("heads", identity));
       return {
         failures,
         heads,
         expected: [remote.envelope.id, concurrent.envelope.id].sort(),
-        initialGuard: uncached.storedHeads,
-        reviewedFrontier: uncached.frontier,
-        remote: remote.envelope.id,
       };
     } finally {
       window.fetch = oldFetch;
     }
   }, corePath);
-  expect(result.failures).toEqual([true, true]);
-  expect(result.heads).toEqual([result.expected, result.expected]);
-  expect(result.initialGuard).toEqual([]);
-  expect(result.reviewedFrontier).toEqual([result.remote]);
+  expect(result.failures).toEqual([true]);
+  expect(result.heads).toEqual([result.expected]);
 });
 
-for (const branch of [false, true]) {
+test.describe(() => {
   for (const persistent of [false, true]) {
-    test(`${branch ? "branch refresh" : "accepted own history"} ${persistent ? "keeps discard guards after repeated expiry" : "restores only the successful snapshot and its stored heads"}`, async ({
+    test(`branch refresh ${persistent ? "keeps discard guards after repeated expiry" : "restores only the successful snapshot and its stored heads"}`, async ({
       page,
     }) => {
       await page.goto("/outbox");
       const result = await page.evaluate(
-        async ({ corePath, branch, persistent }) => {
+        async ({ corePath, persistent }) => {
           const core = await import(corePath);
           await core.initializeCore();
           const { LocalStore } = await import(String("/src/data/store.ts"));
-          const { loadOwnHistory } = await import(
-            String("/src/data/history.ts")
-          );
           const {
             askPeers,
             fetchBranches,
@@ -758,7 +740,7 @@ for (const branch of [false, true]) {
           const stale = make([parent.id], "3").envelope;
           const fresh = make([], "4").envelope;
           const identity = local.header.issuer;
-          const store = new LocalStore(`retry-restore-${branch}-${persistent}`);
+          const store = new LocalStore(`retry-restore-${persistent}`);
           await store.restoreServerOwn(identity, [local]);
           for (const envelope of [stale, fresh])
             await store.put("keys", `discarded:${envelope.id}`, true);
@@ -836,15 +818,8 @@ for (const branch of [false, true]) {
               );
             };
             try {
-              if (branch) {
-                knowledge = await askPeers([peer], identity, null);
-                await fetchBranches(store, history, knowledge);
-              } else {
-                history = await loadOwnHistory(store, identity, {
-                  accepted: true,
-                  peer,
-                });
-              }
+              knowledge = await askPeers([peer], identity, null);
+              await fetchBranches(store, history, knowledge);
             } catch (failure) {
               error = (failure as Error).message;
             }
@@ -927,7 +902,7 @@ for (const branch of [false, true]) {
             // A second database connection saves a new branch after the preview.
             const concurrent = outboxItem(make([], "8"), "concurrent", 0, {});
             await new LocalStore(
-              `retry-restore-${branch}-${persistent}`,
+              `retry-restore-${persistent}`,
             ).queueGroup([concurrent]);
             const notice = outboxItem(
               make(history.frontier, "9", {
@@ -991,7 +966,7 @@ for (const branch of [false, true]) {
           }
           return result;
         },
-        { corePath, branch, persistent },
+        { corePath, persistent },
       );
       expect(result.captures).toBe(persistent ? 3 : 2);
       expect(result.staleReads).toBe(persistent ? 3 : 1);
@@ -1014,7 +989,7 @@ for (const branch of [false, true]) {
         expect(result.notices).toBe(0);
         expect(result.freshMarker).toBe(true);
         expect(result.rediscovered).toEqual([]);
-        if (branch) expect(result.peerSnapshot).toBeNull();
+        expect(result.peerSnapshot).toBeNull();
       } else {
         expect(result.error).toBe("");
         expect(result.concurrentGuard!.compromiseError).toContain(
@@ -1036,12 +1011,11 @@ for (const branch of [false, true]) {
         expect(result.notices).toBe(1);
         expect(result.freshMarker).toBeUndefined();
         expect(result.rediscovered).toEqual([result.fresh]);
-        if (branch)
           expect(result.peerSnapshot).toBe("sha256:" + "b".repeat(64));
       }
     });
   }
-}
+});
 
 test("rediscovery shows the author a notice for an owned key that is not selected", async ({
   page,

@@ -763,9 +763,13 @@ test("B14 the recent read uses the primary key and stays inside the page bounds"
   const first = await measure("", "first-page");
   assert.equal((first.payload.items as { event: string }[])[0].event, extra.envelope.id);
   assert.equal((first.payload.items as unknown[]).length, 20);
+  const filtered = await measure("?retired=1&new=1&unreviewed=1", "filtered-first-page");
+  assert.deepEqual(filtered.payload, first.payload);
   const hidden = await measure("?after=20001", "hidden-window");
   assert.equal((hidden.payload.items as unknown[]).length, 0);
   assert.notEqual(hidden.payload.next, null);
+  const filteredGap = await measure("?new=1&unreviewed=1&after=20001", "filtered-gap");
+  assert.deepEqual(filteredGap.payload, hidden.payload);
   const tail = await measure("?after=101", "tail");
   assert.equal(tail.payload.next, null);
   assert.equal((tail.payload.items as unknown[]).length, 0);
@@ -815,4 +819,152 @@ test("a new record between the first page and older does not repeat or skip", as
     (again.payload.items as { event: string }[])[0].event,
     added.envelope.id,
   );
+});
+
+test("recent filters use arrival order and site judgments", async (context) => {
+  const dir = await directory("jvc-recent-filters-");
+  context.after(() => rm(dir, { recursive: true, force: true }));
+  const clock = { value: 10_000 };
+  const writer = new Writer(clock);
+  const author = new Uint8Array(32).fill(81);
+  const heir = new Uint8Array(32).fill(82);
+  const reviewer = new Uint8Array(32).fill(83);
+  const root = new Uint8Array(32).fill(84);
+  const pendingReviewer = new Uint8Array(32).fill(85);
+  const view = writer.sign(root, { kind: "view.publish", parents: [] }, viewBody(root));
+  const options = { selectedView: view.envelope.id };
+  let { service, coordinator, path } = openService(dir, () => clock.value, options);
+  context.after(() => coordinator.close());
+  const post = (record: unknown) => writer.post(service, record, clock.value + 1000);
+  const define = (spelling: string, language: string, text: string) => {
+    const { word, body } = definitionBody(spelling, text, "fuhivla");
+    return writer.sign(author, {
+      kind: "definition.publish", word: wordId(word), language, parents: [], origin: "native",
+    }, { ...body, language });
+  };
+  const ids = async (query: string) => {
+    const { response, payload } = await readRecent(service, query);
+    assert.equal(response.status, 200);
+    return (payload.items as { event: string }[]).map(({ event }) => event);
+  };
+  const judge = (key: Uint8Array, target: string, value: string) =>
+    post(writer.sign(key, { kind: "judgment.set", target, value }));
+
+  await post(view);
+  const retired = define("jbovlackuretaa", "en", "retired meaning");
+  await post(retired);
+  await post(writer.sign(author, {
+    kind: "status.set", target: retired.envelope.id, value: "deprecated",
+  }));
+  const later = define("jbovlackuretaa", "fr", "later meaning");
+  await post(later);
+  const first = define("jbovlackudubaa", "en", "first meaning");
+  const second = define("jbovlackudubaa", "fr", "second meaning");
+  await service.admitMany([first, second].map((record) => utf8(JSON.stringify(record))), true);
+  const revised = writer.define(author, "jbovlackudubaa", "revised meaning", [first.envelope.id]);
+  await post(revised);
+  const claim = writer.claim(author, "jbovlackudubaa", "jbu").event;
+  await post(claim);
+
+  const assertNewWords = async () => {
+    assert.deepEqual(await ids("?new=1"), [first.envelope.id]);
+    assert.deepEqual(await ids("?new=1&retired=1"), [first.envelope.id, retired.envelope.id]);
+  };
+  await context.test("the first definition wins across languages and retirement", assertNewWords);
+  await judge(author, first.envelope.id, "bless");
+  const transfer = writer.sign(author, { kind: "identity.transfer", successor: identityFromSeed(heir) });
+  await post(transfer);
+  await post(writer.sign(heir, { kind: "identity.accept", transfer: transfer.envelope.id }));
+  await judge(heir, first.envelope.id, "curse");
+  const unseen = [revised, second, first, later].map((record) => record.envelope.id);
+  await post(writer.sign(pendingReviewer, {
+    kind: "judgment.set", target: first.envelope.id, value: "curse",
+  }, null, ["jve1:" + "a".repeat(64)]));
+  await context.test("the author's keys and pending evidence leave a definition visible", async () => {
+    assert.deepEqual(await ids("?unreviewed=1"), unseen);
+  });
+  await judge(reviewer, first.envelope.id, "curse");
+  await context.test("a reviewer without score weight removes only the judged record", async () => {
+    assert.deepEqual(await ids("?unreviewed=1"), unseen.filter((id) => id !== first.envelope.id));
+  });
+  await context.test("all three filters can apply at once", async () => {
+    assert.deepEqual(await ids("?retired=1&new=1&unreviewed=1"), [retired.envelope.id]);
+  });
+  await judge(reviewer, first.envelope.id, "clear");
+  await context.test("clearing a review brings the record back", async () => {
+    assert.deepEqual(await ids("?unreviewed=1"), unseen);
+  });
+
+  coordinator.close();
+  ({ service, coordinator } = openService(dir, () => clock.value, options));
+  await assertNewWords();
+  assert.deepEqual(await ids("?retired=1&new=1&unreviewed=1"), [first.envelope.id, retired.envelope.id]);
+
+  coordinator.close();
+  const old = new DatabaseSync(path);
+  old.exec("DROP TABLE IF EXISTS first_definitions");
+  old.close();
+  ({ service, coordinator } = openService(dir, () => clock.value, options));
+  await assertNewWords();
+});
+
+test("first definition index skips an inert offline record on insert and upgrade", async (context) => {
+  const dir = await directory("jvc-recent-inert-");
+  context.after(() => rm(dir, { recursive: true, force: true }));
+  const clock = { value: 10_000 };
+  const writer = new Writer(clock);
+  const author = new Uint8Array(32).fill(86);
+  const root = new Uint8Array(32).fill(87);
+  const view = writer.sign(root, { kind: "view.publish", parents: [] }, viewBody(root));
+  const options = { selectedView: view.envelope.id };
+  let { service, coordinator, path } = openService(dir, () => clock.value, options);
+  context.after(() => coordinator.close());
+  await writer.post(service, view, clock.value + 1000);
+
+  const inert = {
+    envelope: signHeader(author, {
+      version: 1,
+      issuer: identityFromSeed(author),
+      previous: [],
+      nonce: "1".padStart(32, "0"),
+      action: null,
+      content: null,
+    } as unknown as Header),
+    body: null,
+  };
+  const admitted = await service.admitMany([utf8(JSON.stringify(inert))]);
+  assert.equal(admitted.receipts[0].admission, "accepted");
+  assert.equal(admitted.receipts[0].interpretation, "inert");
+
+  const defined = writer.define(author, "jbovlackuinertaa", "defined after inert");
+  await writer.post(service, defined, clock.value + 2000);
+  const word = defined.envelope.header.action.word as string;
+  const check = async () => {
+    assert.notEqual(await coordinator.getEvent(inert.envelope.id), null);
+    assert.notEqual(await coordinator.getEvent(defined.envelope.id), null);
+    const db = new DatabaseSync(path);
+    try {
+      const indexed = db
+        .prepare("SELECT word, event FROM first_definitions ORDER BY position")
+        .all()
+        .map((row) => ({ word: String(row.word), event: String(row.event) }));
+      assert.deepEqual(indexed, [{ word, event: defined.envelope.id }]);
+    } finally {
+      db.close();
+    }
+    const { response, payload } = await readRecent(service, "?new=1");
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      (payload.items as { event: string }[]).map(({ event }) => event),
+      [defined.envelope.id],
+    );
+  };
+  await check();
+
+  coordinator.close();
+  const old = new DatabaseSync(path);
+  old.exec("DROP TABLE IF EXISTS first_definitions");
+  old.close();
+  ({ service, coordinator } = openService(dir, () => clock.value, options));
+  await check();
 });

@@ -80,10 +80,10 @@ test("an upgrade keeps the data, and a failed upgrade changes nothing", async ({
       (error: Error) => [error.constructor.name, error.message],
     );
     indexedDB.deleteDatabase(name);
-    return { before, ran, failure, afterFailure, upgraded, old };
+    return { before, ran, failure, afterFailure, upgraded, old, baseVersion: databaseSteps.length };
   });
   expect(result.before).toMatchObject({
-    version: 1,
+    version: result.baseVersion,
     draft: { version: 2, spelling: "cukta" },
     theme: "dark",
   });
@@ -91,7 +91,7 @@ test("an upgrade keeps the data, and a failed upgrade changes nothing", async ({
   expect(result.failure).toContain("Local storage did not open.");
   expect(result.afterFailure).toEqual(result.before);
   expect(result.upgraded).toEqual({
-    version: 2,
+    version: result.baseVersion + 1,
     stores: [...result.before.stores, "next"].sort(),
     draft: { version: 2, spelling: "cukta", added: true },
     theme: "dark",
@@ -123,9 +123,9 @@ test("a skipped database version runs each step after the previous one", async (
       const first = new LocalStore(name);
       await first.put("meta", "step-order", [1]);
       (await first.database).close();
-      if (incremental) (await new LocalStore(name, steps.slice(0, 2)).database).close();
+      if (incremental) (await new LocalStore(name, steps.slice(0, databaseSteps.length + 1)).database).close();
       const latest = new LocalStore(name, fail ? [
-        ...steps.slice(0, 2),
+        ...steps.slice(0, databaseSteps.length + 1),
         (db: IDBDatabase, tx: IDBTransaction) => {
           const work = step(3)(db, tx).then(() => {
             throw new Error("The last step failed.");
@@ -144,13 +144,13 @@ test("a skipped database version runs each step after the previous one", async (
     };
     const incremental = await read(true);
     const skipped = await read(false);
-    return { incremental, skipped, failed: await read(false, true) };
+    return { incremental, skipped, failed: await read(false, true), baseVersion: databaseSteps.length };
   });
-  expect(result.incremental).toEqual({ failure: null, version: 3, order: [1, 2, 3] });
+  expect(result.incremental).toEqual({ failure: null, version: result.baseVersion + 2, order: [1, 2, 3] });
   expect(result.skipped).toEqual(result.incremental);
   expect(result.failed).toEqual({
     failure: expect.stringContaining("Local storage did not open"),
-    version: 1,
+    version: result.baseVersion,
     order: [1],
   });
 });
@@ -202,19 +202,19 @@ test("a blocked upgrade reports the open tab and closes its late connection", as
     const message = await blocked.database.catch((error: Error) => error.message);
     db.close();
 
-    // A version 3 open would block if the first upgrade leaked its connection.
+    // The next open would block if the first upgrade leaked its connection.
     const retry = new LocalStore(name, [
       ...steps,
       (next: IDBDatabase) => next.createObjectStore("third"),
     ]);
     const latest = await retry.database;
-    const outcome = [message, latest.version, (await retry.preferences()).theme];
+    const outcome = [message, latest.version - databaseSteps.length, (await retry.preferences()).theme];
     latest.close();
     return outcome;
   });
   expect(outcome).toEqual([
     expect.stringContaining("Local storage is blocked by another open tab."),
-    3,
+    2,
     "dark",
   ]);
 });
@@ -385,9 +385,10 @@ test("an old tab signs nothing and sends no record after a newer version opens",
   await expect.poll(() => sent.length).toBe(1);
 
   const newer = await context.newPage();
-  // Start only the upgrade in this tab. The old app would try delivery too.
-  await newer.route("**/src/main.ts*", (route) => route.abort());
-  await newer.goto("/about");
+  await newer.route("**/database-upgrade-fixture", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Database upgrade</title>" }),
+  );
+  await newer.goto("/database-upgrade-fixture");
   await openNextVersion(newer);
   await expect(page.getByRole("alert")).toContainText("A newer version");
   const stored = () =>

@@ -1,4 +1,5 @@
 import { canonicalize, contentHash, utf8 } from "../../core/src/index.ts";
+import type { Evaluation } from "../../core/src/state-export.ts";
 
 /** One local fact that a qualifying event first arrived through the public write route. */
 export interface SubmissionFact {
@@ -45,11 +46,21 @@ export class RetainedBodyError extends Error {
 
 /** The list number, when `after` is present. Unknown names are ignored. */
 export function recentRequest(params: URLSearchParams):
-  | { ok: true; retired: boolean; after: number | null }
+  | {
+      ok: true;
+      retired: boolean;
+      newWords: boolean;
+      unreviewed: boolean;
+      after: number | null;
+    }
   | { ok: false; status: number; code: string; message: string } {
-  const retired = params.get("retired") === "1";
+  const filters = {
+    retired: params.get("retired") === "1",
+    newWords: params.get("new") === "1",
+    unreviewed: params.get("unreviewed") === "1",
+  };
   const after = params.get("after");
-  if (after === null) return { ok: true, retired, after: null };
+  if (after === null) return { ok: true, ...filters, after: null };
   const number = Number(after);
   if (!/^[1-9][0-9]*$/.test(after) || !Number.isSafeInteger(number))
     return {
@@ -58,7 +69,24 @@ export function recentRequest(params: URLSearchParams):
       code: "bad_cursor",
       message: "Recent cursor is invalid.",
     };
-  return { ok: true, retired, after: number };
+  return { ok: true, ...filters, after: number };
+}
+
+/** The site view resolves judgments by person, before score weights apply. */
+export function reviewedByOthers(
+  evaluation: Evaluation,
+  event: string,
+  issuer: string,
+): boolean {
+  const author = evaluation.lifecycle.key_actor[issuer] ?? issuer;
+  const judgments = evaluation.judgments as
+    | Record<string, Record<string, unknown>>
+    | null;
+  const current = judgments?.[event];
+  for (const actor in current)
+    if (actor !== author && (current[actor] === "bless" || current[actor] === "curse"))
+      return true;
+  return false;
 }
 
 /** Whether this completed snapshot shows the row. The check does not read a body. */
@@ -162,7 +190,7 @@ export function recentItem(
 export async function collectRecent<T>(
   read: (below: number | null, limit: number) => Promise<SubmissionRow[]>,
   below: number | null,
-  accept: (row: SubmissionRow) => boolean,
+  accept: (row: SubmissionRow) => boolean | Promise<boolean>,
   load: (row: SubmissionRow) => Promise<T>,
 ): Promise<{ items: T[]; next: number | null }> {
   const items: T[] = [];
@@ -177,7 +205,7 @@ export async function collectRecent<T>(
       if (items.length === RECENT_PAGE) break;
       examined += 1;
       last = row.number;
-      if (accept(row)) items.push(await load(row));
+      if (await accept(row)) items.push(await load(row));
     }
     seek = last;
     if (batch.length < need) return { items, next: null };

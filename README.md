@@ -12,12 +12,14 @@ The state export stores witness evidence once per account. An attributed publica
 The Node.js server stores records in local object files and SQLite. It admits signed records, issues receipts, evaluates snapshots, builds search packages, and serves the dictionary API. One transaction writes each accepted record and its snapshot version. Each signing key and each client network has a fair share of writes, and a writer that reaches a limit keeps its record for automatic retry. The operator can stop writes, refuse a key, or refuse a record body from a local policy file without a restart. The next restart removes refused bodies and their derived copies. The operator can also save the dictionary to one archive beside a running server and restore it offline to a new directory. A directory from an older build rebuilds its derived snapshot rows once at the first start. The `jvc` command reads, writes, validates, and merges dictionary carriers.
 
 The server API can page through the accepted signed envelopes for one key and snapshot, including during evaluation.
+The browser saves its current key's history as it reads each page. After an interruption, it resumes the load before it signs.
 
 The browser app covers reading, contributing, and personal ranking:
 
 - Anonymous lookup through server search or downloaded language packages, with Lojban morphology, compound cmavo matching, and glob and regular-expression patterns.
 - Word pages that show every definition under the selected view, with revision comparisons, source evidence, rafsi pairs, and reviewer details. The judgment arrows sign the action that they show. If own history changes that action, the browser asks the reader to try again.
 - The footer and an empty search link to recent submissions at `/recent`. That page lists new definitions, revisions, and rafsi claims in the order this server accepted them. A bulk load does not appear.
+  Readers can filter the list to new words or definitions and revisions that others have yet to review.
 - Local keys with encrypted backups, signed delivery with per-server receipts, and flows that hand a key over to a successor or mark it as compromised. If the browser cannot save a delivery result, the open tab keeps that exact result and retries only the local save. Within this tab, that recipient gets no new request until the save commits or a newer saved row supersedes the result. A validated acceptance needs no further POST to that recipient. Within this tab, automatic delivery honors Retry-After that the browser can read.
 - A guided authoring wizard and a full editor with accessible rich-text fields, a lujvo builder, and a gismu generator.
 - A personal view that ranks words in a Web Worker from the server's public ranking inputs and the reader's private trust choices.

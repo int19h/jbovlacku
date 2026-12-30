@@ -95,6 +95,12 @@ export async function settledWord(page: Page) {
   await expect(list).toHaveAttribute("data-headers", "ready");
   await expect(list.locator(":scope > .definition[data-state='pending']")).toHaveCount(0);
 }
+/** Waits until the person page finishes loading its activity list above the footer. */
+export async function settledPerson(page: Page) {
+  await expect(
+    page.locator('ol[aria-label="Recent activity"] + p > *').first(),
+  ).toBeAttached();
+}
 /** Navigates inside the app, keeping the in-memory key, by using the header search. */
 export async function openWord(page: Page, spelling: string) {
   await page.getByLabel("Search words and meanings").fill(spelling);

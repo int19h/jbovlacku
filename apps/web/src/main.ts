@@ -23,7 +23,7 @@ import {
 } from "./app/router.ts";
 import { OwnState, type App } from "./app/context.ts";
 import { applyTheme } from "./app/theme.ts";
-import { el, p, link, describe } from "./lib/dom.ts";
+import { button, el, p, link, describe } from "./lib/dom.ts";
 import { searchPage } from "./pages/search.ts";
 import { wordPage } from "./pages/word.ts";
 import { definitionPage } from "./pages/definition.ts";
@@ -128,7 +128,25 @@ async function start() {
   await sessionLoad;
   applyTheme(session.preferences.theme);
   const shell = buildShell(root, session, delivery);
-  const own = new OwnState(store, session, () => offlineSigning.value);
+  const historyText = el("p", { "aria-live": "polite" });
+  const retryHistory = button("Retry", () => own.retry(), { class: "btn" });
+  const historyNotice = el("section", {
+    class: "notice", "aria-label": "Signing history",
+    style: "width:calc(100% - 40px);max-width:64rem;margin:16px auto",
+  }, historyText, retryHistory);
+  historyNotice.hidden = true;
+  shell.main.before(historyNotice);
+  const own = new OwnState(store, session, () => offlineSigning.value, (status) => {
+    historyNotice.hidden = !status;
+    if (!status) return;
+    const messages = [status.cause ? "History load stopped." : "Loading your signing history."];
+    if (status.saved !== undefined)
+      messages.push(`Saved ${status.saved} ${status.saved === 1 ? "record" : "records"}.`);
+    if (status.cause) messages.push(status.cause);
+    if (status.saved !== undefined) messages.push("Signing waits until your history is ready.");
+    historyText.textContent = messages.join(" ");
+    retryHistory.hidden = !status.cause;
+  });
   const signer = new Signer(session, delivery, () => offlineSigning.value, own);
   const ranker = new Ranker(store, session);
   let preferenceMessage: string | undefined;

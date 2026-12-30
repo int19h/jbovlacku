@@ -779,6 +779,29 @@ test("revision details show comparison and receipt while the imported parent wai
   await expect(page.getByText("The signed parent could not be read. Its source rights are unavailable.")).toBeVisible();
 });
 
+test("incomplete sources after the Lensisku notice keep their editor row numbers on Publish", async ({ page }) => {
+  await createIdentity(page);
+  const parent = await publishRightsFixture(page, "import", [], "bavdu");
+  await page.goto(`/new/editor?revise=${encodeURIComponent(parent.id)}`);
+  await expect(page.getByLabel("Source 4 label", { exact: true })).toHaveValue(LENSISKU_NOTICE.label);
+  await page.getByRole("button", { name: "Add a source", exact: true }).click();
+  await page.getByLabel("Source 5 link", { exact: true }).fill("https://example.org/incomplete");
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(page).toHaveURL(/\/new\/publish$/);
+  await expect(page.getByText("Complete source 5 or remove it.")).toBeVisible();
+  await page.getByRole("link", { name: "Go to Source 5 label", exact: true }).click();
+  await expect(page).toHaveURL(/\/new\/editor$/);
+  await expect(page.getByLabel("Source 5 label", { exact: true })).toBeFocused();
+  // Also when the parent citation row is edited so Publish prepends a fresh citation.
+  await page.getByLabel("Source 1 record", { exact: true }).fill("");
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(page).toHaveURL(/\/new\/publish$/);
+  await expect(page.getByText("Complete source 5 or remove it.")).toBeVisible();
+  await page.getByRole("link", { name: "Go to Source 5 label", exact: true }).click();
+  await expect(page).toHaveURL(/\/new\/editor$/);
+  await expect(page.getByLabel("Source 5 label", { exact: true })).toBeFocused();
+});
+
 test("a standalone rafsi claim shows competing words, signs the claim with its pair blessing, and the rafsi page lists both", async ({
   page,
 }) => {
