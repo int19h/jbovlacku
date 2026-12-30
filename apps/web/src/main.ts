@@ -47,6 +47,7 @@ import { editorLoadError } from "./components/editor-load-error.ts";
 import {
   appendReadRetry,
   takeReadRetryAttempt,
+  watchReads,
 } from "./components/readretry.ts";
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
@@ -206,24 +207,40 @@ async function start() {
     recent: recentPage,
     review: unavailable("Review queue", "This server has no review queue."),
   };
+  const readingPages = new Set<Page>([
+    searchPage,
+    wordPage,
+    definitionPage,
+    rafsiPage,
+    recentPage,
+    personPage,
+    trustPage,
+  ]);
   let revision = 0;
+  let lastAddress: string | undefined;
   let controller = new AbortController();
   const render = async (
     route: Route,
-    options: { focusHeading: boolean; restoringHistory?: boolean },
+    options: Parameters<Parameters<typeof onNavigate>[0]>[1],
   ) => {
     const current = ++revision;
     controller.abort();
     controller = new AbortController();
     const signal = controller.signal;
+    const { again } = options;
+    const readRetryAttempt = takeReadRetryAttempt();
     // Keep save outcomes visible when a waiting navigation replaces the page.
     // A resumed action that returns the reader to its page also keeps its
     // announcement for that one render.
     const preserveStatus = session.preserveStatusOnce;
     session.preserveStatusOnce = false;
     if (!preserveStatus && shell.status.textContent !== preferenceMessage)
-      shell.announce("");
-    syncSearchField(shell, route);
+      shell.announce(again ? "The server is ready. This page reads again." : "");
+    const address = new URL(location.href);
+    address.searchParams.delete("fresh");
+    const samePage = lastAddress === address.href;
+    lastAddress = address.href;
+    if (!samePage) syncSearchField(shell, route);
     if (session.storageAvailable)
       void coreReady.then((ok) => {
         if (ok && current === revision) void delivery.invalidate();
@@ -234,14 +251,18 @@ async function start() {
     // The reader's focus choices during this render. It starts before the old
     // content leaves the page, and it ends with this render or on abort.
     const readerFocus = watchReaderFocus(main, signal);
+    // The page keeps its height and its scroll position while it reads again.
+    main.style.flexBasis = again ? `${main.offsetHeight}px` : "";
     main.replaceChildren();
     main.className = "";
     const context: RenderContext = {
       main,
       live: () => current === revision,
       signal,
-      readRetryAttempt: takeReadRetryAttempt(),
+      readRetryAttempt,
       restoringHistory: options.restoringHistory,
+      again,
+      samePage,
       focus: (target, options) =>
         current === revision && readerFocus.focus(target, options),
       title: (value) => {
@@ -264,6 +285,7 @@ async function start() {
           renderCoreUnavailable();
           return;
         }
+        watchReads(context, () => signer.signing > 0);
         const pairController = new AbortController();
         const abortPair = () => pairController.abort();
         signal.addEventListener("abort", abortPair, { once: true });
@@ -364,6 +386,7 @@ async function start() {
         );
         return;
       }
+      if (readingPages.has(page)) watchReads(context, () => signer.signing > 0);
       await page(route, context, app);
     } catch (error) {
       if (current === revision) {
@@ -382,7 +405,7 @@ async function start() {
         const heading = main.querySelector<HTMLElement>("h1");
         if (heading) {
           heading.tabIndex = -1;
-          heading.focus({ preventScroll: false });
+          heading.focus({ preventScroll: Boolean(again) });
         }
       }
     }
