@@ -12,9 +12,17 @@ test("package search survives fresh storage reads and invalidates same-snapshot 
     const store = new LocalStore("search-cache-r2");
     const writer = new LocalStore("search-cache-r2");
     const pkg = (text: string) => ({
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "a".repeat(64),
       entries: [
         {
+          issuer: "ed25519:" + "a".repeat(64),
+          notes: false,
+          rafsi: [],
+          attribution: null,
+          rafsi_complete: true,
+          search_status: "active",
           event: "jve1:" + "b".repeat(64),
           word: { language: "jbo", spelling: "klama" },
           language: "en",
@@ -122,6 +130,12 @@ test("session reads reuse one snapshot, pick up app and cross-tab writes, and ca
     const store = new LocalStore(dbName);
     const other = new LocalStore(dbName);
     const row = (id: string, spelling: string, text: string, lang = "en") => ({
+      issuer: "ed25519:" + "a".repeat(64),
+      notes: false,
+      rafsi: [],
+      attribution: null,
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + id.repeat(64),
       word: { language: "jbo", spelling },
       language: lang,
@@ -131,8 +145,9 @@ test("session reads reuse one snapshot, pick up app and cross-tab writes, and ca
       body: null,
     });
     const makePkg = (entries: unknown[]) => ({
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "a".repeat(64),
-      version: 1,
+      version: 3,
       entries,
     });
     const rawPut = async (value: unknown) => {
@@ -262,10 +277,17 @@ test("session reads reuse one snapshot, pick up app and cross-tab writes, and ca
       const tx = db.transaction("packages", "readwrite");
       tx.objectStore("packages").put(
         {
+          search_view: "jve1:" + "a".repeat(64),
           snapshot: "sha256:" + "a".repeat(64),
-          version: 1,
+          version: 3,
           entries: [
             {
+              issuer: "ed25519:" + "a".repeat(64),
+              notes: false,
+              rafsi: [],
+              attribution: null,
+              rafsi_complete: true,
+              search_status: "active",
               event: "jve1:" + "1".repeat(64),
               word: { language: "jbo", spelling: "cukta" },
               language: "en",
@@ -275,6 +297,12 @@ test("session reads reuse one snapshot, pick up app and cross-tab writes, and ca
               body: null,
             },
             {
+              issuer: "ed25519:" + "a".repeat(64),
+              notes: false,
+              rafsi: [],
+              attribution: null,
+              rafsi_complete: true,
+              search_status: "active",
               event: "jve1:" + "2".repeat(64),
               word: { language: "jbo", spelling: "klama" },
               language: "en",
@@ -334,6 +362,8 @@ test("another tab invalidates the retained package and its worker index", async 
     const store = new LocalStore("search-tab-r2");
     (window as any).packageReader = store;
     await store.put("packages", "en", {
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "a".repeat(64),
       entries: [],
     });
@@ -363,7 +393,7 @@ test("a failed worker preparation can retry the same package object", async ({
     const { searchPackage } = await import(
       String("/src/data/package-search.ts")
     );
-    const pkg = { snapshot: "invalid", entries: [] };
+    const pkg = { version: 3, search_view: "jve1:" + "a".repeat(64), snapshot: "invalid", entries: [] };
     let rejected = false;
     try {
       await searchPackage(pkg, "en", ["klama"]);
@@ -398,7 +428,7 @@ test("package writes and deletion work on a plain HTTP origin", async ({
   const result = await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const store = new LocalStore("http-package-r2");
-    await store.put("packages", "en", { snapshot: "example", entries: [] });
+    await store.put("packages", "en", { version: 3, search_view: "jve1:" + "a".repeat(64), snapshot: "example", entries: [] });
     const saved = await store.get("packages", "en");
     await store.delete("packages", "en");
     return {
@@ -423,6 +453,8 @@ test("a valid local package never uploads its query after a worker startup failu
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "en", {
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "a".repeat(64),
       entries: [],
     });
@@ -477,8 +509,16 @@ test("stored-package search keeps a prefix-shaped compound after ordinary prefix
       String("/src/data/package-search.ts")
     );
     const pkg = {
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "a".repeat(64),
       entries: ["sefa'e", "selbri", "se'a", "se"].map((spelling, index) => ({
+        issuer: "ed25519:" + "a".repeat(64),
+        notes: false,
+        rafsi: [],
+        attribution: null,
+        rafsi_complete: true,
+        search_status: "active",
         event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
         word: { language: "jbo", spelling },
         language: "en",
@@ -531,7 +571,6 @@ test("download, saved cache, and search worker retain the package view once", as
         (entry: { search_status?: unknown }) => entry.search_status,
       ),
       known: hits.allLojban,
-      downgrade: pkg.downgrade,
     };
   });
   expect(result.view).toMatch(/^jve1:[a-f0-9]{64}$/);
@@ -545,7 +584,6 @@ test("download, saved cache, and search worker retain the package view once", as
     ),
   ).toBe(true);
   expect(result.known).toBe(true);
-  expect(result.downgrade).toBeNull();
 });
 
 test("a zero-unit transfer checks list shapes first and walks no attribution dates", async ({ page }) => {
@@ -580,6 +618,8 @@ test("a zero-unit transfer checks list shapes first and walks no attribution dat
         },
       );
     const rawEntries = Array.from({ length: 100 }, (_, index) => ({
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling: "broda" },
       language: "en",
@@ -604,7 +644,7 @@ test("a zero-unit transfer checks list shapes first and walks no attribution dat
         return Reflect.get(target, prop, receiver);
       },
     });
-    const pkg = { snapshot: "sha256:" + "a".repeat(64), version: 2, entries };
+    const pkg = { search_view: "jve1:" + "a".repeat(64), snapshot: "sha256:" + "a".repeat(64), version: 3, entries };
     try {
       await searchPackage(pkg as never, "en", ["book"], { workLimit: 0 });
       return { refused: false, rowReads, dateOwnKeys, dateReads };
@@ -653,6 +693,8 @@ test("a zero-unit transfer checks list shapes first and walks no attribution dat
         },
       );
     const entries = Array.from({ length: 100 }, (_, index) => ({
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling: "broda" },
       language: "en",
@@ -672,7 +714,7 @@ test("a zero-unit transfer checks list shapes first and walks no attribution dat
     }));
     try {
       await searchPackage(
-        { snapshot: "sha256:" + "a".repeat(64), version: 2, entries } as never,
+        { search_view: "jve1:" + "a".repeat(64), snapshot: "sha256:" + "a".repeat(64), version: 3, entries } as never,
         "en",
         ["book"],
         { workLimit: 50 },
@@ -700,6 +742,8 @@ test("a zero-unit transfer checks list shapes first and walks no attribution dat
         Array.from({ length: 128 }, (_, index) => [`d${index}`, "2020-01-01"]),
       );
     const entries = Array.from({ length: 100 }, (_, index) => ({
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling: "broda" },
       language: "en",
@@ -718,7 +762,7 @@ test("a zero-unit transfer checks list shapes first and walks no attribution dat
       },
     }));
     const hits = await searchPackage(
-      { snapshot: "sha256:" + "a".repeat(64), version: 2, entries } as never,
+      { search_view: "jve1:" + "a".repeat(64), snapshot: "sha256:" + "a".repeat(64), version: 3, entries } as never,
       "en",
       ["book"],
     );
@@ -746,7 +790,7 @@ test("a malformed saved package reports an invalid package", async ({
     const attempt = async (entries: unknown) => {
       try {
         const outcome = await searchPackage(
-          { snapshot, version: 1, entries } as never,
+          { search_view: "jve1:" + "a".repeat(64), snapshot, version: 3, entries } as never,
           "en",
           ["book"],
         );
@@ -800,7 +844,8 @@ test("a cold request does not copy other pending transfers", async ({
     for (let index = 0; index <= count; index++) {
       const language = `en-x-p${index}`;
       await store.put("packages", language, {
-        version: 1,
+        search_view: "jve1:" + "a".repeat(64),
+        version: 3,
         snapshot: "sha256:" + "a".repeat(64),
         entries: [],
       });
@@ -867,10 +912,17 @@ test("an over-cap query is refused before any detector or transfer", async ({
   const result = await page.evaluate(async () => {
     const { searchPackage } = await import(String("/src/data/package-search.ts"));
     const pkg = {
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "b".repeat(64),
-      version: 1,
+      version: 3,
       entries: [
         {
+          issuer: "ed25519:" + "a".repeat(64),
+          notes: false,
+          rafsi: [],
+          attribution: null,
+          rafsi_complete: true,
+          search_status: "active",
           event: "jve1:" + "1".repeat(64),
           word: { language: "jbo", spelling: "broda" },
           language: "en",
@@ -931,8 +983,9 @@ test("an over-cap query on an invalid package reports the invalid package", asyn
       String("/src/data/package-search.ts")
     );
     const pkg = {
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "c".repeat(64),
-      version: 2,
+      version: 3,
       entries: [null],
     };
     try {
@@ -976,10 +1029,17 @@ test("a retry sends the strings that passed the length check", async ({
       return originalPost.apply(this, args);
     };
     const pkg = {
-      version: 1,
+      search_view: "jve1:" + "a".repeat(64),
+      version: 3,
       snapshot: "sha256:" + "d".repeat(64),
       entries: [
         {
+          issuer: "ed25519:" + "a".repeat(64),
+          notes: false,
+          rafsi: [],
+          attribution: null,
+          rafsi_complete: true,
+          search_status: "active",
           event: "jve1:" + "2".repeat(64),
           word: { language: "jbo", spelling: "cukta" },
           language: "en",
@@ -1039,10 +1099,17 @@ test("a grouped rafsi query completes after lowercasing expands it", async ({
       String("/src/data/package-search.ts")
     );
     const pkg = {
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "b".repeat(64),
-      version: 1,
+      version: 3,
       entries: [
         {
+          issuer: "ed25519:" + "a".repeat(64),
+          notes: false,
+          rafsi: [],
+          attribution: null,
+          rafsi_complete: true,
+          search_status: "active",
           event: "jve1:" + "1".repeat(64),
           word: { language: "jbo", spelling: "broda" },
           language: "en",

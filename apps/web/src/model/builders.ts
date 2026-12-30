@@ -20,7 +20,7 @@ import {
 import type { CachedPackage } from "../data/search.ts";
 import type { LocalStore } from "../data/store.ts";
 import {
-  isV2,
+
   PackageValidationError,
   savedPackage,
   savedRafsiUnion,
@@ -346,7 +346,7 @@ export function componentId(): string {
 }
 export interface PackageInventory {
   snapshot: string | null;
-  /** Every rafsi claim in the package, across every word type. Empty for version 1 packages. */
+  /** Every rafsi claim in the package, across every word type. */
   claims: RafsiInventoryClaim[];
   gismu: { spelling: string; word: string }[];
   /** Whether the package carries rafsi claims at all. */
@@ -361,7 +361,7 @@ export interface PackageInventory {
 }
 /** The saved packages that the wizard pages can read. */
 export interface SavedPackages {
-  /** Packages whose headers passed, sorted by version and then by number of rows. */
+  /** Packages whose headers passed, sorted by number of rows. */
   packages: SavedLanguagePackage[];
   /** True when a saved package failed its header check. */
   invalid: boolean;
@@ -400,7 +400,6 @@ export async function savedPackages(
   }
   packages.sort(
     ({ pkg: a }, { pkg: b }) =>
-      (b.version ?? 1) - (a.version ?? 1) ||
       b.entries.length - a.entries.length,
   );
   return { packages, invalid };
@@ -451,7 +450,7 @@ export function inventoryFromPackage(
   const claims = new Map<string, RafsiInventoryClaim>();
   const gismu = new Map<string, string>();
   const incomplete = new Map<string, string>();
-  let hasClaims = false;
+
   requirePackageListShapes(pkg);
   const readRow = savedRowReader(pkg, language, undefined, true);
   const countRafsi = savedRafsiUnion();
@@ -478,10 +477,8 @@ export function inventoryFromPackage(
   for (const row of pkg.entries) {
     const entry = readRow(row);
     const isGismu = entry.classification.kind === "gismu";
-    const isVersion2 = isV2(entry);
-    const rafsiList = isVersion2 ? entry.rafsi : [];
-    const isIncomplete = isVersion2 && entry.rafsi_complete === false;
-    if (isVersion2) hasClaims = true;
+    const rafsiList = entry.rafsi;
+    const isIncomplete = !entry.rafsi_complete;
     if (isGismu || rafsiList.length > 0 || isIncomplete) {
       wordIds.add(entry.word.spelling, {
         entry,
@@ -499,7 +496,7 @@ export function inventoryFromPackage(
     snapshot: pkg.snapshot,
     claims: [...claims.values()],
     gismu: [...gismu.entries()].map(([word, spelling]) => ({ spelling, word })),
-    hasClaims,
+    hasClaims: pkg.entries.length > 0,
     incompleteWords: [...incomplete.entries()].map(([word, spelling]) => ({
       word,
       spelling,
