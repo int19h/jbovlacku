@@ -462,7 +462,7 @@ export async function personPage(
   }
   main.append(el("h2", { class: "section", text: "Recent" }));
   const list = el("ol", { "aria-label": "Recent activity" });
-  const more = el("div", { class: "pagination-end", style: "margin-top:6px" });
+  const more = el("p", { class: "pagination-end", style: "margin-top:6px" });
   main.append(list, more);
   let after: string | null = null;
   let loading = false;

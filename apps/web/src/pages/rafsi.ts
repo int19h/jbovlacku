@@ -492,7 +492,7 @@ export async function rafsiPage(
         ),
       );
   const cards = el("div");
-  const moreLine = el("div", { class: "meta pagination-end" });
+  const moreLine = el("p", { class: "meta pagination-end" });
   let shown = 0;
   let loading = false;
   const render = async (limit: number, control?: EventTarget | null) => {
