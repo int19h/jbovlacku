@@ -1250,7 +1250,7 @@ test("an interrupted chain waits for history in both offline signing paths", asy
   await page.getByRole("link", { name: /^Report / }).click();
   const compromiseNotice = page.locator("main .notice");
   await expect(compromiseNotice).toHaveText(
-    'Could not check the history. This browser has not finished loading this key\'s history. Clear "Sign from history saved in this browser only" on Your key and connect. Try again.',
+    'This browser has not finished loading this key\'s history. Clear "Sign from history saved in this browser only" on Your key and connect.',
   );
   await expect(compromiseNotice).not.toContainText(/missing|server/i);
   await expect(page.getByRole("button", { name: "Sign the notice" })).toHaveCount(0);

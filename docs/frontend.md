@@ -1977,7 +1977,7 @@ Planned handover requires the old key and a fresh new key. The app generates and
 It then loads the old key's accepted signed records from the configured peers and shows any known conflicts.
 Handover, acceptance recovery, and an online theft notice save each page before asking for the next. Each request has its own time limit. The pages show progress, Stop, and a reason with Retry if a check stops.
 Each server keeps its own saved position. An interrupted check of another server keeps its pages separate from the history used for ordinary signing. The online check asks every configured server. A peer that answered during this check and failed later leaves it incomplete, even if its snapshot expired. The page can ask for approval to proceed without a peer only when that peer gave no answer at all, and only for an ordinary handover.
-Only a complete home server read confirms that a key's saved history is complete. A saved gap stays visible in handover and theft reporting. With “Sign from history saved in this browser only”, those pages read the saved history without asking a server.
+Only a complete home server read confirms that a key's saved history is complete. A saved gap stays visible in handover and theft reporting. With “Sign from history saved in this browser only”, those pages read the saved history without asking a server. The theft report page can show saved records while the history is unfinished. The cutoff preview and signing wait for a complete history.
 The preview states that transfer retires the old key and that conflicting transfers suspend automatic continuity.
 It also states that unseen concurrent old-key actions lose ordinary authority. The client searches local history and configured peers before signing lifecycle events.
 
