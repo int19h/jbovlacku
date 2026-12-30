@@ -548,7 +548,7 @@ test("every damaged part fails its own check, the same for check and restore", a
   const flipped = Buffer.from(bytes);
   flipped[flipped.length >> 1] ^= 255;
   for (const [name, check, damage] of [
-    ["cut file", "complete file", bytes.subarray(0, 5000)],
+    ["cut file", "complete file", bytes.subarray(0, bytes.length >>> 1)],
     ["cut content", "complete file", gzipSync(raw.subarray(0, raw.length - 9))],
     ["empty file", "complete file", Buffer.alloc(0)],
     ["not an archive", "complete file", Buffer.from("not an archive")],
@@ -893,7 +893,7 @@ test("a write that the disk refuses fails the command and changes nothing else",
   context.after(() => spending.close());
   const archive = join(work, "a");
   // A file size limit makes the kernel refuse a write in the middle.
-  const small = command([archive], { JVC_DATA_DIR: directory }, "ulimit -f 4;");
+  const small = command([archive], { JVC_DATA_DIR: directory }, "ulimit -f 1;");
   assert.equal(small.status, 1, small.stderr);
   assert.match(small.stderr, /EFBIG/);
   assert.deepEqual(readdirSync(work).filter((name) => name.startsWith("a")), []);
