@@ -1,14 +1,14 @@
 import { LENSISKU_LICENSE, LENSISKU_NOTICE, LENSISKU_ORIGIN } from "../../../../packages/core/src/lensisku-rights.ts";
 import type { DefinitionBody, SourceReference } from "./types.ts";
 
-export const isLensiskuNotice = (source: SourceReference) =>
-  source.locator === LENSISKU_NOTICE.locator || source.label === LENSISKU_NOTICE.label;
+export const sameSourceReference = (a: SourceReference, b: SourceReference) =>
+  a.label === b.label && a.url === b.url && a.event === b.event && a.locator === b.locator;
 
-export function hasExactNotice(sources: SourceReference[]): boolean {
-  const notices = sources.filter(isLensiskuNotice);
-  return notices.length === 1 && Object.entries(LENSISKU_NOTICE)
-    .every(([key, value]) => notices[0][key as keyof SourceReference] === value);
-}
+export const isLensiskuNotice = (source: SourceReference) =>
+  sameSourceReference(source, LENSISKU_NOTICE);
+
+export const hasExactNotice = (sources: SourceReference[]) =>
+  sources.filter(isLensiskuNotice).length === 1;
 
 export function importsWithNotice(body: DefinitionBody | null, origin: unknown): boolean {
   return origin === "import" && body?.legacy?.source === LENSISKU_ORIGIN &&

@@ -2228,11 +2228,15 @@ test("a revision of an imported parent that already carries the rights reference
   for (const notices of [
     [{ ...LENSISKU_RIGHTS_REFERENCE, label: "A different claim" }],
     [{ ...LENSISKU_RIGHTS_REFERENCE, url: "https://example.org/notice" }],
+    [{ ...LENSISKU_RIGHTS_REFERENCE, event: parentId }],
     [LENSISKU_RIGHTS_REFERENCE, LENSISKU_RIGHTS_REFERENCE],
   ]) {
     const unverified = { ...parent, sources: [parent.sources[0], ...notices] };
     const revision = draftFromBody(unverified, parentId, "import");
-    assert.deepEqual(revision.sources, draft.sources.slice(0, 2));
+    assert.deepEqual(revision.sources, [
+      ...draft.sources.slice(0, 2),
+      ...(notices.length === 1 ? notices : []),
+    ]);
   }
   for (const source of ["https://lensisku.lojban.org.example", "https://lensisku.lojban.org"]) {
     const unknown = {

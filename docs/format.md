@@ -931,7 +931,9 @@ Its parent link retains the imported publication, including the original author 
 Cite the exact imported publication in `sources` by event ID. Verify its envelope and body.
 Copy the notice once only from an imported definition whose `legacy.source` is exactly `https://lensisku.lojban.org`.
 Require `lensisku-list-fidelity-v3` or `lensisku-sql-fidelity-v3`, the expression and URL above, and exactly one matching rights reference in that body.
-Otherwise leave the source rights unknown and omit the notice. The contributor releases only their own text under CC0 1.0.
+A reference counts as the notice only when all four fields match after defaults. Keep every other reference as an ordinary citation, even if it shares a field with the notice.
+The reference client sets the notice from the authenticated parent. If the parent does not qualify, leave the source rights unknown and omit exact notice references.
+The contributor releases only their own text under CC0 1.0.
 Prototype fixtures declare their own rights and do not establish rights for real source content.
 
 ### Example of a structured definition

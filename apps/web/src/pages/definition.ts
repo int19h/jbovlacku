@@ -130,6 +130,7 @@ export async function definitionPage(
     return;
   }
   const definition = record as LoadedRecord<DefinitionBody>;
+  const parents = (definition.envelope.header.action.parents as string[] | undefined) ?? [];
   const spelling = definition.body?.word.spelling;
   const comparing =
     route.params.has("compare") && eventId(route.params.get("compare") ?? "");
@@ -173,7 +174,7 @@ export async function definitionPage(
   const siblings: LoadedRecord<DefinitionBody>[] = [];
   if (word)
     await Promise.all(
-      word.definitions.map(async (sibling) => {
+      word.definitions.filter((sibling) => !parents.includes(sibling)).map(async (sibling) => {
         try {
           siblings.push(await loadDefinition(sibling, word!.snapshot));
         } catch {}
@@ -282,27 +283,30 @@ export async function definitionPage(
         "small",
       ),
     );
-  if (definition.body && definition.envelope.header.action.origin === "native")
-    for (const parentId of definition.envelope.header.action.parents as string[]) {
-      if (!definition.body.sources.some((source) => source.event === parentId)) continue;
-      const parent = await loadDefinition(parentId, undefined, { signal: context.signal }).catch(() => null);
+  const sources = definition.body?.sources;
+  const citedParents = parents.filter((parent) => sources?.some((source) => source.event === parent));
+  if (sources && citedParents.length && definition.envelope.header.action.origin === "native") {
+    const rights = el("p", { role: "status", class: "meta", text: "Checking the parent’s source rights." });
+    main.append(rights);
+    void Promise.all(citedParents.map((parent) => loadDefinition(parent).catch(() => null))).then((records) => {
       if (!context.live()) return;
-      if (parent?.envelope.header.action.origin !== "import" ||
-          parent.envelope.header.action.kind !== "definition.publish") continue;
-      main.append(
-        p(importRightsMessage(importsWithNotice(parent.body, "import") && hasExactNotice(definition.body.sources)), "meta"),
-        el("p", { class: "meta" }, text("Imported publication signed by "), identityLink(parent.envelope.header.issuer)),
-      );
-      break;
-    }
+      const imported = records.find((record) => record?.envelope.header.action.origin === "import" &&
+        record.envelope.header.action.kind === "definition.publish");
+      if (imported?.body)
+        rights.textContent = importRightsMessage(importsWithNotice(imported.body, "import") && hasExactNotice(sources));
+      else if (imported || records.includes(null))
+        rights.textContent = "The signed parent could not be read. Its source rights are unavailable.";
+      else rights.remove();
+      if (imported)
+        rights.after(el("p", { class: "meta" }, text("Imported publication signed by "), identityLink(imported.envelope.header.issuer)));
+    });
+  }
+  const receipt = showReceipt();
   const compareTo = route.params.get("compare");
   if (compareTo && eventId(compareTo)) {
     try {
       const parent = await loadDefinition(compareTo);
       if (!context.live()) return;
-      const parents =
-        (definition.envelope.header.action.parents as string[] | undefined) ??
-        [];
       const isParent = parents.includes(compareTo);
       main.append(comparison(parent, definition, isParent));
       // The lead names only the outcome that the page shows below it.
@@ -316,7 +320,7 @@ export async function definitionPage(
         main.append(p(`Comparison unavailable: ${describe(error)}`, "notice"));
     }
   }
-  await showReceipt();
+  await receipt;
 }
 /** Side-by-side comparison of two revisions' changed fields. */
 export function comparison(

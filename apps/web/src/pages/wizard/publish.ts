@@ -1,6 +1,6 @@
 import { LENSISKU_NOTICE } from "../../../../../packages/core/src/lensisku-rights.ts";
 import {
-  hasExactNotice, importCitation, importRightsMessage, importsWithNotice, isLensiskuNotice,
+  importCitation, importRightsMessage, importsWithNotice, isLensiskuNotice,
 } from "../../model/import-rights.ts";
 import { kindLabel } from "../../model/types.ts";
 import { detectWord } from "../../model/typed-headword.ts";
@@ -185,19 +185,13 @@ export async function publishPage(
   }
   const parentOrigin = parent?.envelope.header.action.origin;
   const imported = parentOrigin === "import";
-  const conflictingNotice = Boolean(parent && draft.sources.some(isLensiskuNotice) &&
-    !hasExactNotice(draft.sources));
-  const verifiedNotice = !conflictingNotice && importsWithNotice(parent?.body ?? null, parentOrigin);
+  const verifiedNotice = importsWithNotice(parent?.body ?? null, parentOrigin);
   const previewBody = () => {
     const sources = parent ? draft.sources.filter((source) => !isLensiskuNotice(source)) : draft.sources;
     if (imported && !sources.some((source) => source.event === parentId))
       sources.unshift(importCitation(parentId));
     if (verifiedNotice) sources.push({ ...LENSISKU_NOTICE });
-    const prepared = draftToBody({ ...draft, sources });
-    if (conflictingNotice) prepared.problems.push({
-      field: "sources", message: "Remove the conflicting Lensisku notice before publishing.", blocking: true,
-    });
-    return prepared;
+    return draftToBody({ ...draft, sources });
   };
   let { body, problems, wordId, claims: prepared } = previewBody();
   let blocking = problems.filter((pr) => pr.blocking);

@@ -75,7 +75,7 @@ export default defineConfig({
     {
       name: "firefox-authoring",
       testMatch: /authoring\.test\.ts/,
-      grep: /a first-time contributor writes a short literal definition|the full editor preserves every structured field/,
+      grep: /a first-time contributor writes a short literal definition|the full editor preserves every structured field|revision details show comparison and receipt/,
       use: { browserName: "firefox" },
     },
     {
