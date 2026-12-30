@@ -2897,3 +2897,21 @@ test("exact conversion stays readable without automatic spelling recognition", a
   await expect(page.locator("article .score:not(.unavailable)")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
 });
+
+test("context belongs in details after numbered places and in an empty strip", async ({ page }) => {
+  await page.goto("/");
+  const records = await build(page, definitionRecord, make => [[], [{ index: 1 }]].map((places, i) =>
+    make(71 + i, i, { language: "jbo", spelling: "du" }, "en", {
+      frame: { role: "predicate", arity: { mode: "context" }, places },
+    })));
+  await serveWord(page, records, wordPatch("du", records.map((r: any) => r.envelope.id).sort()));
+  await page.goto("/word/du");
+  await settledWord(page);
+  for (const [i, record] of records.entries()) {
+    const card = page.locator(`article[data-key="${record.envelope.id}"]`);
+    if (i) await expect(card.locator(".place-strip")).not.toContainText("context");
+    else await expect(card.locator(".place-strip")).toHaveText("places depend on context");
+    await card.getByText("Places in detail").click();
+    await expect(card).toContainText("Frame: predicate, depends on context.");
+  }
+});
