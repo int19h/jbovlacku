@@ -44,11 +44,12 @@ const v2Row = (over: Record<string, unknown> = {}) => ({
   rafsi: ["cuk"],
   rafsi_complete: true,
   attribution: null,
+  search_status:"active",
   ...over,
 });
 const pkg = (entries: unknown[], over: Record<string, unknown> = {}) => ({
   snapshot: "sha256:" + "a".repeat(64),
-  version: 2,
+  version: 3, search_view:"jve1:"+"a".repeat(64),
   entries,
   ...over,
 });
@@ -87,7 +88,6 @@ test("the reported malformed saved values are unusable", () => {
   rejects(pkg([null]));
   rejects("package");
   rejects([]);
-  rejects({ entries: [] });
   rejects(pkg([v2Row({ rafsi: undefined })].map(strip)));
   rejects(
     pkg([v2Row({ word: { language: "jbo", spelling: "cukta", extra: 1 } })]),
@@ -96,7 +96,7 @@ test("the reported malformed saved values are unusable", () => {
   rejects(pkg([v1Row({ glosses: [null] })]));
   rejects(pkg([v2Row({ rafsi: [1] })]));
   rejects(pkg([v2Row({ rafsi_complete: "no" })]));
-  rejects(pkg([], { version: 3 }));
+  for (const version of [undefined, 1, 2]) assert.throws(()=>readAll(pkg([], {version})), /Download a new search package/);
 });
 
 /** Drops fields whose value is undefined, as a stored row has none. */
@@ -109,14 +109,8 @@ function strip(row: Record<string, unknown>) {
 test("every package that the search worker accepts is usable", () => {
   const view = "jve1:" + "9".repeat(64);
   const accepted = [
-    pkg([], { version: undefined }),
-    { snapshot: "sha256:" + "a".repeat(64), entries: [v1Row()] },
-    pkg([v1Row()], { version: 1 }),
     pkg([v2Row()]),
-    pkg([v2Row({ rafsi_complete: undefined })].map(strip)),
-    pkg([v2Row()], { downgrade: null }),
     pkg([v2Row({ search_status: "active" })], { search_view: view }),
-    pkg([v2Row({ search_status: { view, status: "retired" } })]),
   ];
   for (const value of accepted) {
     assert.ok(workerAccepts(value), JSON.stringify(value));
@@ -145,7 +139,7 @@ test("the rule and the worker agree on every field of a package and its rows", (
     ["x"],
   ];
   const cases: [string, unknown][] = [];
-  for (const base of [pkg([v1Row()], { version: 1 }), pkg([v2Row()])]) {
+  for (const base of [pkg([v2Row()])]) {
     for (const field of Object.keys(base))
       for (const value of odd)
         cases.push([`package.${field}`, strip({ ...base, [field]: value })]);
@@ -234,7 +228,7 @@ test("the rule and the worker agree on every field of a package and its rows", (
       "row.search_status",
       pkg([v2Row({ search_status: status })], { search_view: view }),
     ]);
-  for (const status of [{ view, status: "unknown" }, { view }, "active"])
+  for (const status of [{ view, status: "unknown" }, { view }, {view,status:"active"}])
     cases.push(["row.search_status", pkg([v2Row({ search_status: status })])]);
   const over = pkg([
     v2Row({ rafsi: Array.from({ length: 65 }, (_, i) => `r${i}`) }),
@@ -349,9 +343,9 @@ test("the best usable package is chosen as on main", async () => {
   );
   assert.deepEqual(
     read.packages.map(({ pkg }) => pkg),
-    [large, small, v1],
+    [large, small],
   );
-  assert.equal(read.invalid, false);
+  assert.equal(read.invalid, true);
   assert.deepEqual(
     await builders.savedPackages({
       listPackages: async () => {
@@ -566,6 +560,17 @@ test("samePackageStructure detects holes, extra array keys, order changes, and s
   const equal = structuredClone(base);
   const budget = () => new SearchRequestBudget(searchMetrics());
   assert.equal(samePackageStructure(equal, base, budget()), true);
+
+  // A permitted spelling without a gloss differs from an absent key.
+  const gloss = { language: "en", text: "book", sense: "volume" };
+  const converted = pkg([v2Row({ conversions: { se: [], te: [gloss] } })]);
+  assert.ok(workerAccepts(converted));
+  const clone = structuredClone(converted);
+  assert.equal(samePackageStructure(clone, converted as never, budget()), true);
+  gloss.sense = "work";
+  assert.equal(samePackageStructure(clone, converted as never, budget()), false);
+  const fewer = pkg([v2Row({ conversions: { te: [gloss] } })]);
+  assert.equal(samePackageStructure(fewer, converted as never, budget()), false);
 
   // Changed row order.
   const swapped = pkg([
@@ -1391,13 +1396,13 @@ test("samePackageStructure rejects cyclic own array properties and cyclic object
   );
 });
 
-test("validateEntry and validateCachedPackage reject an empty array carrying version 2 row fields and search_status", () => {
+test("validateEntry and validateCachedPackage reject an empty array carrying package row fields and search_status", () => {
   const view = "jve1:" + "9".repeat(64);
   const perRowArray = Object.assign([], v2Row(), {
     search_status: { view, status: "active" },
   });
   assert.throws(
-    () => search.validateEntry(perRowArray, "en", 2),
+    () => search.validateEntry(perRowArray, "en", view),
     { message: saved.INVALID_PACKAGE_MESSAGE },
   );
   assert.throws(
@@ -1409,14 +1414,14 @@ test("validateEntry and validateCachedPackage reject an empty array carrying ver
     search_status: "active",
   });
   assert.throws(
-    () => search.validateEntry(compactArray, "en", 2, view),
+    () => search.validateEntry(compactArray, "en", view),
     { message: saved.INVALID_PACKAGE_MESSAGE },
   );
   assert.throws(
     () =>
       search.validateCachedPackage(
         {
-          version: 2,
+          version: 3,
           snapshot: "sha256:" + "a".repeat(64),
           search_view: view,
           entries: [compactArray],
@@ -1468,7 +1473,7 @@ test("searchPackage does not scan unrelated queued transfers during lookup or cl
     const requests: Promise<unknown>[] = [];
     const run = (index: number) =>
       searchPackage(
-        { snapshot: "sha256:" + "a".repeat(64), entries: [] },
+        { version:3, search_view:"jve1:"+"a".repeat(64), snapshot: "sha256:" + "a".repeat(64), entries: [] },
         `en-x-q${index}`,
         [],
         { workLimit: 0 },
@@ -2166,7 +2171,7 @@ test("samePackageStructure requires exact container prototypes and accepts unmod
     ["shared-long-date", pkg(Array.from({ length: 128 }, (_, i) => makeRow(i, { attribution: { source: "fixture", author: null, account: null, dates: sharedLongDate } })))],
     ["shared-selmaho-22", pkg(Array.from({ length: 128 }, (_, i) => makeRow(i, { classification: { kind: "cmavo", selmaho: sharedSelmaho22 } })))],
     ["shared-rafsi-22", pkg(Array.from({ length: 128 }, (_, i) => makeRow(i, { rafsi: sharedRafsi22 })))],
-    ["shared-dates-23", pkg(Array.from({ length: 128 }, (_, i) => makeRow(i, { body: "sha256:" + "c".repeat(64), rafsi_complete: true, search_status: { view, status: "active" }, attribution: { source: "fixture", author: null, account: { origin: "x", account: 1 }, dates: sharedDates23 } })))],
+    ["shared-dates-23", pkg(Array.from({ length: 128 }, (_, i) => makeRow(i, { body: "sha256:" + "c".repeat(64), rafsi_complete: true, search_status:"active", attribution: { source: "fixture", author: null, account: { origin: "x", account: 1 }, dates: sharedDates23 } })))],
   ] as const;
   for (const [label, sample] of cases) {
     assert.equal(
@@ -2177,7 +2182,7 @@ test("samePackageStructure requires exact container prototypes and accepts unmod
   }
 });
 
-test("samePackageStructure charges zero units for empty v1 and v2 packages and only row units for populated packages", async () => {
+test("samePackageStructure charges zero units for empty packages and only row units for populated packages", async () => {
   const { samePackageStructure } = await import(
     "../../src/data/package-search.ts"
   );
@@ -2185,35 +2190,13 @@ test("samePackageStructure charges zero units for empty v1 and v2 packages and o
     await import("../../../../packages/search/src/index.ts");
   const snapshot = "sha256:" + "a".repeat(64);
   const searchView = "jve1:" + "b".repeat(64);
-  const emptyPackages = [
-    ["v1-empty", { version: 1 as const, snapshot, entries: [] }],
-    [
-      "v2-empty-with-view",
-      { version: 2 as const, snapshot, search_view: searchView, entries: [] },
-    ],
-    [
-      "v1-empty-with-downgrade",
-      {
-        version: 1 as const,
-        snapshot,
-        downgrade: "x".repeat(200),
-        entries: [],
-      },
-    ],
-  ] as const;
-
-  for (const [label, base] of emptyPackages) {
-    const b = new SearchRequestBudget(searchMetrics(), {
-      workLimit: 0,
-      deadlineMs: Infinity,
-    });
-    assert.equal(
-      samePackageStructure(structuredClone(base), base as never, b),
-      true,
-      `${label} must match at workLimit 0`,
-    );
-    assert.equal(b.snapshot().spent, 0, `${label} must spend 0 units`);
-  }
+  const empty = { version: 3 as const, snapshot, search_view: searchView, entries: [] };
+  const b = new SearchRequestBudget(searchMetrics(), {
+    workLimit: 0,
+    deadlineMs: Infinity,
+  });
+  assert.equal(samePackageStructure(structuredClone(empty), empty, b), true);
+  assert.equal(b.snapshot().spent, 0);
 
   // One-row package charges only the row's own content units, not the header.
   const oneRow = pkg([v2Row()]);

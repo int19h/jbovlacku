@@ -8,7 +8,7 @@ import {
   SearchBudgetError,
   SearchRequestBudget,
 } from "../../../../packages/search/src/index.ts";
-import type { PackageEntry } from "../../src/model/types.ts";
+import type { PackageEntry, PackageRow } from "../../src/model/types.ts";
 
 Object.assign(globalThis, {
   location: new URL("http://local.invalid"),
@@ -34,7 +34,7 @@ const {
   resolvePackageHits,
 } = await import("../../src/data/package-search.ts");
 
-const packageEntry = (index: number): PackageEntry => ({
+const packageEntry = (index: number): PackageRow => ({
   event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
   word: { language: "jbo", spelling: `broda${index}` },
   language: "en",
@@ -42,6 +42,7 @@ const packageEntry = (index: number): PackageEntry => ({
   plain_text: `Book definition ${index}.`,
   classification: { kind: "gismu", selmaho: [] },
   body: null,
+  issuer:"ed25519:"+"a".repeat(64), notes:false, rafsi:[], rafsi_complete:true, attribution:null, search_status:"active",
 });
 
 test("worker reply codes map to their documented errors", () => {
@@ -336,6 +337,7 @@ test("worker crash messages keep both engines' wording", () => {
 
 test("cached-package validation charges the request budget", () => {
   const pkg = {
+    version:3 as const, search_view:"jve1:"+"a".repeat(64),
     snapshot: "sha256:" + "a".repeat(64),
     entries: [packageEntry(0), packageEntry(1), packageEntry(2)],
   };
@@ -371,6 +373,7 @@ test("validation charges attribution dates through the request budget", () => {
     issuer: "ed25519:" + "a".repeat(64),
     notes: false,
     rafsi: ["bau"],
+    rafsi_complete:true,search_status:'active',
     attribution: {
       source: "test",
       author: null,
@@ -394,11 +397,12 @@ test("validation charges attribution dates through the request budget", () => {
     });
     const pkg: {
       snapshot: string;
+      search_view: string;
       version: number;
       entries: Record<string, unknown>[];
     } = {
       snapshot: "sha256:" + "a".repeat(64),
-      version: 2,
+      version:3 as const, search_view:"jve1:"+"a".repeat(64),
       entries: [row(count)],
     };
     validate(pkg, "en", shared);
@@ -492,6 +496,7 @@ test("page-side reference rebuild charges the continued budget", () => {
   const entries = Array.from({ length: 10 }, (_, index) => packageEntry(index));
   const pkg = {
     snapshot: "sha256:" + "a".repeat(64),
+    version:3 as const, search_view:"jve1:"+"a".repeat(64),
     entries,
   };
   const pages = [
@@ -595,6 +600,8 @@ test("malformed lists fail before content measurement reads an element", () => {
     },
   });
   const pkg = {
+    version: 3,
+    search_view: "jve1:" + "a".repeat(64),
     snapshot: "sha256:" + "a".repeat(64),
     entries: [{ ...row, classification: { ...row.classification, selmaho } }],
   };
@@ -612,6 +619,7 @@ test("malformed lists fail before content measurement reads an element", () => {
 test("validation work remains reserved for dense lists", () => {
   const row = packageEntry(0);
   const pkg = {
+    version:3,search_view:"jve1:"+"a".repeat(64),
     snapshot: "sha256:" + "a".repeat(64),
     entries: [
       {

@@ -330,12 +330,12 @@ export interface ActivityResponse {
   items: ActivityItem[];
   next: string | null;
 }
-export interface PackageEntryV2 extends PackageEntry {
+export interface PackageRow extends PackageEntry {
   issuer: string;
   notes: boolean;
   rafsi: string[];
-  /** False when the server cut the rafsi list at its bound. Older servers omit it. */
-  rafsi_complete?: boolean;
+  /** False when the server cut the rafsi list at its bound. */
+  rafsi_complete: boolean;
   attribution: {
     source: string;
     author: string | null;
@@ -471,6 +471,7 @@ export interface Manifest {
 export type ReadingManifest = Pick<Manifest,
   "snapshot" | "view" | "packages" | "packages_available" | "package_versions">;
 export interface PackageEntry {
+  conversions?: Partial<Record<"se" | "te" | "ve" | "xe", Gloss[]>>;
   event: string;
   word: WordObject;
   language: string;
@@ -479,11 +480,7 @@ export interface PackageEntry {
   classification: { kind: LexicalKind; selmaho: string[] };
   body: string | null;
   /** Server-asserted eligibility for ordering, under the package's view. */
-  search_status?:
-    | "active"
-    | "retired"
-    | "ineligible"
-    | { view: string; status: "active" | "retired" | "ineligible" };
+  search_status?: "active" | "retired" | "ineligible";
 }
 export interface ViewBody {
   name: string;

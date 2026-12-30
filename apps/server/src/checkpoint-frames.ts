@@ -9,7 +9,7 @@ import type { MaterializedPackages } from "../../../packages/service/src/package
  * the main thread for the whole payload. The order is fixed: the header, the core
  * bytes, one head and its rows for each package field, and the end.
  */
-const SCHEMA = 3;
+const SCHEMA = 4;
 const FRAME_ROWS = 512;
 const FRAME_WEIGHT = 256 * 1024;
 const CORE_BYTES = 1024 * 1024;
@@ -26,7 +26,6 @@ const FIELD_SET: Record<keyof MaterializedPackages, true> = {
   searchDefinitions: true,
   searchView: true,
   packages: true,
-  packages2: true,
 };
 const FIELDS = Object.keys(FIELD_SET) as (keyof MaterializedPackages)[];
 

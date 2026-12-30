@@ -386,25 +386,25 @@ Later reads in that page fail until the page reloads.
 `LocalStore.listPackages` reads all stored packages without revision markers and supplies no reuse evidence.
 A missing legacy revision supplies no reuse evidence.
 A page uses a freshly read package only after the package header, storage-key language tag, and every row pass validation for that language. No whole-package verdict is persisted in storage.
-Settings, the rafsi pair route, the saved version 1 check in rafsi package loading, the `/rafsi` and `/claim` lookups, the Meaning typed-word check, and the wizard conflict inventory apply the full package and row rules on the main thread without a request budget. Those rules include exact field sets, strictly ascending event order, version 2 attribution shapes, `search_status` and `search_view` pairing, spelling checks, dense list shapes, and rafsi claim limits.
+Settings, the rafsi pair route, the `/rafsi` and `/claim` lookups, the Meaning typed-word check, and the wizard conflict inventory apply the full package and row rules on the main thread without a request budget. Those rules include exact field sets, strictly ascending event order, version 2 attribution shapes, `search_status` and `search_view` pairing, spelling checks, dense list shapes, and rafsi claim limits.
 Search and Meaning nearby check only the package header, storage-key language tag, dense list shapes, and row field shapes on the main thread during client transfer (lujvo part lookup searches a package that already passed the wizard inventory).
 The search worker then applies the full package and row rules (including spellings, rafsi claim limits, exact field sets, strictly ascending event order, and `search_status` and `search_view` pairing) under the request budget after the list-shape pass before returning results.
 A failed download leaves the saved package and revision unchanged.
 
 A package save reads the revision before its download starts. It writes only when that revision is still the current one, and the check and the write are one transaction. So a save never overwrites a Remove or another save that finished after it started. A Remove always wins over a save that started earlier.
 A Refresh acts only on a package that is still saved when the Refresh starts. When the package is gone, the Refresh downloads nothing and says that the package is no longer saved. Download is the way to add it again.
-A rafsi lookup downloads the current package for each of its languages. When browser storage is available, it saves a version 2 package under the same revision check. It does not save a package that the reader removed. A later Download saves it again.
+A rafsi lookup downloads the current package for each of its languages. When browser storage is available, it saves a version 3 package under the same revision check. It does not save a package that the reader removed. A later Download saves it again.
 
 A saved package list must have a value at every index and no extra properties.
 This rule covers entries, glosses, selma'o names, and rafsi.
 Attribution dates form a map from names to strings.
-Client transfer, structural reuse comparison, the search worker, Settings, the saved version 1 check in rafsi package loading, `/rafsi` and `/claim` lookups, and the conflict inventory check the outer `entries` list and every row's `glosses`, `selmaho`, and `rafsi` lists in one pass before any budget charge or content measurement.
-Saved version 2 packages on the rafsi pair route and `packageWordEntries` (`createPackageWordIndex`) have no request budget, check the outer `entries` list up front, check each row's nested lists during the row walk, and withhold all results if any row fails.
+Client transfer, structural reuse comparison, the search worker, Settings, `/rafsi` and `/claim` lookups, and the conflict inventory check the outer `entries` list and every row's `glosses`, `selmaho`, and `rafsi` lists in one pass before any budget charge or content measurement.
+Saved version 3 packages on the rafsi pair route and `packageWordEntries` (`createPackageWordIndex`) have no request budget, check the outer `entries` list up front, check each row's nested lists during the row walk, and withhold all results if any row fails.
 For lists with a format cap (`glosses` up to 8,192 items and `rafsi` up to 64 items), the list check rejects an over-cap length before inspecting own keys.
 For lists without a format cap (`entries` and `selmaho`), and for capped lists within their cap, the list check inspects actual own keys rather than sampling indices, so any hole, extra own property, or sparse huge length rejects the entire package as invalid rather than reporting a budget failure.
 After that list-shape pass succeeds, the worker and client transfer charge per-row content work to the request budget, checking each row's own field shapes before charging that row and metering uncapped `selmaho` lists and attribution date maps, while direct readers apply the same row rules without a request budget.
 
-In a version 2 package, all rows for one canonical word ID can list up to 64 distinct rafsi.
+In a version 3 package, all rows for one canonical word ID can list up to 64 distinct rafsi.
 Each rafsi must fit a signed claim: a valid plain spelling of at most 64 UTF-8 bytes.
 The app counts the exact strings during row validation.
 The lujvo builder also checks the 128-byte component spelling limit before it saves a source.
@@ -769,7 +769,7 @@ Inferred cmavo pieces, unresolved bases, and unavailable morphology evidence nev
 Local ordering requires the same snapshot-bound morphology evidence and `search_view` as the package's `search_status` values.
 Missing evidence keeps the ordinary Definitions-first notice and never triggers a query upload.
 
-Search packages use the version 3 contract below. They retain the descriptor, exact base body hash, converted fields, and sufficient morphology evidence.
+Search packages use the version 3 contract below. Each eligible base carries its permitted conversions and their place glosses.
 Before it signs a judgment on a virtual, the client computes the virtual from its authenticated base.
 A home server's package rows are trusted answers. No synthetic event, body hash, or issuer stands in for a virtual.
 Earlier prelaunch packages must be rebuilt for this feature. There is no compatibility fallback that guesses missing places.
@@ -2186,7 +2186,7 @@ Public reads need no account. Public event admission follows published quotas an
 | `GET /recent?retired=1&after=N`                                   | Newest qualifying submissions for the completed snapshot and the site view. Optional `retired=1`. `after` is a list number.                                                                                            |
 | `GET /receipts/ID`                                                | This server's receipt and interpretation outcome for that event.                                                                                                                                                     |
 | `GET /package-parts/HASH`                                         | Canonical derived search-part bytes, with a 4 MiB uncompressed limit.                                                                                                                                                |
-| `GET /packages/LANGUAGE?snapshot=S&version=N`                     | Version 3 search package manifest and content hashes, including stored and virtual candidate rows.                                                                                                                   |
+| `GET /packages/LANGUAGE?snapshot=S&version=N`                     | Version 3 search package manifest and content hashes, including base spellings and place glosses.                                                                                                                   |
 | `POST /search`                                                    | Remote draft search. The JSON body carries the GET search fields and returns the same `SearchResponse`.                                                                                                              |
 | `GET /search?q=Q&language=L&view=V&snapshot=S&retired=1`          | Active publications and active virtual rows are ordinary hits. Retired virtuals follow `retired=1`. Each virtual preview carries the status derived from its base. Signed previews retain publication status. Other `retired` values return HTTP 400. |
 | `GET /words/WORD_ID?view=V&snapshot=S&reviewers=1&inputs=1&spelling=FORM` | Stored and virtual candidate IDs with combined layers, rafsi claims, and attributed scores. Optional `spelling` resolves virtual candidates for the word and must match `WORD_ID`. Without `spelling`, the response has no virtuals. `reviewers=1` adds bounded details. Other `reviewers` values return HTTP 400. `inputs=1` adds `ranking_inputs`, the public inputs of a local ranking. Other `inputs` values return HTTP 400. |
@@ -2775,9 +2775,9 @@ With `packages_available: true`, empty descriptor arrays mean that the server ha
 
 The availability field is a required boolean. The declared view is a required event ID in this prelaunch contract.
 
-A package manifest contains exactly `version`, `language`, `snapshot`, `search_view`, `morphology`, and `parts`. The target package version is 3.
+A package manifest contains exactly `version`, `language`, `snapshot`, `search_view`, `morphology`, and `parts`. The package version is 3.
 The manifest response lists that package in `packages` and identifies version 3 in `package_versions`.
-Requests omit `version` or select `version=3`. Other versions are unavailable for this prelaunch target contract.
+Requests omit `version` or select `version=3`. Other versions are unavailable in this contract.
 Each part contains `hash`, `bytes`, and `count`. Its hash identifies a canonical JSON array of candidate rows.
 Each part holds at most 2,000 rows and 4 MiB uncompressed. Split larger data into additional parts.
 The manifest hash covers its canonical bytes. Compression remains outside the hashes.
@@ -2799,59 +2799,35 @@ The package never repeats the view in each row or part.
 The current package profile uses `https://github.com/int19h/jbovlacku/blob/main/docs/morphology.md#extended-lujvo` with version `4`.
 A different supported profile requires its declared identifier and version, plus a rebuilt package manifest.
 The manifest hash binds that pair and its parts. The snapshot and part hashes bind the retained rafsi evidence.
-Alias recovery uses the pinned profile's segmentation and joins, together with rafsi assignments on stored rows.
-Remote search and alias word responses use that same pinned profile for the package's context.
-It never substitutes a newer local profile or enumerates all possible alias spellings.
-
-Missing assignment evidence keeps the affected parse unresolved. A false `rafsi_complete` never proves that an absent assignment does not exist.
-Retained evidence can expose candidates, but incomplete claims cannot establish uniqueness. Competing bases remain separate groups with their own virtual IDs.
-Missing parts or an unsupported profile expose incomplete alias coverage. Canonical spellings remain usable when their own rows pass authentication.
-
-Each version 3 row contains these fields:
+The package has one row per retained definition, in event ID order.
 
 ```text
 {
-  target: candidate-ID, event: event-ID | null, virtual: VirtualDescriptor | null,
-  body: body-ID | null, base_body: body-ID | null, issuer: identity-string | null,
-  word: WordObject, base_word: WordObject | null, language: string,
-  text: RichText, frame: Frame | null, glosses: [Gloss], plain_text: string,
-  classification: Classification | null, notes: boolean,
+  event: event-ID, body: body-ID, issuer: identity-string,
+  spelling: string, glosses: [Gloss], plain_text: string,
+  classification: Classification, notes: boolean,
   search_status: "active" | "retired" | "ineligible",
-  rafsi: [string], rafsi_complete: boolean, attribution: SourceAttribution | null
+  rafsi: [string], rafsi_complete: boolean, attribution: SourceAttribution | null,
+  conversions?: {se?: [Gloss], te?: [Gloss], ve?: [Gloss], xe?: [Gloss]}
 }
 ```
 
-For a stored definition, `target` equals `event`. Its `body` and `issuer` name the ordinary signed evidence.
-Its `virtual`, `base_body`, and `base_word` fields are null. Other fields derive from that exact publication with defaults applied.
-For a virtual, `target` is its recomputed virtual ID. Its descriptor, `base_body`, and `base_word` identify the exact signed base evidence.
-Its `event`, `body`, `issuer`, and `classification` fields are null. The virtual has no signed record or independent lexical classification.
-Its `word` is the canonical converted word. Its text, frame, and glosses come from the shared core's projection.
-`plain_text` renders that text for lexical matching. `notes` reports whether the projected notes are nonempty.
+The manifest supplies the definition language. The word language is `jbo`.
+The spelling preserves case, stress marks and dots from the signed record.
+`notes` says whether the definition has notes. A native publication has null attribution.
+An import carries the source, nullable author and account, and a map of dates from its legacy evidence.
+Rafsi are retained claims for the word, with at most 64 distinct spellings. Missing evidence or a cut list makes `rafsi_complete` false.
 
-`search_status` binds each row's known-word ordering evidence to `search_view`.
-Active means eligible, effective, and active for ordinary remote search.
-Retired means eligible and effective, but included only with the retired-results filter. It includes unresolved non-active statuses under that filter.
-That unresolved-status rule applies to stored publications. Virtual rows follow the format's base-state table: deprecated is retired, and unresolved is ineligible.
-Ineligible means that the candidate cannot establish a known query word in that view.
-A virtual derives this status from its exact base eligibility, status, and computability. It needs no synthetic publication receipt.
-This evidence changes with status, eligibility, receipt, or selected-view changes. It is a derived assertion, not signed publication status.
-Malformed view IDs, invalid statuses, missing fields, and extra fields reject the package. Earlier package forms require rebuilding, without a compatibility fallback.
+`search_status` is ordering evidence for this snapshot and view.
+Active covers effective, eligible, active publications. The retired filter also admits effective, eligible publications with other statuses.
+Ineligible entries cannot establish a known query word in that view.
+Only active and deprecated bases can have conversion keys. A conflict has none, even when it counts as retired for stored search.
+Each key gives the exact glosses of the place moved to first position, including language and sense.
+An empty list allows the spelling without a gloss. An absent key supplies neither.
+The package contains no virtual records. A reader needs the signed base to verify a conversion.
 
-Rafsi lists retained claims for the row's displayed canonical word, not inherited assignments from the base.
-It holds at most 64 sorted spellings. `rafsi_complete` is false for missing, invalid, unreadable, or cut claim evidence.
-A virtual by itself creates no rafsi assignment. Alias spelling analysis uses separate snapshot-bound morphology evidence.
-The exact word route retains every rafsi claim event and conflict, as before.
-
-`SourceAttribution` contains `source`, nullable `author`, nullable `account` with `origin` and `account`, and a source `dates` map.
-It is null for a native publication. An import derives it from its exact legacy evidence.
-A virtual uses its base's available source attribution and identifies it as derived attribution. It never treats that source as a virtual signer.
-These fields remain derived assertions. They do not change source authorship, signatures, or rights.
-
-Rows sort by full target ID without duplicates. The package retains competing stored and virtual definitions and creates no chosen universal sense.
-Its generation pins the snapshot, selected view, conversion rule, and morphology evidence that determine eligibility and placements.
-A program that receives the package from another peer reconstructs each row from authenticated records.
-There, a descriptor, source hash, or computed-content mismatch rejects the row and reports incomplete coverage. It never activates a guessed virtual.
-An unsupported rule or missing base remains unavailable. The client never fills missing places from an earlier prelaunch package.
+The browser saves a checked package only after the last part passes. A failed refresh leaves the earlier package in place.
+Local search asks readers with an older format to download again in Settings. It sends no query for that upgrade.
 
 ## 12. Admission, privacy, and rendering
 
@@ -2947,7 +2923,7 @@ The implementer must demonstrate these end-to-end cases before public release:
 41. Keep an exact conversion link on the same base after a revision. Keep plain reads and spelling-based personal scores separate.
 42. Deactivate and restore virtual judgments with base eligibility. Distinguish missing content, invalid conversion, source-author blocks, and unrelated reviewer influence.
 43. Share one virtual ID across converted spelling aliases. Keep ambiguous short-rafsi bases separate and use canonical converted score contexts.
-44. Authenticate version 3 virtual package rows from another peer against their exact base. Reject invented virtual bodies, mismatched descriptors, and mixed-snapshot inputs.
+44. Verify conversions against their exact signed base. Reject invented virtual bodies, mismatched descriptors, and mixed-snapshot inputs.
 45. Index virtual semantic vectors from their exact converted recipe. Preserve target associations during exact-input deduplication and expose incomplete virtual coverage.
 46. Place virtual spelling matches in Lojban words, converted gloss and text matches in Definitions, and vector matches in Similar in meaning.
 47. Keep virtual identities across search groups and aliases. Bind known-word ordering to the package's view and snapshot without expanding virtual pattern candidates.

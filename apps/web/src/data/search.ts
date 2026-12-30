@@ -1,3 +1,4 @@
+import { packageMorphology } from "../../../../packages/morphology/src/types.ts";
 /**
  * Search packages and local search. Package bytes are checked against the
  * manifest hashes before activation. Local search never sends the query.
@@ -32,7 +33,6 @@ export {
 import {
   fields,
   fitsComponentSpelling,
-  isV2,
   PACKAGE_RAFSI_LIMIT,
   PackageValidationError,
   requireDenseList,
@@ -58,7 +58,7 @@ import {
   languageTag,
   type ReadingManifest,
   type PackageEntry,
-  type PackageEntryV2,
+  type PackageRow,
   type SearchHit,
 } from "../model/types.ts";
 
@@ -126,7 +126,8 @@ export function createPackageWordIndex(identify: typeof wordId = wordId) {
       pkg: CachedPackage,
       language: string,
       identity: string,
-    ): readonly PackageEntry[] => indexFor(pkg, language).words.get(identity) ?? [],
+    ): readonly PackageEntry[] =>
+      indexFor(pkg, language).words.get(identity) ?? [],
     {
       invalidEntryCount: (pkg: CachedPackage, language: string) =>
         indexFor(pkg, language).invalidEntries,
@@ -138,18 +139,12 @@ export const packageWordEntries = createPackageWordIndex();
 export interface CachedPackage {
   snapshot: string;
   /** The server view that binds compact per-entry ordering statuses. */
-  search_view?: string;
-  /** 1 for the default package, 2 when the entries carry row metadata. */
-  version?: 1 | 2;
+  search_view: string;
+  version: 3;
   entries: PackageEntry[];
-  /**
-   * Set when the server advertised version 2 and that download failed, so
-   * the version 1 package is in use instead. The text explains the failure.
-   * Pages that describe the package show this state.
-   */
-  downgrade?: string | null;
 }
-export { isV2, PACKAGE_RAFSI_LIMIT };
+export { hasPackageMetadata } from "./saved-package.ts";
+export { PACKAGE_RAFSI_LIMIT };
 /**
  * Per-artifact bounds (W07). A package manifest is one HTTP object of at most
  * 1 MiB. A part is one HTTP object of at most 4 MiB and 2,000 entries. There
@@ -217,17 +212,16 @@ export interface PackageDownloadOptions extends RequestOptions {
   packageQuota?: PackageQuota;
   /** Called after the package index and after each part that passed its checks. */
   onProgress?: (progress: PackageProgress) => void;
-  /** Inspect a checked version 2 row during download. Use it only after download succeeds. */
-  onVersion2Entry?: (entry: PackageEntryV2, id: string) => void;
+  /** Inspect a checked row during download. Use it only after download succeeds. */
+  onEntry?: (entry: PackageRow, id: string) => void;
 }
 export function validateEntry(
   value: unknown,
   language: string,
-  version: 1 | 2 = 1,
   packageView?: string,
   budget?: SearchRequestBudget,
 ): string {
-  const row = savedRow(value, version, language, packageView, budget);
+  const row = savedRow(value, language, packageView, budget);
   budget?.reserve(1 + entryContentUnits(row, budget, "prepare"), "prepare");
   return savedWordId(row.word);
 }
@@ -250,7 +244,7 @@ export function validateCachedPackage(
       // ensured before measuring, so an exhausted budget walks nothing.
       budget?.ensure(1, "prepare");
       const row = readRow(entry);
-      if (isV2(row) && row.rafsi.length) claims.add(row);
+      if (row.rafsi.length) claims.add(row);
       else spellings.add(row.word.spelling);
       budget?.reserve(1 + entryContentUnits(row, budget, "prepare"), "prepare");
     }
@@ -266,31 +260,14 @@ export function validateCachedPackage(
   claims.finish();
   spellings.finish();
 }
-/**
- * Downloads a search package. Version 2 is requested when the manifest offers it,
- * so result rows can show authors, notes, and rafsi. Version 1 remains the fallback.
- */
 export async function downloadPackage(
   language: string,
   options: PackageDownloadOptions = {},
 ): Promise<CachedPackage> {
   try {
-    return await downloadVersion(language, options, null);
+    return await checkedPackage(language, options);
   } catch (error) {
-    // A version 2 package that the server advertised and that failed its
-    // checks does not block search. The version 1 package is used instead,
-    // and the cached package records why. A network failure, a cancel, a
-    // physical failure, or a configured quota is reported as it is.
-    if (
-      !(error instanceof PackageVersionError) ||
-      error.version !== 2 ||
-      options.signal?.aborted
-    )
-      throw reportPackageError(error);
-    // The version 1 download that follows gives the reader a usable
-    // package, so the reason keeps only the cause and drops the recovery
-    // instruction that a failed download ends with.
-    return downloadVersion(language, options, packageCause(error.message));
+    throw reportPackageError(error);
   }
 }
 /** The instruction that ends a package error that leaves no usable package. */
@@ -300,97 +277,45 @@ export const packageCause = (message: string) =>
   message.endsWith(PACKAGE_RECOVERY)
     ? message.slice(0, -PACKAGE_RECOVERY.length)
     : message;
-/** A package failure that names the version that failed. */
-export class PackageVersionError extends Error {
-  constructor(
-    public version: 1 | 2,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-async function downloadVersion(
+async function checkedPackage(
   language: string,
   options: PackageDownloadOptions,
-  downgrade: string | null,
 ): Promise<CachedPackage> {
   const deadline = AbortSignal.timeout(120000);
   const signal = options.signal
     ? AbortSignal.any([options.signal, deadline])
     : deadline;
-  const manifest = options.manifest ?? await getManifest({ ...options, signal });
+  const manifest =
+    options.manifest ?? (await getManifest({ ...options, signal }));
   if (manifest.packages_available === false)
     throw new Error(
       "Search packages are temporarily unavailable. The service cannot evaluate publication receipts.",
     );
   for (const descriptor of manifest.packages)
     if (!count(descriptor.bytes, MANIFEST_BYTE_LIMIT)) throw invalidPackage();
-  const versions = Array.isArray(manifest.package_versions)
-    ? manifest.package_versions
-    : [];
-  if (versions.length > 4096) throw invalidPackage();
-  for (const descriptor of versions)
-    if (
-      !fields(descriptor, ["language", "version", "hash", "bytes"]) ||
-      !languageTag(descriptor.language) ||
-      !hashId(descriptor.hash) ||
-      !count(descriptor.bytes, MANIFEST_BYTE_LIMIT) ||
-      !Number.isSafeInteger(descriptor.version)
-    )
-      throw invalidPackage();
-  const v2 = versions.filter((p) => p.language === language && p.version === 2);
-  if (v2.length > 1) throw invalidPackage();
-  // After a failed version 2 download, only version 1 is requested.
-  const useV2 = v2.length > 0 && downgrade === null;
-  const advertised = useV2
-    ? v2
-    : manifest.packages.filter((p) => p.language === language);
-  const version: 1 | 2 = useV2 ? 2 : 1;
+  const advertised = manifest.packages.filter((p) => p.language === language);
   if (!advertised.length)
     throw new Error("This server offers no search package for that language.");
   if (advertised.length !== 1) throw invalidPackage();
-  try {
-    const downloaded = await downloadEntries(
-      language,
-      version,
-      manifest.snapshot,
-      advertised[0],
-      { ...options, signal },
-    );
-    return { snapshot: manifest.snapshot, version, ...downloaded, downgrade };
-  } catch (error) {
-    // Only a package that fails its checks names a version. A transport
-    // failure, a server error, a cancel, a physical failure, or a configured
-    // quota is reported as it is, and no other version is requested in its
-    // place.
-    const reported = reportPackageError(error);
-    if (
-      reported instanceof TransportError ||
-      reported instanceof RequestError ||
-      reported instanceof PackageStorageError ||
-      reported instanceof PackageQuotaError ||
-      (reported instanceof Error && reported.name === "AbortError")
-    )
-      throw reported;
-    throw new PackageVersionError(
-      version,
-      error instanceof Error ? error.message : String(error),
-    );
-  }
+  const downloaded = await downloadEntries(
+    language,
+    manifest.snapshot,
+    advertised[0],
+    { ...options, signal },
+  );
+  return { snapshot: manifest.snapshot, version: 3, ...downloaded };
 }
 /** Downloads and checks one advertised package and its parts. */
 async function downloadEntries(
   language: string,
-  version: 1 | 2,
   snapshot: string,
   advertised: { hash: string; bytes: number },
   options: PackageDownloadOptions,
 ): Promise<Pick<CachedPackage, "entries" | "search_view">> {
   const signal = options.signal;
   const quota = options.packageQuota;
-  const manifest = { snapshot };
   const raw = await objectBytes(
-    `/packages/${encodeURIComponent(language)}?snapshot=${encodeURIComponent(manifest.snapshot)}${version === 2 ? "&version=2" : ""}`,
+    `/packages/${encodeURIComponent(language)}?snapshot=${encodeURIComponent(snapshot)}`,
     MANIFEST_BYTE_LIMIT,
     { ...options, cache: "no-store", signal },
   );
@@ -401,21 +326,20 @@ async function downloadEntries(
     );
   const pkg = JSON.parse(canonicalize(raw));
   if (
-    !(
-      fields(pkg, ["version", "language", "snapshot", "parts"]) ||
-      (version === 2 &&
-        fields(pkg, [
-          "version",
-          "language",
-          "snapshot",
-          "parts",
-          "search_view",
-        ]) &&
-        eventId(pkg.search_view))
-    ) ||
-    pkg.version !== version ||
+    !fields(pkg, [
+      "version",
+      "language",
+      "snapshot",
+      "parts",
+      "search_view",
+      "morphology",
+    ]) ||
+    pkg.version !== 3 ||
+    pkg.morphology?.id !== packageMorphology.id ||
+    pkg.morphology.version !== packageMorphology.version ||
+    !eventId(pkg.search_view) ||
     pkg.language !== language ||
-    pkg.snapshot !== manifest.snapshot ||
+    pkg.snapshot !== snapshot ||
     !Array.isArray(pkg.parts)
   )
     throw invalidPackage();
@@ -467,14 +391,18 @@ async function downloadEntries(
       const data = JSON.parse(canonicalize(bytes));
       if (!Array.isArray(data) || data.length !== part.count)
         throw invalidPackage();
-      for (const entry of data) {
-        const id = validateEntry(entry, language, version, pkg.search_view);
+      for (const row of data) {
+        const { spelling, ...rest } = row;
+        const entry = {
+          ...rest,
+          language,
+          word: { language: "jbo", spelling },
+        };
+        const id = validateEntry(entry, language, pkg.search_view);
         countRafsi(id, entry);
-        if (pkg.search_view && typeof entry.search_status !== "string")
-          throw invalidPackage();
         if (entry.event <= previous) throw invalidPackage();
         previous = entry.event;
-        if (version === 2) options.onVersion2Entry?.(entry, id);
+        options.onEntry?.(entry, id);
         entries.push(entry);
       }
       progress.parts++;
@@ -490,7 +418,7 @@ async function downloadEntries(
   }
   return {
     entries,
-    ...(pkg.search_view ? { search_view: pkg.search_view } : {}),
+    search_view: pkg.search_view,
   };
 }
 export interface LocalHit extends SearchHit {
@@ -518,12 +446,8 @@ export function localSearch(
   const compactViewMatches =
     options.packageView &&
     (!options.view || options.view === options.packageView);
-  const statusInView = (evidence: PackageEntry["search_status"]) => {
-    if (typeof evidence === "string")
-      return compactViewMatches ? evidence : undefined;
-    if (evidence && (!options.view || options.view === evidence.view))
-      return evidence.status;
-  };
+  const statusInView = (status: PackageEntry["search_status"]) =>
+    compactViewMatches ? status : undefined;
   // Search rows pass the filter explicitly. Wizard lookups keep their full set.
   const useStatus = options.includeRetired !== undefined;
   const selected = rafsiOnly
