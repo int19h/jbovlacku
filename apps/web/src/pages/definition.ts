@@ -1,3 +1,4 @@
+import { conversionLinks } from "./virtual-definition.ts";
 import { hasExactNotice, importRightsMessage, importsWithNotice } from "../model/import-rights.ts";
 import { interpretDefinition } from "../../../../packages/core/src/browser.ts";
 import { sameValue } from "../model/comparison.ts";
@@ -9,14 +10,12 @@ import {
 /** One immutable definition revision, with its receipt and an optional comparison. */
 import { el, p, link, text, describe } from "../lib/dom.ts";
 import {
-  navigate,
   routes,
   type RenderContext,
   type Route,
 } from "../app/router.ts";
 import type { App } from "../app/context.ts";
 import {
-  forgetWord,
   getPreferredView,
   getReceipt,
   getWord,
@@ -32,16 +31,16 @@ import {
   type WordResponse,
 } from "../model/types.ts";
 import {
+  applyPersonalScore,
   definitionBlock,
-  updateDefinitionScore,
 } from "../components/definition.ts";
-import { personalReasonText } from "../components/judgment.ts";
 import { renderRichText } from "../model/richtext.ts";
-import { cutoffOf, receiptLines } from "../components/cutoff.ts";
+import { cutoffOf, definitionExclusion, receiptLines } from "../components/cutoff.ts";
 import { identityLink } from "../components/attribution.ts";
 import {
   PERSONAL_NOT_READY_REASON,
   personalScoresNote,
+  retryWordScores,
   viewScores,
   wantsRankingInputs,
   RANKING_OMITTED,
@@ -155,6 +154,7 @@ export async function definitionPage(
     "meta",
   );
   main.append(head, lead);
+  if (definition.body) conversionLinks(head, id, definition.body);
   let word: WordResponse | null = null;
   let wordError: unknown = null;
   const wordKey = definition.envelope.header.action.word as string;
@@ -169,13 +169,11 @@ export async function definitionPage(
     wordError = error;
   }
   if (!context.live()) return;
-  const retryScores = async () => {
-    if ((await context.allowRedraw?.()) === false || !context.live()) return;
-    forgetWord(wordKey);
-    navigate(location.href, { replace: true });
-  };
+  const retryScores = retryWordScores(context, () => wordKey);
+  const noRank = definitionExclusion(word, id);
+  const status = word?.statuses.find((s) => s.event === id)?.state;
   const viewPromise =
-    personal && word
+    personal && word && !noRank
       ? viewScores(app, wordKey, word, {
           personal: true,
           signal: context.signal,
@@ -191,26 +189,23 @@ export async function definitionPage(
       }),
     );
   if (!context.live()) return;
-  const inWord = word?.definitions.includes(id) ?? false;
-  const cutoff = cutoffOf(word, id);
-  const status = cutoff === "outside_retained_history"
-    ? "excluded"
-    : word?.statuses.find((s) => s.event === id)?.state;
-  if (!personal) {
-    const reason = inWord && word?.ranking_failure ? RANKING_OMITTED : undefined;
+  if (!personal || noRank) {
+    const reason = !noRank && word?.ranking_failure ? RANKING_OMITTED : undefined;
     if (reason) main.append(p(reason, "small"));
     const score = word?.scores.find((s) => s.target === id) ?? null;
     main.append(
       definitionBlock(app, definition, {
         score,
+        personal,
         reason,
         unavailable:
           !word ||
           word.calculation === null ||
-          !inWord ||
+          !!noRank ||
           word.unavailable_scores.includes(id) ||
           !score,
         status,
+        noRank,
         calculation: word?.calculation,
         revisions: siblings,
         word,
@@ -258,32 +253,12 @@ export async function definitionPage(
     scoresNote.scheduleNotReady();
     void viewPromise!.then((settled) => {
       if (!context.live() || !block.isConnected) return;
-      const score = settled.scores.find((s) => s.target === id) ?? null;
-      const unavailable =
-        settled.calculation === null ||
-        !inWord ||
-        settled.unavailable_scores.includes(id) ||
-        !score;
-      live.reason = settled.reason ?? undefined;
-      updateDefinitionScore(block, {
-        score,
-        unavailable,
-        calculation: settled.calculation,
+      applyPersonalScore(block, id, settled, scoresNote, (r) => {
+        live.reason = r;
       });
-      if (settled.reason !== null) {
-        scoresNote.showUnavailable(settled.reason);
-        for (const reasonNode of block.querySelectorAll<HTMLElement>(
-          "details.judgment-details [data-personal-reason]",
-        ))
-          reasonNode.textContent = personalReasonText(settled.reason);
-      } else {
-        scoresNote.settle(
-          block.querySelector(".judgment .score:not(.unavailable)") !== null,
-        );
-      }
     });
   }
-  if (word && !inWord && !cutoff)
+  if (noRank && !cutoffOf(word, id))
     main.append(
       p(
         "This revision is not among the definitions that the selected view shows for its word.",

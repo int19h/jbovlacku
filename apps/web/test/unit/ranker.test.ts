@@ -1706,3 +1706,125 @@ test("a shared public base gets a separate ranker for each pin and reader", asyn
   await read(hash("3"), hash("4"));
   assert.equal(new Set(worker.messages.map((m) => m.baseId)).size, 4);
 });
+
+test("personal limit starts at dispatch and leaves nineteen rows to run", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const started = gate();
+  const slow = new FakeWorker(() => {
+    started.release();
+    return null;
+  });
+  const next = new FakeWorker();
+  const ranker = new Ranker(
+    { overlay: async () => emptyOverlay() },
+    { identity: null },
+    async ({ snapshot, view }) => ({ snapshot, view, id: hash("a"), base: makeBase(view) }),
+    () => slow.terminated ? next : slow,
+  );
+  const read = (i: number) =>
+    ranker.rank("jvw1:" + i.toString(16).padStart(64, "0"), makeWordResponse(hash("a")));
+  const [first, ...rest] = Array.from({ length: 20 }, (_, i) => read(i));
+  const failure = assert.rejects(first!, /Ranking was not calculated/);
+  await started.wait;
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(59_999);
+  assert.equal(slow.terminated, 0);
+  t.mock.timers.tick(1);
+  assert.equal(slow.terminated, 1);
+  await failure;
+  for (const answer of await Promise.all(rest)) assert.equal(answer.scores.length, 1);
+  await assert.rejects(read(0), /Ranking was not calculated/);
+  assert.equal(next.messages.length, 19);
+  assert.ok(next.messages[0]!.base);
+});
+
+for (const change of ["identity", "choices"]) {
+  test(`personal limit rechecks ${change} before returning a score`, async () => {
+    const session = { identity: key("1") };
+    const overlay = emptyOverlay();
+    const hold = gate();
+    const started = gate();
+    const worker = new FakeWorker(async (request) => {
+      started.release();
+      await hold.wait;
+      return {
+        type: "ranked",
+        id: request.id,
+        result: coreResult(overlayDigest(request.overlay)),
+      };
+    });
+    const ranker = new Ranker(
+      { overlay: async () => structuredClone(overlay) },
+      session,
+      async ({ snapshot, view }) => ({ snapshot, view, id: hash("a"), base: makeBase(view) }),
+      () => worker,
+    );
+    const answer = ranker.rank(word("1"), makeWordResponse(hash("a")));
+    await started.wait;
+    if (change === "identity") session.identity = key("2");
+    else overlay.work = 10000;
+    hold.release();
+    const ranking = await answer;
+    assert.equal(worker.messages.length, 2);
+    assert.equal(ranking.overlay, overlayDigest(worker.messages[1]!.overlay));
+    assert.notEqual(ranking.overlay, overlayDigest(worker.messages[0]!.overlay));
+  });
+}
+
+for (const groupedFirst of [true, false]) {
+  test(`plain and grouped reads do not share a running or timed out job, grouped first = ${groupedFirst}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const started = gate();
+    const slow = new FakeWorker(() => { started.release(); return null; });
+    const next = new FakeWorker();
+    const ranker = new Ranker(
+      { overlay: async () => emptyOverlay() },
+      { identity: null },
+      async ({ snapshot, view }) => ({ snapshot, view, id: hash("a"), base: makeBase(view) }),
+      () => slow.terminated ? next : slow,
+    );
+    const read = (withSpelling: boolean) => ranker.rank(word("1"), {
+      ...makeWordResponse(hash("a")), withSpelling,
+    });
+    const first = assert.rejects(read(groupedFirst), /took too long/);
+    await started.wait;
+    const second = read(!groupedFirst);
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(60_000);
+    await first;
+    assert.equal((await second).scores.length, 1);
+    await assert.rejects(read(groupedFirst), /took too long/);
+    await read(!groupedFirst);
+    assert.equal(next.messages.length, 1);
+  });
+}
+
+test("completed plain and grouped rankings survive a held reply separately", async () => {
+  const hold = gate();
+  const started = gate();
+  const worker = new FakeWorker(async request => {
+    started.release();
+    await hold.wait;
+    return {
+      type: "ranked", id: request.id,
+      result: coreResult(overlayDigest(request.overlay)),
+    };
+  });
+  const ranker = new Ranker(
+    { overlay: async () => emptyOverlay() },
+    { identity: null },
+    async ({ snapshot, view }) => ({ snapshot, view, id: hash("a"), base: makeBase(view) }),
+    () => worker,
+  );
+  const read = (withSpelling: boolean) =>
+    ranker.rank(word("1"), { ...makeWordResponse(hash("a")), withSpelling });
+  const grouped = read(true);
+  await started.wait;
+  const plain = read(false);
+  await new Promise(resolve => setImmediate(resolve));
+  hold.release();
+  await Promise.all([plain, grouped]);
+  assert.equal(worker.messages.length, 2);
+  await Promise.all([read(true), read(false)]);
+  assert.equal(worker.messages.length, 2);
+});

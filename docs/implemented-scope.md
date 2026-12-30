@@ -42,7 +42,10 @@ Explicit alias replacement preserves the note, abstractor, and relation arity. A
 The shared core computes virtual place-conversion identifiers and converted definition content.
 The evaluator admits and counts judgments on virtual definitions, and word ranking accepts conversion groups.
 `GET /words/ID?spelling=FORM` serves converted virtual candidates with combined ranking, and `GET /virtual-definitions/ID` resolves exact virtual descriptors.
-Word requests without `spelling` omit virtuals, and no browser page displays virtual definitions or signs a judgment on one yet.
+The signed definition page links to exact, read-only conversions under “Place conversions”.
+The browser verifies the signed base, computes the text and place mapping locally and shows the exact site or personal score when available.
+Ordinary word reads omit virtuals. Personal rankings with spelling use separate jobs and results from plain reads.
+The browser has no combined converted word page or judgment controls for conversions.
 
 ## Server and storage
 
@@ -131,7 +134,7 @@ The search page uses one box and separate Lojban word, definition, and optional 
 Each group has its own pages and show all action. Known complete dictionary spellings put word matches first. Other queries put definitions first.
 Pause periods, commas, and the `h` apostrophe alias count as the same complete dictionary spellings.
 
-Version 2 packages store their ordering view once, with a status per entry. Older packages without evidence ask for a refresh.
+Version 3 packages store their ordering view once, with a status per entry. Other formats count as absent. Settings offers the usual Download action. A failed refresh leaves the saved package usable.
 A chosen view that differs from the package view keeps Definitions first and explains that limit without asking for another download.
 
 Meaning search uses inline consent for the named provider and scope. It stays absent when AI is off or the service is unavailable.
@@ -152,7 +155,8 @@ One screen-reader count region announces lexical groups in displayed order. Loca
 A settled meaning update includes those lexical counts before its meaning count. Smaller group headings show their counts on the same line.
 Each expansion preserves keyboard focus. Search cards keep votes beside attribution and omit reviewer disclosures.
 Word pages fold snapshot and view IDs into Source and scores. In the site view the disclosure also holds the local score comparison. Reading language lists show names and omit the test tag unless it is active.
-Downloaded search packages permit local search without a request for each query. Version 2 packages carry authors, notes, and rafsi for result rows.
+Downloaded search packages permit local search without a request for each query. Version 3 packages carry authors, notes and rafsi for result rows.
+They store the exact spelling and the glosses of each permitted place conversion. Search still matches stored definitions only.
 A package has no per-language totals: any part, entry, or byte count downloads, and each part keeps its 4 MiB and 2,000-entry bound. Package manifests carry `Cache-Control: no-store`, and each part remains available for at least 60 minutes after the server last served a manifest that names it. An optional package download quota (`packageQuota`: parts, entries, bytes) can cap one download. It is off by default.
 
 Local and server search share TypeScript morphology and match ranking. Compound cmavo match exact component sequences, contiguous runs, and ordered subsequences.
@@ -193,7 +197,7 @@ Meaning retrieval and rafsi claim previews use literal search. Natural-language 
 Patterns return headword matches before retained rafsi matches, with normalized spelling order and a final word-ID tie break and the usual "Show all" behavior.
 
 The rafsi page accepts the same patterns and keeps each matched assignment separate.
-Version 1 packages expose headword patterns only. Version 2 packages supply bounded rafsi metadata.
+Version 3 packages supply bounded rafsi metadata.
 The shared engine caps compilation, per-candidate work, and total work by compiled state count.
 
 Node reuses two initialized workers and starts each task deadline after initialization.
@@ -429,7 +433,7 @@ The editor reads version 2 drafts. If it cannot open a draft, it explains why an
 ### Word forms, lujvo, and gismu
 
 The lujvo builder says whether a candidate spelling is taken in the local package and on the server.
-The rafsi page lists known assignments across words from version 2 packages, and the claim page signs a claim with its pair blessing.
+The rafsi page lists known assignments across words from version 3 packages, and the claim page signs a claim with its pair blessing.
 New submissions of own text in the wizard, rafsi claim preview, profile preview, and abuse-report preview show the shared linked CC0 1.0 notice before signing without a checkbox. Judgments, trust choices, and account links show no CC0 notice.
 The lujvo builder offers short rafsi, gismu stems, whole gismu, whole-word parts under the extended profile, locks, CLL scores, recovered parts, and every competing rafsi claim from the local package.
 Pressing Enter in “Add a part” activates an exact match or a single visible row or as-entered form, ignores repeated events from a held key, and announces when several words match.
@@ -720,11 +724,12 @@ Zero allocations and removals also prevent that addition. It applies private blo
 
 A dedicated Web Worker loads WebAssembly at its first ranking and runs `PersonalRanker` over the base, the word inputs, and the overlay.
 `PersonalRanker` restores omitted version 2 defaults and refuses version 1 or unknown input versions.
-The page-side ranker keeps the two most recent bases and 64 recent word rankings in memory.
+The page keeps two recent bases and up to 64 results in memory. A timeout takes one result slot until retry or eviction.
 Each evaluation session and personal ranker can reuse credit or a graph failure across words in both exact profiles.
 Each word still reports the work of its own successful graphs and computes its own scores and evidence.
 The worker retains at most two `PersonalRanker` instances and frees an evicted instance.
-The ranker processes one worker job at a time and terminates the worker when an active page render aborts.
+The ranker runs one job at a time. It stops the worker after 60 seconds of calculation or when the last caller leaves. Waiting jobs get a new worker.
+The page checks the current key and private choices again before using a reply. If they changed, it asks again for the current settings. Leaving the pinned page cancels its request.
 The personal view writes nothing to IndexedDB, `localStorage`, or browser caches, and it sends no request when a private choice or key changes.
 A missing input, a missing base, or an unsupported input version leaves personal scores unavailable with an exact reason and offers the site view without substituting site scores.
 The browser database `jbovlacku` starts at version 1. The app does not read a database of an earlier development build. A newer database is refused and stays unchanged, and an old tab stops when a newer version opens.

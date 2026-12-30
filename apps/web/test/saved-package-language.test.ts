@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { corePath, fixture } from "./helpers.ts";
 
 const englishRow = {
+  search_status: "active",
   event: "jve1:" + "1".repeat(64),
   word: { language: "jbo", spelling: "cukta" },
   language: "en",
@@ -39,7 +40,8 @@ async function savePackages(
       });
       for (const [language, entries] of Object.entries(packages))
         await store.put("packages", language, {
-          version: 2,
+          search_view: "jve1:" + "a".repeat(64),
+          version: 3,
           snapshot: "sha256:" + "a".repeat(64),
           entries,
         });
@@ -176,7 +178,8 @@ test("a 30,000-row saved pair makes zero extra word-ID calls and enforces legal 
       rafsi: i === 0 ? ["cuk"] : [],
     }));
     await store.put("packages", "en", {
-      version: 2,
+      search_view: "jve1:" + "a".repeat(64),
+      version: 3,
       snapshot: "sha256:" + "a".repeat(64),
       entries: rows,
     });
@@ -217,12 +220,14 @@ test("a 30,000-row saved pair makes zero extra word-ID calls and enforces legal 
         },
       ];
       await store.put("packages", "en", {
-        version: 2,
+        search_view: "jve1:" + "a".repeat(64),
+        version: 3,
         snapshot: "sha256:" + "a".repeat(64),
         entries: rows,
       });
       await store.put("packages", "fr", {
-        version: 2,
+        search_view: "jve1:" + "a".repeat(64),
+        version: 3,
         snapshot: "sha256:" + "b".repeat(64),
         entries: [fr],
       });
@@ -579,7 +584,7 @@ test("Search does not claim browser storage is unavailable when one package read
   await expect(main).not.toContainText("Browser storage is unavailable");
 });
 
-test("rafsi routes reject a saved version 1 package with an invalid row", async ({
+test("rafsi routes reject a saved package with an invalid row", async ({
   page,
 }) => {
   await page.goto("/");
@@ -591,7 +596,8 @@ test("rafsi routes reject a saved version 1 package with an invalid row", async 
       searchMode: "local",
     });
     await store.put("packages", "en", {
-      version: 1,
+      search_view: "jve1:" + "a".repeat(64),
+      version: 3,
       snapshot: "sha256:" + "a".repeat(64),
       entries: [null],
     });
@@ -618,10 +624,12 @@ test("LocalStore.get keeps a cross-tab refreshed language as most recently used"
     const reader = new LocalStore(dbName);
     const writer = new LocalStore(dbName);
     const makePkg = (lang: string, text: string) => ({
-      version: 2,
+      search_view: "jve1:" + "a".repeat(64),
+      version: 3,
       snapshot: "sha256:" + "a".repeat(64),
       entries: [
         {
+          search_status: "active",
           event: "jve1:" + "1".repeat(64),
           word: { language: "jbo", spelling: "cukta" },
           language: lang,
@@ -724,7 +732,8 @@ test("Meaning typed-word check picks up a cross-tab package download on the same
   await page.evaluate(async (row) => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "en", {
-      version: 2,
+      search_view: "jve1:" + "a".repeat(64),
+      version: 3,
       snapshot: "sha256:" + "a".repeat(64),
       entries: [row],
     });
@@ -792,13 +801,14 @@ for (const form of ["per-row", "compact"] as const)
         const pkg =
           mode === "compact"
             ? {
-                version: 2,
+                version: 3,
                 snapshot: "sha256:" + "a".repeat(64),
                 search_view: view,
                 entries: [row],
               }
             : {
-                version: 2,
+                search_view: "jve1:" + "a".repeat(64),
+                version: 3,
                 snapshot: "sha256:" + "a".repeat(64),
                 entries: [row],
               };
@@ -905,9 +915,12 @@ for (const kind of ["dates", "selmaho"] as const)
           ? entry.attribution.dates
           : entry.classification.selmaho;
       const pkg = {
-        version: 2 as const,
+        search_view: "jve1:" + "a".repeat(64),
+        version: 3 as const,
         snapshot: "sha256:" + "a".repeat(64),
         entries: Array.from({ length: n }, (_, i) => ({
+          rafsi_complete: true,
+          search_status: "active",
           event: "jve1:" + (i + 1).toString(16).padStart(64, "0"),
           word: { language: "jbo" as const, spelling: "cukta" },
           language: "en",
@@ -995,11 +1008,14 @@ for (const kind of ["dates", "selmaho"] as const)
               : Array.from({ length: 4 * k }, () => "UI"),
           );
           return {
-            version: 2 as const,
+            search_view: "jve1:" + "a".repeat(64),
+            version: 3 as const,
             snapshot: "sha256:" + "a".repeat(64),
             entries: Array.from({ length: k * k }, (_, i) => {
               const value = shared[byColumn ? i % k : Math.floor(i / k)];
               return {
+                rafsi_complete: true,
+                search_status: "active",
                 event: "jve1:" + (i + 1).toString(16).padStart(64, "0"),
                 word: { language: "jbo" as const, spelling: "cukta" },
                 language: "en",
@@ -1083,6 +1099,8 @@ test("equal content with changed sharing reuses warm index, and four-depth graph
     const fields = (n: number) =>
       Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, "x"]));
     const makeRow = (i: number) => ({
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + (i + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo" as const, spelling: "cukta" },
       language: "en",
@@ -1101,7 +1119,8 @@ test("equal content with changed sharing reuses warm index, and four-depth graph
       },
     });
     const wrap = (entries: ReturnType<typeof makeRow>[]) => ({
-      version: 2 as const,
+      search_view: "jve1:" + "a".repeat(64),
+      version: 3 as const,
       snapshot: "sha256:" + "a".repeat(64),
       entries,
     });
@@ -1252,6 +1271,8 @@ test("unmodified shared-collection clones keep warm reuse, and long-string cross
       String("/src/data/package-search.ts")
     );
     const makeRow = (i: number, overrides: Record<string, unknown> = {}) => ({
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + (i + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo" as const, spelling: "cukta" },
       language: "en",
@@ -1271,7 +1292,8 @@ test("unmodified shared-collection clones keep warm reuse, and long-string cross
       ...overrides,
     });
     const wrap = (entries: ReturnType<typeof makeRow>[]) => ({
-      version: 2 as const,
+      search_view: "jve1:" + "a".repeat(64),
+      version: 3 as const,
       snapshot: "sha256:" + "a".repeat(64),
       entries,
     });
@@ -1313,7 +1335,7 @@ test("unmodified shared-collection clones keep warm reuse, and long-string cross
       ["shared-long-date", wrap(Array.from({ length: 128 }, (_, i) => makeRow(i, { attribution: { source: "fixture", author: null, account: null, dates: sharedLongDate } })))],
       ["shared-selmaho-22", wrap(Array.from({ length: 128 }, (_, i) => makeRow(i, { classification: { kind: "cmavo", selmaho: sharedSelmaho22 } })))],
       ["shared-rafsi-22", wrap(Array.from({ length: 128 }, (_, i) => makeRow(i, { rafsi: sharedRafsi22 })))],
-      ["shared-dates-23", wrap(Array.from({ length: 128 }, (_, i) => makeRow(i, { body: "sha256:" + "c".repeat(64), rafsi_complete: true, search_status: { view, status: "active" }, attribution: { source: "fixture", author: null, account: { origin: "x", account: 1 }, dates: sharedDates23 } })))],
+      ["shared-dates-23", wrap(Array.from({ length: 128 }, (_, i) => makeRow(i, { body: "sha256:" + "c".repeat(64), rafsi_complete: true, search_status:"active", attribution: { source: "fixture", author: null, account: { origin: "x", account: 1 }, dates: sharedDates23 } })))],
     ] as const;
 
     const m1Results: Array<{ label: string; cold: boolean; warm: boolean; hits: number }> = [];
@@ -1481,11 +1503,10 @@ test("empty saved packages reuse on fresh reads at zero budget, keep overlong-qu
 
     const versions: any[] = [];
     for (const [label, pkg, positiveLimit] of [
-      ["v1", { version: 1 as const, snapshot, entries: [] }, 2],
       [
-        "v2-view",
+        "package",
         {
-          version: 2 as const,
+          version: 3 as const,
           snapshot,
           search_view: searchView,
           entries: [],
@@ -1522,13 +1543,13 @@ test("empty saved packages reuse on fresh reads at zero budget, keep overlong-qu
       }
     }
 
-    // Eviction and cold retry on valid empty v2 packages must still spend 0 units.
+    // Eviction and cold retry on valid empty packages must still spend 0 units.
     const evictDb = `empty-evict-${Date.now()}`;
     let evictResult: any;
     try {
       const store = new LocalStore(evictDb);
       const emptyV2 = {
-        version: 2 as const,
+        version: 3 as const,
         snapshot,
         search_view: searchView,
         entries: [],

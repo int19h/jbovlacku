@@ -1,6 +1,6 @@
 /**
  * Rafsi lookup and the standalone claim flow. `/rafsi/<spelling>` lists the
- * known assignments of a rafsi across words from this server's version 2
+ * known assignments of a rafsi across words from this server's version 3
  * search package. `/claim/<word>` signs a claim with its pair blessing.
  */
 import {
@@ -17,6 +17,7 @@ import {
   rafsiProblem,
   recordProblem,
 } from "../model/record-check.ts";
+import { expandFocus } from "../app/focus.ts";
 import {
   navigate,
   navigationCount,
@@ -27,7 +28,6 @@ import {
 import type { App } from "../app/context.ts";
 import {
   downloadPackage,
-  isV2,
   type CachedPackage,
   type PackageDownloadOptions,
 } from "../data/search.ts";
@@ -45,10 +45,12 @@ import { forgetWord, getPreferredView, getWord, loadRecord } from "../data/api.t
 import { createApproval } from "../lib/approval.ts";
 import { previewAgain, signingTurn } from "../app/signing-turn.ts";
 import { needsKey } from "../components/needs-key.ts";
-import type { PackageEntryV2, RafsiBody } from "../model/types.ts";
+import type { PackageEntry, RafsiBody } from "../model/types.ts";
 import { identityLink } from "../components/attribution.ts";
 import {
   PERSONAL_NOT_READY_REASON,
+  offerRankingRetry,
+  inactivePair,
   viewScores,
   wantsRankingInputs,
 } from "../components/localview.ts";
@@ -67,16 +69,14 @@ import {
 } from "../../../../packages/search/src/index.ts";
 import { searchPackage, takeRafsiRows } from "../data/package-search.ts";
 
-/** Loads the version 2 package for a language, from cache or the server. */
+/** Loads the package for a language, from cache or the server. */
 async function packageFor(
   app: App,
   language: string,
   signal: AbortSignal,
-  onVersion2Entry?: PackageDownloadOptions["onVersion2Entry"],
-  coreReady?: Promise<boolean>,
+  onEntry?: PackageDownloadOptions["onEntry"],
   manifest?: PackageDownloadOptions["manifest"],
 ): Promise<{ pkg: CachedPackage; fresh: boolean } | null> {
-  let fallback: CachedPackage | null = null;
   // The package state when this visit started. A package that the user
   // removed keeps a revision but no package, so a visit must not save it
   // again. A save or remove that commits during the download also wins.
@@ -103,36 +103,23 @@ async function packageFor(
   if (signal.aborted) return null;
   // Prefer the server's current package so new claims appear. Fall back to the cache.
   try {
-    const fresh = await downloadPackage(language, { signal, onVersion2Entry, manifest });
-    fallback = fresh;
-    if (fresh.version === 2) {
-      if (app.session.storageAvailable && !removed)
-        await app.store
-          .put("packages", language, fresh, expected ?? null)
-          .catch(() => {});
-      return { pkg: fresh, fresh: true };
-    }
+    const fresh = await downloadPackage(language, { signal, onEntry, manifest });
+
+    if (app.session.storageAvailable && !removed)
+      await app.store
+        .put("packages", language, fresh, expected ?? null)
+        .catch(() => {});
+    return { pkg: fresh, fresh: true };
   } catch {}
   if (signal.aborted) return null;
-  if (!app.session.storageAvailable)
-    return fallback && { pkg: fallback, fresh: true };
+  if (!app.session.storageAvailable) return null;
   // A storage failure counts as no saved package. An unusable saved
   // package raises PackageValidationError.
   const cached = savedPackage(
     await app.store.get("packages", language).catch(() => undefined),
     language,
   );
-  if (cached) {
-    if (cached.version === 2) return { pkg: cached, fresh: false };
-    if (coreReady && !(await coreReady)) return null;
-    requirePackageListShapes(cached);
-    const readRow = savedRowReader(cached, language, undefined, true);
-    const spellings = savedSpellingChecks();
-    for (const row of cached.entries)
-      spellings.add(readRow(row).word.spelling);
-    spellings.finish();
-  }
-  return fallback && { pkg: fallback, fresh: true };
+  return cached && { pkg: cached, fresh: false };
 }
 interface RafsiWord {
   spelling: string;
@@ -146,7 +133,7 @@ type RafsiWords = RafsiWord[] & {
   /** True when a saved package was unusable and was left out. */
   invalid: boolean;
 };
-/** Words whose retained claims use this rafsi spelling, from version 2 package rows. */
+/** Words whose retained claims use this rafsi spelling, from package rows. */
 export async function wordsWithRafsi(
   app: App,
   rafsi: string,
@@ -157,7 +144,7 @@ export async function wordsWithRafsi(
     app.session.preferences.definitionLanguage,
   ]);
   if (app.session.storageAvailable)
-    for (const key of await app.store.keys("packages").catch(() => []))
+    for (const key of await app.store.packageLanguages().catch(() => []))
       languages.add(key);
   const found = new Map<string, RafsiWord>();
   const identities = new Map<string, string>();
@@ -171,8 +158,8 @@ export async function wordsWithRafsi(
     // a language has no package.
     let result;
     try {
-      const pkg = (await packageFor(app, language, signal, undefined, undefined, options.manifest))?.pkg;
-      if (!pkg || pkg.version !== 2 || (options.manifest && pkg.snapshot !== options.manifest.snapshot)) {
+      const pkg = (await packageFor(app, language, signal, undefined, options.manifest))?.pkg;
+      if (!pkg || (options.manifest && pkg.snapshot !== options.manifest.snapshot)) {
         limited = true;
         continue;
       }
@@ -184,9 +171,9 @@ export async function wordsWithRafsi(
       let incomplete = false;
       for (const row of pkg.entries) {
         const entry = readRow(row);
-        if (isV2(entry) && entry.rafsi.length) claims.add(entry);
+        if (entry.rafsi.length) claims.add(entry);
         else spellings.add(entry.word.spelling);
-        if (isV2(entry) && entry.rafsi_complete === false) incomplete = true;
+        if (entry.rafsi_complete === false) incomplete = true;
       }
       claims.finish();
       spellings.finish();
@@ -240,6 +227,7 @@ async function pairCard(
   personal: boolean,
   choice: string | null,
   snapshot?: string,
+  stopOnError = false,
 ): Promise<HTMLElement> {
   const id = deriveWordId({ language: "jbo", spelling: w.spelling });
   const pair = rafsiPairId(id, rafsi);
@@ -268,6 +256,8 @@ async function pairCard(
     });
     if (!context.live()) return card;
     const assignment = word.assignments.find((a) => a.id === pair);
+    const noRank = !assignment ? "No claim in the selected view."
+      : assignment.status === "inactive" ? inactivePair : undefined;
     const eligible = Boolean(assignment && assignment.status === "eligible");
     const byline = el("div", { class: "byline" });
     byline.append(
@@ -284,7 +274,7 @@ async function pairCard(
       word: id,
       choice: pairTarget(rafsi, w.spelling, pair),
     };
-    if (personal) {
+    if (personal && !noRank) {
       const live = { reason: PERSONAL_NOT_READY_REASON as string | undefined };
       const slot = scoreSlot(
         app,
@@ -304,7 +294,7 @@ async function pairCard(
         byline,
         true,
       );
-      void viewScores(app, id, word, {
+      const rank = () => void viewScores(app, id, word, {
         personal: true,
         signal: context.signal,
       }).then(
@@ -312,6 +302,11 @@ async function pairCard(
           if (!context.live()) return;
           const score = view.scores.find((s) => s.target === pair) ?? null;
           live.reason = view.reason ?? undefined;
+          offerRankingRetry(card, view, () => {
+            live.reason = PERSONAL_NOT_READY_REASON;
+            slot.update({ score: null, unavailable: true, calculation: null });
+            rank();
+          });
           slot.update({
             score,
             unavailable:
@@ -323,11 +318,12 @@ async function pairCard(
           });
         },
       );
+      rank();
     } else {
       const view = await viewScores(app, id, word, { personal: false });
       if (!context.live()) return card;
       const score = view.scores.find((s) => s.target === pair) ?? null;
-      const reason = assignment ? view.reason ?? undefined : undefined;
+      const reason = noRank ? undefined : view.reason ?? undefined;
       if (reason) card.append(p(reason, "small"));
       scoreSlot(
         app,
@@ -339,7 +335,8 @@ async function pairCard(
             view.calculation === null ||
             view.unavailable_scores.includes(pair) ||
             !score,
-          personal: false,
+          personal,
+          noRank,
           reason,
           calculation: view.calculation,
           view: word.view,
@@ -378,12 +375,17 @@ async function pairCard(
     }
     card.append(...(await uncountedClaims(word, pair)));
   } catch (error) {
-    card.append(
-      p(
-        `This server did not answer for ${w.spelling}: ${describe(error)}`,
-        "meta",
-      ),
-    );
+    const message = `Could not load ${w.spelling}: ${describe(error)}`;
+    if (stopOnError) throw new Error(message);
+    const retry = button("Try again", async (event) => {
+      const moveFocus = expandFocus(event.currentTarget, card, context.focus);
+      retry.disabled = true;
+      const next = await pairCard(app, context, w, rafsi, personal, choice, snapshot);
+      if (!context.live()) return;
+      card.replaceWith(next);
+      moveFocus(next.querySelector(".rafsi-retry") ?? next.querySelector("a"));
+    }, { class: "btn rafsi-retry" });
+    card.append(p(message, "notice"), retry);
   }
   return card;
 }
@@ -432,7 +434,7 @@ export async function rafsiPage(
   if (words.unavailable) {
     main.append(
       p(
-        "Rafsi lookup needs a usable version 2 search package. Rafsi coverage is unknown.",
+        "Rafsi lookup needs a usable search package. Rafsi coverage is unknown.",
         "notice",
       ),
     );
@@ -491,32 +493,40 @@ export async function rafsiPage(
         ),
       );
   const cards = el("div");
-  const moreLine = el("p", { class: "meta" });
+  const moreLine = el("p", { class: "meta pagination-end" });
   let shown = 0;
-  const render = async (limit: number) => {
-    while (shown < Math.min(limit, words.length)) {
+  let loading = false;
+  const render = async (limit: number, control?: EventTarget | null) => {
+    if (loading || !context.live()) return;
+    loading = true;
+    const moveFocus = control ? expandFocus(control, moreLine, context.focus) : null;
+    if (control instanceof HTMLButtonElement) control.disabled = true;
+    const firstNew = cards.childElementCount;
+    try {
+      while (shown < Math.min(limit, words.length)) {
+        if (!context.live()) return;
+        const word = words[shown];
+        const card = await pairCard(app, context, word, word.rafsi, personal, choice, words.pins.get(word.language), Boolean(control));
+        if (!context.live()) return;
+        cards.append(card);
+        shown++;
+      }
+      moreLine.replaceChildren();
+      if (shown < words.length) {
+        const more = button("Show all", (event) => void render(words.length, event.currentTarget), {
+          class: "btn btn-quiet",
+        });
+        moreLine.append(text(`${words.length - shown} more… `), more);
+      }
+      moveFocus?.(cards.children[firstNew]?.querySelector<HTMLElement>("a,button") ?? null);
+    } catch (error) {
       if (!context.live()) return;
-      const word = words[shown];
-      const card = await pairCard(app, context, word, word.rafsi, personal, choice, words.pins.get(word.language));
-      if (!context.live()) return;
-      cards.append(card);
-      shown++;
-    }
-    moreLine.replaceChildren();
-    if (shown < words.length) {
-      const more = button(
-        "Show all",
-        async () => {
-          more.disabled = true;
-          try {
-            await render(words.length);
-          } catch (error) {
-            if (context.live()) main.append(p(describe(error), "notice"));
-          }
-        },
-        { class: "btn btn-quiet" },
-      );
-      moreLine.append(text(`${words.length - shown} more… `), more);
+      const notice = p(describe(error), "notice");
+      const retry = button("Try again", (event) => void render(limit, event.currentTarget));
+      moreLine.replaceChildren(notice, retry);
+      moveFocus?.(retry);
+    } finally {
+      loading = false;
     }
   };
   main.append(cards, moreLine);
@@ -702,7 +712,7 @@ export async function claimPage(
       } else if (lookup.unavailable)
         competition.append(
           p(
-            "Rafsi conflict lookup is unavailable without a usable version 2 search package. Review the claim with that coverage limit.",
+            "Rafsi conflict lookup is unavailable without a usable search package. Review the claim with that coverage limit.",
             "notice",
           ),
         );
@@ -804,7 +814,7 @@ async function resolvePair(
   async function pick(language: string) {
     try {
       let found: RafsiWord | undefined;
-      const match = (entry: PackageEntryV2, id: string) => {
+      const match = (entry: PackageEntry, id: string) => {
         if (found) return;
         for (const rafsi of entry.rafsi)
           if (rafsiPairId(id, rafsi) === pair) {
@@ -812,9 +822,9 @@ async function resolvePair(
             break;
           }
       };
-      const loaded = await packageFor(app, language, signal, match, coreReady, manifest);
+      const loaded = await packageFor(app, language, signal, match, manifest);
       if (coreReady && !(await coreReady)) return null;
-      if (!loaded || loaded.pkg.version !== 2 || (manifest && loaded.pkg.snapshot !== manifest.snapshot)) return null;
+      if (!loaded || (manifest && loaded.pkg.snapshot !== manifest.snapshot)) return null;
       if (!loaded.fresh) {
         // A failed download can leave a candidate from a checked prefix.
         found = undefined;
@@ -824,7 +834,7 @@ async function resolvePair(
         const spellings = savedSpellingChecks();
         const entries = loaded.pkg.entries;
         for (let i = 0; i < entries.length; i++) {
-          const entry = readRow(entries[i]) as PackageEntryV2;
+          const entry = readRow(entries[i]);
           if (entry.rafsi.length) claims.add(entry);
           else spellings.add(entry.word.spelling);
         }
@@ -842,7 +852,7 @@ async function resolvePair(
   if (coreReady && !(await coreReady)) return null;
   if (first) return first;
   if (app.session.storageAvailable)
-    for (const key of await app.store.keys("packages").catch(() => [])) {
+    for (const key of await app.store.packageLanguages().catch(() => [])) {
       if (key === preferred) continue;
       const other = await pick(key);
       if (coreReady && !(await coreReady)) return null;

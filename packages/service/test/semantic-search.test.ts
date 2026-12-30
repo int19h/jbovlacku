@@ -23,7 +23,7 @@ import {
   inputHash,
   profileId,
 } from "../src/semantic/profile.ts";
-import { vectorBytes } from "../src/semantic/vector.ts";
+import { distance, vectorBytes, vectorFromBytes } from "../src/semantic/vector.ts";
 import { scanPages, type VectorScanner } from "../src/semantic/scan.ts";
 import { AssistanceService } from "../src/assistance.ts";
 import { providerConfig } from "../src/inference.ts";
@@ -814,6 +814,52 @@ test("a complete empty context returns no hits or paid probe and a warm hit surv
     assert.equal(provider.calls.length, 2);
   }));
 
+test("stored scores and failures match decoding, including unaligned pages", async () => {
+  const docs = rows(3);
+  const query = Float32Array.of(0.6, -0.8);
+  const request = {
+    generation: "test",
+    profile: profileId(profile),
+    snapshot: hash(1000),
+    view: hash(1001, "jve1:"),
+    language: "en",
+    vector: query,
+    eligible: docs.map(row => row.event),
+    bindings: docs,
+    limit: 3,
+  };
+  const scan = (vector: Uint8Array) => scanPages(request, async () => ({
+    rows: [
+      { ...docs[0], vector },
+      { ...docs[1], vector: null },
+      { ...docs[2], body: hash(1234), vector: new Uint8Array() },
+    ],
+    next: null,
+  }));
+  const bytes = new Uint8Array(9).subarray(1);
+  bytes.set(vectorBytes(Float32Array.of(-0.28, -0.96)));
+  const hits = await scan(bytes);
+  assert.deepEqual(hits, [{
+    event: docs[0].event, word: docs[0].word, position: 1,
+    distance: distance(query, vectorFromBytes(bytes, 2)),
+  }]);
+  await assert.rejects(scan(bytes.subarray(1)), /encoded vector length/);
+  for (const value of [NaN, Infinity, 0]) {
+    new DataView(bytes.buffer, 1).setFloat32(4, value, true);
+    await assert.rejects(scan(bytes), {
+      code: "vector", status: 400,
+      message: value === 0 ? "The vector does not have unit norm." :
+        "The vector contains a nonfinite value.",
+    });
+  }
+  let reads = 0;
+  await assert.rejects(scanPages(request, async () => {
+    reads++;
+    return { rows: [], next: docs[0].event };
+  }, () => reads > 0), { code: "semantic_canceled" });
+  assert.equal(reads, 1);
+});
+
 test("distinct-word scans keep the best definition after exclusions and stable ties", async () => {
   const docs = rows(5).map((row, i) => ({
     ...row,
@@ -1013,10 +1059,12 @@ test("warm scans leave the main loop runnable and reserve one worker per client 
     assert.equal((await resumed).length, 3);
   }));
 
-test("cold coverage yields between bounded metadata pages", async () =>
+test("cold coverage yields when its slice expires", async (t) =>
   fixture(async ({ store }) => {
     const docs = rows(1024);
     const generation = await publish(store, docs, context(docs, hash(4500)));
+    let now = 0;
+    const clock = t.mock.method(performance, "now", () => (now += 10));
     let done = false;
     const work = store.coverageFor(generation.id, docs).then((coverage) => {
       done = true;
@@ -1028,7 +1076,13 @@ test("cold coverage yields between bounded metadata pages", async () =>
       false,
       "Cold coverage must allow main-loop work before it ends",
     );
-    assert.equal((await work).all.indexed, 1024);
+    const expected = await work;
+    assert.equal(expected.all.indexed, 1024);
+    clock.mock.restore();
+    t.mock.method(performance, "now", () => 0);
+    const fast = store.coverageFor(generation.id, docs);
+    const turn = new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(await Promise.race([fast, turn]), expected);
   }));
 
 test("background jobs keep partial search available and finish new inputs without another lock", async () =>

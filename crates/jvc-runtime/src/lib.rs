@@ -1135,6 +1135,17 @@ fn search_projection(
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
         if kind == "definition.publish" {
+            // Package only the place fields used by converted headwords.
+            if let Some(places) = body["frame"]["places"].as_array() {
+                let glosses: Vec<_> = places
+                    .iter()
+                    .filter(|p| p["glosses"].as_array().is_some_and(|g| !g.is_empty()))
+                    .map(|p| json!({"index": p["index"], "glosses": p["glosses"]}))
+                    .collect();
+                if !glosses.is_empty() {
+                    fields.insert("frame".into(), json!({"places": glosses}));
+                }
+            }
             if let Some(legacy) = body.get("legacy") {
                 let legacy = if let Some(legacy) = legacy.as_object() {
                     let mut result = serde_json::Map::new();
@@ -1218,7 +1229,8 @@ fn required_semantic<'de, D: serde::Deserializer<'de>>(
 // Version 12: a self-transfer is an invalid action, the abstractor opens to any
 // plain strict spelling and the report category accepts other, so a cached
 // action or body verdict can be stale.
-pub const HOST_RECORD_VERSION: u32 = 12;
+// Version 13 retains place glosses for the search package.
+pub const HOST_RECORD_VERSION: u32 = 13;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HostRecord {

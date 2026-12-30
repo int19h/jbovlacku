@@ -592,10 +592,12 @@ test("the publish page asks again when another tab hands the key over", async ({
       }),
     );
     await store.put("packages", "en", {
-      version: 2,
+      search_view: "jve1:" + "a".repeat(64),
+      version: 3,
       snapshot: "sha256:" + "a".repeat(64),
       entries: [
         {
+          search_status: "active",
           event: "jve1:" + "1".repeat(64),
           word: { language: "jbo", spelling: "cukta" },
           language: "en",

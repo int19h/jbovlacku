@@ -78,11 +78,12 @@ async function localPackage(page: Page) {
         rafsi: [],
         rafsi_complete: true,
         attribution: null,
-        search_status: { view, status: "active" },
+        search_status: "active",
       }));
       await new LocalStore().put("packages", "en", {
+        search_view: view,
         snapshot: "sha256:" + "a".repeat(64),
-        version: 2,
+        version: 3,
         entries,
       });
     },
@@ -391,6 +392,12 @@ test("measure a warm query with all three full groups outside the search worker"
     const pkg = await store.get("packages", "en");
     for (let index = 0; index < 10_000; index++)
       pkg.entries.push({
+        issuer: "ed25519:" + "a".repeat(64),
+        notes: false,
+        rafsi: [],
+        attribution: null,
+        rafsi_complete: true,
+        search_status: "active",
         ...pkg.entries[0],
         event: "jve1:" + (1000 + index).toString(16).padStart(64, "0"),
         word: { language: "jbo", spelling: "broda" + index },
@@ -781,7 +788,9 @@ for (const empty of [false, true])
     await page.keyboard.press("Enter");
     if (empty) {
       await expect(more).toHaveCount(0);
-      await expect(definitions.locator(".count")).toBeFocused();
+      await expect(
+        definitions.locator(".end-line").getByText("No more results."),
+      ).toBeFocused();
       await expect(definitions.locator(".count")).toHaveText("· 1");
       await expect(definitions.locator(".count")).toHaveAccessibleName(
         "1 definition result.",
@@ -878,7 +887,7 @@ for (const local of [true, false])
           rafsi: [],
           rafsi_complete: true,
           attribution: null,
-          search_status: { view, status: "active" },
+          search_status: "active",
         }));
       },
       { corePath, view: f.view, issuer: f.identities.author },
@@ -896,14 +905,15 @@ for (const local of [true, false])
       ),
     };
     if (local)
-      await page.evaluate(async (entries) => {
+      await page.evaluate(async ({entries,view}) => {
         const { LocalStore } = await import(String("/src/data/store.ts"));
         await new LocalStore().put("packages", "en", {
+          search_view: view,
           snapshot: "sha256:" + "a".repeat(64),
-          version: 2,
+          version: 3,
           entries,
         });
-      }, packageRows);
+      }, {entries:packageRows,view:f.view});
     else {
       const { lexicalSearch } =
         await import("../../../packages/service/src/lexical-search.ts");
@@ -953,17 +963,18 @@ for (const local of [true, false])
           : ["Definitions", "Lojban words"],
       );
     }
-    packageRows[5].search_status.status = "retired";
+    packageRows[5].search_status = "retired";
     evaluation.publications[source[5].event].status = "deprecated";
     if (local)
-      await page.evaluate(async (entries) => {
+      await page.evaluate(async ({entries,view}) => {
         const { LocalStore } = await import(String("/src/data/store.ts"));
         await new LocalStore().put("packages", "en", {
+          search_view: view,
           snapshot: "sha256:" + "a".repeat(64),
-          version: 2,
+          version: 3,
           entries,
         });
-      }, packageRows);
+      }, {entries:packageRows,view:f.view});
     for (const retired of [false, true]) {
       await page.goto(
         "/search?q=klama&lang=en" + (retired ? "&retired=1" : ""),
@@ -1011,30 +1022,6 @@ test("failed meaning expansion focuses its definition retry and an empty result 
   await expect(meaning.locator(".count")).toHaveAccessibleName(
     "0 meaning results.",
   );
-});
-
-test("an old package keeps its hits and visibly explains missing ordering evidence", async ({
-  page,
-}) => {
-  await localPackage(page);
-  await page.evaluate(async () => {
-    const { LocalStore } = await import(String("/src/data/store.ts"));
-    const store = new LocalStore();
-    const pkg = await store.get("packages", "en");
-    for (const entry of pkg.entries) delete entry.search_status;
-    await store.put("packages", "en", pkg);
-  });
-  await page.goto("/search?q=se&lang=en");
-  await expect(page.locator("main h2")).toHaveText([
-    "Definitions",
-    "Lojban words",
-  ]);
-  await expect(group(page, "Lojban words").locator("article")).toHaveCount(20);
-  await expect(
-    page.getByText("This package cannot tell you which definitions are retired in this view.", {
-      exact: false,
-    }),
-  ).toBeVisible();
 });
 
 test("Back retains the meaning context when incomplete lexical history reads a newer snapshot", async ({

@@ -1,3 +1,4 @@
+import { definitionExclusion } from "../components/cutoff.ts";
 import { meaningPrivacy } from "../components/meaning-privacy.ts";
 import { meaningSearchGroup } from "../components/meaning-search.ts";
 import {
@@ -39,6 +40,7 @@ import {
   plural,
   shownValue,
 } from "../lib/format.ts";
+import { expandFocus } from "../app/focus.ts";
 import {
   navigate,
   rememberState,
@@ -49,7 +51,6 @@ import {
 import type { App } from "../app/context.ts";
 import {
   downloadPackage,
-  isV2,
   type CachedPackage,
   type LocalHit,
 } from "../data/search.ts";
@@ -69,6 +70,7 @@ import type {
 } from "../model/types.ts";
 import {
   PERSONAL_NOT_READY_REASON,
+  offerRankingRetry,
   viewScores,
   wantsRankingInputs,
   type ViewScores,
@@ -209,7 +211,7 @@ export async function searchPage(
   // Language options come from the manifest and the cached packages.
   const languages = new Set<string>([language, "en"]);
   const packageKeys = app.session.storageAvailable
-    ? await app.store.keys("packages").catch(() => [])
+    ? await app.store.packageLanguages().catch(() => [])
     : [];
   for (const key of packageKeys) languages.add(key);
   const fillLanguages = () => {
@@ -307,9 +309,7 @@ export async function searchPage(
   if (query && isPatternQuery(query))
     results.before(
       p(
-        cached && cached.version !== 2
-          ? "This package has no rafsi data. Pattern results cover headwords only."
-          : "Pattern results match headwords first, then retained rafsi claims. Each word lists at most 64 rafsi.",
+        "Pattern results match headwords first, then retained rafsi claims. Each word lists at most 64 rafsi.",
         "meta",
       ),
     );
@@ -323,20 +323,7 @@ export async function searchPage(
       .catch(() => {});
   countLine.before(meaningPrivacy(app, language, context));
   if (cached && query) {
-    let missingEvidence = false;
-    let differentView =
-      !!choice && !!cached.search_view && cached.search_view !== choice;
-    // Compact packages name the view once. The older form names it per entry.
-    if (!cached.search_view)
-      for (const entry of cached.entries) {
-        const view =
-          typeof entry.search_status === "object"
-            ? entry.search_status.view
-            : undefined;
-        if (!view) missingEvidence = true;
-        else if (choice && view !== choice) differentView = true;
-      }
-    if (missingEvidence || differentView)
+    if (choice && cached.search_view !== choice)
       results.before(
         el(
           "p",
@@ -344,11 +331,7 @@ export async function searchPage(
           text(
             "This package cannot tell you which definitions are retired in this view. ",
           ),
-          text(
-            differentView
-              ? "Use server search for this view in "
-              : "Download a new package in ",
-          ),
+          text("Use server search for this view in "),
           link("Settings", routes.preferences),
           text(
             !isPatternQuery(query) && !initialLocal?.allLojban
@@ -444,7 +427,8 @@ export async function searchPage(
   let view = choice ?? context.update?.manifest.view ?? null;
   let allLojban = initialLocal?.allLojban ?? false;
   let segmentation = initialLocal?.segmentation;
-  let expanding = !!context.update?.depth;
+  let expanding = true;
+  let loadingGroup: SearchGroup | null = null;
   const pattern = isPatternQuery(query);
   const segmentationNote = p(
     "Word segmentation reached a limit. Some sequence matches or word cards can be missing. Ordinary text matching remains available.",
@@ -467,6 +451,8 @@ export async function searchPage(
       initial: LocalHit[];
       loaded: boolean;
       failed: boolean;
+      retry?: { all: boolean; notice: HTMLElement };
+      exhausted: boolean;
     }
   >;
   for (const [index, key] of (["lojban", "definitions"] as const).entries()) {
@@ -503,6 +489,7 @@ export async function searchPage(
       initial: initialLocal?.hits[index] ?? [],
       loaded: false,
       failed: false,
+      exhausted: false,
     };
   }
   const remember = () => {
@@ -653,75 +640,69 @@ export async function searchPage(
       group.end.replaceChildren();
       if (remaining === null || remaining > 0) {
         group.end.append(
-          text(remaining === null ? "More results… " : `${remaining} more… `),
+          group.retry?.notice ?? text(loadingGroup === key ? "Loading more results… " : remaining === null ? "More results… " : `${remaining} more… `),
         );
         for (const [label, all] of [
           ["Show more", false],
           ["Show all", true],
         ] as const) {
+          if (group.retry && group.retry.all !== all) continue;
           const more = button(
-            label,
-            async () => {
+            group.retry ? "Retry reading" : label,
+            async (event) => {
               if (expanding || group.stopped || !context.live()) return;
+              const moveFocus = expandFocus(event.currentTarget, group.end, context.focus);
               const firstNew = group.hits.length;
               expanding = true;
+              loadingGroup = key;
+              group.exhausted = false;
               refresh();
               try {
                 do {
                   await loadNext(key, all && !!cached);
                 } while (
-                  all &&
-                  !cached &&
-                  context.live() &&
-                  !group.stopped &&
-                  group.next &&
-                  group.hits.length < RESULT_LIMIT
+                  all && !cached && context.live() && !group.stopped && group.next && group.hits.length < RESULT_LIMIT
                 );
+                group.retry = undefined;
               } catch (error) {
-                if (context.live()) showError(key, error);
+                if (context.live()) group.retry = { all, notice: showError(key, error, true) };
               } finally {
+                loadingGroup = null;
                 expanding = false;
                 if (context.live()) {
+                  const added = group.hits.length > firstNew;
+                  const done = !(cached ? group.total > group.hits.length : group.next);
+                  group.exhausted = !added && !group.retry && done;
                   refresh();
-                  const target =
-                    group.rows.querySelectorAll<HTMLElement>("article .hw")[
-                      firstNew
-                    ] ??
-                    group.rows.querySelector<HTMLElement>(
-                      ".read-error button",
-                    ) ??
-                    group.end.querySelector<HTMLElement>(
-                      "button:not(:disabled)",
-                    ) ??
-                    group.status;
-                  target.focus();
+                  moveFocus(
+                    (added && !group.retry ? group.rows.querySelectorAll<HTMLElement>("article .hw")[firstNew] : null) ??
+                      group.end.querySelector<HTMLElement>("button:not(:disabled), [tabindex='-1']"),
+                    !added && done,
+                  );
                   announceCounts();
                 }
               }
             },
             { class: "btn btn-quiet" },
           );
-          more.disabled =
-            expanding || group.stopped || group.hits.length >= RESULT_LIMIT;
+          more.disabled = expanding || group.stopped || group.hits.length >= RESULT_LIMIT;
           group.end.append(more);
         }
         if (group.hits.length >= RESULT_LIMIT)
-          group.end.append(
-            p("The browser limit is reached. Refine your search.", "meta"),
-          );
-      }
+          group.end.append(p("The browser limit is reached. Refine your search.", "meta"));
+      } else if (group.exhausted)
+        group.end.append(el("p", { class: "meta", tabindex: "-1", text: "No more results." }));
     }
     for (const control of results.querySelectorAll<HTMLButtonElement>(
-      "section[aria-labelledby=meaning-heading] .end-line button",
+      "section[aria-labelledby=meaning-heading] :is(.end-line button, .meaning-retry)",
     ))
       control.disabled =
         expanding ||
         control.closest("section")?.getAttribute("aria-busy") === "true";
   };
-  const showError = (key: SearchGroup, error: unknown) => {
+  const showError = (key: SearchGroup, error: unknown, inPlace = false) => {
     const group = groups[key];
-    group.failed = true;
-    const notice = el("div", { class: "read-error", tabindex: "-1" });
+    const notice = el("div", { class: "read-error", tabindex: !inPlace || group.stopped ? "-1" : undefined });
     notice.append(
       error instanceof TransportError && !cached
         ? el(
@@ -733,8 +714,12 @@ export async function searchPage(
           )
         : p(describe(error), "notice"),
     );
-    appendReadRetry(notice, error, context, app.announce);
-    group.rows.append(notice);
+    if (!inPlace) {
+      group.failed = true;
+      appendReadRetry(notice, error, context, app.announce);
+      group.rows.append(notice);
+    }
+    return notice;
   };
   const loadNext = async (key: SearchGroup, all = false, depth = RESULT_LIMIT) => {
     const group = groups[key];
@@ -892,8 +877,11 @@ export async function searchPage(
         while (context.live() && groups[key].next && groups[key].hits.length < depth)
           await loadNext(key, false, depth);
       } catch (error) {
-        if (context.live()) showError(key, error);
-        groups[key].failed = true;
+        if (!context.live()) return;
+        const group = groups[key];
+        if (group.hits.length && group.next)
+          group.retry = { all: false, notice: showError(key, error, true) };
+        else showError(key, error);
         refresh();
       }
       if (!context.live()) return;
@@ -1135,9 +1123,10 @@ function hitRow(
         if (control) updateJudgmentControl(control, options);
         else controlSlot.replaceChildren(judgmentControl(app, target, options));
       };
-      if (!word) {
+      const noRank = definitionExclusion(word, previewId);
+      if (!word || noRank) {
         controlSlot.replaceChildren(
-          judgmentControl(app, target, { score: null, unavailable: true }),
+          judgmentControl(app, target, { score: null, unavailable: true, noRank }),
         );
       } else if (personal) {
         const control = judgmentControl(app, target, {
@@ -1147,13 +1136,19 @@ function hitRow(
           reason: PERSONAL_NOT_READY_REASON,
         });
         controlSlot.replaceChildren(control);
-        void viewScores(app, hit.word_id, word, {
+        const rank = () => void viewScores(app, hit.word_id, word, {
           personal: true,
           signal: context.signal,
           pinned: true,
         }).then((view) => {
-          if (context.live() && control.isConnected) applyView(view, control);
+          if (!context.live() || !control.isConnected) return;
+          applyView(view, control);
+          offerRankingRetry(controlSlot, view, () => {
+            applyView({ ...view, reason: PERSONAL_NOT_READY_REASON }, control);
+            rank();
+          });
         });
+        rank();
       } else {
         const view = await viewScores(app, hit.word_id, word, {
           personal: false,
@@ -1226,13 +1221,11 @@ function hitRow(
     // Local grouping keeps the preview entry first, so the row reads it in
     // O(1) instead of scanning every entry of the hit.
     const entry = previewEntryForHit(hit as LocalHit, previewId);
-    // A local entry holds the whole text (v1 and v2), so the choice names it in full.
+    // A local entry holds the whole text, so the choice names it in full.
     if (entry) {
       choice.sentence = entry.plain_text;
       choice.shortened = false;
       choice.unavailable = false;
-    }
-    if (entry && isV2(entry)) {
       if (entry.attribution) {
         const author = entry.attribution.author;
         meta.append(

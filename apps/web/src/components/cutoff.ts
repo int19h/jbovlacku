@@ -9,7 +9,6 @@ import { disclosure, el, link, p, text } from "../lib/dom.ts";
 import { languageName } from "../lib/format.ts";
 import { routes } from "../app/router.ts";
 import {
-  getPreferredView,
   loadEnvelope,
   loadRecord,
   RequestError,
@@ -58,7 +57,7 @@ export function receiptLines(
   receipt: Receipt,
   record: LoadedRecord,
   alone: boolean,
-  choice: string | null = getPreferredView(),
+  choice: string | null,
 ): HTMLElement[] {
   const { header } = record.envelope;
   const body = bodyOf(record);
@@ -263,4 +262,12 @@ export async function uncountedClaims(
     }),
   );
   return found.filter((node) => node !== null);
+}
+
+export function definitionExclusion(word: WordResponse | null, id: string) {
+  if (!word || word.definitions.includes(id)) return;
+  const cutoff = cutoffOf(word, id);
+  return cutoff === "outside_retained_history" ? "This definition has no rank."
+    : cutoff === "cutoff_pending" ? "The cutoff for this definition is still pending."
+    : "This definition has no rank in this view and snapshot.";
 }

@@ -1,3 +1,8 @@
+export const packageMorphology = {
+  id: "https://github.com/int19h/jbovlacku/blob/main/docs/morphology.md#extended-lujvo",
+  version: "4",
+};
+
 export type MorphologyProfile =
   | "cll"
   | "extended"
