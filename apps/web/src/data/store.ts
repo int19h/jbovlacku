@@ -12,8 +12,16 @@ import { markStructuredPackage } from "./saved-package.ts";
 import type { Envelope, Transport } from "../model/types.ts";
 import type { Draft } from "../model/draft.ts";
 
-// Change this field when envelope verification or action validation rules change.
-export type CheckedOwn = Envelope & { checkedV1?: boolean };
+export const ownCheckVersion = 1;
+export type CheckedOwn = Envelope & { ownCheck?: { version: number; valid: boolean } };
+const learnedHeads = new WeakMap<LocalStore, Map<string, Set<string>>>();
+export function learnedOwnHeads(store: LocalStore, identity: string): Set<string> {
+  let keys = learnedHeads.get(store);
+  if (!keys) learnedHeads.set(store, keys = new Map());
+  let heads = keys.get(identity);
+  if (!heads) keys.set(identity, heads = new Set());
+  return heads;
+}
 export interface OwnCapture {
   peer: string;
   snapshot: string | null;
@@ -30,7 +38,7 @@ export interface OwnLoad {
 export const ownLoadKey = (identity: string) => `own-load:${identity}`;
 export const OWN_WAIT = "Finish loading your signing history before signing. Retry the history read.";
 export class OwnHistoryChanged extends Error {}
-export function ownLoadConflict(state: OwnLoad | undefined, revision?: string | null) {
+function ownLoadConflict(state: OwnLoad | undefined, revision?: string | null) {
   if (state?.pending) return OWN_WAIT;
   if (revision !== undefined && (state?.revision ?? null) !== revision)
     return "Your signing history changed in this browser. Nothing was saved or sent.";
@@ -48,13 +56,13 @@ export function bumpOwnLoad(keys: IDBObjectStore, identity: string) {
 export function checkOwnRecord(identity: string, envelope: Envelope): CheckedOwn {
   if (envelope.header.issuer !== identity)
     throw new Error("A learned record does not belong to this identity.");
-  return { ...envelope, checkedV1: verifyEnvelope(utf8(JSON.stringify(envelope))).action_valid };
+  return { ...envelope, ownCheck: { version: ownCheckVersion, valid: verifyEnvelope(utf8(JSON.stringify(envelope))).action_valid } };
 }
 /** Only authenticated, well-formed lifecycle actions can disable ordinary signing. */
 function lifecycleMarkers(identity: string, envelopes: CheckedOwn[]) {
   const markers = new Map<string, string>();
   for (const envelope of envelopes) {
-    if (!envelope.checkedV1) continue;
+    if (!envelope.ownCheck?.valid) continue;
     if (envelope.header.action.kind === "identity.transfer") {
       const key = `transfer-known:${identity}`;
       const existing = markers.get(key);
@@ -1222,7 +1230,7 @@ export class LocalStore {
         }
         const current: string[] = request.result ?? [];
         const load: OwnLoad = ownLoad.result ?? {};
-        const conflict = ownLoadConflict(load, expectedRevision);
+        const conflict = this.ownSigningConflict(identity, load, expectedRevision);
         if (conflict) {
           failure = new Error(conflict);
           return abort();
@@ -1309,8 +1317,13 @@ export class LocalStore {
   /** Called after verified server evidence restores a discarded own record. */
   onOwnRediscovery: ((identity: string) => void) | null = null;
 
+  ownSigningConflict(identity: string, state: OwnLoad | undefined, revision?: string | null) {
+    return learnedOwnHeads(this, identity).size ? OWN_WAIT : ownLoadConflict(state, revision);
+  }
+
   async requireOwnRevision(identity: string, revision?: string | null) {
-    const conflict = ownLoadConflict(await this.get<OwnLoad>("keys", ownLoadKey(identity)), revision);
+    const state = await this.get<OwnLoad>("keys", ownLoadKey(identity));
+    const conflict = this.ownSigningConflict(identity, state, revision);
     if (conflict) throw new OwnHistoryChanged(conflict);
   }
 
@@ -1388,6 +1401,8 @@ export class LocalStore {
     if (restored) this.onOwnRediscovery?.(identity);
     return next;
   }
+
+  onOwnBranchSaved?: (identity: string) => void;
 
   /** Saves verified server history and clears matching discard markers in one transaction. */
   async restoreServerOwn(
@@ -1476,6 +1491,7 @@ export class LocalStore {
       tx.onerror = () => {};
     });
     if (restored) this.onOwnRediscovery?.(identity);
+    this.onOwnBranchSaved?.(identity);
     return committedHeads;
   }
 

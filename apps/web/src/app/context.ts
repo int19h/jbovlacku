@@ -63,10 +63,16 @@ export class OwnState {
     private offline: () => boolean,
     private progress?: (status: OwnProgress | null) => void,
   ) {
+    store.onOwnBranchSaved = (identity) => {
+      if (identity === session.identity) this.invalidate();
+    };
     let identity = session.identity;
     session.subscribe(() => {
       if (session.identity === identity) return;
       identity = session.identity;
+      this.reads = new Set();
+      this.loading = null;
+      this.loadStatus = null;
       this.progress?.(null);
       this.invalidate();
     });
@@ -111,9 +117,11 @@ export class OwnState {
     result: (read: OwnRead) => Promise<T | null>,
   ): Promise<T | null> {
     const identity = this.session.identity;
-    if (!identity || !this.session.storageAvailable) return null;
-    const value = await result((this.cache ??= this.read(identity)));
-    return identity === this.session.identity ? value : null;
+    if (!identity || !this.session.storageAvailable || this.loadStatus?.saved !== undefined) return null;
+    const read = this.cache ??= this.read(identity);
+    const value = await result(read);
+    if (identity !== this.session.identity) return null;
+    return read === this.cache ? value : this.current(result);
   }
   private read(identity: string, offline = this.offline()): OwnRead {
     const load = (offline: boolean) =>
@@ -133,38 +141,53 @@ export class OwnState {
     };
     return read;
   }
-  private loading: { identity: string; registers?: boolean; result: Promise<OwnHistory> } | null = null;
+  private reads = new Set<Promise<OwnHistory>>();
+  private loadStatus: OwnProgress | null = null;
+  private loaded = 0;
+  private loading: { registers?: boolean; result: Promise<OwnHistory> } | null = null;
+  private showProgress(status: OwnProgress | null) {
+    const wasBlocked = this.loadStatus?.saved !== undefined;
+    this.loadStatus = status;
+    this.progress?.(status);
+    if (wasBlocked !== (status?.saved !== undefined)) this.invalidate();
+  }
   load(identity: string, options: { offline?: boolean; registers?: boolean; signal?: AbortSignal; probe?: boolean }) {
+    const current = identity === this.session.identity;
+    const reads = this.reads;
+    const visible = () => current && reads === this.reads;
+    const share = current && !options.offline && !options.signal;
     const loading = this.loading;
-    const share = !options.offline && !options.signal;
-    if (share && loading?.identity === identity && (loading.registers || !options.registers))
-      return loading.result;
-    let saved: number | undefined;
-    const show = (status: OwnProgress | null) => {
-      if (identity === this.session.identity) this.progress?.(status);
-    };
+    if (share && loading && (loading.registers || !options.registers)) return loading.result;
+    const loaded = this.loaded;
     const result = loadOwnHistory(this.store, identity, {
       ...options,
-      progress: (count) => {
-        if (share) this.loading = { identity, registers: options.registers, result };
-        saved = count;
-        show({ saved });
+      progress: (saved) => {
+        if (!visible()) return;
+        if (share) this.loading = { registers: options.registers, result };
+        this.showProgress({ saved });
       },
     }).then((history) => {
-      if (!options.offline) show(null);
-      else if (history.pending && this.offline())
-        show({ saved: history.events.size, cause: "Connect to finish loading your history." });
+      if (visible() && !options.offline) {
+        this.loaded++;
+        this.showProgress(null);
+      } else if (visible() && history.pending && this.offline() && !reads.size)
+        this.showProgress({ saved: history.events.size, cause: "Connect to finish loading your history." });
       return history;
     }, (error) => {
-      if (!options.offline && !options.signal?.aborted) show({
-        saved,
-        cause: (error as Error)?.name === "QuotaExceededError"
-          ? "This browser is out of storage space." : describe(error),
-      });
+      reads.delete(result);
+      if (visible() && !options.offline && !reads.size && (this.loadStatus || loaded === this.loaded))
+        this.showProgress({
+          saved: this.loadStatus?.saved,
+          cause: options.signal?.aborted ? "You left before the read finished."
+            : (error as Error)?.name === "QuotaExceededError" ? "This browser is out of storage space."
+            : describe(error),
+        });
       throw error;
     }).finally(() => {
+      reads.delete(result);
       if (this.loading?.result === result) this.loading = null;
     });
+    if (current && !options.offline) reads.add(result);
     return result;
   }
   retry() {

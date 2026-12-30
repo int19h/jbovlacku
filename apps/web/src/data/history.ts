@@ -18,6 +18,8 @@ import {
 } from "./api.ts";
 import {
   checkOwnRecord,
+  learnedOwnHeads,
+  ownCheckVersion,
   ownLoadKey,
   OwnHistoryChanged,
   type CheckedOwn,
@@ -81,7 +83,6 @@ type HistoryOptions = {
   offline?: boolean;
   registers?: boolean;
   signal?: AbortSignal;
-  peer?: Peer;
   probe?: boolean;
   progress?: (saved: number) => void;
 };
@@ -142,19 +143,21 @@ async function readOwnHistory(
   const verified = new Map<string, Envelope>();
   const invalidActions = new Set<string>();
   const unmarked = new Map<string, CheckedOwn>();
-  const add = ({ checkedV1, ...envelope }: CheckedOwn) => {
+  const learned = learnedOwnHeads(store, identity);
+  const add = ({ ownCheck, ...envelope }: CheckedOwn) => {
     track(envelope.id);
     verified.set(envelope.id, envelope);
-    if (checkedV1 === false) invalidActions.add(envelope.id);
+    if (ownCheck?.valid === false) invalidActions.add(envelope.id);
   };
   for (const item of items)
     if (options.registers || item.identity === identity)
       local.set(item.id, (JSON.parse(item.transport) as Transport).envelope);
-  for (const { checkedV1, ...envelope } of branches) {
+  for (const { id, header, signature, ownCheck } of branches) {
+    const envelope = { id, header, signature };
     if (options.registers || envelope.header.issuer === identity)
       local.set(envelope.id, envelope);
-    if (envelope.header.issuer === identity && checkedV1 !== undefined)
-      add({ ...envelope, checkedV1 });
+    if (envelope.header.issuer === identity && ownCheck?.version === ownCheckVersion)
+      add({ ...envelope, ownCheck });
   }
   for (const envelope of local.values())
     if (envelope.header.issuer === identity && !verified.has(envelope.id)) {
@@ -164,13 +167,14 @@ async function readOwnHistory(
     }
   const save = async (pending: OwnCapture | undefined, rows: CheckedOwn[] = [], frontier?: string[]) => {
     const signal = storageSignal(options.signal);
+    if (pending) pending = { ...pending, observed: [...new Set([...pending.observed, ...learned])] };
     state = await timed(store.saveOwnLoad(identity, state, pending, rows, frontier, signal), signal);
   };
   const walk = (observed: string[]) => {
     const parents = new Set<string>();
     for (const record of verified.values())
       for (const id of record.header.previous) parents.add(id);
-    const missing = [...new Set([...remembered, ...observed, ...parents])]
+    const missing = [...new Set([...remembered, ...observed, ...learned, ...parents])]
       .filter((id) => !verified.has(id));
     for (const id of missing) track(id);
     return {
@@ -178,23 +182,14 @@ async function readOwnHistory(
       frontier: [...verified.keys()].filter((id) => !parents.has(id)).sort(),
     };
   };
-  const remote = !!options.peer;
-  const beforeRemote = remote ? new Map(verified) : null;
-  const invalidBeforeRemote = remote ? [...invalidActions] : [];
-  const deadline = remote ? AbortSignal.timeout(120000) : undefined;
-  const request = {
-    peer: options.peer,
-    signal: deadline && options.signal ? AbortSignal.any([deadline, options.signal]) : deadline ?? options.signal,
-    timeoutMs: REQUEST_MS,
-  };
+  const request = { signal: options.signal, timeoutMs: REQUEST_MS };
   let { missing, frontier } = walk(state.pending?.observed ?? []);
   let snapshot: string | null = null;
-  let complete = !state.pending && missing.length === 0 &&
+  let complete = !state.pending && !learned.size && missing.length === 0 &&
     (!options.offline || !!state.complete || remembered.length > 0);
   if (!options.offline) {
     const fresh = !state.pending;
-    if (!fresh && !remote) options.progress?.(verified.size);
-    const warm = fresh && verified.size > 0;
+    if (!fresh || learned.size) options.progress?.(verified.size);
     let capture: OwnCapture = state.pending ?? {
       peer: home, snapshot: null, after: null, observed: [], capturedAt: Date.now(),
     };
@@ -202,15 +197,13 @@ async function readOwnHistory(
     let lastSaved = verified.size;
     let limit = 128;
     let pages = 0;
-    let mayUseWarmHead = warm && missing.length === 0;
+    let mayUseWarmHead = fresh && verified.size > 0 && missing.length === 0;
     let lastCaptureSize = verified.size;
     let resumed = !fresh && capture.snapshot !== null;
-    const fetched: Envelope[] = [];
+    if ([...learned].some((id) => !capture.observed.includes(id))) await save(capture);
     const saveRecords = async (records: CheckedOwn[], after = capture.after) => {
       capture = { ...capture, after };
-      if (remote) {
-        for (const { checkedV1: _, ...record } of records) fetched.push(record);
-      } else await save(capture, records);
+      await save(capture, records);
       for (const record of records) {
         unmarked.delete(record.id);
         add(record);
@@ -218,14 +211,28 @@ async function readOwnHistory(
       options.progress?.(verified.size);
     };
     const single = async (id: string) => {
-      const { envelope, actionValid } = await getCheckedEnvelope(id, capture.snapshot!, request);
+      const { envelope, actionValid } = await getCheckedEnvelope(id, capture.snapshot!, request).catch(async (error) => {
+        if (error instanceof RequestError && error.status === 404) {
+          const pin = capture.snapshot;
+          while (state.pending?.snapshot === pin) {
+            try {
+              await save({ ...state.pending, snapshot: null, headAfter: undefined });
+              break;
+            } catch (conflict) {
+              if (!(conflict instanceof OwnHistoryChanged)) throw conflict;
+              state = (await readState()) ?? {};
+            }
+          }
+        }
+        throw error;
+      });
       if (envelope.header.issuer !== identity)
         throw new Error("The server supplied a signed record for another key.");
-      await saveRecords([{ ...envelope, checkedV1: actionValid }]);
+      await saveRecords([{ ...envelope, ownCheck: { version: ownCheckVersion, valid: actionValid } }]);
     };
     const captureAgain = () => {
       capture = { ...capture, snapshot: null, headAfter: undefined, capturedAt: Date.now() };
-      if (!remote) pages = 0;
+      pages = 0;
       resumed = false;
     };
     for (;;) {
@@ -238,31 +245,26 @@ async function readOwnHistory(
             throw new Error("Own-history pagination repeated a cursor.");
           let last = after ?? "";
           for (const id of page.heads) {
-            track(id);
             if (id <= last) throw new Error("Own-history pagination did not advance in event-ID order.");
             last = id;
           }
           if (page.next !== null && (!page.heads.length || page.next !== last))
             throw new Error("Own-history pagination did not advance to its last returned head.");
-          capture = { ...capture, snapshot: page.snapshot, headAfter: page.next,
-            observed: [...new Set([...capture.observed, ...page.heads])] };
-          const unknown = page.heads.some((id) => !verified.has(id));
-          if (remote) {
-            for (const id of page.heads) if (!verified.has(id)) await single(id);
-          } else if (state.pending || unknown || missing.length) {
-            await save(capture);
-            if (unknown) options.progress?.(verified.size);
-          }
+          const unknown = page.heads.filter((id) => !verified.has(id));
+          for (const id of unknown) learned.add(id);
+          capture = { ...capture, snapshot: page.snapshot, headAfter: page.next };
+          if (unknown.length) options.progress?.(verified.size);
+          for (const id of page.heads) track(id);
+          if (state.pending || learned.size || missing.length) await save(capture);
         }
         ({ missing, frontier } = walk(capture.observed));
-        if (missing.length && state.pending) options.progress?.(verified.size);
         if (mayUseWarmHead && missing.length === 1) {
           mayUseWarmHead = false;
           await single(missing[0]);
           ({ missing, frontier } = walk(capture.observed));
         }
         let after = capture.after;
-        while (missing.length && !remote && !options.probe) {
+        while (missing.length && !options.probe) {
           const page = await ownEnvelopePage(identity, capture.snapshot, after, limit, request).catch((error) => {
             if (!(error instanceof TransportError) || error.kind !== "timeout" || limit === 1) throw error;
             limit = Math.max(1, Math.floor(limit / 2));
@@ -283,43 +285,25 @@ async function readOwnHistory(
         while (({ missing, frontier } = walk(capture.observed)).missing.length) {
           for (const id of missing) if (!verified.has(id)) await single(id);
         }
-        if (!remote && (resumed ||
-          (verified.size !== lastCaptureSize && Date.now() - capture.capturedAt >= REQUEST_MS))) {
+        if (resumed ||
+          (verified.size !== lastCaptureSize && Date.now() - capture.capturedAt >= REQUEST_MS)) {
           lastCaptureSize = verified.size;
           captureAgain();
           continue;
         }
         snapshot = capture.snapshot;
-        if (remote) {
-          const committedRevision = (revision: string) => { state = { ...state, revision }; };
-          const committed = fetched.length ? await timed(Promise.resolve().then(
-            () => store.restoreServerOwn(identity, fetched, committedRevision),
-          )).catch(() => undefined) : undefined;
-          if (committed) {
-            if (committed.join(" ") !== frontier.join(" "))
-              throw new Error("The local own history changed during refresh. Refresh the history before signing.");
-            storedHeads = committed;
-          }
-        } else if (state.pending || !state.complete || unmarked.size || storedHeads.join(" ") !== frontier.join(" ")) {
+        if (state.pending || !state.complete || unmarked.size || storedHeads.join(" ") !== frontier.join(" ")) {
           await save(undefined, [...unmarked.values()], frontier);
           storedHeads = frontier;
-        } else if ((await readState())?.revision !== state.revision) throw new OwnHistoryChanged();
-        complete = !state.pending;
+        }
+        complete = true;
         break;
       } catch (error) {
         if (!snapshotExpired(error)) throw error;
-        expiries = !remote && verified.size > lastSaved ? 0 : expiries + 1;
+        expiries = verified.size > lastSaved ? 0 : expiries + 1;
         lastSaved = verified.size;
         if (expiries >= SNAPSHOT_SCAN_ATTEMPTS)
           throw new Error("Own history is incomplete because the server snapshots kept expiring. Retry before signing.");
-        if (beforeRemote) {
-          verified.clear();
-          for (const [id, record] of beforeRemote) verified.set(id, record);
-          invalidActions.clear();
-          for (const id of invalidBeforeRemote) invalidActions.add(id);
-          capture = { ...capture, after: null, observed: [] };
-          fetched.length = 0;
-        }
         captureAgain();
       }
     }
@@ -328,7 +312,7 @@ async function readOwnHistory(
   }
   if (frontier.length > 64)
     throw new Error("Own history has more than 64 branches, which is the format limit for one record. Signing with this key is unavailable here. Export the outbox from Not delivered to keep your signed records.");
-  const pending = !!state.pending;
+  const pending = !!state.pending || (!!options.offline && learned.size > 0);
   const currentComplete = complete;
   const inherited = new Map<string, string>();
   if (options.registers && !pending) {
@@ -476,22 +460,15 @@ async function readOwnHistory(
         await timed(store.put("meta", key, proved));
     }
   }
+  if ((await readState())?.revision !== state.revision ||
+      (!pending && [...learned].some((id) => !verified.has(id)))) throw new OwnHistoryChanged();
+  if (!options.offline) learned.clear();
   return {
     identity, snapshot, frontier, storedHeads,
     events: verified, inherited, invalidActions, complete, currentComplete, pending,
     revision: state.revision ?? null,
   };
 }
-/** Only the frontier, for signing. */
-export async function ownHeads(
-  store: LocalStore,
-  identity: string,
-  offline = false,
-  signal?: AbortSignal,
-): Promise<string[]> {
-  return (await loadOwnHistory(store, identity, { offline, signal })).frontier;
-}
-
 export type RegisterState<V> =
   | { known: true; value: V | null; conflicted: false; events: string[] }
   | { known: true; value: null; conflicted: true; events: string[] }

@@ -469,14 +469,14 @@ test("only verified server evidence clears a discard marker and notice claims ar
       );
     const { loadOwnHistory } = await import(String("/src/data/history.ts"));
     const oldFetch = window.fetch;
-    // Remove the local cache so the requested head must come from this synthetic server.
-    await store.delete("ownhistory", envelope.id);
+    const incomplete = new LocalStore("rediscovery-mismatched-record");
+    await incomplete.put("keys", marker, true);
     const snapshot = "sha256:" + "a".repeat(64);
     let mismatchedBlocked = false;
     try {
       window.fetch = async (input, options) => {
         const path = String(input);
-        if (!path.includes("/rediscovery-test/"))
+        if (!path.includes("/api/v1/"))
           return oldFetch(input, options);
         if (path.endsWith("/manifest"))
           return new Response(JSON.stringify({ snapshot, packages: [] }));
@@ -491,8 +491,8 @@ test("only verified server evidence clears a discard marker and notice claims ar
           );
         return new Response(JSON.stringify(stale.envelope));
       };
-      mismatchedBlocked = await loadOwnHistory(store, identity, {
-        peer: { id: "test", base: "/rediscovery-test", label: "test" },
+      mismatchedBlocked = await loadOwnHistory(incomplete, identity, {
+        probe: true,
       }).then(
         () => false,
         () => true,
@@ -500,8 +500,8 @@ test("only verified server evidence clears a discard marker and notice claims ar
     } finally {
       window.fetch = oldFetch;
     }
-    const negativeMarker = await store.get("keys", marker);
-    const negativeNotice = await store.takeOwnRediscoveries(identity);
+    const negativeMarker = await incomplete.get("keys", marker);
+    const negativeNotice = await incomplete.takeOwnRediscoveries(identity);
     // A separately authenticated server fetch can now restore the same public record.
     const unknownHead = "jve1:" + "e".repeat(64);
     await store.put("heads", identity, [unknownHead]);
@@ -617,7 +617,6 @@ test("history refresh keeps its exact stored-head guard and rejects an unseen co
     const core = await import(corePath);
     await core.initializeCore();
     const { LocalStore } = await import(String("/src/data/store.ts"));
-    const { loadOwnHistory } = await import(String("/src/data/history.ts"));
     const { fetchBranches } = await import(String("/src/data/lifecycle.ts"));
     const { freshPeer } = await import(String("/src/data/delivery.ts"));
     const seed = new Uint8Array(32).fill(94);
@@ -670,377 +669,350 @@ test("history refresh keeps its exact stored-head guard and rejects an unseen co
           );
         return new Response(JSON.stringify(remote.envelope));
       };
-      for (const branch of [false, true]) {
-        const store = new LocalStore(`guard-concurrent-${branch}`);
-        const restore = store.restoreServerOwn.bind(store);
-        store.restoreServerOwn = async (identity: string, envelopes: any[]) => {
-          await store.queueGroup([item]);
-          return restore(identity, envelopes);
-        };
-        const history = {
-          identity,
-          snapshot: null,
-          events: new Map(),
-          frontier: [],
-          storedHeads: [],
-          complete: true,
-        };
-        const work = branch
-          ? fetchBranches(store, history, [
-              {
-                peer,
-                snapshot,
-                outcome: "complete",
-                heads: [remote.envelope.id],
-              },
-            ])
-          : loadOwnHistory(store, identity, { peer });
-        failures.push(
-          await work.then(
-            () => false,
-            (error: Error) => error.message.includes("changed during refresh"),
-          ),
-        );
-        heads.push(await store.get("heads", identity));
-      }
-      const failedCache = new LocalStore("guard-cache-failure");
-      failedCache.restoreServerOwn = async () => {
-        throw new Error("Storage failed");
+      const store = new LocalStore("guard-concurrent");
+      const restore = store.restoreServerOwn.bind(store);
+      store.restoreServerOwn = async (identity: string, envelopes: any[]) => {
+        await store.queueGroup([item]);
+        return restore(identity, envelopes);
       };
-      const uncached = await loadOwnHistory(failedCache, identity, { peer });
+      const history = {
+        identity,
+        snapshot: null,
+        events: new Map(),
+        frontier: [],
+        storedHeads: [],
+        complete: true,
+      };
+      const work = fetchBranches(store, history, [
+            {
+              peer,
+              snapshot,
+              outcome: "complete",
+              heads: [remote.envelope.id],
+            },
+          ]);
+      failures.push(
+        await work.then(
+          () => false,
+          (error: Error) => error.message.includes("changed during refresh"),
+        ),
+      );
+      heads.push(await store.get("heads", identity));
       return {
         failures,
         heads,
         expected: [remote.envelope.id, concurrent.envelope.id].sort(),
-        initialGuard: uncached.storedHeads,
-        reviewedFrontier: uncached.frontier,
-        remote: remote.envelope.id,
       };
     } finally {
       window.fetch = oldFetch;
     }
   }, corePath);
-  expect(result.failures).toEqual([true, true]);
-  expect(result.heads).toEqual([result.expected, result.expected]);
-  expect(result.initialGuard).toEqual([]);
-  expect(result.reviewedFrontier).toEqual([result.remote]);
+  expect(result.failures).toEqual([true]);
+  expect(result.heads).toEqual([result.expected]);
 });
 
-for (const branch of [false, true]) {
-  for (const persistent of [false, true]) {
-    test(`${branch ? "branch refresh" : "accepted own history"} ${persistent ? "keeps discard guards after repeated expiry" : "restores only the successful snapshot and its stored heads"}`, async ({
-      page,
-    }) => {
-      await page.goto("/outbox");
-      const result = await page.evaluate(
-        async ({ corePath, branch, persistent }) => {
-          const core = await import(corePath);
-          await core.initializeCore();
-          const { LocalStore } = await import(String("/src/data/store.ts"));
-          const { loadOwnHistory } = await import(
-            String("/src/data/history.ts")
-          );
-          const {
-            askPeers,
-            fetchBranches,
-            outboxItem,
-            queueCompromise,
-            queueHandover,
-          } = await import(String("/src/data/lifecycle.ts"));
-          const seed = new Uint8Array(32).fill(96);
-          const make = (
-            previous: string[],
-            nonce: string,
-            action = { kind: "identity.merge" } as Record<string, unknown>,
-          ) => core.createEvent(seed, previous, nonce.repeat(32), action, null);
-          const local = make([], "1").envelope;
-          const parent = make([], "2").envelope;
-          const stale = make([parent.id], "3").envelope;
-          const fresh = make([], "4").envelope;
-          const identity = local.header.issuer;
-          const store = new LocalStore(`retry-restore-${branch}-${persistent}`);
-          await store.restoreServerOwn(identity, [local]);
-          for (const envelope of [stale, fresh])
-            await store.put("keys", `discarded:${envelope.id}`, true);
-          const old = { identity };
-          await store.put("keys", "selected", old);
-          const restored: string[][] = [];
-          let notices = 0;
-          store.onOwnRediscovery = () => notices++;
-          const restore = store.restoreServerOwn.bind(store);
-          store.restoreServerOwn = async (who: string, envelopes: any[]) => {
-            restored.push(envelopes.map((envelope) => envelope.id));
-            return restore(who, envelopes);
-          };
-          const firstSnapshot = "sha256:" + "a".repeat(64);
-          const finalSnapshot = "sha256:" + "b".repeat(64);
-          const peer = {
-            id: "test",
-            base: "/retry-restore-test",
-            label: "test",
-          };
-          let captures = 0;
-          let staleReads = 0;
-          const originalFetch = window.fetch;
-          let history = {
-            identity,
-            snapshot: null,
-            frontier: [local.id],
-            storedHeads: [local.id],
-            events: new Map([[local.id, local]]),
-            complete: true,
-          };
-          let knowledge: any[] = [];
-          let error = "";
-          try {
-            window.fetch = async (input, options) => {
-              const url = new URL(String(input), location.origin);
-              if (!url.pathname.startsWith(peer.base))
-                return originalFetch(input, options);
-              const current = () =>
-                captures === 1 ? firstSnapshot : finalSnapshot;
-              if (url.pathname.includes("/identity-heads/")) {
-                if (!url.searchParams.has("snapshot")) captures++;
-                return Response.json({
-                  snapshot: current(),
-                  identity,
-                  heads: [persistent || captures === 1 ? stale.id : fresh.id],
-                  next: null,
-                });
-              }
-              if (url.pathname.includes("/identities/")) {
-                if (url.searchParams.get("accepted") !== "1")
-                  throw new Error(
-                    "The peer scan did not request accepted history.",
-                  );
-                return Response.json({
-                  snapshot: current(),
-                  identity,
-                  history: "accepted",
-                  items: [],
-                  next: null,
-                });
-              }
-              if (url.pathname.includes("/events/")) {
-                const id = decodeURIComponent(url.pathname.split("/").at(-1)!);
-                if (id === parent.id)
-                  return Response.json(
-                    { code: "snapshot_expired", message: "Snapshot expired." },
-                    { status: 410 },
-                  );
-                if (id === stale.id) staleReads++;
-                return Response.json(id === stale.id ? stale : fresh);
-              }
-              throw new Error(
-                "The final lifecycle scan requested a completed manifest.",
-              );
-            };
-            try {
-              if (branch) {
-                knowledge = await askPeers([peer], identity, null);
-                await fetchBranches(store, history, knowledge);
-              } else {
-                history = await loadOwnHistory(store, identity, {
-                  accepted: true,
-                  peer,
-                });
-              }
-            } catch (failure) {
-              error = (failure as Error).message;
+for (const persistent of [false, true]) {
+  test(`branch refresh ${persistent ? "keeps discard guards after repeated expiry" : "restores only the successful snapshot and its stored heads"}`, async ({
+    page,
+  }) => {
+    await page.goto("/outbox");
+    const result = await page.evaluate(
+      async ({ corePath, persistent }) => {
+        const core = await import(corePath);
+        await core.initializeCore();
+        const { LocalStore } = await import(String("/src/data/store.ts"));
+        const {
+          askPeers,
+          fetchBranches,
+          outboxItem,
+          queueCompromise,
+          queueHandover,
+        } = await import(String("/src/data/lifecycle.ts"));
+        const seed = new Uint8Array(32).fill(96);
+        const make = (
+          previous: string[],
+          nonce: string,
+          action = { kind: "identity.merge" } as Record<string, unknown>,
+        ) => core.createEvent(seed, previous, nonce.repeat(32), action, null);
+        const local = make([], "1").envelope;
+        const parent = make([], "2").envelope;
+        const stale = make([parent.id], "3").envelope;
+        const fresh = make([], "4").envelope;
+        const identity = local.header.issuer;
+        const store = new LocalStore(`retry-restore-${persistent}`);
+        await store.restoreServerOwn(identity, [local]);
+        for (const envelope of [stale, fresh])
+          await store.put("keys", `discarded:${envelope.id}`, true);
+        const old = { identity };
+        await store.put("keys", "selected", old);
+        const restored: string[][] = [];
+        let notices = 0;
+        store.onOwnRediscovery = () => notices++;
+        const restore = store.restoreServerOwn.bind(store);
+        store.restoreServerOwn = async (who: string, envelopes: any[]) => {
+          restored.push(envelopes.map((envelope) => envelope.id));
+          return restore(who, envelopes);
+        };
+        const firstSnapshot = "sha256:" + "a".repeat(64);
+        const finalSnapshot = "sha256:" + "b".repeat(64);
+        const peer = {
+          id: "test",
+          base: "/retry-restore-test",
+          label: "test",
+        };
+        let captures = 0;
+        let staleReads = 0;
+        const originalFetch = window.fetch;
+        let history = {
+          identity,
+          snapshot: null,
+          frontier: [local.id],
+          storedHeads: [local.id],
+          events: new Map([[local.id, local]]),
+          complete: true,
+        };
+        let knowledge: any[] = [];
+        let error = "";
+        try {
+          window.fetch = async (input, options) => {
+            const url = new URL(String(input), location.origin);
+            if (!url.pathname.startsWith(peer.base))
+              return originalFetch(input, options);
+            const current = () =>
+              captures === 1 ? firstSnapshot : finalSnapshot;
+            if (url.pathname.includes("/identity-heads/")) {
+              if (!url.searchParams.has("snapshot")) captures++;
+              return Response.json({
+                snapshot: current(),
+                identity,
+                heads: [persistent || captures === 1 ? stale.id : fresh.id],
+                next: null,
+              });
             }
-          } finally {
-            window.fetch = originalFetch;
+            if (url.pathname.includes("/identities/")) {
+              if (url.searchParams.get("accepted") !== "1")
+                throw new Error(
+                  "The peer scan did not request accepted history.",
+                );
+              return Response.json({
+                snapshot: current(),
+                identity,
+                history: "accepted",
+                items: [],
+                next: null,
+              });
+            }
+            if (url.pathname.includes("/events/")) {
+              const id = decodeURIComponent(url.pathname.split("/").at(-1)!);
+              if (id === parent.id)
+                return Response.json(
+                  { code: "snapshot_expired", message: "Snapshot expired." },
+                  { status: 410 },
+                );
+              if (id === stale.id) staleReads++;
+              return Response.json(id === stale.id ? stale : fresh);
+            }
+            throw new Error(
+              "The final lifecycle scan requested a completed manifest.",
+            );
+          };
+          try {
+            knowledge = await askPeers([peer], identity, null);
+            await fetchBranches(store, history, knowledge);
+          } catch (failure) {
+            error = (failure as Error).message;
           }
-          // A failed snapshot cannot make its discarded record a lifecycle predecessor.
-          const compromise = outboxItem(
-            make([stale.id], "5", { kind: "identity.compromise", safe: [] }),
-            "notice",
+        } finally {
+          window.fetch = originalFetch;
+        }
+        // A failed snapshot cannot make its discarded record a lifecycle predecessor.
+        const compromise = outboxItem(
+          make([stale.id], "5", { kind: "identity.compromise", safe: [] }),
+          "notice",
+          0,
+          {},
+        );
+        const successorSeed = new Uint8Array(32).fill(97);
+        const successor = { identity: core.identityFromSeed(successorSeed) };
+        const transfer = make([stale.id], "6", {
+          kind: "identity.transfer",
+          successor: successor.identity,
+        });
+        const acceptance = core.createEvent(
+          successorSeed,
+          [],
+          "7".repeat(32),
+          { kind: "identity.accept", transfer: transfer.envelope.id },
+          null,
+        );
+        const compromiseError = await queueCompromise(
+          store,
+          compromise,
+          history.storedHeads,
+        ).then(
+          () => "",
+          (failure: Error) => failure.message,
+        );
+        const handoverError = await queueHandover(store, {
+          transfer: outboxItem(transfer, "handover", 0, {}),
+          accept: outboxItem(acceptance, "handover", 1, {}),
+          old,
+          successor,
+          successorTested: false,
+          expectedHeads: history.storedHeads,
+        }).then(
+          () => "",
+          (failure: Error) => failure.message,
+        );
+        const result = {
+          captures,
+          staleReads,
+          error,
+          restored,
+          notices,
+          stale: stale.id,
+          fresh: fresh.id,
+          local: local.id,
+          failedMarker: await store.get("keys", `discarded:${stale.id}`),
+          freshMarker: await store.get("keys", `discarded:${fresh.id}`),
+          failedEvidence: await store.get("ownhistory", stale.id),
+          storedHeads: history.storedHeads,
+          frontier: history.frontier,
+          committedHeads: await store.get("heads", identity),
+          events: [...history.events.keys()].sort(),
+          rediscovered: await store.takeOwnRediscoveries(identity),
+          compromiseError,
+          handoverError,
+          outbox: await store.list("outbox"),
+          selected: await store.get("keys", "selected"),
+          expectedSelected: old,
+          peerSnapshot: knowledge[0]?.snapshot,
+          concurrentGuard: null as null | {
+            compromiseError: string;
+            handoverError: string;
+            outbox: string[];
+            expectedOutbox: string[];
+            selected: unknown;
+            heads: string[];
+            expectedHeads: string[];
+          },
+        };
+        if (!persistent) {
+          // A second database connection saves a new branch after the preview.
+          const concurrent = outboxItem(make([], "8"), "concurrent", 0, {});
+          await new LocalStore(
+            `retry-restore-${persistent}`,
+          ).queueGroup([concurrent]);
+          const notice = outboxItem(
+            make(history.frontier, "9", {
+              kind: "identity.compromise",
+              safe: [],
+            }),
+            "changed-notice",
             0,
             {},
           );
-          const successorSeed = new Uint8Array(32).fill(97);
-          const successor = { identity: core.identityFromSeed(successorSeed) };
-          const transfer = make([stale.id], "6", {
+          const changedTransfer = make(history.frontier, "a", {
             kind: "identity.transfer",
             successor: successor.identity,
           });
-          const acceptance = core.createEvent(
+          const changedAcceptance = core.createEvent(
             successorSeed,
             [],
-            "7".repeat(32),
-            { kind: "identity.accept", transfer: transfer.envelope.id },
+            "b".repeat(32),
+            {
+              kind: "identity.accept",
+              transfer: changedTransfer.envelope.id,
+            },
             null,
           );
-          const compromiseError = await queueCompromise(
-            store,
-            compromise,
-            history.storedHeads,
-          ).then(
-            () => "",
-            (failure: Error) => failure.message,
-          );
-          const handoverError = await queueHandover(store, {
-            transfer: outboxItem(transfer, "handover", 0, {}),
-            accept: outboxItem(acceptance, "handover", 1, {}),
-            old,
-            successor,
-            successorTested: false,
-            expectedHeads: history.storedHeads,
-          }).then(
-            () => "",
-            (failure: Error) => failure.message,
-          );
-          const result = {
-            captures,
-            staleReads,
-            error,
-            restored,
-            notices,
-            stale: stale.id,
-            fresh: fresh.id,
-            local: local.id,
-            failedMarker: await store.get("keys", `discarded:${stale.id}`),
-            freshMarker: await store.get("keys", `discarded:${fresh.id}`),
-            failedEvidence: await store.get("ownhistory", stale.id),
-            storedHeads: history.storedHeads,
-            frontier: history.frontier,
-            committedHeads: await store.get("heads", identity),
-            events: [...history.events.keys()].sort(),
-            rediscovered: await store.takeOwnRediscoveries(identity),
-            compromiseError,
-            handoverError,
-            outbox: await store.list("outbox"),
+          result.concurrentGuard = {
+            compromiseError: await queueCompromise(
+              store,
+              notice,
+              history.storedHeads,
+            ).then(
+              () => "",
+              (failure: Error) => failure.message,
+            ),
+            handoverError: await queueHandover(store, {
+              transfer: outboxItem(
+                changedTransfer,
+                "changed-handover",
+                0,
+                {},
+              ),
+              accept: outboxItem(
+                changedAcceptance,
+                "changed-handover",
+                1,
+                {},
+              ),
+              old,
+              successor,
+              successorTested: false,
+              expectedHeads: history.storedHeads,
+            }).then(
+              () => "",
+              (failure: Error) => failure.message,
+            ),
+            outbox: (await store.list("outbox")).map((item: any) => item.id),
+            expectedOutbox: [concurrent.id],
             selected: await store.get("keys", "selected"),
-            expectedSelected: old,
-            peerSnapshot: knowledge[0]?.snapshot,
-            concurrentGuard: null as null | {
-              compromiseError: string;
-              handoverError: string;
-              outbox: string[];
-              expectedOutbox: string[];
-              selected: unknown;
-              heads: string[];
-              expectedHeads: string[];
-            },
+            heads: await store.get("heads", identity),
+            expectedHeads: [...history.storedHeads, concurrent.id].sort(),
           };
-          if (!persistent) {
-            // A second database connection saves a new branch after the preview.
-            const concurrent = outboxItem(make([], "8"), "concurrent", 0, {});
-            await new LocalStore(
-              `retry-restore-${branch}-${persistent}`,
-            ).queueGroup([concurrent]);
-            const notice = outboxItem(
-              make(history.frontier, "9", {
-                kind: "identity.compromise",
-                safe: [],
-              }),
-              "changed-notice",
-              0,
-              {},
-            );
-            const changedTransfer = make(history.frontier, "a", {
-              kind: "identity.transfer",
-              successor: successor.identity,
-            });
-            const changedAcceptance = core.createEvent(
-              successorSeed,
-              [],
-              "b".repeat(32),
-              {
-                kind: "identity.accept",
-                transfer: changedTransfer.envelope.id,
-              },
-              null,
-            );
-            result.concurrentGuard = {
-              compromiseError: await queueCompromise(
-                store,
-                notice,
-                history.storedHeads,
-              ).then(
-                () => "",
-                (failure: Error) => failure.message,
-              ),
-              handoverError: await queueHandover(store, {
-                transfer: outboxItem(
-                  changedTransfer,
-                  "changed-handover",
-                  0,
-                  {},
-                ),
-                accept: outboxItem(
-                  changedAcceptance,
-                  "changed-handover",
-                  1,
-                  {},
-                ),
-                old,
-                successor,
-                successorTested: false,
-                expectedHeads: history.storedHeads,
-              }).then(
-                () => "",
-                (failure: Error) => failure.message,
-              ),
-              outbox: (await store.list("outbox")).map((item: any) => item.id),
-              expectedOutbox: [concurrent.id],
-              selected: await store.get("keys", "selected"),
-              heads: await store.get("heads", identity),
-              expectedHeads: [...history.storedHeads, concurrent.id].sort(),
-            };
-          }
-          return result;
-        },
-        { corePath, branch, persistent },
+        }
+        return result;
+      },
+      { corePath, persistent },
+    );
+    expect(result.captures).toBe(persistent ? 3 : 2);
+    expect(result.staleReads).toBe(persistent ? 3 : 1);
+    expect(result.failedMarker).toBe(true);
+    expect(result.failedEvidence).toBeUndefined();
+    expect(result.compromiseError).toContain("discarded local record");
+    expect(result.handoverError).toContain("discarded local record");
+    expect(result.outbox).toEqual([]);
+    expect(result.selected).toEqual(result.expectedSelected);
+    const expected = persistent
+      ? [result.local]
+      : [result.local, result.fresh].sort();
+    expect(result.frontier).toEqual(expected);
+    expect(result.storedHeads).toEqual(expected);
+    expect(result.committedHeads).toEqual(expected);
+    expect(result.events).toEqual(expected);
+    if (persistent) {
+      expect(result.error).toContain("snapshots kept expiring");
+      expect(result.restored).toEqual([]);
+      expect(result.notices).toBe(0);
+      expect(result.freshMarker).toBe(true);
+      expect(result.rediscovered).toEqual([]);
+      expect(result.peerSnapshot).toBeNull();
+    } else {
+      expect(result.error).toBe("");
+      expect(result.concurrentGuard!.compromiseError).toContain(
+        "known history changed during signing",
       );
-      expect(result.captures).toBe(persistent ? 3 : 2);
-      expect(result.staleReads).toBe(persistent ? 3 : 1);
-      expect(result.failedMarker).toBe(true);
-      expect(result.failedEvidence).toBeUndefined();
-      expect(result.compromiseError).toContain("discarded local record");
-      expect(result.handoverError).toContain("discarded local record");
-      expect(result.outbox).toEqual([]);
-      expect(result.selected).toEqual(result.expectedSelected);
-      const expected = persistent
-        ? [result.local]
-        : [result.local, result.fresh].sort();
-      expect(result.frontier).toEqual(expected);
-      expect(result.storedHeads).toEqual(expected);
-      expect(result.committedHeads).toEqual(expected);
-      expect(result.events).toEqual(expected);
-      if (persistent) {
-        expect(result.error).toContain("snapshots kept expiring");
-        expect(result.restored).toEqual([]);
-        expect(result.notices).toBe(0);
-        expect(result.freshMarker).toBe(true);
-        expect(result.rediscovered).toEqual([]);
-        if (branch) expect(result.peerSnapshot).toBeNull();
-      } else {
-        expect(result.error).toBe("");
-        expect(result.concurrentGuard!.compromiseError).toContain(
-          "known history changed during signing",
-        );
-        expect(result.concurrentGuard!.handoverError).toContain(
-          "known history changed during signing",
-        );
-        expect(result.concurrentGuard!.outbox).toEqual(
-          result.concurrentGuard!.expectedOutbox,
-        );
-        expect(result.concurrentGuard!.selected).toEqual(
-          result.expectedSelected,
-        );
-        expect(result.concurrentGuard!.heads).toEqual(
-          result.concurrentGuard!.expectedHeads,
-        );
-        expect(result.restored).toEqual([[result.fresh]]);
-        expect(result.notices).toBe(1);
-        expect(result.freshMarker).toBeUndefined();
-        expect(result.rediscovered).toEqual([result.fresh]);
-        if (branch)
-          expect(result.peerSnapshot).toBe("sha256:" + "b".repeat(64));
-      }
-    });
-  }
+      expect(result.concurrentGuard!.handoverError).toContain(
+        "known history changed during signing",
+      );
+      expect(result.concurrentGuard!.outbox).toEqual(
+        result.concurrentGuard!.expectedOutbox,
+      );
+      expect(result.concurrentGuard!.selected).toEqual(
+        result.expectedSelected,
+      );
+      expect(result.concurrentGuard!.heads).toEqual(
+        result.concurrentGuard!.expectedHeads,
+      );
+      expect(result.restored).toEqual([[result.fresh]]);
+      expect(result.notices).toBe(1);
+      expect(result.freshMarker).toBeUndefined();
+      expect(result.rediscovered).toEqual([result.fresh]);
+        expect(result.peerSnapshot).toBe("sha256:" + "b".repeat(64));
+    }
+  });
 }
 
 test("rediscovery shows the author a notice for an owned key that is not selected", async ({

@@ -878,3 +878,143 @@ test("a resumed load checks fresh heads even when its saved pages close the prev
   });
   expect(heads).toBe(2);
 });
+
+for (const scenario of ["conflict", "quota", "missing found", "missing still", "cached success", "cached failure", "leave", "overlap"]) {
+  test(`history interruption and refresh: ${scenario}`, async ({ page }) => {
+    await openHarness(page);
+    const result = await page.evaluate(async ({ corePath, scenario }) => {
+      const core = await import(corePath);
+      await core.initializeCore();
+      const { LocalStore, ownLoadKey } = await import(String("/src/data/store.ts"));
+      const { OwnState } = await import(String("/src/app/context.ts"));
+      const { Signer } = await import(String("/src/app/actions.ts"));
+      const seed = new Uint8Array(32).fill(71);
+      const identity = core.identityFromSeed(seed);
+      const action = (n: string) => ({ kind: "judgment.set", target: "jve1:" + n.repeat(64), value: "bless" });
+      const a = core.createEvent(seed, [], "1".repeat(32), action("1"), null).envelope;
+      const b = core.createEvent(seed, [a.id], "2".repeat(32), action("2"), null).envelope;
+      const workingKey = await crypto.subtle.importKey("pkcs8", Uint8Array.from([
+        48, 46, 2, 1, 0, 48, 5, 6, 3, 43, 101, 112, 4, 34, 4, 32, ...seed,
+      ]), "Ed25519", false, ["sign"]);
+      const store = new LocalStore(scenario);
+      const session = (store: any) => ({
+        store, identity, storageAvailable: true, backup: { identity }, workingKey,
+        subscribe() {}, preferences: { peers: [] }, signingDisabled: async () => null, touch() {},
+      });
+      let notice: any;
+      const own = new OwnState(store, session(store), () => false, (status: unknown) => { notice = status; });
+      const sign = (store: any, offline: boolean) =>
+        new Signer(session(store), {
+          holdAutomatic() { return { saved() {}, release() {} }; },
+        }, () => offline, offline ? undefined : own)
+          .sign([{ action: action("3"), body: null }], [])
+          .then(() => true, () => false);
+      const pin = (n: string) => "sha256:" + n.repeat(64);
+      let latest = pin("1");
+      const versions = new Map([[latest, [a]]]);
+      const set = (n: string, rows: any[]) => { latest = pin(n); versions.set(latest, rows); };
+      const fault = () => Response.json({ code: "busy", message: "Temporarily unavailable." }, { status: 503 });
+      let down = false;
+      let hold: ((signal: AbortSignal) => Promise<Response>) | undefined;
+      let heads: string[] = [];
+      window.fetch = async (input, options) => {
+        const url = new URL(String(input), location.origin);
+        const snapshot = url.searchParams.get("snapshot") ?? latest;
+        const rows = versions.get(snapshot)!;
+        if (down) return fault();
+        if (url.pathname.includes("/identity-heads/")) {
+          heads.push(snapshot);
+          return Response.json({ identity, snapshot, next: null, heads: [rows.at(-1).id] });
+        }
+        if (hold) return hold(options!.signal!);
+        if (url.pathname.includes("/events/")) {
+          const record = rows.find((row) => url.pathname.endsWith(encodeURIComponent(row.id)));
+          return record ? Response.json(record) : Response.json({ code: "missing", message: "Parent is missing." }, { status: 404 });
+        }
+        const after = url.searchParams.get("after") ?? "";
+        return Response.json({
+          identity, snapshot, history: "accepted", next: null,
+          envelopes: rows.filter((row) => row.id > after).sort((a, b) => a.id < b.id ? -1 : 1),
+        });
+      };
+      const read = (signal?: AbortSignal) => own.load(identity, { signal }).then(() => true, () => false);
+      if (scenario.startsWith("missing")) {
+        set("2", [b]);
+        const before = await read();
+        heads = [];
+        set("3", scenario.endsWith("found") ? [a, b] : [b]);
+        return { before, after: await read(), heads, notice };
+      }
+      await own.registers();
+      set("2", [a, b]);
+      if (scenario === "conflict" || scenario === "quota") {
+        const save = store.saveOwnLoad.bind(store);
+        const put = IDBObjectStore.prototype.put;
+        let competing = true;
+        store.saveOwnLoad = async (...args: any[]) => {
+          if (!down && args[2]?.observed.includes(b.id)) {
+            if (scenario === "conflict") competing = await sign(new LocalStore(scenario), true);
+            else IDBObjectStore.prototype.put = function (value, key) {
+              if (key === ownLoadKey(identity) && value.pending)
+                throw new DOMException("Full disk", "QuotaExceededError");
+              return put.call(this, value, key);
+            };
+            down = true;
+          }
+          return save(...args);
+        };
+        const signed = await sign(store, false);
+        IDBObjectStore.prototype.put = put;
+        store.saveOwnLoad = save;
+        return { competing, signed, later: await sign(store, false) };
+      }
+      if (scenario.startsWith("cached")) {
+        let updates = 0;
+        own.subscribe(() => { updates++; });
+        if (scenario.endsWith("failure")) hold = async () => fault();
+        const success = await read();
+        const registers = await own.registers();
+        return { success, complete: registers?.complete ?? false, judgment: registers?.judgments.has(action("2").target) ?? false, updates };
+      }
+      const first = new AbortController();
+      const second = new AbortController();
+      let calls = 0;
+      let enter!: () => void;
+      let entered = new Promise<void>((resolve) => { enter = resolve; });
+      hold = (signal) => {
+        calls++;
+        enter();
+        return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+      };
+      const readFirst = read(first.signal);
+      await entered;
+      let readSecond: Promise<boolean> | undefined;
+      if (scenario === "overlap") {
+        entered = new Promise<void>((resolve) => { enter = resolve; });
+        readSecond = read(second.signal);
+        await entered;
+      }
+      first.abort();
+      await readFirst;
+      const whileSecond = notice;
+      second.abort();
+      await readSecond;
+      return { calls, whileSecond, notice };
+    }, { corePath, scenario });
+    if (scenario === "conflict" || scenario === "quota")
+      expect(result).toMatchObject({ competing: true, signed: false, later: false });
+    else if (scenario.startsWith("missing"))
+      expect(result).toMatchObject({ before: false, after: scenario.endsWith("found"), heads: ["sha256:" + "3".repeat(64)] });
+    else if (scenario.startsWith("cached")) {
+      const success = scenario.endsWith("success");
+      expect(result).toMatchObject({ success, complete: success, judgment: success });
+      expect(result.updates).toBeGreaterThan(0);
+    } else {
+      if (scenario === "overlap") {
+        expect(result).toMatchObject({ calls: 2, whileSecond: { saved: 1 } });
+        expect(result.whileSecond?.cause).toBeUndefined();
+      }
+      expect(result).toMatchObject({ notice: { saved: 1, cause: expect.any(String) } });
+    }
+  });
+}

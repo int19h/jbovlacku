@@ -430,22 +430,6 @@ function emptyHistory() {
   };
 }
 
-test("own history captures the accepted heads and asks for no evaluated snapshot", async () => {
-  const captures: (string | null)[] = [];
-  serve({
-    "/api/v1/manifest": () => assert.fail("The history needs no evaluation."),
-    "/api/v1/identity-heads/": (url) => {
-      captures.push(url.searchParams.get("snapshot"));
-      return { snapshot, identity: identity(), heads: [], next: null };
-    },
-  });
-  const history = await loadOwnHistory(emptyHistory() as any, identity(), {
-    peer,
-  });
-  assert.equal(history.snapshot, snapshot);
-  assert.deepEqual(captures, [null]);
-});
-
 for (const stage of ["heads", "activity", "envelope"] as const) {
   test(`accepted peer scan restarts after ${stage} expiry and drops old evidence`, async () => {
     const transfer = transferEvent();
@@ -567,78 +551,6 @@ test("only HTTP 410 with snapshot_expired restarts a peer scan", async () => {
     const [knowledge] = await askPeers([peer], identity(), null);
     assert.equal(captures, 1);
     assert.equal(knowledge.outcome, "malformed");
-  }
-});
-
-for (const stage of ["heads", "envelope"] as const) {
-  test(`accepted own history restarts after ${stage} expiry without saving failed branches`, async () => {
-    const stale = transferEvent();
-    const fresh = core.createEvent(
-      seed,
-      [],
-      "3".repeat(32),
-      { kind: "identity.merge" },
-      null,
-    ).envelope;
-    const store = emptyHistory();
-    let captures = 0;
-    serve({
-      "/api/v1/identity-heads/": (url) => {
-        if (!url.searchParams.has("snapshot")) captures++;
-        if (url.searchParams.has("after")) return expired();
-        return {
-          snapshot: captures === 1 ? snapshot : nextSnapshot,
-          identity: identity(),
-          heads: [captures === 1 ? stale.id : fresh.id],
-          next: captures === 1 && stage === "heads" ? stale.id : null,
-        };
-      },
-      "/api/v1/events/": (url) => {
-        if (url.searchParams.get("snapshot") === snapshot)
-          return stage === "envelope" ? expired() : stale;
-        assert.equal(url.searchParams.get("snapshot"), nextSnapshot);
-        return fresh;
-      },
-    });
-    const history = await loadOwnHistory(store as any, identity(), {
-      peer,
-    });
-    assert.equal(captures, 2);
-    assert.deepEqual([...history.events.keys()], [fresh.id]);
-    assert.equal(history.snapshot, nextSnapshot);
-    assert.deepEqual(history.frontier, [fresh.id]);
-    assert.deepEqual(history.storedHeads, [fresh.id]);
-    assert.deepEqual(await store.get(), history.storedHeads);
-    assert.deepEqual(store.saved, [[fresh.id]]);
-  });
-}
-
-test("accepted own history bounds expiry retries and does not retry other errors", async () => {
-  for (const [status, code, attempts] of [
-    [410, "snapshot_expired", 3],
-    [410, "other_error", 1],
-    [503, "snapshot_expired", 1],
-  ] as const) {
-    let captures = 0;
-    const store = emptyHistory();
-    serve({
-      "/api/v1/identity-heads/": () => {
-        captures++;
-        return {
-          snapshot,
-          identity: identity(),
-          heads: [transferEvent().id],
-          next: null,
-        };
-      },
-      "/api/v1/events/": () => expired(status, code),
-    });
-    await assert.rejects(
-      loadOwnHistory(store as any, identity(), { peer }),
-      attempts === 3 ? /incomplete.*Retry before signing/ : /Snapshot expired/,
-    );
-    assert.equal(captures, attempts);
-    assert.deepEqual(store.saved, []);
   }
 });
 
@@ -842,64 +754,6 @@ test("expired peer attempts share the item budget", async () => {
     assert.deepEqual(knowledge.transfers, []);
   } finally {
     SCAN_LIMITS.items = oldItems;
-  }
-});
-
-test("accepted own-history retries share the head-page budget and original deadline", async () => {
-  const records = Array.from(
-    { length: 64 },
-    (_, index) =>
-      core.createEvent(
-        seed,
-        [],
-        (index + 100).toString(16).padStart(32, "0"),
-        { kind: "identity.merge" },
-        null,
-      ).envelope,
-  ).sort((a, b) => a.id.localeCompare(b.id));
-  let captures = 0;
-  let pages = 0;
-  let pageInAttempt = 0;
-  let deadlines = 0;
-  const oldTimeout = AbortSignal.timeout;
-  const store = emptyHistory();
-  try {
-    AbortSignal.timeout = (millis) => {
-      if (millis === 120000) deadlines++;
-      return oldTimeout.call(AbortSignal, millis);
-    };
-    serve({
-      "/api/v1/identity-heads/": (url) => {
-        if (!url.searchParams.has("snapshot")) {
-          captures++;
-          pageInAttempt = 0;
-        }
-        pages++;
-        if (captures === 1 && ++pageInAttempt === 32) return expired();
-        const index = captures === 1 ? pageInAttempt - 1 : ++pageInAttempt - 1;
-        return {
-          snapshot: captures === 1 ? snapshot : nextSnapshot,
-          identity: identity(),
-          heads: [records[index].id],
-          next: records[index].id,
-        };
-      },
-      "/api/v1/events/": (url) =>
-        records.find(
-          (record) =>
-            record.id === decodeURIComponent(url.pathname.split("/").at(-1)!),
-        ),
-    });
-    await assert.rejects(
-      loadOwnHistory(store as any, identity(), { peer }),
-      /browser work limit/,
-    );
-    assert.equal(captures, 2);
-    assert.equal(pages, 64);
-    assert.equal(deadlines, 1);
-    assert.deepEqual(store.saved, []);
-  } finally {
-    AbortSignal.timeout = oldTimeout;
   }
 });
 

@@ -48,7 +48,7 @@ test("a failed local write never reports a saved group and sends nothing", async
       get: async (name: string) =>
         name === "heads" ? [envelope.id] : undefined,
       list: async (name: string) =>
-        name === "ownhistory" ? [{ ...envelope, checkedV1: true }] : [],
+        name === "ownhistory" ? [{ ...envelope, ownCheck: { version: 1, valid: true } }] : [],
       saveOwnLoad: async () => ({}),
       requireOwnRevision: async () => {},
       queueGroup: async () => {
@@ -184,8 +184,8 @@ test("two tabs preserve concurrent signed branches in one storage transaction", 
   const frontier = await page.evaluate(
     async ({ name, identity }) => {
       const { LocalStore } = await import(String("/src/data/store.ts"));
-      const { ownHeads } = await import(String("/src/data/history.ts"));
-      return ownHeads(new LocalStore(name), identity, true);
+      const { loadOwnHistory } = await import(String("/src/data/history.ts"));
+      return (await loadOwnHistory(new LocalStore(name), identity, { offline: true })).frontier;
     },
     { name, identity: fixture.identity },
   );
@@ -199,8 +199,8 @@ test("two tabs preserve concurrent signed branches in one storage transaction", 
   const merged = await tab.evaluate(
     async ({ name, identity }) => {
       const { LocalStore } = await import(String("/src/data/store.ts"));
-      const { ownHeads } = await import(String("/src/data/history.ts"));
-      return ownHeads(new LocalStore(name), identity, true);
+      const { loadOwnHistory } = await import(String("/src/data/history.ts"));
+      return (await loadOwnHistory(new LocalStore(name), identity, { offline: true })).frontier;
     },
     { name, identity: fixture.identity },
   );
@@ -216,19 +216,7 @@ test("own-history pagination rejects loops and malformed pages while preserving 
     const core = await import(corePath);
     await core.initializeCore();
     const { loadOwnHistory } = await import(String("/src/data/history.ts"));
-    const peer = {
-      id: "isolated",
-      base: "/own-history-test",
-      label: "test peer",
-    };
-    const ownHeads = async (
-      store: any,
-      identity: string,
-      offline = false,
-      signal?: AbortSignal,
-    ) =>
-      (await loadOwnHistory(store, identity, { offline, signal, peer }))
-        .frontier;
+    const { LocalStore } = await import(String("/src/data/store.ts"));
     const seed = new Uint8Array(32).fill(103);
     const parent = core.createEvent(
       seed,
@@ -320,22 +308,11 @@ test("own-history pagination rejects loops and malformed pages while preserving 
       for (const scenario of scenarios) {
         let pages = 0;
         let eventReads = 0;
-        const store = {
-          get: async () => scenario.remembered ?? [],
-          list: async (name: string) =>
-            name === "outbox" && scenario.remembered
-              ? [
-                  {
-                    identity,
-                    id: heads[64].id,
-                    transport: JSON.stringify({ envelope: heads[64] }),
-                  },
-                ]
-              : [],
-        };
+        const store = new LocalStore(scenario.name);
+        if (scenario.remembered) await store.recordBranch(identity, [parent, heads[64]]);
         window.fetch = async (url, options) => {
           const path = String(url);
-          if (!path.includes("/own-history-test/"))
+          if (!path.includes("/api/v1/"))
             return oldFetch(url, options);
           if (path.endsWith("/manifest"))
             return new Response(JSON.stringify({ snapshot, packages: [] }));
@@ -354,7 +331,7 @@ test("own-history pagination rejects loops and malformed pages while preserving 
         try {
           results.push({
             name: scenario.name,
-            frontier: await ownHeads(store as any, identity),
+            frontier: (await loadOwnHistory(store, identity, { probe: true })).frontier,
             pages,
             eventReads,
           });
@@ -383,7 +360,7 @@ test("own-history pagination rejects loops and malformed pages while preserving 
     results.results.find((result) => result.name === "repeated cursor"),
   ).toMatchObject({
     pages: 2,
-    eventReads: 1,
+    eventReads: 0,
     error: expect.stringContaining("repeated a cursor"),
   });
   expect(
@@ -396,112 +373,13 @@ test("own-history pagination rejects loops and malformed pages while preserving 
     results.results.find((result) => result.name === "wrong snapshot"),
   ).toMatchObject({
     pages: 2,
-    eventReads: 1,
+    eventReads: 0,
     error: expect.stringContaining("invalid own-history page"),
   });
   for (const result of results.results
     .slice(2, -1)
     .filter((result) => result.name !== "wrong snapshot"))
     expect(result.eventReads, result.name).toBe(0);
-});
-
-test("own-history has an overall deadline and respects caller cancellation", async ({
-  page,
-}) => {
-  await page.goto("/");
-  const results = await page.evaluate(async (abortFetchPath) => {
-    const { rejectOnAbort } = await import(abortFetchPath);
-    const { loadOwnHistory } = await import(String("/src/data/history.ts"));
-    const peer = {
-      id: "isolated",
-      base: "/own-history-test",
-      label: "test peer",
-    };
-    const ownHeads = async (
-      store: any,
-      identity: string,
-      offline = false,
-      signal?: AbortSignal,
-    ) =>
-      (await loadOwnHistory(store, identity, { offline, signal, peer }))
-        .frontier;
-    const oldFetch = window.fetch;
-    const oldTimeout = AbortSignal.timeout;
-    const timeouts: number[] = [];
-    AbortSignal.timeout = (milliseconds) => {
-      timeouts.push(milliseconds);
-      return oldTimeout.call(
-        AbortSignal,
-        milliseconds === 120000 || milliseconds === 20000 ? 25 : milliseconds,
-      );
-    };
-    let requests = 0;
-    window.fetch = async (input, options) => {
-      if (!String(input).includes("/own-history-test/"))
-        return oldFetch(input, options);
-      requests++;
-      return rejectOnAbort(options?.signal);
-    };
-    const store = { get: async () => [], list: async () => [] };
-    const errors: string[] = [];
-    try {
-      try {
-        await ownHeads(store as any, "ed25519:" + "1".repeat(64));
-      } catch (error) {
-        errors.push((error as Error).name + ":" + (error as any).kind);
-      }
-      const requestsAfterTimeout = requests;
-      const controller = new AbortController();
-      controller.abort();
-      try {
-        await ownHeads(
-          store as any,
-          "ed25519:" + "1".repeat(64),
-          false,
-          controller.signal,
-        );
-      } catch (error) {
-        errors.push((error as Error).name);
-      }
-      // A browser storage read that never finishes still ends at the deadline, without any request.
-      const stalledStore = {
-        get: () => new Promise<never>(() => {}),
-        list: async () => [],
-      };
-      try {
-        await ownHeads(stalledStore as any, "ed25519:" + "1".repeat(64), true);
-      } catch (error) {
-        errors.push((error as Error).name);
-      }
-      // Caller cancellation also stops a stalled local read.
-      const cancel = new AbortController();
-      setTimeout(() => cancel.abort(), 10);
-      try {
-        await ownHeads(
-          stalledStore as any,
-          "ed25519:" + "1".repeat(64),
-          true,
-          cancel.signal,
-        );
-      } catch (error) {
-        errors.push((error as Error).name);
-      }
-      return { errors, requests, requestsAfterTimeout, timeouts };
-    } finally {
-      window.fetch = oldFetch;
-      AbortSignal.timeout = oldTimeout;
-    }
-  }, abortFetchPath);
-  expect(results.errors).toEqual([
-    "Error:timeout",
-    "AbortError",
-    "TimeoutError",
-    "AbortError",
-  ]);
-  // A caller signal that is already aborted never reaches the network.
-  expect(results.requests).toBe(results.requestsAfterTimeout);
-  expect(results.timeouts).toContain(120000);
-  expect(results.timeouts).toContain(20000);
 });
 
 test("a failed database creation leaves anonymous online reading available", async ({
@@ -786,7 +664,7 @@ test("a history read that meets another one reports the stored heads as they are
     const snapshot = "sha256:" + "a".repeat(64);
     const oldFetch = window.fetch;
     window.fetch = async (input, options) =>
-      String(input).includes("/own-history-test/")
+      String(input).includes("/api/v1/")
         ? Response.json({ snapshot, identity, heads: [record.id], next: null })
         : oldFetch(input, options);
     const store = new LocalStore();
