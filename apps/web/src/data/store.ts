@@ -8,7 +8,7 @@ import {
   discardedPredecessorReads,
   DISCARDED_PREDECESSOR,
 } from "./outbox-graph.ts";
-import { markStructuredPackage, PACKAGE_VERSION } from "./saved-package.ts";
+import { markStructuredPackage, otherPackageFormat, PACKAGE_VERSION } from "./saved-package.ts";
 import type { Envelope, Transport } from "../model/types.ts";
 import type { Draft } from "../model/draft.ts";
 
@@ -577,7 +577,17 @@ export class LocalStore {
   async packageLanguages(): Promise<string[]> {
     const db = await this.database;
     const store = db.transaction("packages").objectStore("packages");
-    return (await idbRequest(store.index("version").getAllKeys(PACKAGE_VERSION))).map(String);
+    const [keys, current] = await Promise.all([
+      idbRequest(store.getAllKeys()),
+      idbRequest(store.index("version").getAllKeys(PACKAGE_VERSION)),
+    ]);
+    // The index also skips damaged values such as null. Keep those visible
+    // for the usual warning. Read only packages missing from the index.
+    const languages: string[] = [];
+    for (const key of keys.map(String))
+      if (current.includes(key) || !otherPackageFormat(await this.get("packages", key)))
+        languages.push(key);
+    return languages;
   }
   async keys(store: string): Promise<string[]> {
     const db = await this.database;
