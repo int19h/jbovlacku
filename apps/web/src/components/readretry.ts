@@ -26,6 +26,7 @@ export function appendReadRetry(
   error: unknown,
   context: RenderContext,
   announce: (message: string) => void,
+  options?: { label?: string; always?: boolean; preserveMeaning?: boolean },
 ): boolean {
   const attempt = context.readRetryAttempt ?? 0;
   if (attempt > 0) {
@@ -33,17 +34,26 @@ export function appendReadRetry(
     container.append(p(message, "notice"));
     announce(`${message} ${describe(error)}`);
   }
-  if (!(error instanceof RequestError) || error.status !== 503) return false;
-  container.append(retryReading(context));
+  if (!options?.always && (!(error instanceof RequestError) || error.status !== 503)) return false;
+  container.append(retryReading(context, options));
   return true;
 }
-function retryReading(context: RenderContext): HTMLButtonElement {
+function retryReading(context: RenderContext, options?: { label?: string; preserveMeaning?: boolean }): HTMLButtonElement {
   const target = currentTarget();
   const attempt = (context.readRetryAttempt ?? 0) + 1;
-  return button("Retry reading", async () => {
-    if ((await context.allowRedraw?.()) !== false && context.live())
-      redraw({ [stateKey]: { target, attempt: Math.min(attempt, Number.MAX_SAFE_INTEGER) } });
+  const control = button(options?.label ?? "Retry reading", async () => {
+    control.disabled = true;
+    try {
+      if ((await context.allowRedraw?.()) !== false && context.live())
+        await redraw({
+          ...(options?.preserveMeaning ? { dictionaryMeaning: history.state?.dictionaryMeaning ?? null } : {}),
+          [stateKey]: { target, attempt: Math.min(attempt, Number.MAX_SAFE_INTEGER) },
+        });
+    } finally {
+      if (context.live()) control.disabled = false;
+    }
   });
+  return control;
 }
 
 export function takePageUpdate(restoringHistory?: boolean): PageUpdate | undefined {

@@ -409,17 +409,34 @@ test("search collapses all-failed initial groups into one Retry search block and
   await expect(retry).toHaveCount(1);
   // Consent to meaning search once, then retry lexical search and verify semantic calls stay 1.
   await page.getByRole("button", { name: "Allow meaning search" }).click();
-  await expect.poll(() => meaning.calls.length).toBe(1);
+  await expect(page.getByRole("region", { name: "Similar in meaning" }).locator("article")).toHaveCount(1);
+  expect(meaning.calls).toHaveLength(1);
   arm();
   mode = "ok";
   await retry.click();
-  await expect(retry).toBeDisabled();
+  await expect(retry).toHaveCount(0);
+  await expect(results).toContainText("Searching");
   release();
   hold = false;
   const defs = page.getByRole("region", { name: "Definitions", exact: true });
   await expect(defs.locator("article")).toHaveCount(1);
   await expect(results.getByText("Results are unavailable.")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Similar in meaning" }).locator("article")).toHaveCount(1);
   expect(meaning.calls).toHaveLength(1);
+
+  // 1b. If consented meaning search failed before Retry search, Retry search does not restart it by itself.
+  mode = "same503";
+  meaning.fail = true;
+  await page.goto("/search?q=retryfailai&lang=en");
+  await expect(results.getByRole("button", { name: "Retry search", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("region", { name: "Similar in meaning" })).toContainText("Synthetic meaning failure.");
+  const callsBefore = meaning.calls.length;
+  mode = "ok";
+  meaning.fail = false;
+  await results.getByRole("button", { name: "Retry search", exact: true }).click();
+  await expect(defs.locator("article")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Try meaning search again" })).toBeVisible();
+  expect(meaning.calls).toHaveLength(callsBefore);
 
   // 2. Two distinct errors keep both reasons once each under one Retry search.
   mode = "twoErrors";

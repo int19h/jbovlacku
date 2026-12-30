@@ -60,7 +60,6 @@ import {
   getWord,
   loadDefinition,
   remoteSearch,
-  retryAtOf,
   selfPeer,
   TransportError,
 } from "../data/api.ts";
@@ -554,9 +553,7 @@ export async function searchPage(
   let initialized = false;
   let meaningCount = "";
   let lexicalCount = "";
-  let initialBlock: HTMLElement | null = null;
-  let retryCount = context.readRetryAttempt ?? 0;
-  let retrying = false;
+  let allFailed = false;
   const orderedGroups = () =>
     allLojban || pattern
       ? [groups.lojban, groups.definitions]
@@ -575,7 +572,7 @@ export async function searchPage(
   };
   const announceCounts = () => {
     if (!initialized || expanding || !context.live()) return;
-    const message = initialBlock
+    const message = allFailed
       ? "Results are unavailable."
       : orderedGroups()
           .filter((group) => !group.node.hidden)
@@ -620,7 +617,7 @@ export async function searchPage(
     const ordered = orderedGroups();
     // Keep the DOM order equal to the reading and keyboard order.
     const before = results.firstElementChild;
-    if (!initialBlock && before !== ordered[0].node) {
+    if (!allFailed && before !== ordered[0].node) {
       const [first, second] = ordered.map((group) => group.node);
       // Moving an element drops its focus, and the groups are on the page
       // before the first response. When both groups are already here, move
@@ -865,114 +862,8 @@ export async function searchPage(
       ? saved.snapshot === cached.snapshot
       : /^sha256:[0-9a-f]{64}$/.test(saved.snapshot) &&
         typeof saved.view === "string");
-  const finishLoad = () => {
-    expanding = false;
-    results.setAttribute("aria-busy", "false");
-    if (Object.values(groups).some((group) => group.loaded))
-      remoteSource.hidden = true;
-    refresh();
-    for (const group of Object.values(groups))
-      if (
-        group.loaded &&
-        !group.hits.length &&
-        !group.rows.querySelector(".notice")
-      )
-        group.rows.append(p("No matches in this group.", "small"));
-  };
-  const activeKeys = pattern
-    ? (["lojban"] as const)
-    : (["lojban", "definitions"] as const);
-  const loadInitial = async () => {
-    const initialErrors: unknown[] = [];
-    for (const key of activeKeys) {
-      try {
-        const depth = Math.min(RESULT_LIMIT, context.update?.depth?.[key] ?? 0);
-        await loadNext(key, !!cached, Math.max(PAGE_SIZE, depth));
-        while (context.live() && groups[key].next && groups[key].hits.length < depth)
-          await loadNext(key, false, depth);
-      } catch (error) {
-        if (context.live()) {
-          initialErrors.push(error);
-          showError(key, error);
-          groups[key].failed = true;
-          refresh();
-        }
-      }
-      if (!context.live()) return;
-    }
-    if (
-      activeKeys.every((key) => groups[key].failed && !groups[key].loaded && !groups[key].hits.length)
-    ) {
-      for (const group of Object.values(groups)) group.node.remove();
-      const block = el(
-        "div",
-        { class: "read-error", tabindex: "-1" },
-        el("h2", { class: "section", text: "Results are unavailable." }),
-      );
-      const seen = new Set<string>();
-      for (const error of initialErrors) {
-        const reason = errorReason(error);
-        if (!seen.has(reason.key)) {
-          seen.add(reason.key);
-          block.append(reason.node);
-        }
-      }
-      if (retryCount > 0) {
-        const message = `Still unavailable after retry ${retryCount}.`;
-        block.append(p(message, "notice"));
-        app.announce(`${message} ${describe(initialErrors[0])}`);
-      }
-      const retryAt = initialErrors.reduce<number | null>((max, err) => {
-        const at = retryAtOf(err);
-        return at !== null && (max === null || at > max) ? at : max;
-      }, null);
-      const retryBtn = button("Retry search", async () => {
-        if (retrying || expanding || !context.live()) return;
-        if ((await context.allowRedraw?.()) === false || !context.live()) return;
-        retrying = true;
-        expanding = true;
-        retryBtn.disabled = true;
-        try {
-          if (retryAt !== null && retryAt > Date.now())
-            await new Promise<void>((resolve) => {
-              const timer = setTimeout(resolve, retryAt - Date.now());
-              context.signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
-            });
-          if (!context.live()) return;
-          retryCount++;
-          snapshot = cached?.snapshot ?? context.update?.manifest.snapshot ?? "";
-          view = choice ?? context.update?.manifest.view ?? null;
-          for (const key of activeKeys) {
-            const g = groups[key];
-            g.loaded = g.failed = g.stopped = false;
-            g.next = null;
-            g.hits = [];
-            g.cursors.clear();
-            g.rows.replaceChildren();
-            g.end.replaceChildren();
-          }
-          results.setAttribute("aria-busy", "true");
-          await loadInitial();
-        } finally {
-          retrying = false;
-          if (context.live()) {
-            finishLoad();
-            announceCounts();
-          }
-        }
-      });
-      block.append(retryBtn);
-      const focused = initialBlock?.contains(document.activeElement);
-      if (initialBlock) initialBlock.replaceWith(block);
-      else results.prepend(block);
-      initialBlock = block;
-      if (focused) block.focus({ preventScroll: true });
-    } else if (initialBlock) {
-      initialBlock.remove();
-      initialBlock = null;
-      results.prepend(...orderedGroups().map((group) => group.node));
-    }
-  };
+  const activeKeys = pattern ? (["lojban"] as const) : (["lojban", "definitions"] as const);
+  const initialErrors: unknown[] = [];
   if (restorable) {
     snapshot = saved.snapshot;
     view = saved.view;
@@ -1000,10 +891,47 @@ export async function searchPage(
       }
     }
   } else {
-    await loadInitial();
+    for (const key of activeKeys) {
+      try {
+        const depth = Math.min(RESULT_LIMIT, context.update?.depth?.[key] ?? 0);
+        await loadNext(key, !!cached, Math.max(PAGE_SIZE, depth));
+        while (context.live() && groups[key].next && groups[key].hits.length < depth)
+          await loadNext(key, false, depth);
+      } catch (error) {
+        if (context.live()) {
+          initialErrors.push(error);
+          showError(key, error);
+          groups[key].failed = true;
+          refresh();
+        }
+      }
+      if (!context.live()) return;
+    }
   }
   if (!context.live()) return;
-  finishLoad();
+  allFailed = !restorable && activeKeys.every((key) => groups[key].failed && !groups[key].loaded && !groups[key].hits.length);
+  if (allFailed) {
+    const block = el("div", { class: "read-error", tabindex: "-1" }, el("h2", { class: "section", text: "Results are unavailable." }));
+    const seen = new Set<string>();
+    for (const error of initialErrors) {
+      const reason = errorReason(error);
+      if (!seen.has(reason.key)) { seen.add(reason.key); block.append(reason.node); }
+    }
+    appendReadRetry(block, initialErrors[0], context, app.announce, { label: "Retry search", always: true, preserveMeaning: true });
+    results.replaceChildren(block);
+  }
+  expanding = false;
+  results.setAttribute("aria-busy", "false");
+  if (Object.values(groups).some((group) => group.loaded))
+    remoteSource.hidden = true;
+  refresh();
+  for (const group of Object.values(groups))
+    if (
+      group.loaded &&
+      !group.hits.length &&
+      !group.rows.querySelector(".notice")
+    )
+      group.rows.append(p("No matches in this group.", "small"));
   initialized = true;
   announceCounts();
   const retired = el("span", { class: "meta" });
@@ -1191,31 +1119,20 @@ function hitRow(
     spelling: hit.word.spelling,
     choice,
   };
-  let latestOptions: Parameters<typeof judgmentControl>[2] | null = null;
-  let currentControl: HTMLElement | null = null;
-  const paintControl = (options: Parameters<typeof judgmentControl>[2]) => {
-    latestOptions = options;
-    if (choice.unavailable) {
-      const open = controlSlot.querySelector<HTMLDetailsElement>("details.judgment-details");
-      if (!open?.open)
-        controlSlot.replaceChildren(
-          scoreDetails(app, target, {
-            ...options,
-            view: remote?.view,
-            signal: context.signal,
-          }),
-        );
-      currentControl = null;
-    } else if (currentControl) {
-      updateJudgmentControl(currentControl, options);
-    } else {
-      currentControl = judgmentControl(app, target, options);
-      controlSlot.replaceChildren(currentControl);
-    }
+  const renderControl = (options: Parameters<typeof judgmentControl>[2]) =>
+    choice.unavailable
+      ? scoreDetails(app, target, { ...options, view: remote?.view, signal: context.signal })
+      : judgmentControl(app, target, options);
+  const applyBody = (body: DefinitionBody) => {
+    previewRich(textNode, body.text, query);
+    // The row now holds the whole text, so the choice names it in full.
+    choice.sentence = plainText(body.text).trim();
+    choice.shortened = choice.unavailable = false;
   };
   // Scores and attribution need the word response and the definition envelope.
   if (remote) {
     void (async () => {
+      const recordPromise = !hit.preview ? loadDefinition(previewId, remote.snapshot).catch(() => null) : null;
       let word: WordResponse | null = null;
       try {
         word = await getWord(hit.word_id, {
@@ -1225,8 +1142,10 @@ function hitRow(
           inputs: personal,
         });
       } catch {}
+      const prefetched = recordPromise ? await recordPromise : null;
       if (!context.live()) return;
-      const applyView = (view: ViewScores) => {
+      if (prefetched?.body) applyBody(prefetched.body);
+      const applyView = (view: ViewScores, control?: HTMLElement) => {
         const first = view.calculation ? view.layers[0] : null;
         if (wordLinks && first?.length === 1 && first[0] !== previewId)
           wordLinks.append(
@@ -1235,7 +1154,7 @@ function hitRow(
             }),
           );
         const score = view.scores.find((s) => s.target === previewId) ?? null;
-        paintControl({
+        const options = {
           score,
           unavailable:
             view.calculation === null ||
@@ -1244,23 +1163,29 @@ function hitRow(
           personal,
           ...(personal ? { reason: view.reason ?? undefined } : {}),
           calculation: view.calculation,
-        });
+        };
+        if (control && !choice.unavailable) updateJudgmentControl(control, options);
+        else if (!choice.unavailable || !(control instanceof HTMLDetailsElement && control.open))
+          controlSlot.replaceChildren(renderControl(options));
       };
       if (!word) {
-        paintControl({ score: null, unavailable: true });
+        controlSlot.replaceChildren(
+          renderControl({ score: null, unavailable: true }),
+        );
       } else if (personal) {
-        paintControl({
+        const control = renderControl({
           score: null,
           unavailable: true,
           personal: true,
           reason: PERSONAL_NOT_READY_REASON,
         });
+        controlSlot.replaceChildren(control);
         void viewScores(app, hit.word_id, word, {
           personal: true,
           signal: context.signal,
           pinned: true,
         }).then((view) => {
-          if (context.live() && controlSlot.isConnected) applyView(view);
+          if (context.live() && control.isConnected) applyView(view, control);
         });
       } else {
         const view = await viewScores(app, hit.word_id, word, {
@@ -1280,16 +1205,9 @@ function hitRow(
         );
       }
       try {
-        const record = await loadDefinition(previewId, remote.snapshot);
-        if (!context.live()) return;
-        if (record.body) {
-          previewRich(textNode, record.body.text, query);
-          // The row now holds the whole text, so the choice names it in full.
-          choice.sentence = plainText(record.body.text).trim();
-          choice.shortened = false;
-          choice.unavailable = false;
-          if (latestOptions && !currentControl) paintControl(latestOptions);
-        }
+        const record = recordPromise ? prefetched : await loadDefinition(previewId, remote.snapshot);
+        if (!context.live() || !record) return;
+        if (record.body && !prefetched) applyBody(record.body);
         // The signed record gives the full attribution line, as on a row
         // without preview fields. Without its body, the record line would
         // lose the source author, date, and notes link, so a row whose
@@ -1338,7 +1256,9 @@ function hitRow(
       choice.shortened = false;
       choice.unavailable = false;
     }
-    paintControl({ score: null, unavailable: true });
+    controlSlot.replaceChildren(
+      renderControl({ score: null, unavailable: true }),
+    );
     if (entry && isV2(entry)) {
       if (entry.attribution) {
         const author = entry.attribution.author;

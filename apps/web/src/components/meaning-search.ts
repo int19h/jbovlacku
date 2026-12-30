@@ -562,7 +562,7 @@ export async function meaningSearchGroup(
       if (focus) accept.focus();
     };
     if (allowed() && !savingOff && consentVersion === 0) {
-      if (context.restoringHistory && history.state?.dictionaryMeaning === null)
+      if ((context.restoringHistory || context.readRetryAttempt) && history.state?.dictionaryMeaning === null)
         body.append(button("Try meaning search again", () => void run(true)));
       else await run();
     }

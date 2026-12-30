@@ -306,13 +306,14 @@ export async function meaningPage(
     const showExisting = (
       entries: readonly PackageEntry[],
       coverage: string,
-      active = entries.length,
-      retired = 0,
-      retiredEntry?: (entry: PackageEntry) => boolean,
+      retired?: ReadonlySet<string>,
+      total = entries.length,
     ) => {
-      const counts = retired ? (active ? ` (${active} active, ${retired} retired)` : ` (${retired} retired)`) : "";
+      const retiredCount = retired?.size ?? 0;
+      const active = total - retiredCount;
+      const counts = retiredCount ? (active ? ` (${active} active, ${retiredCount} retired)` : ` (${retiredCount} retired)`) : "";
       typedStatus.append(el("p", { class: "small" },
-        text(retired && !active ? "Only retired definitions exist: " : "Already exists: "),
+        text(retiredCount && !active ? "Only retired definitions exist: " : "Already exists: "),
         link(spelling, routes.word(spelling, draft.language)), text(`${counts}. ${coverage}`)));
       // Only rendered rows are built, so initial page work stays bounded by
       // what the page shows no matter how many entries the word carries.
@@ -321,7 +322,7 @@ export async function meaningPage(
           "li",
           { tabindex: "-1" },
           link(entry.plain_text || "Open this definition", routes.definition(entry.event)),
-          retiredEntry?.(entry) ? text(" · Retired", "meta") : null,
+          retired?.has(entry.event) ? text(" · Retired", "meta") : null,
         );
       const definitionsList = el("ul", {
         class: "small",
@@ -419,14 +420,10 @@ export async function meaningPage(
     if (packageData) {
       if (entries.length) {
         const view = getPreferredView();
-        const isRet = (e: PackageEntry) => entryRetired(e, packageData!, view);
-        const retiredCount = entries.reduce((n, e) => n + (isRet(e) ? 1 : 0), 0);
         showExisting(
           entries,
           `Local package for ${draft.language}, snapshot ${shortSnapshot(packageData.snapshot)}.`,
-          entries.length - retiredCount,
-          retiredCount,
-          isRet,
+          new Set(entries.filter((e) => entryRetired(e, packageData!, view)).map((e) => e.event)),
         );
       } else
         typedStatus.append(
@@ -486,8 +483,8 @@ export async function meaningPage(
       const definitionList = showExisting(
         [],
         `This server, snapshot ${shortSnapshot(result.snapshot)}. The list shows definitions in ${draft.language}.${result.definitions.length > 100 ? ` Only the first 100 of ${result.definitions.length} records are inspected. Open the word for the rest.` : ""}`,
-        result.definitions.length - retiredIds.size,
-        retiredIds.size,
+        retiredIds,
+        result.definitions.length,
       );
       const records = await Promise.all(
         result.definitions.slice(0, 100).map(async (event) => {
