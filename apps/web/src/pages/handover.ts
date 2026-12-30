@@ -607,10 +607,10 @@ export async function handoverPage(
       return;
     }
     const g = gathered;
-    if (g.history.complete) {
+    if (g.history.complete && !g.blocked) {
       historyBox.append(
         p(
-          `${g.heads.length === 1 ? "One known head" : `${g.heads.length} known heads`} over ${g.history.events.size} verified record${g.history.events.size === 1 ? "" : "s"}${g.fetched ? `, ${g.fetched} fetched from other peers` : ""}. The transfer follows every known head, so all of this work keeps its authority.`,
+          `${g.heads.length === 1 ? "One known head" : `${g.heads.length} known heads`} over ${g.history.events.size} verified record${g.history.events.size === 1 ? "" : "s"}${g.fetched ? `, ${g.fetched} new to this browser` : ""}. The transfer follows every known head, so all of this work keeps its authority.`,
           "small",
         ),
       );

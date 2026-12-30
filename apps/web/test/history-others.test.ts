@@ -345,3 +345,44 @@ test("an online theft notice requires the mirror's answer", async ({ page }) => 
   await expect(page.locator("main")).toContainText("A compromise notice needs a complete scan of every configured peer.");
   await expect(page.getByRole("button", { name: "Sign the notice" })).toHaveCount(0);
 });
+
+test("handover still requires a head discarded during the second server check", async ({ page }) => {
+  const backup = await freshKey(page);
+  const head = await page.evaluate(async ({ backup, corePath, passphrase, target }) => {
+    await (await import(corePath)).initializeCore();
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { unlockKey } = await import(String("/src/data/keys.ts"));
+    const { outboxItem, signWith } = await import(String("/src/data/lifecycle.ts"));
+    const store = new LocalStore();
+    await store.setPreferences({ peers: [
+      { id: "self", base: "/api/v1", label: "this server" },
+      { id: "mirror", base: "/mirror/api/v1", label: "Mirror" },
+    ] });
+    const key = await unlockKey(backup, passphrase);
+    const transport = await signWith(key, backup.identity, [], { kind: "judgment.set", target, value: "bless" });
+    await store.queueGroup([{ ...outboxItem(transport, "test", 0, {}), stopped: true }]);
+    return transport.envelope.id;
+  }, { backup, corePath, passphrase: PASSPHRASE, target });
+
+  let release!: () => void;
+  const gate = new Promise<void>((done) => { release = done; });
+  await page.route("**/api/v1/identity-heads/**", async (route) => {
+    const mirror = route.request().url().includes("/mirror/");
+    if (mirror) await gate;
+    await route.fulfill({ json: { identity: backup.identity, snapshot, next: null, heads: mirror ? [] : [head] } });
+  });
+  const checking = page.waitForRequest("**/mirror/api/v1/identity-heads/**");
+  await page.goto("/identity/transfer");
+  await checking;
+  const tab = await page.context().newPage();
+  await tab.goto("/about");
+  await tab.evaluate(async (head) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().discardOutbox(head);
+  }, head);
+  await tab.close();
+  release();
+  const known = page.getByRole("region", { name: "Known history", exact: true });
+  await expect(known).toContainText("The saved history changed during the check.");
+  await expect(known.getByRole("button", { name: "Retry" })).toBeVisible();
+});

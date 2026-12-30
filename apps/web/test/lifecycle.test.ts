@@ -312,7 +312,7 @@ test("a handover fetches a branch that only a second peer holds, blocks while th
   mode.supply = true;
   await page.goto("/identity/transfer");
   await expect(knownHistory(page)).toContainText(
-    "One known head over 2 verified records, 1 fetched from other peers",
+    "One known head over 2 verified records, 1 new to this browser",
   );
   await expect(knownHistory(page)).toContainText(
     "mirror: one head, scan complete.",

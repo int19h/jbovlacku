@@ -149,9 +149,15 @@ export async function readLifecycleHistory(
     knowledge.set(peer, result);
   }
   const history = await loadOwnHistory(store, identity, { offline: true, signal });
+  for (const result of knowledge.values()) {
+    if (result.heads.every((id) => history.events.has(id))) continue;
+    result.outcome = "partial";
+    result.status = "incomplete: The saved history changed during the check";
+    stopped ??= result;
+  }
   return {
     history, stopped, knowledge: peers.map((peer) => knowledge.get(peer)!),
-    fetched: history.events.size - before.events.size,
+    fetched: [...history.events.keys()].filter((id) => !before.events.has(id)).length,
   };
 }
 /** A persisted handover: both events and the successor, for status and retries. */
