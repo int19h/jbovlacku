@@ -6,15 +6,11 @@ No setting in this guide requires a specific hosting provider.
 
 ## Import Lensisku text
 
-Follow the [local import instructions](../packages/importer/README.md) with your pinned SQL dump and manifest.
+Follow the [local import instructions](../packages/importer/README.md) with your pinned SQL dump or public detail files and manifest. Scan the list to schedule candidate details, then sign offline against the captured journal run.
 To cite Lensisku’s public-domain notice, add `--lensisku-public-domain` for the exact Lensisku source.
 The choice applies to new definitions and their notes, glosses, and etymology. Reused definitions keep their signed rights.
-Keep the archive and journal with the dump. The notice records the importer’s report and does not prove historical consent.
+Keep the archive and journal with the source files. List scans can miss edits that leave the timestamp unchanged. The notice records the importer’s report and does not prove historical consent.
 Both commands propose `simple-routes-shun-v1` with `work` set to `200000`. The operator chooses whether to adopt that view.
-
-Each live evaluation can keep credit for up to 16 trust graphs in 8 MiB.
-The server drops the least recently used graph first. It skips graphs that exceed the cache size.
-A checkpoint stores no credit. The first word after a restart can take longer.
 
 ## Public server configuration
 
@@ -76,6 +72,18 @@ An unrecognized proxy that forwards no client header can look like one ordinary 
 
 Build and run the server either from the [container package](development.md#container-package) or from the [standalone app](development.md#standalone-app) bundle (`npm run build` and `npm run start:built`).
 To load an existing dictionary proposal before the first start, follow [initial Lensisku data](development.md#initial-lensisku-data).
+
+The server keeps at most two live evaluations. Each starts a ranking worker on first demand.
+One calculation runs at a time across the server. Up to eight readers can wait, including readers of the same word.
+After one second a reader can see the definitions without the ranking. A later visit can use the finished answer.
+While one long ranking runs, readers of other words without a saved answer also see “Ranking was not calculated.” after one second.
+After 60 seconds the server stops the ranking worker and starts a replacement on demand.
+It remembers up to 64 timed out requests for one minute to avoid repeating the work.
+Saving the dictionary and stopping the server do not wait for a ranking to finish.
+
+Each live evaluation can keep credit for up to 16 trust graphs in 8 MiB.
+The server drops the least recently used graph first. It skips graphs that exceed the cache size.
+A checkpoint stores no credit. The first word after a restart can take longer.
 
 The server opens its port before it loads the dictionary, and then writes the `listening` line to its log.
 The `listening` line shows the accepted host names in `hosts`.

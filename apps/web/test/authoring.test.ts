@@ -692,7 +692,7 @@ async function publishRightsFixture(page: Page, origin: "import" | "native", par
           ? { expression: "LicenseRef-Lensisku-Public-Domain", url: signedNotice.url }
           : { expression: "CC0-1.0", url: "https://creativecommons.org/publicdomain/zero/1.0/" },
         ...(imported ? {
-          legacy: { ...legacy, source: "https://lensisku.lojban.org", extraction: "lensisku-sql-fidelity-v3" },
+          legacy: { ...legacy, source: "https://lensisku.lojban.org", extraction: "lensisku-detail-fidelity-v1" },
         } : {}),
         sources: [
           ...overlappingCitations,

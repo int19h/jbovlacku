@@ -16,12 +16,8 @@ import {
   utf8,
   wordId,
 } from "../../core/src/index.ts";
-import {
-  canonical,
-  importCapture,
-  type CaptureManifest,
-} from "../src/index.ts";
-import { publishProposal } from "../src/storage.ts";
+import { canonical } from "../src/index.ts";
+import { importFixture } from "./fixtures/detail-capture.ts";
 import { admitImportProposal, loadImportProposal } from "../src/load.ts";
 import {
   checkLoadedView,
@@ -40,7 +36,6 @@ import { startedRead } from "../../service/test/fixtures/started-read.ts";
 const seed = new Uint8Array(32).fill(42);
 const directories: string[] = [];
 let source: Buffer;
-let manifest: CaptureManifest;
 before(async () => {
   await initializeCore(
     await readFile(
@@ -49,12 +44,6 @@ before(async () => {
   );
   source = await readFile(
     new URL("../fixtures/lensisku-sample.json", import.meta.url),
-  );
-  manifest = JSON.parse(
-    await readFile(
-      new URL("../fixtures/lensisku-sample.manifest.json", import.meta.url),
-      "utf8",
-    ),
   );
 });
 after(async () => {
@@ -66,13 +55,14 @@ async function fixture() {
   directories.push(root);
   const proposal = join(root, "proposal");
   const directory = join(root, "data");
-  const imported = importCapture({
+  const imported = await importFixture({
+    output: proposal,
     sourceBytes: source,
-    manifest,
+
     seed,
     roots: [],
   });
-  await publishProposal(proposal, source, manifest, imported);
+
   return { root, proposal, directory, imported };
 }
 function stores(directory: string) {

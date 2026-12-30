@@ -407,7 +407,7 @@ pub fn evaluate_context_with_all_word_publications<'a>(
     extra_targets: &BTreeSet<String>,
 ) -> ContextGraph {
     let mut targets = context_target_ids(publications.into_iter(), context);
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     assert_eq!(
         targets,
         context_target_ids(evaluation.publications.values(), context),

@@ -21,7 +21,7 @@ A changed `derived.id` for an existing case means that stored records also chang
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `crates/jvc-runtime/tests/format_vectors.rs`    | The native core and evaluator.                                                             |
 | `packages/core/test/format-vectors.test.ts`     | The built WebAssembly exports, the Node facade, the browser facade, and both ways to sign. |
-| `packages/importer/test/format-vectors.test.ts` | The REST and SQL importers from source bytes to carriers, and a repeated import.           |
+| `packages/importer/test/format-vectors.test.ts` | The SQL importer from source bytes to carriers, and a repeated import.           |
 
 Each runner fails on a kind that it does not know. No runner skips a case.
 The writer checks compare the signed bytes before an admission check reads them.

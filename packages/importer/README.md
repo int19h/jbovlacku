@@ -1,98 +1,39 @@
-This importer prepares signed proposals from pinned local Lensisku JSON captures and SQL snapshots. A proposal contains attributed definitions, rafsi claims, an import selection, and a view. An import selection lists the exact publications that the view accepts.
+This importer prepares signed proposals offline from pinned Lensisku SQL dumps or public definition details. A proposal carries definitions, rafsi claims, an import selection and a view. The view publisher decides whether to adopt the selection.
 
-## REST captures
+## Public details
 
-The current extraction supports the audited definitions-list endpoint and English language ID 2. The two-row fixture comes from the pinned 2,429-row capture. Its provenance file names the full capture digest and explains the derived sample.
+Capture `/api/language/languages`, the pages of `/api/jbovlaste/definitions/list`, and the candidate answers from `/api/jbovlaste/definition/{id}` under `https://lensisku.lojban.org`. This repository does not yet fetch them for you.
 
-The importer signs the extraction with the supplied disposable key. Numeric author evidence comes from an explicit `user_id` field or the audited endpoint's numeric `user_id` filter. A username alone does not establish account authorship.
+Put the response files beside a JSON manifest. Use `source: "https://lensisku.lojban.org"`, `recipe: "lensisku-detail-capture-v1"`, and `extraction: "lensisku-detail-fidelity-v1"`. Set `journal_run` to the last committed run when you capture the files, or 0 for a new journal. The latest run is the `run` value in the SQLite `state` table.
 
-Authored strings and source number tokens remain in `legacy.original`. Source fields with endpoint placeholders remain unknown in the lexical digest. This recipe marks `official_rafsi`, `experimental_rafsi`, `rafsi`, `gloss_keywords`, and `place_keywords` unavailable in the pinned listing.
+- `catalog` is the language response. `pages` lists the list responses in request order. `details` lists the detail responses and adds the requested numeric `id` to each entry.
+- Each response entry has a `file` relative to the manifest, the exact `url`, `retrieved_at` as an ISO date and time, `sha256` with a `sha256:` prefix, and the HTTP `status`. Keep exact response bytes, including error responses when available. Omit a detail entry if there is no response.
+- Scan from page 1 with `source_langid=1&sort_by=created_at&sort_order=asc&per_page=100`. Follow the returned size and total and include every score. Stop at a failed page. Repeat a scan that reports gaps, conflicts, or a changed total before adoption.
+- The list schedules reads only. A definition is a candidate when there is no successful observation or when its word, language, type, selma'o, text, notes, jargon, etymology, or time differs from the last successful observation. It also retries unresolved IDs. Use optional `refresh_ids` for known corrections. A changed official rafsi set requires the other listed definitions of the same word.
+- A detail must match the listed ID and comparison fields and include both keyword arrays and both separate rafsi fields. An empty keyword array means known empty. Null rafsi means no assignment. Failed, missing, incomplete and conflicting details leave the previous selection and comparison values in place. The report names their IDs.
 
-REST extraction `lensisku-list-fidelity-v3` omits derived, display, and viewer-specific fields from new publications.
-The omitted fields include `embedding`, `similarity`, `can_edit`, `user_vote`, `comment_count`, `has_image`, `sound_url`, `langrealname`.
-It also omits `metadata`, `processed_text`, `canonical_word`, and `cached_*` fields.
-The legacy limitations name those fields. Their exact values remain in the archived capture.
-The extraction keeps source scores, authored restrictions, dates, and numeric account evidence.
-Joined usernames supply display names with separate source references. They never establish numeric source authorship.
-
-New observations retain an archive reference and exact field coverage instead of another copy of the raw row.
-Earlier signed publications and observations remain unchanged.
-A compatible capture can reuse an earlier publication. A later known-field edit creates a new publication under the current extraction.
-
-Text remains literal rich text with a null frame. The importer does not infer place structure, place keyword indices, or individual votes. It preserves rafsi fields at their source locations without publishing automatic rafsi claims.
-
-Known rafsi fields split on ASCII whitespace. Non-ASCII whitespace stays inside its original token and receives a review notice. Manifest-unavailable fields supply no known lexical value.
-
-A missing, null, or manifest-unavailable `type_name` leaves the row unresolved. The importer preserves its exact source and prior selection until the type is known. A present unsupported type maps to `other` with an explicit source limitation.
-
-This extraction records classification as one atomic lexical field. It also requires an explicitly fetched `selmaho` field with a string or null value. Missing or manifest-unavailable `selmaho` leaves the row unresolved until that classification evidence is complete.
-
-Rights remain unknown because the capture contains no rights statement. An importer signature does not grant permission to distribute the text. The local proposal does not establish public contribution terms.
-
-Run the tests from the checkout root:
-
-```sh
-npx tsx --test packages/importer/test/*.test.ts
-```
-
-The tests use the operating system's temporary directory by default. Set `JVC_TEST_ROOT` to choose another test directory. Each test run removes the temporary directories that it creates.
-
-Create an external file that contains a disposable seed as 64 lowercase hexadecimal digits. Create a roots file that contains the operator's explicit array of identity allocations, or `[]`. Keep the seed outside the output directory.
-
-The manifest names `source`, `url`, `retrieved_at`, `sha256`, `extraction`, `recipe`, and `unavailable_fields`. Use `extraction: "lensisku-list-fidelity-v3"` and `recipe: "lensisku-definitions-list-v1"`. The optional `expected_rows` field makes the row count mandatory.
-`source` must be a canonical HTTPS origin, and `url` must be a [signed HTTPS address](../../docs/format.md#3-bytes-identifiers-and-signatures) at that origin. The importer signs both values without a repair, so it refuses another form before it signs a record.
-It composes each source spelling with the Unicode tables of the format, and it never trims one. A spelling or rafsi that the format refuses leaves its row unresolved.
-
-For this local example, put the disposable seed and roots files in `.cache/import-input`.
-The output goes into a separate directory. These paths are examples, not capture provenance.
-Run the importer from the checkout root with the source file, manifest, seed, roots, and output paths:
+Use an external file with a disposable seed of 64 lowercase hexadecimal digits and a JSON roots file with explicit identity allocations or `[]`. Keep the seed outside the output directory.
 
 ```sh
 npx tsx packages/importer/src/cli.ts \
-  --source packages/importer/fixtures/lensisku-sample.json \
-  --manifest packages/importer/fixtures/lensisku-sample.manifest.json \
+  --manifest .cache/capture/manifest.json \
   --seed .cache/import-input/disposable-seed.hex \
   --roots .cache/import-input/roots.json \
-  --output .cache/import-sample \
+  --output .cache/import-sql \
   --sign
 ```
 
-The output includes `carriers.jsonl`, `import-selection.json`, `selected-view.json`, `proposal.json`, and `journal.sqlite`. The source archive keeps the exact bytes and manifest by digest. The carrier contains all retained publication envelopes and their bodies.
+Use the same output directory and key as for SQL. The manifest and exact response files enter the archive before the journal commits. A signed detail names its own response digest. List files stay in the archive for diagnostics. The journal refuses a capture pinned to a different run. Repeating the exact last committed detail manifest with the same rights choice can finish an interrupted export.
 
-The journal is the local record of imported source versions. A repeat run reuses its original signed envelopes and view. Keep the journal with the proposal when you resume an import.
+Only SQL supplies numeric authorship and keyword languages. Detail keeps place keywords in their original order and leaves their numbers and languages unknown. The writer uses the definition language for glosses and records this inference. Both commands skip wiki, phrase, nalvla and non-Lojban source words. Both accept `--lensisku-public-domain` for the exact Lensisku origin.
 
-The command saves and flushes the exact source before it commits the SQLite journal. It commits the journal before it writes dependent output files. A repeat run can rebuild incomplete output files from the committed journal.
+### Limits of a public scan
 
-Existing source files remain immutable at their hash paths. The command refuses conflicting archive bytes. Protocol configuration and journal files use the core JSON parser, which rejects duplicate keys and unsafe numbers.
+Pages share no transaction. Absence does not establish deletion. A normal save updates `time` in whole seconds, so two saves in one second can hide a keyword-only edit. An official rafsi edit updates only the definition that was edited. Bulk repairs can leave times unchanged too. The October V176 migration moved rafsi without updating `time`. In a journal seeded from the September dump, this can hide changes to gismu and cmavo, source type IDs 1 and 2. Use `refresh_ids` for known corrections. A later dump can supply more evidence.
 
-Changed known lexical fields create revisions with valid parent links. Source reversions reuse an earlier matching publication. Missing fields and absent rows never erase prior evidence or prove source deletion.
+At the observed size of 60,928 rows, budget 610 list pages, one catalog and one request per detail candidate. A full detail scan adds up to 60,928 requests, about 17 hours at one per second, and still supplies no place numbers or keyword languages.
 
-The importer keeps the current publication if all jointly known fields agree.
-Otherwise it returns to an earlier publication only if exactly one fits.
-
-The importer retains the chosen prior revision's richer field evidence. Different coverage does not establish that omitted fields stayed unchanged. The archived observation preserves the poorer capture as separate evidence.
-
-If the current publication conflicts and multiple earlier publications match, the report marks the reversion unresolved. The current selection and richer evidence remain unchanged. This result does not assert which historical revision the partial capture represents.
-
-Problem rows remain in the exact source archive. The report marks the proposal incomplete and names each unresolved row's source ID, source position, and reason. Valid rows continue through the same batch.
-
-Exit status 0 means that the command saved a proposal. The proposal can still contain unresolved rows.
-Before you submit a proposal, read the `incomplete` field and unresolved rows in the JSON output.
-Automated callers must inspect this output instead of using exit status alone.
-
-Identical duplicate source rows count once. Conflicting duplicate IDs receive explicit conflict notices and produce no new publication for that ID. Existing selections remain unchanged for conflicted or unrepresentable rows.
-
-New field coverage becomes an archived enrichment observation. It does not automatically create a historical author edit. The report records additions, revisions, reused publications, source reversions, enrichment, and absent rows.
-
-The default proposal disables account controls and declares no account witnesses. The supplied roots remain an explicit operator choice. Legacy scores never become influence allocations.
-
-If the journal is missing while prior output remains, the command stops. Rebuild the journal from retained source evidence and envelopes before another import. If a process leaves `.import-lock`, settle that process before you remove the exact lock directory.
-
-A leftover import selection or source archive also requires explicit recovery. This includes an interruption after the source becomes durable but before the journal commits. Archived source alone cannot prove that no prior signed output escaped.
-
-This command does not implement automatic journal reconstruction. Recover the old envelopes and journal before you resume. Choosing a new output directory is an operator decision with possible duplicate-publication risk when old envelopes cannot be recovered.
-
-The REST command requires a complete local capture instead of fetching live pages. It does not claim that absent rows represent authenticated deletions.
+Run the fixture tests with `npx tsx --test packages/importer/test/*.test.ts`.
 
 ## SQL snapshots
 
@@ -106,7 +47,7 @@ The extraction uses the source language table and retains separate tags such as 
 Wiki pages, phrases, and nonwords remain outside the lexical import.
 Unrepresentable rows remain in the source archive with unresolved notices.
 
-The SQL and REST source origin is `https://lensisku.lojban.org`.
+The source origin for SQL dumps and public details is `https://lensisku.lojban.org`.
 Use the same output directory and importer key for both extraction commands.
 Both commands share one `journal.sqlite`, keyed by the source origin and numeric definition ID.
 Their extraction identifiers remain distinct. A snapshot type does not create a second source identity.
@@ -120,10 +61,10 @@ Each claim names its source field and remains unreviewed without an automatic en
 The sanitized SQL dump contains no aggregate definition scores or individual votes.
 Keyword-placement scores remain separate source evidence.
 An importer signature establishes neither historical authorship nor rights to distribute source content.
-Rights stay unknown by default. To cite Lensisku’s notice, add `--lensisku-public-domain` to the SQL command.
+Rights stay unknown by default. To cite Lensisku’s notice, add `--lensisku-public-domain` to either command.
 The option applies to new definitions and their notes, glosses, and etymology. It applies only to the exact Lensisku source origin.
 The notice records what the importer reports about the source. It does not prove historical consent.
-The list command has no notice option. A reused definition keeps its signed rights on either command.
+A reused definition keeps its signed rights.
 
 The SQL command accepts the pinned archive TOML manifest or an extraction manifest in JSON.
 It compares the source digest and byte length before extraction.
@@ -134,7 +75,7 @@ Keep the external dump available at that path. The proposal does not contain a c
 Use a distinct immutable file for each later SQL snapshot.
 The command refuses a new digest at a path that an earlier archive reference uses.
 
-Use an external disposable seed and an explicit roots file, as for the REST command.
+Use an external disposable seed and an explicit roots file, as for the detail command.
 From the repository root, run the SQL command with your local input paths:
 
 ```sh
@@ -178,8 +119,8 @@ New carrier bytes and the loaded-copy projection include new definitions, new cl
 Observation growth still uses every staged definition row.
 
 It uses measured SQL v2 costs and file-allocation allowances. It is not a strict filesystem upper bound.
-The estimate has no budget by default, so the SQL command does not stop for total size.
-Pass `--budget-bytes N` to the SQL command, or `budgetBytes` to the library call, to set an optional budget.
+The estimate has no budget by default.
+Pass `--budget-bytes N` to either command, or `budgetBytes` to the library call, to set an optional budget.
 Only then does the command stop when the estimate exceeds that budget, before it signs any publication.
 The final output compares measured proposal files with their estimate and reports a miss above ten percent.
 It labels the projected loaded copy separately because extraction does not create that copy.
@@ -204,11 +145,12 @@ Both commands propose a view with `simple-routes-shun-v1` and `work` set to `200
 A public shun stops influence that reaches its target through the shunner. Independent routes still count.
 
 Both commands append a run record and retain separate observations for source reversions.
-The REST adapter reads the shared SQLite journal into memory.
 The SQL extraction continues to stream carriers and use disk storage for joins.
 The journal indexes observations by record and run.
-The journal uses the format name `jbovlacku-import-ledger-v3`.
-If a write stops before commit, SQLite can roll it back when the importer opens the journal.
+The journal uses the format name `jbovlacku-import-ledger-v4`.
+After an interruption, run the same command again. The operating system releases the lock when the stopped process exits.
+SQLite rolls back an unfinished commit. If the commit finished, the command can rebuild the proposal from that commit.
+The report names selected or waiting IDs that are still out of date, including absent IDs and imported definitions that left lexical scope.
 
 If a directory contains an older import journal, start with a new output directory.
 Keep the old files as a record of the earlier import.
@@ -263,7 +205,7 @@ Source account management, cross-post marker reconciliation, and model-assisted 
 
 ## Places, rafsi, and attribution
 
-Extraction versions `lensisku-list-fidelity-v3` and `lensisku-sql-fidelity-v3` use the `explicit-x-places-v8` conversion recipe.
+Extraction versions `lensisku-detail-fidelity-v1` and `lensisku-sql-fidelity-v3` use the `explicit-x-places-v8` conversion recipe.
 The [format specification](../../docs/format.md#placeholder-conversion-during-import) defines its supported forms and limits.
 The importer preserves exact source strings and records each converted span with Unicode scalar offsets.
 It declares observed indices in a context frame. It does not infer a complete place list.
@@ -286,14 +228,14 @@ Mathematical expressions use the finite guards in the format specification.
 
 Known `official_rafsi` and `experimental_rafsi` tokens create separate `rafsi.publish` records under the importer's key.
 SQL official claims cite `valsi.rafsi` with a word record. Experimental claims cite `definitions.rafsi` with a definition record.
-REST claims cite the corresponding field of their source definition.
+Detail claims cite the corresponding field of their source answer. Official claims use the word ID and experimental claims use the definition ID.
 The importer selects these claims with their definitions and retains exact envelopes for repeat imports.
 A removed source assignment leaves its old claim retained but outside the current import selection.
 The existing definition gate still applies. A claim needs an active eligible definition for its word.
 Both kinds start active and unreviewed. Publication supplies no endorsement or ranking privilege.
 A token present in both fields retains separate source claims for the same pair.
 
-SQL `cached_username` and REST `username` supply names for display only.
+SQL `cached_username` and detail `username` supply names for display only.
 The pinned [Lensisku cache migration](https://github.com/lojban/lensisku/blob/38eb956ad81138b52a4ac1d2f77589548e49cde9/migrations/V156__cached_glosswords_pipe_separator.sql#L61-L79) joins names through `definitions.userid`.
 Source references identify those fields. SQL bodies retain display lookup references separately from numeric account evidence.
 
