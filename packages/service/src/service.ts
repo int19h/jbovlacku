@@ -82,7 +82,7 @@ import {
   type PackageRecord,
   type PackageSplitLimits,
 } from "./packages.ts";
-import { claimCounts, collectWord, lojbanWordId, virtualTarget } from "./conversions.ts";
+import { claimCounts, collectWord, conversionEvents, lojbanWordId, virtualTarget } from "./conversions.ts";
 import { publicationsByWord, wordDefinitionCounter } from "./word-publications.ts";
 import { identityFields, KeptIdentities } from "./kept-identities.ts";
 import { KeptSearches } from "./kept-searches.ts";
@@ -3601,6 +3601,7 @@ export class DictionaryService {
         "after",
         "retired",
         "literal",
+        "stored",
         "group",
       ];
       if (!fields || typeof fields !== "object" || Array.isArray(fields))
@@ -3867,6 +3868,9 @@ export class DictionaryService {
       const literalFlag = url.searchParams.get("literal");
       if (literalFlag !== null && literalFlag !== "1")
         throw new ApiError(400, "literal", "literal must be 1 when present.");
+      const stored = url.searchParams.has("stored");
+      if (stored && url.searchParams.get("stored") !== "1")
+        throw new ApiError(400, "stored", "stored must be 1 when present.");
       const literal = literalFlag === "1";
       const group = url.searchParams.get("group");
       if (group !== null && group !== "lojban" && group !== "definitions")
@@ -3884,6 +3888,7 @@ export class DictionaryService {
           view,
           retired: includeRetired,
           literal,
+          stored,
           group,
         }).slice(7);
       const size = this.limit(url, 100);
@@ -3914,7 +3919,12 @@ export class DictionaryService {
           packages.searchRafsi,
           this.options.patternScanner,
           request.signal,
-          { patterns: !literal, ...(group ? { group } : {}) },
+          {
+            patterns: !literal,
+            ...(group ? { group } : {}),
+            conversions: !stored,
+            shortEvents: (spelling) => conversionEvents(spelling, evaluation, packages),
+          },
           packages.searchMeta,
         );
         // Rafsi follow the claim states of the served view, as on the word
@@ -3925,7 +3935,7 @@ export class DictionaryService {
           : null;
         if (rafsiByWord)
           for (const hit of ordered)
-            hit.preview.rafsi = rafsiByWord.get(hit.word_id) ?? [];
+            if (!hit.derived) hit.preview.rafsi = rafsiByWord.get(hit.word_id) ?? [];
         const countDefinitions = wordDefinitionCounter(evaluation);
         result = {
           hits: ordered.map((hit) => ({
@@ -3966,7 +3976,7 @@ export class DictionaryService {
         segmentation: result.segmentation,
         all_lojban: result.allLojban,
         language,
-        hits: page,
+        hits: page.map(hit => hit.derived ? { ...hit, preview: undefined, definition_count: undefined } : hit),
         next:
           offset + page.length < result.total
             ? hash + "." + (offset + page.length)

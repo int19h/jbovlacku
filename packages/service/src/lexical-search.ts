@@ -1,11 +1,14 @@
+import { wordId as identify } from "../../core/src/index.ts";
 import type { Evaluation } from "../../core/src/index.ts";
 import {
+  conversionWins,
   selectMatches,
   matchRank,
   prefersPreview,
   withSegmentation,
   isPatternQuery,
   comparePatternSpelling,
+  type Derived,
   type SearchOptions,
   type LexicalMatch,
   type MatchKind,
@@ -145,6 +148,7 @@ export function lexicalSearch(
       match: MatchKind;
       position: number;
       definitions: string[];
+      derived?: Derived;
       preview: SearchPreview;
     }
   >();
@@ -171,6 +175,10 @@ export function lexicalSearch(
         },
         {
           ...options,
+          canConvert: includeRetired ? entry => {
+            const status = evaluation.publications[entry.event!].status;
+            return status === "active" || status === "deprecated";
+          } : undefined,
           // Server remote search keeps the existing request policy: the
           // browser product budget does not apply here, so it is off.
           workLimit: Infinity,
@@ -181,8 +189,26 @@ export function lexicalSearch(
             ] ?? [],
         },
       );
-  for (const { entry, match, position } of selected.rows) {
+  for (const { entry, match, position, conversion } of selected.rows) {
     const publication = evaluation.publications[entry.event];
+    if (conversion) {
+      const word = { ...entry.word, spelling: conversion + " " + entry.word.spelling };
+      const id = identify(word);
+      const old = hits.get(id);
+      const status = publication.status === "active" ? "active" : "retired";
+      if (conversionWins(match, { event: entry.event, status }, old, old?.preview.event)) {
+        hits.set(id, {
+          word,
+          word_id: id,
+          match,
+          position,
+          definitions: [],
+          derived: { base_word: entry.word, conversion, status },
+          preview: { event: entry.event, word_kind: "", plain_text: "", status },
+        });
+      }
+      continue;
+    }
     const wordId = publication.word;
     const classification = entry.classification as {
       kind?: unknown;
@@ -234,6 +260,7 @@ export function lexicalSearch(
   const ordered = [...hits.values()].sort(
     (a, b) =>
       matchRank(a.match) - matchRank(b.match) ||
+      Number(!!a.derived) - Number(!!b.derived) ||
       a.position - b.position ||
       (pattern
         ? comparePatternSpelling(

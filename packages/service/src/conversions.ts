@@ -231,6 +231,34 @@ export interface UncountedRecords {
   definitions: string[];
   rafsi: string[];
 }
+/** Both the word page and a short-rafsi search use the first qualifying groups. */
+function matchingBases(
+  candidates: ReturnType<typeof baseCandidates>,
+  evaluation: Evaluation,
+): [string, Publication[]][] {
+  if (!candidates) return [];
+  const index = publicationsByWord(evaluation.publications);
+  return [...candidates.words]
+    .map((word): [string, Publication[]] => [
+      word ?? "",
+      (index.get(word ?? "") ?? []).filter(
+        publication => publication.kind === "definition.publish" &&
+          selectedPublication(publication) &&
+          hasVirtual(evaluation, publication, candidates.conversion),
+      ),
+    ])
+    .filter(([, list]) => list.some(base => base.content_available))
+    .sort(byId)
+    .slice(0, MAX_CONVERSION_GROUPS);
+}
+
+export function conversionEvents(
+  spelling: string, evaluation: Evaluation, packages: MaterializedPackages,
+) {
+  const groups = matchingBases(baseCandidates(spelling, evaluation, packages), evaluation);
+  return new Set(groups.flatMap(([, list]) => list.map(base => base.id)));
+}
+
 export function collectWord(
   id: string,
   spelling: string | null,
@@ -282,19 +310,7 @@ export function collectWord(
   // The evaluation never gives a record both reasons.
   const excluded = withReason("outside_retained_history");
   const waiting = withReason("cutoff_pending");
-  // A word whose definitions all lack their bodies gives no group.
-  const kept = [...(candidates?.words ?? [])]
-    .map((word): [string, Publication[]] => [
-      word ?? "",
-      selected(word).filter(
-        (publication) =>
-          publication.kind === "definition.publish" &&
-          hasVirtual(evaluation, publication, candidates!.conversion),
-      ),
-    ])
-    .filter(([, list]) => list.some((base) => base.content_available))
-    .sort(byId)
-    .slice(0, MAX_CONVERSION_GROUPS);
+  const kept = matchingBases(candidates, evaluation);
   if (!candidates || !kept.length)
     return { publications, excluded, waiting, groups: [], virtuals: [] };
   const { conversion } = candidates;
