@@ -515,41 +515,195 @@ test("search collapses all-failed initial groups into one Retry search block and
   await expect(results.getByRole("button", { name: "Retry search", exact: true })).toHaveCount(0);
 });
 
-test("search hit without definition text shows no judgment arrows and keeps Score details", async ({
+test("search hits cover all four combinations of text and rank in site and personal views", async ({
   page,
 }) => {
   const f = fixture();
-  const hit = {
-    word: { language: "jbo", spelling: "cukta" },
-    word_id: f.words.cukta,
-    definitions: [f.definitions.cukta1],
-    definition_count: 1,
-    match: "token",
+  const realWordRes = await page.request.get(
+    `/api/v1/words/${encodeURIComponent(f.words.cukta)}?inputs=1`,
+  );
+  const realWord = await realWordRes.json();
+  const cuktaEnv = await (
+    await page.request.get(`/api/v1/events/${encodeURIComponent(f.definitions.cukta1)}`)
+  ).json();
+  const W_NORANK_TEXT = `jvw1:${"1".repeat(64)}`;
+  const W_RANK_NOTEXT = `jvw1:${"2".repeat(64)}`;
+  const W_NORANK_NOTEXT = `jvw1:${"3".repeat(64)}`;
+  const DEF_NORANK_1 = `jve1:${"4".repeat(64)}`;
+  const DEF_NORANK_2 = `jve1:${"5".repeat(64)}`;
+  const NO_RANK_MSG = "This definition has no rank in this view and snapshot.";
+  const emptyWord = {
+    ...realWord,
+    definitions: [],
+    rafsi: [],
+    assignments: [],
+    layers: [],
+    statuses: [],
+    scores: [],
+    unavailable_scores: [],
   };
+  const fourHits = [
+    {
+      word: { language: "jbo", spelling: "cukta" },
+      word_id: f.words.cukta,
+      definitions: [f.definitions.cukta1],
+      definition_count: 1,
+      match: "token",
+      preview: {
+        event: f.definitions.cukta1,
+        word_kind: "gismu",
+        plain_text: "Ranked with text.",
+        status: "active",
+      },
+    },
+    {
+      word: { language: "jbo", spelling: "klama" },
+      word_id: W_NORANK_TEXT,
+      definitions: [DEF_NORANK_1],
+      definition_count: 1,
+      match: "token",
+      preview: {
+        event: DEF_NORANK_1,
+        word_kind: "gismu",
+        plain_text: "Unranked with text.",
+        status: "active",
+      },
+    },
+    {
+      word: { language: "jbo", spelling: "blanu" },
+      word_id: W_RANK_NOTEXT,
+      definitions: [f.definitions.cukta1],
+      definition_count: 1,
+      match: "token",
+    },
+    {
+      word: { language: "jbo", spelling: "pluka" },
+      word_id: W_NORANK_NOTEXT,
+      definitions: [DEF_NORANK_2],
+      definition_count: 1,
+      match: "token",
+    },
+  ];
+  let servedHits = fourHits;
+  let rankingBaseCalls = 0;
+  let releaseBase = () => {};
+  let baseGate: Promise<void> | null = null;
   await page.route("**/api/v1/search?*", (route) => {
     const grp = new URL(route.request().url()).searchParams.get("group");
     return route.fulfill({
       json: {
-        snapshot: SNAPSHOT,
-        view: f.view,
+        snapshot: realWord.snapshot,
+        view: realWord.view,
         all_lojban: false,
-        hits: grp === "definitions" ? [hit] : [],
+        hits: grp === "definitions" ? servedHits : [],
         next: null,
       },
     });
   });
-  await page.route("**/api/v1/bodies/*", (route) =>
+  await page.route("**/api/v1/words/*", (route) => {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").pop() ?? "");
+    if (id === f.words.cukta || id === W_RANK_NOTEXT)
+      return route.fulfill({ json: realWord });
+    if (id === W_NORANK_TEXT || id === W_NORANK_NOTEXT)
+      return route.fulfill({ json: emptyWord });
+    return route.fallback();
+  });
+  await page.route(`**/api/v1/bodies/${encodeURIComponent(cuktaEnv.header.content.hash)}*`, (route) =>
     route.fulfill({ status: 404, json: { code: "missing", message: "Missing body" } }),
   );
-  await page.goto("/search?q=cukta&lang=en");
-  const row = page.getByRole("region", { name: "Definitions", exact: true }).locator("article.hit").first();
-  await expect(row).toContainText("Preview unavailable.");
-  const details = row.locator("details.judgment-details");
-  await expect(details).toBeVisible();
-  await expect(row.getByRole("button", { name: "Endorse" })).toHaveCount(0);
-  await expect(row.getByRole("button", { name: "Oppose" })).toHaveCount(0);
-  await details.locator("summary").click();
-  await expect(details).toHaveAttribute("open", "");
+  await page.route("**/api/v1/events/*", (route) => {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").pop() ?? "");
+    if (id === DEF_NORANK_1 || id === DEF_NORANK_2)
+      return route.fulfill({ status: 404, json: { code: "not_found", message: "Missing" } });
+    return route.fallback();
+  });
+  await page.route("**/api/v1/ranking-base?*", async (route) => {
+    rankingBaseCalls += 1;
+    if (baseGate) await baseGate;
+    return route.continue();
+  });
+
+  // 1. Site view: all four combinations.
+  await page.goto("/");
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().setPreferences({
+      viewMode: "site",
+      searchMode: "remote",
+      remoteSearchDisclosed: true,
+    });
+  });
+  await page.goto("/search?q=combos&lang=en");
+  const defs = page.getByRole("region", { name: "Definitions", exact: true });
+  const rows = defs.locator("article.hit");
+  await expect(rows).toHaveCount(4);
+  // Row 0: text + rank -> arrows and numeric score.
+  await expect(rows.nth(0).getByRole("button", { name: "Endorse" })).toBeVisible();
+  await expect(rows.nth(0).locator(".score:not(.unavailable)")).toBeVisible();
+  // Row 1: text + noRank -> arrows and noRank reason in score title/aria-label.
+  await expect(rows.nth(1).getByRole("button", { name: "Endorse" })).toBeVisible();
+  await expect(rows.nth(1).locator(".score")).toHaveAttribute("title", NO_RANK_MSG);
+  await expect(rows.nth(1).locator(".score")).toHaveAttribute("aria-label", NO_RANK_MSG);
+  // Row 2: noText + rank -> no arrows, Score details shows numeric score.
+  await expect(rows.nth(2)).toContainText("Preview unavailable.");
+  await expect(rows.nth(2).getByRole("button", { name: "Endorse" })).toHaveCount(0);
+  await expect(rows.nth(2).getByRole("button", { name: "Oppose" })).toHaveCount(0);
+  const siteRankDetails = rows.nth(2).locator("details.judgment-details");
+  await expect(siteRankDetails).toBeVisible();
+  await siteRankDetails.locator("summary").click();
+  await expect(siteRankDetails).toContainText("Direct reviewers");
+  // Row 3: noText + noRank -> no arrows, Score details shows noRank reason.
+  await expect(rows.nth(3)).toContainText("Preview unavailable.");
+  await expect(rows.nth(3).getByRole("button", { name: "Endorse" })).toHaveCount(0);
+  const siteNoRankDetails = rows.nth(3).locator("details.judgment-details");
+  await siteNoRankDetails.locator("summary").click();
+  await expect(siteNoRankDetails).toContainText(NO_RANK_MSG);
+
+  // 2. Personal view: unranked hits alone start no ranking calculation.
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().setPreferences({
+      viewMode: "personal",
+      searchMode: "remote",
+      remoteSearchDisclosed: true,
+    });
+  });
+  servedHits = [fourHits[1], fourHits[3]];
+  rankingBaseCalls = 0;
+  await page.goto("/search?q=norankonly&lang=en");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0).locator(".score")).toHaveAttribute("title", NO_RANK_MSG);
+  await expect(rows.nth(1).locator("details.judgment-details")).toBeVisible();
+  await rows.nth(1).locator("details.judgment-details summary").click();
+  await expect(rows.nth(1).locator("details.judgment-details")).toContainText(NO_RANK_MSG);
+  expect(rankingBaseCalls).toBe(0);
+
+  // 3. Personal view: all four combinations, including in-place repaint of open Score details.
+  servedHits = fourHits;
+  baseGate = new Promise<void>((resolve) => {
+    releaseBase = resolve;
+  });
+  await page.goto("/search?q=personalcombos&lang=en");
+  await expect(rows).toHaveCount(4);
+  // Open Row 2 (noText + rank) disclosure while personal scores are still loading.
+  const persRankDetails = rows.nth(2).locator("details.judgment-details");
+  await expect(persRankDetails).toBeVisible();
+  await persRankDetails.locator("summary").click();
+  await expect(persRankDetails).toHaveAttribute("open", "");
+  await expect(persRankDetails).toContainText("Personal scores are not ready yet.");
+  // Unranked rows already show noRank without waiting for ranking-base.
+  await expect(rows.nth(1).locator(".score")).toHaveAttribute("title", NO_RANK_MSG);
+  const persNoRankDetails = rows.nth(3).locator("details.judgment-details");
+  await persNoRankDetails.locator("summary").click();
+  await expect(persNoRankDetails).toContainText(NO_RANK_MSG);
+  // Release ranking-base: Row 0 settles, and Row 2's already-open disclosure updates in place.
+  releaseBase();
+  baseGate = null;
+  await expect(rows.nth(0).getByRole("button", { name: "Endorse" })).toBeVisible();
+  await expect(rows.nth(0).locator(".score:not(.unavailable)")).toBeVisible();
+  await expect(rows.nth(2).getByRole("button", { name: "Endorse" })).toHaveCount(0);
+  await expect(persRankDetails).toHaveAttribute("open", "");
+  await expect(persRankDetails).toContainText("Direct reviewers");
 });
 
 test("wizard first step marks retired definitions and does not count them as active", async ({

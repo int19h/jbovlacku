@@ -22,6 +22,7 @@ import type {
 
 const MAX_BASES = 2;
 const MAX_RESULTS = 64;
+const RANKING_LIMIT_MS = 60_000;
 const REVIEWER_LIMIT = 64;
 
 export interface RankingBaseData {
@@ -99,6 +100,7 @@ export class RankerError extends Error {
   constructor(
     readonly code: RankerFailureCode,
     message: string,
+    readonly retry?: () => void,
   ) {
     super(message);
   }
@@ -283,13 +285,15 @@ function defaultWorker(): RankWorkerPort {
 export class Ranker {
   private readonly bases = new Map<string, RankingBaseData>();
   private readonly inFlightBases = new Map<string, InFlightBase>();
-  private readonly results = new Map<string, PersonalRanking>();
+  private readonly results = new Map<string, PersonalRanking | RankerError>();
   private readonly inFlightRankings = new Map<string, RankingJob>();
   private readonly queue: RankingJob[] = [];
   private running: RankingJob | null = null;
   private worker: RankWorkerPort | null = null;
   private workerBases: string[] = [];
   private sequence = 0;
+  private timer?: ReturnType<typeof setTimeout>;
+  private deadline = 0;
   private lastContinuity: {
     snapshot: string;
     view: string;
@@ -322,26 +326,7 @@ export class Ranker {
       word.ranking_inputs,
     );
     const base = await this.ensureBase(baseId, word.snapshot, word.view, signal);
-    let savedOverlay: Overlay;
-    try {
-      savedOverlay = await raceSignal(this.store.overlay(), signal);
-    } catch (error) {
-      if (signal?.aborted) throw abortReason(signal);
-      throw new RankerError(
-        "F8",
-        `This browser did not read your private choices: ${describe(error)}`,
-      );
-    }
-    if (signal?.aborted) throw abortReason(signal);
-    const identity = this.session.identity ?? null;
-    const roots = base.policy ? base.policy.roots.map((r) => r.identity) : [];
-    const overlay = effectiveOverlay(
-      savedOverlay,
-      word.view,
-      { identity, actors: base.key_actor },
-      roots,
-    );
-    const digest = overlayDigest(overlay);
+    const { identity, overlay, digest } = await this.binding(base, word.view, signal);
     // Snapshot, view, and word ID fix the inputs until a request parameter
     // gives distinct conversion groups for one word, which must then join this key.
     const resultKey = JSON.stringify([
@@ -357,10 +342,11 @@ export class Ranker {
     if (cached) {
       this.results.delete(resultKey);
       this.results.set(resultKey, cached);
+      if (cached instanceof RankerError) throw cached;
       this.rememberContinuity(word.snapshot, word.view, base);
       return cached;
     }
-    return this.enqueueRanking(
+    const answer = await this.enqueueRanking(
       {
         key: resultKey,
         wordId,
@@ -381,7 +367,43 @@ export class Ranker {
         digest,
       },
       signal,
+    ).catch((error) => {
+      if (error instanceof RankerError) return error;
+      throw error;
+    });
+    // Navigation aborts this pin. A different tab can edit choices without
+    // aborting it, and the reader can change keys while the worker runs.
+    const latest = await this.binding(base, word.view, signal);
+    if (identity !== latest.identity || digest !== latest.digest)
+      return this.rank(wordId, word, signal);
+    if (answer instanceof RankerError) throw answer;
+    this.rememberResult(resultKey, answer);
+    this.rememberContinuity(word.snapshot, word.view, base);
+    return answer;
+  }
+
+  private async binding(base: RankingBaseData, view: string, signal?: AbortSignal) {
+    let savedOverlay: Overlay;
+    try {
+      savedOverlay = await raceSignal(this.store.overlay(), signal);
+    } catch (error) {
+      if (signal?.aborted) throw abortReason(signal);
+      throw new RankerError(
+        "F8",
+        `This browser did not read your private choices: ${describe(error)}`,
+      );
+    }
+    if (signal?.aborted) throw abortReason(signal);
+    const identity = this.session.identity ?? null;
+    const roots = base.policy ? base.policy.roots.map((r) => r.identity) : [];
+    const overlay = effectiveOverlay(
+      savedOverlay,
+      view,
+      { identity, actors: base.key_actor },
+      roots,
     );
+    const digest = overlayDigest(overlay);
+    return { identity, overlay, digest };
   }
 
   private rememberBase(id: string, base: RankingBaseData) {
@@ -393,7 +415,7 @@ export class Ranker {
     }
   }
 
-  private rememberResult(key: string, result: PersonalRanking) {
+  private rememberResult(key: string, result: PersonalRanking | RankerError) {
     this.results.delete(key);
     this.results.set(key, result);
     while (this.results.size > MAX_RESULTS) {
@@ -575,6 +597,7 @@ export class Ranker {
   }
 
   private terminateWorker() {
+    clearTimeout(this.timer);
     const current = this.worker;
     this.worker = null;
     this.workerBases = [];
@@ -627,6 +650,10 @@ export class Ranker {
       job.requestId = id;
       job.state = "running";
       this.running = job;
+      this.deadline = performance.now() + RANKING_LIMIT_MS;
+      this.timer = setTimeout(() => {
+        if (this.running === job) this.timeOut(job.key);
+      }, RANKING_LIMIT_MS);
       let worker: RankWorkerPort;
       try {
         worker = this.ensureWorker();
@@ -656,6 +683,8 @@ export class Ranker {
   private handleWorkerMessage(reply: RankWorkerResponse) {
     const job = this.running;
     if (!job || job.state !== "running") return;
+    clearTimeout(this.timer);
+    if (performance.now() >= this.deadline) return this.timeOut(job.key);
     if (!isObject(reply) || reply.id !== job.requestId) {
       this.failRunningWorker("Unexpected ranking worker reply.");
       return;
@@ -693,8 +722,6 @@ export class Ranker {
         layers: core.layers,
         unavailable_scores: core.unavailable_scores,
       };
-      this.rememberResult(job.key, ranking);
-      this.rememberContinuity(job.snapshot, job.view, job.base);
       const waiters = [...job.waiters];
       job.waiters.clear();
       this.pumpQueue();
@@ -724,7 +751,19 @@ export class Ranker {
     this.failRunningWorker(message);
   }
 
-  private failRunningWorker(message: string) {
+  private timeOut(key: string) {
+    const failure = new RankerError(
+      "F7",
+      "Ranking was not calculated. The personal ranking took too long.",
+      () => {
+        if (this.results.get(key) === failure) this.results.delete(key);
+      },
+    );
+    this.rememberResult(key, failure);
+    this.failRunningWorker(failure);
+  }
+
+  private failRunningWorker(message: string | RankerError) {
     const job = this.running;
     this.running = null;
     this.terminateWorker();
@@ -735,10 +774,9 @@ export class Ranker {
     job.state = "done";
     if (this.inFlightRankings.get(job.key) === job)
       this.inFlightRankings.delete(job.key);
-    const failure = new RankerError(
-      "F7",
-      `The local ranking did not run: ${message}`,
-    );
+    const failure = message instanceof RankerError
+      ? message
+      : new RankerError("F7", `The local ranking did not run: ${message}`);
     const waiters = [...job.waiters];
     job.waiters.clear();
     this.pumpQueue();

@@ -1,3 +1,4 @@
+import { definitionExclusion } from "../components/cutoff.ts";
 import { meaningPrivacy } from "../components/meaning-privacy.ts";
 import { meaningSearchGroup } from "../components/meaning-search.ts";
 import {
@@ -70,14 +71,16 @@ import type {
 } from "../model/types.ts";
 import {
   PERSONAL_NOT_READY_REASON,
+  offerRankingRetry,
   viewScores,
   wantsRankingInputs,
   type ViewScores,
 } from "../components/localview.ts";
 import {
   judgmentControl,
-  scoreDetails,
+  scoreSlot,
   updateJudgmentControl,
+  type JudgmentOptions,
 } from "../components/judgment.ts";
 import type { ChoiceTarget } from "../components/choice-description.ts";
 import {
@@ -1119,10 +1122,17 @@ function hitRow(
     spelling: hit.word.spelling,
     choice,
   };
-  const renderControl = (options: Parameters<typeof judgmentControl>[2]) =>
-    choice.unavailable
-      ? scoreDetails(app, target, { ...options, view: remote?.view, signal: context.signal })
-      : judgmentControl(app, target, options);
+  const mount = (options: JudgmentOptions) => {
+    const live: JudgmentOptions = { ...options, view: remote?.view, signal: context.signal };
+    if (choice.unavailable) {
+      controlSlot.replaceChildren();
+      const slot = scoreSlot(app, target, live, controlSlot, false, true);
+      return (patch: JudgmentOptions) => { live.reason = patch.reason; slot.update(patch); };
+    }
+    const control = judgmentControl(app, target, live);
+    controlSlot.replaceChildren(control);
+    return (patch: JudgmentOptions) => updateJudgmentControl(control, patch);
+  };
   const applyBody = (body: DefinitionBody) => {
     previewRich(textNode, body.text, query);
     // The row now holds the whole text, so the choice names it in full.
@@ -1145,7 +1155,7 @@ function hitRow(
       const prefetched = recordPromise ? await recordPromise : null;
       if (!context.live()) return;
       if (prefetched?.body) applyBody(prefetched.body);
-      const applyView = (view: ViewScores, control?: HTMLElement) => {
+      const applyView = (view: ViewScores, update?: (patch: JudgmentOptions) => void) => {
         const first = view.calculation ? view.layers[0] : null;
         if (wordLinks && first?.length === 1 && first[0] !== previewId)
           wordLinks.append(
@@ -1154,39 +1164,42 @@ function hitRow(
             }),
           );
         const score = view.scores.find((s) => s.target === previewId) ?? null;
-        const options = {
+        const options: JudgmentOptions = {
           score,
           unavailable:
             view.calculation === null ||
             view.unavailable_scores.includes(previewId) ||
             !score,
           personal,
-          ...(personal ? { reason: view.reason ?? undefined } : {}),
+          reason: view.reason ?? undefined,
           calculation: view.calculation,
         };
-        if (control && !choice.unavailable) updateJudgmentControl(control, options);
-        else if (!choice.unavailable || !(control instanceof HTMLDetailsElement && control.open))
-          controlSlot.replaceChildren(renderControl(options));
+        if (update) update(options);
+        else mount(options);
       };
-      if (!word) {
-        controlSlot.replaceChildren(
-          renderControl({ score: null, unavailable: true }),
-        );
+      const noRank = definitionExclusion(word, previewId);
+      if (!word || noRank) {
+        mount({ score: null, unavailable: true, noRank });
       } else if (personal) {
-        const control = renderControl({
+        const update = mount({
           score: null,
           unavailable: true,
           personal: true,
           reason: PERSONAL_NOT_READY_REASON,
         });
-        controlSlot.replaceChildren(control);
-        void viewScores(app, hit.word_id, word, {
+        const rank = () => void viewScores(app, hit.word_id, word, {
           personal: true,
           signal: context.signal,
           pinned: true,
         }).then((view) => {
-          if (context.live() && control.isConnected) applyView(view, control);
+          if (!context.live() || !controlSlot.isConnected) return;
+          applyView(view, update);
+          offerRankingRetry(controlSlot, view, () => {
+            applyView({ ...view, reason: PERSONAL_NOT_READY_REASON }, update);
+            rank();
+          });
         });
+        rank();
       } else {
         const view = await viewScores(app, hit.word_id, word, {
           personal: false,
@@ -1256,9 +1269,7 @@ function hitRow(
       choice.shortened = false;
       choice.unavailable = false;
     }
-    controlSlot.replaceChildren(
-      renderControl({ score: null, unavailable: true }),
-    );
+    mount({ score: null, unavailable: true });
     if (entry && isV2(entry)) {
       if (entry.attribution) {
         const author = entry.attribution.author;
