@@ -1163,11 +1163,12 @@ export function assistanceAction(
         }
         const after = snapshot(candidate);
         r.patches = undoPatches(before, after);
-        if (json(before.gismu) !== json(after.gismu))
-          Object.assign(r, { before: { gismu: before.gismu }, after: { gismu: after.gismu } });
-        if (json(before.lujvo) !== json(after.lujvo))
-          r.before = { ...r.before, lujvo: before.lujvo };
-        Object.assign(draft, after);
+        for (const [key, value] of Object.entries(after)) {
+          if (json((before as Record<string, unknown>)[key]) === json(value)) continue;
+          Object.assign(draft, { [key]: value });
+          if (key === "gismu") Object.assign(r, { before: { ...r.before, gismu: before.gismu }, after: { gismu: after.gismu } });
+          if (key === "lujvo") r.before = { ...r.before, lujvo: before.lujvo };
+        }
         r.state = "accepted";
         save();
         await refreshPage();

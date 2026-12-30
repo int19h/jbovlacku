@@ -192,12 +192,7 @@ export async function publishPage(
     if (imported && !rows.some(({ source }) => source.event === parentId))
       rows.unshift({ source: importCitation(parentId), n: 0 });
     if (verifiedNotice) rows.push({ source: { ...LENSISKU_NOTICE }, n: 0 });
-    const built = draftToBody({ ...draft, sources: rows.map((r) => r.source) });
-    for (const pr of built.problems) {
-      const n = pr.row && rows[Number(/^Source (\d+) label$/.exec(pr.row)?.[1]) - 1]?.n;
-      if (n) Object.assign(pr, { row: `Source ${n} label`, message: `Complete source ${n} or remove it.` });
-    }
-    return built;
+    return draftToBody({ ...draft, sources: rows.map((r) => r.source) }, rows.map((r) => r.n));
   };
   let { body, problems, wordId, claims: prepared } = previewBody();
   let blocking = problems.filter((pr) => pr.blocking);

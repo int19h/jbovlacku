@@ -2893,6 +2893,61 @@ test("an accepted partial mapping keeps Undo and one log after the panel is dism
     expect(after[field]).toEqual(before[field]);
 });
 
+test("accepting a suggestion during a save conflict keeps untouched source controls attached", async ({
+  page,
+  context,
+}) => {
+  await mockAssistant(page);
+  await draft(
+    page,
+    {
+      kind: "lujvo",
+      spelling: "ckusni",
+      text: "A quantity.",
+      frameMode: "none",
+      sources: [
+        { label: "First source", url: null, event: null, locator: null },
+      ],
+    },
+    "/new/editor",
+  );
+  const label = (p: Page) => p.getByLabel("Source 1 label", { exact: true });
+  await expect(label(page)).toHaveValue("First source");
+  await page
+    .getByRole("button", { name: "Suggest places and glosses", exact: true })
+    .click();
+  await allow(page);
+  const use = page.getByRole("button", { name: "Use this", exact: true });
+  await expect(use).toBeEnabled();
+  await expect
+    .poll(async () => (await stored(page)).ai?.records[0]?.state)
+    .toBe("done");
+  const other = await context.newPage();
+  await other.goto("/new/editor");
+  await label(other).fill("Other tab");
+  await expect
+    .poll(async () => (await stored(page)).sources[0].label)
+    .toBe("Other tab");
+  await use.click();
+  const keep = page.getByRole("button", {
+    name: "Keep both copies",
+    exact: true,
+  });
+  await expect(keep).toBeVisible();
+  await label(page).fill("New attribution");
+  await keep.click();
+  await expect(keep).toHaveCount(0);
+  await expect
+    .poll(async () => (await stored(page)).ai?.records[0]?.state)
+    .toBe("accepted");
+  const saved = await stored(page);
+  expect(saved.sources[0].label).toBe("New attribution");
+  expect(saved.glosses[0]?.text).toBeTruthy();
+  await page.reload();
+  await expect(label(page)).toHaveValue("New attribution");
+  await other.close();
+});
+
 test("completed deep logs survive acceptance, reload, and both log exports", async ({
   page,
 }) => {
