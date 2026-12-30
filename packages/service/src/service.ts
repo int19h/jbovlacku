@@ -85,7 +85,7 @@ import {
 import { claimCounts, collectWord, lojbanWordId, virtualTarget } from "./conversions.ts";
 import { publicationsByWord, wordDefinitionCounter } from "./word-publications.ts";
 import { identityFields, KeptIdentities } from "./kept-identities.ts";
-import { KeptSearches, SEARCH_HITS } from "./kept-searches.ts";
+import { KeptSearches } from "./kept-searches.ts";
 import {
   authorSpelling,
   canonicalize,
@@ -3877,25 +3877,9 @@ export class DictionaryService {
       );
       await this.requireView(snapshot, view);
       const hash = cursorHash(snapshot.snapshot);
-      let offset = 0;
-      if (after !== null) {
-        const prefix = hash + ".";
-        if (
-          !after.startsWith(prefix) ||
-          !/^\d+$/.test(after.slice(prefix.length))
-        )
-          throw new ApiError(
-            400,
-            "bad_cursor",
-            "Search cursor identifies another query.",
-          );
-        offset = Number(after.slice(prefix.length));
-        if (!Number.isSafeInteger(offset) || prefix + offset !== after)
-          throw new ApiError(400, "bad_cursor", "Search cursor is invalid.");
-      }
-      let result =
-        after !== null ? this.keptSearches.get(hash, offset, size) : undefined;
-      let page = result ? result.hits.slice(offset, offset + size) : [];
+      let result = after?.startsWith(hash + ".")
+        ? this.keptSearches.get(hash, Number(after.slice(hash.length + 1)), size)
+        : undefined;
       if (!result) {
         const evaluation = await this.evaluation(snapshot, view);
         if (!evaluation.available)
@@ -3923,31 +3907,42 @@ export class DictionaryService {
         const rafsiByWord = packages.searchRafsiClaims
           ? previewRafsiByWord(packages.searchRafsiClaims, evaluation)
           : null;
-        const countDefinitions = wordDefinitionCounter(evaluation);
-        const finish = (hit: (typeof ordered)[number]) => {
-          if (rafsiByWord)
+        if (rafsiByWord)
+          for (const hit of ordered)
             hit.preview.rafsi = rafsiByWord.get(hit.word_id) ?? [];
-          return { ...hit, definition_count: countDefinitions(hit.word_id) };
-        };
-        const kept =
-          offset <= ordered.length &&
-          ordered.length > size &&
-          offset + size <= SEARCH_HITS
-            ? ordered.slice(0, SEARCH_HITS).map(finish)
-            : null;
+        const countDefinitions = wordDefinitionCounter(evaluation);
         result = {
-          hits: kept ?? [],
+          hits: ordered.map((hit) => ({
+            ...hit,
+            definition_count: countDefinitions(hit.word_id),
+          })),
           segmentation: ordered.segmentation,
           allLojban: ordered.allLojban,
           total: ordered.length,
         };
-        if (kept) this.keptSearches.set(hash, result);
-        page = kept
-          ? kept.slice(offset, offset + size)
-          : ordered.slice(offset, offset + size).map(finish);
+        if (ordered.length > size) this.keptSearches.set(hash, result);
       }
-      if (offset > result.total)
-        throw new ApiError(400, "bad_cursor", "Search cursor is invalid.");
+      let offset = 0;
+      if (after !== null) {
+        const prefix = hash + ".";
+        if (
+          !after.startsWith(prefix) ||
+          !/^\d+$/.test(after.slice(prefix.length))
+        )
+          throw new ApiError(
+            400,
+            "bad_cursor",
+            "Search cursor identifies another query.",
+          );
+        offset = Number(after.slice(prefix.length));
+        if (
+          !Number.isSafeInteger(offset) ||
+          offset > result.total ||
+          prefix + offset !== after
+        )
+          throw new ApiError(400, "bad_cursor", "Search cursor is invalid.");
+      }
+      const page = result.hits.slice(offset, offset + size);
       return json({
         snapshot: snapshot.snapshot,
         view,
