@@ -64,7 +64,9 @@ export async function importFixture(options: {
   roots: Roots;
   output?: string;
 }) {
-  const root = await mkdtemp(join(process.env.JVC_TEST_ROOT ?? tmpdir(), "detail-fixture-"));
+  const base = process.env.JVC_TEST_ROOT ?? tmpdir();
+  await mkdir(base, { recursive: true });
+  const root = await mkdtemp(join(base, "detail-fixture-"));
   try {
     const output = options.output ?? join(root, "proposal");
     const rows = sampleDetails(options.sourceBytes);
