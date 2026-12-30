@@ -2793,8 +2793,8 @@ test("exact conversion renders the reviewed klama text and its place mapping", a
   await expect(page.locator(".prose").first()).toContainText("comes/goes to destination");
   await expect(page.locator(".place-strip > span").first()).toContainText("destination");
   await page.getByText("Places in detail", { exact: true }).click();
-  await expect(page.locator("tbody tr").first()).toContainText("base place 2");
-  await expect(page.locator("tbody tr").nth(1)).toContainText("base place 1");
+  await expect(page.locator("tbody tr").first()).toContainText("klama place 2");
+  await expect(page.locator("tbody tr").nth(1)).toContainText("klama place 1");
 });
 
 async function openConversion(page: Page, record: any, conversion: string) {

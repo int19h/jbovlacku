@@ -759,6 +759,13 @@ details.disclosure > .body {
 .after-definitions span {
   color: var(--ink2);
 }
+.place-detail > p {
+  padding: 8px 10px;
+}
+.place-detail td:first-child .meta {
+  min-width: 58px;
+  white-space: normal;
+}
 .places-table th:first-child,
 .places-table td:first-child {
   min-width: 64px;

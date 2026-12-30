@@ -594,7 +594,7 @@ export function definitionBlock(
         ))
     ) {
       article.append(
-        disclosure("Places in detail", () => placeTable(body, prefix, converted?.place)),
+        disclosure("Places in detail", () => placeTable(body, prefix, converted?.place, record.body?.word.spelling)),
       );
     }
     if (body.notes.length)
@@ -741,7 +741,7 @@ export function definitionBlock(
   void append;
   return article;
 }
-export function placeTable(body: ConvertedContent, prefix: string, swapped?: number): HTMLElement {
+export function placeTable(body: ConvertedContent, prefix: string, swapped?: number, base?: string): HTMLElement {
   const frame = body.frame;
   const href = (n: number) => `#${prefix}${n}`;
   const rich = (value: Parameters<typeof renderRichText>[0], local = true) =>
@@ -751,7 +751,7 @@ export function placeTable(body: ConvertedContent, prefix: string, swapped?: num
       placeHref: local ? href : null,
     });
   const wrap = el("div", {
-    class: "table-scroll",
+    class: "table-scroll place-detail",
     tabindex: "0",
     role: "region",
     "aria-label": "Place table",
@@ -760,8 +760,6 @@ export function placeTable(body: ConvertedContent, prefix: string, swapped?: num
     wrap.append(
       p(`Frame: ${frame.role}, ${describeArity(frame.arity)}.`, "small"),
     );
-  if (swapped)
-    wrap.append(p("Literal place notation stays as source text.", "small"));
   const constraint = (value: RichText) =>
     countNodes(value) ? rich(value) : p(shownValue(""), "small");
   const hintNodes = (hints: Place["type_hints"]): Node[] => {
@@ -846,7 +844,7 @@ export function placeTable(body: ConvertedContent, prefix: string, swapped?: num
         }),
         el("span", { class: "sr", text: `place ${place.index}` }),
         swapped ? el("div", { class: "meta" },
-          text("base "), el("span", { class: "sr", text: "place " }),
+          text(`${base} `), el("span", { class: "sr", text: "place " }),
           text(String(place.index === 1 ? swapped : place.index === swapped ? 1 : place.index)),
         ) : null,
       ),
