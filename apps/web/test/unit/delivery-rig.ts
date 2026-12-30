@@ -35,6 +35,9 @@ import { readFile } from "node:fs/promises";
 import type {
   LocalStore,
   OutboxItem,
+  OwnCapture,
+  OwnLoad,
+  CheckedOwn,
   PeerDelivery,
 } from "../../src/data/store.ts";
 import type { ActionResult } from "../../src/data/delivery-summary.ts";
@@ -706,11 +709,12 @@ export function rig(
       type: "read" | "list" | "history" | "commit",
       id?: string,
     ) => ({ tab: name, type, ...(id ? { id } : {}), open: true }) as const;
+    const loads = new Map<string, OwnLoad>();
     const store = {
       get: (table: string, id: string) =>
         table !== "outbox"
           ? transaction<unknown>(started("history"), () =>
-              table === "heads" ? copy(heads.get(id)) : undefined,
+              table === "heads" ? copy(heads.get(id)) : copy(loads.get(id)),
             )
           : transaction<unknown>(started("read", id), () => {
               reads.get++;
@@ -746,6 +750,18 @@ export function rig(
           },
           () => see(...rows.map(({ id }) => id)),
         ),
+      saveOwnLoad: (identity: string, state: OwnLoad, pending: OwnCapture | undefined, records: CheckedOwn[]) =>
+        transaction(started("history"), () => {
+          for (const record of records) {
+            const index = history.findIndex((event) => event.id === record.id);
+            if (index < 0) history.push(record);
+            else history[index] = record;
+          }
+          const next = { ...state, pending, revision: crypto.randomUUID() };
+          loads.set(`own-load:${identity}`, next);
+          return copy(next);
+        }),
+      requireOwnRevision: async () => {},
       mergeOutbox: async (
         id: string,
         merge: (row: OutboxItem, group: OutboxItem[]) => OutboxItem,
