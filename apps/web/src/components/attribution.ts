@@ -6,7 +6,7 @@ export { sourceDate } from "../lib/source-date.ts";
  */
 import { el, link, text } from "../lib/dom.ts";
 import { fingerprintText, shortIdentity } from "../lib/format.ts";
-import { actsOn } from "../lib/redraw.ts";
+import { actsOn, awaitLinkText } from "../lib/redraw.ts";
 import type {
   DefinitionBody,
   Envelope,
@@ -118,36 +118,31 @@ export interface Attribution {
   /** A date string with provenance, or null. */
   date: string | null;
 }
-/** Cached profile response for `identity`, when the cache is valid. */
-function cachedProfile(identity: string): IdentityResponse | null {
-  return keyChangePending()
-    ? null
-    : (profileCache.get(identity)?.response ?? null);
-}
 /** A link to an identity page. The title carries the fingerprint. Names use <bdi>. */
 export function identityLink(
   identity: string,
   name?: string | null,
-  options: { resolve?: boolean } = {},
+  options: { resolve?: boolean; reader?: boolean } = {},
 ): HTMLAnchorElement {
-  const explicit = Boolean(name);
-  const cached = explicit ? null : cachedProfile(identity);
-  const known = explicit ? name! : profileName(cached);
-  const label = el("bdi", { text: known ?? shortIdentity(identity) });
+  const cached = name || keyChangePending()
+    ? null
+    : (profileCache.get(identity)?.response ?? null);
+  const short = shortIdentity(identity);
+  const label = el("bdi", { text: name || profileName(cached) || short });
   const anchor = link(label, `/identity/${encodeURIComponent(identity)}`);
   anchor.title = fingerprintText(identity);
-  anchor.className = "identity-link";
-  if (!explicit) {
-    actsOn(anchor, ["identity", identity], !cached);
-    if (!cached && options.resolve !== false)
-      void identityProfile(identity)
-        .then((response) => {
-          const next = profileName(response);
-          if (next) label.textContent = next;
-        })
-        .catch(() => {});
-  }
-  return anchor;
+  anchor.className = options.reader ? "identity-link reader-you" : "identity-link";
+  if (options.reader) anchor.setAttribute("aria-label", "You, the current reader");
+  if (!name && !cached && options.resolve !== false)
+    awaitLinkText(
+      anchor,
+      label,
+      identityProfile(identity).then(
+        () => profileName(profileCache.get(identity)?.response ?? null) ?? short,
+        () => short,
+      ),
+    );
+  return actsOn(anchor, anchor.href, !name && !cached && options.resolve === false);
 }
 interface LegacyShape {
   source?: string;

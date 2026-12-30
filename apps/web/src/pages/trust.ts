@@ -475,9 +475,8 @@ function privatePerson(
 ) {
   const self = app.session.identity ?? null;
   const name = identity === self ? null : savedName(entry);
-  const person = savedIdentityLink(identity, self, name);
   return {
-    person: actsOn(person, person.href),
+    person: savedIdentityLink(identity, self, name),
     saved: name ? ` name saved ${savedDate(name)} ·` : "",
   };
 }

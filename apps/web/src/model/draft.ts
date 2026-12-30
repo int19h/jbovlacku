@@ -1952,7 +1952,7 @@ export function draftToBody(input: Draft, sourceNumbers?: number[]): {
   }
   const rich: RichField[] = [];
   const spelling = authorSpelling(draft.spelling);
-  const visibleSpelling = Boolean(spelling && hasVisibleText(spelling));
+  const visibleSpelling = hasVisibleText(spelling);
   if (!visibleSpelling)
     problems.push({
       field: "spelling",

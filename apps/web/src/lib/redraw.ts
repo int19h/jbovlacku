@@ -34,6 +34,19 @@ export function actsOn<T extends Element>(
   return node;
 }
 const stated = new WeakSet<Node>();
+const pendingLabels = new WeakMap<HTMLAnchorElement, HTMLElement>();
+/** Keeps the shown label until a new label arrives for the same link. */
+export function awaitLinkText(
+  link: HTMLAnchorElement,
+  label: HTMLElement,
+  read: Promise<string>,
+) {
+  pendingLabels.set(link, label);
+  void read.then((value) => {
+    pendingLabels.delete(link);
+    label.textContent = value;
+  });
+}
 /** Gives a key to `node` and to each element in it. */
 function name(node: Node, meaning = false) {
   if (!(node instanceof Element)) return;
@@ -175,6 +188,15 @@ function merge(parent: Element, nodes: Node[]) {
     const kept = key === undefined ? undefined : old.get(key);
     if (!kept) return node as ChildNode;
     old.delete(key!);
+    if (node instanceof HTMLAnchorElement && stated.has(node)) {
+      const pending = pendingLabels.get(node);
+      if (pending && kept.className === node.className && kept.firstElementChild)
+        pending.textContent = kept.firstElementChild.textContent;
+      for (const name of kept.getAttributeNames())
+        if (!node.hasAttribute(name)) kept.removeAttribute(name);
+      for (const { name, value } of node.attributes)
+        if (kept.getAttribute(name) !== value) kept.setAttribute(name, value);
+    }
     if (!kept.matches(controls) || (kept.matches("a") && stated.has(node)))
       merge(kept, [...node.childNodes]);
     return kept;

@@ -555,13 +555,10 @@ export function scoreDetails(
           const actor = (key: string) => continuity?.actors[key] ?? key;
           const isReader = (identity: string) =>
             Boolean(self && actor(identity) === actor(self));
-          const person = (identity: string, start = false) => {
-            if (!isReader(identity)) return identityLink(identity);
-            const anchor = identityLink(identity, start ? "You" : "you");
-            anchor.classList.add("reader-you");
-            anchor.setAttribute("aria-label", "You, the current reader");
-            return anchor;
-          };
+          const person = (identity: string, start = false) =>
+            isReader(identity)
+              ? identityLink(identity, start ? "You" : "you", { reader: true })
+              : identityLink(identity);
           let savedShown = false;
           const truster = (identity: string) => {
             if (!names) return person(identity);
@@ -569,7 +566,7 @@ export function scoreDetails(
               return savedIdentityLink(identity, identity, null);
             const saved = names.get(identity);
             if (saved) savedShown = true;
-            return savedIdentityLink(identity, self ?? null, saved);
+            return savedIdentityLink(identity, null, saved);
           };
           for (const reviewer of reviewers) {
             const route: string[] = [];

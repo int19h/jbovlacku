@@ -3,8 +3,9 @@
  * browser saves the name with the choice, and shows that name or the
  * fingerprint. Nothing here reads a profile, so no code path sends a request.
  */
-import { el, link, text } from "../lib/dom.ts";
-import { fingerprintText, shortIdentity } from "../lib/format.ts";
+import { text } from "../lib/dom.ts";
+import { shortIdentity } from "../lib/format.ts";
+import { identityLink } from "./attribution.ts";
 import type { Overlay, SavedName } from "../data/store.ts";
 
 /** The profile editor has the same limit. */
@@ -57,18 +58,10 @@ export function savedIdentityLink(
 ): HTMLAnchorElement {
   const short = shortIdentity(identity);
   const isSelf = identity === self;
-  const anchor = link(
-    el("bdi", { text: isSelf ? "you" : (saved?.name ?? short) }),
-    `/identity/${encodeURIComponent(identity)}`,
-    // Each link has the class, because a redraw can add a name to it later.
-    {
-      class: isSelf
-        ? "identity-link saved-name reader-you"
-        : "identity-link saved-name",
-      title: fingerprintText(identity),
-      ...(isSelf ? { "aria-label": "You, the current reader" } : {}),
-    },
-  );
+  const anchor = identityLink(identity, isSelf ? "you" : (saved?.name || short), {
+    reader: isSelf,
+  });
+  anchor.classList.add("saved-name");
   // A saved name never appears without the fingerprint. Each has a box of its
   // own, because a name can end with marks that turn the text after it around.
   if (!isSelf && saved) anchor.append(text(` (${short})`));

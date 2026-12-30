@@ -601,6 +601,133 @@ test("warm and late public names appear on Trust and rafsi Claimed by, and redra
   expect(privateLookups).toEqual([]);
 });
 
+test("a kept person link shows changed and removed names after held replies", async ({
+  page,
+}) => {
+  const identity = fixture().identities.curator;
+  await page.goto("/trust");
+  await mockProfileNames(page, new Map([[identity, "First name"]]));
+  await page.evaluate(async (identity) => {
+    const { identityLink, identityProfile } = await import(String("/src/components/attribution.ts"));
+    const { redraw } = await import(String("/src/lib/redraw.ts"));
+    await identityProfile(identity, { fresh: true });
+    const list = document.createElement("aside");
+    list.id = "people";
+    document.body.append(list);
+    redraw(list, [identityLink(identity)]);
+  }, identity);
+  const person = page.locator("#people a");
+  await expect(person).toHaveText("First name");
+  await person.focus();
+  const original = (await person.elementHandle())!;
+  for (const [before, name] of [["First name", "Changed name"], ["Changed name", ""]]) {
+    const requested = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<void>();
+    const pattern = "**/api/v1/identities/*";
+    const hold: Parameters<Page["route"]>[1] = async (route) => {
+      if (!route.request().url().includes(encodeURIComponent(identity)))
+        return route.fallback();
+      requested.resolve();
+      await answer.promise;
+      return route.fallback();
+    };
+    await mockProfileNames(page, new Map([[identity, name]]));
+    await page.route(pattern, hold);
+    try {
+      await page.evaluate(async (identity) => {
+        const { identityLink, forgetProfile } = await import(String("/src/components/attribution.ts"));
+        const { redraw } = await import(String("/src/lib/redraw.ts"));
+        forgetProfile(identity);
+        redraw(document.querySelector("#people")!, [identityLink(identity)]);
+      }, identity);
+      await requested.promise;
+      expect.soft(await person.textContent()).toBe(before);
+      const response = page.waitForResponse((response) =>
+        response.url().includes(encodeURIComponent(identity)),
+      );
+      answer.resolve();
+      await response;
+      await page.evaluate(async (identity) => {
+        const { identityProfile } = await import(String("/src/components/attribution.ts"));
+        await identityProfile(identity);
+      }, identity);
+      expect.soft(await person.textContent()).toBe(
+        name || `${identity.slice(8, 12)}…${identity.slice(-4)}`,
+      );
+      expect(await person.evaluate((node, old) => node === old, original)).toBe(true);
+      await expect(person).toBeFocused();
+    } finally {
+      answer.resolve();
+      await page.unroute(pattern, hold);
+    }
+  }
+});
+
+test("a kept private link on Trust gains and loses the spoken reader badge", async ({
+  page,
+}) => {
+  const first = await createIdentity(page);
+  const second = await page.evaluate(async (passphrase) => {
+    const { createKey } = await import(String("/src/data/keys.ts"));
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const store = new LocalStore();
+    const first = await store.get("keys", "selected");
+    const { backup } = await createKey(passphrase);
+    const overlay = await store.overlay();
+    for (const [subject, name] of [[first.identity, "First name"], [backup.identity, "Second name"]]) {
+      overlay.trust.push({
+        issuer: first.identity,
+        subject,
+        scope: { kind: "*", word: "*", language: "*" },
+        value: "heed",
+        weight: null,
+        saved_name: { name, at: "2026-12-01T00:00:00Z" },
+      });
+    }
+    await store.setOverlay(overlay);
+    return backup;
+  }, PASSPHRASE);
+  await navigateInApp(page, "/trust");
+  const savedLink = (identity: string) => page.locator(
+    `.row a.saved-name[href="/identity/${encodeURIComponent(identity)}"]`,
+  );
+  const firstLink = savedLink(first.identity);
+  const secondLink = savedLink(second.identity);
+  await expectReaderBadge(firstLink, first.identity, "you");
+  await expect(secondLink).toHaveAccessibleName(/^Second name \(/);
+  const firstNode = (await firstLink.elementHandle())!;
+  const secondNode = (await secondLink.elementHandle())!;
+
+  await page.evaluate(async (backup) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().put("keys", "selected", backup);
+  }, second);
+  // A signing action reads the key saved in the other tab before it signs.
+  await page.getByRole("button", { name: "Make public", exact: true }).first().click();
+  await page.getByRole("dialog").getByRole("button", { name: "Trust", exact: true }).click();
+  await expect(firstLink).toHaveText(/^First name \(/);
+  await expect(secondLink).toHaveText("you");
+  await expect.soft(firstLink).toHaveAccessibleName(/^First name \(/, { timeout: 500 });
+  await expect.soft(firstLink).not.toHaveClass(/\breader-you\b/, { timeout: 500 });
+  await expect.soft(secondLink).toHaveAccessibleName("You, the current reader", { timeout: 500 });
+  await expect.soft(secondLink).toHaveClass(/\breader-you\b/, { timeout: 500 });
+  expect(await firstLink.evaluate((node, old) => node === old, firstNode)).toBe(true);
+  expect(await secondLink.evaluate((node, old) => node === old, secondNode)).toBe(true);
+});
+
+test("the manual form step requires a visible headword", async ({ page }) => {
+  await page.goto("/new/meaning");
+  await navigateInApp(page, "/new/form");
+  const spelling = page.getByLabel("Spelling", { exact: true });
+  const use = page.getByRole("button", { name: /^Use / });
+  await spelling.fill("\u3164");
+  await expect(use).toBeDisabled();
+  await spelling.fill("brodax");
+  await expect(use).toBeEnabled();
+  await use.click();
+  await expect(page).toHaveURL(/\/new\/places$/);
+});
+
 test("holds on main: profile error falls back to fingerprint and link stays usable", async ({
   page,
 }) => {
