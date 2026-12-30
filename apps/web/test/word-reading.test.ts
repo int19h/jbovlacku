@@ -489,7 +489,7 @@ test("the page keeps the ranked order for ties, a retirement and an own judgment
     expect(await articles.evaluateAll((rows) => rows.map((r) => r.dataset.key)))
       .toEqual([ids[1], ids[0], ids[2], ids[3], ids[4]]);
     await expect(page.getByText(
-      "Definitions with your judgments appear first, followed by event order.",
+      "Definitions with your judgments appear first, then the rest in a fixed order unrelated to quality.",
     )).toBeVisible();
   } finally {
     release();
@@ -2917,6 +2917,7 @@ for (const personal of [false, true]) {
     const cards = page.locator("article.definition");
     for (const path of ["", "/word/se%20cukta", "/word/selcku"]) {
       if (path) await page.goto(path);
+      await expect(page.locator(".rafsi-line")).toHaveCount(path === "/word/selcku" ? 1 : 0);
       await settledWord(page);
       await expect(cards).toHaveCount(3);
       await expect(cards.locator(".score:not(.unavailable)")).toHaveCount(3);

@@ -317,7 +317,9 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     class: "muted rafsi-line",
     style: "margin-top:4px",
   });
-  main.append(composition, rafsiLine);
+  main.append(composition);
+  if (!/\s/.test(spelling) || word.assignments.length || hasUncounted(word, "rafsi"))
+    main.append(rafsiLine);
   if (!targets.length && !hasUncounted(word, "definitions")) {
     main.append(
       p(
@@ -759,9 +761,9 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
   // The current reason for unavailable scores. Each score control
   // reads it through a getter.
   const live = { reason: view.reason ?? undefined };
-  const startOrder = virtuals.size ? "target ID order" : "event order";
+  const startOrder = "a fixed order unrelated to quality";
   const orderSentence = myJudgmentsFirst
-    ? `Your judgments appear first, followed by ${startOrder}.`
+    ? `Your judgments appear first, then the rest in ${startOrder}.`
     : `Definitions appear in ${startOrder}.`;
   // A cutoff can leave a word with nothing to rank or to order.
   const ranks = targets.length + word.assignments.length > 0;
@@ -868,9 +870,9 @@ export async function wordPage(route: Route, context: RenderContext, app: App) {
     const sentence = own
       ? ranked
         ? "Definitions with your judgments appear first within each ranking layer and within the unranked group. Scores and ranking layers stay the same."
-        : `Definitions with your judgments appear first, followed by ${startOrder}.`
+        : `Definitions with your judgments appear first, then the rest in ${startOrder}.`
       : ranked
-        ? `Definitions follow ranking layers. Unranked definitions follow ${startOrder}.`
+        ? `Definitions follow ranking layers. Unranked definitions appear in ${startOrder}.`
         : `Definitions appear in ${startOrder}.`;
     if (orderText.data !== sentence) orderText.data = sentence;
   };

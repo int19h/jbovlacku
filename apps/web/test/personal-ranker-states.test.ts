@@ -1507,9 +1507,9 @@ test("B18: holding the base for 3 seconds shows no note at 500 ms, shows the not
       const note = p.getByText(/^Personal scores are not ready yet\./);
       await expect(note).toBeVisible();
       if (surface === "word") {
-        await expect(note).toContainText("Definitions appear in event order.");
+        await expect(note).toContainText("Definitions appear in a fixed order unrelated to quality.");
       } else {
-        await expect(note).not.toContainText("event order");
+        await expect(note).not.toContainText("a fixed order unrelated to quality");
       }
       await expect(
         note.getByRole("button", { name: "Use the site view" }),

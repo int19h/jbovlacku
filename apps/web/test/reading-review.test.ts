@@ -635,7 +635,7 @@ test("missing own judgments disclose the failure and keep ranking order", async 
   );
   await expect(
     page.getByText(
-      "Your judgments could not be loaded. Definitions follow ranking layers. Unranked definitions follow event order.",
+      "Your judgments could not be loaded. Definitions follow ranking layers. Unranked definitions appear in a fixed order unrelated to quality.",
     ),
   ).toBeVisible();
   await expect(
