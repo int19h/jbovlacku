@@ -264,3 +264,11 @@ export async function uncountedClaims(
   );
   return found.filter((node) => node !== null);
 }
+
+export function definitionExclusion(word: WordResponse | null, id: string) {
+  if (!word || word.definitions.includes(id)) return;
+  const cutoff = cutoffOf(word, id);
+  return cutoff === "outside_retained_history" ? "This definition has no rank."
+    : cutoff === "cutoff_pending" ? "The cutoff for this definition is still pending."
+    : "This definition has no rank in this view and snapshot.";
+}

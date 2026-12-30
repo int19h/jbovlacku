@@ -36,7 +36,7 @@ import type {
   WordResponse,
 } from "../model/types.ts";
 import { attribution, identityLink, pinnedIdentity } from "./attribution.ts";
-import { scoreSlot, scoreDetails, type ScoreSlot } from "./judgment.ts";
+import { scoreSlot, type ScoreSlot } from "./judgment.ts";
 import { definitionTarget } from "./choice-description.ts";
 import { definitionStatus } from "./status.ts";
 import { cutoffOf, recordNote, unreadNote } from "./cutoff.ts";
@@ -51,8 +51,8 @@ export interface DefinitionBlockOptions {
   unavailable: boolean;
   personal?: boolean;
   reason?: string;
-  /** `excluded` for a definition that a cutoff leaves without a rank. */
   status?: string;
+  noRank?: string;
   calculation?: Calculation | null;
   secondary?: boolean;
   /** Known revisions of this definition, as loaded records. */
@@ -518,27 +518,14 @@ export function definitionBlock(
         return options.reason;
       },
       status: options.status,
+      noRank: options.noRank,
       calculation: options.calculation,
       view: options.word?.view,
       signal: options.context?.signal,
       large: true,
       onChange: options.onChange,
     };
-    if (body)
-      slots.set(
-        article,
-        scoreSlot(
-          app,
-          target,
-          judgmentOptions,
-          byline,
-          options.deferScoreDetails,
-        ),
-      );
-    else
-      byline.append(
-        scoreDetails(app, target, { ...judgmentOptions, unavailable: true }),
-      );
+    slots.set(article, scoreSlot(app, target, judgmentOptions, byline, options.deferScoreDetails, !body));
   }
   article.append(byline);
   const status =

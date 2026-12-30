@@ -723,11 +723,12 @@ Zero allocations and removals also prevent that addition. It applies private blo
 
 A dedicated Web Worker loads WebAssembly at its first ranking and runs `PersonalRanker` over the base, the word inputs, and the overlay.
 `PersonalRanker` restores omitted version 2 defaults and refuses version 1 or unknown input versions.
-The page-side ranker keeps the two most recent bases and 64 recent word rankings in memory.
+The page keeps two recent bases and up to 64 results in memory. A timeout takes one result slot until retry or eviction.
 Each evaluation session and personal ranker can reuse credit or a graph failure across words in both exact profiles.
 Each word still reports the work of its own successful graphs and computes its own scores and evidence.
 The worker retains at most two `PersonalRanker` instances and frees an evicted instance.
-The ranker processes one worker job at a time and terminates the worker when an active page render aborts.
+The ranker runs one job at a time. It stops the worker after 60 seconds of calculation or when the last caller leaves. Waiting jobs get a new worker.
+The page checks the current key and private choices again before using a reply. If they changed, it asks again for the current settings. Leaving the pinned page cancels its request.
 The personal view writes nothing to IndexedDB, `localStorage`, or browser caches, and it sends no request when a private choice or key changes.
 A missing input, a missing base, or an unsupported input version leaves personal scores unavailable with an exact reason and offers the site view without substituting site scores.
 The browser database `jbovlacku` starts at version 1. The app does not read a database of an earlier development build. A newer database is refused and stays unchanged, and an old tab stops when a newer version opens.
