@@ -76,6 +76,7 @@ To load an existing dictionary proposal before the first start, follow [initial 
 The server keeps at most two live evaluations. Each starts a ranking worker on first demand.
 One calculation runs at a time across the server. Up to eight readers can wait, including readers of the same word.
 After one second a reader can see the definitions without the ranking. A later visit can use the finished answer.
+While one long ranking runs, readers of other words without a saved answer also see “Ranking was not calculated.” after one second.
 After 60 seconds the server stops the ranking worker and starts a replacement on demand.
 It remembers up to 64 timed out requests for one minute to avoid repeating the work.
 Saving the dictionary and stopping the server do not wait for a ranking to finish.
