@@ -1528,7 +1528,9 @@ async function importSnapshot(options: SqlImportOptions, detail: boolean) {
       : undefined;
     const captureHash = contentHash(manifestBytes);
     if (detailManifest && detailManifest.journal_run !== Number(currentRun ?? 0)) {
-      if (committed && JSON.parse(committed.manifest).capture_sha256 === captureHash) {
+      const previous = committed && JSON.parse(committed.manifest);
+      if (previous?.capture_sha256 === captureHash &&
+          previous.lensisku_public_domain === manifest.lensisku_public_domain) {
         await estimateSize(0, JSON.parse(committed.report).source_rows, 0, true);
         return await finish(Number(currentRun));
       }

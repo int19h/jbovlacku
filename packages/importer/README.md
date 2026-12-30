@@ -23,7 +23,7 @@ npx tsx packages/importer/src/cli.ts \
   --sign
 ```
 
-Use the same output directory and key as for SQL. The manifest and exact response files enter the archive before the journal commits. A signed detail names its own response digest. List files stay in the archive for diagnostics. The journal refuses a capture pinned to a different run. Repeating the exact last committed detail manifest can finish an interrupted export.
+Use the same output directory and key as for SQL. The manifest and exact response files enter the archive before the journal commits. A signed detail names its own response digest. List files stay in the archive for diagnostics. The journal refuses a capture pinned to a different run. Repeating the exact last committed detail manifest with the same rights choice can finish an interrupted export.
 
 Only SQL supplies numeric authorship and keyword languages. Detail keeps place keywords in their original order and leaves their numbers and languages unknown. The writer uses the definition language for glosses and records this inference. Both commands skip wiki, phrase, nalvla and non-Lojban source words. Both accept `--lensisku-public-domain` for the exact Lensisku origin.
 
