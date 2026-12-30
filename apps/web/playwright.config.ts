@@ -136,7 +136,7 @@ export default defineConfig({
     },
     {
       name: "firefox-ux-polish",
-      testMatch: /(?:ux-polish-search|search-row|search-choice)\.test\.ts/,
+      testMatch: /(?:ux-polish-search|search-row|search-choice|show-more)\.test\.ts/,
       use: { browserName: "firefox" },
     },
     {

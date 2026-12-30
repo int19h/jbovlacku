@@ -30,9 +30,11 @@ onKeyChange(() => {
 /** Reads a profile after any required materialization wait at the call site. */
 export async function identityProfile(
   identity: string,
-  options: { fresh?: boolean; signal?: AbortSignal } = {},
+  options: { fresh?: boolean; signal?: AbortSignal; view?: string | null } = {},
 ): Promise<IdentityResponse> {
   options.signal?.throwIfAborted();
+  if (options.view !== undefined && options.view !== getPreferredView())
+    return getIdentity(identity, { view: options.view, signal: options.signal });
   if (options.fresh) forgetProfile(identity);
   const cached = keyChangePending() ? null : profileCache.get(identity);
   if (cached) return cached.response;
@@ -44,7 +46,7 @@ export async function identityProfile(
   let version = profileVersions.get(identity);
   if (!version) profileVersions.set(identity, (version = Symbol()));
   // Cache freshness does not start another receipt wait in getIdentity.
-  const pending = getIdentity(identity, { signal: options.signal }).then(
+  const pending = getIdentity(identity, { view: options.view, signal: options.signal }).then(
     (response) => {
       options.signal?.throwIfAborted();
       if (profileVersions.get(identity) === version) {

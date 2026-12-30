@@ -17,6 +17,7 @@ import {
   inlineProse,
 } from "../lib/dom.ts";
 import { fingerprintText, plural, shortIdentity } from "../lib/format.ts";
+import { expandFocus } from "../app/focus.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
 import { redraw } from "../lib/redraw.ts";
 import { getActivity, getIdentity, getPreferredView, loadRecord } from "../data/api.ts";
@@ -112,9 +113,7 @@ export async function personPage(
     if (!context.live()) return;
     response = context.update
       ? await getIdentity(identity, { snapshot: context.update.manifest.snapshot, view: choice, signal: context.signal })
-      : choice === getPreferredView()
-        ? await identityProfile(identity, { fresh: fresh || restored, signal: context.signal })
-        : await getIdentity(identity, { view: choice, signal: context.signal });
+      : await identityProfile(identity, { fresh: fresh || restored, view: choice, signal: context.signal });
   } catch (error) {
     if (!context.live()) return;
     pending?.remove();
@@ -463,11 +462,16 @@ export async function personPage(
   }
   main.append(el("h2", { class: "section", text: "Recent" }));
   const list = el("ol", { "aria-label": "Recent activity" });
-  const more = el("p", { style: "margin-top:6px" });
+  const more = el("p", { class: "pagination-end", style: "margin-top:6px" });
   main.append(list, more);
   let after: string | null = null;
+  let loading = false;
   const depth = context.update?.rows ?? 0;
-  const loadMore = async () => {
+  const loadMore = async (control?: EventTarget | null) => {
+    if (loading || !context.live()) return;
+    loading = true;
+    const moveFocus = control ? expandFocus(control, more, context.focus) : null;
+    const firstNew = list.childElementCount;
     more.querySelector("button")?.setAttribute("disabled", "");
     try {
       const page = await getActivity(identity, after, {
@@ -480,32 +484,32 @@ export async function personPage(
       if (!context.live()) return;
       for (const item of page.items) list.append(activityRow(item, identity));
       after = page.next;
+      const added = list.childElementCount > firstNew;
       more.replaceChildren();
       if (!list.childElementCount)
         more.append(
-          p(
-            "No signed records from this key are retained on this server.",
-            "small",
-          ),
+          p("No signed records from this key are retained on this server.", "small"),
         );
       if (after)
         more.append(
-          button("More activity", () => void loadMore(), {
-            class: "btn btn-quiet", disabled: list.childElementCount < depth,
+          button("More activity", (event) => void loadMore(event.currentTarget), {
+            class: "btn btn-quiet", disabled: !control && list.childElementCount < depth,
           }),
         );
       else if (list.childElementCount)
-        more.append(
-          p(
-            "Order follows event IDs, not time. Signed records carry no creation date.",
-            "meta",
-          ),
-        );
+        more.append(el("p", {
+          class: "meta", tabindex: "-1",
+          text: `${moveFocus && !added ? "No more activity. " : ""}Order follows event IDs, not time. Signed records carry no creation date.`,
+        }));
+      moveFocus?.((added ? (list.children[firstNew] as HTMLElement) : null) ?? more.querySelector<HTMLElement>("button, [tabindex='-1']"), !added && !after);
     } catch (error) {
       if (!context.live()) return;
-      more.replaceChildren(
-        p(`Activity is unavailable: ${describe(error)}`, "notice"),
-      );
+      const notice = p(`Activity is unavailable: ${describe(error)}`, "notice");
+      const retry = button("Try again", (event) => void loadMore(event.currentTarget));
+      more.replaceChildren(notice, retry);
+      moveFocus?.(retry);
+    } finally {
+      loading = false;
     }
   };
   await loadMore();
@@ -596,7 +600,7 @@ function activityRow(
   item: import("../model/types.ts").ActivityItem,
   issuer: string,
 ): HTMLElement {
-  const li = el("li", { class: "row", style: "padding:8px 0", "data-key": item.id });
+  const li = el("li", { class: "row", style: "padding:8px 0", tabindex: "-1", "data-key": item.id });
   const action = item.action;
   const node = el("span", { class: "t" });
   const kind = action.kind;
