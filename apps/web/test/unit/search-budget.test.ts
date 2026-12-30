@@ -600,6 +600,8 @@ test("malformed lists fail before content measurement reads an element", () => {
     },
   });
   const pkg = {
+    version: 3,
+    search_view: "jve1:" + "a".repeat(64),
     snapshot: "sha256:" + "a".repeat(64),
     entries: [{ ...row, classification: { ...row.classification, selmaho } }],
   };
