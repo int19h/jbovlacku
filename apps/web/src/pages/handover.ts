@@ -557,11 +557,11 @@ export async function handoverPage(
     const heads = [...history.frontier].sort();
     const digest = JSON.stringify({
       heads,
-      existingTransfer,
-      compromised,
+      transfer: existingTransfer?.id,
+      compromised: !!compromised,
       blocked,
       recoveryBlocked,
-      acceptances,
+      acceptances: acceptances.map(({ id }) => id),
       peers: knowledge.map((k) => [k.peer.id, k.outcome, k.status, k.heads]),
     });
     return {

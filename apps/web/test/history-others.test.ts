@@ -88,10 +88,25 @@ for (const depth of [1, 2]) {
         kind: "identity.accept", transfer,
       })).envelope;
     }, { current, corePath, transfer: depth === 1 ? transfer.id : second.id, passphrase: PASSPHRASE }) as Record;
+    const native = depth === 2 ? await page.evaluate(async ({ current, acceptance, corePath, passphrase }) => {
+      const core = await import(corePath);
+      const { unlockKey } = await import(String("/src/data/keys.ts"));
+      const key = await unlockKey(current, passphrase);
+      const word = { language: "jbo", spelling: "cukta" };
+      const action = { kind: "definition.publish", word: core.wordId(word), language: "en", parents: [], origin: "native" };
+      const body = {
+        word, language: "en", text: [["A new book definition"]], frame: null, operands: [], glosses: [], notes: [],
+        etymology: { text: [], formation: null, compound: null }, examples: [],
+        classification: { kind: "gismu", selmaho: [] }, labels: [], sources: [],
+        license: { expression: "CC0-1.0", url: null, attribution: "Fixture" }, legacy: null,
+      };
+      const prepared = core.prepareSigning(current.identity, [acceptance.id], "7".repeat(32), action, body);
+      return core.finishSigning(prepared, new Uint8Array(await crypto.subtle.sign("Ed25519", key, prepared.signing_bytes)));
+    }, { current, acceptance, corePath, passphrase: PASSPHRASE }) : null;
     const byKey = new Map<string, Record[]>([
       [old, [...oldRecords, transfer, later]],
       [middle, [middleRoot, middleChoice, second]],
-      [current.identity, [acceptance]],
+      [current.identity, native ? [acceptance, native.envelope] : [acceptance]],
     ]);
     const cuts: (string | null)[] = [];
     let stop = true;
@@ -137,8 +152,31 @@ for (const depth of [1, 2]) {
     await expect(notice).toContainText("Saved 128 records.");
     expect(await countSaved(page, old)).toBe(128);
     if (depth === 2)
-      await expect(page.locator(`article.definition[data-key="${middleTarget}"]`).getByRole("button", { name: "Endorse" }))
-        .toHaveAttribute("aria-pressed", "true");
+      await expect.soft(page.locator(`article.definition[data-key="${middleTarget}"]`).getByRole("button", { name: "Endorse" }))
+        .toHaveAttribute("aria-pressed", "true", { timeout: 4000 });
+    if (native) {
+      const evaluated = await (await page.request.get("/api/v1/manifest")).json();
+      await page.evaluate(async ({ current, old, corePath, evaluated, native }) => {
+        await (await import(corePath)).initializeCore();
+        const { LocalStore } = await import(String("/src/data/store.ts"));
+        const { OwnState } = await import(String("/src/app/context.ts"));
+        const { definitionStatus } = await import(String("/src/components/status.ts"));
+        const store = new LocalStore();
+        const session = { identity: current.identity, storageAvailable: true, subscribe() {}, signingDisabled: async () => null };
+        const own = new OwnState(store, session, () => true);
+        const article = document.createElement("article");
+        article.setAttribute("aria-label", "Current definition");
+        document.body.append(article);
+        const { notes, actions, own: status } = definitionStatus(
+          { own, session, delivery: { unfinished: () => [], follow: () => () => {} } }, article, native,
+          { snapshot: evaluated.snapshot, view: evaluated.view, assignments: [],
+            statuses: [{ event: native.envelope.id, state: "active", authority: "native", controller: old, frontier: [], reasons: [] }] },
+          { signal: new AbortController().signal },
+        );
+        article.append(notes, actions, status);
+      }, { current, old, corePath, evaluated, native });
+      await expect.soft(page.getByRole("article", { name: "Current definition" }).getByRole("button", { name: /^Retire/ })).toBeVisible({ timeout: 4000 });
+    }
     if (browserName === "chromium" && depth === 1)
       await page.screenshot({ path: info.outputPath("earlier-key-390.png") });
 
@@ -169,9 +207,9 @@ for (const depth of [1, 2]) {
         }]).then((group: SignedGroup) => { group.action.release(); return "signed"; }, (error: Error) => error.message);
         return { parents: JSON.parse(fixed.items[0].transport).envelope.header.previous, failure, changed };
       }, { corePath, current, target, passphrase: PASSPHRASE, depth, middleTarget });
-      expect(attempt.parents).toEqual([acceptance.id]);
+      expect(attempt.parents).toEqual([native?.envelope.id ?? acceptance.id]);
       expect(attempt.failure).toContain("Finish loading history from your earlier key");
-      if (depth === 2) expect(attempt.changed).toBe("signed");
+      if (depth === 2) expect.soft(attempt.changed).toBe("signed");
     }
     if (depth === 2) {
       await notice.getByRole("button", { name: "Stop" }).click();
