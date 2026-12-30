@@ -42,9 +42,17 @@ async function seed(
         }),
       );
       await store.put("packages", "en", {
+        version: 3,
+        search_view: "jve1:" + "a".repeat(64),
         snapshot: "sha256:" + "a".repeat(64),
         entries: [
           {
+            issuer: "ed25519:" + "a".repeat(64),
+            notes: false,
+            rafsi: [],
+            attribution: null,
+            rafsi_complete: true,
+            search_status: "active",
             event: "jve1:" + "a".repeat(64),
             word: { language: "jbo", spelling: "odbenu" },
             language: "en",

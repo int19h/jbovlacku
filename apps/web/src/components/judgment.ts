@@ -2,7 +2,7 @@
  * The judgment control: Endorse arrow, net score, Oppose arrow, and a
  * keyboard-accessible breakdown. Pressed state reflects known own judgments only.
  */
-import { el, icon, sr, button, append, p, describe, text } from "../lib/dom.ts";
+import { el, icon, button, p, describe, text } from "../lib/dom.ts";
 import {
   fractionText,
   intervalIsExact,
@@ -58,6 +58,7 @@ export interface JudgmentOptions {
   reason?: string;
   /** Deprecated or other status, when known. */
   status?: string;
+  noRank?: string;
   calculation?: Calculation | null;
   view?: string;
   /** Large control for the word page. */
@@ -222,14 +223,17 @@ export function judgmentControl(
         `${headline.label}, in your personal view`,
       );
     }
-    if (current.personal && headline.unavailable) {
+    if (current.noRank) {
+      score.title = current.noRank;
+      score.setAttribute("aria-label", current.noRank);
+    } else if (current.personal && headline.unavailable) {
       score.title = `Score unavailable in the personal view. ${current.reason ?? "No numeric score is assumed."}`;
       score.setAttribute(
         "aria-label",
         "Score unavailable in the personal view",
       );
     }
-    if (current.status === "deprecated") {
+    if (!current.noRank && current.status === "deprecated") {
       score.title = "Retired. Its judgments do not count toward its score.";
       score.setAttribute(
         "aria-label",
@@ -347,10 +351,7 @@ export function judgmentControl(
   return wrapper;
 }
 /**
- * A judgment control and its score details, placed in a parent. The score
- * details can wait, for a render whose scores are not known yet. An update
- * shows new scores in the same control and adds the details, or relabels
- * closed details in place; open details stay as the reader has them.
+ * Update the score without replacing the controls or the disclosure.
  */
 export interface ScoreSlot {
   update(
@@ -363,33 +364,28 @@ export function scoreSlot(
   options: JudgmentOptions,
   parent: HTMLElement,
   deferDetails = false,
+  detailsOnly = false,
 ): ScoreSlot {
-  const control = judgmentControl(app, target, options);
-  parent.append(control);
-  let details: HTMLDetailsElement | null = deferDetails
-    ? null
-    : scoreDetails(app, target, options);
+  const control = detailsOnly ? null : judgmentControl(app, target, options);
+  if (control) parent.append(control);
+  let details = deferDetails && !options.noRank && control ? null : scoreDetails(app, target, options);
   if (details) parent.append(details);
   return {
     update(patch) {
       options.score = patch.score;
       options.unavailable = patch.unavailable;
       options.calculation = patch.calculation;
-      updateJudgmentControl(control, options);
-      // Open details stay as the reader has them. Closed details keep their
-      // node, so a focused summary keeps focus; only the label changes, and
-      // the next opening draws the new score.
-      if (details) {
-        if (!details.open) detailsPainters.get(details)?.();
-        return;
+      if (control) updateJudgmentControl(control, options);
+      if (details) detailsPainters.get(details)?.();
+      else {
+        details = scoreDetails(app, target, options);
+        control!.after(details);
       }
-      details = scoreDetails(app, target, options);
-      control.after(details);
     },
   };
 }
 /** The explanation of an unavailable personal score, for one reason. */
-export function personalReasonText(reason: string | undefined): string {
+function personalReasonText(reason: string | undefined): string {
   return `Your personal view applies private choices from this browser. ${reason ?? "The local ranking has no score for this item."} No numeric score is assumed. You can switch to the site view on the Trust page.`;
 }
 /** The reviewer disclosure. It states the aggregate evidence of the calculation. */
@@ -411,29 +407,26 @@ export function scoreDetails(
   };
   paintSummary();
   const details = el("details", { class: "judgment-details" });
-  detailsPainters.set(details, paintSummary);
   const summary = el("summary", {}, summaryLabel, icon("chevron", "chev", 14));
-  const body = el("div", { class: "body", style: "padding:4px 0 8px" });
-  details.append(summary, body);
-  details.addEventListener("toggle", async () => {
+  const ownActions = el("div", { class: "small" });
+  const body = el("div");
+  details.append(summary, el("div", { class: "body", style: "padding:4px 0 8px" }, ownActions, body));
+  const paint = () => {
     paintSummary();
     if (!details.open) return;
+    const refocus = body.contains(document.activeElement);
     const score = current();
     body.replaceChildren();
-    // The container joins the page before the history read, so its
-    // subscriptions end when the body is redrawn or the page goes.
-    const ownActions = el("div", { class: "small" });
-    body.append(ownActions);
-    renderOwnActions(app, target, options, ownActions);
-    if (options.status === "deprecated")
+    if (refocus) summary.focus({ preventScroll: true });
+    if (!options.noRank && options.status === "deprecated")
       body.append(
         p(
           "This definition is retired. Its judgments stay on record but do not count toward its score.",
           "small retired-note",
         ),
       );
-    if (options.status === "excluded") {
-      body.append(p("This definition has no rank.", "small"));
+    if (options.noRank) {
+      body.append(p(options.noRank, "small"));
       return;
     }
     if (!options.personal && !score && options.reason) {
@@ -441,12 +434,8 @@ export function scoreDetails(
       return;
     }
     if (options.personal && !score) {
-      const reason = p(personalReasonText(options.reason), "small");
-      // A page that follows the calculation status updates this text in
-      // place while the disclosure stays open.
-      reason.dataset.personalReason = "";
       body.append(
-        reason,
+        p(personalReasonText(options.reason), "small"),
         el(
           "p",
           { class: "meta" },
@@ -457,10 +446,7 @@ export function scoreDetails(
     }
     if (!score) {
       body.append(
-        p(
-          "Unavailable. The server could not compute this score. No numeric score is assumed.",
-          "small",
-        ),
+        p("Score unavailable. No numeric score is assumed.", "small"),
       );
       if (options.calculation === null)
         body.append(
@@ -539,12 +525,7 @@ export function scoreDetails(
           slot.replaceChildren();
           if (!detailed?.reviewers) {
             slot.append(
-              p(
-                score.direct_reviewers === 0
-                  ? "No judgments yet."
-                  : "This server does not supply reviewer details.",
-                "meta",
-              ),
+              p("Reviewer details are unavailable for this result.", "meta"),
             );
             return;
           }
@@ -730,9 +711,10 @@ export function scoreDetails(
           ),
         );
     }
-  });
-  append(details);
-  void sr;
+  };
+  detailsPainters.set(details, paint);
+  details.addEventListener("toggle", paint);
+  details.addEventListener("toggle", () => renderOwnActions(app, target, options, ownActions), { once: true });
   return details;
 }
 

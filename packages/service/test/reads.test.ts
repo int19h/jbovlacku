@@ -1,3 +1,4 @@
+import { packageMorphology } from "../../morphology/src/types.ts";
 import { test, before, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFile, mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -372,24 +373,25 @@ test("records pages are bounded by count and carry bodies with their status", as
   assert.equal(tooMany.status, 400);
 });
 
-test("version 2 search packages add issuer, notes, rafsi, and attribution beside version 1", async () => {
+test("one compact search package is served by default and by version", async () => {
   const { service, definition } = await fixture();
   const manifest = await read(await service.fetch(request("/manifest")));
   assert.equal(manifest.packages.length, 1);
   assert.deepEqual(
     manifest.package_versions.map((p: any) => [p.language, p.version]),
-    [["en", 2]],
+    [["en", 3]],
   );
-  const v1 = await read(await service.fetch(request("/packages/en")));
-  assert.equal(v1.version, 1);
-  const v2Response = await service.fetch(request("/packages/en?version=2"));
-  const v2Bytes = new Uint8Array(await v2Response.arrayBuffer());
-  assert.equal(contentHash(v2Bytes), manifest.package_versions[0].hash);
-  const v2 = JSON.parse(new TextDecoder().decode(v2Bytes));
-  assert.equal(v2.version, 2);
+  const pkgResponse = await service.fetch(request("/packages/en?version=3"));
+  const pkgBytes = new Uint8Array(await pkgResponse.arrayBuffer());
+  assert.equal(contentHash(pkgBytes), manifest.package_versions[0].hash);
+  const pkg = JSON.parse(new TextDecoder().decode(pkgBytes));
+  assert.equal(pkg.version, 3);
+  assert.deepEqual(pkg.morphology, packageMorphology);
+  assert.deepEqual(pkg, await read(await service.fetch(request("/packages/en"))));
+  assert.equal(manifest.packages[0].hash, manifest.package_versions[0].hash);
   const part = await read(
     await service.fetch(
-      request(`/package-parts/${encodeURIComponent(v2.parts[0].hash)}`),
+      request(`/package-parts/${encodeURIComponent(pkg.parts[0].hash)}`),
     ),
   );
   assert.equal(part.length, 1);
@@ -398,14 +400,9 @@ test("version 2 search packages add issuer, notes, rafsi, and attribution beside
   assert.equal(part[0].notes, true);
   assert.deepEqual(part[0].rafsi, ["kla"]);
   assert.equal(part[0].attribution, null);
-  const v1Part = await read(
-    await service.fetch(
-      request(`/package-parts/${encodeURIComponent(v1.parts[0].hash)}`),
-    ),
-  );
-  assert.equal("issuer" in v1Part[0], false);
-  const bad = await service.fetch(request("/packages/en?version=3"));
-  assert.equal(bad.status, 400);
+  assert.equal(part[0].spelling, "klama");
+  assert.ok(!("language" in part[0]) && !("word" in part[0]));
+  for (const old of [1, 2]) assert.equal((await service.fetch(request(`/packages/en?version=${old}`))).status, 400);
 });
 
 test("authenticated package projections preserve raw builds and canonical part bytes", async () => {
@@ -442,10 +439,7 @@ test("authenticated package projections preserve raw builds and canonical part b
     true,
   );
   assert.deepEqual(trusted, raw);
-  for (const pkg of [
-    ...Object.values(prepared.packages),
-    ...Object.values(prepared.packages2),
-  ]) {
+  for (const pkg of Object.values(prepared.packages)) {
     for (const part of pkg.manifest.parts) {
       const bytes = (await objects.get(part.hash))!;
       const entries = JSON.parse(new TextDecoder().decode(bytes));
@@ -528,7 +522,7 @@ const pairIdFor = (pair: { word: string; rafsi: string }) =>
     utf8("jbovlacku-rafsi-v1\n" + canonicalize(utf8(JSON.stringify(pair)))),
   ).slice(7);
 
-test("an explicit version 1 request, an import with attribution dates, and a cut rafsi list are served honestly", async () => {
+test("an import with attribution dates, and a cut rafsi list are served honestly", async () => {
   // 65 claims for one word exceed the per-entry bound of 64.
   const spellings: string[] = [];
   for (let index = 0; spellings.length < 65; index++)
@@ -572,23 +566,17 @@ test("an explicit version 1 request, an import with attribution dates, and a cut
   const { service, definition } = await fixture({
     extra: [importedDefinition(), ...claims, extraDefinition],
   });
-  const manifest = await read(await service.fetch(request("/manifest")));
-  const explicit = await service.fetch(request("/packages/en?version=1"));
-  assert.equal(explicit.status, 200);
-  const v1Bytes = new Uint8Array(await explicit.arrayBuffer());
-  assert.equal(contentHash(v1Bytes), manifest.packages[0].hash);
-  assert.equal(JSON.parse(new TextDecoder().decode(v1Bytes)).version, 1);
-  const v2 = await read(await service.fetch(request("/packages/en?version=2")));
+  const pkg = await read(await service.fetch(request("/packages/en?version=3")));
   const part = await read(
     await service.fetch(
-      request(`/package-parts/${encodeURIComponent(v2.parts[0].hash)}`),
+      request(`/package-parts/${encodeURIComponent(pkg.parts[0].hash)}`),
     ),
   );
   const byEvent = Object.fromEntries(part.map((e: any) => [e.event, e]));
   const native = byEvent[definition.envelope.id];
   assert.deepEqual(native.rafsi, ["kla"]);
   assert.equal(native.rafsi_complete, true);
-  const imported = part.find((e: any) => e.word.spelling === "ckusro");
+  const imported = part.find((e: any) => e.spelling === "ckusro");
   assert.deepEqual(imported.attribution, {
     source: "https://lensisku.invalid",
     author: "arj",
@@ -715,7 +703,7 @@ test("records keep unretained and unreadable bodies apart, and new routes return
     `/identities/${encodeURIComponent(identityFromSeed(author))}?snapshot=${expired}`,
     `/identities/${encodeURIComponent(identityFromSeed(author))}/activity?snapshot=${expired}`,
     `/words/${wordId(word)}?snapshot=${expired}`,
-    `/packages/en?version=2&snapshot=${expired}`,
+    `/packages/en?version=3&snapshot=${expired}`,
   ]) {
     const response = await service.fetch(request(path));
     assert.equal(response.status, 410, path);
@@ -847,7 +835,7 @@ test("search cursors bind the retired filter in both directions", async () => {
   }
 });
 
-test("version 2 rafsi inventories reuse verified claims while original bodies are unavailable", async () => {
+test("compact rafsi inventories reuse verified claims while original bodies are unavailable", async () => {
   const { service, objects, claim, definition } = await fixture();
   const get = objects.get.bind(objects);
   const claimHash = claim.envelope.header.content!.hash;
@@ -863,7 +851,7 @@ test("version 2 rafsi inventories reuse verified claims while original bodies ar
   };
   const entry = async () => {
     const pkg = await read(
-      await service.fetch(request("/packages/en?version=2")),
+      await service.fetch(request("/packages/en?version=3")),
     );
     const entries = await read(
       await service.fetch(request(`/package-parts/${pkg.parts[0].hash}`)),

@@ -7,6 +7,12 @@ const entry = (
   index: number,
   language = "en",
 ) => ({
+  issuer: "ed25519:" + "a".repeat(64),
+  notes: false,
+  rafsi: [],
+  attribution: null,
+  rafsi_complete: true,
+  search_status: "active",
   event: event(index),
   word: { language: "jbo", spelling },
   language,
@@ -29,6 +35,8 @@ async function seed(page: Page) {
       const store = new LocalStore();
       for (const language of ["en", "fr"])
         await store.put("packages", language, {
+          version: 3,
+          search_view: "jve1:" + "a".repeat(64),
           snapshot: "sha256:" + "a".repeat(64),
           entries: entries.filter((row) => row.language === language),
         });
@@ -256,8 +264,8 @@ test("an empty nearby meaning still reads the current package mode", async ({
 });
 
 for (const [label, corrupt] of [
-  ["snapshot", { entries: [] }],
-  ["entry", { snapshot: "sha256:" + "a".repeat(64), entries: [{}] }],
+  ["snapshot", { version: 3, search_view: "jve1:" + "a".repeat(64), entries: [] }],
+  ["entry", { version: 3, search_view: "jve1:" + "a".repeat(64), snapshot: "sha256:" + "a".repeat(64), entries: [{}] }],
   ["primitive", "corrupt"],
 ] as const)
   test(`empty search validates a corrupt package ${label}`, async ({
@@ -288,7 +296,7 @@ test("concurrent rejected package searches keep the validation error", async ({
     const { searchPackage } = await import(
       String("/src/data/package-search.ts")
     );
-    const pkg = { snapshot: "invalid", entries: [] };
+    const pkg = { version: 3, search_view: "jve1:" + "a".repeat(64), snapshot: "invalid", entries: [] };
     return Promise.all(
       [1, 2, 3].map(async () => {
         try {
@@ -313,6 +321,8 @@ test("accepted package searches survive queued cache eviction", async ({
       String("/src/data/package-search.ts")
     );
     const packages = ["a", "b", "c"].map((letter) => ({
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + letter.repeat(64),
       entries: [],
     }));
@@ -348,6 +358,8 @@ test("nearby ranks overlapping candidates before selecting its six rows", async 
   await page.evaluate(async (entries) => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "en", {
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "a".repeat(64),
       entries,
     });
@@ -368,6 +380,8 @@ test("a broad local page keeps its total and show-all cap", async ({
     async (entries) => {
       const { LocalStore } = await import(String("/src/data/store.ts"));
       await new LocalStore().put("packages", "en", {
+        version: 3,
+        search_view: "jve1:" + "a".repeat(64),
         snapshot: "sha256:" + "a".repeat(64),
         entries,
       });
@@ -445,7 +459,7 @@ test("worker pages compact hits and retains alternate definitions and previews",
     const { searchPackage } = await import(
       String("/src/data/package-search.ts")
     );
-    const pkg = { snapshot: "sha256:" + "b".repeat(64), entries };
+    const pkg = { version: 3, search_view: "jve1:" + "a".repeat(64), snapshot: "sha256:" + "b".repeat(64), entries };
     const first = await searchPackage(pkg, "en", ["shared"]);
     const rest = await searchPackage(pkg, "en", ["shared"], {
       offset: 20,
@@ -526,8 +540,16 @@ test("compact previews preserve Unicode within bounded main-thread work", async 
       String("/src/data/package-search.ts")
     );
     const pkg = {
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "b".repeat(64),
       entries: texts.map((plain_text, index) => ({
+        issuer: "ed25519:" + "a".repeat(64),
+        notes: false,
+        rafsi: [],
+        attribution: null,
+        rafsi_complete: true,
+        search_status: "active",
         event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
         word: { language: "jbo", spelling: ["broda", "brode", "brodi"][index] },
         language: "en",

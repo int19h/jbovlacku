@@ -224,11 +224,7 @@ export interface LexicalEntry {
   glosses: { text: string }[];
   plain_text: string;
   rafsi?: string[];
-  search_status?:
-    | "active"
-    | "retired"
-    | "ineligible"
-    | { view: string; status: "active" | "retired" | "ineligible" };
+  search_status?: "active" | "retired" | "ineligible";
 }
 export interface SearchMetrics {
   entries: number;

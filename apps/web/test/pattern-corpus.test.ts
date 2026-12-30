@@ -18,8 +18,16 @@ test("real English positive patterns complete in the browser worker", async ({
       String("/src/data/package-search.ts")
     );
     const pkg = {
+      version: 3,
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "d".repeat(64),
       entries: spellings.map((spelling, index) => ({
+        issuer: "ed25519:" + "a".repeat(64),
+        notes: false,
+        rafsi: [],
+        attribution: null,
+        rafsi_complete: true,
+        search_status: "active",
         event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
         word: { language: "jbo", spelling },
         language: "en",

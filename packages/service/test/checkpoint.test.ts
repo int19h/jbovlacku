@@ -80,7 +80,7 @@ const wrapper = (id = binding.snapshot): Snapshot => ({
 });
 const payload: ServiceCheckpoint = {
   core: Uint8Array.of(1, 2, 3, 255),
-  packages: { entries: [], packages: {}, packages2: {} },
+  packages: { entries: [], packages: {} },
 };
 async function fixture() {
   const root = process.env.JVC_TEST_ROOT ?? tmpdir();
@@ -399,7 +399,6 @@ test("a framed checkpoint with a valid digest and pin still needs its exact fram
         entries: [row("one"), row("two")],
         searchDefinitions: { one: "active", two: "retired" },
         packages: {},
-        packages2: {},
       },
     };
     await f.store.save(binding, saved);
@@ -409,7 +408,7 @@ test("a framed checkpoint with a valid digest and pin still needs its exact fram
     const values = original.map((frame, i) =>
       i === 1 ? null : deserialize(frame),
     );
-    assert.deepEqual(values[0], { schema: 3, binding: pinned, core: 4 });
+    assert.deepEqual(values[0], { schema: 4, binding: pinned, core: 4 });
     const at = (name: string) => values.findIndex((v) => v?.[0] === name);
     const entries = at("entries");
     const statuses = at("searchDefinitions");
