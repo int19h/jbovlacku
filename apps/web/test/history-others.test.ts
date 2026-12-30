@@ -617,3 +617,39 @@ test("both lifecycle saves reject heads that changed after the read", async ({ p
   expect(outcome.stale).toEqual([expect.stringContaining("history changed during signing"), expect.stringContaining("history changed during signing")]);
   expect(outcome.heads).toEqual(outcome.expected);
 });
+
+test("reaching the transfer leaves no unfinished read of the earlier key", async ({ page }) => {
+  const retired = seed(173);
+  const identity = identityFromSeed(retired);
+  const transfer = createEvent(retired, [], nonce(1), {
+    kind: "identity.transfer", successor: identityFromSeed(seed(174)),
+  }, null).envelope;
+  let extra: Record;
+  let n = 2;
+  do {
+    extra = createEvent(retired, [transfer.id], nonce(n++), { kind: "identity.merge" }, null).envelope;
+  } while (extra.id < transfer.id);
+  await page.route("**/api/v1/identity-heads/**", (route) =>
+    route.fulfill({ json: { snapshot, identity, heads: [extra.id], next: null } }),
+  );
+  let pages = 0;
+  await page.route("**/api/v1/identities/**/activity**", (route) => {
+    pages++;
+    return route.fulfill({ json: { snapshot, identity, history: "accepted", envelopes: [transfer], next: transfer.id } });
+  });
+  await page.goto("/about");
+  const result = await page.evaluate(async ({ corePath, identity, transfer }) => {
+    await (await import(corePath)).initializeCore();
+    const { LocalStore, ownLoadKey } = await import(String("/src/data/store.ts"));
+    const { loadOwnHistory } = await import(String("/src/data/history.ts"));
+    const store = new LocalStore();
+    const history = await loadOwnHistory(store, identity, { transfer });
+    return {
+      retained: history.events.has(transfer),
+      pending: !!(await store.get("keys", ownLoadKey(identity)))?.pending,
+      staged: (await store.list("meta")).some((entry: any) => entry?.pending),
+    };
+  }, { corePath, identity, transfer: transfer.id });
+  expect(pages).toBe(1);
+  expect(result).toEqual({ retained: true, pending: false, staged: false });
+});
