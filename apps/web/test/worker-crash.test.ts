@@ -17,6 +17,12 @@ async function crashedSearch(
       String("/src/data/package-search.ts")
     );
     const entries = Array.from({ length: 10 }, (_, index) => ({
+      issuer: "ed25519:" + "a".repeat(64),
+      notes: false,
+      rafsi: [],
+      attribution: null,
+      rafsi_complete: true,
+      search_status: "active",
       event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling: "broda" },
       language: "en",
@@ -27,7 +33,7 @@ async function crashedSearch(
     }));
     try {
       await searchPackage(
-        { snapshot: "sha256:" + "a".repeat(64), entries },
+        { version: 3, search_view: "jve1:" + "a".repeat(64), snapshot: "sha256:" + "a".repeat(64), entries },
         "en",
         ["book"],
       );

@@ -33,7 +33,7 @@ test("a schema admission change invalidates old projection and checkpoint bindin
       "utf8",
     ),
   );
-  assert.equal(hostRecordVersion(), 12);
+  assert.equal(hostRecordVersion(), 13);
   assert.equal(semanticProjectionVersion(), 8);
   assert.equal(coreCheckpointVersion(), "jvc-evaluation-checkpoint-v17");
   for (const row of rows.filter((row) =>

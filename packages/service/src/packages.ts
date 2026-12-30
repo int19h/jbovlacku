@@ -1,3 +1,4 @@
+import { packageMorphology } from "../../morphology/src/types.ts";
 import { placeGlyph } from "../../core/src/place-glyphs.ts";
 import {
   prepareIndexParts,
@@ -11,6 +12,7 @@ import {
   interpretDefinition,
   utf8,
   type EvaluationPackageRecord,
+  type Evaluation,
 } from "../../core/src/index.ts";
 import type { ObjectStore, PartStore, Snapshot } from "./storage.ts";
 import { runThrough, Slices, type Parts } from "./event-loop.ts";
@@ -22,7 +24,7 @@ import {
   boundedPreviewList,
 } from "../../search/src/preview-row.ts";
 /**
- * Rafsi spellings listed per version 2 entry. The browser applies the same
+ * Rafsi spellings listed per entry. The browser applies the same
  * bound. A longer list is cut, and the entry says so. The exact claims of a
  * word stay available through the word route and the claim bodies.
  */
@@ -35,14 +37,11 @@ export interface SearchEntry {
   plain_text: string;
   classification: unknown;
   body: string;
-  search_status?:
-    | "active"
-    | "retired"
-    | "ineligible"
-    | { view: string; status: "active" | "retired" | "ineligible" };
+  search_status?: "active" | "retired" | "ineligible";
 }
-/** Version 2 adds server-asserted metadata for result rows. */
-export interface SearchEntryV2 extends SearchEntry {
+interface PackageRow extends Omit<SearchEntry, "word" | "language"> {
+  spelling: string;
+  conversions?: Record<string, unknown[]>;
   /** The signing identity of the publication. For imports, the importer. */
   issuer: string;
   /** Whether the definition has notes. */
@@ -63,10 +62,11 @@ export interface SearchEntryV2 extends SearchEntry {
   } | null;
 }
 export interface SearchPackage {
-  version: 1 | 2;
+  version: 3;
+  morphology: typeof packageMorphology;
   language: string;
   snapshot: string;
-  /** Version 2 ordering evidence uses this view for every entry. */
+  /** Ordering evidence uses this view for every entry. */
   search_view?: string;
   parts: { hash: string; bytes: number; count: number }[];
 }
@@ -88,7 +88,7 @@ export interface SearchPreviewMeta {
   /** Whether the definition has notes. */
   notes: boolean;
   /** Imported source attribution, or null for native publications. */
-  attribution: SearchEntryV2["attribution"];
+  attribution: PackageRow["attribution"];
   /** The definition's selma'o names, within the preview bounds. */
   selmaho: string[];
 }
@@ -114,11 +114,9 @@ export interface MaterializedPackages {
   /** Excluded rafsi claims; an unexcluded claim without a body makes the list incomplete. */
   excludedClaims?: string[] | null;
   /** Eligible active and retired definitions under the selected view. */
-  searchDefinitions?: Record<string, "active" | "retired">;
+  searchDefinitions?: Record<string, "active" | "retired" | "unavailable">;
   searchView?: string;
   packages: Record<string, MaterializedPackage>;
-  /** Version 2 packages by language. */
-  packages2: Record<string, MaterializedPackage>;
 }
 export interface SearchPreparation {
   metrics?: SearchMetrics;
@@ -161,15 +159,6 @@ export function sameSearchDefinitions(
   for (const event in current)
     if (previous[event] !== current[event]) return false;
   return true;
-}
-/** Older checkpoints need their per-entry view metadata rebuilt once. */
-export function hasPackageSearchView(
-  packages: MaterializedPackages,
-  view: string,
-): boolean {
-  return Object.values(packages.packages2).every(
-    (pkg) => pkg.manifest.search_view === view,
-  );
 }
 export function plainDefinitionText(value: unknown): string {
   if (!Array.isArray(value)) return "";
@@ -338,10 +327,13 @@ export async function buildPackages(
   effectiveClaims?: string[] | null,
   excludedClaims?: string[] | null,
   slices = new Slices(),
+  publications?: Evaluation["publications"],
 ): Promise<MaterializedPackages> {
   const targetParts: PackagePartWriter = partStore ?? objects;
   const entries: SearchEntry[] = [];
-  const entries2: SearchEntryV2[] = [];
+  const rows = new Map<string, PackageRow[]>();
+  const searchMeta: MaterializedPackages["searchMeta"] = {};
+  const places = { se: 2, te: 3, ve: 4, xe: 5 };
   const included =
     effectiveDefinitions === undefined
       ? undefined
@@ -493,11 +485,28 @@ export async function buildPackages(
       legacy?.attribution?.dates ?? {},
     ))
       if (typeof value === "string") dates[label] = value;
-    entries2.push({
-      ...entry,
+    const status = searchDefinitions?.[record.id];
+    const allowed = publications?.[record.id]?.conversions;
+    const { word, language, ...fields } = entry;
+    const row: PackageRow = {
+      ...fields,
+      spelling: word.spelling,
+      ...(allowed?.length && (status === "active" || status === "retired")
+        ? {
+            conversions: Object.fromEntries(
+              allowed.map((key) => [
+                key,
+                body.frame?.places.find(
+                  (p: { index: number }) => p.index === places[key],
+                )?.glosses ?? [],
+              ]),
+            ),
+          }
+        : {}),
       ...(searchDefinitions && searchView
         ? {
-            search_status: searchDefinitions[record.id] ?? "ineligible",
+            search_status:
+              status === "unavailable" ? "retired" : (status ?? "ineligible"),
           }
         : {}),
       issuer: record.issuer,
@@ -525,12 +534,23 @@ export async function buildPackages(
             dates,
           }
         : null,
-    });
+    };
+    const group = rows.get(language) ?? [];
+    if (!included || included.has(row.event)) group.push(row);
+    rows.set(language, group);
+    searchMeta[row.event] = {
+      issuer: row.issuer,
+      notes: row.notes,
+      attribution: boundedPreviewAttribution(row.attribution) ?? null,
+      selmaho:
+        boundedPreviewList(
+          (row.classification as { selmaho?: unknown } | null)?.selmaho,
+          PREVIEW_SELMAHO_COUNT,
+          PREVIEW_SELMAHO_LENGTH,
+        ) ?? [],
+    };
   }
-  const build = async <T extends SearchEntry>(
-    all: T[],
-    version: 1 | 2,
-  ): Promise<Record<string, MaterializedPackage>> => {
+  const build = async (): Promise<Record<string, MaterializedPackage>> => {
     const packages: Record<string, MaterializedPackage> = {};
     await slices.pause();
     const changedIds = new Set(reuse?.changed.map((record) => record.id));
@@ -576,7 +596,7 @@ export async function buildPackages(
     )
       for (const entry of reuse.previous.entries)
         changedLanguages.add(entry.language);
-    if (version === 2 && reuse && searchDefinitions)
+    if (reuse && searchDefinitions)
       for (const entry of entries)
         if (
           reuse.previous.searchView !== searchView ||
@@ -592,18 +612,10 @@ export async function buildPackages(
       )
         if (typeof record.body?.language === "string")
           changedLanguages.add(record.body.language);
-    for (const language of [
-      ...new Set(all.map((entry) => entry.language)),
-    ].sort()) {
+    for (const language of [...rows.keys()].sort()) {
       await slices.pause();
-      const selected = all.filter(
-        (entry) =>
-          entry.language === language &&
-          (!included || included.has(entry.event)),
-      );
-      const previous = (
-        version === 1 ? reuse?.previous.packages : reuse?.previous.packages2
-      )?.[language];
+      const selected = rows.get(language)!;
+      const previous = reuse?.previous.packages[language];
       if (previous && !changedLanguages.has(language)) {
         for (const part of previous.manifest.parts)
           onPartReferenced?.(part.hash);
@@ -637,12 +649,11 @@ export async function buildPackages(
         });
       }
       const manifest: SearchPackage = {
-        version,
+        version: 3,
+        morphology: packageMorphology,
         language,
         snapshot: snapshot.snapshot,
-        ...(version === 2 && searchDefinitions && searchView
-          ? { search_view: searchView }
-          : {}),
+        ...(searchDefinitions && searchView ? { search_view: searchView } : {}),
         parts,
       };
       const bytes = canonical(manifest);
@@ -656,21 +667,6 @@ export async function buildPackages(
     searchRafsi[word] = [...spellings].sort().slice(0, PACKAGE_RAFSI_LIMIT);
     if (slices.over()) await slices.pause();
   }
-  const searchMeta: MaterializedPackages["searchMeta"] = {};
-  for (const entry of entries2) {
-    searchMeta[entry.event] = {
-      issuer: entry.issuer,
-      notes: entry.notes,
-      attribution: boundedPreviewAttribution(entry.attribution) ?? null,
-      selmaho:
-        boundedPreviewList(
-          (entry.classification as { selmaho?: unknown } | null)?.selmaho,
-          PREVIEW_SELMAHO_COUNT,
-          PREVIEW_SELMAHO_LENGTH,
-        ) ?? [],
-    };
-    if (slices.over()) await slices.pause();
-  }
   const built: MaterializedPackages = {
     entries,
     searchRafsi,
@@ -680,8 +676,7 @@ export async function buildPackages(
     ...(effectiveClaims !== undefined ? { effectiveClaims } : {}),
     ...(excludedClaims !== undefined ? { excludedClaims } : {}),
     ...(searchDefinitions ? { searchDefinitions, searchView } : {}),
-    packages: await build(entries, 1),
-    packages2: await build(entries2, 2),
+    packages: await build(),
   };
   // The finished array gets its index before a reader can see it.
   searchPreparation?.start?.();
@@ -710,14 +705,10 @@ export async function rebasePackages(
   snapshot: string,
 ): Promise<MaterializedPackages> {
   const packages: Record<string, MaterializedPackage> = {};
-  const packages2: Record<string, MaterializedPackage> = {};
   for (const language of Object.keys(previous.packages).sort())
     packages[language] = rebasePackage(previous.packages[language], snapshot);
-  for (const language of Object.keys(previous.packages2).sort())
-    packages2[language] = rebasePackage(previous.packages2[language], snapshot);
   return preparePackageSearch({
     ...previous,
     packages,
-    packages2,
   });
 }

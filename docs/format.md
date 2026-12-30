@@ -1777,28 +1777,12 @@ Canonical converted spellings retain every ordinary non-pattern match class, inc
 Within one match class, matching stored headwords precede virtual spellings. This preference changes presentation order, not membership.
 Pagination retains every hit. Pattern search keeps its separate stored-spelling rule below.
 The [frontend specification](frontend.md#search-package-contract) defines conversion-capable package version 3 and its bounded row and manifest shapes.
-It uses candidate `target` IDs, with a virtual descriptor and `base_body` hash for each virtual row.
-A virtual row has no event, issuer, stored body hash, or independently claimed classification.
-Its `word` is the canonical converted word. Its `base_word` preserves the exact base spelling.
-Aliases remain page placements established by morphology. They never alter a target or merge word identities.
+One row identifies a stored definition by its signed event and body hash. Its spelling keeps the exact base spelling.
+For each permitted conversion the row carries only the glosses of the place that becomes first.
+The manifest binds the morphology profile, definition language, snapshot and ordering view.
+Package hashes identify the bytes. To verify a conversion, authenticate the exact base and recompute it under `place-conversion-v1`.
+A package grants no editorial influence. Pattern search covers stored spellings and rafsi.
 
-A consumer that receives a package from another peer resolves the descriptor's exact base event and authenticates its body against that event's signed content descriptor.
-The authenticated hash must equal `base_body`. The descriptor must reproduce the row's virtual target.
-The consumer recomputes the converted word, language, text, frame, and glosses under `place-conversion-v1`.
-Disagreement makes the row unusable. Missing or withheld evidence makes its coverage unavailable. The consumer never accepts the other peer's row as it stands.
-Admission of a derived row never grants base eligibility, imports content into an accepted selection, or supplies editorial influence.
-
-Version 3 retains structured frame content and enough base and rafsi evidence for the declared morphology coverage.
-Its manifest pins the morphology identifier and version under the [package contract](frontend.md#search-package-contract).
-Alias recovery uses that profile and the snapshot's retained rafsi assignments on stored rows. It never substitutes the client's current profile.
-The consumer resolves conversion-shaped queries against that evidence. It never enumerates every possible rafsi spelling.
-Competing established bases retain separate virtual targets and groups. Missing assignment evidence supplies an unresolved analysis rather than a guessed match.
-All generated rows and query alternatives follow the ordinary search and work limits.
-Pattern search scans stored headwords and rafsi without expanding virtual conversions.
-
-Earlier packages without those fields do not supply conversion coverage. They require reconstruction from retained base records, not guessed field upgrades.
-The client exposes incomplete coverage and never uploads a local query silently to compensate.
-Derived package hashes authenticate package bytes, not the truth of their content. For a package from another peer, signed base records remain the evidence for recomputation.
 Virtual lookup requires its descriptor as well as its ID. An ID alone does not reveal the base preimage.
 Immutable event APIs remain restricted to signed `jve1:` events. A virtual lookup returns a derived candidate, never an invented signed event.
 

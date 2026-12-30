@@ -12,7 +12,7 @@ const RAW_ERROR =
 const savedPackages: [string, unknown][] = [
   [
     "a package with a null row",
-    { version: 2, snapshot: "sha256:" + "a".repeat(64), entries: [null] },
+    { search_view: "jve1:" + "a".repeat(64), version: 3, snapshot: "sha256:" + "a".repeat(64), entries: [null] },
   ],
   ["a stored null", null],
 ];
@@ -181,8 +181,9 @@ for (const [label, saved] of savedPackages) {
   });
 }
 
-/** One valid version 2 row for cukta, which claims the rafsi cuk. */
+/** One valid version 3 row for cukta, which claims the rafsi cuk. */
 const validRow = {
+  search_status: "active",
   event: "jve1:" + "1".repeat(64),
   word: { language: "jbo", spelling: "cukta" },
   language: "en",
@@ -197,25 +198,30 @@ const validRow = {
   attribution: null,
 };
 const validPackage = {
-  version: 2,
+  search_view: "jve1:" + "a".repeat(64),
+  version: 3,
   snapshot: "sha256:" + "a".repeat(64),
   entries: [validRow],
 };
 /** Ranks before the one-row valid package: same version, more rows. */
 const malformedPackage = {
-  version: 2,
+  search_view: "jve1:" + "a".repeat(64),
+  version: 3,
   snapshot: "sha256:" + "b".repeat(64),
   entries: [null, null],
 };
 
 const rowShapes: [string, Record<string, unknown>][] = [
   [
-    "a version 2 row with no rafsi",
+    "a version 3 row with no rafsi",
     {
-      version: 2,
+      search_view: "jve1:" + "a".repeat(64),
+      version: 3,
       snapshot: "sha256:" + "a".repeat(64),
       entries: [
         {
+          rafsi_complete: true,
+          search_status: "active",
           event: "jve1:" + "1".repeat(64),
           word: { language: "jbo", spelling: "cukta" },
           language: "en",
@@ -233,10 +239,12 @@ const rowShapes: [string, Record<string, unknown>][] = [
   [
     "a word object with an extra field",
     {
-      version: 2,
+      search_view: "jve1:" + "a".repeat(64),
+      version: 3,
       snapshot: "sha256:" + "a".repeat(64),
       entries: [
         {
+          search_status: "active",
           event: "jve1:" + "1".repeat(64),
           word: { language: "jbo", spelling: "cukta", extra: 1 },
           language: "en",
@@ -258,7 +266,8 @@ const rowShapes: [string, Record<string, unknown>][] = [
 rowShapes.push([
   "a word that the core does not accept",
   {
-    version: 2,
+    search_view: "jve1:" + "a".repeat(64),
+    version: 3,
     snapshot: "sha256:" + "a".repeat(64),
     entries: [{ ...validRow, word: { language: "jbo", spelling: " cukta" } }],
   },
@@ -267,7 +276,8 @@ rowShapes.push([
 // The search worker accepts this row, but the core cannot read the rafsi
 // when a page derives its pair ID.
 const loneSurrogatePackage = {
-  version: 2,
+  search_view: "jve1:" + "a".repeat(64),
+  version: 3,
   snapshot: "sha256:" + "a".repeat(64),
   entries: [{ ...validRow, rafsi: ["\ud800"] }],
 };
@@ -355,7 +365,7 @@ for (const [name, route, draft, control] of [
   }) => {
     await seed(
       page,
-      { version: 2, snapshot: "sha256:" + "a".repeat(64), entries: [null] },
+      { search_view: "jve1:" + "a".repeat(64), version: 3, snapshot: "sha256:" + "a".repeat(64), entries: [null] },
       draft,
     );
     await blockWorker(page);
@@ -373,10 +383,12 @@ test("settings shows a valid package count when the worker cannot start", async 
   page,
 }) => {
   await seed(page, {
-    version: 2,
+    search_view: "jve1:" + "a".repeat(64),
+    version: 3,
     snapshot: "sha256:" + "a".repeat(64),
     entries: [
       {
+        search_status: "active",
         event: "jve1:" + "1".repeat(64),
         word: { language: "jbo", spelling: "cukta" },
         language: "en",
@@ -402,7 +414,8 @@ test("the rafsi pair page reports a malformed package when the worker cannot sta
   page,
 }) => {
   await seed(page, {
-    version: 2,
+    search_view: "jve1:" + "a".repeat(64),
+    version: 3,
     snapshot: "sha256:" + "a".repeat(64),
     entries: [null],
   });
@@ -543,7 +556,8 @@ test("the rafsi page reports a lone-surrogate rafsi after an incomplete row", as
   // incomplete one: the worker accepts the later row, and the page derives
   // a pair ID from each rafsi that the pattern matches.
   await seed(page, {
-    version: 2,
+    search_view: "jve1:" + "a".repeat(64),
+    version: 3,
     snapshot: "sha256:" + "a".repeat(64),
     entries: [
       { ...validRow, rafsi_complete: false },
@@ -570,7 +584,8 @@ test("the meaning page reports a lone-surrogate event in the typed-word check", 
   await seed(
     page,
     {
-      version: 2,
+      search_view: "jve1:" + "a".repeat(64),
+      version: 3,
       snapshot: "sha256:" + "a".repeat(64),
       entries: [{ ...validRow, event: "\ud800" }],
     },
@@ -599,7 +614,8 @@ const zbasuRow = rowWith({
   rafsi: ["zba"],
 });
 const frPackage = {
-  version: 2,
+  search_view: "jve1:" + "a".repeat(64),
+  version: 3,
   snapshot: "sha256:" + "f".repeat(64),
   entries: [
     rowWith({
@@ -749,7 +765,9 @@ test("the lujvo builder reports a row with more than 64 rafsi and uses the valid
   );
 });
 
-const v1Row = {
+const incompleteRow = {
+  rafsi_complete: true,
+  search_status: "active",
   event: "jve1:" + "1".repeat(64),
   word: { language: "jbo", spelling: "cukta" },
   language: "fr",
@@ -758,13 +776,14 @@ const v1Row = {
   classification: { kind: "gismu", selmaho: [] },
   body: null,
 };
-const v2WithV1Rows = {
-  version: 2,
+const missingMetadata = {
+  search_view: "jve1:" + "a".repeat(64),
+  version: 3,
   snapshot: "sha256:" + "b".repeat(64),
-  entries: [v1Row, { ...v1Row, event: "jve1:" + "2".repeat(64) }],
+  entries: [incompleteRow, { ...incompleteRow, event: "jve1:" + "2".repeat(64) }],
 };
 
-test("the publish page reports a version 2 package of version 1 rows and keeps the valid one", async ({
+test("the publish page reports a package with incomplete rows and keeps the valid one", async ({
   page,
 }) => {
   await seed(
@@ -778,7 +797,7 @@ test("the publish page reports a version 2 package of version 1 rows and keeps t
       step: 5,
       rafsiClaims: [{ rafsi: "cuk", rationale: [] }],
     },
-    { fr: v2WithV1Rows },
+    { fr: missingMetadata },
   );
   await page.goto("/new/publish");
   const conflicts = page.getByRole("region", { name: "Known conflicts" });
@@ -786,10 +805,10 @@ test("the publish page reports a version 2 package of version 1 rows and keeps t
   await expect(conflicts).toContainText("cuk is also claimed by cukta");
 });
 
-test("settings reports a version 2 package of version 1 rows", async ({
+test("settings reports a package with incomplete rows", async ({
   page,
 }) => {
-  await seed(page, validPackage, undefined, { fr: v2WithV1Rows });
+  await seed(page, validPackage, undefined, { fr: missingMetadata });
   await page.goto("/preferences");
   await expect(page.getByText(INVALID)).toHaveCount(1);
   await expect(
@@ -798,13 +817,13 @@ test("settings reports a version 2 package of version 1 rows", async ({
 });
 
 for (const [label, row] of [
-  ["with rafsi but no issuer", { ...v1Row, language: "en", rafsi: ["cuk"] }],
+  ["with rafsi but no issuer", { ...incompleteRow, language: "en", rafsi: ["cuk"] }],
   [
     "with a rejected word and no issuer",
-    { ...v1Row, language: "en", word: { language: "jbo", spelling: " cukta" } },
+    { ...incompleteRow, language: "en", word: { language: "jbo", spelling: " cukta" } },
   ],
 ] as const)
-  test(`the rafsi pair page reports a version 2 row ${label}`, async ({
+  test(`the rafsi pair page reports a version 3 row ${label}`, async ({
     page,
   }) => {
     await seed(page, { ...validPackage, entries: [row] });
@@ -843,7 +862,8 @@ async function seedBuilt(
       const store = new LocalStore();
       await store.setPreferences({ searchMode: "local" });
       await store.put("packages", "en", {
-        version: 2,
+        search_view: "jve1:" + "a".repeat(64),
+        version: 3,
         snapshot: "sha256:" + "a".repeat(64),
         entries: [entry],
       });
@@ -920,7 +940,8 @@ test("an obsolete nearby lookup does not clear the current language's package", 
     };
   });
   const empty = {
-    version: 2,
+    search_view: "jve1:" + "a".repeat(64),
+    version: 3,
     snapshot: "sha256:" + "a".repeat(64),
     entries: [],
   };
@@ -965,7 +986,8 @@ async function seedRafsiHole(page: Page, draft?: Record<string, unknown>) {
       holed.rafsi = ["cku"];
       holed.rafsi.length = 2;
       await store.put("packages", "en", {
-        version: 2,
+        search_view: "jve1:" + "a".repeat(64),
+        version: 3,
         snapshot: "sha256:" + "a".repeat(64),
         entries: [holed, zbasu],
       });
@@ -976,7 +998,8 @@ async function seedRafsiHole(page: Page, draft?: Record<string, unknown>) {
         plain_text: text,
       });
       await store.put("packages", "fr", {
-        version: 2,
+        search_view: "jve1:" + "a".repeat(64),
+        version: 3,
         snapshot: "sha256:" + "f".repeat(64),
         entries: [
           french({ ...cukta, rafsi: ["cku"] }, "livre"),
@@ -1542,11 +1565,12 @@ test("a valid first English pair with an invalid last row selects valid French o
     // English count, and lujvo builder saves French evidence instead of English.
     await seed(
       page,
-      { version: 2, snapshot: "sha256:" + "a".repeat(64), entries: badEntries },
+      { search_view: "jve1:" + "a".repeat(64), version: 3, snapshot: "sha256:" + "a".repeat(64), entries: badEntries },
       { ...lujvoDraft, spelling: "ckuzba" },
       {
         fr: {
-          version: 2,
+          search_view: "jve1:" + "a".repeat(64),
+          version: 3,
           snapshot: "sha256:" + "b".repeat(64),
           entries: [frenchRow, frenchZbasu],
         },
@@ -1591,7 +1615,8 @@ test("a valid first English pair with an invalid last row selects valid French o
       await new LocalStore().delete("packages", "fr");
     });
     await seed(page, {
-      version: 2,
+      search_view: "jve1:" + "a".repeat(64),
+      version: 3,
       snapshot: "sha256:" + "a".repeat(64),
       entries: badEntries,
     });
@@ -1615,6 +1640,7 @@ test("saved shapes rejects an invalid attribution source in Settings and saves F
     gloss: string,
     over: Record<string, unknown> = {},
   ) => ({
+    search_status: "active",
     event: "jve1:" + ordinal.toString(16).padStart(64, "0"),
     word: { language: "jbo", spelling },
     language,
@@ -1630,7 +1656,8 @@ test("saved shapes rejects an invalid attribution source in Settings and saves F
     ...over,
   });
   const english = {
-    version: 2,
+    search_view: "jve1:" + "a".repeat(64),
+    version: 3,
     snapshot: "sha256:" + "a".repeat(64),
     entries: [
       row(1, "cukta", ["cku"], "en", "bad English source", {
@@ -1641,7 +1668,8 @@ test("saved shapes rejects an invalid attribution source in Settings and saves F
     ],
   };
   const french = {
-    version: 2,
+    search_view: "jve1:" + "a".repeat(64),
+    version: 3,
     snapshot: "sha256:" + "b".repeat(64),
     entries: [
       row(4, "cukta", ["cku"], "fr", "valid French source"),
@@ -1705,6 +1733,7 @@ test("saved shapes rejects probe-filled sparse lists as invalid before budgets, 
       String("/src/model/typed-headword.ts")
     );
     const makeRow = (ordinal: number) => ({
+      search_status: "active",
       event: "jve1:" + (ordinal + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling: "cukta" },
       language: "en",
@@ -1718,7 +1747,7 @@ test("saved shapes rejects probe-filled sparse lists as invalid before budgets, 
       rafsi_complete: true,
       attribution: null,
     });
-    const stamp = { version: 2, snapshot: "sha256:" + "a".repeat(64) };
+    const stamp = { version: 3, search_view:"jve1:"+"a".repeat(64), snapshot: "sha256:" + "a".repeat(64) };
     const sparseWithProbes = (len: number, make: (i: number) => unknown) => {
       const list: unknown[] = [];
       list.length = len;
@@ -2012,6 +2041,7 @@ test("saved shapes reject later-row list holes and over-cap lists before the req
       );
       const { SearchRequestBudget, searchMetrics } = await import(searchUrl);
     const makeRow = (n: number, extra: Record<string, unknown> = {}) => ({
+      search_status: "active",
       event: "jve1:" + (n + 1).toString(16).padStart(64, "0"),
       word: { language: "jbo", spelling: "cukta" },
       language: "en",
@@ -2026,7 +2056,7 @@ test("saved shapes reject later-row list holes and over-cap lists before the req
       attribution: null,
       ...extra,
     });
-    const stamp = { version: 2, snapshot: "sha256:" + "a".repeat(64) };
+    const stamp = { version: 3, search_view:"jve1:"+"a".repeat(64), snapshot: "sha256:" + "a".repeat(64) };
     const classify = async (fn: () => Promise<unknown> | unknown) => {
       try {
         await fn();
@@ -2167,10 +2197,12 @@ test("saved shapes reject non-plain attribution dates on warm reuse and enforce 
     const dbName = "saved-shapes-proto-r5";
     const store = new LocalStore(dbName);
     const makePkg = (language: string, dates: unknown = {}) => ({
-      version: 2,
+      search_view: "jve1:" + "a".repeat(64),
+      version: 3,
       snapshot: "sha256:" + "a".repeat(64),
       entries: [
         {
+          search_status: "active",
           event: "jve1:" + "1".repeat(64),
           word: { language: "jbo", spelling: "cukta" },
           language,
@@ -2347,8 +2379,7 @@ test("lujvo ordinary Add selects a fitting alias spelling in either row order an
   };
   const makeEntry = async (spelling: string, index: number, text: string) => ({
     event: "jve1:" + index.toString(16).padStart(64, "0"),
-    word: { language: "jbo" as const, spelling },
-    language: "en",
+    spelling,
     glosses: [{ language: "en", text, sense: null }],
     plain_text: text,
     classification: { kind: "cmevla" as const, selmaho: [] as string[] },
@@ -2374,7 +2405,8 @@ test("lujvo ordinary Add selects a fitting alias spelling in either row order an
     const partBody = JSON.stringify(rows);
     const partHash = await hashJson(partBody);
     const pkgBody = JSON.stringify({
-      version: 2,
+      version: 3,
+      morphology: {id:"https://github.com/int19h/jbovlacku/blob/main/docs/morphology.md#extended-lujvo",version:"4"},
       language: "en",
       snapshot,
       search_view: view,
@@ -2384,7 +2416,7 @@ test("lujvo ordinary Add selects a fitting alias spelling in either row order an
     });
     const pkgHash = await hashJson(pkgBody);
     const descriptor = {
-      version: 2,
+      version: 3,
       language: "en",
       hash: pkgHash,
       bytes: Buffer.byteLength(pkgBody),
@@ -2397,7 +2429,7 @@ test("lujvo ordinary Add selects a fitting alias spelling in either row order an
         ? JSON.stringify({
             snapshot,
             view,
-            packages: [],
+            packages: [descriptor],
             package_versions: [descriptor],
           })
         : path.endsWith("/packages/en")
@@ -2498,8 +2530,7 @@ test("lujvo overlong exact hit labels the 128-byte limit without rescanning entr
     const rows = await Promise.all(
       spellings.map(async (sp, i) => ({
         event: "jve1:" + (i + 1).toString(16).padStart(64, "0"),
-        word: { language: "jbo" as const, spelling: sp },
-        language: "en",
+        spelling: sp,
         glosses: [{ language: "en", text: "shared book", sense: null }],
         plain_text: "shared book",
         classification: { kind: "cmevla" as const, selmaho: [] as string[] },
@@ -2525,14 +2556,15 @@ test("lujvo overlong exact hit labels the 128-byte limit without rescanning entr
       });
     }
     const pkgBody = JSON.stringify({
-      version: 2,
+      version: 3,
+      morphology: {id:"https://github.com/int19h/jbovlacku/blob/main/docs/morphology.md#extended-lujvo",version:"4"},
       language: "en",
       snapshot,
       search_view: view,
       parts: parts.map(({ data: _d, ...meta }) => meta),
     });
     const descriptor = {
-      version: 2,
+      version: 3,
       language: "en",
       hash: await hashJson(pkgBody),
       bytes: Buffer.byteLength(pkgBody),
@@ -2544,7 +2576,7 @@ test("lujvo overlong exact hit labels the 128-byte limit without rescanning entr
         ? JSON.stringify({
             snapshot,
             view,
-            packages: [],
+            packages: [descriptor],
             package_versions: [descriptor],
           })
         : path.endsWith("/packages/en")
@@ -2673,4 +2705,48 @@ test("a valid rafsi pair URL shows Shared core unavailable immediately when Wasm
     markManifestArrived();
     releaseManifest();
   }
+});
+
+test("saved shapes treats a different package format as absent on every page", async ({ page }) => {
+  const old = { version: 2, snapshot: "sha256:" + "a".repeat(64), entries: [] };
+  await seed(page, old, undefined, { fr: old });
+  await page.route("**/api/v1/manifest", async route => {
+    const response = await route.fetch();
+    const manifest = await response.json();
+    manifest.packages.push({ ...manifest.packages[0], language: "de" });
+    await route.fulfill({ response, json: manifest });
+  });
+  const main = page.locator("main");
+  for (const path of ["/", "/search", "/search?q=klama&lang=en"]) {
+    await page.goto(path);
+    await expect(page.getByLabel("Definition language", { exact: true }).locator('option[value="de"]')).toHaveCount(1);
+    await expect(main).toContainText(path.includes("?") ? "Include retired results" : "Recent submissions");
+    await expect(main).toContainText("Add it");
+    await expect(main).not.toContainText(INVALID);
+    if (!path.includes("?"))
+      await expect(main).toContainText("No downloaded search package for English");
+  }
+  await page.unroute("**/api/v1/manifest");
+  await page.goto("/new/meaning");
+  await page.getByLabel("Lojban word", { exact: true }).fill("cukta");
+  await page.getByLabel("Meaning", { exact: true }).fill("book");
+  await expect(page.getByLabel("Language", { exact: true }).locator('option[value="fr"]')).toHaveCount(0);
+  await expect(main).toContainText("No usable local package");
+  await expect(main).toContainText("no local package");
+  await expect(main).not.toContainText(INVALID);
+
+  await blockDownloads(page);
+  await page.goto("/rafsi/cuk");
+  await expect(main).toContainText("Rafsi lookup needs a usable search package");
+  await expect(main).not.toContainText(INVALID);
+  await page.unroute("**/api/v1/manifest");
+  await page.goto("/preferences");
+  await page.getByLabel("Download a package").selectOption("en");
+  await expect(main).not.toContainText(INVALID);
+  await expect(main.getByText("Refresh English")).toHaveCount(0);
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  await expect(main).toContainText("version 3");
+  await page.goto("/search?q=cukta&lang=en");
+  await expect(main).toContainText("cukta");
+  await expect(main).not.toContainText("No downloaded search package");
 });
