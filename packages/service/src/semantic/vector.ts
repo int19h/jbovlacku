@@ -16,15 +16,17 @@ function checkUnitVector(vector: Float32Array, dimension: number): void {
   if (!(vector instanceof Float32Array) || vector.length !== dimension)
     throw new SemanticError(400, "vector", "The vector length is invalid.");
   let squared = 0;
-  for (const value of vector) {
-    if (!Number.isFinite(value))
-      throw new SemanticError(
-        400,
-        "vector",
-        "The vector contains a nonfinite value.",
-      );
-    squared += value * value;
-  }
+  for (const value of vector) squared += value * value;
+  checkNorm(squared);
+}
+
+function checkNorm(squared: number): void {
+  if (!Number.isFinite(squared))
+    throw new SemanticError(
+      400,
+      "vector",
+      "The vector contains a nonfinite value.",
+    );
   if (Math.abs(Math.sqrt(squared) - 1) > UNIT_NORM_TOLERANCE)
     throw new SemanticError(
       400,
@@ -81,11 +83,7 @@ export function vectorBytes(
   return bytes;
 }
 
-/** Retained artifacts must already have unit norm. Never repair their bytes. */
-export function vectorFromBytes(
-  bytes: Uint8Array,
-  dimension: number,
-): Float32Array {
+function encodedVector(bytes: Uint8Array, dimension: number): DataView {
   checkDimension(dimension);
   if (!(bytes instanceof Uint8Array) || bytes.byteLength !== dimension * 4)
     throw new SemanticError(
@@ -93,7 +91,33 @@ export function vectorFromBytes(
       "vector",
       "The encoded vector length is invalid.",
     );
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+}
+
+/** Check the stored vector and score it without a temporary float array. */
+export function storedDistance(
+  bytes: Uint8Array,
+  query: Float32Array,
+  querySquared: number,
+): number {
+  const view = encodedVector(bytes, query.length);
+  let dot = 0;
+  let squared = 0;
+  for (let i = 0; i < query.length; i++) {
+    const value = view.getFloat32(i * 4, true);
+    dot += query[i] * value;
+    squared += value * value;
+  }
+  checkNorm(squared);
+  return Math.max(0, Math.min(2, 1 - dot / Math.sqrt(querySquared * squared)));
+}
+
+/** Retained artifacts must already have unit norm. Never repair their bytes. */
+export function vectorFromBytes(
+  bytes: Uint8Array,
+  dimension: number,
+): Float32Array {
+  const view = encodedVector(bytes, dimension);
   const vector = new Float32Array(dimension);
   for (let i = 0; i < dimension; i++) vector[i] = view.getFloat32(i * 4, true);
   checkUnitVector(vector, dimension);
