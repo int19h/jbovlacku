@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { corePath } from "./helpers.ts";
 
 test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -226,7 +227,9 @@ test("body reads preserve browser drafts with deep private logs", async ({
   page,
 }) => {
   await seed(page);
-  const outcome = await page.evaluate(async () => {
+  const outcome = await page.evaluate(async (corePath) => {
+    const { initializeCore } = await import(corePath);
+    await initializeCore();
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const { draftToBody, normalizeDraft, referenceFields } = await import(
       String("/src/model/draft.ts")
@@ -243,9 +246,7 @@ test("body reads preserve browser drafts with deep private logs", async ({
           id: "deep",
           key: "definition",
           state: "done",
-          log: JSON.parse(
-            `{"unknown":${"[".repeat(10000)}0${"]".repeat(10000)}}`,
-          ),
+          log_json: `{"unknown":${"[".repeat(10000)}0${"]".repeat(10000)}}`,
         },
       ],
     };
@@ -261,15 +262,18 @@ test("body reads preserve browser drafts with deep private logs", async ({
     );
     return {
       unchanged,
+      keptLog:
+        normalized.ai?.records[0].log_json === draft.ai.records[0].log_json,
       stableKeys: problems.every((problem: any) =>
         keys.has(problem.richFieldKey),
       ),
       savedNotes: draft.formation.sources[0].notes,
       loadedNotes: normalized.formation!.sources[0].notes,
     };
-  });
+  }, corePath);
   expect(outcome).toEqual({
     unchanged: true,
+    keptLog: true,
     stableKeys: true,
     savedNotes: [],
     loadedNotes: [["An edited note."]],

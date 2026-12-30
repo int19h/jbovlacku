@@ -7,6 +7,7 @@ test.afterEach(async ({ page }) => {
 });
 
 const source = (language = "en", name = "English") => ({
+  id: `s${crypto.randomUUID()}`,
   language,
   name,
   word: "",
