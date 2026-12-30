@@ -3213,6 +3213,10 @@ test("place conversions and converted cards isolate author glosses and text in b
   await page.getByText("Place conversions", { exact: true }).click();
   const convRow = page.locator(".word-head details .body p").first();
   await expect(convRow.locator("bdi[lang='ar']")).toHaveText([rtlGloss, senseText]);
+  await page.goto("/word/klama?lang=en");
+  await settledWord(page);
+  await page.locator("#place-conversions summary").click();
+  await expect(page.locator("#place-conversions bdi[lang=ar]")).toHaveText([rtlGloss, senseText]);
 });
 
 test("exact conversion aligns site omission notice and personal failure details and retry with definition page", async ({ page }) => {
