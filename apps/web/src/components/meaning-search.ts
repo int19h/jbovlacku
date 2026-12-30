@@ -9,7 +9,6 @@ import {
   RequestError,
   getCapabilities,
   getManifest,
-  getPreferredView,
   loadDefinition,
   selfPeer,
 } from "../data/api.ts";
@@ -54,13 +53,17 @@ interface SavedMeaning {
   count: number;
   displayed: { position: number; hit: SearchHit }[];
 }
-function savedMeaning(query: string, language: string): SavedMeaning | null {
+function savedMeaning(
+  query: string,
+  language: string,
+  choice: string | null,
+): SavedMeaning | null {
   const saved = history.state?.dictionaryMeaning as SavedMeaning | undefined;
   if (
     !saved ||
     saved.query !== query ||
     saved.language !== language ||
-    saved.choice !== getPreferredView() ||
+    saved.choice !== choice ||
     !hashId(saved.snapshot) ||
     !eventId(saved.view) ||
     !hashId(saved.profile) ||
@@ -106,6 +109,7 @@ export async function meaningSearchGroup(
   query: string,
   language: string,
   pinned: SemanticContext | null,
+  choice: string | null,
   app: App,
   context: RenderContext,
   renderHit: (hit: SearchHit, source: SemanticContext) => HTMLElement,
@@ -164,7 +168,7 @@ export async function meaningSearchGroup(
   try {
     let saved =
       !context.update?.depth && (context.restoringHistory || context.readRetryAttempt || context.again)
-        ? savedMeaning(query, language)
+        ? savedMeaning(query, language, choice)
         : null;
     const consented = (provider: string, scope: string) =>
       meaningSearchConsented(app, provider, scope);
@@ -186,7 +190,7 @@ export async function meaningSearchGroup(
       if (pinned) source = pinned;
       else {
         const manifest = context.update?.manifest ?? await getManifest({ signal });
-        const view = getPreferredView() ?? manifest.view;
+        const view = choice ?? manifest.view;
         if (!view || !eventId(view)) return;
         source = { snapshot: manifest.snapshot, view };
       }
@@ -270,7 +274,7 @@ export async function meaningSearchGroup(
               query,
               language,
               ...source,
-              choice: getPreferredView(),
+              choice,
               profile: profile.id,
               profileInfo: profile,
               provider,
