@@ -896,7 +896,7 @@ test("a resumed load checks fresh heads even when its saved pages close the prev
 
 for (const scenario of ["conflict", "quota", "missing found", "missing still", "cached success", "cached failure", "leave", "overlap",
   "complete elsewhere", "cancel after commit", "first read", "first read with subscriber", "saved page record",
-  "discard before heads arrive", "completion before heads arrive", "503 after known heads", "saved gap keeps notice"]) {
+  "discard before heads arrive", "completion before heads arrive", "503 after known heads", "saved gap keeps notice", "discard during a home read"]) {
   test(`history interruption and refresh: ${scenario}`, async ({ page }) => {
     await openHarness(page);
     const result = await page.evaluate(async ({ corePath, scenario }) => {
@@ -985,6 +985,28 @@ for (const scenario of ["conflict", "quota", "missing found", "missing still", "
       }
       await own.registers();
       set("2", [a, b]);
+      if (scenario === "discard during a home read") {
+        const c = core.createEvent(seed, [a.id], "3".repeat(32), action("3"), null).envelope;
+        await store.queueGroup([{
+          id: c.id, identity, transport: JSON.stringify({ envelope: c, body: null }),
+          group: c.id, order: 0, peers: {}, recipients: {}, stopped: true,
+        }]);
+        let requested!: () => void;
+        const entered = new Promise<void>((resolve) => { requested = resolve; });
+        hold = (signal) => {
+          requested();
+          return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+        };
+        own.invalidate();
+        const interrupted = own.registers();
+        await entered;
+        await store.discardOutbox(c.id);
+        hold = undefined;
+        own.invalidate();
+        const updated = await own.registers();
+        await interrupted;
+        return { complete: updated?.complete ?? false, notice };
+      }
       if (scenario.endsWith("before heads arrive") || scenario === "503 after known heads") {
         const other = new LocalStore(scenario);
         if (scenario === "503 after known heads") latest = pin("1");
@@ -1121,6 +1143,8 @@ for (const scenario of ["conflict", "quota", "missing found", "missing still", "
     else if (scenario === "saved gap keeps notice")
       expect(result).toMatchObject({ completed: false, signed: false,
         notice: { saved: 1, cause: expect.any(String) }, visibleChoice: null });
+    else if (scenario === "discard during a home read")
+      expect(result).toMatchObject({ complete: true, notice: null });
     else if (scenario === "saved page record")
       expect(result).toMatchObject({ success: true, rewrites: 0 });
     else if (scenario.startsWith("missing"))

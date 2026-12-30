@@ -291,9 +291,11 @@ export class OwnState {
   /** Reads the history again, for a change of the saved records. */
   invalidate(change: OwnChange = {}, keep?: OwnRead) {
     if (this.cache !== keep) {
+      const identity = this.cache && this.loadStatus?.stop && historyBlocked(this.loadStatus)
+        ? this.session.identity : null;
       this.cache?.controller.abort();
-      this.cache = null;
       if (this.offline()) this.stopAncestor();
+      this.cache = identity ? this.read(identity) : null;
     }
     for (const listener of [...this.listeners])
       notifyListener(listener, change);
