@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { corePath, fixture } from "./helpers.ts";
-import { deliver, Signatory } from "./retire-rig.ts";
+import { deliver, Signatory, startCore } from "./retire-rig.ts";
 
 test.afterEach(async ({ page }) => {
   // Remove handlers before page closure without waiting for held requests.
@@ -2821,6 +2821,7 @@ test("an allowed meaning search keeps its first rows on late expiry", async ({ p
 
 for (const interrupted of [false, true]) {
   test(`an updated search leaves old meaning hits behind when ${interrupted ? "the reader leaves early" : "the new query fails"}`, async ({ page }) => {
+    await startCore();
     const state = await meaningService(page, 2);
     state.expireDefinitions = true;
     state.failIndices = [1];

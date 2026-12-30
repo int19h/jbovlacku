@@ -257,6 +257,7 @@ async function start() {
     const readerFocus = watchReaderFocus(main, signal);
     const place = update?.depth && watchPlace(signal);
     // The page keeps its height and its scroll position while it reads again.
+    document.documentElement.style.overflowAnchor = place ? "none" : "";
     main.style.flexBasis = again || place ? `${main.offsetHeight}px` : "";
     main.replaceChildren();
     main.className = "";

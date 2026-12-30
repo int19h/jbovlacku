@@ -11,9 +11,7 @@ const redraw = (patch: Record<string, unknown>) =>
 
 /** Consume the retry marker once, so success and later visits start fresh. */
 export function takeReadRetryAttempt(): number {
-  const state = history.state;
-  if (!state || typeof state !== "object" || !(stateKey in state)) return 0;
-  const retry = state[stateKey];
+  const retry = history.state?.[stateKey];
   if (!retry) return 0;
   rememberState({ [stateKey]: null });
   return retry?.target === currentTarget() &&
