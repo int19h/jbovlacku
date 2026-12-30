@@ -16,7 +16,6 @@ import {
   languageTag,
   lexicalKinds,
   type PackageEntry,
-  type PackageRow,
 } from "../model/types.ts";
 
 export const INVALID_PACKAGE_MESSAGE =
@@ -397,10 +396,6 @@ export function requireSavedRowLists(
   }
 }
 
-export function hasPackageMetadata(entry: PackageEntry): entry is PackageRow {
-  return "issuer" in entry;
-}
-
 /** Whether a string fits within 128 UTF-8 bytes and contains no lone surrogate. */
 export function fitsComponentSpelling(spelling: string): boolean {
   const len = spelling.length;
@@ -444,8 +439,7 @@ export function rafsiPair(word: string, rafsi: string): string | null {
 export function savedRafsiUnion() {
   const words = new Map<string, readonly string[] | Set<string>>();
   return (id: string, entry: PackageEntry) => {
-    if (!("issuer" in entry)) return;
-    const { rafsi } = entry as PackageRow;
+    const { rafsi } = entry;
     if (!rafsi.length) return;
     const existing = words.get(id);
     if (existing === undefined) {
@@ -488,26 +482,19 @@ export function fitsSavedComponent(component: {
   );
 }
 
-export class OldPackageError extends PackageValidationError {}
-
+export const PACKAGE_VERSION = 3;
 const PACKAGE_FIELDS = ["snapshot", "entries", "version", "search_view"];
 
-/** Read a package header. An absent value gives null. */
+/** Read a package header. Missing packages and other formats count as absent. */
 export function savedPackage(
   value: unknown,
   language?: string,
 ): CachedPackage | null {
   if (value === undefined) return null;
   if (!isRecord(value)) throw new PackageValidationError();
-  if (
-    value.version === 1 ||
-    value.version === 2 ||
-    (value.version === undefined && Array.isArray(value.entries))
-  )
-    throw new OldPackageError("Download a new search package in Settings.");
+  if (value.version !== PACKAGE_VERSION) return null;
   if (
     (language !== undefined && !languageTag(language)) ||
-    value.version !== 3 ||
     !fields(value, PACKAGE_FIELDS) ||
     !eventId(value.search_view) ||
     !hashId(value.snapshot) ||
@@ -584,7 +571,7 @@ export function savedRow(
   listsVerified = false,
   checked?: SavedRowListCache,
   hints?: RowReaderHints,
-): PackageRow {
+): PackageEntry {
   const cleanProto = hints?.cleanProto ?? false;
   const structured = hints?.structured ?? false;
   requireSavedRowLists(
@@ -624,7 +611,7 @@ export function savedRow(
     !STATUSES.has(entry.search_status)
   )
     throw new PackageValidationError();
-  return entry as unknown as PackageRow;
+  return entry as unknown as PackageEntry;
 }
 
 const OBJECT_PROTO = Object.prototype;
@@ -643,7 +630,7 @@ function validateStructuredRow(
   language: string,
   checked: SavedRowListCache,
   hints: RowReaderHints,
-): entry is PackageRow {
+): entry is PackageEntry {
   if (!isRecord(entry)) return false;
   const names = Object.hasOwn(entry, "conversions")
     ? CONVERTIBLE_FIELDS
@@ -920,15 +907,15 @@ export function savedWordIdBatcher<T>(onItem: (item: T, id: string) => void) {
 
 /** Check rafsi claim unions by canonical core word ID in small core batches. */
 export function savedRafsiClaims(
-  onEntry?: (entry: PackageRow, id: string) => void,
+  onEntry?: (entry: PackageEntry, id: string) => void,
 ) {
   const countRafsi = savedRafsiUnion();
-  const batch = savedWordIdBatcher<PackageRow>((entry, id) => {
+  const batch = savedWordIdBatcher<PackageEntry>((entry, id) => {
     countRafsi(id, entry);
     onEntry?.(entry, id);
   });
   return {
-    add(entry: PackageRow) {
+    add(entry: PackageEntry) {
       if (!entry.rafsi.length) return;
       batch.add(entry.word.spelling, entry);
     },

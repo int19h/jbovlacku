@@ -385,7 +385,7 @@ Later reads in that page fail until the page reloads.
 `LocalStore.listPackages` reads all stored packages without revision markers and supplies no reuse evidence.
 A missing legacy revision supplies no reuse evidence.
 A page uses a freshly read package only after the package header, storage-key language tag, and every row pass validation for that language. No whole-package verdict is persisted in storage.
-Settings, the rafsi pair route, the `/rafsi` and `/claim` lookups, the Meaning typed-word check, and the wizard conflict inventory apply the full package and row rules on the main thread without a request budget. Those rules include exact field sets, strictly ascending event order, version 2 attribution shapes, `search_status` and `search_view` pairing, spelling checks, dense list shapes, and rafsi claim limits.
+Settings, the rafsi pair route, the `/rafsi` and `/claim` lookups, the Meaning typed-word check, and the wizard conflict inventory apply the full package and row rules on the main thread without a request budget. Those rules include exact field sets, strictly ascending event order, attribution shapes, `search_status` and `search_view` pairing, spelling checks, dense list shapes, and rafsi claim limits.
 Search and Meaning nearby check only the package header, storage-key language tag, dense list shapes, and row field shapes on the main thread during client transfer (lujvo part lookup searches a package that already passed the wizard inventory).
 The search worker then applies the full package and row rules (including spellings, rafsi claim limits, exact field sets, strictly ascending event order, and `search_status` and `search_view` pairing) under the request budget after the list-shape pass before returning results.
 A failed download leaves the saved package and revision unchanged.
@@ -555,7 +555,7 @@ For virtual rows, receipt and eligibility checks resolve their authenticated bas
 Local ordering uses view-bound evidence in version 3 packages from the same snapshot. It follows the same eligibility and retired-results rules.
 
 A package without status for the chosen view cannot establish known words in that view. The page puts Definitions first when it cannot establish the query words.
-One notice explains the missing status. For an older package, it links to Settings to download a new package.
+One notice explains the missing status.
 For a package that covers another view, it links to Settings to use server search. Local search keeps the query in the browser.
 For the selected view, known retired definitions only match when “Include retired results” is on.
 A stronger retired match can supply the preview when the filter includes it. Both online and downloaded rows label a retired preview “Retired result”.
@@ -2836,7 +2836,9 @@ An empty list allows the spelling without a gloss. An absent key supplies neithe
 The package contains no virtual records. A reader needs the signed base to verify a conversion.
 
 The browser saves a checked package only after the last part passes. A failed refresh leaves the earlier package in place.
-Local search asks readers with an older format to download again in Settings. It sends no query for that upgrade.
+A saved package in another format counts as absent. Local mode uses the server when a package is absent.
+Settings offers Download for that language. A complete download replaces the old copy.
+Language lists use the IndexedDB version index so that they can skip other formats without loading every package.
 
 ## 12. Admission, privacy, and rendering
 

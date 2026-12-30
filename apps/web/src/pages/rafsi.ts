@@ -44,7 +44,7 @@ import { forgetWord, getPreferredView, getWord, loadRecord } from "../data/api.t
 import { createApproval } from "../lib/approval.ts";
 import { previewAgain, signingTurn } from "../app/signing-turn.ts";
 import { needsKey } from "../components/needs-key.ts";
-import type { PackageRow, RafsiBody } from "../model/types.ts";
+import type { PackageEntry, RafsiBody } from "../model/types.ts";
 import { identityLink } from "../components/attribution.ts";
 import {
   PERSONAL_NOT_READY_REASON,
@@ -141,7 +141,7 @@ export async function wordsWithRafsi(
     app.session.preferences.definitionLanguage,
   ]);
   if (app.session.storageAvailable)
-    for (const key of await app.store.keys("packages").catch(() => []))
+    for (const key of await app.store.packageLanguages().catch(() => []))
       languages.add(key);
   const found = new Map<string, RafsiWord>();
   const identities = new Map<string, string>();
@@ -788,7 +788,7 @@ async function resolvePair(
   async function pick(language: string) {
     try {
       let found: RafsiWord | undefined;
-      const match = (entry: PackageRow, id: string) => {
+      const match = (entry: PackageEntry, id: string) => {
         if (found) return;
         for (const rafsi of entry.rafsi)
           if (rafsiPairId(id, rafsi) === pair) {
@@ -826,7 +826,7 @@ async function resolvePair(
   if (coreReady && !(await coreReady)) return null;
   if (first) return first;
   if (app.session.storageAvailable)
-    for (const key of await app.store.keys("packages").catch(() => [])) {
+    for (const key of await app.store.packageLanguages().catch(() => [])) {
       if (key === preferred) continue;
       const other = await pick(key);
       if (coreReady && !(await coreReady)) return null;

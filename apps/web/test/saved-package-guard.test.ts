@@ -765,7 +765,7 @@ test("the lujvo builder reports a row with more than 64 rafsi and uses the valid
   );
 });
 
-const v1Row = {
+const incompleteRow = {
   rafsi_complete: true,
   search_status: "active",
   event: "jve1:" + "1".repeat(64),
@@ -776,14 +776,14 @@ const v1Row = {
   classification: { kind: "gismu", selmaho: [] },
   body: null,
 };
-const v2WithV1Rows = {
+const missingMetadata = {
   search_view: "jve1:" + "a".repeat(64),
   version: 3,
   snapshot: "sha256:" + "b".repeat(64),
-  entries: [v1Row, { ...v1Row, event: "jve1:" + "2".repeat(64) }],
+  entries: [incompleteRow, { ...incompleteRow, event: "jve1:" + "2".repeat(64) }],
 };
 
-test("the publish page reports a version 3 package of version 1 rows and keeps the valid one", async ({
+test("the publish page reports a package with incomplete rows and keeps the valid one", async ({
   page,
 }) => {
   await seed(
@@ -797,7 +797,7 @@ test("the publish page reports a version 3 package of version 1 rows and keeps t
       step: 5,
       rafsiClaims: [{ rafsi: "cuk", rationale: [] }],
     },
-    { fr: v2WithV1Rows },
+    { fr: missingMetadata },
   );
   await page.goto("/new/publish");
   const conflicts = page.getByRole("region", { name: "Known conflicts" });
@@ -805,10 +805,10 @@ test("the publish page reports a version 3 package of version 1 rows and keeps t
   await expect(conflicts).toContainText("cuk is also claimed by cukta");
 });
 
-test("settings reports a version 3 package of version 1 rows", async ({
+test("settings reports a package with incomplete rows", async ({
   page,
 }) => {
-  await seed(page, validPackage, undefined, { fr: v2WithV1Rows });
+  await seed(page, validPackage, undefined, { fr: missingMetadata });
   await page.goto("/preferences");
   await expect(page.getByText(INVALID)).toHaveCount(1);
   await expect(
@@ -817,10 +817,10 @@ test("settings reports a version 3 package of version 1 rows", async ({
 });
 
 for (const [label, row] of [
-  ["with rafsi but no issuer", { ...v1Row, language: "en", rafsi: ["cuk"] }],
+  ["with rafsi but no issuer", { ...incompleteRow, language: "en", rafsi: ["cuk"] }],
   [
     "with a rejected word and no issuer",
-    { ...v1Row, language: "en", word: { language: "jbo", spelling: " cukta" } },
+    { ...incompleteRow, language: "en", word: { language: "jbo", spelling: " cukta" } },
   ],
 ] as const)
   test(`the rafsi pair page reports a version 3 row ${label}`, async ({
@@ -2705,4 +2705,48 @@ test("a valid rafsi pair URL shows Shared core unavailable immediately when Wasm
     markManifestArrived();
     releaseManifest();
   }
+});
+
+test("saved shapes treats a different package format as absent on every page", async ({ page }) => {
+  const old = { version: 2, snapshot: "sha256:" + "a".repeat(64), entries: [] };
+  await seed(page, old, undefined, { fr: old });
+  await page.route("**/api/v1/manifest", async route => {
+    const response = await route.fetch();
+    const manifest = await response.json();
+    manifest.packages.push({ ...manifest.packages[0], language: "de" });
+    await route.fulfill({ response, json: manifest });
+  });
+  const main = page.locator("main");
+  for (const path of ["/", "/search", "/search?q=klama&lang=en"]) {
+    await page.goto(path);
+    await expect(page.getByLabel("Definition language", { exact: true }).locator('option[value="de"]')).toHaveCount(1);
+    await expect(main).toContainText(path.includes("?") ? "Include retired results" : "Recent submissions");
+    await expect(main).toContainText("Add it");
+    await expect(main).not.toContainText(INVALID);
+    if (!path.includes("?"))
+      await expect(main).toContainText("No downloaded search package for English");
+  }
+  await page.unroute("**/api/v1/manifest");
+  await page.goto("/new/meaning");
+  await page.getByLabel("Lojban word", { exact: true }).fill("cukta");
+  await page.getByLabel("Meaning", { exact: true }).fill("book");
+  await expect(page.getByLabel("Language", { exact: true }).locator('option[value="fr"]')).toHaveCount(0);
+  await expect(main).toContainText("No usable local package");
+  await expect(main).toContainText("no local package");
+  await expect(main).not.toContainText(INVALID);
+
+  await blockDownloads(page);
+  await page.goto("/rafsi/cuk");
+  await expect(main).toContainText("Rafsi lookup needs a usable search package");
+  await expect(main).not.toContainText(INVALID);
+  await page.unroute("**/api/v1/manifest");
+  await page.goto("/preferences");
+  await page.getByLabel("Download a package").selectOption("en");
+  await expect(main).not.toContainText(INVALID);
+  await expect(main.getByText("Refresh English")).toHaveCount(0);
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  await expect(main).toContainText("version 3");
+  await page.goto("/search?q=cukta&lang=en");
+  await expect(main).toContainText("cukta");
+  await expect(main).not.toContainText("No downloaded search package");
 });

@@ -711,7 +711,7 @@ test("rafsi package rows group accent displays by word ID in the real worker", a
         storageAvailable: true,
       },
       store: {
-        keys: async () => ["en"],
+        packageLanguages: async () => ["en"],
         get: async () => cached,
         packageRevisionOf: async () => undefined,
         put: async () => true,
