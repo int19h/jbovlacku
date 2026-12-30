@@ -24,8 +24,10 @@ export interface EvaluationSession {
     word: string,
     reviewers?: number,
     groups?: ConversionGroup[],
+    signal?: AbortSignal,
+    inputs?: Promise<WordInputs>,
   ): Result<any>;
-  rankingBase(): Result<string>;
+  rankingBase(): Result<string | { id: string; text: null }>;
   rankingInputs(word: string, groups?: ConversionGroup[]): Result<WordInputs>;
   fork(options: EvaluationSessionOptions): Result<EvaluationBuilder>;
   checkpoint(binding: string, resultsOnly?: boolean): Result<Uint8Array>;
