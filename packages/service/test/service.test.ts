@@ -1790,6 +1790,18 @@ test("signed float views admit without enabling ranking jobs", async () => {
   );
   assert.equal(admitted.status, 201);
   assert.equal((await admitted.json()).body_status, "present");
+  const { wordId } = await import("../../core/src/index.ts");
+  const id = wordId({ language: "jbo", spelling: "klama" });
+  const response = await service.fetch(
+    request(`/words/${id}?view=${JSON.parse(row.envelope).id}&inputs=1`),
+  );
+  assert.equal(response.status, 200);
+  const omitted = await response.json();
+  assert.equal(omitted.ranking_failure, "resource_unavailable");
+  assert.equal(omitted.calculation, null);
+  assert.deepEqual(omitted.scores, []);
+  assert.deepEqual(omitted.layers, []);
+  assert.ok(omitted.ranking_inputs);
   const capabilities = await (
     await service.fetch(request("/capabilities"))
   ).json();

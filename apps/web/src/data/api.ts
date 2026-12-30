@@ -954,6 +954,14 @@ export function validateWord(value: unknown, id: string): WordResponse {
     !(value.calculation === null || isObject(value.calculation))
   )
     throw invalid();
+  if (
+    value.ranking_failure !== undefined &&
+    (value.ranking_failure !== "resource_unavailable" ||
+      value.calculation !== null ||
+      value.scores.length ||
+      value.layers.length)
+  )
+    throw invalid();
   if (value.statuses.length !== value.definitions.length) throw invalid();
   const definitions = new Set(value.definitions);
   let previous = "";
@@ -1100,7 +1108,10 @@ export function getWord(
         throw new Error(
           "The server answered the word request for another snapshot or view.",
         );
-      if (!word.calculation && word.unavailable_scores.length) {
+      const incomplete = withInputs
+        ? word.ranking_inputs == null
+        : word.ranking_failure || (!word.calculation && word.unavailable_scores.length);
+      if (incomplete) {
         forget();
         if ((!request.fresh || request.signal) && !request.signal?.aborted && localPeer(peer))
           reportMissed(word.snapshot, started);

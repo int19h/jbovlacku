@@ -1160,6 +1160,7 @@ function hitRow(
         });
         if (!context.live()) return;
         applyView(view);
+        if (view.reason) controlSlot.append(p(view.reason, "small"));
       }
       if (word?.assignments.length && preview?.rafsi === undefined) {
         void loadRafsiSpellings(word, remote.snapshot, context).then(
