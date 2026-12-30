@@ -34,6 +34,12 @@ const entries = (spellings: string[]): PackageEntry[] =>
     plain_text: "Synthetic definition.",
     classification: { kind: "cmavo", selmaho: [] },
     body: null,
+    issuer: "ed25519:" + "c".repeat(64),
+    notes: false,
+    rafsi: [],
+    rafsi_complete: true,
+    attribution: null,
+    search_status: "active",
   }));
 
 test("local and server search share sequence rank, fallback order, display, and query limits", () => {
@@ -141,7 +147,6 @@ test("known-word ordering agrees locally and remotely for whole query tokens and
       source.map((row) => [row.event, { interpretation: "effective" }]),
     ),
   } as unknown as Evaluation;
-  for (const row of source) row.search_status = "active";
   for (const [query, expected] of [
     ["love", false],
     ["time", false],
@@ -209,13 +214,7 @@ test("known-word ordering agrees locally and remotely for whole query tokens and
     }).allLojban,
     false,
   );
-  assert.equal(
-    localSearch(
-      source.map(({ search_status, ...row }) => row),
-      "klama",
-    ).allLojban,
-    false,
-  );
+
 });
 
 test("ordering evidence is required metadata with strict field validation", async () => {
@@ -224,16 +223,9 @@ test("ordering evidence is required metadata with strict field validation", asyn
     await import("../../../../packages/core/src/index.ts");
   const base = entries(["klama"])[0];
   const search_status = { view: "jve1:" + "a".repeat(64), status: "active" };
-  const v2 = {
-    ...base,
-    issuer: identityFromSeed(new Uint8Array(32).fill(71)),
-    notes: false,
-    rafsi: [],
-    rafsi_complete: true,
-    attribution: null,
-  };
-  assert.doesNotThrow(() => validateEntry({ ...v2, search_status:"active" }, "en", search_status.view));
-  assert.throws(() => validateEntry({ ...base, search_status }, "en", search_status.view));
+  const valid = { ...base, issuer: identityFromSeed(new Uint8Array(32).fill(71)) };
+  assert.doesNotThrow(() => validateEntry(valid, "en", search_status.view));
+  assert.throws(() => validateEntry({ ...valid, search_status }, "en", search_status.view));
   for (const invalid of [
     null,
     {},
@@ -242,7 +234,7 @@ test("ordering evidence is required metadata with strict field validation", asyn
     { ...search_status, extra: true },
   ])
     assert.throws(() =>
-      validateEntry({ ...v2, search_status: invalid }, "en", search_status.view),
+      validateEntry({ ...valid, search_status: invalid }, "en", search_status.view),
     );
 });
 

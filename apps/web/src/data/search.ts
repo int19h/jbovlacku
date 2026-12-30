@@ -38,6 +38,7 @@ import {
   PackageValidationError,
   requireDenseList,
   requirePackageListShapes,
+  PACKAGE_VERSION,
   savedPackage,
   savedRafsiClaims,
   savedRafsiUnion,
@@ -59,7 +60,6 @@ import {
   languageTag,
   type ReadingManifest,
   type PackageEntry,
-  type PackageRow,
   type SearchHit,
 } from "../model/types.ts";
 
@@ -141,10 +141,9 @@ export interface CachedPackage {
   snapshot: string;
   /** The server view that binds compact per-entry ordering statuses. */
   search_view: string;
-  version: 3;
+  version: typeof PACKAGE_VERSION;
   entries: PackageEntry[];
 }
-export { hasPackageMetadata } from "./saved-package.ts";
 export { PACKAGE_RAFSI_LIMIT };
 /**
  * Per-artifact bounds (W07). A package manifest is one HTTP object of at most
@@ -214,7 +213,7 @@ export interface PackageDownloadOptions extends RequestOptions {
   /** Called after the package index and after each part that passed its checks. */
   onProgress?: (progress: PackageProgress) => void;
   /** Inspect a checked row during download. Use it only after download succeeds. */
-  onEntry?: (entry: PackageRow, id: string) => void;
+  onEntry?: (entry: PackageEntry, id: string) => void;
 }
 export function validateEntry(
   value: unknown,
@@ -304,7 +303,7 @@ async function checkedPackage(
     advertised[0],
     { ...options, signal },
   );
-  return { snapshot: manifest.snapshot, version: 3, ...downloaded };
+  return { snapshot: manifest.snapshot, version: PACKAGE_VERSION, ...downloaded };
 }
 /** Downloads and checks one advertised package and its parts. */
 async function downloadEntries(
@@ -335,7 +334,7 @@ async function downloadEntries(
       "search_view",
       "morphology",
     ]) ||
-    pkg.version !== 3 ||
+    pkg.version !== PACKAGE_VERSION ||
     pkg.morphology?.id !== packageMorphology.id ||
     pkg.morphology.version !== packageMorphology.version ||
     !eventId(pkg.search_view) ||
@@ -447,7 +446,7 @@ export function localSearch(
   const compactViewMatches =
     options.packageView &&
     (!options.view || options.view === options.packageView);
-  const statusInView = (status: PackageEntry["search_status"]) =>
+  const statusInView = (status?: PackageEntry["search_status"]) =>
     compactViewMatches ? status : undefined;
   // Search rows pass the filter explicitly. Wizard lookups keep their full set.
   const useStatus = options.includeRetired !== undefined;

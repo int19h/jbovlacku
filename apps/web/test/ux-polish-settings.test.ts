@@ -867,71 +867,50 @@ test("refreshing after an upgrade at the same snapshot bypasses a cached immutab
     .sort();
   const buildPhase = (upgraded: boolean) => {
     const store = new Map<string, Buffer>();
-    const packages: { bytes: number; hash: string; language: string }[] = [];
-    const package_versions: {
-      bytes: number;
-      hash: string;
-      language: string;
-      version: number;
-    }[] = [];
-    let sharedV2Part = "";
-    let addedV2Part = "";
-    for (const version of [3] as const) {
-      const rows = ids.map((event, index) => ({
-        event,
-        spelling: ["cukta", "klama", "zdani"][index],
-        glosses: [{ language: "en", text: `item ${index}`, sense: null }],
-        plain_text: `item ${index}`,
-        classification: { kind: "gismu", selmaho: [] },
-        body: null,
-              issuer: `ed25519:${"a".repeat(64)}`,
-              notes: false,
-              rafsi: [],
-              rafsi_complete: true,
-              attribution: null,
-              search_status: "active",
-      }));
-      const slices = upgraded
-        ? [[rows[0]], [rows[1]], [rows[2]]]
-        : [[rows[0]], [rows[1], rows[2]]];
-      const parts = slices.map((slice) => {
-        const bytes = canonicalBytes(slice);
-        const hash = sha256Id(bytes);
-        store.set(`/package-parts/${hash}`, bytes);
-        return { bytes: bytes.length, count: slice.length, hash };
-      });
-      if (version === 3) {
-        sharedV2Part = `/api/v1/package-parts/${encodeURIComponent(parts[0].hash)}`;
-        if (upgraded)
-          addedV2Part = `/api/v1/package-parts/${encodeURIComponent(parts[1].hash)}`;
-      }
-      const pkg = canonicalBytes({
-        version,
-        language: "en",
-        parts,
-        snapshot,
-        search_view: view, morphology:{
-  id: "https://github.com/int19h/jbovlacku/blob/main/docs/morphology.md#extended-lujvo",
-  version: "4",
-},
-      });
-      store.set(`/packages/en/${version}`, pkg);
-      const descriptor = {
-        bytes: pkg.length,
-        hash: sha256Id(pkg),
-        language: "en",
-      };
-      package_versions.push({ ...descriptor, version: 3 });
-      packages.push(descriptor);
-    }
+    const rows = ids.map((event, index) => ({
+      event,
+      spelling: ["cukta", "klama", "zdani"][index],
+      glosses: [{ language: "en", text: `item ${index}`, sense: null }],
+      plain_text: `item ${index}`,
+      classification: { kind: "gismu", selmaho: [] },
+      body: null,
+      issuer: `ed25519:${"a".repeat(64)}`,
+      notes: false,
+      rafsi: [],
+      rafsi_complete: true,
+      attribution: null,
+      search_status: "active",
+    }));
+    const slices = upgraded
+      ? [[rows[0]], [rows[1]], [rows[2]]]
+      : [[rows[0]], [rows[1], rows[2]]];
+    const parts = slices.map((slice) => {
+      const bytes = canonicalBytes(slice);
+      const hash = sha256Id(bytes);
+      store.set(`/package-parts/${hash}`, bytes);
+      return { bytes: bytes.length, count: slice.length, hash };
+    });
+    const sharedPart = `/api/v1/package-parts/${encodeURIComponent(parts[0].hash)}`;
+    const addedPart = `/api/v1/package-parts/${encodeURIComponent(parts[1].hash)}`;
+    const pkg = canonicalBytes({
+      version: 3,
+      language: "en",
+      parts,
+      snapshot,
+      search_view: view,
+      morphology: {
+        id: "https://github.com/int19h/jbovlacku/blob/main/docs/morphology.md#extended-lujvo",
+        version: "4",
+      },
+    });
+    store.set("/packages/en", pkg);
     store.set(
       "/manifest",
       canonicalBytes({
         snapshot,
         view,
         packages_available: true,
-        packages,
-        package_versions,
+        packages: [{ bytes: pkg.length, hash: sha256Id(pkg), language: "en" }],
       }),
     );
     store.set(
@@ -943,11 +922,11 @@ test("refreshing after an upgrade at the same snapshot bypasses a cached immutab
         embedding_profiles: [],
       }),
     );
-    return { store, sharedV2Part, addedV2Part };
+    return { store, sharedPart, addedPart };
   };
   const beforeUpgrade = buildPhase(false);
   const afterUpgrade = buildPhase(true);
-  expect(beforeUpgrade.sharedV2Part).toBe(afterUpgrade.sharedV2Part);
+  expect(beforeUpgrade.sharedPart).toBe(afterUpgrade.sharedPart);
   const phases = [beforeUpgrade.store, afterUpgrade.store];
   const seen: [string[], string[]] = [[], []];
   let phase: 0 | 1 = 0;
@@ -955,9 +934,7 @@ test("refreshing after an upgrade at the same snapshot bypasses a cached immutab
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     if (url.pathname.startsWith("/api/v1/")) {
       seen[phase].push(`${url.pathname}${url.search}`);
-      let key = decodeURIComponent(url.pathname.slice("/api/v1".length));
-      if (key === "/packages/en")
-        key += `/${url.searchParams.get("version") ?? "3"}`;
+      const key = decodeURIComponent(url.pathname.slice("/api/v1".length));
       const body = phases[phase].get(key);
       if (!body) {
         res.writeHead(404, {
@@ -1019,7 +996,6 @@ test("refreshing after an upgrade at the same snapshot bypasses a cached immutab
       .locator("small");
     const expectedDetail = `3 definitions · snapshot ${snapshot.slice(7, 19)}… · version 3`;
     await expect(row).toHaveText(expectedDetail);
-    await expect(row).not.toContainText("version 1");
 
     phase = 1;
     await page.goto(`${localOrigin}/preferences`);
@@ -1029,12 +1005,11 @@ test("refreshing after an upgrade at the same snapshot bypasses a cached immutab
       .click();
     await expect(note).toHaveText("The English package is refreshed.");
     await expect(row).toHaveText(expectedDetail);
-    await expect(row).not.toContainText("version 1");
 
-    const v1ListPath = `/api/v1/packages/en?snapshot=${encodeURIComponent(snapshot)}`;
-    expect(seen[1]).toContain(v1ListPath);
-    expect(seen[1]).toContain(afterUpgrade.addedV2Part);
-    expect(seen[1]).not.toContain(afterUpgrade.sharedV2Part);
+    const listPath = `/api/v1/packages/en?snapshot=${encodeURIComponent(snapshot)}`;
+    expect(seen[1]).toContain(listPath);
+    expect(seen[1]).toContain(afterUpgrade.addedPart);
+    expect(seen[1]).not.toContain(afterUpgrade.sharedPart);
   } finally {
     const closed = new Promise<void>((resolve) => server.close(() => resolve()));
     server.closeAllConnections();

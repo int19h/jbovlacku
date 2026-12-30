@@ -13,7 +13,7 @@ import {
   PackageValidationError,
   type PackageSearchResult,
 } from "../data/package-search.ts";
-import { OldPackageError, savedPackage } from "../data/saved-package.ts";
+import { savedPackage } from "../data/saved-package.ts";
 import { kindLabel } from "../model/types.ts";
 import {
   isPatternQuery,
@@ -51,7 +51,6 @@ import {
 import type { App } from "../app/context.ts";
 import {
   downloadPackage,
-  hasPackageMetadata,
   type CachedPackage,
   type LocalHit,
 } from "../data/search.ts";
@@ -212,7 +211,7 @@ export async function searchPage(
   // Language options come from the manifest and the cached packages.
   const languages = new Set<string>([language, "en"]);
   const packageKeys = app.session.storageAvailable
-    ? await app.store.keys("packages").catch(() => [])
+    ? await app.store.packageLanguages().catch(() => [])
     : [];
   for (const key of packageKeys) languages.add(key);
   const fillLanguages = () => {
@@ -268,13 +267,6 @@ export async function searchPage(
       } catch (error) {
         if (!(error instanceof PackageValidationError)) throw error;
         if (!context.live()) return;
-        if (error instanceof OldPackageError) {
-          results.replaceChildren(
-            el("p", { class: "notice" }, "Download a new search package in ",
-              link("Settings", routes.preferences), "."),
-          );
-          return;
-        }
         packageProblem = "invalid";
         app.announce(describe(error));
       }
@@ -1251,8 +1243,6 @@ function hitRow(
       choice.sentence = entry.plain_text;
       choice.shortened = false;
       choice.unavailable = false;
-    }
-    if (entry && hasPackageMetadata(entry)) {
       if (entry.attribution) {
         const author = entry.attribution.author;
         meta.append(

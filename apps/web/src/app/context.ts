@@ -188,7 +188,10 @@ export class OwnState {
       reads.delete(result);
       if (this.loading?.result === result) this.loading = null;
     });
-    if (current && !options.offline) reads.add(result);
+    if (current && !options.offline) {
+      if (!reads.size && (!this.loadStatus || this.loadStatus.cause)) this.progress?.({});
+      reads.add(result);
+    }
     return result;
   }
   retry() {
