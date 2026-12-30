@@ -392,7 +392,7 @@ async function serveWord(
     const real = await (
       await route.fetch({
         url: new URL(
-          `/api/v1/words/${encodeURIComponent(fixture().words.cukta)}`,
+          `/api/v1/words/${encodeURIComponent(fixture().words.cukta)}?spelling=cukta`,
           page.url(),
         ).href,
       })

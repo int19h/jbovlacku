@@ -1265,7 +1265,7 @@ test("B16: a word response just below 16 MiB without inputs and above 16 MiB wit
 
   // Fetch the real word response once in Node via page.request, then serve a >16 MiB padded response in personal view.
   const realRes = await page.request.get(
-    `/api/v1/words/${encodeURIComponent(fx.words.cukta)}?inputs=1`,
+    `/api/v1/words/${encodeURIComponent(fx.words.cukta)}?spelling=cukta&inputs=1`,
   );
   expect(realRes.ok()).toBe(true);
   const realWord = await realRes.json();
