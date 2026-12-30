@@ -13,12 +13,8 @@ import {
   wordId,
   type Header,
 } from "../../core/src/index.ts";
-import {
-  canonical,
-  importCapture,
-  type CaptureManifest,
-} from "../../importer/src/index.ts";
-import { publishProposal } from "../../importer/src/storage.ts";
+import { canonical } from "../../importer/src/index.ts";
+import { importFixture } from "../../importer/test/fixtures/detail-capture.ts";
 import { loadImportProposal } from "../../importer/src/load.ts";
 import { DictionaryService } from "../src/service.ts";
 import { FileObjectStore, SqliteCoordinator } from "../../../apps/server/src/storage.ts";
@@ -605,20 +601,9 @@ test("B6 a paused evaluation hides a new row until restart and packages leave th
   const source = await readFile(
     new URL("../../importer/fixtures/lensisku-sample.json", import.meta.url),
   );
-  const manifest = JSON.parse(
-    await readFile(
-      new URL("../../importer/fixtures/lensisku-sample.manifest.json", import.meta.url),
-      "utf8",
-    ),
-  ) as CaptureManifest;
-  const imported = importCapture({
-    sourceBytes: source,
-    manifest,
-    seed: new Uint8Array(32).fill(63),
-    roots: [],
-  });
   const proposal = join(dir, "proposal");
-  await publishProposal(proposal, source, manifest, imported);
+  await importFixture({ output: proposal, sourceBytes: source, seed: new Uint8Array(32).fill(63), roots: [] });
+
   await loadImportProposal({ proposal, directory: dir });
   assert.deepEqual(rows(path), beforeImport);
   coordinator = new SqliteCoordinator(path);

@@ -28,7 +28,7 @@ Formation sources accept an omitted or null `word_ipa`. They reject `stem` and `
 The shared core owns the [version 1 text and address rules](format.md#3-bytes-identifiers-and-signatures): the Unicode 16.0.0 tables, the frozen control and white space sets, the refusal of unassigned characters in Lojban spellings, and the HTTPS address grammar.
 The web app, the assistance service, and both importers use the core to prepare a spelling and to check an address before they sign. The Unicode tables of the browser or of Node do not decide a signed spelling or an identifier.
 An importer composes a source spelling but never trims it. It reports a row as unresolved if the core refuses its spelling, and it keeps the exact source bytes.
-The [shared format vectors](../crates/jvc-core/tests/fixtures/README.md) compare the native core, the WebAssembly exports, the TypeScript facades, and both importers.
+The [shared format vectors](../crates/jvc-core/tests/fixtures/README.md) compare the native core, the WebAssembly exports, the TypeScript facades, and the SQL importer.
 
 The shared core accepts `entity`, `mass`, and `tuple` as retired tags in signed version 1 bodies.
 Sorting and uniqueness compare signed tag strings. A retired tag can appear beside its current equivalent without an automatic merge.
@@ -308,7 +308,7 @@ A full-dictionary evaluation can outlast that wait. A refresh reuses the accepte
 
 ## Lensisku import
 
-The importer prepares signed proposals from pinned local Lensisku JSON captures and SQL snapshots. Repeat imports reuse signed records and retain source evidence.
+The importer prepares signed proposals from pinned local Lensisku definition details and SQL snapshots. Repeat imports reuse signed records and retain source evidence.
 It converts supported explicit x-place forms and preserves unknown fields as unknown. It does not infer individual votes.
 The versioned conversion preserves exact source text, records Unicode scalar spans, and declares observed indices without a fixed arity claim.
 
@@ -318,13 +318,14 @@ They also accept adjacent Han, Hiragana, Katakana, and Hangul characters. Other 
 Quotations, component variables, notes, and etymology remain literal.
 The Lojban quotation guard preserves nested quotes and quoted closing markers.
 Mathematical expressions stay literal when the [finite operator guards](format.md#placeholder-conversion-during-import) recognize them.
-New SQL and REST publications omit derived vectors and caches with explicit source limitations.
-REST publications also omit viewer-specific values.
-The importer records unknown rights by default. The SQL command accepts `--lensisku-public-domain` for the exact Lensisku origin.
+List pages schedule detail reads from the last successful observation, including retries for unresolved definitions. Only detail responses supply public signed evidence.
+Detail supplies no numeric author evidence or place keyword numbers or languages. The writer uses the definition language for glosses and reports that inference.
+Changes without a new timestamp can escape a list scan. The capture command is outside this implementation.
+The importer records unknown rights by default. Both commands accept `--lensisku-public-domain` for the exact Lensisku origin.
 The run manifest records the choice. The notice covers new definitions, notes, glosses, and etymology and does not prove historical consent.
 Reused definitions keep their signed rights. Both commands propose `simple-routes-shun-v1` with `work` set to `200000`.
 
-The committed Node adapter test uses one signed profile event. Importer tests include a two-row fixture derived from a pinned 2,429-row API capture.
+The committed Node adapter test uses one signed profile event. Public import tests write local captures by hand.
 
 The SQL fixture retains four source definitions in English, French, and Russian, with available version history and numbered keywords.
 SQL extraction streams COPY blocks and joins source rows on disk. It retains separate language tags and separate word-level and definition-level rafsi evidence.

@@ -1,3 +1,4 @@
+import { DETAIL_EXTRACTION, parseDetailManifest, sourceSummary, stageDetails, type DetailRow } from "./detail.ts";
 import { LENSISKU_LICENSE, LENSISKU_NOTICE, LENSISKU_ORIGIN } from "../../core/src/lensisku-rights.ts";
 import {
   ambiguousReturn,
@@ -42,7 +43,7 @@ import {
   utf8,
   wordId,
 } from "../../core/src/index.ts";
-import { canonical, type Carrier, type ImportOptions } from "./index.ts";
+import { canonical, type Carrier, type Roots } from "./index.ts";
 import { immutableFile, parseProtocolJson, syncDirectory } from "./storage.ts";
 import { encodeOriginal, parseSourceJson } from "./source-json.ts";
 import { hashFile, readCopyRows, type CopyRow } from "./sql-copy.ts";
@@ -72,7 +73,8 @@ export interface SqlManifest {
   expected_rows: Record<string, number>;
   notes: string[];
 }
-type SqlRunManifest = SqlManifest & {
+type SqlRunManifest = SqlManifest & RightsChoice;
+type RightsChoice = {
   lensisku_public_domain: boolean;
   notice_sha256: string;
 };
@@ -108,7 +110,7 @@ export interface SqlImportOptions {
   manifestPath: string;
   output: string;
   seed: Uint8Array;
-  roots: ImportOptions["roots"];
+  roots: Roots;
   lensiskuPublicDomain?: boolean;
   /** Reparse an existing ledger without signing any publication or view. */
   checkExisting?: boolean;
@@ -134,7 +136,7 @@ const TABLES = new Set([
   "example",
 ]);
 type Row = Record<string, any>;
-class SourceRowError extends Error {}
+export class SourceRowError extends Error {}
 const omittedColumn = (key: string) =>
   key === "embedding" ||
   key === "metadata" ||
@@ -174,7 +176,7 @@ const jsonFields = new Set(["metadata", "gloss_keywords", "place_keywords"]);
 const known = (value: unknown) => ({ known: value });
 const digest = (value: unknown) => contentHash(utf8(canonical(value)));
 const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
-const text = (value: unknown): string | null => {
+export const text = (value: unknown): string | null => {
   if (value === null) return null;
   if (typeof value !== "string")
     throw new SourceRowError(
@@ -182,7 +184,7 @@ const text = (value: unknown): string | null => {
     );
   return value;
 };
-const integer = (value: any, positive = true): number => {
+export const integer = (value: any, positive = true): number => {
   const token = value?.$source_number;
   if (typeof token !== "string" || !/^-?(0|[1-9][0-9]*)$/.test(token))
     throw new SourceRowError(
@@ -201,7 +203,7 @@ const sorted = <T>(items: T[]) =>
   items.sort((a, b) =>
     Buffer.compare(Buffer.from(canonical(a)), Buffer.from(canonical(b))),
   );
-const tokens = (value: unknown) =>
+export const tokens = (value: unknown) =>
   [
     ...new Set((text(value) ?? "").split(/[\t\n\r\f\v ]+/).filter(Boolean)),
   ].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
@@ -383,7 +385,7 @@ function report(): SqlReport {
     languages: {},
   };
 }
-function unresolved(
+export function unresolved(
   report: SqlReport,
   record: number | null,
   locator: string,
@@ -611,12 +613,99 @@ function language(row: Row): string {
   return tag.toLowerCase();
 }
 
-function extract(
+const rightsNote = (manifest: RightsChoice) => manifest.lensisku_public_domain
+  ? "The importer cites Lensisku's public-domain notice for the definition and its text fields. This does not establish historical consent."
+  : "The source contains no rights statement. Rights remain unknown.";
+
+function importSources(sources: Row[], rights: RightsChoice) {
+  return rights.lensisku_public_domain ? [...sources, LENSISKU_NOTICE] : sources;
+}
+
+function definitionWarnings(lexical: Lexical, conversionWarnings: string[]) {
+  const warnings = [...conversionWarnings];
+  for (const field of ["official_rafsi", "experimental_rafsi"] as const) {
+    const value = lexical[field];
+    if (
+      "known" in value &&
+      (value.known as string[]).some((token) =>
+        /[\p{White_Space}\ufeff]/u.test(token),
+      )
+    )
+      warnings.push(
+        `${field} contains non-ASCII whitespace inside a preserved source token.`,
+      );
+  }
+  return warnings;
+}
+
+function definitionFields(kind: string, spelling: string, row: Row, manifest: RightsChoice, username: string | null) {
+  const rawKind = kind.replace(/^(experimental|obsolete) /, "");
+  const mapped =
+    (
+      {
+        "cmavo-compound": "compound",
+        "bu-letteral": "letteral",
+        "fu'ivla": "fuhivla",
+        "zei-lujvo": "lujvo",
+        "non-canonical lujvo": "lujvo",
+      } as Record<string, string>
+    )[rawKind] ?? rawKind;
+  const supported = new Set([
+    "gismu",
+    "cmavo",
+    "lujvo",
+    "fuhivla",
+    "cmevla",
+    "compound",
+    "letteral",
+    "other",
+  ]);
+  const mappedKind = supported.has(mapped) ? mapped : "other";
+  return {
+    word: {
+      language: "jbo",
+      spelling: sourceSpelling(() => composeSpelling(spelling)),
+    },
+    ...(row.notes === null || row.notes === ""
+      ? {}
+      : { notes: literal(text(row.notes)) }),
+    ...(row.etymology === null || row.etymology === ""
+      ? {}
+      : {
+          etymology: {
+            text: literal(text(row.etymology)),
+            formation: null,
+            compound: null,
+          },
+        }),
+    classification: {
+      kind: mappedKind,
+      selmaho:
+        row.selmaho === null || row.selmaho === "" ? [] : [text(row.selmaho)],
+    },
+    labels: [
+      ...(kind.startsWith("experimental ") ? ["experimental"] : []),
+      ...(kind.startsWith("obsolete ") ? ["obsolete"] : []),
+      ...(rawKind === "non-canonical lujvo" ? ["non-canonical"] : []),
+      ...(rawKind === "zei-lujvo" ? ["zei-lujvo"] : []),
+    ].sort(),
+    license: {
+      expression: manifest.lensisku_public_domain ? LENSISKU_LICENSE : "unknown",
+      url: manifest.lensisku_public_domain ? LENSISKU_NOTICE.url : null,
+      attribution:
+        username === null
+          ? "Lensisku source author unknown"
+          : `Lensisku source author: ${username}`,
+    },
+  };
+}
+
+function extractSql(
   stage: DatabaseSync,
   row: Row,
   manifest: SqlRunManifest,
   output: SqlReport,
-): { body: Row; comparison: Comparison } {
+) {
   const id = integer(row.definitionid);
   assertComplete(stage, "definitions", id);
   for (const table of [
@@ -756,64 +845,25 @@ function extract(
     "/definitions/definition",
   );
   const account = row.userid === null ? null : integer(row.userid, false);
-  const rawKind = kind.replace(/^(experimental|obsolete) /, "");
-  const mapped =
-    (
-      {
-        "cmavo-compound": "compound",
-        "bu-letteral": "letteral",
-        "fu'ivla": "fuhivla",
-        "zei-lujvo": "lujvo",
-        "non-canonical lujvo": "lujvo",
-      } as Record<string, string>
-    )[rawKind] ?? rawKind;
-  const supported = new Set([
-    "gismu",
-    "cmavo",
-    "lujvo",
-    "fuhivla",
-    "cmevla",
-    "compound",
-    "letteral",
-    "other",
-  ]);
-  const mappedKind = supported.has(mapped) ? mapped : "other";
+  const fields = definitionFields(kind, spelling, row, manifest, username);
   const limitations = [
     "Only the main definition receives place annotations. Notes, etymology, examples, and source history remain literal.",
     "This SQL file omits definition aggregate scores and authenticated individual votes. Keyword best-place scores remain distinct source evidence.",
     "Available version rows identify editors. They do not establish original authors or complete historical coverage.",
     "Explicit x-place forms use a context frame. SQL keyword indices remain source evidence without a fixed arity claim.",
     "Official word-level and experimental definition-level rafsi produce separate unreviewed imported claims.",
-    manifest.lensisku_public_domain
-      ? "The importer cites Lensisku's public-domain notice for the definition and its text fields. This does not establish historical consent."
-      : "The source contains no rights statement. Rights remain unknown.",
+    rightsNote(manifest),
     "The exact source remains at the verified external archive path. Keep that file and the original manifest available.",
     "Derived source columns are excluded from published rows: embedding, metadata (including processed_text), cached_* except cached_username, canonical_word, and cached_decomposition. Their exact values remain in the source archive. The cached_username source field supplies display evidence only. Numeric author evidence comes from definitions.userid.",
     ...manifest.notes,
   ];
-  if (mappedKind !== kind)
-    limitations.push(`Source classification ${kind} maps to ${mappedKind}.`);
-  const warnings: string[] = [...converted.conversion.warnings];
-  for (const field of ["official_rafsi", "experimental_rafsi"] as const) {
-    const value = lexical[field];
-    if (
-      "known" in value &&
-      (value.known as string[]).some((token) =>
-        /[\p{White_Space}\ufeff]/u.test(token),
-      )
-    )
-      warnings.push(
-        `${field} contains non-ASCII whitespace inside a preserved source token.`,
-      );
-  }
+  if (fields.classification.kind !== kind)
+    limitations.push(`Source classification ${kind} maps to ${fields.classification.kind}.`);
+  const warnings = definitionWarnings(lexical, converted.conversion.warnings);
   output.notices.push(
     ...warnings.map((warning) => `Definition ${id}: ${warning}`),
   );
   const body: Row = {
-    word: {
-      language: "jbo",
-      spelling: sourceSpelling(() => composeSpelling(spelling)),
-    },
     language: definitionLanguage,
     text: converted.text,
     frame: converted.frame,
@@ -822,6 +872,7 @@ function extract(
     glosses: [],
     notes: [],
     etymology: { text: [], formation: null, compound: null },
+    ...fields,
     ...(glosses.length
       ? {
           glosses: mappings
@@ -833,30 +884,7 @@ function extract(
             })),
         }
       : {}),
-    ...(row.notes === null || row.notes === ""
-      ? {}
-      : { notes: literal(text(row.notes)) }),
-    ...(row.etymology === null || row.etymology === ""
-      ? {}
-      : {
-          etymology: {
-            text: literal(text(row.etymology)),
-            formation: null,
-            compound: null,
-          },
-        }),
-    classification: {
-      kind: mappedKind,
-      selmaho:
-        row.selmaho === null || row.selmaho === "" ? [] : [text(row.selmaho)],
-    },
-    labels: [
-      ...(kind.startsWith("experimental ") ? ["experimental"] : []),
-      ...(kind.startsWith("obsolete ") ? ["obsolete"] : []),
-      ...(rawKind === "non-canonical lujvo" ? ["non-canonical"] : []),
-      ...(rawKind === "zei-lujvo" ? ["zei-lujvo"] : []),
-    ].sort(),
-    sources: [
+    sources: importSources([
       source,
       ...(username
         ? [
@@ -867,16 +895,7 @@ function extract(
             },
           ]
         : []),
-      ...(manifest.lensisku_public_domain ? [LENSISKU_NOTICE] : []),
-    ],
-    license: {
-      expression: manifest.lensisku_public_domain ? LENSISKU_LICENSE : "unknown",
-      url: manifest.lensisku_public_domain ? LENSISKU_NOTICE.url : null,
-      attribution:
-        username === null
-          ? "Lensisku source author unknown"
-          : `Lensisku source author: ${username}`,
-    },
+    ], manifest),
     legacy: {
       source: manifest.source,
       snapshot: manifest.sha256,
@@ -925,6 +944,12 @@ function extract(
   };
   return {
     body,
+    valsiid: row.valsiid,
+    time: row.time ?? null,
+    summary: sourceSummary({
+      ...row, valsiword: word.word, type_name: kind,
+      time: row.time ?? null,
+    }, definitionLanguage),
     comparison: {
       lexical,
       sqlKeywords: {
@@ -935,6 +960,59 @@ function extract(
       },
     },
   };
+}
+
+function extractDetail(detail: DetailRow, manifest: RightsChoice, result: SqlReport) {
+  const { row, summary, official, experimental, glosses, places, snapshot, url } = detail;
+  const id = integer(row.definitionid);
+  const comparison: Comparison = { lexical: {
+    word: known(summary.valsiword),
+    language: known({ source_id: { $source_number: String(summary.langid) }, tag: summary.tag }),
+    text: known(summary.definition),
+    notes: known(summary.notes),
+    etymology: known(summary.etymology),
+    classification: known({ kind: summary.type_name, selmaho: summary.selmaho }),
+    labels: known(summary.jargon),
+    glosses: known(sorted([...glosses])),
+    place_keywords: known(sorted([...places])),
+    place_keyword_indices: { unknown: true },
+    official_rafsi: known(official),
+    experimental_rafsi: known(experimental),
+  } };
+  const problem = invalidSourceRafsi(comparison.lexical);
+  if (problem) throw new SourceRowError(problem);
+  const username = displayUsername(row.username);
+  const converted = convertPlaces(summary.definition, "/definition");
+  const locator = `definition/${id}`;
+  const fields = definitionFields(summary.type_name!, summary.valsiword!, row, manifest, username);
+  const warnings = definitionWarnings(comparison.lexical, converted.conversion.warnings);
+  const body = {
+    ...fields,
+    language: summary.tag,
+    text: converted.text,
+    frame: converted.frame,
+    glosses: glosses.map(({ word, meaning }) => ({ language: summary.tag, text: word, sense: meaning })),
+    sources: importSources([{ label: "Pinned Lensisku definition detail", url, event: null, locator }], manifest),
+    legacy: {
+      source: SQL_SOURCE, snapshot, extraction: DETAIL_EXTRACTION, record: { kind: "definition", id }, locator,
+      original: Object.fromEntries(Object.entries(row).filter(([key]) =>
+        !omittedColumn(key) && !["rafsi", "user_vote", "owner_only", "can_edit", "userid", "user_id"].includes(key))),
+      attribution: {
+        author: username, editor: null, author_account: null,
+        dates: { time: row.time.$source_number, ...(typeof row.created_at === "string" ? { created_at: row.created_at } : {}) },
+      },
+      conversion: { ...converted.conversion, warnings },
+      limitations: [
+        "Public detail supplies no source account number, place indices or keyword languages.",
+        "Gloss language is inferred from the definition language. The original keywords remain in source order.",
+        rightsNote(manifest),
+        ...(fields.classification.kind === summary.type_name ? [] :
+          [`Source classification ${summary.type_name} maps to ${fields.classification.kind}.`]),
+      ],
+    },
+  };
+  result.notices.push(...warnings.map((warning) => `Definition ${id}: ${warning}`));
+  return { body, comparison, summary, valsiid: row.valsiid, time: row.time };
 }
 
 /** Run a core spelling rule. The core throws a string if it refuses the source text. */
@@ -957,6 +1035,12 @@ function* observedPublications(db: DatabaseSync, record: number) {
 }
 
 /** Use the same source checks and reuse rules before the budget and signing. */
+function selectedClaim(journal: DatabaseSync, claim: ReturnType<typeof importedRafsiClaims>[number]) {
+  if (claim.authority !== "official") return true;
+  const active = journal.prepare("SELECT tokens FROM official_words WHERE word=?").get(claim.body.legacy.record.id);
+  return !active || (JSON.parse(String(active.tokens)) as string[]).includes(claim.body.rafsi);
+}
+
 function selectedDefinitions(journal: DatabaseSync) {
   return journal
     .prepare(
@@ -965,14 +1049,7 @@ function selectedDefinitions(journal: DatabaseSync) {
     .iterate();
 }
 
-function planDefinition(
-  stage: DatabaseSync,
-  journal: DatabaseSync,
-  id: number,
-  manifest: SqlRunManifest,
-  importer: string,
-  result: SqlReport,
-) {
+function readSqlDefinition(stage: DatabaseSync, id: number, manifest: SqlRunManifest, result: SqlReport) {
   const rows = getRows(stage, "definitions", "source_id", id);
   if (rows.length > 1) {
     if (!rows.every((row) => same(row, rows[0]))) {
@@ -983,7 +1060,18 @@ function planDefinition(
     }
     result.duplicates += rows.length - 1;
   }
-  const { body, comparison } = extract(stage, rows[0], manifest, result);
+  return extractSql(stage, rows[0], manifest, result);
+}
+
+type Extracted = ReturnType<typeof readSqlDefinition> | ReturnType<typeof extractDetail>;
+function planDefinition(
+  extracted: Extracted,
+  journal: DatabaseSync,
+  id: number,
+  importer: string,
+  result: SqlReport,
+) {
+  const { body, comparison } = extracted;
   const word = sourceSpelling(() => wordId(body.word));
   const lexical = comparison.lexical;
   const lexicalDigest = digest(lexical);
@@ -1017,14 +1105,14 @@ function planDefinition(
       label: "Prior imported source version",
       url: null,
       event: selected,
-      locator: `definitions/definitionid=${id}`,
+      locator: body.legacy.locator,
     });
   try {
     checkDefinition(body, word, importer);
   } catch (error) {
     throw new SourceRowError(error instanceof Error ? error.message : String(error));
   }
-  return { body, word, comparison, lexicalDigest, prior: selected, decision, row: rows[0] };
+  return { ...extracted, word, lexicalDigest, prior: selected, decision };
 }
 
 async function requireCheckScratch(output: string) {
@@ -1082,14 +1170,15 @@ function sign(
 function publishView(
   db: DatabaseSync,
   options: SqlImportOptions,
-  manifest: SqlManifest,
+  manifest: { source: string; extraction: string },
   importer: string,
   selection: string,
 ): string {
+  const sql = manifest.extraction === SQL_EXTRACTION;
   const body = {
-    name: "Pinned Lensisku SQL import",
+    name: sql ? "Pinned Lensisku SQL import" : "Pinned Lensisku detail import",
     description: [
-      ["Attributed extraction from the pinned local SQL snapshot."],
+      [sql ? "Attributed extraction from the pinned local SQL snapshot." : "Attributed extraction from the pinned public details."],
     ],
     roots: [...options.roots].sort((a, b) =>
       a.identity < b.identity ? -1 : 1,
@@ -1210,14 +1299,77 @@ async function allocatedProposalBytes(
 }
 
 /** Stage joins on disk, retain signed envelopes, then write one carrier at a time. */
-export async function importSqlSnapshot(options: SqlImportOptions) {
+async function stageSql(sourcePath: string, stage: DatabaseSync, manifest: SqlManifest, result: SqlReport) {
+  result.declared_rows = manifest.expected_rows;
+  await stageSource(sourcePath, stage, result);
+  // Missing rows have no reliable owner. Keep dependent selections unchanged.
+  // Extra logical rows still use the existing checks for malformed rows.
+  for (const table of new Set([
+    ...TABLES,
+    ...Object.keys(manifest.expected_rows),
+  ])) {
+    const expected = manifest.expected_rows[table];
+    const actual = TABLES.has(table)
+      ? result.logical_table_rows[table]
+      : result.table_rows[table];
+    const units = TABLES.has(table) ? "logical" : "physical";
+    if (expected === undefined && actual !== undefined) {
+      result.notices.push(
+        `Manifest row count is unknown for ${table}: declared unknown, ${units} COPY rows ${actual}${TABLES.has(table) ? `, physical COPY rows ${result.table_rows[table]}` : ""}. The present COPY table was accepted without a declared count. No source repair was inferred.`,
+      );
+      continue;
+    }
+    if (
+      expected === undefined ||
+      actual === undefined ||
+      actual !== expected
+    ) {
+      result.incomplete = true;
+      if (
+        expected === undefined ||
+        actual === undefined ||
+        actual < expected
+      ) {
+        const reason = `The ${table} source evidence is incomplete. ${expected === undefined ? "The manifest row count is unknown." : `The manifest declares ${expected} rows.`} The COPY table ${actual === undefined ? "is absent" : `contains ${actual} ${units} rows`}.`;
+        stage
+          .prepare("INSERT INTO incomplete_tables VALUES(?,?)")
+          .run(table, reason);
+      }
+      result.notices.push(
+        `Manifest row count ${expected === undefined ? "is unknown" : "differs"} for ${table}: declared ${expected ?? "unknown"}, ${units} COPY rows ${actual ?? "absent"}${TABLES.has(table) ? `, physical COPY rows ${result.table_rows[table] ?? "absent"}` : ""}. No source repair was inferred.`,
+      );
+    }
+  }
+  const unownedMapping = stage
+    .prepare(
+      "SELECT locator FROM issues AS issue WHERE table_name='keywordmapping' AND (source_key IS NULL OR NOT EXISTS (SELECT 1 FROM rows WHERE table_name='definitions' AND source_id=issue.source_key)) LIMIT 1",
+    )
+    .get();
+  if (unownedMapping) {
+    result.incomplete = true;
+    stage
+      .prepare("INSERT OR IGNORE INTO incomplete_tables VALUES(?,?)")
+      .run(
+        "keywordmapping",
+        `The keywordmapping source evidence is incomplete. A malformed row at ${unownedMapping.locator} has no reliable captured definition owner.`,
+      );
+  }
+}
+
+export const importSqlSnapshot = (options: SqlImportOptions) => importSnapshot(options, false);
+export const importDetailCapture = (options: Omit<SqlImportOptions, "sourcePath" | "checkExisting">) =>
+  importSnapshot({ ...options, sourcePath: options.manifestPath }, true);
+
+async function importSnapshot(options: SqlImportOptions, detail: boolean) {
   const output = resolve(options.output);
   const sourcePath = resolve(options.sourcePath);
   const manifestPath = resolve(options.manifestPath);
   const journalPath = join(output, "journal.sqlite");
   const manifestBytes = await readFile(manifestPath);
-  const sourceManifest = parseSqlManifest(manifestBytes, sourcePath);
-  const manifest: SqlRunManifest = {
+  const detailManifest = detail ? parseDetailManifest(manifestBytes) : undefined;
+  const sqlManifest = detail ? undefined : parseSqlManifest(manifestBytes, sourcePath);
+  const sourceManifest = detailManifest ?? sqlManifest!;
+  const manifest = {
     ...sourceManifest,
     lensisku_public_domain: options.lensiskuPublicDomain ?? false,
     notice_sha256: contentHash(utf8(LENSISKU_NOTICE.label)),
@@ -1234,24 +1386,24 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
         "The proposal check requires an existing SQL journal. Copy the retained journal before the check.",
       );
   }
-  if (
-    manifest.extraction !== SQL_EXTRACTION ||
-    manifest.recipe !== "lensisku-sql-copy-v1" ||
-    manifest.source !== SQL_SOURCE ||
-    manifest.account_origin !== SQL_ACCOUNT_ORIGIN
-  )
+  if (sqlManifest && (
+    sqlManifest.extraction !== SQL_EXTRACTION ||
+    sqlManifest.recipe !== "lensisku-sql-copy-v1" ||
+    sqlManifest.source !== SQL_SOURCE ||
+    sqlManifest.account_origin !== SQL_ACCOUNT_ORIGIN
+  ))
     throw new Error(
       "The SQL extraction recipe or source identity is unsupported.",
     );
-  if (
-    !Number.isSafeInteger(manifest.bytes) ||
-    manifest.bytes <= 0 ||
-    !Number.isFinite(Date.parse(manifest.retrieved_at))
-  )
+  if (sqlManifest && (
+    !Number.isSafeInteger(sqlManifest.bytes) ||
+    sqlManifest.bytes <= 0 ||
+    !Number.isFinite(Date.parse(sqlManifest.retrieved_at))
+  ))
     throw new Error("The SQL manifest size or retrieval date is invalid.");
-  const sourceStat = await stat(sourcePath);
-  const pinned = await hashFile(sourcePath);
-  if (pinned.sha256 !== manifest.sha256 || pinned.bytes !== manifest.bytes)
+  const sourceStat = sqlManifest && await stat(sourcePath);
+  const pinned = sqlManifest && await hashFile(sourcePath);
+  if (pinned && (pinned.sha256 !== sqlManifest!.sha256 || pinned.bytes !== sqlManifest!.bytes))
     throw new Error(
       "The SQL source does not match the pinned digest and byte length.",
     );
@@ -1366,77 +1518,6 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
         size_measurement: measurement,
       };
     };
-    const archive = join(output, "source-archive");
-    await mkdir(archive, { recursive: true });
-    for (const name of await readdir(archive)) {
-      if (!name.endsWith(".reference.json")) continue;
-      const prior = parseProtocolJson<Row>(await readFile(join(archive, name)));
-      if (prior.path === sourcePath && prior.snapshot !== pinned.sha256)
-        throw new Error(
-          "The SQL source path already names a different archived snapshot. Use immutable source files at distinct paths.",
-        );
-    }
-    const manifestHash = contentHash(manifestBytes);
-    const originalManifest = join(
-      archive,
-      `${manifest.sha256.slice(7)}.${manifestHash.slice(7)}.manifest`,
-    );
-    try {
-      await writeFile(originalManifest, manifestBytes, {
-        flag: "wx",
-        flush: true,
-      });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (!(await readFile(originalManifest)).equals(manifestBytes))
-        throw new Error(
-          "The archived SQL manifest differs from the pinned bytes.",
-        );
-    }
-    const runManifestBytes = utf8(canonical(manifest));
-    await immutableFile(
-      join(archive, `${manifest.sha256.slice(7)}.${contentHash(runManifestBytes).slice(7)}.manifest.json`),
-      runManifestBytes,
-    );
-    const archiveRecord = {
-      format: "jbovlacku-external-source-reference-v1",
-      source: manifest.source,
-      snapshot: pinned.sha256,
-      bytes: pinned.bytes,
-      path: sourcePath,
-      manifest: {
-        path: manifestPath,
-        sha256: manifestHash,
-        archived: originalManifest,
-      },
-      availability:
-        "The operator must retain the exact external source file. This reference does not contain the source bytes.",
-    };
-    const archivePath = join(
-      archive,
-      `${manifest.sha256.slice(7)}.reference.json`,
-    );
-    try {
-      await writeFile(archivePath, canonical(archiveRecord), {
-        flag: "wx",
-        flush: true,
-      });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const previous = parseProtocolJson<Row>(await readFile(archivePath));
-      if (
-        previous.snapshot !== pinned.sha256 ||
-        previous.bytes !== pinned.bytes ||
-        previous.manifest.sha256 !== manifestHash
-      )
-        throw new Error(
-          "The existing SQL archive reference differs from the verified source.",
-        );
-    }
-    await syncDirectory(archive);
-    await syncDirectory(output);
-    await options.checkpoint?.("source-durable");
-    // A verified repeated capture records a new observation without new definitions.
     const currentRun = journal
       .prepare("SELECT value FROM state WHERE key='run'")
       .get()?.value;
@@ -1445,7 +1526,91 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
           .prepare("SELECT * FROM batches WHERE run=?")
           .get(currentRun) as any)
       : undefined;
-    if (committed?.snapshot === manifest.sha256) {
+    const captureHash = contentHash(manifestBytes);
+    if (detailManifest && detailManifest.journal_run !== Number(currentRun ?? 0)) {
+      if (committed && JSON.parse(committed.manifest).capture_sha256 === captureHash) {
+        await estimateSize(0, JSON.parse(committed.report).source_rows, 0, true);
+        return await finish(Number(currentRun));
+      }
+      throw new Error("The detail capture pins a stale journal run. Capture against the last commit.");
+    }
+    const archive = join(output, "source-archive");
+    await mkdir(archive, { recursive: true });
+    if (pinned) {
+      for (const name of await readdir(archive)) {
+        if (!name.endsWith(".reference.json")) continue;
+        const prior = parseProtocolJson<Row>(await readFile(join(archive, name)));
+        if (prior.path === sourcePath && prior.snapshot !== pinned.sha256)
+          throw new Error(
+            "The SQL source path already names a different archived snapshot. Use immutable source files at distinct paths.",
+          );
+      }
+      const manifestHash = contentHash(manifestBytes);
+      const originalManifest = join(
+        archive,
+        `${manifest.sha256.slice(7)}.${manifestHash.slice(7)}.manifest`,
+      );
+      try {
+        await writeFile(originalManifest, manifestBytes, {
+          flag: "wx",
+          flush: true,
+        });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        if (!(await readFile(originalManifest)).equals(manifestBytes))
+          throw new Error(
+            "The archived SQL manifest differs from the pinned bytes.",
+          );
+      }
+      const archiveRecord = {
+        format: "jbovlacku-external-source-reference-v1",
+        source: manifest.source,
+        snapshot: pinned.sha256,
+        bytes: pinned.bytes,
+        path: sourcePath,
+        manifest: {
+          path: manifestPath,
+          sha256: manifestHash,
+          archived: originalManifest,
+        },
+        availability:
+          "The operator must retain the exact external source file. This reference does not contain the source bytes.",
+      };
+      const archivePath = join(
+        archive,
+        `${manifest.sha256.slice(7)}.reference.json`,
+      );
+      try {
+        await writeFile(archivePath, canonical(archiveRecord), {
+          flag: "wx",
+          flush: true,
+        });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        const previous = parseProtocolJson<Row>(await readFile(archivePath));
+        if (
+          previous.snapshot !== pinned.sha256 ||
+          previous.bytes !== pinned.bytes ||
+          previous.manifest.sha256 !== manifestHash
+        )
+          throw new Error(
+            "The existing SQL archive reference differs from the verified source.",
+          );
+      }
+    } else {
+      await immutableFile(join(archive, `${captureHash.slice(7)}.manifest`), manifestBytes);
+    }
+    const batchManifest = detail ? { ...manifest, capture_sha256: captureHash } : manifest;
+    const runManifestBytes = utf8(canonical(batchManifest));
+    await immutableFile(
+      join(archive, `${manifest.sha256.slice(7)}.${contentHash(runManifestBytes).slice(7)}.manifest.json`),
+      runManifestBytes,
+    );
+    await syncDirectory(archive);
+    await syncDirectory(output);
+    if (!detail) await options.checkpoint?.("source-durable");
+    // A verified repeated capture records a new observation without new definitions.
+    if (!detail && committed?.snapshot === manifest.sha256) {
       const { lensisku_public_domain, notice_sha256, ...oldSource } = JSON.parse(committed.manifest);
       if (canonical(oldSource) !== canonical(sourceManifest))
         throw new Error(
@@ -1453,7 +1618,7 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
         );
     }
     if (
-      committed &&
+      !detail && committed &&
       committed.snapshot === manifest.sha256 &&
       !options.checkExisting
     ) {
@@ -1522,71 +1687,33 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
       return await finish(run!);
     }
     const result = report();
-    result.declared_rows = manifest.expected_rows;
-    stage = new DatabaseSync(stagePath);
-    await stageSource(sourcePath, stage, result);
-    // Missing rows have no reliable owner. Keep dependent selections unchanged.
-    // Extra logical rows still use the existing checks for malformed rows.
-    for (const table of new Set([
-      ...TABLES,
-      ...Object.keys(manifest.expected_rows),
-    ])) {
-      const expected = manifest.expected_rows[table];
-      const actual = TABLES.has(table)
-        ? result.logical_table_rows[table]
-        : result.table_rows[table];
-      const units = TABLES.has(table) ? "logical" : "physical";
-      if (expected === undefined && actual !== undefined) {
-        result.notices.push(
-          `Manifest row count is unknown for ${table}: declared unknown, ${units} COPY rows ${actual}${TABLES.has(table) ? `, physical COPY rows ${result.table_rows[table]}` : ""}. The present COPY table was accepted without a declared count. No source repair was inferred.`,
-        );
-        continue;
-      }
-      if (
-        expected === undefined ||
-        actual === undefined ||
-        actual !== expected
-      ) {
-        result.incomplete = true;
-        if (
-          expected === undefined ||
-          actual === undefined ||
-          actual < expected
-        ) {
-          const reason = `The ${table} source evidence is incomplete. ${expected === undefined ? "The manifest row count is unknown." : `The manifest declares ${expected} rows.`} The COPY table ${actual === undefined ? "is absent" : `contains ${actual} ${units} rows`}.`;
-          stage
-            .prepare("INSERT INTO incomplete_tables VALUES(?,?)")
-            .run(table, reason);
-        }
-        result.notices.push(
-          `Manifest row count ${expected === undefined ? "is unknown" : "differs"} for ${table}: declared ${expected ?? "unknown"}, ${units} COPY rows ${actual ?? "absent"}${TABLES.has(table) ? `, physical COPY rows ${result.table_rows[table] ?? "absent"}` : ""}. No source repair was inferred.`,
-        );
-      }
+    let stagedDetails: Awaited<ReturnType<typeof stageDetails>> | undefined;
+    if (detailManifest) {
+      stagedDetails = await stageDetails(detailManifest, manifestPath, archive, journal, result, (id, row) => {
+        planDefinition(extractDetail(row, manifest, report()), journal!, id, importer, report());
+      });
+      await syncDirectory(archive);
+      await options.checkpoint?.("source-durable");
+    } else {
+      stage = new DatabaseSync(stagePath);
+      await stageSql(sourcePath, stage, sqlManifest!, result);
     }
-    const unownedMapping = stage
-      .prepare(
-        "SELECT locator FROM issues AS issue WHERE table_name='keywordmapping' AND (source_key IS NULL OR NOT EXISTS (SELECT 1 FROM rows WHERE table_name='definitions' AND source_id=issue.source_key)) LIMIT 1",
-      )
-      .get();
-    if (unownedMapping) {
-      result.incomplete = true;
-      stage
-        .prepare("INSERT OR IGNORE INTO incomplete_tables VALUES(?,?)")
-        .run(
-          "keywordmapping",
-          `The keywordmapping source evidence is incomplete. A malformed row at ${unownedMapping.locator} has no reliable captured definition owner.`,
-        );
-    }
-    const stageBytes = (await stat(stagePath)).size;
-    const definitionRows = Number(
-      (
-        stage
-          .prepare(
-            "SELECT COUNT(*) AS count FROM rows WHERE table_name='definitions'",
-          )
-          .get() as any
-      ).count,
+    const idsToPlan = stagedDetails ? [...stagedDetails.accepted.keys()].sort((a, b) => a - b) : stage!
+      .prepare("SELECT DISTINCT source_id FROM rows WHERE table_name='definitions' ORDER BY source_id")
+      .all().map((entry) => entry.source_id as number);
+    const seen = stagedDetails?.seen ?? new Set<number>(
+      stage!.prepare("SELECT record FROM seen_definitions").all().map((entry) => entry.record as number),
     );
+    const plan = (id: number, output: SqlReport) => planDefinition(
+      stagedDetails
+        ? extractDetail(stagedDetails.accepted.get(id)!, manifest, output)
+        : readSqlDefinition(stage!, id, manifest as SqlRunManifest, output),
+      journal!, id, importer, output,
+    );
+    const stageBytes = stage ? (await stat(stagePath)).size : 0;
+    const definitionRows = stage
+      ? Number(stage.prepare("SELECT COUNT(*) AS count FROM rows WHERE table_name='definitions'").get()?.count)
+      : idsToPlan.length;
     let newPublications = 0;
     const newClaims = new Set<string>();
     const plannedRecords = new Set<number>();
@@ -1599,21 +1726,10 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
         )
           newClaims.add(claim.key);
     };
-    for (const group of stage
-      .prepare(
-        "SELECT DISTINCT source_id FROM rows WHERE table_name='definitions' ORDER BY source_id",
-      )
-      .iterate()) {
+    for (const id of idsToPlan) {
       try {
-        const planned = planDefinition(
-          stage,
-          journal,
-          group.source_id as number,
-          manifest,
-          importer,
-          report(),
-        );
-        plannedRecords.add(group.source_id as number);
+        const planned = plan(id, report());
+        plannedRecords.add(id);
         if (planned.decision.kind === "publish") newPublications++;
         const retainedVersion = planned.decision.kind !== "publish"
           ? journal
@@ -1645,15 +1761,15 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
       false,
       newClaims.size,
     );
-    result.source_rows = result.table_rows.definitions ?? 0;
-    const currentStat = await stat(sourcePath);
-    if (
+    if (!detail) result.source_rows = result.table_rows.definitions ?? 0;
+    const currentStat = sourceStat && await stat(sourcePath);
+    if (sourceStat && currentStat && (
       sourceStat.dev !== currentStat.dev ||
       sourceStat.ino !== currentStat.ino ||
       sourceStat.size !== currentStat.size ||
       sourceStat.mtimeMs !== currentStat.mtimeMs ||
       sourceStat.ctimeMs !== currentStat.ctimeMs
-    )
+    ))
       throw new Error("The SQL source changed during extraction.");
     journal.exec("BEGIN IMMEDIATE");
     let run: number;
@@ -1663,25 +1779,15 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
           .prepare(
             "INSERT INTO batches(snapshot,manifest,report,view,selection) VALUES(?,?,?,NULL,NULL)",
           )
-          .run(manifest.sha256, canonical(manifest), canonical(result))
+          .run(manifest.sha256, canonical(batchManifest), canonical(result))
           .lastInsertRowid,
       );
-      const definitions = stage.prepare(
-        "SELECT source_id,COUNT(*) AS count FROM rows WHERE table_name='definitions' GROUP BY source_id ORDER BY source_id",
-      );
-      const seen = new Set<number>(
-        stage
-          .prepare("SELECT record FROM seen_definitions")
-          .all()
-          .map((item) => item.record as number),
-      );
-      for (const group of definitions.iterate()) {
-        const id = group.source_id as number;
+      for (const id of idsToPlan) {
         seen.add(id);
         journal.exec("SAVEPOINT source_row");
         try {
-          const { body, word, comparison, lexicalDigest, prior, decision, row } =
-            planDefinition(stage, journal, id, manifest, importer, result);
+          const planned = plan(id, result);
+          const { body, word, comparison, lexicalDigest, prior, decision, valsiid, time, summary } = planned;
           let selected: string;
           let disposition: "added" | "revised" | "reused" | "reverted";
           if (decision.kind !== "publish") {
@@ -1724,7 +1830,7 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
             .run(
               run,
               id,
-              manifest.sha256,
+              body.legacy.snapshot,
               lexicalDigest,
               selected,
               disposition,
@@ -1733,19 +1839,22 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
             run,
             id,
             canonical({
-              snapshot: manifest.sha256,
+              snapshot: body.legacy.snapshot,
               lexical_digest: lexicalDigest,
               coverage: coverage(comparison.lexical),
               publication: selected,
               disposition,
               extraction: manifest.extraction,
-              source_values: { valsiid: row.valsiid, time: row.time ?? null },
+              source_values: { valsiid, time, summary },
               original: {
-                archive: manifest.sha256,
-                locator: `definitions/definitionid=${id}`,
+                archive: body.legacy.snapshot,
+                locator: body.legacy.locator,
               },
             }),
           );
+          journal.prepare("DELETE FROM pending_details WHERE record=?").run(id);
+          journal.prepare("INSERT OR REPLACE INTO official_words VALUES(?,?)")
+            .run(summary.valsiid, canonical((comparison.lexical.official_rafsi as { known: unknown }).known));
           result.languages[body.language] =
             (result.languages[body.language] ?? 0) + 1;
           journal.exec("RELEASE source_row");
@@ -1755,7 +1864,7 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
           unresolved(
             result,
             id,
-            `definitions/definitionid=${id}`,
+            detail ? `definition/${id}` : `definitions/definitionid=${id}`,
             error instanceof Error ? error.message : String(error),
           );
         }
@@ -1769,6 +1878,9 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
         result.notices.push(
           "Absent source rows remain selected. Absence does not prove source deletion.",
         );
+      for (const issue of result.unresolved)
+        if (issue.record !== null)
+          journal.prepare("INSERT OR IGNORE INTO pending_details VALUES(?)").run(issue.record);
       const ids: string[] = [];
       const claims = new Set<string>();
       const byAuthority = {
@@ -1796,6 +1908,7 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
               unresolved(result, legacy.record.id, legacy.locator, reason);
           },
         )) {
+          if (!selectedClaim(journal, claim)) continue;
           let retained = journal
             .prepare("SELECT event FROM rafsi_claims WHERE claim_key=?")
             .get(claim.key);
@@ -1838,7 +1951,7 @@ export async function importSqlSnapshot(options: SqlImportOptions) {
           issue.locator,
           issue.reason,
         );
-      result.rights_preserved = result.reused + result.reverted;
+      result.rights_preserved = result.reused + result.reverted + (stagedDetails?.unchanged ?? 0);
       if (result.rights_preserved) result.notices.push(reusedRights);
       journal
         .prepare("UPDATE batches SET report=?,view=?,selection=? WHERE run=?")

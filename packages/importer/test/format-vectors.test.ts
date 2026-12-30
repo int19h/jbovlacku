@@ -19,7 +19,7 @@ import {
   recordCases,
   vectors,
 } from "../../core/test/format-vectors.ts";
-import { type Carrier, importCapture } from "../src/index.ts";
+import { type Carrier } from "../src/index.ts";
 import { importSqlSnapshot } from "../src/sql.ts";
 
 interface Outcome {
@@ -57,28 +57,7 @@ after(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-const adapters: Record<
-  ImportCase["adapter"],
-  (test: ImportCase) => Promise<() => Promise<Outcome>>
-> = {
-  async rest({ manifest, seed, roots, source }) {
-    let journal: ReturnType<typeof importCapture>["journal"] | undefined;
-    return async () => {
-      const result = importCapture({
-        manifest: manifest as never,
-        seed: seedOf(seed),
-        sourceBytes: utf8(source),
-        roots: rootsOf(roots),
-        journal,
-      });
-      journal = result.journal;
-      return {
-        carriers: result.carriers,
-        unresolved: result.report.unresolved.map(({ record }) => record),
-      };
-    };
-  },
-  async sql({ name, manifest, seed, roots, source }) {
+async function sqlVector({ name, manifest, seed, roots, source }: ImportCase): Promise<() => Promise<Outcome>> {
     const folder = join(directory, name.replaceAll("/", "-"));
     await mkdir(folder);
     const sourcePath = join(folder, "source.sql");
@@ -103,8 +82,7 @@ const adapters: Record<
         unresolved: report.unresolved.map(({ record }) => record),
       };
     };
-  },
-};
+}
 const rootsOf = (roots: string[]) =>
   roots.map((root) => ({
     identity: identityFromSeed(seedOf(Number(root.replace("@key:", "")))),
@@ -112,11 +90,11 @@ const rootsOf = (roots: string[]) =>
   }));
 const cases = vectors.cases.filter((test) => test.kind === "import");
 
-for (const adapter of ["rest", "sql"] as const) {
+for (const adapter of ["sql"] as const) {
   const selected = cases.filter((test) => test.adapter === adapter);
   for (const vector of selected)
     test(`${vector.name} gives its exact carriers and repeats them`, async () => {
-      const run = await adapters[adapter](vector);
+      const run = await sqlVector(vector);
       const expected = vector.expect.carriers.map((name) =>
         carrier(recordCases.get(name)!),
       );
@@ -152,7 +130,7 @@ for (const adapter of ["rest", "sql"] as const) {
   });
   test(`the ${adapter} importer does not ask the host to normalize`, async () => {
     const vector = selected[0];
-    const run = await adapters[adapter]({
+    const run = await sqlVector({
       ...vector,
       name: `${vector.name}-host`,
     });

@@ -930,7 +930,7 @@ The reference client also leaves its interpreted `license.attribution` empty and
 Its parent link retains the imported publication, including the original author attribution and numeric account evidence.
 Cite the exact imported publication in `sources` by event ID. Verify its envelope and body.
 Copy the notice once only from an imported definition whose `legacy.source` is exactly `https://lensisku.lojban.org`.
-Require `lensisku-list-fidelity-v3` or `lensisku-sql-fidelity-v3`, the expression and URL above, and exactly one matching rights reference in that body.
+Require `lensisku-detail-fidelity-v1` or `lensisku-sql-fidelity-v3`, the expression and URL above, and exactly one matching rights reference in that body.
 A reference counts as the notice only when all four fields match after defaults. Keep every other reference as an ordinary citation, even if it shares a field with the notice.
 The reference client sets the notice from the authenticated parent. If the parent does not qualify, leave the source rights unknown and omit exact notice references.
 The contributor releases only their own text under CC0 1.0.
@@ -2020,13 +2020,9 @@ Origin names the canonical HTTPS account system. SQL and API captures of the sam
 Evidence contains exactly kind and source. Kind is source-id or username-lookup. Source is a source reference for the supporting capture or query.
 A username-only export cannot invent that numeric association. The importer records separate lookup evidence and its limitations when enriching attribution.
 
-Only source-id evidence establishes source authorship for management or imported status. It needs an explicit numeric author field or a numerically filtered capture.
-Username-lookup evidence can support attribution display only. A current profile lookup cannot prove which account authored an older row bearing that username.
-The audited listing is `/api/jbovlaste/definitions/list?user_id=ID`. It filters the definition author's numeric ID and returns definition IDs.
-
-Use `source-id` only for a reliable numeric author field or confirmed membership in a capture filtered by numeric author ID.
-A placeholder, an editor ID, or a username cannot supply it. Conflicting numeric evidence leaves the row unresolved.
-Positive membership supplies current source-id evidence. Missing pages or absent rows do not prove different authorship. Version user IDs identify editors instead.
+Only source-id evidence establishes source authorship for management or imported status.
+The Lensisku importer uses the explicit numeric author field from SQL. Usernames and SQL version editor IDs cannot establish authorship.
+Public definition details have no numeric author evidence. Username-lookup evidence can support attribution display only.
 Conversion contains method, tool, version, model, review, mappings, and warnings.
 
 Method is literal, heuristic, or model-assisted. Tool and version are strings. Model is null or an object with provider, model, and nullable revision strings.
@@ -2096,20 +2092,13 @@ The digest excludes votes, ranking scores, timestamps, display-name changes, and
 
 An attribution correction remains separately reported provenance. It never invents a new lexical edit.
 
-Identical coverage and lexical digests reuse the ledger's associated publication envelope, except for a deliberate enriched extraction.
-With different coverage, compare every jointly known field. Agreement means no observed lexical change, not proof that omitted fields stayed unchanged.
-A poorer capture cannot erase richer historical evidence. Newly exposed fields enter the source archive as enrichment.
-A deliberate enriched extraction can create a new imported revision, labeled enrichment rather than a historical author edit.
+Compare jointly known lexical fields and any SQL keyword indices and languages already learned for the publication.
+Keep a compatible current publication. If it conflicts, reuse the only compatible earlier one. If several earlier publications fit, keep the current selection and report the ambiguity.
+Later successful observations can add comparison evidence without rewriting the publication. Failed observations do not change the selection or comparison values.
 
-Changing extraction software alone does not automatically republish every definition.
-Record the operator’s choice and the SHA-256 digest of the exact UTF-8 notice, without a final newline, in the archived manifest.
-The choice alone never creates a revision, even under the enrichment rule. Reuse the existing publication and tell the operator that its rights have not changed.
-When the importer completes an enrichment, it updates the local ledger's reuse association for the source origin, record ID, coverage, and lexical digest.
-Later ordinary batches reuse that associated publication, even when their routine extraction software version differs.
-The ledger retains older observations and publications.
-If ledger recovery finds ambiguous reuse associations, require explicit selection. Never choose by timestamp or hash order.
-The reuse association is local importer state, not view adoption.
-The view publisher explicitly selects the new publication under the existing import-selection rules.
+Record the operator’s notice choice and the SHA-256 digest of the exact UTF-8 notice, without a final newline, in the archived manifest.
+The choice alone never creates a revision. Reuse preserves the signed rights and the importer reports that result.
+The view publisher selects publications under the existing import-selection rules.
 A changed known lexical value creates a revision unless the importer reuses an identical earlier publication.
 Use the preceding known publication with the same source identity, word ID, and definition language as parent. A stress change alone keeps the same word ID.
 If no parent qualifies, cite the prior publication as a source when one exists.
@@ -2123,13 +2112,14 @@ Different importers can offer competing extractions. The UI exposes their shared
 Updating a view explicitly changes its selected IDs. Previous views and imported publications remain available for historical inspection.
 New batch publications never enter a view merely because an already known importer signed them.
 
-Poll the source changes feed as an accelerator and periodically compare full captures.
-The audited feed omits officialdata and mirrored MediaWiki revisions. Ordinary dictionary listings omit wiki type 16.
-Neither supplies reliable deletion history. Offset pagination also lacks a transaction across pages.
-
-The importer overlaps scans, deduplicates IDs, and reports capture gaps. It never treats one absent row as authenticated deletion.
-An explicit source-missing observation does not deprecate the imported definition. A view publisher decides its own current selection.
-Import every relevant definition, including low or negative scores. Do not reuse an exporter mode that chooses only one definition per word.
+For a public repeat, scan the full Lojban definition list in creation order and pin the language catalog.
+Compare the listed source values and time against the last successful SQL or detail observation. Read a detail for a new, changed or unresolved ID.
+If the official rafsi changes, check the sibling definitions of that word before replacing the set.
+Sign only from matching, complete definition details. List pages schedule reads and remain in the archive for diagnostics.
+Pin the journal run, capture addresses, retrieval times and response digests. The detail publication names the digest of its own response.
+The pages share no transaction. Duplicates, conflicts, gaps and failures are reportable. A missing row or detail leaves the selection in place.
+Include all scores. Skip wiki pages, phrases, nalvla and non-Lojban source words.
+Detail uses the definition language for glosses and reports that inference. It leaves place keyword numbers and languages unknown.
 
 ### Placeholder conversion during import
 

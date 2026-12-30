@@ -23,14 +23,10 @@ import {
   initializeCore,
   wordId,
 } from "../../../packages/core/src/index.ts";
-import {
-  importCapture,
-  type CaptureManifest,
-} from "../../../packages/importer/src/index.ts";
+import { importFixture } from "../../../packages/importer/test/fixtures/detail-capture.ts";
 import { loadImportProposal } from "../../../packages/importer/src/load.ts";
 import { readLoadedView } from "../../../packages/importer/src/load-config.ts";
 import { lockDataDirectory } from "../../../packages/importer/src/load-lock.ts";
-import { publishProposal } from "../../../packages/importer/src/storage.ts";
 import {
   AssistanceService,
   type AssistanceBudgetSnapshot,
@@ -100,16 +96,14 @@ async function scratch(context: TestContext) {
 async function writeProposal(proposal: string, nonce?: string) {
   const fixtures = join(root, "packages/importer/fixtures");
   const source = await readFile(join(fixtures, "lensisku-sample.json"));
-  const manifest: CaptureManifest = JSON.parse(
-    await readFile(join(fixtures, "lensisku-sample.manifest.json"), "utf8"),
-  );
-  const imported = importCapture({
+  await importFixture({
+    output: proposal,
     sourceBytes: source,
-    manifest,
+
     seed: new Uint8Array(32).fill(nonce ? 43 : 42),
     roots: [],
   });
-  await publishProposal(proposal, source, manifest, imported);
+
 }
 
 /** An imported dictionary with public writes, a policy and a ledger. */
