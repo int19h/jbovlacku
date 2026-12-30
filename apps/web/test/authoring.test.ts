@@ -27,6 +27,111 @@ async function outboxActions(page: Page) {
 const meaningBox = (page: Page) =>
   page.getByRole("textbox", { name: "Meaning" });
 
+for (const opening of [
+  "reopen",
+  "reopen with a blank language",
+  "resume",
+] as const)
+  test(`both gloss lists bind their languages on ${opening}`, async ({ page }) => {
+    await page.goto("/new/editor");
+    await page.getByLabel("Headword").fill("brogu");
+    await page.getByLabel("Type", { exact: true }).selectOption("gismu");
+    await page.getByRole("button", { name: "+ Add a place" }).click();
+    await typeRichText(
+      page.getByLabel("Description for place 1", { exact: true }),
+      "a reader",
+    );
+    await typeRichText(
+      page.getByRole("textbox", { name: "Definition text" }),
+      "① reads.",
+    );
+    const definitionLanguage = page.getByLabel("Definition language");
+    await definitionLanguage.fill("");
+    for (const [label, implicit, explicit] of [
+      ["Add a gloss", "read", "leer"],
+      ["Add a gloss for place 1", "reader", "lector"],
+    ]) {
+      const input = page.getByLabel(label, { exact: true });
+      for (const text of [implicit, `es: ${explicit} (literary)`]) {
+        await input.fill(text);
+        await input.press("Enter");
+      }
+    }
+    const languageAtOpen =
+      opening === "reopen with a blank language" ? "" : "en";
+    await definitionLanguage.fill(languageAtOpen);
+    await page.getByRole("button", { name: "Approve the numbering" }).click();
+    const stored = () =>
+      page.evaluate(async () => {
+        const { LocalStore } = await import(String("/src/data/store.ts"));
+        return new LocalStore().get("drafts", "current");
+      });
+    await expect
+      .poll(async () => {
+        const row = await stored();
+        return [
+          row.language,
+          row.glosses[0]?.language,
+          row.places[0]?.glosses[0]?.language,
+          row.numberingApproved,
+        ];
+      })
+      .toEqual([languageAtOpen, "", "", true]);
+    const chips = page.locator(".gloss-chip bdi");
+    const languages = ["en", "es", "en", "es"];
+    if (opening === "resume") {
+      await page.goto("/new/meaning?word=broda");
+      await page
+        .getByRole("button", { name: /^Keep my draft and start/ })
+        .click();
+      await page.getByRole("link", { name: "Return to the saved draft" }).click();
+      await expect(page.getByLabel("Lojban word")).toHaveValue("brogu");
+      const language = page.getByLabel("Language", { exact: true });
+      await language.selectOption("other");
+      await page.getByLabel("Other language tag").fill("fr");
+      await expect.poll(async () => (await stored()).language).toBe("fr");
+      await page.goto("/new/editor");
+    } else {
+      await page.reload();
+      await expect(definitionLanguage).toHaveValue(languageAtOpen);
+      for (const [index, tag] of languages.entries())
+        await expect.soft(chips.nth(index)).toHaveAttribute("lang", tag);
+      await definitionLanguage.fill("fr");
+      await expect.poll(async () => (await stored()).language).toBe("fr");
+    }
+    await expect(definitionLanguage).toHaveValue("fr");
+    const projections = await page.evaluate(async () => {
+      const { LocalStore } = await import(String("/src/data/store.ts"));
+      const { draftToBody } = await import(String("/src/model/draft.ts"));
+      const { currentDraft } = await import(String("/src/model/assistance.ts"));
+      const row = await new LocalStore().get("drafts", "current");
+      const { body, problems } = draftToBody(row);
+      return { body, problems, current: currentDraft(row) };
+    });
+    const wordGlosses = [
+      { language: "en", text: "read", sense: null },
+      { language: "es", text: "leer", sense: "literary" },
+    ];
+    const placeGlosses = [
+      { language: "en", text: "reader", sense: null },
+      { language: "es", text: "lector", sense: "literary" },
+    ];
+    expect(projections.problems).toEqual([]);
+    for (const value of [projections.body, projections.current]) {
+      expect.soft(value.glosses).toEqual(wordGlosses);
+      expect.soft(value.frame.places[0].glosses).toEqual(placeGlosses);
+    }
+    await page.goto("/new/publish");
+    const preview = page.getByRole("region", { name: "Preview" });
+    await preview.getByText("Places in detail", { exact: true }).click();
+    for (const { language, text } of [...wordGlosses, ...placeGlosses]) {
+      const gloss = preview.locator("bdi")
+        .filter({ hasText: new RegExp(`^${text}\\b`) })
+        .first();
+      await expect.soft(gloss).toHaveAttribute("lang", language);
+    }
+  });
+
 test("a first-time contributor writes a short literal definition and publishes it with an endorsement", async ({
   page,
 }) => {
@@ -742,7 +847,7 @@ async function openPublishWithClaim(
           structured: false,
           frameMode: "none",
           step: 5,
-          rafsiClaims: [{ rafsi, rationale: "Disposable claim." }],
+          rafsiClaims: [{ rafsi, rationale: [["Disposable claim."]] }],
         }),
       );
     },
@@ -798,7 +903,7 @@ test("a requested rafsi claim is signed even when every lookup fails, and a know
         structured: false,
         frameMode: "none",
         step: 5,
-        rafsiClaims: [{ rafsi: "rod", rationale: "Disposable claim." }],
+        rafsiClaims: [{ rafsi: "rod", rationale: [["Disposable claim."]] }],
       }),
     );
   });
@@ -997,7 +1102,7 @@ test("a failed local group write keeps the real draft, reports the failure, and 
   });
   expect(draft.spelling).toBe("brodo");
   expect(draft.rafsiClaims).toEqual([
-    { rafsi: "rod", rationale: "Disposable claim." },
+    { rafsi: "rod", rationale: [["Disposable claim."]] },
   ]);
 });
 
@@ -1024,7 +1129,7 @@ test("a fully disconnected author signs a complete definition into storage and l
           structured: false,
           frameMode: "none",
           step: 5,
-          rafsiClaims: [{ rafsi, rationale: "Disposable claim." }],
+          rafsiClaims: [{ rafsi, rationale: [["Disposable claim."]] }],
         }),
       );
     },
@@ -1142,7 +1247,7 @@ async function writeReviewedDraft(page: Page, spelling: string) {
       structured: false,
       frameMode: "none",
       step: 5,
-      rafsiClaims: [{ rafsi: "rod", rationale: "Disposable claim." }],
+      rafsiClaims: [{ rafsi: "rod", rationale: [["Disposable claim."]] }],
     });
     await new LocalStore().put("drafts", "current", draft);
     return draft.revision as string;
@@ -1866,174 +1971,75 @@ test("edits made while a navigation waits for a slow save reach storage before t
   await expect(box).toHaveValue("Later edit while the navigation is saving.");
 });
 
-test("a draft of the old prototype opens a choice instead of a loop", async ({
-  page,
-  context,
-}) => {
-  await context.addInitScript(() => {
-    (window as any).__replaceState = 0;
-    const original = history.replaceState.bind(history);
-    history.replaceState = (...args: [any, string, string?]) => {
-      (window as any).__replaceState += 1;
-      return original(...args);
-    };
-  });
-  // Store the draft before the app opens the database.
-  await page.route("**/src/main.ts*", (route) => route.abort());
-  await page.goto("/");
-  const oldRow = {
-    id: "current",
-    word: "brodyka",
-    language: "en",
-    text: "Old prototype text with ① and ②.",
-    places: "the first thing\nthe second thing",
-    gloss: "old gloss",
-    notes: "old notes",
-    license: "CC-BY-4.0",
-    attribution: "An old attribution",
-    kind: "gismu",
-    structured: true,
-    unknownField: { kept: true },
-  };
-  await page.evaluate(async (row) => {
+test("the editor keeps a newer draft intact when opening another draft", async ({ page }) => {
+  await page.goto("/about");
+  const { row, resume } = await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
-    await new LocalStore().put("drafts", "current", row);
-  }, oldRow);
-  await page.unroute("**/src/main.ts*");
-  await page.goto("/new/meaning");
-  await expect(
-    page.getByRole("heading", { name: "An older draft is saved" }),
-  ).toBeVisible();
-  await expect(page.locator("main")).toContainText("CC-BY-4.0");
-  await expect(page.locator("main")).toContainText("An old attribution");
-  await page.waitForTimeout(1500);
-  expect(
-    await page.evaluate(() => (window as any).__replaceState),
-  ).toBeLessThan(5);
-  // The old row is untouched until a choice is made, and the export keeps
-  // every old field, including one this build does not know.
-  const rawRow = () =>
-    page.evaluate(async () => {
+    const { newDraft } = await import(String("/src/model/draft.ts"));
+    const store = new LocalStore();
+    const first = await store.switchDraft(null, newDraft({ meaning: "My saved draft" }));
+    const current = await store.switchDraft(first.revision, newDraft({ meaning: "The newer draft" }));
+    const [{ key: resume }] = await store.savedDrafts();
+    const row = { ...current, untouched: current.revision, version: 3 };
+    await store.put("drafts", "current", row);
+    return { row, resume };
+  });
+  for (const path of ["/new/meaning", "/new/places", "/new/editor", "/new/publish"]) {
+    await page.goto(path);
+    await expect(page.getByRole("status").filter({ hasText: "cannot read this draft" })).toContainText(
+      "It stays in this browser.",
+    );
+    const stored = await page.evaluate(async () => {
       const { LocalStore } = await import(String("/src/data/store.ts"));
       return new LocalStore().get("drafts", "current");
     });
-  expect(await rawRow()).toEqual(oldRow);
-  const readDownload = async (download: Promise<any>) =>
-    JSON.parse(
-      await (
-        await import("node:fs/promises")
-      ).readFile((await (await download).path())!, "utf8"),
-    );
-  const exported = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export the old draft" }).click();
-  const content = await readDownload(exported);
-  expect(content.legacy).toEqual(oldRow);
-  expect(content.spelling).toBe("brodyka");
-  expect(await rawRow()).toEqual(oldRow);
-  // The choice screen survives a reload, and every wizard route leads to it.
-  await page.reload();
-  await expect(
-    page.getByRole("heading", { name: "An older draft is saved" }),
-  ).toBeVisible();
-  await page.goto("/new/places");
-  await expect(
-    page.getByRole("heading", { name: "An older draft is saved" }),
-  ).toBeVisible();
-  expect(await rawRow()).toEqual(oldRow);
-  // Another tab changes the old row itself, still without a version. The
-  // exact old value this page loaded no longer matches, so nothing changes.
-  const changedOld = {
-    ...oldRow,
-    text: "Changed in another tab.",
-    unknownField: { kept: false },
-  };
-  await page.evaluate(async (row) => {
+    expect(stored).toEqual(row);
+  }
+  await page.getByRole("link", { name: "Return to the saved draft" }).click();
+  await expect(page.getByRole("textbox", { name: "Meaning", exact: true })).toHaveValue("My saved draft");
+  const saved = await page.evaluate(async (resume) => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
-    await new LocalStore().put("drafts", "current", row);
-  }, changedOld);
-  await page
-    .getByRole("button", { name: "Convert it into a new draft" })
-    .click();
-  await expect(page.locator("main").getByRole("status").last()).toContainText(
-    "Nothing was converted or discarded",
-  );
-  expect(await rawRow()).toEqual(changedOld);
-  page.once("dialog", (dialog) => void dialog.accept());
-  await page.getByRole("button", { name: "Discard the old draft" }).click();
-  await expect(page.locator("main").getByRole("status").last()).toContainText(
-    "Nothing was converted or discarded",
-  );
-  expect(await rawRow()).toEqual(changedOld);
-  await page.getByRole("button", { name: "Show the current draft" }).click();
-  await expect(page.locator("main")).toContainText("Changed in another tab.");
-  // A newer draft from another tab is never replaced by a stale conversion or discard.
-  const newer = await page.evaluate(async () => {
+    const store = new LocalStore();
+    const [{ key }] = await store.savedDrafts();
+    return { parked: await store.get("drafts", key), consumed: await store.get("drafts", resume) };
+  }, resume);
+  expect(saved.parked).toStrictEqual(row);
+  expect(saved.consumed).toBeUndefined();
+});
+
+test("unreadable saved drafts stay in storage while another draft can open", async ({ page }) => {
+  await page.goto("/about");
+  const { rows, valid, newer, damaged } = await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     const { newDraft } = await import(String("/src/model/draft.ts"));
-    const next = newDraft({
-      spelling: "brona",
-      kind: "gismu",
-      meaning: "Newer draft from another tab",
-      text: "Newer draft from another tab",
-    });
-    await new LocalStore().put("drafts", "current", next);
-    return next.revision as string;
+    const store = new LocalStore();
+    const first = await store.switchDraft(null, newDraft({ meaning: "A readable draft." }));
+    const second = await store.switchDraft(first.revision, newDraft({ meaning: "From the next app." }));
+    const third = await store.switchDraft(second.revision, newDraft({ meaning: "Damaged draft." }));
+    await store.switchDraft(third.revision, newDraft({ meaning: "The current draft." }));
+    const [valid, newer, damaged] = await store.savedDrafts();
+    await store.put("drafts", newer.key, { ...second, version: 3 });
+    const { revision, ...unreadable } = third;
+    await store.put("drafts", damaged.key, unreadable);
+    const rows = await Promise.all([newer, damaged].map(({ key }: { key: string }) =>
+      store.get("drafts", key)));
+    return { rows, valid, newer, damaged };
   });
-  await page
-    .getByRole("button", { name: "Convert it into a new draft" })
-    .click();
-  await expect(page.locator("main").getByRole("status").last()).toContainText(
-    "Nothing was converted or discarded",
-  );
-  expect((await rawRow()).revision).toBe(newer);
-  page.once("dialog", (dialog) => void dialog.accept());
-  await page.getByRole("button", { name: "Discard the old draft" }).click();
-  await expect(page.locator("main").getByRole("status").last()).toContainText(
-    "Nothing was converted or discarded",
-  );
-  expect((await rawRow()).revision).toBe(newer);
-  // The old copy stays exportable from the conflict notice.
-  const again = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export the old copy" }).click();
-  // The page now shows the row that the other tab changed, so that is the old copy it exports.
-  expect((await readDownload(again)).legacy).toEqual(changedOld);
-  await page.getByRole("button", { name: "Show the current draft" }).click();
-  await expect(
-    page.getByRole("textbox", { name: "Meaning", exact: true }),
-  ).toHaveValue("Newer draft from another tab");
-  // The explicit discard of the old row, then the conversion.
-  const restoreOld = () =>
-    page.evaluate(async (row) => {
-      const { LocalStore } = await import(String("/src/data/store.ts"));
-      await new LocalStore().put("drafts", "current", row);
-    }, oldRow);
-  await restoreOld();
-  await page.goto("/new/meaning");
-  page.once("dialog", (dialog) => void dialog.accept());
-  await page.getByRole("button", { name: "Discard the old draft" }).click();
-  await expect(
-    page.getByRole("textbox", { name: "Meaning", exact: true }),
-  ).toHaveValue("");
-  expect((await rawRow()).version).toBe(2);
-  await restoreOld();
-  await page.goto("/new/meaning");
-  await page
-    .getByRole("button", { name: "Convert it into a new draft" })
-    .click();
-  await expect(
-    page.getByRole("textbox", { name: "Meaning", exact: true }),
-  ).toHaveValue("Old prototype text with ① and ②.");
-  const stored = await rawRow();
-  expect(stored.version).toBe(2);
-  expect(stored.spelling).toBe("brodyka");
-  expect(stored.places.map((p: any) => p.description)).toEqual([
-    [["the first thing"]],
-    [["the second thing"]],
-  ]);
-  expect(stored.glosses).toEqual([
-    { language: "en", text: "old gloss", sense: null },
-  ]);
-  expect(stored.notes).toEqual([["old notes"]]);
+  for (const [entry, notice] of [
+    [newer, "This version of the app cannot read this draft."],
+    [damaged, "This draft is damaged."],
+  ]) {
+    await page.goto(`/new/meaning?resume=${encodeURIComponent(entry.key)}`);
+    await expect(page.getByText(`${notice} It stays in this browser.`, { exact: true })).toBeVisible();
+  }
+  await page.locator(`a[href="/new/meaning?resume=${encodeURIComponent(valid.key)}"]`).click();
+  await expect(page.getByRole("textbox", { name: "Meaning", exact: true })).toHaveValue("A readable draft.");
+  const remaining = await page.evaluate(async (keys) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const store = new LocalStore();
+    return Promise.all(keys.map((key) => store.get("drafts", key)));
+  }, [newer.key, damaged.key]);
+  expect(remaining).toEqual(rows);
 });
 
 test("the full editor keeps referents on removal, saves type notes and derivations, retains classification, and offers a paste choice", async ({

@@ -1276,13 +1276,7 @@ test("signed evidence alone decides whether cached draft source rows publish", (
           evidenceForm: "broda",
         });
         const restored = normalizeDraft(JSON.parse(JSON.stringify(draft)));
-        assert.deepEqual(restored.formation!.sources, [
-          {
-            ...privateRow,
-            notes: privateRow.notes,
-            word_ipa: privateRow.word_ipa ?? null,
-          },
-        ]);
+        assert.deepEqual(restored.formation!.sources, [privateRow]);
         const before = structuredClone(restored);
         const built = draftToBody(restored);
         const context = `${name}, stem=${String(stem)}, ipa=${String(ipa)}`;
@@ -1511,32 +1505,6 @@ test("Revise keeps every node, gloss, hint, derivation, role, and literal charac
   );
   assert.deepEqual(body, parent);
   assert.ok(admissible(body, [parentId]));
-});
-
-test("an old draft of this prototype loads with its single gloss and derivation kept", () => {
-  const { glosses, derivations, ...oldPlace } = newPlace(1);
-  void glosses;
-  void derivations;
-  const old = {
-    ...newDraft({ spelling: "broda", kind: "gismu", language: "en" }),
-    places: [
-      {
-        ...oldPlace,
-        gloss: "first",
-        from: { word: "sinxa", definition: null, place: 2, explanation: "" },
-      },
-    ],
-  } as never as Parameters<typeof normalizeDraft>[0];
-  delete (old as { frameRole?: string }).frameRole;
-  const draft = normalizeDraft(old);
-  assert.deepEqual(draft.places[0].glosses, [
-    { language: "en", text: "first", sense: null },
-  ]);
-  assert.deepEqual(draft.places[0].derivations, [
-    { word: "sinxa", definition: null, place: 2, explanation: [] },
-  ]);
-  assert.equal(draft.frameRole, "predicate");
-  assert.equal("gloss" in draft.places[0], false);
 });
 
 test("removing a place keeps every reference's referent", () => {
@@ -1987,7 +1955,7 @@ test("the place and minimum bounds hold at 256 and fail at 257, and morphology n
     },
   } as never;
   const draft = draftFromBody(parent, "jve1:" + "d".repeat(64), "native");
-  draft.formNotes = "my note";
+  draft.formNotes = [["my note"]];
   assert.deepEqual(draftToBody(draft).body!.etymology.text, [
     ["from ", { url: "https://e.org", label: "e" }],
     ["my note"],
@@ -2052,7 +2020,7 @@ test("validation reads the final values, an edit changes only its own control, a
   assert.ok(admissible(richPlace));
   const d2 = draftFromBody(richPlace, parentId, "native");
   d2.places[0].glosses.push({ language: "en", text: "something", sense: null });
-  d2.formNotes = "Added note";
+  d2.formNotes = [["Added note"]];
   const r2 = draftToBody(d2).body!;
   assert.deepEqual(r2.frame!.places[0].description, [
     [{ code: "first\n\nsecond" }],
@@ -2773,23 +2741,23 @@ test("literal-mode removal keeps stable field ownership when literal values matc
 });
 
 test("glosses without a stored language bind when the draft loads", () => {
-  const draft = newDraft({
+  const stored = newDraft({
     spelling: "broda",
     kind: "gismu",
-    language: "en",
+    language: "de",
     text: "plain",
     frameMode: "fixed",
-    places: [
-      { ...newPlace(1), glosses: [{ language: "", text: "dog", sense: "" }] },
-    ],
-    glosses: [{ language: "", text: "canine", sense: "" }],
+    places: [newPlace(1)],
   });
+  stored.glosses.push({ language: "", text: "Hund", sense: null });
+  stored.places[0].glosses.push({ language: "", text: "Tier", sense: null });
+  const draft = normalizeDraft(stored);
   draft.language = "fr";
-  assert.equal(draftToBody(draft).body!.glosses[0].language, "en");
-  assert.equal(
-    draftToBody(draft).body!.frame!.places[0].glosses[0].language,
-    "en",
-  );
+  const { body } = draftToBody(draft);
+  assert.equal(body!.glosses[0].language, "de");
+  assert.equal(body!.frame!.places[0].glosses[0].language, "de");
+  assert.equal(stored.glosses[0].language, "");
+  assert.equal(stored.places[0].glosses[0].language, "");
 });
 
 test("literal-mode moves keep distinct owners with identical visible descriptions", () => {
@@ -2857,15 +2825,16 @@ for (const change of ["move", "remove"]) {
   });
 }
 
-test("browser source aliases migrate once with null precedence and independent signed evidence", () => {
+test("source rows keep explicit nulls and private stem evidence separate", () => {
   const old = {
     language: "en",
     name: "English",
     word: "running",
     input: "",
     weight: null,
-    wordIpa: "old word",
-    stemIpa: "old stem",
+    id: "english",
+    word_ipa: "old word",
+    ipa: "old stem",
     stem: "run",
   };
   const draft = normalizeDraft(
@@ -2874,7 +2843,7 @@ test("browser source aliases migrate once with null precedence and independent s
         ...newGismuState(),
         rows: [
           old,
-          { ...old, word_ipa: null, ipa: "new stem" },
+          { ...old, id: "another-english", word_ipa: null, ipa: "new stem" },
           {
             language: "fr",
             name: "French",
@@ -2904,7 +2873,7 @@ test("browser source aliases migrate once with null precedence and independent s
   assert.equal(Object.hasOwn(draft.gismu!.rows[2], "word_ipa"), false);
   draft.gismu!.rows[0].word_ipa = "edited word";
   Object.assign(draft.gismu!.rows[0], { ipa: null });
-  const source = sourceCurrent(draft, 0).formation!.sources[0];
+  const source = sourceCurrent(draft, "english").formation!.sources[0];
   assert.equal(source.word_ipa, "edited word");
   assert.equal(Object.hasOwn(source, "ipa"), false);
   assert.equal(Object.hasOwn(source, "stem"), false);
@@ -2970,6 +2939,7 @@ test("accepted sources keep supplementary note bytes and private stems through p
         {
           language: "en",
           name: "English",
+          id: "english",
           word: "running",
           input: "ran",
           weight: null,
@@ -2986,7 +2956,7 @@ test("accepted sources keep supplementary note bytes and private stems through p
     ["Sense:  sense line 1\n\nNote: part of the sense  "],
     ["Note:  note line 1\n\nSense: part of the note  "],
   ];
-  applySource(draft, 0, {
+  applySource(draft, "english", {
     proposals: [{ path: "/formation/sources", value: [{ notes }] }],
   } as Suggestion);
   const row = draft.gismu!.rows[0];
@@ -2998,7 +2968,7 @@ test("accepted sources keep supplementary note bytes and private stems through p
   const expected = [["Manual evidence."], ...notes];
   assert.deepEqual(row.notes, expected);
   assert.deepEqual(
-    sourceCurrent(draft, 0).formation!.sources[0].notes,
+    sourceCurrent(draft, "english").formation!.sources[0].notes,
     expected,
   );
   draft.formation = manualFormation(draft.gismu!.rows, "Manual evidence.");
@@ -3023,7 +2993,7 @@ test("accepted sources keep supplementary note bytes and private stems through p
     built.body!.etymology.formation,
   );
   assert.ok(admissible(revised.body, [parent]));
-  applySource(draft, 0, {
+  applySource(draft, "english", {
     proposals: [{ path: "/formation/sources", value: [{ notes: [] }] }],
   } as Suggestion);
   assert.equal(row.sense, "");

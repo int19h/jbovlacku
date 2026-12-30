@@ -167,36 +167,6 @@ test("draft restoration and complete revisions apply defaults without parent inh
   );
   assert.ok(!Object.hasOwn(publication.body as object, "notes"));
   assert.ok(!Object.hasOwn(publication.body as object, "legacy"));
-  const sparseDraft = {
-    ...draft,
-    places: [
-      {
-        index: 1,
-        kind: "custom",
-        hint: { alternatives: [{ abstractor: "nu" }] },
-        glosses: [{ language: "en", text: "gloss" }],
-        derivations: [{ word: "brode", place: 1 }],
-      },
-    ],
-    tail: { kind: "custom", hint: { alternatives: [{ tags: ["entity"] }] } },
-    glosses: [{ language: "en", text: "word" }],
-    operands: [{ id: "term", category: "term", minimum: 0 }],
-    formation: {
-      method: "unknown",
-      sources: [{ language: "en", word: "test" }],
-    },
-    compound: null,
-    sources: [{ label: "source" }],
-  };
-  const restoredSparse = normalizeDraft(sparseDraft as unknown as typeof draft);
-  assert.deepEqual(restoredSparse.formation!.sources[0].notes, []);
-  assert.equal(restoredSparse.sources[0].event, null);
-  assert.deepEqual(restoredSparse.places[0].hint!.note, []);
-  assert.deepEqual(restoredSparse.places[0].hint!.alternatives[0].tags, []);
-  assert.equal(restoredSparse.places[0].glosses[0].sense, null);
-  assert.equal(restoredSparse.places[0].derivations[0].definition, null);
-  assert.deepEqual(restoredSparse.tail!.hint!.note, []);
-  assert.equal(restoredSparse.operands[0].maximum, null);
 });
 
 test("draft validation uses the compact body byte count that publication signs", () => {

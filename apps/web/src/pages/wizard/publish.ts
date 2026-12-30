@@ -56,6 +56,7 @@ import { identityProfile, profileName } from "../../components/attribution.ts";
 import { getWord, loadDefinition, selfPeer } from "../../data/api.ts";
 import {
   PublicationConflictError,
+  UnreadableDraftError,
   type OutboxItem,
   type PublicationRecord,
 } from "../../data/store.ts";
@@ -68,6 +69,7 @@ import type { GroupItem, SignedGroup } from "../../app/actions.ts";
 import type { Envelope, Formation } from "../../model/types.ts";
 import {
   DRAFT_KEY,
+  DraftOpenError,
   rowPath,
   DraftSaver,
   exportDraft,
@@ -117,7 +119,12 @@ export async function publishPage(
   try {
     draft = await loadDraft(app, { signal: context.signal });
   } catch (error) {
-    if (new URLSearchParams(location.search).has("resume")) throw error;
+    if (
+      (error instanceof DraftOpenError &&
+        error.reason instanceof UnreadableDraftError) ||
+      new URLSearchParams(location.search).has("resume")
+    )
+      throw error;
     readFailure();
     return;
   }

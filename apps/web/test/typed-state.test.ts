@@ -119,76 +119,6 @@ for (const [original, replacement, back] of [
       }
     });
 
-for (const mismatch of ["typed identity", "rafsi", "join"])
-  test(`legacy joins clear when saved ${mismatch} is incompatible`, async ({
-    page,
-  }) => {
-    await seed(page, {
-      kind: "lujvo",
-      word: "sairzba",
-      detectionFor: "sairzba",
-    });
-    await page.evaluate(
-      async ({ mismatch, corePath }) => {
-        const core = await import(corePath);
-        await core.initializeCore();
-        const { LocalStore } = await import(String("/src/data/store.ts"));
-        const { newLujvoState } = await import(
-          String("/src/model/builders.ts")
-        );
-        const { rafsiPairId, wordId } = core;
-        const store = new LocalStore();
-        const value: any = await store.get("drafts", "current");
-        value.lujvo = {
-          ...newLujvoState(),
-          typed: mismatch === "typed identity" ? "saizba" : "sairzba",
-          joins: [mismatch === "join" ? "'y'" : "r"],
-          components: [
-            ["sanmi", mismatch === "rafsi" ? "sanm" : "sai"],
-            ["zbasu", "zba"],
-          ].map(([spelling, rafsi], index) => ({
-            id: `legacy-${index}`,
-            spelling,
-            kind: "gismu",
-            definition: null,
-            locked: rafsi,
-            gloss: "",
-            claims: [
-              {
-                rafsi,
-                pair: rafsiPairId(wordId({ language: "jbo", spelling }), rafsi),
-              },
-            ],
-          })),
-        };
-        // Keep the author in ordinary mode so the test observes the stale state cleanup.
-        value.typedSpelling = null;
-        await store.put("drafts", "current", value);
-      },
-      { mismatch, corePath },
-    );
-    await page.goto("/new/lujvo");
-    await expect(page.getByLabel("Add a part", { exact: true })).toBeVisible();
-    await expect
-      .poll(async () => {
-        const state = (await saved(page)).lujvo;
-        return {
-          typed: state?.typed,
-          joins: state?.joins,
-          parts: state?.restoredJoinParts,
-          origin: state?.typedOrigin,
-        };
-      })
-      .toEqual({
-        typed: undefined,
-        joins: undefined,
-        parts: undefined,
-        origin: undefined,
-      });
-    await page.reload();
-    await expect(page.getByLabel("Add a part", { exact: true })).toBeVisible();
-    expect((await saved(page)).lujvo.joins).toBeUndefined();
-  });
 async function meaningWord(page: Page, spelling: string) {
   await page
     .getByRole("list", { name: "Steps" })
@@ -201,7 +131,7 @@ async function meaningWord(page: Page, spelling: string) {
 
 async function historicalDraft(
   page: Page,
-  mode: "legacy" | "revision" | "gap",
+  mode: "ordinary" | "revision" | "gap",
 ) {
   await seed(page, {
     kind: "lujvo",
@@ -215,8 +145,12 @@ async function historicalDraft(
       const { newDraft, draftToBody, draftFromBody } = await import(
         String("/src/model/draft.ts")
       );
-      const { typedLujvoState, buildLujvoState, selectLujvoCandidate } =
-        await import(String("/src/model/typed-headword.ts"));
+      const {
+        typedLujvoState,
+        buildLujvoState,
+        changeTypedWord,
+        selectLujvoCandidate,
+      } = await import(String("/src/model/typed-headword.ts"));
       const { analyzeWord, rafsiPairId, wordId } = core;
       const spelling = mode === "gap" ? "sairzba" : "BAU,CLA";
       const profile = mode === "gap" ? "extended" : "cll";
@@ -258,8 +192,10 @@ async function historicalDraft(
         const { body, problems } = draftToBody(value);
         if (!body) throw new Error(JSON.stringify(problems));
         value = draftFromBody(body, "jve1:" + "c".repeat(64), "native");
-      } else if (mode === "legacy") {
-        delete state.typedOrigin;
+      } else if (mode === "ordinary") {
+        changeTypedWord(value, spelling + "x");
+        changeTypedWord(value, spelling);
+        state.ordinarySpelling = spelling;
         value.typedSpelling = null;
       } else state.restoredEvidenceHistory = [{ spelling, profile: "cll" }];
       await new LocalStore().put("drafts", "current", value);
@@ -333,7 +269,7 @@ async function historicalPackage(page: Page) {
   });
 }
 
-for (const mode of ["legacy", "revision"] as const)
+for (const mode of ["ordinary", "revision"] as const)
   for (const retry of ["reopen", "reload", "typo"] as const)
     test(`missing CLL sources retry after cache download and ${retry}, ${mode}`, async ({
       page,
@@ -386,7 +322,7 @@ for (const mode of ["legacy", "revision"] as const)
 test("an authored profile survives repeated cache absence and reload", async ({
   page,
 }) => {
-  await historicalDraft(page, "legacy");
+  await historicalDraft(page, "ordinary");
   await page
     .getByRole("radio", { name: "Extended: whole-word parts", exact: true })
     .check();
@@ -924,62 +860,60 @@ for (const path of [
     await expect(use).toBeEnabled();
   });
 
-for (const legacyTyped of [false, true])
-  test(`legacy unmarked rows without metadata stay ordinary after same-word retyping (${legacyTyped ? "typed field" : "ordinary rows"})`, async ({
-    page,
-  }) => {
-    await seed(page, {
-      kind: "lujvo",
-      word: "bangysinxa",
-      detectionFor: "bangysinxa",
-    });
-    await page.evaluate(async (legacyTyped) => {
-      const { LocalStore } = await import(String("/src/data/store.ts"));
-      const { newLujvoState } = await import(String("/src/model/builders.ts"));
-      const store = new LocalStore();
-      const value: any = await store.get("drafts", "current");
-      value.lujvo = {
-        ...newLujvoState(),
-        ...(legacyTyped ? { typed: value.spelling } : {}),
-        joins: ["y"],
-        components: [
-          {
-            id: "a",
-            spelling: "bangu",
-            kind: "gismu",
-            locked: "bang",
-            definition: null,
-            claims: [],
-            gloss: "",
-          },
-          {
-            id: "b",
-            spelling: "sinxa",
-            kind: "gismu",
-            locked: "sinxa",
-            definition: null,
-            claims: [],
-            gloss: "",
-          },
-        ],
-      };
-      await store.put("drafts", "current", value);
-    }, legacyTyped);
-    await page.goto("/new/lujvo");
-    await expect(page.getByLabel("Add a part", { exact: true })).toBeVisible();
-    await expect
-      .poll(async () => (await saved(page)).lujvo.ordinarySpelling)
-      .toBe("bangysinxa");
-    expect((await saved(page)).lujvo.typedOrigin).toBeUndefined();
-    expect((await saved(page)).lujvo.typed).toBeUndefined();
-    await meaningWord(page, "bangysinxa");
-    await page
-      .getByRole("button", { name: "Link the lujvo parts", exact: true })
-      .click();
-    await expect(
-      page.getByRole("button", { name: "Remove bangu", exact: true }),
-    ).toBeVisible();
+test("saved ordinary rows without metadata stay ordinary after same-word retyping", async ({
+  page,
+}) => {
+  await seed(page, {
+    kind: "lujvo",
+    word: "bangysinxa",
+    detectionFor: "bangysinxa",
   });
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { newLujvoState } = await import(String("/src/model/builders.ts"));
+    const store = new LocalStore();
+    const value: any = await store.get("drafts", "current");
+    value.lujvo = {
+      ...newLujvoState(),
+      joins: ["y"],
+      components: [
+        {
+          id: "a",
+          spelling: "bangu",
+          kind: "gismu",
+          locked: "bang",
+          definition: null,
+          claims: [],
+          gloss: "",
+        },
+        {
+          id: "b",
+          spelling: "sinxa",
+          kind: "gismu",
+          locked: "sinxa",
+          definition: null,
+          claims: [],
+          gloss: "",
+        },
+      ],
+    };
+    await store.put("drafts", "current", value);
+  });
+  await page.goto("/new/lujvo");
+  await expect(page.getByLabel("Add a part", { exact: true })).toBeVisible();
+  await expect
+    .poll(async () => (await saved(page)).lujvo.ordinarySpelling)
+    .toBe("bangysinxa");
+  expect((await saved(page)).lujvo.typedOrigin).toBeUndefined();
+  expect((await saved(page)).lujvo.typed).toBeUndefined();
+  await meaningWord(page, "bangysinxa");
+  await page
+    .getByRole("button", { name: "Link the lujvo parts", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Remove bangu", exact: true }),
+  ).toBeVisible();
+});
 
 test("a genuinely different typed spelling starts a new typed analysis after an ordinary build", async ({
   page,
@@ -1020,7 +954,7 @@ for (const [
   sources,
   locks,
   join,
-  legacyState,
+  savedRows,
   metadata,
   typedMarker,
 ] of [
@@ -1069,7 +1003,7 @@ for (const [
     false,
   ],
 ] as const)
-  test(`restored optional joins survive spelling round trips and evidence removal and release when ordinary rows change: ${spelling}, ${legacyState ? "legacy typed rows" : "no saved rows"}, metadata ${metadata}, typed marker ${typedMarker}`, async ({
+  test(`restored optional joins survive spelling round trips and evidence removal and release when ordinary rows change: ${spelling}, ${savedRows ? "saved ordinary rows" : "no saved rows"}, metadata ${metadata}, typed marker ${typedMarker}`, async ({
     page,
   }) => {
     await seed(page, { kind: "lujvo", word: spelling, detectionFor: spelling });
@@ -1079,7 +1013,7 @@ for (const [
         sources,
         locks,
         join,
-        legacyState,
+        savedRows,
         metadata,
         typedMarker,
         corePath,
@@ -1115,11 +1049,10 @@ for (const [
           value.evidenceForm = null;
         }
         if (!typedMarker) value.typedSpelling = null;
-        if (legacyState)
+        if (savedRows)
           value.lujvo = {
             ...newLujvoState(),
-            typed: spelling,
-            selected: spelling,
+            ordinarySpelling: spelling,
             joins: [join],
             components: sources.map((source, index) => ({
               id: `legacy-${index}`,
@@ -1139,7 +1072,7 @@ for (const [
               gloss: "",
             })),
           };
-        if (metadata && !legacyState) {
+        if (metadata && !savedRows) {
           const { draftToBody, draftFromBody } = await import(
             String("/src/model/draft.ts")
           );
@@ -1159,7 +1092,7 @@ for (const [
         sources,
         locks,
         join,
-        legacyState,
+        savedRows,
         metadata,
         typedMarker,
         corePath,

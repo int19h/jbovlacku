@@ -1587,7 +1587,7 @@ Changing a component or weight invalidates dependent candidate scores and cached
 For gismu sources, language, algorithm input, and weight determine the scores. Notes, native words, and pronunciation fields do not change those scores.
 Source edits update the copy used for publication. An empty alternative row does not change the formation.
 A source reopened from signed evidence remains present even when its algorithm input is null.
-Validation preserves the draft. Loading an older draft synchronizes descriptive source edits once.
+Validation preserves the draft. Opening a draft synchronizes its descriptive source edits.
 Source synchronization preserves the formation's headword binding, including after AI source acceptance or conditional Undo.
 If scoring inputs change, publication waits for a new form selection or removal of the old evidence.
 Using manual Form with changed scoring inputs replaces the stale scores with manual evidence bound to the current headword.
@@ -1596,6 +1596,7 @@ The form action stays disabled while the generator recalculates. A chosen score 
 Changing the chosen form invalidates morphology and conflict review. It marks formation-dependent annotations for review rather than deleting them.
 
 A language change marks translations and language-specific glosses for review. It never relabels their text silently.
+When a draft opens, a gloss with no language takes the definition language, or English if that language is blank.
 Back navigation, mode changes, reloads, and failed provider calls preserve the draft. The author can export it at any step.
 
 “Add a definition”, “Add a translation”, “Add it”, and “Revise” ask the editor for one word, meaning, or parent. The form then shows exactly that request.
@@ -1610,7 +1611,7 @@ The link also continues a current draft that already is the requested one:
 A draft that a link or “Add a word” created, and that its author never changed, gives way without a question and leaves no saved row.
 The first edit ends this for good, also an edit that the author takes back. Moving between steps and automatic detection are not edits.
 The app proves this with a private mark that names the exact revision that the app itself wrote. An automatic save renews the mark only if the draft had no other change since that revision.
-Any other save makes the mark invalid, also a save that copies every field. A draft without a valid mark, such as a converted or restored draft, always counts as the author's work.
+Any other save makes the mark invalid, also a save that copies every field. A draft without a valid mark, such as a restored draft, always counts as the author's work.
 For every other current draft, the page says “A draft is already saved” and offers “Continue my draft for …” or “Keep my draft and start …”.
 Each answer names its word, meaning, or language. For a revision, the page also links to the original definition.
 Continuing, or leaving with Back, writes nothing.
@@ -2066,6 +2067,7 @@ Persistence reduces some eviction risks. Browser clearing or eviction can still 
 
 The browser database is named `jbovlacku`, and its first version is 1. Each later version adds one upgrade step. A public version never changes the step of an earlier one.
 An upgrade runs in one transaction. If a step fails, the database keeps its old version and all its data.
+The steps run in order, and a step that waits returns a promise and waits only for requests in that transaction.
 If the database belongs to a newer version of the app, the app does not read or change it. The app says so and asks the reader to reload the page.
 When a newer version of the app opens in another tab, the old tab closes its database. It saves, signs, and sends nothing more. It starts no AI help and no search by meaning.
 The old tab says this in a notice. Unsaved text stays on the page until the reader leaves it, and “Export draft” still works.

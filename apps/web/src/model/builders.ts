@@ -1,5 +1,5 @@
 import type { TypedFields } from "./typed-fields.ts";
-import { richHasContent, richValue } from "./rich-values.ts";
+import { richHasContent } from "./rich-values.ts";
 /**
  * Builder state kept in the draft, inventories from the local package, and
  * the formation and compound metadata that a chosen form records.
@@ -64,9 +64,6 @@ export interface LujvoState {
   ordinarySpelling?: string;
   /** Exact spelling and boundary locks for a typed lujvo. */
   typed?: string;
-  /** Legacy draft fields, cleared when the typed spelling changes. */
-  typedReading?: import("../../../../packages/core/src/browser.ts").RecoveredPart[];
-  readingIndex?: number;
   joins?: (string | null)[];
   /** The rows and rafsi to which restored ordinary joins belong. */
   restoredJoinParts?: { id: string; rafsi: string | null }[];
@@ -76,7 +73,7 @@ export interface LujvoState {
   restoredProfile?: MorphologyProfile;
   /** Release lasts until a new restoration from signed evidence with no rows. */
   restoredReleased?: true;
-  /** Legacy single-entry evidence, migrated into restoredEvidenceHistory. */
+  /** Single-entry evidence in old Undo snapshots. */
   restoredEvidence?: { spelling: string; profile: MorphologyProfile };
   /** Exact spelling keys retain profiles across visits to other typed words. */
   restoredEvidenceHistory?: { spelling: string; profile: MorphologyProfile }[];
@@ -99,19 +96,6 @@ export function isZeiCompound(compound: Pick<Compound, "scoring">): boolean {
     compound.scoring.version === "1"
   );
 }
-/** Migrate the former single spelling without replacing newer keyed evidence. */
-export function normalizeLujvoEvidence(state: LujvoState) {
-  const old = state.restoredEvidence;
-  if (!old) return;
-  state.restoredEvidenceHistory ??= [];
-  if (
-    !state.restoredEvidenceHistory.some(
-      (entry) => entry.spelling === old.spelling,
-    )
-  )
-    state.restoredEvidenceHistory.push({ ...old });
-  delete state.restoredEvidence;
-}
 /** Keep profile evidence independent of the current row construction. */
 export function rememberLujvoEvidence(
   state: LujvoState,
@@ -119,7 +103,6 @@ export function rememberLujvoEvidence(
   profile: MorphologyProfile,
   replace = false,
 ) {
-  normalizeLujvoEvidence(state);
   const existing = state.restoredEvidenceHistory?.find(
     (entry) => entry.spelling === spelling,
   );
@@ -165,15 +148,10 @@ export interface SourceReview {
   inputText?: string;
   inputOriginal?: FormationSource["input"];
 }
-/** Migrate browser aliases only when the signed field is absent, including null. */
+/** Copy a source row and keep null pronunciation provenance. */
 export function normalizeSourceRow(row: GismuRowState): GismuRowState {
-  const { wordIpa, stemIpa, ...canonical } = row as GismuRowState & {
-    wordIpa?: string;
-    stemIpa?: string;
-  };
+  const canonical = { ...row };
   canonical.id ||= sourceRowId();
-  if (!Object.hasOwn(row, "word_ipa") && wordIpa) canonical.word_ipa = wordIpa;
-  if (!Object.hasOwn(row, "ipa") && stemIpa) canonical.ipa = stemIpa;
   if (canonical.word_ipa === undefined || canonical.word_ipa?.trim())
     delete canonical.wordIpaNullOriginal;
   return canonical;
@@ -360,7 +338,7 @@ export interface GismuState {
   manual: string;
   /** Root conflict keys bound to the chosen spelling and snapshot. */
   acknowledged: string[];
-  reason: string | RichText;
+  reason: RichText | "";
   window: number;
 }
 export const newLujvoState = (): LujvoState => ({
@@ -376,7 +354,7 @@ export const newGismuState = (): GismuState => ({
   selected: null,
   manual: "",
   acknowledged: [],
-  reason: "",
+  reason: [],
   window: 12,
 });
 let counter = 0;
@@ -828,7 +806,10 @@ export function formationMetadata(options: {
       denominator: candidate.score.denominator,
     },
     selected_rank: candidate.rank,
-    selection_reason: richValue(options.reason),
+    selection_reason:
+      typeof options.reason === "string"
+        ? textToRichText(options.reason, false)
+        : options.reason,
     candidates: result.candidates.slice(0, 32).map((c) => ({
       form: c.form,
       score: {
@@ -846,7 +827,9 @@ export function manualFormation(
   reason: string | RichText,
 ): Formation | null {
   const sources = formationSourcesFromRows(rows);
-  if (!sources.length && !richHasContent(richValue(reason))) return null;
+  const selectionReason =
+    typeof reason === "string" ? textToRichText(reason, false) : reason;
+  if (!sources.length && !richHasContent(selectionReason)) return null;
   return {
     method: "non-algorithmic",
     algorithm: null,
@@ -855,7 +838,7 @@ export function manualFormation(
     generated: null,
     selected_score: null,
     selected_rank: null,
-    selection_reason: richValue(reason),
+    selection_reason: selectionReason,
     candidates: [],
     conflicts: [],
   };

@@ -23,6 +23,7 @@ import {
 import { typedWord } from "../../model/typed-headword.ts";
 import {
   SavedDraftUnavailableError,
+  UnreadableDraftError,
   isUntouched,
   type SavedDraftIndex,
 } from "../../data/store.ts";
@@ -219,8 +220,11 @@ export async function runDraftPage(
       view.actions,
       savedDraftLinks(saved),
     );
-    const keep = currentLink(current);
-    if (
+    if (reason instanceof UnreadableDraftError) {
+      view.status.append(p(reason.message, "notice"));
+      if (route.params.has("resume"))
+        view.actions.append(...currentLink(current));
+    } else if (
       reason instanceof DraftConflictError ||
       reason instanceof SavedDraftUnavailableError
     ) {
@@ -232,8 +236,8 @@ export async function runDraftPage(
           "notice",
         ),
       );
-      view.actions.append(...keep);
-    } else showFailure(view, reason, "saved", reopen, keep);
+      view.actions.append(...currentLink(current));
+    } else showFailure(view, reason, "saved", reopen, currentLink(current));
   }
 }
 /**
