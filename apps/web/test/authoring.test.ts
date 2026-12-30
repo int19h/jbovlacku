@@ -664,10 +664,13 @@ test("revising an import with unknown rights cites its parent and inherits no ju
   await expect(original.getByText("arj", { exact: true })).toBeVisible();
 });
 
-const overlappingCitations = [
-  { label: "Translation notes", url: "https://example.org/translations", locator: LENSISKU_NOTICE.locator },
-  { label: LENSISKU_NOTICE.label, url: "https://example.org/another-source", locator: "section 8" },
-];
+function overlappingCitations() {
+  const { cukta1, cukta2 } = fixture().definitions;
+  return [
+    { label: "Translation notes", url: "https://example.org/translations", event: cukta1, locator: LENSISKU_NOTICE.locator },
+    { label: LENSISKU_NOTICE.label, url: "https://example.org/another-source", event: cukta2, locator: "section 8" },
+  ];
+}
 const { event: _defaultEvent, ...signedNotice } = LENSISKU_NOTICE;
 const verifiedRights = "The importer cites Lensisku’s public-domain notice. Your CC0 release covers only your own text.";
 
@@ -703,26 +706,27 @@ async function publishRightsFixture(page: Page, origin: "import" | "native", par
     });
     if (!response.ok) throw new Error(await response.text());
     return { id: carrier.envelope.id, hash: carrier.envelope.header.content.hash };
-  }, { original: fixture().definitions.imported, corePath, origin, parents, spelling, overlappingCitations, signedNotice });
+  }, { original: fixture().definitions.imported, corePath, origin, parents, spelling, overlappingCitations: overlappingCitations(), signedNotice });
 }
 
 for (const origin of ["native", "import"] as const) {
   test(`a restored ${origin} revision preserves citations that overlap the Lensisku notice`, async ({ page }) => {
     await createIdentity(page);
     const parent = await publishRightsFixture(page, origin);
+    const citations = overlappingCitations();
     await page.goto(`/new/editor?revise=${encodeURIComponent(parent.id)}`);
     const imported = origin === "import";
     const first = imported ? 2 : 1;
-    await expect(page.getByLabel(`Source ${first} position`)).toHaveValue(overlappingCitations[0].locator);
+    await expect(page.getByLabel(`Source ${first} position`)).toHaveValue(citations[0].locator);
     await page.reload();
-    await expect(page.getByLabel(`Source ${first + 1} label`)).toHaveValue(overlappingCitations[1].label);
+    await expect(page.getByLabel(`Source ${first + 1} label`)).toHaveValue(citations[1].label);
     if (imported) {
       // The preview supplies the authenticated notice even when the draft omits it.
       await page.getByRole("button", { name: "Remove source 4" }).click();
     }
     await page.getByRole("button", { name: "Review" }).click();
     await page.locator(".preview-card").getByText("Sources", { exact: true }).click();
-    for (const citation of overlappingCitations)
+    for (const citation of citations)
       await expect(page.locator(".preview-card").getByRole("link", { name: citation.url })).toBeVisible();
     if (imported) {
       await expect(page.getByText(verifiedRights, { exact: true })).toBeVisible();
@@ -747,9 +751,9 @@ for (const origin of ["native", "import"] as const) {
     expect(transport.body.license.expression).toBe("CC0-1.0");
     expect(transport.body.sources).toEqual(imported ? [
       { label: "Imported publication revised by this definition", event: parent.id },
-      ...overlappingCitations,
+      ...citations,
       signedNotice,
-    ] : overlappingCitations);
+    ] : citations);
     if (imported) {
       await page.goto(`/definition/${encodeURIComponent(transport.envelope.id)}`);
       await expect(page.getByText(verifiedRights, { exact: true })).toBeVisible();
