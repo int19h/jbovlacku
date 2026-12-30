@@ -123,8 +123,8 @@ export function placeStrip(
         text: `places ${frame.tail.from} and on: ${plainText(frame.tail.description) || "repeated"}`,
       }),
     );
-  if (frame.arity.mode === "context")
-    strip.append(text("depends on context", "meta"));
+  if (!frame.places.length && frame.arity.mode === "context")
+    strip.append(text("places depend on context", "meta"));
   if (
     !frame.places.length &&
     frame.arity.mode === "fixed" &&
@@ -581,6 +581,7 @@ export function definitionBlock(
     if (
       body.frame &&
       (options.preview || converted ||
+        (envelope.header.action.origin === "native" && body.frame.arity.mode === "context") ||
         body.frame.constraints.length ||
         body.frame.tail ||
         body.frame.places.some(
