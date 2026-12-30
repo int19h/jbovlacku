@@ -33,11 +33,14 @@ async function savePackage(
         useAiAssistance: false,
       });
       await store.put("packages", "en", {
+        search_view: "jve1:" + "a".repeat(64),
         snapshot: "sha256:" + "a".repeat(64),
-        version: 2,
+        version: 3,
         ...(packageView ? { search_view: packageView } : {}),
         entries: entries.map(
           ([spelling, plain_text, status, matches], index) => ({
+            rafsi_complete: true,
+            search_status: "active",
             event: "jve1:" + (index + 1).toString(16).padStart(64, "0"),
             word: { language: "jbo", spelling },
             language: "en",
@@ -136,10 +139,11 @@ test("search rows mark empty and whitespace selmaho across preview, backfill, an
       });
       await store.put("packages", "en", {
         snapshot: "sha256:" + "a".repeat(64),
-        version: 2,
+        version: 3,
         search_view: selectedView,
         entries: [
           {
+            rafsi_complete: true,
             event: "jve1:" + "1".padStart(64, "0"),
             word: { language: "jbo", spelling: "broda" },
             language: "en",

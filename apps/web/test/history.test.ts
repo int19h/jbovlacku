@@ -453,7 +453,11 @@ test("a newer database is refused with a warning, and the page still allows anon
   await expect(
     page.getByRole("button", { name: "Export every retained record" }),
   ).toBeVisible();
-  await page.addInitScript(async () => {
+  const nextVersion = await page.evaluate(async () => {
+    const { databaseSteps } = await import(String("/src/data/store.ts"));
+    return databaseSteps.length + 1;
+  });
+  await page.addInitScript(async (version) => {
     const events = { openErrors: [] as string[], rejections: [] as string[] };
     (window as any).storageFailureEvents = events;
     window.addEventListener("unhandledrejection", (event) =>
@@ -468,7 +472,7 @@ test("a newer database is refused with a warning, and the page still allows anon
       return request;
     };
     await new Promise<void>((resolve, reject) => {
-      const request = indexedDB.open("jbovlacku", 3);
+      const request = indexedDB.open("jbovlacku", version);
       request.onupgradeneeded = () => {
         // The store exists when data was written before the failure.
         if (!request.result.objectStoreNames.contains("keys"))
@@ -480,7 +484,7 @@ test("a newer database is refused with a warning, and the page still allows anon
       };
       request.onerror = () => reject(request.error);
     });
-  });
+  }, nextVersion);
   // A slow core load must not raise errors or rejections while storage is unavailable.
   await page.route("**/*.wasm", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 200));

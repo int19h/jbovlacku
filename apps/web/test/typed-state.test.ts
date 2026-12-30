@@ -244,14 +244,16 @@ async function historicalPackage(page: Page) {
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "en", {
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "a".repeat(64),
-      version: 2,
+      version: 3,
       entries: [
         ["bangu", "bau"],
         ["clani", "cla"],
         ["sanmi", "sai"],
         ["zbasu", "zba"],
       ].map(([spelling, rafsi], index) => ({
+        search_status: "active",
         event: "jve1:" + String(index).repeat(64),
         word: { language: "jbo", spelling },
         language: "en",
@@ -508,9 +510,16 @@ test("Use this word replaces a typed lujvo with fresh analysis", async ({
   await page.evaluate(async () => {
     const { LocalStore } = await import(String("/src/data/store.ts"));
     await new LocalStore().put("packages", "en", {
+      search_view: "jve1:" + "a".repeat(64),
       snapshot: "sha256:" + "a".repeat(64),
-      version: 1,
+      version: 3,
       entries: ["ckusni", "sairzba"].map((spelling, index) => ({
+        issuer: "ed25519:" + "a".repeat(64),
+        notes: false,
+        rafsi: [],
+        attribution: null,
+        rafsi_complete: true,
+        search_status: "active",
         event: "jve1:" + String(index).repeat(64),
         word: { language: "jbo", spelling },
         language: "en",
