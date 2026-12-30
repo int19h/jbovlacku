@@ -73,7 +73,7 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
       const cause = source.bodyCause;
       if (cause instanceof RequestError && cause.code === "withheld")
         return unavailable("This server withholds the text of the base definition.");
-      if (cause instanceof RequestError && cause.status === 404)
+      if (cause instanceof RequestError && cause.code === "missing")
         return unavailable("The text of the base definition is missing.");
       throw cause ?? new Error(source.bodyError ?? "The base definition could not be read.");
     }
@@ -101,15 +101,14 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
         text(personal ? "Personal view" : "Site view")),
     );
     const retired = status.eligibility === "inactive";
-    let noRank = retired ? retiredConversion : undefined;
-    if (noRank) main.append(p(noRank, "notice"));
-    const score = personal || noRank ? null : exact.score;
-    let reason = !noRank && !personal && exact.ranking_failure === "resource_unavailable"
-      ? RANKING_OMITTED
-      : personal && !noRank ? PERSONAL_NOT_READY_REASON : undefined;
+    if (retired) main.append(p(retiredConversion, "notice"));
+    let noRank: string | undefined;
+    const score = personal ? null : exact.score;
+    let reason = personal ? PERSONAL_NOT_READY_REASON
+      : exact.ranking_failure === "resource_unavailable" ? RANKING_OMITTED : undefined;
     if (!personal && reason) main.append(p(reason, "notice"));
     const block = definitionBlock(app, source, {
-      context, personal, score, unavailable: !score || !!noRank,
+      context, personal, score, unavailable: !score,
       get noRank() { return noRank; },
       get reason() { return reason; },
       status: retired ? "deprecated" : undefined,
@@ -118,7 +117,7 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
       converted: { id, content, word: key, view, place: places[conversion] },
     });
     main.append(block);
-    if (!personal || noRank) return;
+    if (!personal) return;
 
     const note = personalScoresNote(app, context, {
       insert: (node) => block.after(node), onRetry: retry,
@@ -145,9 +144,9 @@ export async function virtualDefinitionPage(route: Route, context: RenderContext
     }
   } catch (error) {
     if (!context.live()) return;
-    if (error instanceof RequestError && error.status === 404)
+    if (error instanceof RequestError && error.code === "missing")
       return unavailable("This conversion is not in this snapshot.");
-    if (error instanceof RequestError && error.status === 422)
+    if (error instanceof RequestError && error.code === "invalid_virtual")
       return unavailable("This conversion is not available for this record and view.");
     unavailable(`We could not read this conversion. ${describe(error)}`);
     main.append(button("Try again", retry));

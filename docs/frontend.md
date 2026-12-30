@@ -705,7 +705,8 @@ Automatic spelling recognition is separate from the core's deterministic frame t
 “Base definition” explains that the author did not sign the converted text.
 The exact page is read-only. A missing or withheld body, a conflict and a failed read each have a distinct explanation.
 The page keeps the link to the signed revision and shows no computed content or score in those cases.
-A retired base stays readable and its judgments are inactive.
+A retired base stays readable. Its judgments are inactive. Both views show the calculated score and details when available.
+If the server cannot serve the view, the page shows the cause and offers “Try again”.
 
 The derived content itself acquires no signer, root allocation, automatic author judgment, or inherited support.
 Public and personal calculations apply ordinary influence, scope, continuity, and conflict rules to its explicit reviewers.
@@ -1723,7 +1724,7 @@ A keyboard- and tap-accessible disclosure exposes the same breakdown without hov
 The word page also provides an “N reviewers” disclosure with identities, their routes, and influence units.
 The interface uses “score,” not “votes.” Display rounding changes presentation only, never ranking or the calculation profile.
 An exact nonzero score never rounds to zero. Use sufficient precision, scientific notation, or a signed small-value indicator with exact details.
-“No judgments yet” requires a known zero direct-reviewer count. A zero net score or unknown evidence does not establish that state.
+“No judgments yet” requires a known zero direct-reviewer count on an active target. A zero net score or unknown evidence does not establish that state.
 Exact details retain the underlying values. A bounded score shows an honest range or “Order unresolved.”
 An unavailable score reads “Unavailable,” never an invented zero.
 

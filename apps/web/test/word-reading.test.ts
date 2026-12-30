@@ -2835,7 +2835,7 @@ test("exact conversion of du keeps a gap and a literal number", async ({ page })
   await expect(page.locator(".place-strip [id]").last()).toHaveAttribute("id",/-3$/);
 });
 
-test("exact conversion distinguishes failed, withheld and missing bodies, conflict and retirement", async ({ page }) => {
+test("exact conversion distinguishes failed, withheld and missing bodies and unavailable views", async ({ page }) => {
   await page.goto("/definition/" + fixture().definitions.cukta1);
   await page.getByText("Place conversions", { exact: true }).click();
   const url = await page.getByRole("link", { name: "se cukta", exact: true }).getAttribute("href");
@@ -2857,23 +2857,63 @@ test("exact conversion distinguishes failed, withheld and missing bodies, confli
     await expect(page.locator("article.definition")).toHaveCount(0);
     await page.unroute("**/api/v1/bodies/**");
   }
-  for (const retired of [false,true]) {
-    await page.route("**/api/v1/virtual-definitions/**", async route => {
-      const result = await (await route.fetch()).json();
-      result.status.eligibility = retired ? "inactive" : "unavailable";
-      result.status.reasons = retired ? [] : ["conflicted"];
-      if (!retired) result.score = result.calculation = null;
-      await route.fulfill({json:result});
-    });
+  for (const status of [404, 422]) {
+    await page.route("**/api/v1/virtual-definitions/**", route => route.fulfill({
+      status, json: { code: "view_unavailable", message: "Requested view is unavailable." },
+    }));
     await page.goto(url!);
-    await expect(page.locator("main")).toContainText(retired ? "is retired" : "in conflict");
-    await expect(page.locator("article.definition")).toHaveCount(retired ? 1 : 0);
-    if (retired) {
-      await page.locator(".judgment-details summary").click();
-      await expect(page.locator(".judgment-details")).toContainText("The base definition is retired.");
-    }
-    await expect(page.locator("article button")).toHaveCount(0);
+    await expect(page.locator("main")).toContainText("Requested view is unavailable.");
     await page.unroute("**/api/v1/virtual-definitions/**");
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.locator("article.definition")).toBeVisible();
+  }
+});
+
+test("a retired conversion shows its calculated score in both views", async ({ page }) => {
+  const { startCore, Signatory, deliver } = await import("./retire-rig.ts");
+  await startCore();
+  const author = new Signatory();
+  const word = { language: "jbo", spelling: "tavla" };
+  const { wordId } = await import("../../../packages/core/src/index.ts");
+  const base = author.sign({
+    kind: "definition.publish", word: wordId(word), language: "en", parents: [], origin: "native",
+  }, {
+    word, language: "en", text: [[1, " talks to ", 2]],
+    frame: { role: "predicate", arity: { mode: "fixed", count: 2 }, places: [{ index: 1 }, { index: 2 }] },
+    classification: { kind: "gismu" }, license: { expression: "CC0-1.0" },
+  });
+  const id = base.envelope.id;
+  await deliver(page, base, author.status(id, "deprecated"));
+  const path = "/definition/" + id;
+  await page.goto(path);
+  await page.getByText("Place conversions", { exact: true }).click();
+  const url = (await page.getByRole("link", { name: "se tavla", exact: true }).getAttribute("href"))!;
+  const details = page.locator(".judgment-details");
+  for (const personal of [false, true]) {
+    if (personal) {
+      await page.goto("/trust");
+      await page.getByRole("radio", { name: "Mine: site view + my choices" }).check();
+      await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
+    }
+    for (const target of [url, path]) {
+      await page.goto(target);
+      if (target === url) await expect(page.locator("main")).toContainText("The base definition is retired.");
+      await expect(page.locator("article .score").first()).toHaveText("0");
+      await details.locator("summary").click();
+      await expect(details).toContainText("Direct reviewers");
+      await expect(details).not.toContainText("No judgments yet.");
+    }
+    if (!personal) {
+      await page.route("**/api/v1/virtual-definitions/**", async route => {
+        const result = await (await route.fetch()).json();
+        await route.fulfill({ json: { ...result, score: null, calculation: null } });
+      });
+      await page.goto(url);
+      await expect(page.locator("article .score.unavailable")).toBeVisible();
+      await details.locator("summary").click();
+      await expect(details).toContainText("Score unavailable.");
+      await page.unroute("**/api/v1/virtual-definitions/**");
+    }
   }
 });
 
