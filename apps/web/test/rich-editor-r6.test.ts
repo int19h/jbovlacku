@@ -136,9 +136,9 @@ async function history(
   mac = false,
 ) {
   await page.keyboard.press(mac ? "Meta+z" : "Control+z");
-  await soft.poll(() => richNodes(field), { timeout: 400 }).toEqual(before);
+  soft(await richNodes(field)).toEqual(before);
   await page.keyboard.press(mac ? "Meta+Shift+z" : "Control+Shift+z");
-  await soft.poll(() => richNodes(field), { timeout: 400 }).toEqual(after);
+  soft(await richNodes(field)).toEqual(after);
 }
 
 async function boundaryMatrix(

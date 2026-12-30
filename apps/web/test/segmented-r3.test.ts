@@ -648,7 +648,7 @@ test("a failed part lookup preserves unchecked manual addition", async ({
       page.evaluate(async () => {
         const { LocalStore } = await import(String("/src/data/store.ts"));
         const draft = await new LocalStore().get("drafts", "current");
-        return draft.lujvo.components.map((part: any) => ({
+        return draft.lujvo?.components.map((part: any) => ({
           spelling: part.spelling,
           definition: part.definition,
           claims: part.claims,

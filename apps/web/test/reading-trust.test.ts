@@ -386,6 +386,7 @@ test("personal roots use accepted continuity from the ranking base, including ze
 }) => {
   const f = fixture();
   await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Search", exact: true })).toBeVisible();
   const { source, sourceView } = await page.evaluate(async (fx) => {
     const { loadRecord } = await import(String("/src/data/api.ts"));
     return {

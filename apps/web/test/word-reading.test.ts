@@ -1912,15 +1912,17 @@ test("slow headers show one reading message", async ({ page }) => {
     await headersHeld;
     return route.fallback();
   });
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
   try {
     await page.goto("/word/holdtest?lang=en");
     await expect(page.getByRole("heading", { name: "holdtest", level: 1 })).toBeVisible();
     await expect(page.getByText("Reading definitions…")).toBeHidden();
-    await page.waitForTimeout(400);
+    await page.clock.runFor(1000);
     const message = page.getByText("Reading definitions…");
     await expect(message).toBeVisible();
     await expect(page.locator(".definition-list > [data-key]")).toHaveCount(0);
-    await page.waitForTimeout(1600);
+    await page.clock.runFor(1600);
     await expect(message).toBeVisible();
     await expect(page.locator(".definition-list > [data-key]")).toHaveCount(0);
     releaseHeaders();
