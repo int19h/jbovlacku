@@ -151,7 +151,7 @@ export function watchReaderFocus(
 export function expandFocus(
   control: EventTarget | null,
   footer: HTMLElement,
-  focus: (target: HTMLElement, options?: FocusOptions) => boolean,
+  focus: (target: HTMLElement, options?: FocusOptions) => void = (target, options) => target.focus(options),
 ): (target: HTMLElement | null, holdHeight?: boolean) => void {
   const at = (el: HTMLElement) => {
     const active = document.activeElement;

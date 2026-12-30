@@ -26,6 +26,285 @@ function group(page: Page, name: string): Locator {
   return page.getByRole("region", { name, exact: true });
 }
 
+function hold() {
+  let release!: () => void;
+  const answer = new Promise<void>((resolve) => { release = resolve; });
+  return { answer, release };
+}
+
+for (const [name, key, action] of [
+  ["Lojban words", "lojban", "Show more"],
+  ["Definitions", "definitions", "Show all"],
+] as const) {
+  test(`${name} can retry a failed expansion in place`, async ({ page }) => {
+    let calls = 0;
+    let gate = hold();
+    await page.route("**/api/v1/words/**", (route) => route.abort());
+    await page.route("**/api/v1/search?*", async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const advancing = params.has("after");
+      const matching = params.get("group") === key;
+      if (advancing && ++calls <= 2) {
+        await gate.answer;
+        return route.fulfill({ status: 500, json: { code: "internal", message: "The next results are unavailable." } });
+      }
+      const start = advancing ? 21 : 1;
+      return route.fulfill({ json: {
+        snapshot: SNAPSHOT,
+        view: VIEW,
+        hits: matching ? Array.from({ length: advancing ? 5 : 20 }, (_, i) => ({
+          ...remoteHit(start + i),
+          match: key === "lojban" ? "headword" : "token",
+        })) : [],
+        next: matching && !advancing ? "next-page" : null,
+      } });
+    });
+    await page.goto("/search?q=broda&lang=en");
+    const results = group(page, name);
+    const rows = results.locator("article");
+    const footer = results.locator(".end-line");
+    const retry = footer.getByRole("button", { name: "Retry reading", exact: true });
+    try {
+      await footer.getByRole("button", { name: action, exact: true }).press("Enter");
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        await expect.poll(() => calls).toBe(attempt);
+        await expect(footer.getByRole("button").first()).toBeDisabled();
+        gate.release();
+        await expect(results.getByText("The next results are unavailable.")).toBeVisible();
+        await expect(footer.locator(".notice")).toHaveCount(1);
+        await expect(results.locator(".notice")).toHaveCount(1);
+        await expect(rows).toHaveCount(20);
+        await expect(retry).toBeFocused();
+        await expect(retry).toBeEnabled();
+        gate = hold();
+        await page.keyboard.press("Enter");
+      }
+      await expect(rows).toHaveCount(25);
+      await expect(results.locator(".notice")).toHaveCount(0);
+      await expect(rows.nth(20).locator(".hw")).toBeFocused();
+    } finally {
+      gate.release();
+    }
+  });
+}
+
+test("a failed meaning result can be retried when its batch finishes", async ({ page }) => {
+  const state = await meaningService(page, 22);
+  const held = hold();
+  const last = state.records[21].envelope.id;
+  await page.route(`**/api/v1/events/${encodeURIComponent(last)}**`, async (route) => {
+    await held.answer;
+    await route.fallback();
+  });
+  await page.goto("/search?q=book&lang=en");
+  const meaning = group(page, "Similar in meaning");
+  await meaning.getByRole("button", { name: "Allow meaning search" }).click();
+  await expect(meaning.locator("article")).toHaveCount(20);
+  state.failIndices = [20];
+  const retry = meaning.getByRole("button", { name: "Retry reading", exact: true });
+  try {
+    await meaning.getByRole("button", { name: "Show more", exact: true }).press("Enter");
+    await expect(retry).toBeDisabled();
+    await expect(meaning.locator("article")).toHaveCount(20);
+  } finally {
+    held.release();
+  }
+  await expect(meaning.locator("article")).toHaveCount(21);
+  await expect(retry).toBeFocused();
+  await expect(retry).toBeEnabled();
+  await page.keyboard.press("Enter");
+  await expect(retry).toBeEnabled();
+  await expect(retry).toBeFocused();
+  await expect(meaning.getByText(/Meaning result unavailable/)).toHaveCount(1);
+  state.failIndices = [];
+  await page.keyboard.press("Enter");
+  await expect(meaning.locator("article")).toHaveCount(22);
+  await expect(meaning.getByText(/Meaning result unavailable/)).toHaveCount(0);
+  await expect(meaning.locator("article .hw").nth(20)).toBeFocused();
+});
+
+test("person activity keeps the rows and retries the same cursor", async ({ page }) => {
+  const identity = fixture().identities.author;
+  const items = Array.from({ length: 21 }, (_, i) => ({
+    id: `jve1:${(i + 1).toString(16).padStart(64, "0")}`,
+    action: { kind: "identity.profile" },
+    interpretation: "effective",
+    body_status: "present",
+    reasons: [],
+  }));
+  const cursor = items[19].id;
+  const cursors: string[] = [];
+  const held = hold();
+  await page.route("**/api/v1/identities/*/activity*", async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const after = params.get("after");
+    if (after) cursors.push(after);
+    if (cursors.length === 1) {
+      await held.answer;
+      return route.fulfill({ status: 500, json: { code: "internal", message: "The next activity is unavailable." } });
+    }
+    return route.fulfill({ json: {
+      snapshot: params.get("snapshot") ?? SNAPSHOT,
+      view: params.get("view") ?? VIEW,
+      identity,
+      items: after ? items.slice(20) : items.slice(0, 20),
+      next: after ? null : cursor,
+    } });
+  });
+  await page.goto(`/identity/${encodeURIComponent(identity)}`);
+  const rows = page.getByRole("list", { name: "Recent activity" }).locator("li");
+  const footer = page.locator(".pagination-end");
+  const more = footer.getByRole("button", { name: "More activity" });
+  try {
+    await more.press("Enter");
+    await expect(more).toBeDisabled();
+  } finally {
+    held.release();
+  }
+  await expect(footer.locator(".notice")).toHaveCount(1);
+  await expect(rows).toHaveCount(20);
+  const retry = footer.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(rows).toHaveCount(21);
+  await expect(footer.locator(".notice")).toHaveCount(0);
+  await expect(rows.nth(20)).toBeFocused();
+  expect(cursors).toEqual([cursor, cursor]);
+});
+
+test("rafsi Show all resumes at the pair that failed", async ({ page }) => {
+  await page.goto("/about");
+  await page.evaluate(async (snapshot) => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().put("packages", "en", {
+      snapshot, version: 2,
+      entries: Array.from({ length: 23 }, (_, i) => ({
+        event: `jve1:${(i + 1).toString(16).padStart(64, "0")}`,
+        word: { language: "jbo", spelling: `zrf${String(i).padStart(2, "0")}` },
+        language: "en",
+        glosses: [],
+        plain_text: `Rafsi fixture ${i}`,
+        classification: { kind: "gismu", selmaho: [] },
+        body: null,
+        issuer: `ed25519:${"a".repeat(64)}`,
+        notes: false,
+        rafsi: ["zrf"],
+        rafsi_complete: true,
+        attribution: null,
+      })),
+    });
+  }, SNAPSHOT);
+  for (const path of ["manifest", "packages", "package-parts"])
+    await page.route(`**/api/v1/${path}*`, (route) => route.abort());
+  const requests: string[] = [];
+  const held = hold();
+  await page.route("**/api/v1/words/**", async (route) => {
+    const url = new URL(route.request().url());
+    requests.push(url.pathname);
+    if (requests.length === 22) {
+      await held.answer;
+      return route.fulfill({ status: 500, json: { code: "internal", message: "The word is unavailable." } });
+    }
+    return route.fulfill({ json: {
+      snapshot: url.searchParams.get("snapshot") ?? SNAPSHOT,
+      view: url.searchParams.get("view") ?? VIEW,
+      status_version: 3,
+      word: null,
+      definitions: [], rafsi: [], assignments: [], scores: [], statuses: [],
+      layers: [], unavailable_scores: [], calculation: null,
+      outside_retained_history: { definitions: [], rafsi: [] },
+      cutoff_pending: { definitions: [], rafsi: [] },
+    } });
+  });
+  await page.goto("/rafsi/zrf");
+  const cards = page.locator("main section.definition");
+  const footer = page.locator(".pagination-end");
+  const more = footer.getByRole("button", { name: "Show all" });
+  try {
+    await more.press("Enter");
+    await expect.poll(() => requests.length).toBe(22);
+    await expect(more).toBeDisabled();
+    await expect(cards).toHaveCount(21);
+  } finally {
+    held.release();
+  }
+  await expect(footer.getByText(/The word is unavailable/)).toBeVisible();
+  await expect(footer.locator(".notice")).toHaveCount(1);
+  await expect(cards).toHaveCount(21);
+  const retry = footer.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(cards).toHaveCount(23);
+  await expect(footer.locator(".notice")).toHaveCount(0);
+  await expect(cards.nth(21).getByRole("link").first()).toBeFocused();
+  expect(requests[22]).toBe(requests[21]);
+});
+
+test("More candidates disables the pending step and focuses its first new row", async ({ page }) => {
+  await page.goto("/about");
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    const { newDraft } = await import(String("/src/model/draft.ts"));
+    await new LocalStore().put("drafts", "current", newDraft({
+      meaning: "book language", kind: "gismu", step: 3,
+      gismu: {
+        preset: null,
+        rows: [{ id: "english", language: "en", name: "English", weight: { numerator: "1", denominator: "1" },
+          word: "booklanguage", input: "cuktabangu", sense: "", note: "" }],
+        candidates: "source-letters", window: 12, manual: "", selected: null, acknowledged: [], reason: "",
+      },
+    }));
+  });
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  await page.goto("/new/gismu");
+  const rows = group(page, "Candidates").locator("tbody tr");
+  const more = page.getByRole("button", { name: "More candidates", exact: true });
+  await expect(rows).toHaveCount(12);
+  await more.scrollIntoViewIfNeeded();
+  await more.focus();
+  await page.evaluate(() => window.scrollTo(0, 50));
+  const y = await page.evaluate(() => window.scrollY);
+  await page.keyboard.press("Enter");
+  const disabled = await more.isDisabled();
+  await page.clock.runFor(250);
+  await expect(rows).toHaveCount(24);
+  await expect(rows.nth(12).getByRole("button")).toBeFocused({ timeout: 1000 });
+  expect(disabled).toBe(true);
+  expect(await page.evaluate(() => window.scrollY)).toBe(y);
+
+  await more.focus();
+  await page.keyboard.press("Enter");
+  const search = page.getByRole("searchbox", { name: "Search words and meanings" });
+  await search.focus();
+  await page.clock.runFor(250);
+  await expect(rows).toHaveCount(36);
+  await expect(search).toBeFocused();
+});
+
+test("showing more comparison changes keeps focus on another control", async ({ page }) => {
+  await page.goto("/about");
+  await page.evaluate(async () => {
+    const { changedValues } = await import(String("/src/components/comparison.ts"));
+    const labels = (prefix: string) => Array.from({ length: 120 }, (_, i) => prefix + i);
+    document.querySelector("main")!.append(changedValues(labels("old"), labels("new"), "labels"));
+  });
+  const rows = page.locator(".comparison-pair");
+  const search = page.getByRole("searchbox", { name: "Search words and meanings" });
+  await search.focus();
+  await page.getByRole("button", { name: "70 more changes. Show the next 50" }).evaluate((button: HTMLButtonElement) => button.click());
+  await expect(rows).toHaveCount(100);
+  await expect(search).toBeFocused();
+  const more = page.getByRole("button", { name: "20 more changes. Show the next 50" });
+  await more.focus();
+  await page.evaluate(() => window.scrollTo(0, 50));
+  const y = await page.evaluate(() => window.scrollY);
+  await page.keyboard.press("Enter");
+  await expect(rows).toHaveCount(120);
+  await expect(rows.nth(100)).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(y);
+});
+
 test("server search Show more keeps reader focus, never scrolls, reports no more results, and clears on new search or filter", async ({
   page,
 }) => {

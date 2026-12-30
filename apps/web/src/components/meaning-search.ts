@@ -290,6 +290,8 @@ export async function meaningSearchGroup(
           });
         const refresh = () => {
           group.setAttribute("aria-busy", String(loading));
+          for (const retry of rows.querySelectorAll<HTMLButtonElement>(".meaning-retry"))
+            retry.disabled = loading || expansion.busy();
           setStatus(
             `· ${displayed.size}${offset > displayed.size ? `, ${offset - displayed.size} unavailable` : ""}`,
             `${displayed.size} meaning ${displayed.size === 1 ? "result" : "results"}${offset > displayed.size ? `, ${offset - displayed.size} unavailable` : ""}.`,
@@ -304,9 +306,14 @@ export async function meaningSearchGroup(
               ["Show all", 100],
             ] as const)
               controls.append(
-                button(label, (event) => {
+                button(label, async (event) => {
+                  if (loading || expansion.busy() || !live()) return;
                   const moveFocus = expandFocus(event.currentTarget, controls, context.focus);
-                  void expansion.run(() => reveal(limit, moveFocus));
+                  const first = offset;
+                  await expansion.run(() => reveal(limit));
+                  const retry = Array.from(rows.children).slice(first)
+                    .map((slot) => slot.querySelector<HTMLButtonElement>(".meaning-retry")).find(Boolean);
+                  moveFocus(retry ?? rows.children[first]?.querySelector<HTMLElement>(".hw") ?? null);
                 }),
               );
             for (const control of controls.querySelectorAll("button"))
@@ -382,15 +389,14 @@ export async function meaningSearchGroup(
                 if (!live()) return;
                 remember();
                 refresh();
-                moveFocus(slot.querySelector<HTMLElement>(".hw,button"));
               });
-            });
+              moveFocus(slot.querySelector<HTMLElement>(".hw,button"));
+            }, { class: "btn meaning-retry", disabled: loading || expansion.busy() });
             slot.replaceChildren(notice, retry);
           }
         };
-        const reveal = async (limit: number, moveFocus?: ReturnType<typeof expandFocus>) => {
+        const reveal = async (limit: number) => {
           if (loading || !live()) return;
-          const firstNew = offset;
           loading = true;
           refresh();
           try {
@@ -406,7 +412,6 @@ export async function meaningSearchGroup(
             if (live()) {
               remember();
               refresh();
-              moveFocus?.(rows.children[firstNew]?.querySelector<HTMLElement>(".hw,button") ?? null);
               expansion.changed();
             }
           }

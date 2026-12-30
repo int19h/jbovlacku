@@ -1,4 +1,5 @@
 import { richField } from "../../components/rich-field.ts";
+import { expandFocus } from "../../app/focus.ts";
 import { detectWord, selectGismuSpelling } from "../../model/typed-headword.ts";
 import {
   assistanceAction,
@@ -1129,12 +1130,17 @@ export async function gismuPage(
       more.append(
         button(
           "More candidates",
-          () => {
-            state.window = Math.min(512, state.window + 12);
+          (event) => {
+            const moveFocus = expandFocus(event.currentTarget, more, context.focus);
+            const first = state.window;
+            state.window = Math.min(512, first + 12);
             saver.touch();
-            schedule();
+            schedule(() => {
+              const row = candidatesBox.querySelectorAll("tbody tr")[first];
+              moveFocus(row?.querySelector("button, [tabindex='-1']") ?? null);
+            });
           },
-          { class: "btn btn-quiet" },
+          { class: "btn btn-quiet", disabled: timer !== undefined },
         ),
       );
     for (const line of result.diagnostics) more.append(p(line, "meta"));
@@ -1362,14 +1368,18 @@ export async function gismuPage(
     renderCandidates();
     renderSelected();
   };
-  const schedule = () => {
+  const schedule = (afterRun?: () => void) => {
     clearTimeout(timer);
     failure = null;
     status.textContent = pendingLetters()
       ? lettersReviewMessage
       : "Calculating…";
     refreshPrimary();
-    timer = setTimeout(run, 250);
+    more.querySelector("button")?.setAttribute("disabled", "");
+    timer = setTimeout(() => {
+      run();
+      afterRun?.();
+    }, 250);
   };
   let bar: HTMLElement;
   const unacknowledged = (candidate: GismuCandidate) =>

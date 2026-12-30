@@ -471,6 +471,7 @@ export async function searchPage(
       initial: LocalHit[];
       loaded: boolean;
       failed: boolean;
+      retry?: { all: boolean; notice: HTMLElement };
       exhausted: boolean;
     }
   >;
@@ -659,19 +660,19 @@ export async function searchPage(
       group.end.replaceChildren();
       if (remaining === null || remaining > 0) {
         group.end.append(
-          text(loadingGroup === key ? "Loading more results… " : remaining === null ? "More results… " : `${remaining} more… `),
+          group.retry?.notice ?? text(loadingGroup === key ? "Loading more results… " : remaining === null ? "More results… " : `${remaining} more… `),
         );
         for (const [label, all] of [
           ["Show more", false],
           ["Show all", true],
         ] as const) {
+          if (group.retry && group.retry.all !== all) continue;
           const more = button(
-            label,
+            group.retry ? "Retry reading" : label,
             async (event) => {
               if (expanding || group.stopped || !context.live()) return;
               const moveFocus = expandFocus(event.currentTarget, group.end, context.focus);
               const firstNew = group.hits.length;
-              let errorNotice: HTMLElement | null = null;
               expanding = true;
               loadingGroup = key;
               group.exhausted = false;
@@ -682,19 +683,19 @@ export async function searchPage(
                 } while (
                   all && !cached && context.live() && !group.stopped && group.next && group.hits.length < RESULT_LIMIT
                 );
+                group.retry = undefined;
               } catch (error) {
-                if (context.live()) errorNotice = showError(key, error);
+                if (context.live()) group.retry = { all, notice: showError(key, error, true) };
               } finally {
                 loadingGroup = null;
                 expanding = false;
                 if (context.live()) {
                   const added = group.hits.length > firstNew;
                   const done = !(cached ? group.total > group.hits.length : group.next);
-                  group.exhausted = !added && !errorNotice && done;
+                  group.exhausted = !added && !group.retry && done;
                   refresh();
                   moveFocus(
-                    (added ? group.rows.querySelectorAll<HTMLElement>("article .hw")[firstNew] : null) ??
-                      errorNotice?.querySelector<HTMLElement>("button") ?? errorNotice ??
+                    (added && !group.retry ? group.rows.querySelectorAll<HTMLElement>("article .hw")[firstNew] : null) ??
                       group.end.querySelector<HTMLElement>("button:not(:disabled), [tabindex='-1']"),
                     !added && done,
                   );
@@ -713,16 +714,15 @@ export async function searchPage(
         group.end.append(el("p", { class: "meta", tabindex: "-1", text: "No more results." }));
     }
     for (const control of results.querySelectorAll<HTMLButtonElement>(
-      "section[aria-labelledby=meaning-heading] .end-line button",
+      "section[aria-labelledby=meaning-heading] :is(.end-line button, .meaning-retry)",
     ))
       control.disabled =
         expanding ||
         control.closest("section")?.getAttribute("aria-busy") === "true";
   };
-  const showError = (key: SearchGroup, error: unknown) => {
+  const showError = (key: SearchGroup, error: unknown, inPlace = false) => {
     const group = groups[key];
-    group.failed = true;
-    const notice = el("div", { class: "read-error", tabindex: "-1" });
+    const notice = el("div", { class: "read-error", tabindex: !inPlace || group.stopped ? "-1" : undefined });
     notice.append(
       error instanceof TransportError && !cached
         ? el(
@@ -734,8 +734,11 @@ export async function searchPage(
           )
         : p(describe(error), "notice"),
     );
-    appendReadRetry(notice, error, context, app.announce);
-    group.rows.append(notice);
+    if (!inPlace) {
+      group.failed = true;
+      appendReadRetry(notice, error, context, app.announce);
+      group.rows.append(notice);
+    }
     return notice;
   };
   const loadNext = async (key: SearchGroup, all = false, depth = RESULT_LIMIT) => {

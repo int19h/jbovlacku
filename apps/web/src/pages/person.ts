@@ -505,8 +505,9 @@ export async function personPage(
     } catch (error) {
       if (!context.live()) return;
       const notice = el("p", { class: "notice", tabindex: "-1", text: `Activity is unavailable: ${describe(error)}` });
-      more.replaceChildren(notice);
-      moveFocus?.(notice, true);
+      const retry = button("Try again", (event) => void loadMore(event.currentTarget));
+      more.replaceChildren(notice, retry);
+      moveFocus?.(retry);
     } finally {
       loading = false;
     }

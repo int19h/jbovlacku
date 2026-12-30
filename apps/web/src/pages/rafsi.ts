@@ -243,6 +243,7 @@ async function pairCard(
   personal: boolean,
   choice: string | null,
   snapshot?: string,
+  stopOnError = false,
 ): Promise<HTMLElement> {
   const id = deriveWordId({ language: "jbo", spelling: w.spelling });
   const pair = rafsiPairId(id, rafsi);
@@ -390,12 +391,17 @@ async function pairCard(
     }
     card.append(...(await uncountedClaims(word, pair)));
   } catch (error) {
-    card.append(
-      p(
-        `Could not load ${w.spelling}: ${describe(error)}`,
-        "meta",
-      ),
-    );
+    const message = `Could not load ${w.spelling}: ${describe(error)}`;
+    if (stopOnError) throw new Error(message);
+    const retry = button("Try again", async (event) => {
+      const moveFocus = expandFocus(event.currentTarget, card, context.focus);
+      retry.disabled = true;
+      const next = await pairCard(app, context, w, rafsi, personal, choice, snapshot);
+      if (!context.live()) return;
+      card.replaceWith(next);
+      moveFocus(next.querySelector(".rafsi-retry") ?? next.querySelector("a"));
+    }, { class: "btn rafsi-retry" });
+    card.append(p(message, "notice"), retry);
   }
   return card;
 }
@@ -516,7 +522,7 @@ export async function rafsiPage(
       while (shown < Math.min(limit, words.length)) {
         if (!context.live()) return;
         const word = words[shown];
-        const card = await pairCard(app, context, word, word.rafsi, personal, choice, words.pins.get(word.language));
+        const card = await pairCard(app, context, word, word.rafsi, personal, choice, words.pins.get(word.language), Boolean(control));
         if (!context.live()) return;
         cards.append(card);
         shown++;
@@ -532,8 +538,9 @@ export async function rafsiPage(
     } catch (error) {
       if (!context.live()) return;
       const notice = el("p", { class: "notice", tabindex: "-1", text: describe(error) });
-      moreLine.replaceChildren(notice);
-      moveFocus?.(notice, true);
+      const retry = button("Try again", (event) => void render(limit, event.currentTarget));
+      moreLine.replaceChildren(notice, retry);
+      moveFocus?.(retry);
     } finally {
       loading = false;
     }
