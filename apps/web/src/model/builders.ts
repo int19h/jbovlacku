@@ -114,12 +114,12 @@ export function rememberLujvoEvidence(
 }
 export interface GismuRowState extends TypedFields {
   /** Stable identity within a draft. */
-  id?: string;
+  id: string;
   /** Supplementary evidence, retained without parsing it into signed fields. */
   notes?: RichText;
   notesStale?: boolean;
   /** The exact paragraphs last accepted from a source suggestion. */
-  aiNoteGroup?: { index: number; paragraph: RichText[number] }[];
+  aiNoteGroup: { index: number; paragraph: RichText[number] }[];
   /** Retained evidence that the author must approve for a changed source word. */
   sourceReview?: SourceReview[];
   language: string;
@@ -207,7 +207,7 @@ const sameValue = (left: unknown, right: unknown) =>
 export function editSourceNotes(row: GismuRowState, notes: RichText) {
   const before = sourceNotes(row);
   if (sameValue(before, notes)) {
-    row.aiNoteGroup = row.aiNoteGroup?.filter((entry) =>
+    row.aiNoteGroup = row.aiNoteGroup.filter((entry) =>
       sameValue(before[entry.index], entry.paragraph),
     );
     row.notes = structuredClone(notes);
@@ -224,21 +224,20 @@ export function editSourceNotes(row: GismuRowState, notes: RichText) {
     mapped.set(oldIndex, index);
     available.delete(index);
   }
-  if (row.aiNoteGroup)
-    row.aiNoteGroup = row.aiNoteGroup.flatMap((entry) => {
-      const index = mapped.get(entry.index);
-      const copiesBefore = before.filter((paragraph) =>
-        sameValue(paragraph, entry.paragraph),
-      ).length;
-      const copiesAfter = notes.filter((paragraph) =>
-        sameValue(paragraph, entry.paragraph),
-      ).length;
-      return copiesBefore === copiesAfter &&
-        index !== undefined &&
-        sameValue(before[entry.index], entry.paragraph)
-        ? [{ index, paragraph: structuredClone(notes[index]) }]
-        : [];
-    });
+  row.aiNoteGroup = row.aiNoteGroup.flatMap((entry) => {
+    const index = mapped.get(entry.index);
+    const copiesBefore = before.filter((paragraph) =>
+      sameValue(paragraph, entry.paragraph),
+    ).length;
+    const copiesAfter = notes.filter((paragraph) =>
+      sameValue(paragraph, entry.paragraph),
+    ).length;
+    return copiesBefore === copiesAfter &&
+      index !== undefined &&
+      sameValue(before[entry.index], entry.paragraph)
+      ? [{ index, paragraph: structuredClone(notes[index]) }]
+      : [];
+  });
   row.sourceReview = (row.sourceReview ?? []).flatMap((mark) => {
     if (mark.field !== "notes") return [mark];
     const index = mapped.get(mark.index!);
@@ -294,7 +293,7 @@ export function resolveSourceReview(
       const notes = sourceNotes(row);
       notes.splice(index, 1);
       row.notes = notes;
-      row.aiNoteGroup = row.aiNoteGroup?.flatMap((entry) =>
+      row.aiNoteGroup = row.aiNoteGroup.flatMap((entry) =>
         entry.index === index
           ? []
           : [

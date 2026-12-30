@@ -109,6 +109,7 @@ test("invalid selected source text survives both current projections without cha
   const rows = [
     {
       id: "source",
+      aiNoteGroup: [],
       language: "en",
       name: "English",
       word: "unpaired \ud800",

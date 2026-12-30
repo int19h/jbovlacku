@@ -119,6 +119,8 @@ for (const changed of ["language", "input", "weight"] as const) {
 test("a blank alternative does not change the saved scoring inputs", () => {
   const draft = example();
   draft.gismu!.rows.push({
+    id: "blank-alt",
+    aiNoteGroup: [],
     language: "en",
     name: "English",
     input: "",
@@ -157,6 +159,8 @@ for (const method of ["algorithmic", "non-algorithmic", "unknown"] as const) {
     const sources = structuredClone(draft.formation!.sources);
     draft.gismu!.rows = sourceRowsFromFormation(sources);
     draft.gismu!.rows.push({
+      id: "blank-row",
+      aiNoteGroup: [],
       language: "en",
       name: "English",
       word: "",
