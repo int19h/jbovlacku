@@ -1877,6 +1877,7 @@ test("nearby conversion offers the base revision after consent", async ({ page }
   await nearby.getByText("allow server search", { exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Search", exact: true }).click();
   const row = nearby.locator("li").filter({ hasText: "Use se cukta" });
+  await expect(row.getByRole("button", { name: /Endorse|Oppose/ })).toHaveCount(0);
   await expect(row.getByText("Edit base places")).toHaveAttribute("href", /focus_place=2/);
   await expect(row).not.toContainText("Revise this one");
   await expect(row).not.toContainText("Add a definition");
