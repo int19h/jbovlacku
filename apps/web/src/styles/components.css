@@ -547,8 +547,8 @@ details.disclosure > .body {
 }
 .hit-links {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  white-space: nowrap;
 }
 .hit .hit-judgment {
   justify-self: end;

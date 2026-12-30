@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { fixture } from "./helpers.ts";
 import type { WordResponse } from "../src/model/types.ts";
 
@@ -17,7 +17,11 @@ const rowFor = (page: Page, word: string) =>
     .locator("article")
     .filter({ has: page.getByRole("link", { name: word, exact: true }) });
 
-async function savePackage(page: Page, evidence: "same" | "other" | "none") {
+async function savePackage(
+  page: Page,
+  evidence: "same" | "other" | "none",
+  packageEntries: readonly (readonly [string, string, string, boolean])[] = entries,
+) {
   await page.goto("/");
   await page.evaluate(
     async ({ entries, selectedView, packageView }) => {
@@ -55,7 +59,7 @@ async function savePackage(page: Page, evidence: "same" | "other" | "none") {
       });
     },
     {
-      entries,
+      entries: packageEntries,
       selectedView,
       packageView:
         evidence === "same"
@@ -67,6 +71,54 @@ async function savePackage(page: Page, evidence: "same" | "other" | "none") {
   );
   await page.route("**/api/v1/**", (route) => route.abort());
 }
+
+async function doubleTextAt320(page: Page) {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.addStyleTag({
+    content: `
+      .hit .line1 { font-size: 32px }
+      .hit .hw { font-size: 42px }
+      .hit .text { font-size: 34px }
+      .hit .meta, .hit .rafsi, .hit .score { font-size: 26px }
+    `,
+  });
+}
+
+async function expectCountTextFits(links: Locator, count: number) {
+  await expect(links).toHaveCount(count);
+  const clipped = await links.evaluateAll((nodes) =>
+    nodes.flatMap((link) => {
+      const range = document.createRange();
+      range.selectNodeContents(link);
+      const width = document.documentElement.clientWidth;
+      return [...range.getClientRects()]
+        .filter(({ left, right }) => left < 0 || right > width)
+        .map(({ left, right }) => ({ label: link.textContent, left, right }));
+    }),
+  );
+  expect(clipped).toEqual([]);
+}
+
+test("download counts fit at 320 px with doubled text", async ({ page }) => {
+  await savePackage(page, "same", [
+    ...entries,
+    ...Array.from(
+      { length: 12 },
+      () => ["brodi", "Another match", "active", true] as const,
+    ),
+  ]);
+  await page.goto("/search?q=needle&lang=en");
+  await doubleTextAt320(page);
+  const group = page.getByRole("region", { name: "Definitions", exact: true });
+  for (const count of [3, 12])
+    await expect(
+      group.getByRole("link", { name: `${count} definitions in this download` }),
+    ).toBeVisible();
+  await expectCountTextFits(group.locator(".hit-links a"), 2);
+  await group.screenshot({
+    path: test.info().outputPath("download-counts-320.png"),
+  });
+});
 
 for (const width of [390, 1280]) {
   test.describe(`search rows at ${width} px`, () => {
@@ -161,7 +213,10 @@ for (const width of [390, 1280]) {
               : "Definitions";
         const expired = order.includes("expired");
         const single = order === "expired-single";
-        const countLabel = "3 definitions";
+        const narrowCheck =
+          width === 390 && (order === "site" || order === "tie");
+        const definitionCount = narrowCheck ? 12 : 3;
+        const countLabel = `${definitionCount} definitions`;
         const wrapping = order === "long" || order === "rafsi";
         const spelling = order === "long" ? "broda".repeat(8) : "cukta";
         const [shown, leader, third] = [
@@ -226,7 +281,7 @@ for (const width of [390, 1280]) {
           );
           if (hit) {
             hit.definitions = [shown];
-            hit.definition_count = single ? 1 : 3;
+            hit.definition_count = single ? 1 : definitionCount;
             hit.word.spelling = spelling;
             if (order === "lojban") hit.match = "headword";
             hit.preview = {
@@ -569,6 +624,16 @@ for (const width of [390, 1280]) {
           await row.screenshot({
             path: test.info().outputPath(`online-${order}.png`),
           });
+          if (narrowCheck) {
+            await doubleTextAt320(page);
+            await expectCountTextFits(
+              wordLinks.locator("a"),
+              order === "site" ? 2 : 1,
+            );
+            await row.screenshot({
+              path: test.info().outputPath(`online-${order}-320.png`),
+            });
+          }
         } finally {
           release();
         }
