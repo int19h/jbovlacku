@@ -515,6 +515,91 @@ test("search collapses all-failed initial groups into one Retry search block and
   await expect(results.getByRole("button", { name: "Retry search", exact: true })).toHaveCount(0);
 });
 
+test("initial failure in one group and Show more failure in the other keep separate messages and retries and both recover", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.evaluate(async () => {
+    const { LocalStore } = await import(String("/src/data/store.ts"));
+    await new LocalStore().setPreferences({
+      searchMode: "remote",
+      remoteSearchDisclosed: true,
+    });
+  });
+  let lojbanFails = true;
+  let pageTwoFails = true;
+  await page.route("**/api/v1/words/**", (route) => route.abort());
+  await page.route("**/api/v1/search?*", (route) => {
+    const url = new URL(route.request().url());
+    const grp = url.searchParams.get("group");
+    const after = url.searchParams.get("after");
+    if (grp === "lojban") {
+      if (lojbanFails)
+        return route.fulfill({
+          status: 503,
+          json: { code: "resource_unavailable", message: "Lojban index busy.", event: null, field: null },
+        });
+      return route.fulfill({
+        json: {
+          snapshot: SNAPSHOT,
+          view: VIEW,
+          all_lojban: false,
+          hits: [{ ...remoteHit(10), match: "headword" }],
+          next: null,
+        },
+      });
+    }
+    if (after === "page2") {
+      if (pageTwoFails)
+        return route.fulfill({
+          status: 503,
+          json: { code: "resource_unavailable", message: "Definitions page two busy.", event: null, field: null },
+        });
+      return route.fulfill({
+        json: { snapshot: SNAPSHOT, view: VIEW, all_lojban: false, hits: [remoteHit(2)], next: null },
+      });
+    }
+    return route.fulfill({
+      json: { snapshot: SNAPSHOT, view: VIEW, all_lojban: false, hits: [remoteHit(1)], next: "page2" },
+    });
+  });
+  await page.goto("/search?q=meetboth&lang=en");
+  const results = page.getByRole("region", { name: "Search results" });
+  const words = page.getByRole("region", { name: "Lojban words", exact: true });
+  const defs = page.getByRole("region", { name: "Definitions", exact: true });
+  await expect(words.getByText("Lojban index busy.")).toHaveCount(1);
+  await expect(words.getByRole("button", { name: "Retry reading", exact: true })).toHaveCount(1);
+  await expect(defs.locator("article")).toHaveCount(1);
+  await expect(results.getByRole("button", { name: "Retry search", exact: true })).toHaveCount(0);
+
+  const more = defs.getByRole("button", { name: "Show more", exact: true });
+  await expect(more).toBeEnabled();
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await expect(defs.locator("article")).toHaveCount(1);
+  await expect(defs.locator(".end-line").getByText("Definitions page two busy.")).toHaveCount(1);
+  await expect(defs.getByText("Definitions page two busy.")).toHaveCount(1);
+  const defsRetry = defs.locator(".end-line").getByRole("button", { name: "Retry reading", exact: true });
+  await expect(defsRetry).toHaveCount(1);
+  await expect(defsRetry).toBeFocused();
+  await expect(words.getByText("Lojban index busy.")).toHaveCount(1);
+  await expect(words.getByRole("button", { name: "Retry reading", exact: true })).toHaveCount(1);
+
+  pageTwoFails = false;
+  await page.keyboard.press("Enter");
+  await expect(defs.locator("article")).toHaveCount(2);
+  await expect(defs.locator(".read-error")).toHaveCount(0);
+  await expect(defs.locator("article .hw").nth(1)).toBeFocused();
+  await expect(words.getByText("Lojban index busy.")).toHaveCount(1);
+
+  lojbanFails = false;
+  await words.getByRole("button", { name: "Retry reading", exact: true }).click();
+  await expect(words.locator("article")).toHaveCount(1);
+  await expect(defs.locator("article")).toHaveCount(1);
+  await expect(results.locator(".read-error")).toHaveCount(0);
+  await expect(results.getByRole("button", { name: "Retry reading", exact: true })).toHaveCount(0);
+});
+
 test("search hits cover all four combinations of text and rank in site and personal views", async ({
   page,
 }) => {

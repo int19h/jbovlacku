@@ -333,8 +333,8 @@ export async function meaningPage(
       if (entries.length > MAX_SHOWN_DEFINITIONS) {
         const showAll = button(
           `Show all ${entries.length} definitions`,
-          () => {
-            void renderRest();
+          (event) => {
+            void renderRest(event.currentTarget);
           },
           { class: "btn btn-quiet" },
         );
@@ -347,7 +347,15 @@ export async function meaningPage(
       // button or the body. Tasks yield every few batches: yielding after
       // every batch would pay a paint and layout pass per 50 rows, which
       // turns a hundred-thousand-row render quadratic.
-      async function renderRest() {
+      let expanding = false;
+      async function renderRest(control: EventTarget | null) {
+        if (expanding) return;
+        expanding = true;
+        const at = (node: Element | null | undefined) => {
+          const active = document.activeElement;
+          return active === node || !(active instanceof Element) || active === document.body;
+        };
+        let keep = control instanceof HTMLElement && at(control);
         const holder = definitionsList.querySelector(":scope > li:last-child");
         let opened = false;
         let sinceYield = 0;
@@ -367,9 +375,10 @@ export async function meaningPage(
             opened = true;
             holder?.remove();
           }
+          keep = keep && (at(control as Element) || at(lastFirst));
           // Focus stays on the new rows without scrolling the page for
           // every batch.
-          firstRow?.focus({ preventScroll: true });
+          if (keep) firstRow?.focus({ preventScroll: true });
           if (firstRow) lastFirst = firstRow;
           sinceYield += 1;
           if (shown < entries.length && sinceYield >= 10) {
@@ -379,7 +388,7 @@ export async function meaningPage(
         }
         // The final focus target scrolls into view once rendering finishes,
         // so the focused row is visible instead of far below the viewport.
-        lastFirst?.scrollIntoView({ block: "nearest" });
+        if (keep && at(lastFirst)) lastFirst?.scrollIntoView({ block: "nearest" });
       }
       typedStatus.append(
         definitionsList,

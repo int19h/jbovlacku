@@ -1,5 +1,6 @@
 /** Readable field values for revision comparisons. Exact values stay optional. */
 import { el, p, button } from "../lib/dom.ts";
+import { expandFocus } from "../app/focus.ts";
 import { renderRichText, visibleJson, visibleText } from "../model/richtext.ts";
 import { sameValue, changedItems } from "../model/comparison.ts";
 import { kindLabel } from "../model/types.ts";
@@ -148,8 +149,9 @@ export function changedValues(
   const container = el("div");
   const items = changes(before, after, field);
   let shown = 0;
-  const more = button("", () => appendBatch(true), { class: "btn btn-quiet" });
-  const appendBatch = (focus = false) => {
+  const more = button("", (event) => appendBatch(event.currentTarget), { class: "btn btn-quiet" });
+  const appendBatch = (control?: EventTarget | null) => {
+    const moveFocus = control ? expandFocus(control, more) : null;
     more.remove();
     let first: HTMLElement | undefined;
     for (const item of items.slice(shown, shown + 50)) {
@@ -179,7 +181,7 @@ export function changedValues(
       more.textContent = `${items.length - shown} more changes. Show the next 50`;
       container.append(more);
     }
-    if (focus) first?.focus();
+    moveFocus?.(first ?? null);
   };
   appendBatch();
   return container;

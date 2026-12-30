@@ -787,7 +787,9 @@ for (const empty of [false, true])
     await page.keyboard.press("Enter");
     if (empty) {
       await expect(more).toHaveCount(0);
-      await expect(definitions.locator(".count")).toBeFocused();
+      await expect(
+        definitions.locator(".end-line").getByText("No more results."),
+      ).toBeFocused();
       await expect(definitions.locator(".count")).toHaveText("· 1");
       await expect(definitions.locator(".count")).toHaveAccessibleName(
         "1 definition result.",
