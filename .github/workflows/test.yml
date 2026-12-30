@@ -20,7 +20,7 @@ permissions:
 
 env:
   JVC_TOOL_CACHE_MODE: ${{ github.event.inputs.tool-cache || 'normal' }}
-  JVC_BROWSER_JOBS: chromium firefox
+  JVC_BROWSER_JOBS: chromium firefox webkit
 
 concurrency:
   group: prototype-${{ github.workflow }}-${{ github.ref }}
@@ -293,13 +293,18 @@ jobs:
           retention-days: 7
 
   firefox-editing-and-authoring:
+    name: ${{ matrix.browser == 'webkit' && 'webkit-smoke' || format('firefox-editing-and-authoring ({0})', matrix.shard) }}
     runs-on: ubuntu-24.04
     # Four jobs split files by measured time. Setup takes about 4 minutes.
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
+        browser: [firefox]
         shard: [1, 2, 3, 4]
+        include:
+          - browser: webkit
+            shard: 1
     env:
       CARGO_BUILD_JOBS: "2"
       CARGO_TARGET_DIR: /build/jbovlacku/target
@@ -325,23 +330,28 @@ jobs:
         # After a failed probe, install the libraries with apt and probe again.
         run: |
           npm ci --no-audit --no-fund
-          npx playwright install firefox
-          if ! node scripts/ci/probe-browser.mjs firefox; then
+          npx playwright install ${{ matrix.browser }}
+          if ! node scripts/ci/probe-browser.mjs ${{ matrix.browser }}; then
             echo "::warning::Browser launch failed. Installing system packages with apt."
-            npx playwright install-deps firefox
-            node scripts/ci/probe-browser.mjs firefox
+            npx playwright install-deps ${{ matrix.browser }}
+            node scripts/ci/probe-browser.mjs ${{ matrix.browser }}
           fi
       - name: Build shared WebAssembly
         run: npm run build:core
       - name: Build browser application
         run: npm run build:web
       - name: Test Firefox editing and authoring
-        run: node scripts/ci/browser-plan.mjs run --browser firefox --jobs ${{ strategy.job-total }} --index ${{ strategy.job-index }}
+        if: matrix.browser == 'firefox'
+        run: node scripts/ci/browser-plan.mjs run --browser firefox --jobs 4 --index $(( ${{ matrix.shard }} - 1 ))
+      - name: Test WebKit smoke cases
+        if: matrix.browser == 'webkit'
+        timeout-minutes: 4
+        run: node scripts/ci/browser-plan.mjs run --browser webkit --jobs 1 --index 0
       - name: Upload failed browser test results
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: firefox-editing-and-authoring-results-${{ matrix.shard }}
+          name: ${{ matrix.browser == 'webkit' && 'webkit-smoke-results' || format('firefox-editing-and-authoring-results-{0}', matrix.shard) }}
           path: |
             /build/jbovlacku/tests/browser-run-*/results/*/trace.zip
             /build/jbovlacku/tests/browser-run-*/results/*/error-context.md

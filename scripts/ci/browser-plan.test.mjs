@@ -250,7 +250,7 @@ test("the saved weights cover every current file once", () => {
 test("the workflow does not name browser projects", () => {
   const text = readFileSync(new URL("../../.github/workflows/test.yml", import.meta.url), "utf8");
   assert.doesNotMatch(text, /--project/);
-  assert.match(text, /JVC_BROWSER_JOBS: chromium firefox/);
+  assert.match(text, /JVC_BROWSER_JOBS: chromium firefox webkit\n/);
 });
 
 test("a failed Playwright list prints its message", () => {

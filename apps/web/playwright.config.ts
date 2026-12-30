@@ -32,6 +32,23 @@ export default defineConfig({
   projects: [
     { name: "chromium", use: { browserName: "chromium" } },
     {
+      name: "webkit",
+      grep: new RegExp([
+        "reading\\.test\\.ts .*search rows show headword, rafsi, type",
+        "reading\\.test\\.ts .*the word page orders definitions by the two-root view",
+        "reading\\.test\\.ts .*SPA routes update the title",
+        "authoring\\.test\\.ts .*a first-time contributor writes a short literal definition",
+        "authoring\\.test\\.ts .*the draft survives reload and browser back",
+        "search\\.test\\.ts .*a downloaded package finds a word offline",
+        "package-search\\.test\\.ts .*built assets start a static local-search worker",
+        "pattern-search\\.test\\.ts .*a padded rafsi pattern at the cap still finds its word",
+        "ux-polish-identity\\.test\\.ts .*unlock uses its own message",
+        "ux-polish-settings\\.test\\.ts .*a package download and refresh show progress",
+        "personal-ranker-states\\.test\\.ts .*the definition page shows the personal score",
+      ].join("|")),
+      use: { browserName: "webkit" },
+    },
+    {
       name: "firefox-editor",
       testMatch: /rich-editor(?:-r\d+)?\.test\.ts/,
       // Only this case requires Chromium's debugging protocol.
