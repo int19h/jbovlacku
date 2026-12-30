@@ -639,6 +639,7 @@ test("offline Settings without browser storage does not claim that saved data wo
 test("saving the theme keeps a cached word page for Back", async ({ page }) => {
   await page.goto("/word/cukta");
   await expect(page.locator(".word-head h1")).toContainText("cukta");
+  await settledWord(page);
   await page
     .getByRole("contentinfo")
     .getByRole("link", { name: "Settings", exact: true })

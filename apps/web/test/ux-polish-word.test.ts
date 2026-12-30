@@ -76,7 +76,7 @@ test("personal view shows definitions while the calculation runs, then scores th
 }) => {
   const f = fixture();
   await page.goto("/word/cukta");
-  await expect(page.locator("article.definition").first()).toBeVisible();
+  await settledWord(page);
   await page.getByRole("link", { name: /^Trust:/ }).click();
   await page
     .getByRole("radio", { name: "Mine: site view + my choices" })
@@ -513,7 +513,7 @@ test("a page path with a doubled slash never becomes another origin after the ke
 /** Turns on the personal view through the Trust page. */
 async function personalMode(page: Page) {
   await page.goto("/word/cukta");
-  await expect(page.locator("article.definition").first()).toBeVisible();
+  await settledWord(page);
   await page.getByRole("link", { name: /^Trust:/ }).click();
   await page
     .getByRole("radio", { name: "Mine: site view + my choices" })
@@ -615,7 +615,7 @@ test("after a failed ranking, a later word page shows the not-ready state and th
   page,
 }) => {
   await page.goto("/word/cukta");
-  await expect(page.locator("article.definition").first()).toBeVisible();
+  await settledWord(page);
   await page.route("**/api/v1/ranking-base?*", (route) => route.abort());
   await page.getByRole("link", { name: /^Trust:/ }).click();
   await page
