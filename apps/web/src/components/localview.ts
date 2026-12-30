@@ -10,6 +10,7 @@ import { navigate, type RenderContext } from "../app/router.ts";
 import { RankerError } from "../data/ranker.ts";
 import type { Calculation, ScoreRecord, WordResponse } from "../model/types.ts";
 
+export const RANKING_OMITTED = "Ranking was not calculated.";
 export const PERSONAL_NOT_READY_REASON = "Personal scores are not ready yet.";
 export const PERSONAL_RANKING_UNAVAILABLE_REASON =
   "Ranking is unavailable for this word. No score is assumed.";
@@ -23,7 +24,7 @@ export function wantsRankingInputs(app: App): boolean {
 
 export interface ViewScores {
   personal: boolean;
-  /** Why the personal ranking has no scores, when it failed or returned no calculation. */
+  /** Why this view has no scores. */
   reason: string | null;
   snapshot: string;
   view: string;
@@ -43,7 +44,7 @@ export async function viewScores(
   if (!options.personal)
     return {
       personal: false,
-      reason: null,
+      reason: word.ranking_failure ? RANKING_OMITTED : null,
       snapshot: word.snapshot,
       view: word.view,
       calculation: word.calculation,

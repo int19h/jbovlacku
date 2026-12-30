@@ -106,7 +106,6 @@ import {
   wordId,
   STATE_EXPORT_VERSION,
   type AccountControlResponse,
-  type ConversionGroup,
   type Evaluation,
   type EvaluationRequest,
   type VirtualDescriptor,
@@ -747,13 +746,18 @@ export class DictionaryService {
           const ranking = await this.useSession(key, () =>
             session.rankWord(
               evaluation.publications[exactCandidates[0].event].word,
+              undefined,
+              undefined,
+              signal,
             ),
           );
           for (const [index, layer] of (ranking.layers as string[][]).entries())
             for (const event of layer) editorial.set(event, index);
         } catch {
-          /* A missing score keeps the lexical fallback available. */
+          result.ranking_failure = "resource_unavailable";
         }
+      } else if (this.expectsRanking(key)) {
+        result.ranking_failure = "resource_unavailable";
       }
     }
     const exact = exactCandidates
@@ -2146,6 +2150,11 @@ export class DictionaryService {
 
   private evaluationCache = new Map<string, Promise<Evaluation>>();
   private inFlightEvaluations = new Set<string>();
+  // A pinned read can outlive both its retired session and its cache entry.
+  // A worker under repair still has a live evaluation entry.
+  private expectsRanking(key: string) {
+    return this.evaluationCache.has(key) && !this.retiredSessions.has(key);
+  }
   private sessionUses = new Map<string, number>();
   private sessions = new Map<string, EvaluationSession>();
   private retiredSessions = new Set<string>();
@@ -2285,6 +2294,7 @@ export class DictionaryService {
     if (!base) {
       base = (async () => {
         const text = await session.rankingBase();
+        if (typeof text !== "string") return text;
         const bytes = utf8(text);
         return {
           id: contentHash(bytes),
@@ -2304,10 +2314,9 @@ export class DictionaryService {
   private async rankingInputs(
     session: EvaluationSession,
     snapshot: Snapshot,
-    word: string,
-    groups?: ConversionGroup[],
+    projection: ReturnType<EvaluationSession["rankingInputs"]>,
   ) {
-    const { version, ...inputs } = await session.rankingInputs(word, groups);
+    const { version, ...inputs } = await projection;
     const value = {
       version,
       base: (await this.rankingBase(session)).id,
@@ -4051,7 +4060,7 @@ export class DictionaryService {
         ...definitions,
         ...virtuals.map((virtual) => virtual.reference.id),
       ];
-      let ranking: any = {
+      const fallback = {
         calculation: null,
         scores: [],
         layers: [],
@@ -4078,12 +4087,19 @@ export class DictionaryService {
           "inputs",
           "The inputs flag must be 1 when present.",
         );
+      let ranking: any = fallback;
       let rankingInputs: Awaited<ReturnType<typeof this.rankingInputs>> = null;
       const key = snapshot.snapshot + "|" + view;
       const session = this.sessions.get(key);
       if (session)
         // One use covers both calls, so the session cannot retire between them.
         await this.useSession(key, async () => {
+          const projection = inputsFlag === "1"
+            ? Promise.resolve().then(() => session.rankingInputs(id, conversionGroups))
+            : undefined;
+          const delivery = projection
+            ? this.rankingInputs(session, snapshot, projection).catch(() => null)
+            : null;
           try {
             ranking = await session.rankWord(
               id,
@@ -4091,16 +4107,13 @@ export class DictionaryService {
                 ? this.bound("reviewers", REVIEWER_LIMIT)
                 : undefined,
               conversionGroups,
+              request.signal,
+              projection,
             );
           } catch {}
-          if (inputsFlag === "1")
-            rankingInputs = await this.rankingInputs(
-              session,
-              snapshot,
-              id,
-              conversionGroups,
-            );
+          rankingInputs = await delivery;
         }).catch(() => {});
+      const omitted = ranking === fallback && (session || this.expectsRanking(key));
       const scores = ranking.scores as Record<string, unknown>[];
       const layerTargets = new Set(candidates);
       const visibleTargets = new Set([
@@ -4143,6 +4156,7 @@ export class DictionaryService {
         unavailable_scores: (ranking.unavailable_scores as string[]).filter(
           (target) => visibleTargets.has(target),
         ),
+        ...(omitted ? { ranking_failure: "resource_unavailable" } : {}),
         ...(inputsFlag === "1" ? { ranking_inputs: rankingInputs } : {}),
       });
     }
@@ -4204,15 +4218,18 @@ export class DictionaryService {
       let ranking: any = null;
       const key = snapshot.snapshot + "|" + view;
       const session = this.sessions.get(key);
-      if (session && reference.word && status.eligibility !== "unavailable") {
-        const word = wordId(reference.word);
+      const rankable = status.eligibility !== "unavailable" && reference.word;
+      if (session && rankable) {
+        const word = wordId(rankable);
         const group = {
           base_word: publication.word,
           conversion,
           context_word: word,
         };
         await this.useSession(key, async () => {
-          ranking = await session.rankWord(word, undefined, [group]);
+          ranking = await session.rankWord(
+            word, undefined, [group], request.signal,
+          );
         }).catch(() => {});
       }
       return json({
@@ -4224,6 +4241,9 @@ export class DictionaryService {
         word: reference.word,
         status_version: STATE_EXPORT_VERSION,
         status,
+        ...(rankable && !ranking && (session || this.expectsRanking(key))
+          ? { ranking_failure: "resource_unavailable" }
+          : {}),
         score:
           ranking?.scores.find(
             (score: { target: string }) => score.target === id,

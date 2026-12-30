@@ -3733,6 +3733,7 @@ for (const typed of ["brodu", "brödun", "bródun"])
                   }),
                 ),
                 completion(typeAnswer()),
+                completion(typeAnswer()),
               ],
               (body) => {
                 providerInput = JSON.parse(body.messages[1].content);
@@ -3815,6 +3816,24 @@ for (const typed of ["brodu", "brödun", "bródun"])
     assert.equal(providerInput.meaning, request.meaning);
     await instance.fetch(
       privateRequest(`/jobs/${job}`, headers, undefined, "DELETE"),
+    );
+    const live = (instance as any).sessions.get(
+      manifest.snapshot + "|" + view.envelope.id,
+    );
+    let rankSignal: AbortSignal | undefined;
+    live.rankWord = (_word: string, _limit: unknown, _groups: unknown, signal: AbortSignal) => {
+      rankSignal = signal;
+      throw new Error("Ranking worker stopped");
+    };
+    const fallback = await instance.fetch(privateRequest("/assist", headers, request));
+    const fallbackJob = ((await fallback.json()) as any).job;
+    const unranked = await poll(instance, fallbackJob, headers);
+    assert.equal(unranked.state, "completed");
+    assert.ok(rankSignal instanceof AbortSignal);
+    assert.match(unranked.result.explanation, /Ranking was not calculated\./);
+    assert.equal(unranked.result.log.related.events[0], senses[2].envelope.id);
+    await instance.fetch(
+      privateRequest(`/jobs/${fallbackJob}`, headers, undefined, "DELETE"),
     );
     const emptyQuery = draft();
     emptyQuery.meaning = "x1";

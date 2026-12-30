@@ -16,11 +16,8 @@ import {
   evaluateSession,
   identityFromSeed,
 } from "../../core/src/index.ts";
-import {
-  canonical,
-  importCapture,
-  type CaptureManifest,
-} from "../../importer/src/index.ts";
+import { canonical } from "../../importer/src/index.ts";
+import { importFixture } from "../../importer/test/fixtures/detail-capture.ts";
 
 const wasm = await readFile(
   new URL("../../core/generated/jvc_runtime_bg.wasm", import.meta.url),
@@ -183,19 +180,10 @@ test("Node judgment forks share unchanged state and match full evaluation after 
   const sourceBytes = await readFile(
     new URL("../../importer/fixtures/lensisku-sample.json", import.meta.url),
   );
-  const manifest = JSON.parse(
-    await readFile(
-      new URL(
-        "../../importer/fixtures/lensisku-sample.manifest.json",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-  ) as CaptureManifest;
   const reviewer = new Uint8Array(32).fill(73);
-  const imported = importCapture({
+  const imported = await importFixture({
     sourceBytes,
-    manifest,
+
     seed: new Uint8Array(32).fill(72),
     roots: [
       {
@@ -497,5 +485,29 @@ test("memory grows past a small reservation and after a refused one", async () =
     else assert.equal(reserved, initial);
     assert.equal(core.content_hash(large), expected);
     assert.ok(pages() > reserved);
+  }
+});
+
+test("oversized projections leave the evaluation and the base ID available", async () => {
+  for (const largeBase of [true, false]) {
+    const runtime = guardedRuntime({ largeBase, largeWord: !largeBase });
+    try {
+      const session = await (await runtime.create(options)).finish();
+      await assert.rejects(Promise.resolve(session.rankWord("test")));
+      if (largeBase) {
+        const text = " ".repeat(16 * 1024 * 1024) + "{}";
+        assert.deepEqual(await session.rankingBase(), {
+          id: "sha256:" + createHash("sha256").update(text).digest("hex"),
+          text: null,
+        });
+        assert.ok(await session.rankingInputs("test"));
+      } else {
+        await assert.rejects(Promise.resolve(session.rankingInputs("test")));
+        assert.ok(await session.rankingBase());
+      }
+      assert.ok(await session.checkpoint("still available"));
+    } finally {
+      await runtime.close();
+    }
   }
 });

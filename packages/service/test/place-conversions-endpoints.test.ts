@@ -1,4 +1,7 @@
 import { test, before, afterEach } from "node:test";
+import { EventEmitter, once } from "node:events";
+import { Worker } from "node:worker_threads";
+import { NodeEvaluationRuntime } from "../../../apps/server/src/evaluation.ts";
 import assert from "node:assert/strict";
 import { readFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -283,6 +286,7 @@ async function createFixture(
     extra?: { envelope: any; body: any }[];
     selections?: string[][];
     limits?: ServiceOptions["limits"];
+    runtime?: NodeEvaluationRuntime;
   } = {},
 ) {
   await mkdir(process.env.JVC_TEST_ROOT ?? tmpdir(), { recursive: true });
@@ -341,6 +345,7 @@ async function createFixture(
     policyUrl: "https://example.invalid/policy",
     selectedView: view.envelope.id,
     limits: options.limits,
+    evaluationRuntime: options.runtime,
   });
 
   for (const selection of options.selections ?? []) {
@@ -797,6 +802,22 @@ test("W5: every base state gives its status and reasons on both routes, and a mi
   };
   const sessionKey = `${word.snapshot}|${view.envelope.id}`;
   const live = sessions.get(sessionKey)!;
+  const rank = live.rankWord;
+  live.rankWord = () => {
+    throw new Error("Ranking worker stopped");
+  };
+  const failed = await convertedWord(service, "te djan zei ctuca", "&inputs=1");
+  assert.equal(failed.ranking_failure, "resource_unavailable");
+  assert.deepEqual(failed.definitions, word.definitions);
+  assert.deepEqual(failed.virtuals, word.virtuals);
+  assert.deepEqual(failed.unavailable_scores, [stored.envelope.id, ...listed].sort());
+  assert.deepEqual(failed.layers, []);
+  assert.deepEqual(failed.scores, []);
+  assert.ok(failed.ranking_inputs);
+  const omitted = await virtualRead(service, withBody.envelope.id, "te");
+  assert.equal(omitted.ranking_failure, "resource_unavailable");
+  assert.equal(omitted.score, null);
+  live.rankWord = rank;
   sessions.delete(sessionKey);
   retiredSessions.add(sessionKey);
   try {
@@ -807,6 +828,7 @@ test("W5: every base state gives its status and reasons on both routes, and a mi
     );
     assert.equal(fallback.calculation, null);
     assert.equal(fallback.ranking_inputs, null);
+    assert.equal(fallback.ranking_failure, undefined);
     assert.deepEqual(fallback.scores, []);
     assert.deepEqual(fallback.layers, []);
     assert.deepEqual(
@@ -817,6 +839,7 @@ test("W5: every base state gives its status and reasons on both routes, and a mi
     const direct = await virtualRead(service, withBody.envelope.id, "te");
     assert.equal(direct.status.eligibility, "eligible");
     assert.equal(direct.score, null);
+    assert.equal(direct.ranking_failure, undefined);
     assert.equal(direct.calculation, null);
   } finally {
     live.free();
@@ -1734,4 +1757,70 @@ test("no word read walks all publications, 16-group bound, CORS Retry-After head
     assert.equal(expRes.status, 410, expiredPath);
     assert.equal((await read(expRes)).code, "snapshot_expired", expiredPath);
   }
+});
+
+test("converted reads leave a blocked ranking and keep inputs through a late body", async (t) => {
+  const events = new EventEmitter();
+  const started = once(events, "started");
+  const stopped = once(events, "stopped");
+  const wasm = await readFile(new URL("../../core/generated/jvc_runtime_bg.wasm", import.meta.url));
+  let now = 0;
+  const runtime = new NodeEvaluationRuntime(wasm, {
+    now: () => now,
+    rankWorkerFactory() {
+      const worker = new Worker(`
+        const { parentPort } = require("node:worker_threads");
+        parentPort.postMessage({id: 0});
+        parentPort.once("message", () => {
+          parentPort.postMessage({id: -1});
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+        });
+      `, { eval: true });
+      worker.on("message", ({ id }) => { if (id === -1) events.emit("started"); });
+      worker.once("exit", () => events.emit("stopped"));
+      return worker;
+    },
+  });
+  t.after(() => runtime.close());
+  const { withBody, missingBody } = zeiPair();
+  const { service } = await createFixture({
+    extra: [withBody, missingBody],
+    runtime,
+    limits: { rankingBaseBytes: 1 },
+  });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const advance = () => {
+    now += 1000;
+    t.mock.timers.tick(1000);
+  };
+  const reading = convertedWord(service, "te djan zei ctuca", "&inputs=1");
+  await Promise.race([started, reading.then(() => assert.fail("No rank worker started"))]);
+  advance();
+  const word = await reading;
+  assert.equal(word.ranking_failure, "resource_unavailable");
+  assert.ok(word.virtuals.length);
+  assert.ok(word.ranking_inputs.groups.length);
+  assert.equal((await service.fetch(request("/ranking-base"))).status, 503);
+  const session = (service as any).sessions.get(word.snapshot + "|" + word.view) as EvaluationSession;
+  const rank = session.rankWord;
+  const entered = once(events, "entered");
+  session.rankWord = (...args) => {
+    assert.ok(args[3] instanceof AbortSignal);
+    const value = rank(...args);
+    events.emit("entered");
+    return value;
+  };
+  const direct = virtualRead(service, withBody.envelope.id, "te");
+  await entered;
+  advance();
+  assert.equal((await direct).ranking_failure, "resource_unavailable");
+  assert.ok(await session.checkpoint("during rank"));
+  assert.equal((await service.fetch(request("/records"))).status, 200);
+  const late = define(secondAuthorSeed, "32", accentedZei, 3, { kind: "lujvo" });
+  await service.admitMany([utf8(JSON.stringify(late))]);
+  await service.flushMaterialization();
+  const manifest = await read(await service.fetch(request("/manifest")));
+  assert.notEqual(manifest.snapshot, word.snapshot);
+  await stopped;
+  assert.equal(session.isAvailable?.(), false);
 });
