@@ -2838,7 +2838,7 @@ test("exact conversion of du keeps a gap and a literal number", async ({ page })
   await expect(page.locator(".place-strip [id]").last()).toHaveAttribute("id",/-3$/);
 });
 
-test("exact conversion distinguishes failed, withheld and missing bodies, conflict and retirement", async ({ page }) => {
+test("exact conversion distinguishes failed, withheld and missing bodies and unavailable views", async ({ page }) => {
   await page.goto("/definition/" + fixture().definitions.cukta1);
   await page.getByText("Place conversions", { exact: true }).click();
   const url = await page.getByRole("link", { name: "se cukta", exact: true }).getAttribute("href");
@@ -2860,23 +2860,63 @@ test("exact conversion distinguishes failed, withheld and missing bodies, confli
     await expect(page.locator("article.definition")).toHaveCount(0);
     await page.unroute("**/api/v1/bodies/**");
   }
-  for (const retired of [false,true]) {
-    await page.route("**/api/v1/virtual-definitions/**", async route => {
-      const result = await (await route.fetch()).json();
-      result.status.eligibility = retired ? "inactive" : "unavailable";
-      result.status.reasons = retired ? [] : ["conflicted"];
-      if (!retired) result.score = result.calculation = null;
-      await route.fulfill({json:result});
-    });
+  for (const status of [404, 422]) {
+    await page.route("**/api/v1/virtual-definitions/**", route => route.fulfill({
+      status, json: { code: "view_unavailable", message: "Requested view is unavailable." },
+    }));
     await page.goto(url!);
-    await expect(page.locator("main")).toContainText(retired ? "is retired" : "in conflict");
-    await expect(page.locator("article.definition")).toHaveCount(retired ? 1 : 0);
-    if (retired) {
-      await page.locator(".judgment-details summary").click();
-      await expect(page.locator(".judgment-details")).toContainText("The base definition is retired.");
-    }
-    await expect(page.getByRole("group", { name: "Your judgment on se cukta" })).toHaveCount(retired ? 1 : 0);
+    await expect(page.locator("main")).toContainText("Requested view is unavailable.");
     await page.unroute("**/api/v1/virtual-definitions/**");
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.locator("article.definition")).toBeVisible();
+  }
+});
+
+test("a retired conversion shows its calculated score in both views", async ({ page, browserName }) => {
+  const { startCore, Signatory, deliver } = await import("./retire-rig.ts");
+  await startCore();
+  const author = new Signatory();
+  const word = { language: "jbo", spelling: browserName === "chromium" ? "tavla" : "tavle" };
+  const { wordId } = await import("../../../packages/core/src/index.ts");
+  const base = author.sign({
+    kind: "definition.publish", word: wordId(word), language: "en", parents: [], origin: "native",
+  }, {
+    word, language: "en", text: [[1, " talks to ", 2]],
+    frame: { role: "predicate", arity: { mode: "fixed", count: 2 }, places: [{ index: 1 }, { index: 2 }] },
+    classification: { kind: "gismu" }, license: { expression: "CC0-1.0" },
+  });
+  const id = base.envelope.id;
+  await deliver(page, base, author.status(id, "deprecated"));
+  const path = "/definition/" + id;
+  await page.goto(path);
+  await page.getByText("Place conversions", { exact: true }).click();
+  const url = (await page.getByRole("link", { name: "se " + word.spelling, exact: true }).getAttribute("href"))!;
+  const details = page.locator(".judgment-details");
+  for (const personal of [false, true]) {
+    if (personal) {
+      await page.goto("/trust");
+      await page.getByRole("radio", { name: "Mine: site view + my choices" }).check();
+      await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
+    }
+    for (const target of [url, path, "/conversion/" + word.spelling + "/se"]) {
+      await page.goto(target);
+      if (target !== path) await expect(page.locator("main")).toContainText("The base definition is retired.");
+      await expect(page.locator("article .score").first()).toHaveText("0");
+      await details.locator("summary").click();
+      await expect(details).toContainText("Direct reviewers");
+      await expect(details).not.toContainText("No judgments yet.");
+    }
+    if (!personal) {
+      await page.route("**/api/v1/virtual-definitions/**", async route => {
+        const result = await (await route.fetch()).json();
+        await route.fulfill({ json: { ...result, score: null, calculation: null } });
+      });
+      await page.goto(url);
+      await expect(page.locator("article .score.unavailable")).toBeVisible();
+      await details.locator("summary").click();
+      await expect(details).toContainText("Score unavailable.");
+      await page.unroute("**/api/v1/virtual-definitions/**");
+    }
   }
 });
 
@@ -3101,21 +3141,6 @@ test("a language that contradicts a signed header gives a reason instead of a ca
   await expect(page.getByText("French only")).toHaveCount(0);
 });
 
-test("an inactive conversion group needs no personal calculation", async ({ page }) => {
-  await page.goto("/trust");
-  await page.getByRole("radio", { name: "Mine: site view + my choices" }).check();
-  await expect(page.getByRole("link", { name: "Trust: personal view" })).toBeVisible();
-  await page.route("**/api/v1/words/**", async route => {
-    const word = await (await route.fetch()).json();
-    for (const status of word.virtual_statuses) status.eligibility = "inactive";
-    await route.fulfill({ json: { ...word, scores: [], layers: [], ranking_inputs: null } });
-  });
-  await page.goto("/word/se%20cukta");
-  const details = page.locator(".judgment-details").first();
-  await details.locator("summary").click();
-  await expect(details).toContainText("The base definition is retired.");
-  await expect(page.locator("main")).not.toContainText("Personal scores are unavailable");
-});
 test("exact conversion keeps a heading and keyboard focus across loading, unavailable states and retry", async ({ page }) => {
   await page.goto("/definition/" + fixture().definitions.cukta1);
   await page.getByText("Place conversions", { exact: true }).click();
@@ -3217,6 +3242,53 @@ test("place conversions and converted cards isolate author glosses and text in b
   await settledWord(page);
   await page.locator("#place-conversions summary").click();
   await expect(page.locator("#place-conversions bdi[lang=ar]")).toHaveText([rtlGloss, senseText]);
+});
+
+test("the repeated-place note reads as running text on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const record = await build(page, definitionRecord, (make) =>
+    make(77, 4, { language: "jbo", spelling: "simxu" }, "en", {
+      text: [[1, " and ", 2, " act together."]],
+      frame: {
+        role: "predicate",
+        arity: { mode: "variadic", minimum: 2 },
+        places: [{ index: 1 }, { index: 2 }],
+        tail: {
+          from: 3,
+          description: [["further members who take part in each round of the shared group activity"]],
+          type_hints: [],
+        },
+      },
+    }),
+  );
+  await openConversion(page, record, "se");
+  const note = page.locator(".place-strip > .meta");
+  const expected =
+    "places 3 and on: further members who take part in each round of the shared group activity";
+  await expect(note).toBeVisible();
+  expect(await note.textContent()).toBe(expected);
+  const { copied, lineOffset } = await note.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const copied = selection.toString();
+    selection.removeAllRanges();
+
+    const prefix = element.firstElementChild!.firstChild!;
+    const description = element.querySelector("bdi")!.firstChild!;
+    const colon = prefix.textContent!.indexOf(":");
+    range.setStart(prefix, colon);
+    range.setEnd(prefix, colon + 1);
+    const colonTop = range.getBoundingClientRect().top;
+    range.setStart(description, 0);
+    range.setEnd(description, "further".length);
+    return { copied, lineOffset: Math.abs(range.getBoundingClientRect().top - colonTop) };
+  });
+  expect.soft(copied).toBe(expected);
+  expect(lineOffset).toBeLessThan(1);
 });
 
 test("exact conversion aligns site omission notice and personal failure details and retry with definition page", async ({ page }) => {
