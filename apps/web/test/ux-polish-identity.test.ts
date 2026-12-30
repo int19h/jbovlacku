@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import {
   createIdentity,
   createSuccessor,
+  guardLinuxWebKitEd25519,
   PASSPHRASE,
   tickHandoverApprovals,
 } from "./helpers.ts";
@@ -772,4 +773,83 @@ test("phone Reveal passphrase aligns with the import button edge", async ({
   expect(
     Math.abs(positions.revealTextLeft - positions.submitLeft),
   ).toBeLessThanOrEqual(2);
+});
+
+test("key creation explains browser failures in plain words and recovers on the next try", async ({
+  page,
+}) => {
+  const genericError =
+    "This browser did not create the key. Try again. If this repeats, reload the page or use another browser.";
+  const unsupportedError =
+    "This browser does not support Ed25519 keys. Use a newer browser to create a key.";
+
+  await guardLinuxWebKitEd25519(page);
+  await page.goto("/identity");
+  await page.evaluate(() => {
+    const errors = [
+      new DOMException(
+        "The operation failed for an operation-specific reason",
+        "OperationError",
+      ),
+      new DOMException("The algorithm is not supported", "NotSupportedError"),
+    ];
+    crypto.subtle.generateKey = (async function (
+      this: SubtleCrypto,
+      ...args: any[]
+    ) {
+      const next = errors.shift();
+      if (next) throw next;
+      delete (crypto.subtle as { generateKey?: unknown }).generateKey;
+      return (crypto.subtle.generateKey as any).apply(this, args);
+    }) as typeof crypto.subtle.generateKey;
+  });
+
+  const form = page.getByRole("form", { name: "Create a key" });
+  const alert = form.getByRole("alert");
+  await page.getByLabel("New passphrase", { exact: true }).fill(PASSPHRASE);
+  await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
+
+  await page.getByRole("button", { name: "Create a key" }).click();
+  await expect(alert).toHaveText(genericError);
+  await expect(alert).toBeVisible();
+  await expect(page.locator("#app > [role=status]")).toHaveText(genericError);
+  await expect(
+    page.getByRole("button", { name: "Create a key" }),
+  ).toBeEnabled();
+
+  await page.getByRole("button", { name: "Create a key" }).click();
+  await expect(alert).toHaveText(unsupportedError);
+  await expect(page.locator("#app > [role=status]")).toHaveText(
+    unsupportedError,
+  );
+
+  // The passphrases stay filled and the next try succeeds.
+  await page.getByRole("button", { name: "Create a key" }).click();
+  await expect(page.getByText("Unlocked", { exact: true })).toBeVisible();
+
+  // Handover successor key creation uses the same plain-English error.
+  await page.getByRole("link", { name: "Start" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Move to a new key" }),
+  ).toBeVisible();
+  await page.evaluate(() => {
+    crypto.subtle.generateKey = (async () => {
+      delete (crypto.subtle as { generateKey?: unknown }).generateKey;
+      throw new DOMException(
+        "The operation failed for an operation-specific reason",
+        "OperationError",
+      );
+    }) as typeof crypto.subtle.generateKey;
+  });
+  await page.getByLabel("New passphrase for the new key").fill(PASSPHRASE);
+  await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
+  await page.getByRole("button", { name: "Create the new key" }).click();
+  await expect(page.getByRole("alert")).toHaveText(genericError);
+  await expect(
+    page.getByRole("button", { name: "Create the new key" }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "Create the new key" }).click();
+  await expect(
+    page.getByRole("button", { name: "Download the new key's backup" }),
+  ).toBeVisible();
 });

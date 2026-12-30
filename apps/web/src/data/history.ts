@@ -191,7 +191,7 @@ async function readOwnHistory(
       frontier: [...verified.keys()].filter((id) => !parents.has(id)).sort(),
     };
   };
-  const request = { signal: options.signal, timeoutMs: REQUEST_MS };
+  const request = { signal: options.signal, timeoutMs: REQUEST_MS, readSnapshot: null };
   let { missing, frontier } = walk(state.pending?.observed ?? []);
   let snapshot: string | null = null;
   let complete = !state.pending && missing.length === 0 &&
@@ -335,7 +335,7 @@ async function readOwnHistory(
   const inherited = new Map<string, string>();
   if (options.registers && !pending) {
     const deadline = AbortSignal.timeout(120000);
-    const request = { signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline };
+    const request = { signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline, readSnapshot: null };
     const read = async (id: string, issuer: string | null): Promise<Envelope | null> => {
       request.signal.throwIfAborted();
       let envelope = local.get(id) ?? null;

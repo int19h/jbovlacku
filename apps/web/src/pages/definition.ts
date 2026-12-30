@@ -64,7 +64,7 @@ export async function definitionPage(
   }
   let record: LoadedRecord;
   try {
-    record = await loadRecord(id);
+    record = await loadRecord(id, context.update?.manifest.snapshot);
   } catch (error) {
     if (!context.live()) return;
     main.append(
@@ -157,6 +157,7 @@ export async function definitionPage(
   const wordKey = definition.envelope.header.action.word as string;
   try {
     word = await getWord(wordKey, {
+      snapshot: context.update?.manifest.snapshot,
       signal: context.signal,
       inputs: personal,
     });
@@ -304,7 +305,7 @@ export async function definitionPage(
   const compareTo = route.params.get("compare");
   if (compareTo && eventId(compareTo)) {
     try {
-      const parent = await loadDefinition(compareTo);
+      const parent = await loadDefinition(compareTo, word?.snapshot ?? context.update?.manifest.snapshot);
       if (!context.live()) return;
       const isParent = parents.includes(compareTo);
       main.append(comparison(parent, definition, isParent));

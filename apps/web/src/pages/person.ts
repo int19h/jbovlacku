@@ -19,9 +19,8 @@ import {
 import { fingerprintText, plural, shortIdentity } from "../lib/format.ts";
 import { onDisconnect } from "../lib/lifetime.ts";
 import { redraw } from "../lib/redraw.ts";
-import { getActivity, loadRecord } from "../data/api.ts";
+import { getActivity, getIdentity, loadRecord } from "../data/api.ts";
 import { cutoffNote } from "../components/cutoff.ts";
-import { snapshotExpired } from "../data/history.ts";
 import {
   identityProfile,
   profileName,
@@ -70,6 +69,7 @@ export async function personPage(
   const { main } = context;
   const refresh = (focus = true) => {
     page.closeReadNotice?.();
+    page.update = undefined;
     void personPage(route, page, app, true, focus);
   };
   main.className = "";
@@ -109,10 +109,9 @@ export async function personPage(
         },
       }));
     if (!context.live()) return;
-    response = await identityProfile(identity, {
-      fresh: fresh || restored,
-      signal: context.signal,
-    });
+    response = context.update
+      ? await getIdentity(identity, { snapshot: context.update.manifest.snapshot, signal: context.signal })
+      : await identityProfile(identity, { fresh: fresh || restored, signal: context.signal });
   } catch (error) {
     if (!context.live()) return;
     pending?.remove();
@@ -349,7 +348,7 @@ export async function personPage(
       main.append(editorLoadError(error));
     }
   }
-  const view = await loadSiteView(context.signal).catch(() => null);
+  const view = await loadSiteView(context.signal, context.update?.manifest).catch(() => null);
   if (!context.live()) return;
   if (view?.body) {
     const root = view.body.roots.find((r) => r.identity === identity);
@@ -464,7 +463,9 @@ export async function personPage(
   const more = el("p", { style: "margin-top:6px" });
   main.append(list, more);
   let after: string | null = null;
+  const depth = context.update?.rows ?? 0;
   const loadMore = async () => {
+    more.querySelector("button")?.setAttribute("disabled", "");
     try {
       const page = await getActivity(identity, after, {
         signal: context.signal,
@@ -487,7 +488,7 @@ export async function personPage(
       if (after)
         more.append(
           button("More activity", () => void loadMore(), {
-            class: "btn btn-quiet",
+            class: "btn btn-quiet", disabled: list.childElementCount < depth,
           }),
         );
       else if (list.childElementCount)
@@ -502,19 +503,15 @@ export async function personPage(
       more.replaceChildren(
         p(`Activity is unavailable: ${describe(error)}`, "notice"),
       );
-      // The server dropped the snapshot of the profile. Only a press draws the
-      // page again, because a person can already type or decide here.
-      if (snapshotExpired(error))
-        more.append(
-          p(
-            "The refresh draws this page again. It drops text and choices here that you did not save or sign.",
-            "small",
-          ),
-          button("Refresh the profile", () => refresh(), { class: "btn" }),
-        );
     }
   };
   await loadMore();
+  while (after && list.childElementCount < depth) {
+    const prior: string = after;
+    await loadMore();
+    if (!context.live() || after === prior) break;
+  }
+  more.querySelector("button")?.removeAttribute("disabled");
 }
 /** The reader's own public and private choices about an identity, or null. */
 async function ownChoices(
@@ -596,7 +593,7 @@ function activityRow(
   item: import("../model/types.ts").ActivityItem,
   issuer: string,
 ): HTMLElement {
-  const li = el("li", { class: "row", style: "padding:8px 0" });
+  const li = el("li", { class: "row", style: "padding:8px 0", "data-key": item.id });
   const action = item.action;
   const node = el("span", { class: "t" });
   const kind = action.kind;
