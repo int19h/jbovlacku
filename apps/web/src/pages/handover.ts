@@ -448,7 +448,7 @@ export async function handoverPage(
   };
   const gather = () => checkHistory(async (signal, progress): Promise<Gathered> => {
     const { peers } = configuredPeers(app);
-    const { history, knowledge, fetched, stopped, sources } = await readLifecycleHistory(
+    const { history, knowledge, fetched, stopped, evidence } = await readLifecycleHistory(
       app.store, old.identity, peers, !app.offlineSigning.value, signal, progress,
     );
     if (stopped?.outcome === "unreachable") throw new Error(stopped.status + ".");
@@ -467,10 +467,10 @@ export async function handoverPage(
         existingTransfer = {
           id: envelope.id,
           successor: String(envelope.header.action.successor),
-          peer: sources.get(envelope.id)?.label ?? "this browser",
+          peer: evidence(envelope.id).label,
         };
       if (envelope.header.action.kind === "identity.compromise")
-        compromised = sources.get(envelope.id)?.label ?? "this browser";
+        compromised = evidence(envelope.id).label;
     }
     const transferIds = [...history.events.values()]
       .filter((event) => !history.invalidActions?.has(event.id) && event.header.action.kind === "identity.transfer");
@@ -538,11 +538,8 @@ export async function handoverPage(
           event.header.action.kind === "identity.accept" &&
           event.header.action.transfer === existingTransfer.id
         ) {
-          const source = successor.sources.get(event.id);
-          acceptances.push({
-            id: event.id, peer: source?.label ?? "this browser",
-            href: source && `${source.base}/events/${encodeURIComponent(event.id)}`,
-          });
+          const { label, href } = successor.evidence(event.id);
+          acceptances.push({ id: event.id, peer: label, href });
         }
       if (
         !successorHistory.complete ||

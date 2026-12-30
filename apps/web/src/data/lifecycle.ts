@@ -143,12 +143,19 @@ export async function readLifecycleHistory(
       result.status = "incomplete: The saved history changed during the check";
     }
     for (const id of result.events)
-      if (!before.events.has(id) && !sources.has(id)) sources.set(id, result.peer);
+      if (!sources.has(id)) sources.set(id, result.peer);
   }
   const fetched = [...history.events.keys()].filter((id) => !before.events.has(id)).length;
   if (fetched) store.onOwnBranchSaved?.(identity);
   return {
-    history, sources, fetched,
+    history, fetched,
+    evidence(id: string) {
+      const source = sources.get(id);
+      return {
+        label: before.events.has(id) ? "this browser" : source?.label ?? "this device during the check",
+        href: source && `${source.base}/events/${encodeURIComponent(id)}`,
+      };
+    },
     stopped: results.find((k) => k.outcome === "partial") ??
       results.find((k) => home && atHome(k.peer) && k.outcome === "unreachable"),
     knowledge: results.filter((k) => peers.includes(k.peer)),
