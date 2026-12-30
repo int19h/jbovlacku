@@ -963,7 +963,8 @@ function checkScore(score: unknown, invalid: () => Error) {
   }
 }
 
-export interface ExactConversion {
+interface ExactConversion {
+  status_version: number;
   snapshot: string;
   view: string;
   id: string;
@@ -972,7 +973,6 @@ export interface ExactConversion {
   status: { eligibility: "eligible" | "inactive" | "unavailable"; reasons: string[] };
   calculation: WordResponse["calculation"];
   score: WordResponse["scores"][number] | null;
-  ranking_failure?: string;
 }
 
 export async function getConversion(
@@ -986,7 +986,8 @@ export async function getConversion(
     `/virtual-definitions/${encodeURIComponent(id)}?${query}`, { signal },
   );
   const invalid = () => new Error("The server returned an invalid conversion response.");
-  if (result.id !== id || !hashId(result.snapshot) || !eventId(result.view) ||
+  if (result.status_version !== STATE_EXPORT_VERSION ||
+      result.id !== id || !hashId(result.snapshot) || !eventId(result.view) ||
       (view && result.view !== view) || (snapshot && result.snapshot !== snapshot) ||
       result.descriptor.base !== descriptor.base || result.descriptor.conversion !== descriptor.conversion ||
       result.descriptor.rule !== descriptor.rule || !hashId(result.base_body))
@@ -1045,15 +1046,17 @@ export function validateWord(value: unknown, id: string, withSpelling = false): 
       throw invalid();
     previous = status.event;
   }
-  const virtuals = new Set<string>();
-  if (withSpelling) {
+  const virtuals = withSpelling ? new Set<string>() : null;
+  if (virtuals) {
     if (!Array.isArray(value.virtuals) || !Array.isArray(value.virtual_statuses))
       throw invalid();
-    for (const reference of value.virtuals) virtuals.add(reference.id);
+    for (const reference of value.virtuals)
+      virtuals.add(reference.id);
   }
   for (const score of value.scores) checkScore(score, invalid);
   for (const layer of value.layers)
-    if (!Array.isArray(layer) || !layer.every((id) => eventId(id) || virtuals.has(id))) throw invalid();
+    if (!Array.isArray(layer) || !layer.every((id) => eventId(id) || virtuals?.has(id)))
+      throw invalid();
   for (const assignment of value.assignments)
     if (
       !isObject(assignment) ||

@@ -46,7 +46,17 @@ import { isZeiCompound } from "../model/builders.ts";
 import type { LoadedRecord } from "../data/api.ts";
 import { stripAcuteAccents } from "../../../../packages/core/src/browser.ts";
 
+export type ConvertedContent = Pick<DefinitionBody,
+  "word" | "language" | "text" | "frame" | "operands" | "glosses" | "notes">;
+
 export interface DefinitionBlockOptions {
+  converted?: {
+    content: ConvertedContent;
+    id: string;
+    word: string;
+    view: string;
+    place: number;
+  };
   score: ScoreRecord | null;
   unavailable: boolean;
   personal?: boolean;
@@ -81,7 +91,7 @@ export function placeGloss(place: Place, language: string): string | null {
   return description || null;
 }
 export function placeStrip(
-  body: DefinitionBody,
+  body: ConvertedContent,
   id: string,
   options: { revise?: string | null; prefix?: string } = {},
 ): HTMLElement | null {
@@ -433,22 +443,26 @@ export function definitionBlock(
   record: LoadedRecord<DefinitionBody>,
   options: DefinitionBlockOptions,
 ): HTMLElement {
-  const { envelope, body } = record;
-  const id = envelope.id;
+  const { envelope } = record;
+  const { converted } = options;
+  const body = converted?.content ?? record.body;
+  const id = converted?.id ?? envelope.id;
   const article = el("article", {
     class: `definition${options.secondary ? " secondary" : ""}`,
     "aria-labelledby": `def-${id.slice(5, 17)}`,
     "data-key": id,
   });
   const prefix = options.placeAnchorPrefix ?? `place-${id.slice(5, 13)}-`;
-  const author = attribution(envelope, body, undefined, {
+  const author = attribution(envelope, record.body, undefined, {
     resolve: options.resolveAuthor,
   });
   article.append(
     el("h2", {
       id: `def-${id.slice(5, 17)}`,
       class: "sr",
-      text: `Definition by ${author.node.textContent}`,
+      text: converted
+        ? `${converted.content.word.spelling}, derived from ${record.body!.word.spelling}`
+        : `Definition by ${author.node.textContent}`,
     }),
   );
   if (body) {
@@ -484,10 +498,11 @@ export function definitionBlock(
     );
   const byline = el("div", { class: "byline" });
   const metaLine = el("span", { class: "meta", style: "font-size:14px" });
+  if (converted) metaLine.append(text("Base author · "));
   metaLine.append(author.node);
   if (author.date) metaLine.append(text(` · ${author.date}`));
   // A preview has no record yet, so it has no address.
-  if (!options.preview)
+  if (!options.preview && !converted)
     metaLine.append(
       text(" · "),
       link("This definition", routes.definition(id), {
@@ -504,7 +519,7 @@ export function definitionBlock(
   if (!options.preview) {
     const target = {
       id,
-      word: envelope.header.action.word as string,
+      word: converted?.word ?? envelope.header.action.word as string,
       spelling: body?.word.spelling,
       choice: definitionTarget(body, id),
     };
@@ -520,7 +535,8 @@ export function definitionBlock(
       status: options.status,
       noRank: options.noRank,
       calculation: options.calculation,
-      view: options.word?.view,
+      view: converted?.view ?? options.word?.view,
+      conversionSpelling: converted?.content.word.spelling,
       signal: options.context?.signal,
       large: true,
       onChange: options.onChange,
@@ -543,7 +559,7 @@ export function definitionBlock(
   }
   article.append(byline);
   const status =
-    options.context && envelope.header.action.origin === "native"
+    !converted && options.context && envelope.header.action.origin === "native"
       ? definitionStatus(
           app,
           article,
@@ -558,13 +574,13 @@ export function definitionBlock(
   if (body) {
     const reviseHref = routes.revise(id);
     const strip = placeStrip(body, id, {
-      revise: options.preview ? null : reviseHref,
+      revise: options.preview || converted ? null : reviseHref,
       prefix,
     });
     if (strip) article.append(strip);
     if (
       body.frame &&
-      (options.preview ||
+      (options.preview || converted ||
         body.frame.constraints.length ||
         body.frame.tail ||
         body.frame.places.some(
@@ -578,7 +594,7 @@ export function definitionBlock(
         ))
     ) {
       article.append(
-        disclosure("Places in detail", () => placeTable(body, prefix)),
+        disclosure("Places in detail", () => placeTable(body, prefix, converted?.place)),
       );
     }
     if (body.notes.length)
@@ -593,6 +609,9 @@ export function definitionBlock(
           { id: options.preview ? undefined : "notes" },
         ),
       );
+  }
+  if (record.body && !converted) {
+    const body = record.body;
     if (body.examples.length)
       article.append(
         disclosure(plural(body.examples.length, "example"), () =>
@@ -620,6 +639,8 @@ export function definitionBlock(
       body.etymology.compound
     )
       article.append(disclosure("Etymology", () => etymologyNodes(body)));
+  }
+  if (body) {
     if (body.operands.length)
       article.append(
         disclosure("Grammatical operands", () =>
@@ -639,6 +660,17 @@ export function definitionBlock(
           ),
         ),
       );
+    if (converted) {
+      article.append(disclosure("Base definition", () => [
+        p("The browser computed this conversion. The base author did not sign the converted text.", "small"),
+        p(`Conversion ${id}`, "small fingerprint"),
+        ...sourceDisclosureBody(envelope, record.body),
+      ]));
+      return article;
+    }
+  }
+  if (record.body) {
+    const body = record.body;
     if (body.labels.length)
       article.append(
         p(`Labels: ${body.labels.map(shownValue).join(", ")}`, "meta"),
@@ -663,7 +695,7 @@ export function definitionBlock(
       );
     const source = disclosure(
       "Source",
-      () => sourceDisclosureBody(envelope, body),
+      () => sourceDisclosureBody(envelope, record.body),
       { id: `source-${id}` },
     );
     if (
@@ -709,7 +741,7 @@ export function definitionBlock(
   void append;
   return article;
 }
-export function placeTable(body: DefinitionBody, prefix: string): HTMLElement {
+export function placeTable(body: ConvertedContent, prefix: string, swapped?: number): HTMLElement {
   const frame = body.frame;
   const href = (n: number) => `#${prefix}${n}`;
   const rich = (value: Parameters<typeof renderRichText>[0], local = true) =>
@@ -728,6 +760,8 @@ export function placeTable(body: DefinitionBody, prefix: string): HTMLElement {
     wrap.append(
       p(`Frame: ${frame.role}, ${describeArity(frame.arity)}.`, "small"),
     );
+  if (swapped)
+    wrap.append(p("Literal place notation stays as source text.", "small"));
   const constraint = (value: RichText) =>
     countNodes(value) ? rich(value) : p(shownValue(""), "small");
   const hintNodes = (hints: Place["type_hints"]): Node[] => {
@@ -800,7 +834,7 @@ export function placeTable(body: DefinitionBody, prefix: string): HTMLElement {
       if (countNodes(d.explanation)) third.append(rich(d.explanation));
     }
     third.append(...place.constraints.map(constraint));
-    const row = el("tr", { id: `${prefix}${place.index}` });
+    const row = el("tr", swapped ? {} : { id: `${prefix}${place.index}` });
     row.append(
       el(
         "td",
@@ -811,6 +845,10 @@ export function placeTable(body: DefinitionBody, prefix: string): HTMLElement {
           text: String(place.index),
         }),
         el("span", { class: "sr", text: `place ${place.index}` }),
+        swapped ? el("div", { class: "meta" },
+          text("base "), el("span", { class: "sr", text: "place " }),
+          text(String(place.index === 1 ? swapped : place.index === swapped ? 1 : place.index)),
+        ) : null,
       ),
       el(
         "td",

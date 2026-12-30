@@ -27,6 +27,7 @@ import { button, el, p, link, describe } from "./lib/dom.ts";
 import { searchPage } from "./pages/search.ts";
 import { wordPage } from "./pages/word.ts";
 import { definitionPage } from "./pages/definition.ts";
+import { virtualDefinitionPage } from "./pages/virtual-definition.ts";
 import { identityPage } from "./pages/identity.ts";
 import { personPage } from "./pages/person.ts";
 import { outboxPage } from "./pages/outbox.ts";
@@ -217,6 +218,7 @@ async function start() {
     word: wordPage,
     words: wordPage,
     definition: definitionPage,
+    "virtual-definition": virtualDefinitionPage,
     definitions: definitionPage,
     outbox: outboxPage,
     preferences: preferencesPage,
@@ -232,6 +234,7 @@ async function start() {
     searchPage,
     wordPage,
     definitionPage,
+    virtualDefinitionPage,
     rafsiPage,
     recentPage,
     personPage,

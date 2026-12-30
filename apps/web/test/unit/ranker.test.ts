@@ -1798,3 +1798,33 @@ for (const groupedFirst of [true, false]) {
     assert.equal(next.messages.length, 1);
   });
 }
+
+test("completed plain and grouped rankings survive a held reply separately", async () => {
+  const hold = gate();
+  const started = gate();
+  const worker = new FakeWorker(async request => {
+    started.release();
+    await hold.wait;
+    return {
+      type: "ranked", id: request.id,
+      result: coreResult(overlayDigest(request.overlay)),
+    };
+  });
+  const ranker = new Ranker(
+    { overlay: async () => emptyOverlay() },
+    { identity: null },
+    async ({ snapshot, view }) => ({ snapshot, view, id: hash("a"), base: makeBase(view) }),
+    () => worker,
+  );
+  const read = (withSpelling: boolean) =>
+    ranker.rank(word("1"), { ...makeWordResponse(hash("a")), withSpelling });
+  const grouped = read(true);
+  await started.wait;
+  const plain = read(false);
+  await new Promise(resolve => setImmediate(resolve));
+  hold.release();
+  await Promise.all([plain, grouped]);
+  assert.equal(worker.messages.length, 2);
+  await Promise.all([read(true), read(false)]);
+  assert.equal(worker.messages.length, 2);
+});

@@ -49,6 +49,7 @@ export interface JudgmentTarget {
   spelling?: string;
 }
 export interface JudgmentOptions {
+  conversionSpelling?: string;
   score: ScoreRecord | null | undefined;
   /** Unavailable means the server could not compute the score. */
   unavailable: boolean;
@@ -240,6 +241,10 @@ export function judgmentControl(
   };
   paint(options);
   controls.set(wrapper, paint);
+  if (options.conversionSpelling) {
+    wrapper.append(el("span", { class: "judgment" }, score));
+    return wrapper;
+  }
   // True from the commit of a judgment for this target until a history read
   // that holds the record is on screen. A press before that would act on the
   // judgment that the record replaced.
@@ -425,8 +430,8 @@ export function scoreDetails(
     // subscriptions end when the body is redrawn or the page goes.
     const ownActions = el("div", { class: "small" });
     body.append(ownActions);
-    renderOwnActions(app, target, options, ownActions);
-    if (options.status === "deprecated")
+    if (!options.conversionSpelling) renderOwnActions(app, target, options, ownActions);
+    if (options.status === "deprecated" && !options.conversionSpelling)
       body.append(
         p(
           "This definition is retired. Its judgments stay on record but do not count toward its score.",
@@ -522,6 +527,7 @@ export function scoreDetails(
           if (!options.personal && !score.reviewers) {
             const word = await getWord(target.word!, {
               reviewers: true,
+              spelling: options.conversionSpelling,
               snapshot: options.calculation?.inventory,
               view: options.view,
               signal: options.signal,
@@ -543,7 +549,9 @@ export function scoreDetails(
               p(
                 score.direct_reviewers === 0
                   ? "No judgments yet."
-                  : "This server does not supply reviewer details.",
+                  : options.conversionSpelling
+                    ? "Reviewer details are unavailable for this spelling."
+                    : "This server does not supply reviewer details.",
                 "meta",
               ),
             );

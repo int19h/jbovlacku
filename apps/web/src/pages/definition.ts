@@ -1,3 +1,4 @@
+import { conversionLinks } from "./virtual-definition.ts";
 import { hasExactNotice, importRightsMessage, importsWithNotice } from "../model/import-rights.ts";
 import { interpretDefinition } from "../../../../packages/core/src/browser.ts";
 import { sameValue } from "../model/comparison.ts";
@@ -155,6 +156,7 @@ export async function definitionPage(
     "meta",
   );
   main.append(head, lead);
+  if (definition.body) conversionLinks(head, id, definition.body);
   let word: WordResponse | null = null;
   let wordError: unknown = null;
   const wordKey = definition.envelope.header.action.word as string;

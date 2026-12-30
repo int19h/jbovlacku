@@ -1,0 +1,147 @@
+import {
+  applicableConversions,
+  convertDefinition,
+  virtualDefinitionId,
+  wordId,
+  type Conversion,
+  type VirtualDescriptor,
+} from "../../../../packages/core/src/browser.ts";
+import type { App } from "../app/context.ts";
+import { navigate, routes, type RenderContext, type Route } from "../app/router.ts";
+import { button, describe, disclosure, el, link, p, text } from "../lib/dom.ts";
+import { eventId, type DefinitionBody } from "../model/types.ts";
+import { getConversion, getWord, loadDefinition, RequestError } from "../data/api.ts";
+import {
+  definitionBlock, updateDefinitionScore, type ConvertedContent,
+} from "../components/definition.ts";
+import {
+  personalScoresNote, viewScores, wantsRankingInputs, RANKING_OMITTED,
+} from "../components/localview.ts";
+
+const places = { se: 2, te: 3, ve: 4, xe: 5 };
+
+function exactLink(descriptor: VirtualDescriptor) {
+  const id = virtualDefinitionId(descriptor);
+  return `/virtual-definition/${encodeURIComponent(id)}?${new URLSearchParams({ ...descriptor })}`;
+}
+
+export function conversionLinks(head: HTMLElement, base: string, body: DefinitionBody) {
+  if (!body.frame) return;
+  const choices = applicableConversions(body);
+  if (!choices.length) return;
+  head.append(disclosure("Place conversions", () =>
+    choices.map((conversion) => {
+      const href = exactLink({ base, conversion, rule: "place-conversion-v1" });
+      const place = body.frame!.places.find((p) => p.index === places[conversion]);
+      const row = p("", "small");
+      row.append(link(`${conversion} ${body.word.spelling}`, href));
+      for (const gloss of place?.glosses ?? [])
+        row.append(text(` · ${gloss.text}${gloss.sense ? " (" + gloss.sense + ")" : ""}`));
+      return row;
+    }),
+  ));
+}
+
+export async function virtualDefinitionPage(route: Route, context: RenderContext, app: App) {
+  const { main, signal } = context;
+  main.className = "surface-word";
+  context.title("Place conversion");
+  const id = route.segments[1];
+  const base = route.params.get("base");
+  const conversion = route.params.get("conversion") as Conversion;
+  if (!id || !eventId(base) || !Object.hasOwn(places, conversion) ||
+      route.params.get("rule") !== "place-conversion-v1") {
+    main.append(p("This link does not identify a valid place conversion.", "notice"));
+    return;
+  }
+  const descriptor: VirtualDescriptor = { base, conversion, rule: "place-conversion-v1" };
+  const retry = () => navigate(location.href, { replace: true });
+  const baseLink = routes.definition(base);
+  const unavailable = (message: string) => {
+    main.append(p(message, "notice"), link("Open the base definition", baseLink));
+  };
+  const personal = wantsRankingInputs(app);
+  try {
+    const exact = await getConversion(id, descriptor, signal, context.update?.manifest.snapshot);
+    if (!context.live()) return;
+    const { snapshot, view, status } = exact;
+    const source = await loadDefinition(base, snapshot, { signal });
+    if (!context.live()) return;
+    if (!source.body) {
+      const cause = source.bodyCause;
+      if (cause instanceof RequestError && cause.code === "withheld")
+        return unavailable("This server withholds the text of the base definition.");
+      if (cause instanceof RequestError && cause.status === 404)
+        return unavailable("The text of the base definition is missing.");
+      throw cause ?? new Error(source.bodyError ?? "The base definition could not be read.");
+    }
+    if (status.eligibility === "unavailable")
+      return unavailable(status.reasons.includes("conflicted")
+        ? "The status of the base definition is in conflict."
+        : "This conversion is unavailable in this view.");
+    if (source.envelope.header.action.kind !== "definition.publish" ||
+        source.envelope.header.content?.hash !== exact.base_body ||
+        virtualDefinitionId(descriptor) !== id)
+      return unavailable("This link does not identify a valid place conversion.");
+
+    const content = convertDefinition<ConvertedContent>(source.body, conversion);
+    const key = wordId(content.word);
+    const spelling = content.word.spelling;
+    context.title(spelling);
+    main.append(
+      el("div", { class: "word-head" }, el("h1", { lang: "jbo", text: spelling })),
+      el("p", { class: "meta" }, text("Derived from "),
+        link(source.body.word.spelling, baseLink), text(" · "),
+        text(personal ? "Personal view" : "Site view")),
+    );
+    const retired = status.eligibility === "inactive";
+    if (retired)
+      main.append(p("The base definition is retired. Judgments on this conversion are inactive.", "notice"));
+    const score = personal ? null : exact.score;
+    let reason = !personal && !exact.calculation ? RANKING_OMITTED : undefined;
+    if (reason) main.append(p(reason, "notice"));
+    const block = definitionBlock(app, source, {
+      context, personal, score, unavailable: !score,
+      get reason() { return reason; },
+      status: retired ? "deprecated" : undefined,
+      calculation: personal ? null : exact.calculation,
+      deferScoreDetails: personal,
+      converted: { id, content, word: key, view, place: places[conversion] },
+    });
+    main.append(block);
+    if (!personal) return;
+
+    const note = personalScoresNote(app, context, {
+      insert: (node) => block.after(node), onRetry: retry,
+    });
+    note.scheduleNotReady();
+    try {
+      const word = await getWord(key, { spelling, snapshot, view, inputs: true, signal });
+      if (!context.live()) return;
+      if (!word.virtuals?.some((v) => v.id === id)) {
+        reason = "Personal scores are unavailable for this spelling.";
+        note.showUnavailable(reason);
+        return;
+      }
+      const result = await viewScores(app, key, word, { personal, signal });
+      if (!context.live()) return;
+      const found = result.scores.find((s) => s.target === id) ?? null;
+      reason = result.reason ?? undefined;
+      updateDefinitionScore(block, {
+        score: found, unavailable: !found, calculation: result.calculation,
+      });
+      if (reason) note.showUnavailable(reason, result.retry);
+      else note.settle(!!found);
+    } catch (error) {
+      if (context.live()) note.showUnavailable(describe(error));
+    }
+  } catch (error) {
+    if (!context.live()) return;
+    if (error instanceof RequestError && error.status === 404)
+      return unavailable("The base definition is missing from this snapshot.");
+    if (error instanceof RequestError && error.status === 422)
+      return unavailable("This record cannot supply that conversion.");
+    unavailable(`We could not read this conversion. ${describe(error)}`);
+    main.append(button("Try again", retry));
+  }
+}
