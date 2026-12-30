@@ -2876,7 +2876,7 @@ test("a retired conversion shows its calculated score in both views", async ({ p
   const { startCore, Signatory, deliver } = await import("./retire-rig.ts");
   await startCore();
   const author = new Signatory();
-  const word = { language: "jbo", spelling: browserName === "chromium" ? "tavla" : "tavle" };
+  const word = { language: "jbo" as const, spelling: browserName === "chromium" ? "tavla" : "tavle" };
   const { wordId } = await import("../../../packages/core/src/index.ts");
   const base = author.sign({
     kind: "definition.publish", word: wordId(word), language: "en", parents: [], origin: "native",
