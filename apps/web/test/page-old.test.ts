@@ -282,9 +282,9 @@ test("an expired signing history capture can recover without marking the word pa
   await deliver(page, other);
   let reads = 0;
   await page.route(
-    `**/api/v1/events/${encodeURIComponent(other.envelope.id)}?*`,
+    `**/api/v1/identities/${encodeURIComponent(reader.id)}/activity?*`,
     (route) => {
-      if (!new URL(route.request().url()).searchParams.has("snapshot"))
+      if (!new URL(route.request().url()).searchParams.has("envelopes"))
         return route.fallback();
       return ++reads === 1 ? refuse(route) : route.fallback();
     },

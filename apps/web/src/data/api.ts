@@ -6,6 +6,7 @@ import { describeProfile } from "../model/profiles.ts";
 import {
   STATE_EXPORT_VERSION,
   canonicalize,
+  canonicalizeStorageWrapper,
   contentHash,
   inspectBody,
   interpretDefinition,
@@ -396,16 +397,23 @@ export async function getEnvelope(
   snapshot?: string,
   options: RequestOptions = {},
 ): Promise<Envelope> {
+  return (await getCheckedEnvelope(id, snapshot, options)).envelope;
+}
+export async function getCheckedEnvelope(
+  id: string,
+  snapshot: string | undefined,
+  options: RequestOptions,
+) {
   const bytes = await objectBytes(
     `/events/${encodeURIComponent(id)}${snapshot ? `?snapshot=${encodeURIComponent(snapshot)}` : ""}`,
     20480,
     options,
   );
-  verifyEnvelope(bytes);
+  const { action_valid } = verifyEnvelope(bytes);
   const envelope = JSON.parse(canonicalize(bytes)) as Envelope;
   if (envelope.id !== id)
     throw new Error("The returned event does not match this link.");
-  return envelope;
+  return { envelope, actionValid: action_valid as boolean };
 }
 /** Fetches a body and compares its hash and byte length with the signed header. */
 export async function getBody(
@@ -1679,6 +1687,31 @@ export interface IdentityHeadsPage {
   identity: string;
   heads: string[];
   next: string | null;
+}
+export async function ownEnvelopePage(
+  identity: string,
+  snapshot: string,
+  after: string | null,
+  limit: number,
+  options: RequestOptions,
+): Promise<{ envelopes: Envelope[]; next: string | null }> {
+  const query = new URLSearchParams({ accepted: "1", envelopes: "1", snapshot, limit: String(limit) });
+  if (after) query.set("after", after);
+  const page: unknown = JSON.parse(canonicalizeStorageWrapper(await objectBytes(
+    `/identities/${encodeURIComponent(identity)}/activity?${query}`, 512 * 1024, options,
+  )));
+  const bad = () => new Error("The server sent an invalid page of your signed records.");
+  if (!isObject(page) || page.identity !== identity || page.snapshot !== snapshot ||
+      page.history !== "accepted" || !Array.isArray(page.envelopes) ||
+      page.envelopes.length > limit) throw bad();
+  let last = after ?? "";
+  for (const record of page.envelopes) {
+    if (!isObject(record) || !eventId(record.id) || record.id <= last ||
+        !isObject(record.header) || record.header.issuer !== identity) throw bad();
+    last = record.id;
+  }
+  if (page.next !== null && (!page.envelopes.length || page.next !== last)) throw bad();
+  return { envelopes: page.envelopes as Envelope[], next: page.next };
 }
 export async function identityHeads(
   identity: string,

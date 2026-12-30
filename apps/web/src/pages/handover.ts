@@ -87,6 +87,7 @@ interface Gathered {
   /** Why the ordinary handover is blocked, or null. */
   blocked: string | null;
   digest: string;
+  successorRevision?: string | null;
 }
 /** A peer whose scan stopped early, answered against the API contract, or listed claims it could not prove. */
 function scanIncomplete(k: PeerKnowledge): boolean {
@@ -438,7 +439,7 @@ export async function handoverPage(
   };
   /** Loads the old key's history, asks every peer, fetches reported branches, and computes the frontier. */
   const gather = async (): Promise<Gathered> => {
-    const history = await loadOwnHistory(app.store, old.identity, {
+    const history = await app.own.load(old.identity, {
       offline: app.offlineSigning.value,
       signal: context.signal,
     });
@@ -450,7 +451,7 @@ export async function handoverPage(
     let fetched = 0;
     if (!history.complete)
       blocked =
-        "Part of this key's history is missing from this browser and its server. The ordinary handover needs the complete known history.";
+        'This browser has not finished loading this key\'s history. Clear "Sign from history saved in this browser only" on Your key, and try again with a connection. The ordinary handover needs the complete known history.';
     for (const k of knowledge)
       if (scanIncomplete(k) || k.unverified.length)
         blocked ??= `${k.peer.label}: ${k.status}. The ordinary handover needs a complete scan of every configured peer.`;
@@ -465,6 +466,7 @@ export async function handoverPage(
     }
     // Lifecycle state comes from the complete authenticated union, including fetched branches.
     for (const envelope of history.events.values()) {
+      if (history.invalidActions?.has(envelope.id)) continue;
       if (envelope.header.action.kind === "identity.transfer")
         existingTransfer = {
           id: envelope.id,
@@ -485,13 +487,15 @@ export async function handoverPage(
     }
     const transferIds = new Set([
       ...[...history.events.values()]
-        .filter((event) => event.header.action.kind === "identity.transfer")
+        .filter((event) => !history.invalidActions?.has(event.id) &&
+          event.header.action.kind === "identity.transfer")
         .map((event) => event.id),
       ...knowledge.flatMap((k) => k.transfers.map((t) => t.id)),
     ]);
     let transfer: Envelope | null = null;
     let recoveryBlocked: string | null = null;
     const acceptances: Gathered["acceptances"] = [];
+    let successorRevision: string | null | undefined;
     if (existingTransfer) {
       // A discovered transfer retires ordinary signing even if its acceptance is lost.
       const db = await app.store.database;
@@ -545,6 +549,7 @@ export async function handoverPage(
       transfer = history.events.get(existingTransfer.id) ?? null;
       if (
         !transfer ||
+        history.invalidActions?.has(transfer.id) ||
         transfer.id !== existingTransfer.id ||
         transfer.header.issuer !== old.identity ||
         transfer.header.action.kind !== "identity.transfer" ||
@@ -555,10 +560,12 @@ export async function handoverPage(
       const successorHistory = await loadOwnHistory(
         app.store,
         existingTransfer.successor,
-        { signal: context.signal },
+        { signal: context.signal, probe: true },
       );
+      successorRevision = successorHistory.revision;
       for (const event of successorHistory.events.values())
         if (
+          !successorHistory.invalidActions?.has(event.id) &&
           event.header.action.kind === "identity.accept" &&
           event.header.action.transfer === existingTransfer.id
         )
@@ -600,6 +607,7 @@ export async function handoverPage(
       acceptances,
       recoveryBlocked,
       digest,
+      successorRevision,
     };
   };
   const renderHistory = () => {
@@ -631,19 +639,21 @@ export async function handoverPage(
       return;
     }
     const g = gathered;
-    historyBox.append(
-      p(
-        `${g.heads.length === 1 ? "One known head" : `${g.heads.length} known heads`} over ${g.history.events.size} verified record${g.history.events.size === 1 ? "" : "s"}${g.fetched ? `, ${g.fetched} fetched from other peers` : ""}. The transfer follows every known head, so all of this work keeps its authority.`,
-        "small",
-      ),
-    );
-    if (g.heads.length > 1)
+    if (g.history.complete) {
       historyBox.append(
         p(
-          "More than one head means separate device branches. Every branch is included. Opposite judgments in different branches stay conflicted until a later event resolves them.",
+          `${g.heads.length === 1 ? "One known head" : `${g.heads.length} known heads`} over ${g.history.events.size} verified record${g.history.events.size === 1 ? "" : "s"}${g.fetched ? `, ${g.fetched} fetched from other peers` : ""}. The transfer follows every known head, so all of this work keeps its authority.`,
           "small",
         ),
       );
+      if (g.heads.length > 1)
+        historyBox.append(
+          p(
+            "More than one head means separate device branches. Every branch is included. Opposite judgments in different branches stay conflicted until a later event resolves them.",
+            "small",
+          ),
+        );
+    }
     const list = el("ul", { class: "small" });
     for (const k of g.knowledge) {
       const item = el("li");
@@ -867,6 +877,8 @@ export async function handoverPage(
           refresh();
           return;
         }
+        await app.store.requireOwnRevision(old.identity, fresh.history.revision);
+        await app.store.requireOwnRevision(copy.successor, fresh.successorRevision);
         if (!recoveryApproval.freeze(recoveryFacts(), attempt)) {
           if (context.live() && recoveryApproval.owns(attempt)) {
             recoveryApproval.end(attempt);
@@ -902,7 +914,10 @@ export async function handoverPage(
           app,
           [transfer.id, accept.id],
           () =>
-            queueRecoveryAcceptance(app.store, transfer, accept, old, backup),
+            queueRecoveryAcceptance(
+              app.store, transfer, accept, old, backup,
+              fresh.history.revision, fresh.successorRevision,
+            ),
           () => session.adoptSuccessor(backup, key),
         );
         if (!context.live()) return;
@@ -1126,6 +1141,8 @@ export async function handoverPage(
           showChanged(null, SELECTED);
           return;
         }
+        await app.store.requireOwnRevision(copy.old, fresh.history.revision);
+        await app.store.requireOwnRevision(copy.successor);
         if (!handoverApproval.freeze(handoverFacts(), attempt)) {
           if (context.live() && handoverApproval.owns(attempt)) {
             handoverApproval.end(attempt);
@@ -1171,6 +1188,7 @@ export async function handoverPage(
               old,
               successorTested,
               expectedHeads: copy.storedHeads.split(" ").filter(Boolean),
+              expectedRevision: fresh.history.revision,
             }),
           () => session.adoptSuccessor(successorBackup, successorKey),
         );

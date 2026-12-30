@@ -34,6 +34,9 @@ import {
 } from "./outbox-graph.ts";
 import {
   describeTransport,
+  bumpOwnLoad,
+  ownLoadConflict,
+  ownLoadKey,
   type KeyBackup,
   type LocalStore,
   type OutboxItem,
@@ -444,6 +447,7 @@ export async function fetchBranches(
     if (k.outcome !== "complete" || !k.snapshot) continue;
     for (;;) {
       const learned = new Map<string, Envelope>();
+      const invalid = new Set<string>();
       const context = scanContexts.get(k);
       const pending = k.heads.filter((h) => !history.events.has(h));
       try {
@@ -467,7 +471,8 @@ export async function fetchBranches(
               readSnapshot: null,
               signal: context?.budget.signal ?? signal,
             });
-            verifyEnvelope(utf8(JSON.stringify(envelope)));
+            if (!verifyEnvelope(utf8(JSON.stringify(envelope))).action_valid)
+              invalid.add(id);
           } catch (error) {
             if (snapshotExpired(error) || error instanceof ScanIncomplete)
               throw error;
@@ -520,8 +525,9 @@ export async function fetchBranches(
       // later history loads do not depend on that peer.
       committedHeads = await store.restoreServerOwn(history.identity, [
         ...learned.values(),
-      ]);
+      ], (revision) => { history.revision = revision; }, history.revision);
       for (const [id, envelope] of learned) history.events.set(id, envelope);
+      if (invalid.size) history.invalidActions = new Set([...history.invalidActions ?? [], ...invalid]);
       fetched += learned.size;
       break;
     }
@@ -566,6 +572,7 @@ export async function queueHandover(
     successorTested: boolean;
     /** The previewed frontier. The stored heads must still equal it. */
     expectedHeads: string[];
+    expectedRevision?: string | null;
   },
 ): Promise<OutboxItem[]> {
   const { transfer, accept, successor, old } = options;
@@ -606,6 +613,8 @@ export async function queueHandover(
       ...transferEnvelope.header.previous,
       ...acceptEnvelope.header.previous,
     ]);
+    const oldLoad = keys.get(ownLoadKey(old.identity));
+    const successorLoad = keys.get(ownLoadKey(successor.identity));
     const reads = [
       keys.get("selected"),
       keys.get(`handover:${old.identity}`),
@@ -614,6 +623,8 @@ export async function queueHandover(
       heads.get(successor.identity),
       keys.get(`handover-of:${successor.identity}`),
       keys.get(`transfer-known:${old.identity}`),
+      oldLoad,
+      successorLoad,
       ...discarded,
     ] as IDBRequest[];
     let remaining = reads.length;
@@ -624,6 +635,9 @@ export async function queueHandover(
         if (--remaining) return;
         if (discarded.some((request) => request.result))
           return stop(DISCARDED_PREDECESSOR);
+        const conflict = ownLoadConflict(oldLoad.result, options.expectedRevision) ??
+          ownLoadConflict(successorLoad.result);
+        if (conflict) return stop(conflict);
         const [
           selected,
           handover,
@@ -659,6 +673,8 @@ export async function queueHandover(
           );
         outbox.put(transfer, transfer.id);
         outbox.put(accept, accept.id);
+        bumpOwnLoad(keys, old.identity);
+        bumpOwnLoad(keys, successor.identity);
         heads.put([transfer.id], old.identity);
         heads.put([accept.id], successor.identity);
         keys.put(successor, "selected");
@@ -690,6 +706,8 @@ export async function queueRecoveryAcceptance(
   accept: OutboxItem,
   old: KeyBackup,
   successor: KeyBackup,
+  expectedRevision?: string | null,
+  successorRevision?: string | null,
 ): Promise<OutboxItem[]> {
   verifyEnvelope(utf8(JSON.stringify(transfer)));
   const acceptance = (JSON.parse(accept.transport) as Transport).envelope;
@@ -728,6 +746,8 @@ export async function queueRecoveryAcceptance(
     );
     const keys = tx.objectStore("keys");
     const heads = tx.objectStore("heads");
+    const oldLoad = keys.get(ownLoadKey(old.identity));
+    const successorLoad = keys.get(ownLoadKey(successor.identity));
     const reads = [
       keys.get("selected"),
       keys.get(`handover:${old.identity}`),
@@ -737,13 +757,18 @@ export async function queueRecoveryAcceptance(
       keys.get(`handover-of:${successor.identity}`),
       keys.get(`transfer-known:${old.identity}`),
       heads.get(old.identity),
+      oldLoad,
+      successorLoad,
     ];
     let remaining = reads.length;
     let failure: Error | undefined;
     for (const read of reads)
       read.onsuccess = () => {
         if (--remaining) return;
+        const conflict = ownLoadConflict(oldLoad.result, expectedRevision) ??
+          ownLoadConflict(successorLoad.result, successorRevision);
         if (
+          conflict ||
           (reads[0].result as KeyBackup | undefined)?.identity !==
             old.identity ||
           reads.slice(1, 4).some((r) => r.result) ||
@@ -752,7 +777,7 @@ export async function queueRecoveryAcceptance(
           reads[6].result !== transfer.id
         ) {
           failure = new LifecycleConflictError(
-            "The recovery state changed or an acceptance is already saved. Nothing was saved or sent. Reload and search again.",
+            conflict ?? "The recovery state changed or an acceptance is already saved. Nothing was saved or sent. Reload and search again.",
           );
           try {
             tx.abort();
@@ -760,6 +785,8 @@ export async function queueRecoveryAcceptance(
           return;
         }
         keys.put(accept.id, `recovery:${transfer.id}`);
+        bumpOwnLoad(keys, old.identity);
+        bumpOwnLoad(keys, successor.identity);
         keys.put(record, `handover:${old.identity}`);
         keys.put(record, `handover-of:${successor.identity}`);
         keys.put(old, `retired:${old.identity}`);
@@ -799,6 +826,7 @@ export async function queueCompromise(
   store: LocalStore,
   item: OutboxItem,
   expectedHeads: string[],
+  expectedRevision?: string | null,
 ): Promise<OutboxItem[]> {
   const envelope = (JSON.parse(item.transport) as Transport).envelope;
   if (envelope.header.action.kind !== "identity.compromise")
@@ -817,10 +845,16 @@ export async function queueCompromise(
     };
     const headsRequest = heads.get(item.identity);
     const markRequest = keys.get(`compromised:${item.identity}`);
+    const load = keys.get(ownLoadKey(item.identity));
     const discarded = discardedPredecessorReads(keys, envelope.header.previous);
-    let remaining = 2 + discarded.length;
+    let remaining = 3 + discarded.length;
     const proceed = () => {
       if (--remaining) return;
+      const conflict = ownLoadConflict(load.result, expectedRevision);
+      if (conflict) {
+        failure = new LifecycleConflictError(conflict);
+        return abort();
+      }
       if (discarded.some((request) => request.result)) {
         failure = new LifecycleConflictError(DISCARDED_PREDECESSOR);
         return abort();
@@ -839,12 +873,14 @@ export async function queueCompromise(
         return abort();
       }
       tx.objectStore("outbox").put(item, item.id);
+      bumpOwnLoad(keys, item.identity);
       heads.put([item.id], item.identity);
       keys.put(item.id, `compromised:${item.identity}`);
     };
     for (const request of discarded) request.onsuccess = proceed;
     headsRequest.onsuccess = proceed;
     markRequest.onsuccess = proceed;
+    load.onsuccess = proceed;
     tx.oncomplete = () => resolve();
     tx.onabort = () =>
       reject(

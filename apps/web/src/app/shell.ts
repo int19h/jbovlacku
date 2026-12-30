@@ -126,8 +126,8 @@ export function buildShell(
       el("p", {
         text:
           ids.length === 1
-            ? "A record you discarded from this browser reached a server after all. It is part of your public history. You can keep signing."
-            : "Records you discarded from this browser reached a server after all. They are part of your public history. You can keep signing.",
+            ? "A record you discarded from this browser reached a server after all. It is part of your public history."
+            : "Records you discarded from this browser reached a server after all. They are part of your public history.",
       }),
       button(
         "Dismiss",

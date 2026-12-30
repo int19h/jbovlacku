@@ -33,7 +33,7 @@ import {
 import type { App } from "../app/context.ts";
 import { loadRecord } from "../data/api.ts";
 import { unlockKey } from "../data/keys.ts";
-import { loadOwnHistory, type OwnHistory } from "../data/history.ts";
+import type { OwnHistory } from "../data/history.ts";
 import {
   causalOrder,
   askPeers,
@@ -57,7 +57,8 @@ import {
 } from "../model/types.ts";
 import { isRichText, richTextToText } from "../model/richtext.ts";
 
-const MISSING_HISTORY = "Use a device or server that has the full history.";
+const MISSING_HISTORY =
+  'This browser has not finished loading this key\'s history. Clear "Sign from history saved in this browser only" on Your key and connect.';
 
 function spellingOf(body: unknown): string | null {
   if (!body || typeof body !== "object") return null;
@@ -334,11 +335,12 @@ export async function compromisePage(
     const limitLine = el("p", { class: "meta", "aria-live": "polite" });
     for (const envelope of order) {
       const transport = index.get(envelope.id) ?? { envelope, body: null };
-      const described = describeTransport(transport);
-      const kind = envelope.header.action.kind;
+      const action = history.invalidActions?.has(envelope.id) ? null : envelope.header.action;
+      const described = action ? describeTransport(transport) : { action: "Record with an invalid action", subject: "" };
+      const kind = action?.kind ?? "";
       const target =
-        typeof envelope.header.action.target === "string"
-          ? envelope.header.action.target
+        typeof action?.target === "string"
+          ? action.target
           : "";
       const own =
         loadedText.get(envelope.id) ?? plainOf(transport.body, kind) ?? "";
@@ -621,8 +623,9 @@ export async function compromisePage(
   const gather = async (identity: string) => {
     const offline = app.offlineSigning.value;
     const { peers } = configuredPeers(app);
-    const current = await loadOwnHistory(app.store, identity, {
+    const current = await app.own.load(identity, {
       offline,
+      probe: identity !== app.session.identity,
       signal: context.signal,
     });
     if (!current.complete)
@@ -939,6 +942,7 @@ export async function compromisePage(
         app.announce(SELECTED);
         return;
       }
+      await app.store.requireOwnRevision(copy.identity, fresh.history.revision);
       if (!noticeApproval.freeze(noticeFacts(), attempt)) {
         if (context.live() && noticeApproval.owns(attempt)) {
           noticeApproval.end(attempt);
@@ -963,7 +967,7 @@ export async function compromisePage(
       });
       const notice = outboxItem(transport, crypto.randomUUID(), 0, recipients);
       await saveAndDeliver(app, [notice.id], () =>
-        queueCompromise(app.store, notice, copy.heads),
+        queueCompromise(app.store, notice, copy.heads, fresh.history.revision),
       );
       if (!context.live()) return;
       navigated = true;

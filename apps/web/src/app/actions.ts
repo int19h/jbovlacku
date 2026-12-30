@@ -19,6 +19,7 @@ import { LIFECYCLE_KINDS } from "../data/lifecycle.ts";
 import {
   describeTransport,
   labelIndex,
+  OWN_WAIT,
   resolvedLabel,
   type OutboxItem,
   type OutboxLabel,
@@ -56,23 +57,8 @@ export class Signer {
     private session: Session,
     private delivery: DeliveryEngine,
     private offlineSigning: () => boolean,
-    private own?: Pick<OwnState, "invalidate">,
+    private own?: Pick<OwnState, "invalidate"> & Partial<Pick<OwnState, "load">>,
   ) {}
-  /** True when this browser already holds at least one own event for the key. */
-  private async hasLocalHistory(identity: string): Promise<boolean> {
-    const store = this.session.store;
-    const heads = await store.get<string[]>("heads", identity);
-    if (Array.isArray(heads) && heads.length) return true;
-    if (
-      (await store.list<OutboxItem>("outbox")).some(
-        (item) => item.identity === identity,
-      )
-    )
-      return true;
-    return (
-      await store.list<{ header?: { issuer?: string } }>("ownhistory")
-    ).some((envelope) => envelope?.header?.issuer === identity);
-  }
   signing = 0;
   /** Signs and persists a group. Does not send. */
   sign(...args: Parameters<Signer["signGroup"]>): Promise<SignedGroup> {
@@ -125,22 +111,22 @@ export class Signer {
     // record would be a new first event for a key that may already have
     // history on a server. Both offline paths use this rule.
     const checked = items.some((item) => item.checkHistory);
+    const load = (offline: boolean) =>
+      this.own?.load?.(identity, { offline, registers: checked }) ??
+      loadOwnHistory(session.store, identity, { offline, registers: checked });
     const localParents = async () => {
-      if (!(await this.hasLocalHistory(identity))) throw new Error(firstTime);
-      const history = await loadOwnHistory(session.store, identity, {
-        offline: true,
-        registers: checked,
-      });
-      if (!history.frontier.length) throw new Error(firstTime);
+      const history = await load(true);
+      if (history.pending || !history.frontier.length || !history.storedHeads.length) {
+        this.own?.invalidate();
+        throw new Error(history.pending ? OWN_WAIT : firstTime);
+      }
       return history;
     };
     let history: OwnHistory;
     if (this.offlineSigning()) history = await localParents();
     else
       try {
-        history = await loadOwnHistory(session.store, identity, {
-          registers: checked,
-        });
+        history = await load(false);
       } catch (error) {
         // A lost connection must not block signing. Sign from the history
         // saved in this browser. Delivery keeps the group for retry.
@@ -151,6 +137,7 @@ export class Signer {
         if (!unreachable) throw error;
         history = await localParents();
       }
+    if (history.pending) throw new Error(OWN_WAIT);
     const learnedRestriction = await session.signingDisabled(identity);
     if (learnedRestriction) throw new Error(learnedRestriction);
     const requireKey = () => {
@@ -163,13 +150,14 @@ export class Signer {
     requireKey();
     try {
       for (const item of items) await item.checkHistory?.(history);
+      if (!history.currentComplete) throw new Error(OWN_WAIT);
     } catch (error) {
       this.own?.invalidate();
       throw error;
     }
     // A check can read from the server, and the key can change meanwhile.
+    await session.store.requireOwnRevision(identity, history.revision);
     requireKey();
-    // The page confirms the preview it still shows. This is not a history read.
     for (const item of items) item.confirm?.();
     let previous = history.frontier;
     const group = crypto.randomUUID();
@@ -234,7 +222,8 @@ export class Signer {
       await session.store.queueGroup(
         signed,
         publication,
-        checked ? history.storedHeads : undefined,
+        history.storedHeads,
+        history.revision,
       );
     } catch (error) {
       action.release();
