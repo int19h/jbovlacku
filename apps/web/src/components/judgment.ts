@@ -59,6 +59,7 @@ export interface JudgmentOptions {
   /** Deprecated or other status, when known. */
   status?: string;
   calculation?: Calculation | null;
+  view?: string;
   /** Large control for the word page. */
   large?: boolean;
   /** The render scope, for a control built before it joins the document. */
@@ -521,6 +522,8 @@ export function scoreDetails(
             const word = await getWord(target.word!, {
               reviewers: true,
               snapshot: options.calculation?.inventory,
+              view: options.view,
+              signal: options.signal,
             });
             if (word.ranking_failure) {
               slot.replaceChildren(p(RANKING_OMITTED, "meta"));

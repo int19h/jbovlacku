@@ -399,14 +399,20 @@ pub fn evaluate_context(evaluation: &Evaluation, context: &Context) -> ContextGr
 /// Construct the positive graph for one exact comparison context with extra
 /// target IDs (such as virtual definitions belonging to that context).
 /// `publications` must hold every publication of the context's word. Other
-/// words may be present. This function does not read `evaluation.publications`.
-pub fn evaluate_context_with_targets<'a>(
+/// words may be present. Only test builds compare the targets with a full walk.
+pub fn evaluate_context_with_all_word_publications<'a>(
     evaluation: &Evaluation,
     context: &Context,
     publications: impl IntoIterator<Item = &'a Publication>,
     extra_targets: &BTreeSet<String>,
 ) -> ContextGraph {
     let mut targets = context_target_ids(publications.into_iter(), context);
+    #[cfg(feature = "test-support")]
+    assert_eq!(
+        targets,
+        context_target_ids(evaluation.publications.values(), context),
+        "incomplete context targets"
+    );
     targets.extend(extra_targets.iter().map(String::as_str));
     resolve_context_indexed::<ExactRows>(evaluation, context, MAX_CONTEXT_REFUSALS, None, targets)
 }

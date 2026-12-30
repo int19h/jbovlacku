@@ -2588,6 +2588,15 @@ test("an omitted site ranking leaves the short cache immediately", async ({ page
   }, fixture().words.cukta);
   expect(scores[0]).toBe(0);
   expect(scores[1]).toBeGreaterThan(0);
+  // Even an empty word can have an omitted calculation and no unavailable IDs.
+  reads = 0;
+  await page.evaluate(async () => {
+    const { getWord } = await import(String("/src/data/api.ts"));
+    const empty = "jvw1:" + "0".repeat(64);
+    await getWord(empty);
+    await getWord(empty);
+  });
+  expect(reads).toBe(2);
 });
 
 test("an omitted site ranking on a reviewer request explains the missing details", async ({ page }) => {

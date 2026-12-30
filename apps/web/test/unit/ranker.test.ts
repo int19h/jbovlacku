@@ -1679,3 +1679,30 @@ test("U13: aborting a shared signal across 20 queued words starts no second work
     assert.notEqual(workers[1].messages[0].base, undefined);
   }
 });
+
+test("a shared public base gets a separate ranker for each pin and reader", async () => {
+  const worker = new FakeWorker();
+  const session = { identity: key("1") };
+  const ranker = new Ranker(
+    { overlay: async () => emptyOverlay() },
+    session,
+    async ({ snapshot, view }) => ({
+      id: hash("a"),
+      snapshot,
+      view,
+      base: makeBase(view),
+    }),
+    () => worker,
+  );
+  const read = (snapshot: string, logicalInventory: string) =>
+    ranker.rank(
+      word("1"),
+      makeWordResponse(hash("a"), { snapshot, logicalInventory }),
+    );
+  await read(hash("1"), hash("2"));
+  await read(hash("3"), hash("2"));
+  await read(hash("3"), hash("4"));
+  session.identity = key("2");
+  await read(hash("3"), hash("4"));
+  assert.equal(new Set(worker.messages.map((m) => m.baseId)).size, 4);
+});

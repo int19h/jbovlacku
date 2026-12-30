@@ -74,6 +74,7 @@ async function packageFor(
   signal: AbortSignal,
   onVersion2Entry?: PackageDownloadOptions["onVersion2Entry"],
   coreReady?: Promise<boolean>,
+  manifest?: PackageDownloadOptions["manifest"],
 ): Promise<{ pkg: CachedPackage; fresh: boolean } | null> {
   let fallback: CachedPackage | null = null;
   // The package state when this visit started. A package that the user
@@ -102,7 +103,7 @@ async function packageFor(
   if (signal.aborted) return null;
   // Prefer the server's current package so new claims appear. Fall back to the cache.
   try {
-    const fresh = await downloadPackage(language, { signal, onVersion2Entry });
+    const fresh = await downloadPackage(language, { signal, onVersion2Entry, manifest });
     fallback = fresh;
     if (fresh.version === 2) {
       if (app.session.storageAvailable && !removed)
@@ -139,6 +140,7 @@ interface RafsiWord {
   rafsi: string;
 }
 type RafsiWords = RafsiWord[] & {
+  pins: Map<string, string>;
   unavailable: boolean;
   limited: boolean;
   /** True when a saved package was unusable and was left out. */
@@ -149,7 +151,7 @@ export async function wordsWithRafsi(
   app: App,
   rafsi: string,
   signal: AbortSignal,
-  options: { literal?: boolean } = {},
+  options: { literal?: boolean; manifest?: PackageDownloadOptions["manifest"] } = {},
 ): Promise<RafsiWords> {
   const languages = new Set<string>([
     app.session.preferences.definitionLanguage,
@@ -159,6 +161,7 @@ export async function wordsWithRafsi(
       languages.add(key);
   const found = new Map<string, RafsiWord>();
   const identities = new Map<string, string>();
+  const pins = new Map<string, string>();
   let available = false,
     limited = false,
     invalid = false;
@@ -168,8 +171,8 @@ export async function wordsWithRafsi(
     // a language has no package.
     let result;
     try {
-      const pkg = (await packageFor(app, language, signal))?.pkg;
-      if (!pkg || pkg.version !== 2) {
+      const pkg = (await packageFor(app, language, signal, undefined, undefined, options.manifest))?.pkg;
+      if (!pkg || pkg.version !== 2 || (options.manifest && pkg.snapshot !== options.manifest.snapshot)) {
         limited = true;
         continue;
       }
@@ -193,6 +196,7 @@ export async function wordsWithRafsi(
         limit: 1000,
         signal,
       });
+      pins.set(language, pkg.snapshot);
       limited ||= incomplete;
     } catch (error) {
       if (!(error instanceof PackageValidationError)) throw error;
@@ -224,7 +228,7 @@ export async function wordsWithRafsi(
         comparePatternSpelling(a.rafsi, b.rafsi) ||
         (a.rafsi < b.rafsi ? -1 : a.rafsi > b.rafsi ? 1 : 0),
     ),
-    { unavailable: !available, limited, invalid },
+    { unavailable: !available, limited, invalid, pins },
   );
 }
 /** One word's card for a rafsi: the pair status, the judgment control, and the retained claims. */
@@ -234,12 +238,14 @@ async function pairCard(
   w: { spelling: string; language: string },
   rafsi: string,
   personal: boolean,
+  snapshot?: string,
 ): Promise<HTMLElement> {
   const id = deriveWordId({ language: "jbo", spelling: w.spelling });
   const pair = rafsiPairId(id, rafsi);
   const card = el("section", {
     class: "definition",
     "aria-label": `${rafsi} for ${w.spelling}`,
+    "data-key": pair,
   });
   card.append(
     el(
@@ -254,6 +260,7 @@ async function pairCard(
   );
   try {
     const word = await getWord(id, {
+      snapshot,
       signal: context.signal,
       inputs: personal,
     });
@@ -332,6 +339,7 @@ async function pairCard(
           personal: false,
           reason: view.reason ?? undefined,
           calculation: view.calculation,
+          view: word.view,
           large: true,
           // The card joins the document after the claim records load.
           signal: context.signal,
@@ -405,11 +413,12 @@ export async function rafsiPage(
     main.append(p("This link names no rafsi.", "notice"));
     return;
   }
+  const manifest = context.update?.manifest;
   let words: RafsiWords;
   try {
     // The raw spelling goes to the search: the engine normalizes it
     // internally, so the result matches a pre-normalized input exactly.
-    words = await wordsWithRafsi(app, raw, context.signal);
+    words = await wordsWithRafsi(app, raw, context.signal, { manifest });
   } catch (error) {
     if (context.live()) main.append(p(describe(error), "notice"));
     return;
@@ -484,7 +493,7 @@ export async function rafsiPage(
     while (shown < Math.min(limit, words.length)) {
       if (!context.live()) return;
       const word = words[shown];
-      const card = await pairCard(app, context, word, word.rafsi, personal);
+      const card = await pairCard(app, context, word, word.rafsi, personal, words.pins.get(word.language));
       if (!context.live()) return;
       cards.append(card);
       shown++;
@@ -507,7 +516,7 @@ export async function rafsiPage(
     }
   };
   main.append(cards, moreLine);
-  await render(20);
+  await render(Math.max(20, context.update?.rows ?? 0));
   if (!context.live()) return;
   main.append(
     p(
@@ -782,12 +791,13 @@ async function resolvePair(
   pair: string,
   signal: AbortSignal,
   coreReady?: Promise<boolean>,
-): Promise<RafsiWord | null> {
+  manifest?: PackageDownloadOptions["manifest"],
+): Promise<(RafsiWord & { snapshot: string }) | null> {
   const preferred = app.session.preferences.definitionLanguage;
   // An unusable package does not hide a usable package of another
   // language. Its error is raised only when no package names the pair.
   let invalid: PackageValidationError | null = null;
-  async function pick(language: string): Promise<RafsiWord | null> {
+  async function pick(language: string) {
     try {
       let found: RafsiWord | undefined;
       const match = (entry: PackageEntryV2, id: string) => {
@@ -798,9 +808,9 @@ async function resolvePair(
             break;
           }
       };
-      const loaded = await packageFor(app, language, signal, match, coreReady);
+      const loaded = await packageFor(app, language, signal, match, coreReady, manifest);
       if (coreReady && !(await coreReady)) return null;
-      if (!loaded || loaded.pkg.version !== 2) return null;
+      if (!loaded || loaded.pkg.version !== 2 || (manifest && loaded.pkg.snapshot !== manifest.snapshot)) return null;
       if (!loaded.fresh) {
         // A failed download can leave a candidate from a checked prefix.
         found = undefined;
@@ -817,7 +827,7 @@ async function resolvePair(
         claims.finish();
         spellings.finish();
       }
-      return found ?? null;
+      return found ? { ...found, snapshot: loaded.pkg.snapshot } : null;
     } catch (error) {
       if (!(error instanceof PackageValidationError)) throw error;
       invalid ??= error;
@@ -859,7 +869,7 @@ export async function rafsiPairPage(
     return;
   }
   context.title("Rafsi pair");
-  const found = await resolvePair(app, pair, context.signal, coreReady);
+  const found = await resolvePair(app, pair, context.signal, coreReady, context.update?.manifest);
   if (coreReady && !(await coreReady)) return;
   if (!context.live()) return;
   if (!found) {
@@ -899,7 +909,7 @@ export async function rafsiPairPage(
       }),
     ),
   );
-  const card = await pairCard(app, context, found, found.rafsi, personal);
+  const card = await pairCard(app, context, found, found.rafsi, personal, found.snapshot);
   if (context.live())
     main.append(card, el("p", { class: "fingerprint", text: pair }));
 }

@@ -439,11 +439,12 @@ export async function searchPage(
       }
     }
   };
-  let snapshot = cached?.snapshot ?? "";
-  let view: string | null = null;
+  const saved = history.state?.dictionarySearch as SearchState | undefined;
+  let snapshot = cached?.snapshot ?? context.update?.manifest.snapshot ?? "";
+  let view = getPreferredView() ?? context.update?.manifest.view ?? null;
   let allLojban = initialLocal?.allLojban ?? false;
   let segmentation = initialLocal?.segmentation;
-  let expanding = false;
+  let expanding = !!context.update?.depth;
   const pattern = isPatternQuery(query);
   const segmentationNote = p(
     "Word segmentation reached a limit. Some sequence matches or word cards can be missing. Ordinary text matching remains available.",
@@ -735,13 +736,13 @@ export async function searchPage(
     appendReadRetry(notice, error, context, app.announce);
     group.rows.append(notice);
   };
-  const loadNext = async (key: SearchGroup, all = false) => {
+  const loadNext = async (key: SearchGroup, all = false, depth = RESULT_LIMIT) => {
     const group = groups[key];
     if (!context.live() || group.stopped || group.hits.length >= RESULT_LIMIT)
       return;
     const limit = Math.min(
       all ? RESULT_LIMIT : PAGE_SIZE,
-      RESULT_LIMIT - group.hits.length,
+      depth - group.hits.length,
       cached ? Math.max(0, group.total - group.hits.length) : RESULT_LIMIT,
     );
     if (cached) {
@@ -824,9 +825,8 @@ export async function searchPage(
   // the single "Searching…" note, and shows the groups after that.
   searching.remove();
   results.append(...orderedGroups().map((group) => group.node));
-  const saved = history.state?.dictionarySearch as SearchState | undefined;
   const restorable =
-    !context.readRetryAttempt &&
+    !context.readRetryAttempt && !context.update?.depth &&
     saved &&
     saved.complete === true &&
     saved.query === query &&
@@ -882,7 +882,10 @@ export async function searchPage(
       ? (["lojban"] as const)
       : (["lojban", "definitions"] as const)) {
       try {
-        await loadNext(key);
+        const depth = Math.min(RESULT_LIMIT, context.update?.depth?.[key] ?? 0);
+        await loadNext(key, !!cached, Math.max(PAGE_SIZE, depth));
+        while (context.live() && groups[key].next && groups[key].hits.length < depth)
+          await loadNext(key, false, depth);
       } catch (error) {
         if (context.live()) showError(key, error);
         groups[key].failed = true;
@@ -892,6 +895,7 @@ export async function searchPage(
     }
   }
   if (!context.live()) return;
+  expanding = false;
   results.setAttribute("aria-busy", "false");
   if (Object.values(groups).some((group) => group.loaded))
     remoteSource.hidden = true;
@@ -924,8 +928,8 @@ export async function searchPage(
     ),
     retired,
   );
-  if (!pattern)
-    void meaningSearchGroup(
+  if (!pattern) {
+    const meanings = meaningSearchGroup(
       results,
       query,
       language,
@@ -956,6 +960,8 @@ export async function searchPage(
         },
       },
     ).catch(() => {});
+    if (context.update?.key?.startsWith("meaning:")) await meanings;
+  }
 }
 
 function hitRow(
@@ -967,7 +973,7 @@ function hitRow(
   context: RenderContext,
   personal: boolean,
 ): HTMLElement {
-  const row = el("article", { class: "hit" });
+  const row = el("article", { class: "hit", "data-key": `${matchGroup(hit.match)}:${hit.word_id}` });
   const line1 = el("div", { class: "line1" });
   const headword = link(
     hit.word.spelling,

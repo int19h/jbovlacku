@@ -454,6 +454,8 @@ export interface Manifest {
     bytes: number;
   }[];
 }
+export type ReadingManifest = Pick<Manifest,
+  "snapshot" | "view" | "packages" | "packages_available" | "package_versions">;
 export interface PackageEntry {
   event: string;
   word: WordObject;
