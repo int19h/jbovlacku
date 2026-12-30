@@ -91,7 +91,7 @@ export async function trustPage(
   // row exists.
   let read = app.own.trust({ ask: true });
   let view: ReturnType<typeof loadSiteView> | undefined;
-  const loadView = () => (view ??= loadSiteView(context.signal));
+  const loadView = () => (view ??= loadSiteView(context.signal, context.update?.manifest));
   /** The loaded view, or why the page does not have the view in use. */
   const viewInUse = async (): ReturnType<typeof loadSiteView> => {
     const view: Awaited<ReturnType<typeof loadSiteView>> =
@@ -736,6 +736,7 @@ function viewChooser(app: App, current: string, context: RenderContext) {
       const manifest = await getManifest({ signal: context.signal });
       const record = await loadRecord<ViewBody>(id, manifest.snapshot, {
         signal: context.signal,
+        readSnapshot: null,
       });
       if (record.envelope.header.action.kind !== "view.publish")
         throw new Error("That record is not a signed view.");

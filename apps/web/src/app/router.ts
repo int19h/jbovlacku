@@ -1,3 +1,4 @@
+import type { ReadingManifest } from "../model/types.ts";
 import { wordLink } from "./word-link.ts";
 /**
  * Client routing. Every route preserves browser history. Query changes while
@@ -13,6 +14,15 @@ export type PageRenderer = (
   route: Route,
   context: RenderContext,
 ) => Promise<void> | void;
+export interface PageUpdate {
+  manifest: ReadingManifest;
+  key?: string;
+  index?: number;
+  rows?: number;
+  top?: number;
+  depth?: Partial<Record<"lojban" | "definitions" | "meaning", number>>;
+  reviewers: boolean;
+}
 export interface RenderContext {
   /** Container for the page. The shell replaces its children before each render. */
   main: HTMLElement;
@@ -26,6 +36,8 @@ export interface RenderContext {
   /** This render reads the same page again after a start of the server. */
   again?: boolean;
   samePage?: boolean;
+  update?: PageUpdate;
+  updateOldPage?: () => Promise<void>;
   closeReadNotice?: () => void;
   hasUnsavedChanges?: () => boolean;
   allowRedraw?: () => boolean | Promise<boolean>;

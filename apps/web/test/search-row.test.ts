@@ -670,7 +670,11 @@ for (const width of [390, 1280]) {
                 }),
           ).toHaveAttribute("aria-busy", "false");
           await next.focus();
-          const before = (await next.boundingBox())!.y;
+          const nextTop = () => next.evaluate(
+            (link, mayScroll) => link.getBoundingClientRect().top + (mayScroll ? scrollY : 0),
+            expired,
+          );
+          const before = await nextTop();
           const sentence = await preview.textContent();
           if (order === "site")
             await group.screenshot({
@@ -736,9 +740,16 @@ for (const width of [390, 1280]) {
           if (meaning && !expired)
             await expect(row.locator(".attribution-line a")).toBeVisible();
           await expect(next).toBeFocused();
-          expect
-            .soft(Math.abs((await next.boundingBox())!.y - before))
-            .toBeLessThanOrEqual(6);
+          expect.soft(Math.abs((await nextTop()) - before)).toBeLessThanOrEqual(6);
+          if (expired) {
+            await expect(page.getByRole("region", { name: "Page status" }))
+              .toContainText("The dictionary has changed");
+            await expect.poll(() => next.evaluate((link) => {
+              const focused = link.getBoundingClientRect();
+              const notice = document.querySelector(".page-status")!.getBoundingClientRect();
+              return Math.max(-focused.top, focused.bottom - notice.top);
+            })).toBeLessThanOrEqual(1);
+          }
           if (
             ["site", "personal", "lojban", "meaning", "long", "rafsi"].includes(
               order,
